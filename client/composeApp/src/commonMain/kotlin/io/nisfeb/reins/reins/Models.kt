@@ -1,0 +1,80 @@
+package io.nisfeb.reins.reins
+
+import kotlinx.serialization.Serializable
+import kotlin.random.Random
+
+/**
+ * Session id minted by the client. `key` must parse under Hoon's `slaw %uv`
+ * (canonical dotted base-32). See [UvKey].
+ */
+@Serializable
+data class Sid(val controller: String, val key: String)
+
+/** A device the controller can reach. From `/x/devices`. */
+@Serializable
+data class Device(val ship: String, val online: Boolean, val harness: String)
+
+/** An agent advertised by a harness. From `/x/inventory`. */
+@Serializable
+data class AgentDesc(val id: String, val type: String, val name: String, val meta: String)
+
+/** Local inventory of a harness. From `/x/inventory` / `reins-inventory` facts. */
+data class Inventory(val harness: String, val agents: List<AgentDesc>)
+
+/** A running/finished session row. From `/x/sessions`. */
+data class SessionSummary(
+    val sid: Sid,
+    val host: String,
+    val agentId: String,
+    val cwd: String,
+    val status: String,
+    val events: Long,
+)
+
+/**
+ * The parsed payload of an output event's `content` string. The ship sends
+ * `content` as a raw JSON *string*; we best-effort parse it into one of these
+ * variants, never throwing — unrecognized/invalid content lands in [Raw].
+ */
+sealed interface OutputContent {
+    data class Text(val text: String) : OutputContent
+    data class ToolUse(val name: String, val input: String) : OutputContent
+    data class Raw(val json: String) : OutputContent
+}
+
+/** A session event (the `event` object inside a `reins-update` fact / log entry). */
+sealed interface SessionEvent {
+    data class Output(val content: OutputContent) : SessionEvent
+    data class PermissionRequest(val reqId: String, val tool: String, val input: String) : SessionEvent
+    data class Status(val status: String, val detail: String) : SessionEvent
+    /** Any event whose shape we don't recognize. Carries the raw element for debugging. */
+    data class Unknown(val raw: kotlinx.serialization.json.JsonElement) : SessionEvent
+}
+
+/** A `reins-update` fact: a sequenced event for a session. */
+data class SessionUpdate(val sid: Sid, val seq: Long, val event: SessionEvent)
+
+/** A single entry from `/x/session/<ship>/<key>/log/<from>` (no sid — implied by path). */
+data class LogEntry(val seq: Long, val event: SessionEvent)
+
+/**
+ * Mints session keys as canonical `@uv` atoms. Hoon's `slaw %uv` accepts
+ * `0v` + a first group of 1-5 base-32 digits (no leading zero unless the
+ * whole first group is "0") + zero-or-more 5-char groups. We always emit a
+ * single non-zero leading digit followed by two 5-char groups (`0vX.YYYYY.ZZZZZ`),
+ * which is unconditionally canonical.
+ */
+object UvKey {
+    private const val ALPHABET = "0123456789abcdefghijklmnopqrstuv"
+
+    fun random(): String {
+        val first = ALPHABET[1 + Random.nextInt(ALPHABET.length - 1)] // 1..31, non-zero
+        val g1 = group()
+        val g2 = group()
+        return "0v$first.$g1.$g2"
+    }
+
+    private fun group(): String = buildString {
+        repeat(5) { append(ALPHABET[Random.nextInt(ALPHABET.length)]) }
+    }
+}

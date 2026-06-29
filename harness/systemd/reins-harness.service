@@ -1,0 +1,15 @@
+[Unit]
+Description=reins harness — bridges the local %reins urbit agent to local AI agents
+After=default.target
+
+[Service]
+# Adjust paths per machine.
+Environment=REINS_PIER=%h/piers/zod
+Environment=REINS_DRIVERS=echo,claude-code
+WorkingDirectory=%h/software/personal/reins/harness
+ExecStart=/usr/bin/env npm start
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

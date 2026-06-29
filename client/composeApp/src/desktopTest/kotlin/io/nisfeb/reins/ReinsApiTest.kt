@@ -1,0 +1,295 @@
+package io.nisfeb.reins
+
+import io.nisfeb.reins.net.loggedInSession
+import io.nisfeb.reins.reins.ReinsApi
+import io.nisfeb.reins.reins.Sid
+import io.nisfeb.reins.reins.adminAction
+import io.nisfeb.reins.reins.sendTurn
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import org.junit.After
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.Timeout
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlin.test.fail
+
+class ReinsApiTest {
+
+    // Hard wall-clock backstop for EVERY test. A JUnit Timeout rule interrupts
+    // the test thread (unlike withTimeout, which only cancels a coroutine), so
+    // a wedged SSE collector or a runBlocking parked on a never-completing
+    // child can never hang the JVM/gradle worker indefinitely again.
+    @get:Rule
+    val timeout: Timeout = Timeout.seconds(20)
+
+    private lateinit var server: MockWebServer
+    private lateinit var api: ReinsApi
+
+    @Before
+    fun setUp() {
+        server = MockWebServer().also { it.start() }
+        api = ReinsApi(loggedInSession(server))
+    }
+
+    @After
+    fun tearDown() {
+        server.shutdown()
+    }
+
+    @Test
+    fun devicesHitsScryPathAndParses() = runTest {
+        server.enqueue(
+            MockResponse().setBody(
+                """{"devices":[{"ship":"~bus","online":true,"harness":"claude"}]}""",
+            ),
+        )
+        val devices = api.devices()
+        assertEquals(1, devices.size)
+        assertEquals("~bus", devices[0].ship)
+        assertTrue(devices[0].online)
+        assertEquals("claude", devices[0].harness)
+
+        val req = server.takeRequest()
+        assertEquals("GET", req.method)
+        assertEquals("/~/scry/reins/devices.json", req.path)
+    }
+
+    @Test
+    fun inventoryHitsScryPathAndParses() = runTest {
+        server.enqueue(
+            MockResponse().setBody(
+                """{"harness":"running","agents":[{"id":"a1","type":"cli","name":"Claude","meta":""}]}""",
+            ),
+        )
+        val (status, agents) = api.inventory()
+        assertEquals("running", status)
+        assertEquals(1, agents.size)
+        assertEquals("a1", agents[0].id)
+
+        val req = server.takeRequest()
+        assertEquals("/~/scry/reins/inventory.json", req.path)
+    }
+
+    @Test
+    fun inventoryForShipUsesShipScopedPath() = runTest {
+        server.enqueue(
+            MockResponse().setBody("""{"harness":"running","agents":[]}"""),
+        )
+        api.inventory("~bus")
+        val req = server.takeRequest()
+        assertEquals("/~/scry/reins/inventory/~bus.json", req.path)
+    }
+
+    @Test
+    fun sessionsHitsScryPathAndParses() = runTest {
+        server.enqueue(
+            MockResponse().setBody(
+                """[{"sid":{"controller":"~zod","key":"0v3.abcde.fghij"},"host":"~bus","agentId":"a1","cwd":"/tmp","status":"running","events":5}]""",
+            ),
+        )
+        val sessions = api.sessions()
+        assertEquals(1, sessions.size)
+        assertEquals("~bus", sessions[0].host)
+        assertEquals(5L, sessions[0].events)
+
+        val req = server.takeRequest()
+        assertEquals("/~/scry/reins/sessions.json", req.path)
+    }
+
+    @Test
+    fun sessionLogHitsScryPathAndParses() = runTest {
+        server.enqueue(
+            MockResponse().setBody(
+                """[{"seq":2,"event":{"type":"status","status":"done","detail":""}}]""",
+            ),
+        )
+        val sid = Sid("~zod", "0v3.abcde.fghij")
+        val log = api.sessionLog(sid, 2)
+        assertEquals(1, log.size)
+        assertEquals(2L, log[0].seq)
+
+        val req = server.takeRequest()
+        assertEquals("/~/scry/reins/session/~zod/0v3.abcde.fghij/log/2.json", req.path)
+    }
+
+    @Test
+    fun scryFailureThrowsWithHttpCode() = runTest {
+        server.enqueue(MockResponse().setResponseCode(404))
+        try {
+            api.devices()
+            fail("expected error on HTTP failure")
+        } catch (e: Exception) {
+            assertTrue("404" in e.message.orEmpty(), e.message.orEmpty())
+        }
+    }
+
+    @Test
+    fun doPutsReinsDoEnvelope() = runTest {
+        // Channel PUTs return 204 from Eyre.
+        server.enqueue(MockResponse().setResponseCode(204))
+        val sid = Sid("~zod", "0v3.abcde.fghij")
+        api.do_("~bus", sendTurn(sid, "hello"))
+
+        val req = server.takeRequest()
+        assertEquals("PUT", req.method)
+        assertTrue(req.path!!.startsWith("/~/channel/"), req.path)
+        val msg = soleMessage(req.body.readUtf8())
+        assertEquals("poke", msg["action"]!!.jsonPrimitive.content)
+        assertEquals("reins", msg["app"]!!.jsonPrimitive.content)
+        assertEquals("reins-do", msg["mark"]!!.jsonPrimitive.content)
+        val json = msg["json"] as JsonObject
+        assertEquals("~bus", json["host"]!!.jsonPrimitive.content)
+        val command = json["command"] as JsonObject
+        assertEquals("send-turn", command["action"]!!.jsonPrimitive.content)
+        assertEquals("hello", command["text"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun inventoryMalformedThrows() = runTest {
+        server.enqueue(MockResponse().setBody("""{"not":"inventory"}"""))
+        try {
+            api.inventory()
+            fail("expected error on malformed inventory")
+        } catch (e: Exception) {
+            assertTrue("inventory" in e.message.orEmpty(), e.message.orEmpty())
+        }
+    }
+
+    // Real-time runBlocking (not runTest's virtual clock): the SSE stream runs on
+    // Dispatchers.IO real threads, so a virtual-time withTimeout would fire before
+    // the network event arrives.
+    @Test
+    fun openSessionEmitsParsedUpdateForMatchingSid() = runBlocking {
+        val sid = Sid("~zod", "0v3.abcde.fghij")
+        // The SSE GET carries one reins-update fact for our sid; the subscribe
+        // PUT just gets a 204. A Dispatcher routes by method since the SSE GET
+        // and the subscribe/ack PUTs all hit the same /~/channel/<id> URL.
+        // Real Eyre %fact envelope: the reins-update payload is nested under
+        // "json", alongside id/mark/response — openSession must unwrap it.
+        val fact = """{"id":1,"response":"diff","mark":"reins-update","json":{""" +
+            """"sid":{"controller":"~zod","key":"0v3.abcde.fghij"},""" +
+            """"seq":0,"event":{"type":"status","status":"running","detail":""}}}"""
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                if (request.method == "GET") {
+                    MockResponse()
+                        .setHeader("Content-Type", "text/event-stream")
+                        .setBody("id: 1\ndata: $fact\n\n")
+                } else {
+                    MockResponse().setResponseCode(204)
+                }
+        }
+
+        try {
+            val update = withTimeout(5_000) { api.openSession(sid).first() }
+            assertEquals(sid, update.sid)
+            assertEquals(0L, update.seq)
+        } finally {
+            // Always tear down the shared SSE scope + EventSource so no OkHttp /
+            // MockWebServer threads leak and the JVM can exit cleanly.
+            api.close()
+        }
+    }
+
+    // F1: two concurrent openSession collectors share ONE SSE stream and the
+    // event is acked exactly ONCE (in the shared upstream collector), not once
+    // per session. We drive a single fact and count the ack PUTs after both
+    // sessions have received it.
+    @Test
+    fun sharedStreamAcksEachEventExactlyOnce() = runBlocking {
+        val sidA = Sid("~zod", "0v3.abcde.fghij")
+        val sidB = Sid("~zod", "0v4.bcdef.ghijk")
+        // Both sessions match the SAME fact's sid? No — each filters its own.
+        // To prove "ack once even with two collectors", emit one fact for sidA
+        // and confirm exactly one ack regardless of two live collectors.
+        val fact = """{"id":7,"response":"diff","mark":"reins-update","json":{""" +
+            """"sid":{"controller":"~zod","key":"0v3.abcde.fghij"},""" +
+            """"seq":0,"event":{"type":"status","status":"running","detail":""}}}"""
+
+        val acks = java.util.concurrent.atomic.AtomicInteger(0)
+        val subscribes = java.util.concurrent.atomic.AtomicInteger(0)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                if (request.method == "GET") {
+                    MockResponse()
+                        .setHeader("Content-Type", "text/event-stream")
+                        .setBody("id: 7\ndata: $fact\n\n")
+                } else {
+                    val body = request.body.readUtf8()
+                    if ("\"action\":\"ack\"" in body) acks.incrementAndGet()
+                    if ("\"action\":\"subscribe\"" in body) subscribes.incrementAndGet()
+                    MockResponse().setResponseCode(204)
+                }
+        }
+
+        // Two concurrent collectors. A receives the matching fact; B is a second
+        // live subscriber that keeps the shared stream alive but filters the
+        // single fact out, so its .first() NEVER completes. Capture it in an
+        // explicit Job and
+        // cancelAndJoin() it before returning, otherwise it stays a child of this
+        // runBlocking and deadlocks the test (the original 36-minute hang).
+        val bCollector: Job = launch { runCatching { api.openSession(sidB).first() } }
+        try {
+            val collectA = async {
+                withTimeout(5_000) { api.openSession(sidA).first() }
+            }
+            val got = collectA.await()
+            assertEquals(sidA, got.sid)
+
+            // Give the shared collector a beat to send the single ack.
+            withTimeout(5_000) {
+                while (acks.get() < 1) delay(10)
+            }
+            delay(200) // window for any erroneous extra acks
+            assertEquals(1, acks.get(), "event must be acked exactly once across both sessions")
+            assertTrue(subscribes.get() >= 1, "each session subscribes")
+        } finally {
+            // Stop the never-completing sidB collector so runBlocking has no
+            // child still parked on .first(), then tear down the SSE scope.
+            bCollector.cancelAndJoin()
+            api.close()
+        }
+    }
+
+    @Test
+    fun adminPutsReinsAdminEnvelope() = runTest {
+        server.enqueue(MockResponse().setResponseCode(204))
+        api.admin("allow", "~bus")
+
+        val req = server.takeRequest()
+        assertEquals("PUT", req.method)
+        val msg = soleMessage(req.body.readUtf8())
+        assertEquals("poke", msg["action"]!!.jsonPrimitive.content)
+        assertEquals("reins", msg["app"]!!.jsonPrimitive.content)
+        assertEquals("reins-admin", msg["mark"]!!.jsonPrimitive.content)
+        val json = msg["json"] as JsonObject
+        assertEquals("allow", json["action"]!!.jsonPrimitive.content)
+        assertEquals("~bus", json["ship"]!!.jsonPrimitive.content)
+        // Sanity: the builder we mirror produces the same shape.
+        assertEquals(adminAction("allow", "~bus"), json)
+    }
+
+    /** The channel PUTs a one-element JSON array of action messages; return the sole object. */
+    private fun soleMessage(body: String): JsonObject {
+        val arr = Json.parseToJsonElement(body) as JsonArray
+        return arr.single() as JsonObject
+    }
+}

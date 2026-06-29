@@ -1,0 +1,136 @@
+package io.nisfeb.reins.ui
+
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import io.nisfeb.reins.reins.ReinsApi
+import io.nisfeb.reins.reins.Sid
+import io.nisfeb.reins.urbit.SessionStore
+import io.nisfeb.reins.urbit.UrbitSession
+import kotlinx.coroutines.CoroutineDispatcher
+import okhttp3.OkHttpClient
+
+/** Navigation targets. A simple back stack of these lives in [App]. */
+sealed interface Screen {
+    data object Devices : Screen
+    data class Agents(val ship: String) : Screen
+    data class Session(val sid: Sid, val host: String, val title: String) : Screen
+}
+
+/**
+ * Root composable. Owns the [UrbitSession] (constructed against the platform
+ * [sessionStore]) and, once logged in, a fresh [ReinsApi] + [ReinsStore] per
+ * active ship — rebuilt by the `key(activeShip)` block so logout/login can't
+ * leak one ship's state into another. The store's single-threaded
+ * [storeDispatcher] is supplied by the platform entry point (F3).
+ */
+@Composable
+fun App(
+    sessionStore: SessionStore,
+    storeDispatcher: CoroutineDispatcher,
+    httpClient: OkHttpClient = OkHttpClient(),
+) {
+    var activeShip by remember { mutableStateOf(sessionStore.active()?.ship) }
+
+    Surface(modifier = Modifier.fillMaxSize()) {
+        key(activeShip ?: "__loggedout__") {
+                val session = remember {
+                    UrbitSession(httpClient, sessionStore).also { s ->
+                        activeShip?.let { s.tryRestore(it) }
+                    }
+                }
+
+                val current = activeShip
+                if (current == null) {
+                    LoginScreen(
+                        session = session,
+                        onLoggedIn = { activeShip = it },
+                    )
+                } else {
+                    LoggedIn(
+                        session = session,
+                        ourPatp = current,
+                        storeDispatcher = storeDispatcher,
+                        onLogout = {
+                            session.logout()
+                            activeShip = sessionStore.activeShip()
+                        },
+                    )
+                }
+        }
+    }
+}
+
+@Composable
+private fun LoggedIn(
+    session: UrbitSession,
+    ourPatp: String,
+    storeDispatcher: CoroutineDispatcher,
+    onLogout: () -> Unit,
+) {
+    // Fresh api+store for this ship; disposed when this block leaves composition
+    // (logout re-keys the parent, dropping us).
+    val api = remember { ReinsApi(session) }
+    val store = remember {
+        io.nisfeb.reins.reins.ReinsStore(api, storeDispatcher, ourPatp)
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose {
+            store.dispose()
+            api.close()
+        }
+    }
+
+    val devices by store.devices.collectAsState()
+    val inventoryByShip by store.inventoryByShip.collectAsState()
+    val sessions by store.sessions.collectAsState()
+
+    val backStack = remember { mutableStateListOf<Screen>(Screen.Devices) }
+    val screen = backStack.last()
+
+    fun push(s: Screen) { backStack.add(s) }
+    fun pop() { if (backStack.size > 1) backStack.removeAt(backStack.size - 1) }
+
+    // Always know our own local inventory for the "this machine" row.
+    androidx.compose.runtime.LaunchedEffect(Unit) { store.refreshInventory(null) }
+
+    when (val s = screen) {
+        is Screen.Devices -> DevicesScreen(
+            ourPatp = ourPatp,
+            devices = devices,
+            localAgents = inventoryByShip[ourPatp],
+            onRefresh = { store.refreshDevices() },
+            onAddDevice = { store.addDevice(it) },
+            onSelectDevice = { push(Screen.Agents(it)) },
+            onLogout = onLogout,
+        )
+        is Screen.Agents -> AgentsScreen(
+            deviceShip = s.ship,
+            agents = inventoryByShip[s.ship],
+            onRefresh = { store.refreshInventory(if (s.ship == ourPatp) null else s.ship) },
+            onStartSession = { agentId, cwd ->
+                val sid = store.startSession(s.ship, agentId, cwd)
+                push(Screen.Session(sid, s.ship, "$agentId @ ${s.ship}"))
+            },
+            onBack = { pop() },
+        )
+        is Screen.Session -> SessionScreen(
+            title = s.title,
+            state = sessions[s.sid] ?: io.nisfeb.reins.reins.SessionUiState(),
+            onSend = { store.sendTurn(s.sid, s.host, it) },
+            onAnswerPermission = { reqId, allow ->
+                store.answerPermission(s.sid, reqId, s.host, allow)
+            },
+            onEnd = { store.endSession(s.sid, s.host); pop() },
+            onBack = { pop() },
+        )
+    }
+}

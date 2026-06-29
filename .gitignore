@@ -1,1 +1,7 @@
 node_modules/
+
+# reins client (KMP)
+client/.gradle/
+client/build/
+client/composeApp/build/
+client/local.properties

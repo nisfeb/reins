@@ -1,0 +1,46 @@
+// Deterministic test agent — behavior mirrors tools/fake-harness.mjs exactly.
+import { EventEmitter } from 'node:events';
+import type { Driver, DriverSession } from '../driver.js';
+import type { AgentDescriptor, Sid } from '../envelope.js';
+
+class EchoSession implements DriverSession {
+  readonly events = new EventEmitter();
+  private permSeq = 1;
+  private dead = false;   // set on kill (terminal): all further calls no-op
+
+  constructor() {
+    queueMicrotask(() => this.events.emit('status', { status: 'running', detail: '' }));
+  }
+  send(text: string): void {
+    if (this.dead) return;
+    queueMicrotask(() => {
+      if (text.includes('permit')) {
+        this.events.emit('permission-request',
+          { reqId: `perm-${this.permSeq++}`, tool: 'dangerous-tool', input: '{"arg":1}' });
+      } else {
+        this.events.emit('output', { content: JSON.stringify({ text: `echo: ${text}` }) });
+        this.events.emit('status', { status: 'running', detail: 'turn done' });
+      }
+    });
+  }
+  answerPermission(_reqId: string, verdict: 'allow' | 'deny'): void {
+    if (this.dead) return;
+    queueMicrotask(() =>
+      this.events.emit('output', { content: JSON.stringify({ text: `permission ${verdict} received` }) }));
+  }
+  kill(): void {
+    if (this.dead) return;
+    this.dead = true;
+    queueMicrotask(() => this.events.emit('status', { status: 'killed', detail: '' }));
+  }
+}
+
+export class EchoDriver implements Driver {
+  readonly type = 'echo';
+  discover(): Promise<AgentDescriptor[]> {
+    return Promise.resolve([{ id: 'echo', type: 'echo', name: 'Echo Agent', meta: '{}' }]);
+  }
+  start(_sid: Sid, _agentId: string, _cwd: string, _opts: string): DriverSession {
+    return new EchoSession();
+  }
+}

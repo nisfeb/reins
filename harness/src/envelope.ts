@@ -1,0 +1,89 @@
+// v1 envelope codec for the reins lick protocol. Field names are PINNED by
+// the Hoon side (desk/lib/reins.hoon) — change nothing here without changing
+// the ship first.
+import { frame, deframe, stringToCord, cordToString, type Noun } from './jamcue.js';
+
+export interface Sid { controller: string; key: string }
+export interface AgentDescriptor { id: string; type: string; name: string; meta: string }
+
+export type ShipRequest =
+  | { action: 'start'; sid: Sid; agentId: string; cwd: string; opts: string }
+  | { action: 'send'; sid: Sid; text: string }
+  | { action: 'permission'; sid: Sid; reqId: string; verdict: 'allow' | 'deny' }
+  | { action: 'kill'; sid: Sid };
+
+export type HarnessEvent =
+  | { type: 'hello'; version: 1; drivers: string[]; agents: AgentDescriptor[]; live: Sid[] }
+  | { type: 'inventory'; agents: AgentDescriptor[] }
+  | { type: 'output'; sid: Sid; content: string }
+  | { type: 'permission-request'; sid: Sid; reqId: string; tool: string; input: string }
+  | { type: 'status'; sid: Sid; status: 'running' | 'done' | 'failed' | 'killed'; detail: string }
+  | { type: 'error'; reqId: string; msg: string };
+
+export type Decoded =
+  | { id: string; req: ShipRequest }
+  | { id: string; event: Record<string, unknown> }   // echoes/tests only; ship never sends events
+  | { error: string };
+
+const MARK = 'reins';
+
+function isSid(x: unknown): x is Sid {
+  return !!x && typeof x === 'object'
+    && typeof (x as Sid).controller === 'string' && (x as Sid).controller.startsWith('~')
+    && typeof (x as Sid).key === 'string' && (x as Sid).key.startsWith('0v');
+}
+
+function parseReq(body: unknown): ShipRequest | null {
+  if (!body || typeof body !== 'object') return null;
+  const b = body as Record<string, unknown>;
+  if (!isSid(b.sid)) return null;
+  // rebuild the sid so extra fields from the wire don't leak into events we echo back
+  const sid: Sid = { controller: b.sid.controller, key: b.sid.key };
+  switch (b.action) {
+    case 'start':
+      if (typeof b.agentId !== 'string') return null;
+      return { action: 'start', sid, agentId: b.agentId,
+               cwd: typeof b.cwd === 'string' ? b.cwd : '',
+               opts: typeof b.opts === 'string' ? b.opts : '{}' };
+    case 'send':
+      if (typeof b.text !== 'string') return null;
+      return { action: 'send', sid, text: b.text };
+    case 'permission':
+      if (typeof b.reqId !== 'string' || (b.verdict !== 'allow' && b.verdict !== 'deny')) return null;
+      return { action: 'permission', sid, reqId: b.reqId, verdict: b.verdict };
+    case 'kill':
+      return { action: 'kill', sid };
+    default:
+      return null;
+  }
+}
+
+export function decodeMessage(buf: Uint8Array): Decoded | null {
+  const got = deframe(buf);
+  if (!got) return null;
+  return decodeNoun(got.noun);
+}
+
+// Decode an already-cued noun (callers that deframe themselves avoid a double decode).
+export function decodeNoun(noun: Noun): Decoded | null {
+  if (typeof noun === 'bigint') return { error: 'atom message' };
+  const [markNoun, envNoun] = noun;
+  if (typeof markNoun !== 'bigint' || typeof envNoun !== 'bigint') return { error: 'bad cell shape' };
+  if (cordToString(markNoun) !== MARK) return { error: 'bad mark' };
+  let env: unknown;
+  try { env = JSON.parse(cordToString(envNoun)); } catch { return { error: 'bad json' }; }
+  if (!env || typeof env !== 'object') return { error: 'bad envelope' };
+  const e = env as Record<string, unknown>;
+  if (e.v !== 1) return { error: 'unsupported version' };
+  if (typeof e.id !== 'string') return { error: 'missing id' };
+  if (e.kind === 'event') return { id: e.id, event: (e.body ?? {}) as Record<string, unknown> };
+  if (e.kind !== 'req') return { error: 'bad kind' };
+  const req = parseReq(e.body);
+  if (!req) return { error: 'bad request body' };
+  return { id: e.id, req };
+}
+
+export function encodeEvent(id: string, event: HarnessEvent): Uint8Array {
+  const env = JSON.stringify({ v: 1, id, kind: 'event', body: event });
+  return frame([stringToCord(MARK), stringToCord(env)]);
+}

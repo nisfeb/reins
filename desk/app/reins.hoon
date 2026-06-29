@@ -54,36 +54,13 @@
   ?+    mark  (on-poke:def mark vase)
       %noun
     ?>  =(our.bowl src.bowl)
-    =/  act  ;;(admin:reins q.vase)
-    ?-    -.act
-        %allow
-      `this(allow (~(put in allow) ship.act))
-    ::
-        %disallow
-      =/  leave=(list card)
-        ?.  (~(has by devices) ship.act)  ~
-        :_  ~
-        [%pass [%inv (scot %p ship.act) ~] %agent [ship.act %reins] %leave ~]
-      :_  %_  this
-            allow    (~(del in allow) ship.act)
-            devices  (~(del by devices) ship.act)
-          ==
-      %+  weld  leave
-      ^-  (list card)
-      %+  murn  ~(tap by sup.bowl)
-      |=  [=duct [=ship =path]]
-      ^-  (unit card)
-      ?.  =(ship ship.act)  ~
-      `[%give %kick ~[path] `ship]
-    ::
-        %watch-device
-      ?:  (~(has by devices) ship.act)  `this
-      :_  this(devices (~(put by devices) ship.act [%.n %unknown]))
-      :~  :*  %pass  [%inv (scot %p ship.act) ~]  %agent  [ship.act %reins]
-              %watch  /inventory
-          ==
-      ==
-    ==
+    =^  cards  state  (handle-admin:hc ;;(admin:reins q.vase))
+    [cards this]
+  ::
+      %reins-admin
+    ?>  =(our.bowl src.bowl)
+    =^  cards  state  (handle-admin:hc !<(admin:reins vase))
+    [cards this]
   ::
       %reins-command
     ?>  (allowed:hc src.bowl)
@@ -130,6 +107,13 @@
       [%x %inventory ~]
     =/  inv=inventory-update:reins  [harness inventory]
     ``json+!>((en-inventory:lib inv))
+  ::
+      [%x %devices ~]
+    :^  ~  ~  %json
+    !>  %-  en-devices:lib
+        %+  turn  ~(tap by devices)
+        |=  [s=ship d=device:reins]
+        [s online.d harness.d]
   ::
       [%x %sessions ~]
     =/  all  (weld ~(tap by hosted) ~(tap by mirrored))
@@ -390,6 +374,40 @@
   ::
       %error
     ((slog leaf+"reins: harness error {(trip msg.u.hev)}" ~) `state)
+  ==
+::  +handle-admin: local admin poke — controller-side cluster management
+::
+++  handle-admin
+  |=  act=admin:reins
+  ^-  (quip card _state)
+  ?-    -.act
+      %allow
+    `state(allow (~(put in allow) ship.act))
+  ::
+      %disallow
+    =/  leave=(list card)
+      ?.  (~(has by devices) ship.act)  ~
+      :_  ~
+      [%pass [%inv (scot %p ship.act) ~] %agent [ship.act %reins] %leave ~]
+    :_  %_  state
+          allow    (~(del in allow) ship.act)
+          devices  (~(del by devices) ship.act)
+        ==
+    %+  weld  leave
+    ^-  (list card)
+    %+  murn  ~(tap by sup.bowl)
+    |=  [=duct [=ship =path]]
+    ^-  (unit card)
+    ?.  =(ship ship.act)  ~
+    `[%give %kick ~[path] `ship]
+  ::
+      %watch-device
+    ?:  (~(has by devices) ship.act)  `state
+    :_  state(devices (~(put by devices) ship.act [%.n %unknown]))
+    :~  :*  %pass  [%inv (scot %p ship.act) ~]  %agent  [ship.act %reins]
+            %watch  /inventory
+        ==
+    ==
   ==
 ::  +handle-command: host role — a command for a session we host
 ::

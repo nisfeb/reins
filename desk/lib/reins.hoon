@@ -7,6 +7,7 @@
 +$  sid      sid:reins
 +$  h-event  h-event:reins
 +$  command  command:reins
++$  admin    admin:reins
 ::
 ++  en-env
   |=  [id=@t kind=@t body=json]
@@ -290,5 +291,41 @@
   ::
       %'end-session'
     `[%end-session u.s]
+  ==
+::  +de-admin: client admin poke {action, ship}
+::
+++  de-admin
+  |=  jon=json
+  ^-  (unit admin:reins)
+  ?.  ?=([%o *] jon)  ~
+  =/  act  (so-at p.jon 'action')
+  =/  shp  (so-at p.jon 'ship')
+  ?:  |(?=(~ act) ?=(~ shp))  ~
+  ?~  who=(slaw %p (need shp))  ~
+  ?+  (need act)  ~
+    %'allow'         `[%allow u.who]
+    %'disallow'      `[%disallow u.who]
+    %'watch-device'  `[%watch-device u.who]
+  ==
+::  +en-devices: /x/devices scry body
+::
+++  en-devices
+  |=  devs=(list [=ship online=? harness=?(%up %down %unknown)])
+  ^-  json
+  :-  %o
+  %-  malt
+  ^-  (list [@t json])
+  :_  ~
+  :-  'devices'
+  :-  %a
+  %+  turn  devs
+  |=  [=ship online=? harness=?(%up %down %unknown)]
+  ^-  json
+  :-  %o
+  %-  malt
+  ^-  (list [@t json])
+  :~  ['ship' [%s (scot %p ship)]]
+      ['online' [%b online]]
+      ['harness' [%s `@t`harness]]
   ==
 --

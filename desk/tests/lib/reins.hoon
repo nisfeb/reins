@@ -235,4 +235,26 @@
           `[~tyr %answer-permission [~zod 0v1] 'r1' %deny]
     !>  (de-do:reins (wrap '~tyr' perm-deny))
   ==
+::
+++  test-de-admin
+  ;:  weld
+    %+  expect-eq
+      !>  `(unit admin:reins)``[%allow ~tyr]
+      !>  %-  de-admin:reins
+          :-  %o
+          %-  malt
+          ^-  (list [@t json])
+          ~[['action' [%s 'allow']] ['ship' [%s '~tyr']]]
+  ::
+    %+  expect-eq
+      !>  `(unit admin:reins)``[%watch-device ~tyr]
+      !>  %-  de-admin:reins
+          :-  %o
+          %-  malt
+          ^-  (list [@t json])
+          ~[['action' [%s 'watch-device']] ['ship' [%s '~tyr']]]
+  ::
+    %+  expect-eq  !>(~)
+    !>  (de-admin:reins [%o (malt ~[['action' [%s 'allow']] ['ship' [%s 'xyz']]])])
+  ==
 --

@@ -1,0 +1,140 @@
+package io.nisfeb.reins.reins
+
+import io.nisfeb.reins.urbit.UrbitChannel
+import io.nisfeb.reins.urbit.UrbitEvent
+import io.nisfeb.reins.urbit.UrbitSession
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.shareIn
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+
+/**
+ * HTTP + Eyre-channel client for the `reins` agent.
+ *
+ * Scries read state over the session's authenticated HTTP client. Pokes and
+ * subscriptions ride a single long-lived [UrbitChannel] opened lazily on first
+ * use — Eyre multiplexes every poke/subscribe for this client over that one
+ * SSE connection, so a session-scoped channel matches the agent's lifetime.
+ *
+ * Fact routing: Urbit's SSE facts are NOT tagged with the originating
+ * subscription id on the [UrbitChannel.events] flow (the channel exposes a
+ * single shared event stream, mirroring talon's repo). We therefore correlate
+ * `reins-update` facts to a session by parsing each event and keeping only
+ * those whose `sid` matches the requested session. This is safe because
+ * [parseUpdate] returns null for non-`reins-update` JSON and the sid match is
+ * exact.
+ *
+ * Shared SSE (F1): all [openSession] flows fan out from ONE upstream
+ * collection of [UrbitChannel.events]. That single collection acks each event
+ * exactly once (in [sharedEvents]'s `onEach`), so N concurrent sessions do not
+ * produce N firehoses or N-fold acks. The upstream is started lazily by the
+ * first subscriber and (per [SharingStarted.WhileSubscribed]) torn down when
+ * the last one leaves. [close] cancels the scope that owns the shared flow.
+ */
+class ReinsApi(private val session: UrbitSession) : SessionFeed {
+
+    // One channel for the life of this client; opened on first poke/subscribe.
+    private val channel: UrbitChannel by lazy { session.openChannel() }
+
+    // Owns the shared upstream SSE collection (F1). close() cancels it.
+    private val apiScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /**
+     * The single, shared event stream. Created once and multicast to every
+     * [openSession] collector via [shareIn]. The lone upstream collector acks
+     * each event exactly once (in [onEach], before fan-out) — acking must NOT
+     * happen per-session or each event would be acked once per subscriber.
+     */
+    private val sharedEvents: SharedFlow<UrbitEvent> =
+        channel.events()
+            .onEach { event -> event.id?.let { channel.ack(it) } }
+            // replay > 0: a session's collector attaches to this shared stream
+            // only when ReinsStore starts collecting openSession's flow, which
+            // happens just after the start-session poke. A fast first fact (the
+            // host's "running"/backlog) can land in the gap between the SSE GET
+            // opening and that collector attaching; with replay=0 it would be
+            // dropped and the store would wait forever. A small replay buffer
+            // re-delivers those just-missed facts. The store's seq bookkeeping
+            // dedups any fact a collector thus sees twice.
+            .shareIn(apiScope, SharingStarted.WhileSubscribed(replayExpirationMillis = 0), replay = 64)
+
+    // -- Scries -------------------------------------------------------------
+    // session.openChannel().scry(app, path) builds /~/scry/<app><path>.json,
+    // so paths here begin with "/" and omit the .json suffix.
+
+    override suspend fun devices(): List<Device> =
+        parseDevices(channel.scry("reins", "/devices"))
+
+    /** Harness status + its advertised agents. [ship] scopes to a remote harness. */
+    override suspend fun inventory(ship: String?): Pair<String, List<AgentDesc>> {
+        val path = if (ship != null) "/inventory/$ship" else "/inventory"
+        val inv = parseInventory(channel.scry("reins", path))
+            ?: error("inventory$path: malformed response")
+        return inv.harness to inv.agents
+    }
+
+    suspend fun sessions(): List<SessionSummary> =
+        parseSessions(channel.scry("reins", "/sessions"))
+
+    override suspend fun sessionLog(sid: Sid, from: Long): List<LogEntry> =
+        parseLogEntries(
+            channel.scry("reins", "/session/${sid.controller}/${sid.key}/log/$from"),
+        )
+
+    // -- Pokes --------------------------------------------------------------
+
+    /** Poke `reins-do`: wraps [command] for [host] in the reins-do envelope. */
+    override suspend fun do_(host: String, command: JsonObject) {
+        channel.poke("reins", "reins-do", reinsDo(host, command))
+    }
+
+    /** Poke `reins-admin`: `{action, ship}`. */
+    override suspend fun admin(action: String, ship: String) {
+        channel.poke("reins", "reins-admin", adminAction(action, ship))
+    }
+
+    // -- Subscription -------------------------------------------------------
+
+    /**
+     * Subscribe to a session's update path, AWAIT the subscribe PUT, then
+     * return a flow of its `reins-update` facts.
+     *
+     * Subscribe-before-poke (F2): this suspends until [UrbitChannel.subscribe]'s
+     * PUT has completed on the wire, so a caller that pokes start-session only
+     * after [openSession] returns is guaranteed the watch is registered first
+     * (the controller's on-watch backlog replay depends on that ordering).
+     *
+     * The returned flow filters the SHARED event stream (F1) by [sid]; it never
+     * opens its own SSE connection and never acks (the shared collector does).
+     */
+    override suspend fun openSession(sid: Sid): Flow<SessionUpdate> {
+        channel.subscribe("reins", "/session/${sid.controller}/${sid.key}")
+        return sharedEvents
+            .mapNotNull { parseUpdate(factPayload(it.body) ?: return@mapNotNull null) }
+            .filter { it.sid == sid }
+    }
+
+    /**
+     * Extract the agent fact from an Eyre channel SSE event. A %fact arrives
+     * as `{"id":N,"json":<fact>,"mark":"reins-update","response":"diff"}` — the
+     * actual `reins-update` payload is nested under `"json"`. Poke/subscribe
+     * ack frames (`{"ok":"ok",…}`) and non-diff responses have no `"json"`
+     * object and yield null, so they are dropped before parsing.
+     */
+    private fun factPayload(body: JsonElement): JsonElement? =
+        (body as? JsonObject)?.get("json")
+
+    /** Cancel the scope owning the shared SSE collection. Call on client teardown. */
+    fun close() {
+        apiScope.cancel()
+    }
+}

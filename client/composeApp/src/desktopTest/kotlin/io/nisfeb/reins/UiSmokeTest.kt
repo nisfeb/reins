@@ -1,0 +1,113 @@
+package io.nisfeb.reins
+
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.runComposeUiTest
+import io.nisfeb.reins.reins.Device
+import io.nisfeb.reins.reins.OutputContent
+import io.nisfeb.reins.reins.SessionEvent
+import io.nisfeb.reins.reins.SessionUiState
+import io.nisfeb.reins.ui.DevicesScreen
+import io.nisfeb.reins.ui.SessionScreen
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.Timeout
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+
+/**
+ * UI smoke tests for the two data-driven screens. Both [DevicesScreen] and
+ * [SessionScreen] take plain data + callbacks (no live store), so we feed them
+ * constructed [Device]/[SessionUiState] values directly — no network ever runs.
+ *
+ * Hard wall-clock backstop on every test: a wedged compose test would otherwise
+ * hang the gradle worker (a prior un-timed network test hung the machine 36m).
+ */
+@OptIn(ExperimentalTestApi::class)
+class UiSmokeTest {
+
+    @get:Rule
+    val timeout: Timeout = Timeout.seconds(60)
+
+    @Test
+    fun devicesScreenRendersDeviceRow() = runComposeUiTest {
+        // DevicesScreen's poll LaunchedEffect loops forever (onRefresh every
+        // 10s). With the test clock auto-advancing, waitForIdle inside
+        // setContent would never see the scene go idle. Stop auto-advance so
+        // the coroutine parks at its first delay and the scene settles.
+        mainClock.autoAdvance = false
+        val device = Device(ship = "~tyr", online = true, harness = "up")
+        setContent {
+            DevicesScreen(
+                ourPatp = "~zod",
+                devices = listOf(device),
+                localAgents = null,
+                onRefresh = {},
+                onAddDevice = {},
+                onSelectDevice = {},
+                onLogout = {},
+            )
+        }
+        // The device's patp row and its harness badge are both shown.
+        onNodeWithText("~tyr").assertIsDisplayed()
+        onNodeWithText("harness up").assertIsDisplayed()
+    }
+
+    @Test
+    fun sessionScreenRendersOutputBubble() = runComposeUiTest {
+        val state = SessionUiState(
+            log = listOf(
+                0L to SessionEvent.Output(OutputContent.Text("echo: hello from the client")),
+            ),
+        )
+        setContent {
+            SessionScreen(
+                title = "~tyr / echo",
+                state = state,
+                onSend = {},
+                onAnswerPermission = { _, _ -> },
+                onEnd = {},
+                onBack = {},
+            )
+        }
+        onNodeWithText("echo: hello from the client").assertIsDisplayed()
+    }
+
+    @Test
+    fun sessionScreenShowsPermissionDialogAndAllowInvokesCallback() = runComposeUiTest {
+        val state = SessionUiState(
+            log = emptyList(),
+            pendingPermission = SessionEvent.PermissionRequest(
+                reqId = "req-1",
+                tool = "bash",
+                input = """{"cmd":"ls"}""",
+            ),
+        )
+        var answeredReqId: String? = null
+        var answeredAllow: Boolean? = null
+        setContent {
+            SessionScreen(
+                title = "~tyr / echo",
+                state = state,
+                onSend = {},
+                onAnswerPermission = { reqId, allow ->
+                    answeredReqId = reqId
+                    answeredAllow = allow
+                },
+                onEnd = {},
+                onBack = {},
+            )
+        }
+        // The AlertDialog surfaces the tool name and the Allow/Deny buttons.
+        onNodeWithText("Permission: bash").assertIsDisplayed()
+        onNodeWithText("Allow").assertIsDisplayed()
+
+        // Clicking Allow fires the answer callback with (reqId, allow=true).
+        assertNull(answeredReqId)
+        onNodeWithText("Allow").performClick()
+        assertEquals("req-1", answeredReqId)
+        assertEquals(true, answeredAllow)
+    }
+}

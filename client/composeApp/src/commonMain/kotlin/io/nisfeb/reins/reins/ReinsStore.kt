@@ -1,0 +1,265 @@
+package io.nisfeb.reins.reins
+
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
+
+/**
+ * The slice of [ReinsApi] that [ReinsStore] depends on. Defining it as an
+ * interface keeps the store unit-testable without a live Eyre channel: tests
+ * supply a fake whose [openSession] returns a flow they drive by hand.
+ */
+interface SessionFeed {
+    /**
+     * Subscribe to [sid] and return its update flow. Suspends until the
+     * subscribe is registered on the wire (F2): callers MUST await this before
+     * poking start-session so the watch precedes the first fact.
+     */
+    suspend fun openSession(sid: Sid): Flow<SessionUpdate>
+    suspend fun sessionLog(sid: Sid, from: Long): List<LogEntry>
+    suspend fun do_(host: String, command: JsonObject)
+    suspend fun admin(action: String, ship: String)
+    suspend fun devices(): List<Device>
+
+    /**
+     * Harness status + advertised agents. [ship] scopes to a remote harness;
+     * null reads our own local inventory. Used by the UI to populate the agent
+     * list for a selected device. Defaulted so unit-test fakes that only drive
+     * the session/seq logic needn't implement it.
+     */
+    suspend fun inventory(ship: String? = null): Pair<String, List<AgentDesc>> =
+        "unknown" to emptyList()
+}
+
+/**
+ * Per-session UI projection: ordered log + latest status + any open permission
+ * prompt. [error] is a non-null degraded marker (F4/F5): set when the SSE feed
+ * drops or when backfill gives up, so the UI can show the breakage and offer a
+ * reload instead of silently freezing.
+ */
+data class SessionUiState(
+    val log: List<Pair<Long, SessionEvent>> = emptyList(),
+    val status: String = "",
+    val pendingPermission: SessionEvent.PermissionRequest? = null,
+    val error: String? = null,
+)
+
+/**
+ * Observable state holder for reins sessions. Owns a [CoroutineScope] (its
+ * dispatcher is injected so tests can drive it with a TestDispatcher);
+ * [dispose] cancels it and every session-collect job.
+ *
+ * Threading contract (F3): the injected [dispatcher] MUST be single-threaded
+ * (production passes a `Dispatchers.IO.limitedParallelism(1)`-style single
+ * thread; tests pass the runTest StandardTestDispatcher). All mutation of the
+ * cross-session maps [nextExpected], [collectJobs] and [gaveUpBackfill] is
+ * confined to coroutines launched on [scope], so those plain HashMaps are never
+ * touched concurrently. Do NOT pass a multithreaded dispatcher.
+ *
+ * Seq bookkeeping per session: [nextExpected] tracks the next contiguous seq.
+ * In-order facts (seq == next) append; duplicates (seq < next) are dropped;
+ * a gap (seq > next) pauses and calls [SessionFeed.sessionLog] from `next` to
+ * backfill the hole, then applies the buffered fact. A retry cap stops a
+ * persistently-gapped backfill from looping forever; once it exhausts without
+ * progress the session latches [gaveUpBackfill] so later facts neither
+ * re-scry-storm nor append out of order, and is marked degraded (F5).
+ */
+class ReinsStore(
+    private val feed: SessionFeed,
+    dispatcher: CoroutineDispatcher,
+    /** Our patp; the controller half of every minted [Sid]. */
+    private val controller: String,
+) {
+    private val job = SupervisorJob()
+    private val scope = CoroutineScope(job + dispatcher)
+
+    private val _devices = MutableStateFlow<List<Device>>(emptyList())
+    val devices: StateFlow<List<Device>> = _devices.asStateFlow()
+
+    private val _inventoryByShip = MutableStateFlow<Map<String, List<AgentDesc>>>(emptyMap())
+    val inventoryByShip: StateFlow<Map<String, List<AgentDesc>>> = _inventoryByShip.asStateFlow()
+
+    private val _sessions = MutableStateFlow<Map<Sid, SessionUiState>>(emptyMap())
+    val sessions: StateFlow<Map<Sid, SessionUiState>> = _sessions.asStateFlow()
+
+    // Next contiguous seq expected per session; collect jobs keyed by sid.
+    // Confined to the single-threaded [scope] — see class threading contract.
+    private val nextExpected = mutableMapOf<Sid, Long>()
+    private val collectJobs = mutableMapOf<Sid, Job>()
+
+    // Per-session latch: backfill exhausted its retries without progress, so we
+    // stop re-scrying on every subsequent fact and the session is degraded (F5).
+    private val gaveUpBackfill = mutableSetOf<Sid>()
+
+    /**
+     * Mint a session, subscribe (awaiting the subscribe PUT), start collecting
+     * its update flow, THEN poke start-session.
+     *
+     * Subscribe-before-poke is load-bearing (F2): an Urbit subscribe established
+     * after the agent emits its first fact would miss it (subscribes don't
+     * replay). We do the subscribe and the start poke in ONE coroutine so the
+     * poke PUT cannot beat the subscribe PUT onto the wire — [openSession]
+     * suspends until the subscribe is registered.
+     */
+    fun startSession(host: String, agentId: String, cwd: String): Sid {
+        val sid = Sid(controller, UvKey.random())
+        nextExpected[sid] = 0L
+        _sessions.value = _sessions.value + (sid to SessionUiState())
+        collectJobs[sid] = scope.launch {
+            val flow = feed.openSession(sid) // suspends until subscribed (F2)
+            feed.do_(host, startSession(sid, agentId, cwd, "")) // poke only after
+            flow
+                .catch { e -> // F4: surface SSE drops instead of freezing silently
+                    update(sid) { it.copy(error = "feed error: ${e.message ?: e::class.simpleName}") }
+                }
+                .collect { applyUpdate(it) }
+        }
+        return sid
+    }
+
+    fun sendTurn(sid: Sid, host: String, text: String) {
+        scope.launch { feed.do_(host, sendTurn(sid, text)) }
+    }
+
+    fun answerPermission(sid: Sid, reqId: String, host: String, allow: Boolean) {
+        // Optimistically clear the prompt; the verdict travels to the host.
+        update(sid) { it.copy(pendingPermission = null) }
+        scope.launch { feed.do_(host, answerPermission(sid, reqId, allow)) }
+    }
+
+    fun endSession(sid: Sid, host: String) {
+        scope.launch { feed.do_(host, endSession(sid)) }
+    }
+
+    fun refreshDevices() {
+        scope.launch { _devices.value = feed.devices() }
+    }
+
+    /**
+     * Add a device to the cluster: allow it, then watch it. Allowing alone
+     * doesn't subscribe to its inventory/sessions, so both pokes are needed.
+     * Refreshes the device list after so the UI reflects the new row.
+     */
+    fun addDevice(ship: String) {
+        scope.launch {
+            feed.admin("allow", ship)
+            feed.admin("watch-device", ship)
+            _devices.value = feed.devices()
+        }
+    }
+
+    /**
+     * Pull the harness status + agent list for [ship] (null = our local
+     * machine) into [inventoryByShip]. The key is the ship's patp, or
+     * [controller] when [ship] is null. Best-effort: a malformed/unreachable
+     * inventory leaves the prior value untouched.
+     */
+    fun refreshInventory(ship: String? = null) {
+        scope.launch {
+            runCatching { feed.inventory(ship) }.onSuccess { (_, agents) ->
+                _inventoryByShip.value = _inventoryByShip.value + ((ship ?: controller) to agents)
+            }
+        }
+    }
+
+    /** Cancel the owning scope and all session-collect jobs. */
+    fun dispose() {
+        scope.cancel()
+    }
+
+    // -- internals ----------------------------------------------------------
+
+    private suspend fun applyUpdate(u: SessionUpdate) {
+        val sid = u.sid
+        val expected = nextExpected[sid] ?: 0L
+        when {
+            u.seq < expected -> return // duplicate / already applied
+            u.seq == expected -> {
+                appendEvent(sid, u.seq, u.event)
+                nextExpected[sid] = u.seq + 1
+            }
+            else -> { // gap: backfill [expected, u.seq) then apply u
+                // F5: once we've given up backfilling this session, don't
+                // re-scry on every fact (that was a scry-storm + permanent
+                // wedge). Drop the out-of-order fact; the session is degraded.
+                if (sid in gaveUpBackfill) return
+                backfill(sid, expected, u.seq)
+                if ((nextExpected[sid] ?: 0L) == u.seq) {
+                    appendEvent(sid, u.seq, u.event)
+                    nextExpected[sid] = u.seq + 1
+                }
+                // If still gapped after the capped backfill, drop u rather than
+                // append out of order; the next contiguous fact (or a later
+                // backfill) heals it — unless backfill latched gaveUpBackfill.
+            }
+        }
+    }
+
+    /**
+     * Fetch missing entries to close the gap up to (but excluding) [target].
+     * Capped to avoid an infinite loop if the host keeps returning a still-gapped
+     * log (e.g. entries genuinely pruned); on exhaustion we log and give up.
+     */
+    private suspend fun backfill(sid: Sid, from: Long, target: Long) {
+        var attempts = 0
+        while ((nextExpected[sid] ?: 0L) < target && attempts < MAX_BACKFILL_ATTEMPTS) {
+            attempts++
+            val cur = nextExpected[sid] ?: 0L
+            val entries = feed.sessionLog(sid, cur).sortedBy { it.seq }
+            var progressed = false
+            for (e in entries) {
+                val exp = nextExpected[sid] ?: 0L
+                if (e.seq < exp) continue
+                if (e.seq == exp && e.seq < target) {
+                    appendEvent(sid, e.seq, e.event)
+                    nextExpected[sid] = e.seq + 1
+                    progressed = true
+                } else if (e.seq > exp) {
+                    break // still gapped; retry caps the loop
+                }
+            }
+            if (!progressed) break // no forward progress — avoid spinning
+        }
+        if ((nextExpected[sid] ?: 0L) < target) {
+            // F5: exhausted retries without closing the gap. Latch so we never
+            // backfill this session again (no scry-storm on every later fact)
+            // and mark it degraded so the UI can offer a reload.
+            gaveUpBackfill.add(sid)
+            update(sid) {
+                it.copy(error = "log gap at ${nextExpected[sid]}; backfill gave up — reload to recover")
+            }
+            println("ReinsStore: backfill for $sid stalled at ${nextExpected[sid]} (target $target)")
+        }
+    }
+
+    private fun appendEvent(sid: Sid, seq: Long, event: SessionEvent) {
+        update(sid) { state ->
+            var next = state.copy(log = state.log + (seq to event))
+            when (event) {
+                is SessionEvent.PermissionRequest -> next = next.copy(pendingPermission = event)
+                is SessionEvent.Status -> next = next.copy(status = event.status)
+                else -> {}
+            }
+            next
+        }
+    }
+
+    private inline fun update(sid: Sid, transform: (SessionUiState) -> SessionUiState) {
+        val cur = _sessions.value
+        val state = cur[sid] ?: SessionUiState()
+        _sessions.value = cur + (sid to transform(state))
+    }
+
+    private companion object {
+        const val MAX_BACKFILL_ATTEMPTS = 5
+    }
+}
