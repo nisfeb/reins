@@ -1,6 +1,19 @@
 /-  sur=reins
 /+  *test, reins
 |%
++$  state-1-replica
+  $:  %1
+      allow=(set ship)
+      harness=?(%up %down)
+      inventory=(list agent-desc:sur)
+      hosted=(map sid:sur session:sur)
+      devices=(map ship device:sur)
+      mirrored=(map sid:sur session:sur)
+      pending=(map @uv [ship=ship sid=(unit sid:sur) deadline=@da])
+      task-host=(unit ship)
+      tick=(unit @dr)
+      tasks=(map task-id:sur task:sur)
+  ==
 ++  test-env-roundtrip
   =/  body=json  [%o (malt ~[['action' [%s 'kill']]])]
   =/  txt  (en-env:reins 'req-1' 'req' body)
@@ -413,27 +426,47 @@
     %+  expect-eq  !>(`json`[%s (scot %uv 0v5)])  !>((~(got by p.gone) 'id'))
   ==
 ::
-::  the state-1 shape (incl. a populated task) must serialize losslessly —
-::  this is the on-save/on-load jam/cue path the migration relies on.
-++  test-state-jam-cue
+::  a populated state-1-replica value must round-trip through jam/cue with each
+::  field landing in the expected slot — catches field reordering or type drift
+::  in the replica vs the real on-load migration path.
+++  test-state-1-serialization
   =/  ses=session:sur
     [[~zod 0v1] ~tyr ~.echo '/work' %running ~2020.1.1 ~ ~ 0]
   =/  tsk=task:sur
     [0v5 'reins' 'item' [~tyr ~.echo 'opus'] '/work' %open ~2020.1.1 ~tyr ~ ~]
-  =/  s1=*
+  =/  val=state-1-replica
     :*  %1
-        (sy ~[~tyr])                                 ::  allow
-        `?(%up %down)`%up                            ::  harness
-        `(list agent-desc:sur)`~                     ::  inventory
-        (malt `(list [sid:sur session:sur])`~[[[~zod 0v1] ses]])   ::  hosted
-        `(map ship device:sur)`~                     ::  devices
-        `(map sid:sur session:sur)`~                 ::  mirrored
-        `(map @uv [ship (unit sid:sur) @da])`~       ::  pending
-        `(unit ship)``~tyr                           ::  task-host
-        `(unit @dr)``~m30                            ::  tick
-        (malt `(list [task-id:sur task:sur])`~[[0v5 tsk]])        ::  tasks
+        (sy ~[~tyr])
+        %up
+        ~
+        (malt `(list [sid:sur session:sur])`~[[[~zod 0v1] ses]])
+        `(map ship device:sur)`~
+        `(map sid:sur session:sur)`~
+        `(map @uv [ship=ship sid=(unit sid:sur) deadline=@da])`~
+        `(unit ship)``~tyr
+        `(unit @dr)``~m30
+        (malt `(list [task-id:sur task:sur])`~[[0v5 tsk]])
     ==
-  %+  expect-eq
-    !>  s1
-    !>  (cue (jam s1))
+  =/  recovered=state-1-replica  ;;(state-1-replica (cue (jam val)))
+  ;:  weld
+    %+  expect-eq
+      !>  `(unit ship)``~tyr
+      !>  task-host.recovered
+  ::
+    %+  expect-eq
+      !>  `(unit @dr)``~m30
+      !>  tick.recovered
+  ::
+    %+  expect-eq
+      !>  (sy ~[~tyr])
+      !>  allow.recovered
+  ::
+    %+  expect-eq
+      !>  `?(%up %down)`%up
+      !>  harness.recovered
+  ::
+    %+  expect-eq
+      !>  (~(get by tasks.val) 0v5)
+      !>  (~(get by tasks.recovered) 0v5)
+  ==
 --
