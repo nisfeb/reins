@@ -257,4 +257,183 @@
     %+  expect-eq  !>(~)
     !>  (de-admin:reins [%o (malt ~[['action' [%s 'allow']] ['ship' [%s 'xyz']]])])
   ==
+::
+++  test-de-admin-task
+  ;:  weld
+    %+  expect-eq
+      !>  `(unit admin:reins)``[%set-task-host `~tyr]
+      !>  %-  de-admin:reins
+          :-  %o
+          %-  malt
+          ^-  (list [@t json])
+          ~[['action' [%s 'set-task-host']] ['host' [%s '~tyr']]]
+  ::
+    %+  expect-eq
+      !>  `(unit admin:reins)``[%set-task-host ~]
+      !>  %-  de-admin:reins
+          :-  %o
+          %-  malt
+          ^-  (list [@t json])
+          ~[['action' [%s 'set-task-host']] ['host' ~]]
+  ::
+    ::  exercises the @dr parser (slaw %dr) on a relative-date cord
+    %+  expect-eq
+      !>  `(unit admin:reins)``[%set-tick `~m30]
+      !>  %-  de-admin:reins
+          :-  %o
+          %-  malt
+          ^-  (list [@t json])
+          ~[['action' [%s 'set-tick']] ['interval' [%s '~m30']]]
+  ::
+    %+  expect-eq
+      !>  `(unit admin:reins)``[%set-tick ~]
+      !>  %-  de-admin:reins
+          :-  %o
+          %-  malt
+          ^-  (list [@t json])
+          ~[['action' [%s 'set-tick']] ['interval' ~]]
+  ::
+    ::  host field required: absent → reject
+    %+  expect-eq  !>(~)
+    !>  (de-admin:reins [%o (malt ~[['action' [%s 'set-task-host']]])])
+  ==
+::
+++  test-de-task-do
+  =/  asg=json
+    :-  %o
+    %-  malt
+    ^-  (list [@t json])
+    :~  ['device' [%s '~tyr']]
+        ['agent' [%s 'echo']]
+        ['model' [%s 'opus']]
+    ==
+  =/  add=json
+    :-  %o
+    %-  malt
+    ^-  (list [@t json])
+    :~  ['action' [%s 'add']]
+        ['project' [%s 'reins']]
+        ['item' [%s 'do the thing']]
+        ['assignee' asg]
+        ['cwd' [%s '/work']]
+    ==
+  =/  add-no-asg=json
+    :-  %o
+    %-  malt
+    ^-  (list [@t json])
+    :~  ['action' [%s 'add']]
+        ['project' [%s 'reins']]
+        ['item' [%s 'do the thing']]
+        ['cwd' [%s '/work']]
+    ==
+  =/  set-status=json
+    :-  %o
+    %-  malt
+    ^-  (list [@t json])
+    :~  ['action' [%s 'set-status']]
+        ['id' [%s (scot %uv 0v5)]]
+        ['status' [%s 'done']]
+    ==
+  =/  set-bad=json
+    :-  %o
+    %-  malt
+    ^-  (list [@t json])
+    :~  ['action' [%s 'set-status']]
+        ['id' [%s (scot %uv 0v5)]]
+        ['status' [%s 'frozen']]
+    ==
+  =/  del=json
+    :-  %o
+    %-  malt
+    ^-  (list [@t json])
+    ~[['action' [%s 'delete']] ['id' [%s (scot %uv 0v5)]]]
+  ;:  weld
+    %+  expect-eq
+      !>  ^-  (unit task-do:sur)
+          `[%add 'reins' 'do the thing' [~tyr ~.echo 'opus'] '/work']
+    !>  (de-task-do:reins add)
+  ::
+    %+  expect-eq  !>(~)
+    !>  (de-task-do:reins add-no-asg)
+  ::
+    %+  expect-eq
+      !>  `(unit task-do:sur)``[%set-status 0v5 %done]
+    !>  (de-task-do:reins set-status)
+  ::
+    %+  expect-eq  !>(~)
+    !>  (de-task-do:reins set-bad)
+  ::
+    %+  expect-eq
+      !>  `(unit task-do:sur)``[%delete 0v5]
+    !>  (de-task-do:reins del)
+  ==
+::
+++  test-en-task
+  =/  t=task:sur
+    :*  0v5  'reins'  'do the thing'  [~tyr ~.echo 'opus']  '/work'
+        %open  ~2020.1.1  ~tyr  ~  ~
+    ==
+  =/  jon  (en-task:reins t)
+  ?>  ?=([%o *] jon)
+  =/  m  p.jon
+  ;:  weld
+    %+  expect-eq  !>(`json`[%s (scot %uv 0v5)])  !>((~(got by m) 'id'))
+  ::
+    %+  expect-eq  !>(`json`[%s 'reins'])  !>((~(got by m) 'project'))
+  ::
+    %+  expect-eq  !>(`json`[%s 'open'])  !>((~(got by m) 'status'))
+  ::
+    ::  nested assignee object
+    %+  expect-eq
+      !>  `json`(en-assignee:reins [~tyr ~.echo 'opus'])
+    !>  (~(got by m) 'assignee')
+  ::
+    ::  empty units encode as json null (~)
+    %+  expect-eq  !>(`json`~)  !>((~(got by m) 'lastPrompted'))
+  ::
+    %+  expect-eq  !>(`json`~)  !>((~(got by m) 'session'))
+  ==
+::
+++  test-en-task-update
+  =/  t=task:sur
+    :*  0v5  'reins'  'do the thing'  [~tyr ~.echo 'opus']  '/work'
+        %open  ~2020.1.1  ~tyr  ~  ~
+    ==
+  =/  snap  (en-task-update:reins [%snapshot t])
+  =/  gone  (en-task-update:reins [%removed 0v5])
+  ?>  ?=([%o *] snap)
+  ?>  ?=([%o *] gone)
+  ;:  weld
+    %+  expect-eq  !>(`json`[%s 'snapshot'])  !>((~(got by p.snap) 'type'))
+  ::
+    %+  expect-eq  !>(`json`(en-task:reins t))  !>((~(got by p.snap) 'task'))
+  ::
+    %+  expect-eq  !>(`json`[%s 'removed'])  !>((~(got by p.gone) 'type'))
+  ::
+    %+  expect-eq  !>(`json`[%s (scot %uv 0v5)])  !>((~(got by p.gone) 'id'))
+  ==
+::
+::  the state-1 shape (incl. a populated task) must serialize losslessly —
+::  this is the on-save/on-load jam/cue path the migration relies on.
+++  test-state-jam-cue
+  =/  ses=session:sur
+    [[~zod 0v1] ~tyr ~.echo '/work' %running ~2020.1.1 ~ ~ 0]
+  =/  tsk=task:sur
+    [0v5 'reins' 'item' [~tyr ~.echo 'opus'] '/work' %open ~2020.1.1 ~tyr ~ ~]
+  =/  s1=*
+    :*  %1
+        (sy ~[~tyr])                                 ::  allow
+        `?(%up %down)`%up                            ::  harness
+        `(list agent-desc:sur)`~                     ::  inventory
+        (malt `(list [sid:sur session:sur])`~[[[~zod 0v1] ses]])   ::  hosted
+        `(map ship device:sur)`~                     ::  devices
+        `(map sid:sur session:sur)`~                 ::  mirrored
+        `(map @uv [ship (unit sid:sur) @da])`~       ::  pending
+        `(unit ship)``~tyr                           ::  task-host
+        `(unit @dr)``~m30                            ::  tick
+        (malt `(list [task-id:sur task:sur])`~[[0v5 tsk]])        ::  tasks
+    ==
+  %+  expect-eq
+    !>  s1
+    !>  (cue (jam s1))
 --

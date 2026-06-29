@@ -8,6 +8,8 @@
 +$  h-event  h-event:reins
 +$  command  command:reins
 +$  admin    admin:reins
++$  task-do      task-do:reins
++$  task-update  task-update:reins
 ::
 ++  en-env
   |=  [id=@t kind=@t body=json]
@@ -292,20 +294,142 @@
       %'end-session'
     `[%end-session u.s]
   ==
-::  +de-admin: client admin poke {action, ship}
+::  +de-admin: client admin poke {action, ...}
 ::
 ++  de-admin
   |=  jon=json
   ^-  (unit admin:reins)
   ?.  ?=([%o *] jon)  ~
-  =/  act  (so-at p.jon 'action')
-  =/  shp  (so-at p.jon 'ship')
-  ?:  |(?=(~ act) ?=(~ shp))  ~
-  ?~  who=(slaw %p (need shp))  ~
-  ?+  (need act)  ~
-    %'allow'         `[%allow u.who]
-    %'disallow'      `[%disallow u.who]
-    %'watch-device'  `[%watch-device u.who]
+  =/  m  p.jon
+  =/  act  (so-at m 'action')
+  ?~  act  ~
+  ?+    u.act  ~
+      ?(%'allow' %'disallow' %'watch-device')
+    =/  shp  (so-at m 'ship')
+    ?~  shp  ~
+    ?~  who=(slaw %p u.shp)  ~
+    ?-  u.act
+      %'allow'         `[%allow u.who]
+      %'disallow'      `[%disallow u.who]
+      %'watch-device'  `[%watch-device u.who]
+    ==
+  ::
+      %'set-task-host'
+    =/  hv  (~(get by m) 'host')
+    ?~  hv  ~                                ::  field required
+    ?~  u.hv  `[%set-task-host ~]            ::  explicit null clears the host
+    ?.  ?=([%s *] u.hv)  ~
+    ?~  who=(slaw %p p.u.hv)  ~
+    `[%set-task-host `u.who]
+  ::
+      %'set-tick'
+    =/  iv  (~(get by m) 'interval')
+    ?~  iv  ~                                ::  field required
+    ?~  u.iv  `[%set-tick ~]                 ::  explicit null clears the tick
+    ?.  ?=([%s *] u.iv)  ~
+    ?~  dr=(slaw %dr p.u.iv)  ~
+    `[%set-tick `u.dr]
+  ==
+::  +de-task-status: task-legal statuses only
+::
+++  de-task-status
+  |=  t=@t
+  ^-  (unit task-status:reins)
+  ?+  t  ~
+    %'open'       `%open
+    %'done'       `%done
+    %'cancelled'  `%cancelled
+  ==
+::  +de-assignee / +en-assignee: nested {device, agent, model} object
+::
+++  de-assignee
+  |=  jon=json
+  ^-  (unit assignee:reins)
+  ?.  ?=([%o *] jon)  ~
+  =/  m   p.jon
+  =/  dv  (so-at m 'device')
+  =/  ag  (so-at m 'agent')
+  =/  md  (so-at m 'model')
+  ?:  |(?=(~ dv) ?=(~ ag) ?=(~ md))  ~
+  ?~  shp=(slaw %p u.dv)  ~
+  ?.  ((sane %ta) u.ag)  ~
+  `[u.shp `@ta`u.ag u.md]
+::
+++  en-assignee
+  |=  a=assignee:reins
+  ^-  json
+  :-  %o
+  %-  malt
+  ^-  (list [@t json])
+  :~  ['device' [%s (scot %p device.a)]]
+      ['agent' [%s `@t`agent.a]]
+      ['model' [%s model.a]]
+  ==
+::  +de-task-do: client poke body — add / set-status / delete
+::
+++  de-task-do
+  |=  jon=json
+  ^-  (unit task-do:reins)
+  ?.  ?=([%o *] jon)  ~
+  =/  m  p.jon
+  =/  act  (so-at m 'action')
+  ?~  act  ~
+  ?+    u.act  ~
+      %'add'
+    =/  pr  (so-at m 'project')
+    =/  it  (so-at m 'item')
+    =/  cw  (so-at m 'cwd')
+    =/  as  (de-assignee (fall (~(get by m) 'assignee') ~))
+    ?:  |(?=(~ pr) ?=(~ it) ?=(~ cw) ?=(~ as))  ~
+    `[%add u.pr u.it u.as u.cw]
+  ::
+      %'set-status'
+    =/  id  (so-at m 'id')
+    =/  st  (so-at m 'status')
+    ?:  |(?=(~ id) ?=(~ st))  ~
+    ?~  tid=(slaw %uv u.id)  ~
+    ?~  tst=(de-task-status u.st)  ~
+    `[%set-status u.tid u.tst]
+  ::
+      %'delete'
+    =/  id  (so-at m 'id')
+    ?~  id  ~
+    ?~  tid=(slaw %uv u.id)  ~
+    `[%delete u.tid]
+  ==
+::  +en-task: task → json object (for scry)
+::
+++  en-task
+  |=  t=task:reins
+  ^-  json
+  :-  %o
+  %-  malt
+  ^-  (list [@t json])
+  :~  ['id' [%s (scot %uv id.t)]]
+      ['project' [%s project.t]]
+      ['item' [%s item.t]]
+      ['assignee' (en-assignee assignee.t)]
+      ['cwd' [%s cwd.t]]
+      ['status' [%s `@t`status.t]]
+      ['created' [%s (scot %da created.t)]]
+      ['creator' [%s (scot %p creator.t)]]
+      ['lastPrompted' ?~(last-prompted.t ~ [%s (scot %da u.last-prompted.t)])]
+      ['session' ?~(session.t ~ (en-sid u.session.t))]
+  ==
+::  +en-task-update: task-update → json fact body
+::
+++  en-task-update
+  |=  u=task-update:reins
+  ^-  json
+  :-  %o
+  %-  malt
+  ^-  (list [@t json])
+  ?-    -.u
+      %snapshot
+    ~[['type' [%s 'snapshot']] ['task' (en-task task.u)]]
+  ::
+      %removed
+    ~[['type' [%s 'removed']] ['id' [%s (scot %uv id.u)]]]
   ==
 ::  +en-devices: /x/devices scry body
 ::

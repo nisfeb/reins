@@ -7,7 +7,7 @@
 /-  reins
 /+  lib=reins, default-agent, dbug
 |%
-+$  versioned-state  $%(state-0)
++$  versioned-state  $%(state-0 state-1)
 +$  state-0
   $:  %0
       allow=(set ship)
@@ -18,10 +18,23 @@
       mirrored=(map sid:reins session:reins)
       pending=(map @uv [=ship sid=(unit sid:reins) deadline=@da])
   ==
++$  state-1
+  $:  %1
+      allow=(set ship)
+      harness=?(%up %down)
+      inventory=(list agent-desc:reins)
+      hosted=(map sid:reins session:reins)
+      devices=(map ship device:reins)
+      mirrored=(map sid:reins session:reins)
+      pending=(map @uv [=ship sid=(unit sid:reins) deadline=@da])
+      task-host=(unit ship)
+      tick=(unit @dr)
+      tasks=(map task-id:reins task:reins)
+  ==
 +$  card  card:agent:gall
 --
 %-  agent:dbug
-=|  state-0
+=|  state-1
 =*  state  -
 ^-  agent:gall
 =<
@@ -44,8 +57,25 @@
   ?~  old
     %-  (slog 'reins: state migration failed, reinitializing' ~)
     on-init
-  ?-  -.u.old
-    %0  [[%pass /lick %arvo %l %spin /'reins.sock']~ this(state u.old)]
+  =/  spin=(list card)  [%pass /lick %arvo %l %spin /'reins.sock']~
+  ?-    -.u.old
+      %1  [spin this(state u.old)]
+  ::
+      %0
+    =/  new=state-1
+      :*  %1
+          allow.u.old
+          harness.u.old
+          inventory.u.old
+          hosted.u.old
+          devices.u.old
+          mirrored.u.old
+          pending.u.old
+          ~                                 ::  task-host
+          ~                                 ::  tick
+          ~                                 ::  tasks
+      ==
+    [spin this(state new)]
   ==
 ::
 ++  on-poke
@@ -408,6 +438,10 @@
             %watch  /inventory
         ==
     ==
+  ::
+  ::  task-manager admin: parsed + typed now, wired in Task 2
+      %set-task-host  `state
+      %set-tick       `state
   ==
 ::  +handle-command: host role — a command for a session we host
 ::
