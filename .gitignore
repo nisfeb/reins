@@ -5,3 +5,4 @@ client/.gradle/
 client/build/
 client/composeApp/build/
 client/local.properties
+.superpowers/
