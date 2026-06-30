@@ -21,6 +21,7 @@ import okhttp3.OkHttpClient
 /** Navigation targets. A simple back stack of these lives in [App]. */
 sealed interface Screen {
     data object Devices : Screen
+    data object Tasks : Screen
     data class Agents(val ship: String) : Screen
     data class Session(val sid: Sid, val host: String, val title: String) : Screen
 }
@@ -92,6 +93,8 @@ private fun LoggedIn(
     val devices by store.devices.collectAsState()
     val inventoryByShip by store.inventoryByShip.collectAsState()
     val sessions by store.sessions.collectAsState()
+    val tasks by store.tasks.collectAsState()
+    val taskHost by store.taskHost.collectAsState()
 
     val backStack = remember { mutableStateListOf<Screen>(Screen.Devices) }
     val screen = backStack.last()
@@ -99,8 +102,12 @@ private fun LoggedIn(
     fun push(s: Screen) { backStack.add(s) }
     fun pop() { if (backStack.size > 1) backStack.removeAt(backStack.size - 1) }
 
-    // Always know our own local inventory for the "this machine" row.
-    androidx.compose.runtime.LaunchedEffect(Unit) { store.refreshInventory(null) }
+    // Always know our own local inventory for the "this machine" row, and keep
+    // the cluster task feed live for the whole logged-in session.
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        store.refreshInventory(null)
+        store.connectTasks()
+    }
 
     when (val s = screen) {
         is Screen.Devices -> DevicesScreen(
@@ -110,8 +117,30 @@ private fun LoggedIn(
             onRefresh = { store.refreshDevices() },
             onAddDevice = { store.addDevice(it) },
             onSelectDevice = { push(Screen.Agents(it)) },
+            onOpenTasks = { push(Screen.Tasks) },
             onLogout = onLogout,
         )
+        is Screen.Tasks -> {
+            // The agent picker needs each device's inventory; pull them on entry.
+            androidx.compose.runtime.LaunchedEffect(devices) {
+                store.refreshInventory(null)
+                devices.forEach { store.refreshInventory(it.ship) }
+            }
+            TasksScreen(
+                tasks = tasks,
+                devices = devices,
+                inventoryByShip = inventoryByShip,
+                taskHost = taskHost,
+                ourPatp = ourPatp,
+                onAdd = { p, i, a, c -> store.addTask(p, i, a, c) },
+                onMarkDone = { store.markDone(it) },
+                onCancel = { store.cancel(it) },
+                onDelete = { store.deleteTask(it) },
+                onSetTaskHost = { store.setTaskHost(it) },
+                onSetTick = { store.setTick(it) },
+                onBack = { pop() },
+            )
+        }
         is Screen.Agents -> AgentsScreen(
             deviceShip = s.ship,
             agents = inventoryByShip[s.ship],

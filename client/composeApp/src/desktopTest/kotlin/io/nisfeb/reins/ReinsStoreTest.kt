@@ -16,6 +16,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -431,6 +432,36 @@ class ReinsStoreTest {
         advanceUntilIdle()
         assertEquals("~tyr", store.taskHost.value?.host)
         assertTrue("setTaskHost(~tyr)" in feed.calls, feed.calls.toString())
+        store.dispose()
+    }
+
+    @Test
+    fun connectTasksSurfacesFeedErrorAndAllowsReconnect() = runTest {
+        // F4: a `/tasks` flow that drops must surface a degraded marker AND reset
+        // taskCollectJob so a later connectTasks re-subscribes (no silent freeze).
+        var opens = 0
+        val feed = object : SessionFeed {
+            override suspend fun openSession(sid: Sid): Flow<SessionUpdate> = emptyFlow()
+            override suspend fun sessionLog(sid: Sid, from: Long) = emptyList<LogEntry>()
+            override suspend fun do_(host: String, command: JsonObject) {}
+            override suspend fun admin(action: String, ship: String) {}
+            override suspend fun devices() = emptyList<Device>()
+            override suspend fun openTasks(): Flow<TaskUpdate> {
+                opens++
+                return flow { throw RuntimeException("tasks sse dropped") }
+            }
+        }
+        val store = ReinsStore(feed, testDispatcher(), controller)
+
+        store.connectTasks()
+        advanceUntilIdle()
+        val err = store.tasksError.value
+        assertTrue(err != null && "tasks sse dropped" in err, "expected tasks error, got $err")
+
+        // The job reset on termination, so a second connectTasks re-subscribes.
+        store.connectTasks()
+        advanceUntilIdle()
+        assertEquals(2, opens, "connectTasks should re-establish after the feed dropped")
         store.dispose()
     }
 

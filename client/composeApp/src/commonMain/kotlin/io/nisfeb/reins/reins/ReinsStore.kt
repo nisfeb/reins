@@ -114,6 +114,12 @@ class ReinsStore(
     private val _taskHost = MutableStateFlow<TaskHost?>(null)
     val taskHost: StateFlow<TaskHost?> = _taskHost.asStateFlow()
 
+    // Non-null degraded marker for the `/tasks` feed (F4): set when the
+    // subscription's flow drops so the UI can show the breakage and offer a
+    // reconnect instead of silently freezing the list.
+    private val _tasksError = MutableStateFlow<String?>(null)
+    val tasksError: StateFlow<String?> = _tasksError.asStateFlow()
+
     // The single `/tasks` collect job; [connectTasks] is idempotent.
     private var taskCollectJob: Job? = null
 
@@ -209,10 +215,21 @@ class ReinsStore(
     fun connectTasks() {
         if (taskCollectJob != null) return
         taskCollectJob = scope.launch {
-            val flow = feed.openTasks() // suspends until subscribed
-            _tasks.value = feed.tasks().associateBy { it.id }
-            _taskHost.value = feed.taskHost()
-            flow.collect { applyTaskUpdate(it) }
+            try {
+                val flow = feed.openTasks() // suspends until subscribed
+                _tasks.value = feed.tasks().associateBy { it.id }
+                _taskHost.value = feed.taskHost()
+                flow
+                    .catch { e -> // F4: surface SSE drops instead of freezing silently
+                        _tasksError.value = "feed error: ${e.message ?: e::class.simpleName}"
+                    }
+                    .collect { applyTaskUpdate(it) }
+            } finally {
+                // Reset so connectTasks can re-establish after the collect
+                // terminates (error/cancel). Runs on the single-threaded [scope]
+                // — the confinement contract holds.
+                taskCollectJob = null
+            }
         }
     }
 

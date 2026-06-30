@@ -2,15 +2,24 @@ package io.nisfeb.reins
 
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.runComposeUiTest
+import io.nisfeb.reins.reins.AgentDesc
+import io.nisfeb.reins.reins.Assignee
 import io.nisfeb.reins.reins.Device
 import io.nisfeb.reins.reins.OutputContent
 import io.nisfeb.reins.reins.SessionEvent
 import io.nisfeb.reins.reins.SessionUiState
+import io.nisfeb.reins.reins.Task
+import io.nisfeb.reins.reins.TaskHost
 import io.nisfeb.reins.ui.DevicesScreen
 import io.nisfeb.reins.ui.SessionScreen
+import io.nisfeb.reins.ui.TasksScreen
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.Timeout
@@ -47,12 +56,105 @@ class UiSmokeTest {
                 onRefresh = {},
                 onAddDevice = {},
                 onSelectDevice = {},
+                onOpenTasks = {},
                 onLogout = {},
             )
         }
         // The device's patp row and its harness badge are both shown.
         onNodeWithText("~tyr").assertIsDisplayed()
         onNodeWithText("harness up").assertIsDisplayed()
+    }
+
+    private fun seededTask(id: String, status: String = "open"): Task =
+        Task(
+            id = id, project = "reins", item = "ship the screen",
+            assignee = Assignee("~tyr", "echo", "opus"), cwd = "/tmp",
+            status = status, created = "~2026.6.29", creator = "~zod",
+            lastPrompted = null, session = null,
+        )
+
+    @Test
+    fun tasksScreenRendersSeededTask() = runComposeUiTest {
+        setContent {
+            TasksScreen(
+                tasks = mapOf("0v1" to seededTask("0v1")),
+                devices = listOf(Device("~tyr", true, "up")),
+                inventoryByShip = mapOf("~tyr" to listOf(AgentDesc("echo", "claude", "Echo", ""))),
+                taskHost = TaskHost("~tyr", "~m30"),
+                ourPatp = "~zod",
+                onAdd = { _, _, _, _ -> },
+                onMarkDone = {},
+                onCancel = {},
+                onDelete = {},
+                onSetTaskHost = {},
+                onSetTick = {},
+                onBack = {},
+            )
+        }
+        // The list sits below the host control + add form in one LazyColumn, so
+        // scroll it into view first. The grouping header, the item text, and the
+        // assignee string then all show.
+        onNode(hasScrollAction()).performScrollToNode(hasText("ship the screen"))
+        onNodeWithText("reins").assertIsDisplayed()
+        onNodeWithText("ship the screen").assertIsDisplayed()
+        onNodeWithText("~tyr · echo · opus").assertIsDisplayed()
+    }
+
+    @Test
+    fun tasksScreenAddFormInvokesOnAdd() = runComposeUiTest {
+        var added: Assignee? = null
+        var addedItem: String? = null
+        setContent {
+            TasksScreen(
+                tasks = emptyMap(),
+                devices = listOf(Device("~tyr", true, "up")),
+                inventoryByShip = mapOf("~zod" to listOf(AgentDesc("echo", "claude", "Echo", ""))),
+                taskHost = null,
+                ourPatp = "~zod",
+                onAdd = { _, item, assignee, _ -> addedItem = item; added = assignee },
+                onMarkDone = {},
+                onCancel = {},
+                onDelete = {},
+                onSetTaskHost = {},
+                onSetTick = {},
+                onBack = {},
+            )
+        }
+        // Type an item, pick the agent (device defaults to ourPatp = ~zod), submit.
+        // The agent picker button shows "—" until a choice is made; clicking it
+        // opens the dropdown of agents for the selected device.
+        onNodeWithText("item").performTextInput("do the thing")
+        onNodeWithText("—").performClick() // opens the (only blank) agent picker
+        onNodeWithText("echo").performClick() // selects the only agent
+        onNodeWithText("Add task").performClick()
+
+        assertEquals("do the thing", addedItem)
+        assertEquals(Assignee("~zod", "echo", ""), added)
+    }
+
+    @Test
+    fun tasksScreenMarkDoneInvokesCallback() = runComposeUiTest {
+        var doneId: String? = null
+        setContent {
+            TasksScreen(
+                tasks = mapOf("0v1" to seededTask("0v1", "open")),
+                devices = emptyList(),
+                inventoryByShip = emptyMap(),
+                taskHost = null,
+                ourPatp = "~zod",
+                onAdd = { _, _, _, _ -> },
+                onMarkDone = { doneId = it },
+                onCancel = {},
+                onDelete = {},
+                onSetTaskHost = {},
+                onSetTick = {},
+                onBack = {},
+            )
+        }
+        assertNull(doneId)
+        onNode(hasScrollAction()).performScrollToNode(hasText("Mark done"))
+        onNodeWithText("Mark done").performClick()
+        assertEquals("0v1", doneId)
     }
 
     @Test
