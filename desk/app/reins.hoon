@@ -101,6 +101,16 @@
     ?>  =(our.bowl src.bowl)
     =^  cards  state  (handle-do:hc !<(do:reins vase))
     [cards this]
+  ::
+      %reins-task-do
+    ?>  =(our.bowl src.bowl)
+    =^  cards  state  (route-task-do:hc !<(task-do:reins vase))
+    [cards this]
+  ::
+      %reins-task
+    ?>  (allowed:hc src.bowl)
+    =^  cards  state  (handle-task-do:hc src.bowl !<(task-do:reins vase))
+    [cards this]
   ==
 ::
 ++  on-watch
@@ -128,6 +138,14 @@
     |=  [seq=@ud e=event:reins]
     ^-  card
     [%give %fact ~ %reins-update !>(`update:reins`[s seq e])]
+  ::
+      [%tasks ~]
+    ?>  (allowed:hc src.bowl)
+    :_  this                        ::  replay every task as a snapshot
+    %+  turn  ~(val by tasks)
+    |=  t=task:reins
+    ^-  card
+    [%give %fact ~ %reins-task-update !>(`task-update:reins`[%snapshot t])]
   ==
 ++  on-leave  on-leave:def
 ++  on-peek
@@ -162,6 +180,23 @@
         ['cwd' [%s cwd.s]]
         ['status' [%s `@t`status.s]]
         ['events' (numb:enjs:format next-seq.s)]
+    ==
+  ::
+      [%x %tasks ~]
+    :^  ~  ~  %json
+    !>  ^-  json
+    :-  %a
+    %+  turn  ~(val by tasks)
+    |=(t=task:reins (en-task:lib t))
+  ::
+      [%x %task-host ~]
+    :^  ~  ~  %json
+    !>  ^-  json
+    :-  %o
+    %-  malt
+    ^-  (list [@t json])
+    :~  ['host' ?~(task-host ~ [%s (scot %p u.task-host)])]
+        ['tick' ?~(tick ~ [%s (scot %dr u.tick)])]
     ==
   ::
       [%x %session who=@ key=@ %log from=@ ~]
@@ -224,6 +259,25 @@
         %fact
       ?.  =(%reins-update p.cage.sign)  `this
       =^  cards  state  (mirror-event:hc !<(update:reins q.cage.sign))
+      [cards this]
+    ::
+        %poke-ack  `this
+    ==
+  ::
+      [%tasks ~]
+    ?-    -.sign
+        %watch-ack
+      ?~  p.sign  `this
+      ::  task-host refused: clear the mirror
+      %-  (slog 'reins: task-host refused subscription' ~)
+      `this(tasks ~)
+    ::
+        %kick
+      `this(tasks ~)                        ::  lost the host: clear mirror
+    ::
+        %fact
+      ?.  =(%reins-task-update p.cage.sign)  `this
+      =^  cards  state  (mirror-task:hc !<(task-update:reins q.cage.sign))
       [cards this]
     ::
         %poke-ack  `this
@@ -439,9 +493,26 @@
         ==
     ==
   ::
-  ::  task-manager admin: parsed + typed now, wired in Task 2
-      %set-task-host  `state
-      %set-tick       `state
+  ::  task-manager admin: designate who owns the synced task list.
+  ::  remote host → subscribe to its /tasks; cleared/changed → leave the
+  ::  old one + reset the mirror. (loop arming / %set-tick is Task 3.)
+      %set-task-host
+    ?:  =(task-host host.act)  `state       ::  no-op
+    =/  leave=(list card)
+      ?~  task-host  ~
+      ?:  =(u.task-host our.bowl)  ~         ::  we were host: nothing to leave
+      [%pass [%tasks ~] %agent [u.task-host %reins] %leave ~]~
+    =/  watch=(list card)
+      ?~  host.act  ~
+      ?:  =(u.host.act our.bowl)  ~          ::  we are host: no subscription
+      [%pass [%tasks ~] %agent [u.host.act %reins] %watch /tasks]~
+    =/  new-tasks=(map task-id:reins task:reins)
+      ?~  host.act               ~          ::  cleared
+      ?:  =(u.host.act our.bowl)  tasks      ::  we are host: keep our list
+      ~                                      ::  remote host: reset the mirror
+    [(weld leave watch) state(task-host host.act, tasks new-tasks)]
+  ::
+      %set-tick  `state
   ==
 ::  +handle-command: host role — a command for a session we host
 ::
@@ -545,4 +616,70 @@
     ==
   :_  state(mirrored (~(put by mirrored) s new))
   [%give %fact ~[(sess-path s)] %reins-update !>(upd)]~
+::  +emit-task: fact a task-update to /tasks subscribers
+::
+++  emit-task
+  |=  upd=task-update:reins
+  ^-  card
+  [%give %fact ~[/tasks] %reins-task-update !>(upd)]
+::  +handle-task-do: host role — apply a mutation to the authoritative list
+::
+++  handle-task-do
+  |=  [from=ship act=task-do:reins]
+  ^-  (quip card _state)
+  ?-    -.act
+      %add
+    =/  id=task-id:reins  (sham [eny.bowl now.bowl project.act item.act])
+    =/  new=task:reins
+      :*  id
+          project.act
+          item.act
+          assignee.act
+          cwd.act
+          %open
+          now.bowl
+          from                              ::  creator
+          ~                                 ::  last-prompted
+          ~                                 ::  session
+      ==
+    :_  state(tasks (~(put by tasks) id new))
+    [(emit-task [%snapshot new])]~
+  ::
+      %set-status
+    =/  cur  (~(get by tasks) id.act)
+    ?~  cur  ~|('reins: no such task' !!)    ::  unknown id → nack
+    =/  new=task:reins  u.cur(status status.act)
+    :_  state(tasks (~(put by tasks) id.act new))
+    [(emit-task [%snapshot new])]~
+  ::
+      %delete
+    ?.  (~(has by tasks) id.act)  ~|('reins: no such task' !!)
+    :_  state(tasks (~(del by tasks) id.act))
+    [(emit-task [%removed id.act])]~
+  ==
+::  +route-task-do: controller role — apply locally if host, else forward
+::
+++  route-task-do
+  |=  act=task-do:reins
+  ^-  (quip card _state)
+  ?~  task-host  ~|('reins: no task-host set' !!)
+  ?:  =(u.task-host our.bowl)
+    (handle-task-do our.bowl act)           ::  we own the list
+  :_  state                                 ::  forward to the host, allow-gated
+  :~  :*  %pass  /task  %agent  [u.task-host %reins]
+          %poke  %reins-task  !>(act)
+      ==
+  ==
+::  +mirror-task: controller side — apply a remote snapshot/removed + re-fact
+::
+++  mirror-task
+  |=  upd=task-update:reins
+  ^-  (quip card _state)
+  =/  new-tasks=(map task-id:reins task:reins)
+    ?-  -.upd
+      %snapshot  (~(put by tasks) id.task.upd task.upd)
+      %removed   (~(del by tasks) id.upd)
+    ==
+  :_  state(tasks new-tasks)
+  [(emit-task upd)]~                         ::  re-fact to local /tasks watchers
 --
