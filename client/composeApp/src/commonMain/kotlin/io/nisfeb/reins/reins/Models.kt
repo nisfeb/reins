@@ -54,6 +54,38 @@ sealed interface SessionEvent {
 /** A `reins-update` fact: a sequenced event for a session. */
 data class SessionUpdate(val sid: Sid, val seq: Long, val event: SessionEvent)
 
+/** Who a task is dispatched to: a device, the agent on it, and the model. */
+@Serializable
+data class Assignee(val device: String, val agent: String, val model: String)
+
+/**
+ * A cluster task. From `/x/tasks` (and the `task` of a snapshot fact). Date
+ * fields ([created], [lastPrompted]) are the ship's `@da`/`@dr` cords verbatim;
+ * the client treats them as opaque strings. [lastPrompted] and [session] are
+ * null until the task is first dispatched.
+ */
+data class Task(
+    val id: String,
+    val project: String,
+    val item: String,
+    val assignee: Assignee,
+    val cwd: String,
+    val status: String,
+    val created: String,
+    val creator: String,
+    val lastPrompted: String?,
+    val session: Sid?,
+)
+
+/** A `reins-task-update` fact: a task snapshot (upsert by id) or a removal. */
+sealed interface TaskUpdate {
+    data class Snapshot(val task: Task) : TaskUpdate
+    data class Removed(val id: String) : TaskUpdate
+}
+
+/** The cluster's task host + tick interval. From `/x/task-host`; both nullable. */
+data class TaskHost(val host: String?, val tick: String?)
+
 /** A single entry from `/x/session/<ship>/<key>/log/<from>` (no sid — implied by path). */
 data class LogEntry(val seq: Long, val event: SessionEvent)
 

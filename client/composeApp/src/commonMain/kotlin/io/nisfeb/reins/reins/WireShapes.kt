@@ -62,6 +62,38 @@ fun endSession(sid: Sid): JsonObject = buildJsonObject {
 }
 
 // ---------------------------------------------------------------------------
+// Builders — reins-task-do
+// ---------------------------------------------------------------------------
+
+private fun assigneeObject(a: Assignee): JsonObject = buildJsonObject {
+    put("device", a.device)
+    put("agent", a.agent)
+    put("model", a.model)
+}
+
+/** `{"action":"add","project":…,"item":…,"assignee":{…},"cwd":…}`. */
+fun taskAdd(project: String, item: String, assignee: Assignee, cwd: String): JsonObject = buildJsonObject {
+    put("action", "add")
+    put("project", project)
+    put("item", item)
+    put("assignee", assigneeObject(assignee))
+    put("cwd", cwd)
+}
+
+/** `{"action":"set-status","id":…,"status":"open"|"done"|"cancelled"}`. */
+fun taskSetStatus(id: String, status: String): JsonObject = buildJsonObject {
+    put("action", "set-status")
+    put("id", id)
+    put("status", status)
+}
+
+/** `{"action":"delete","id":…}`. */
+fun taskDelete(id: String): JsonObject = buildJsonObject {
+    put("action", "delete")
+    put("id", id)
+}
+
+// ---------------------------------------------------------------------------
 // Builders — reins-admin
 // ---------------------------------------------------------------------------
 
@@ -69,6 +101,22 @@ fun endSession(sid: Sid): JsonObject = buildJsonObject {
 fun adminAction(action: String, ship: String): JsonObject = buildJsonObject {
     put("action", action)
     put("ship", ship)
+}
+
+/**
+ * `{"action":"set-task-host","host":…|null}`. The `host` field is REQUIRED by
+ * the ship even when null — explicit null clears the host — so it is always
+ * written ([put] with a null String emits JSON null).
+ */
+fun adminSetTaskHost(host: String?): JsonObject = buildJsonObject {
+    put("action", "set-task-host")
+    put("host", host)
+}
+
+/** `{"action":"set-tick","interval":…|null}`. Explicit null clears the tick. */
+fun adminSetTick(interval: String?): JsonObject = buildJsonObject {
+    put("action", "set-tick")
+    put("interval", interval)
 }
 
 // ---------------------------------------------------------------------------
@@ -183,4 +231,53 @@ fun parseLogEntries(el: JsonElement): List<LogEntry> {
         val event = parseEvent(o["event"] ?: return@mapNotNull null)
         LogEntry(seq, event)
     }
+}
+
+// ---------------------------------------------------------------------------
+// Parsers — tasks
+// ---------------------------------------------------------------------------
+
+private fun parseAssignee(el: JsonElement?): Assignee? {
+    val o = el.obj() ?: return null
+    val device = o["device"].asStr() ?: return null
+    val agent = o["agent"].asStr() ?: return null
+    val model = o["model"].asStr() ?: return null
+    return Assignee(device, agent, model)
+}
+
+/** Parse a single task object (scry element / snapshot `task`). Null on malformed. */
+fun parseTask(el: JsonElement?): Task? {
+    val o = el.obj() ?: return null
+    val id = o["id"].asStr() ?: return null
+    val project = o["project"].asStr() ?: return null
+    val item = o["item"].asStr() ?: return null
+    val assignee = parseAssignee(o["assignee"]) ?: return null
+    val cwd = o["cwd"].asStr() ?: return null
+    val status = o["status"].asStr() ?: return null
+    val created = o["created"].asStr() ?: return null
+    val creator = o["creator"].asStr() ?: return null
+    // null when the field is JSON null or absent.
+    val lastPrompted = o["lastPrompted"].asStr()
+    val session = parseSid(o["session"])
+    return Task(id, project, item, assignee, cwd, status, created, creator, lastPrompted, session)
+}
+
+/** Parse `/x/tasks`: JSON array of task objects. Empty list on malformed. */
+fun parseTasks(el: JsonElement): List<Task> =
+    el.arr()?.mapNotNull { parseTask(it) } ?: emptyList()
+
+/** Parse a `reins-task-update` fact: `{"type":"snapshot","task":{…}}` or `{"type":"removed","id":…}`. Null if malformed. */
+fun parseTaskUpdate(el: JsonElement): TaskUpdate? {
+    val o = el.obj() ?: return null
+    return when (o["type"].asStr()) {
+        "snapshot" -> parseTask(o["task"])?.let { TaskUpdate.Snapshot(it) }
+        "removed" -> o["id"].asStr()?.let { TaskUpdate.Removed(it) }
+        else -> null
+    }
+}
+
+/** Parse `/x/task-host`: `{"host":…|null,"tick":…|null}`. Both null on malformed. */
+fun parseTaskHost(el: JsonElement): TaskHost {
+    val o = el.obj() ?: return TaskHost(null, null)
+    return TaskHost(o["host"].asStr(), o["tick"].asStr())
 }

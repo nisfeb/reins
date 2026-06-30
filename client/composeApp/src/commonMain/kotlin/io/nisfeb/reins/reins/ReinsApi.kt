@@ -90,6 +90,12 @@ class ReinsApi(private val session: UrbitSession) : SessionFeed {
             channel.scry("reins", "/session/${sid.controller}/${sid.key}/log/$from"),
         )
 
+    override suspend fun tasks(): List<Task> =
+        parseTasks(channel.scry("reins", "/tasks"))
+
+    override suspend fun taskHost(): TaskHost =
+        parseTaskHost(channel.scry("reins", "/task-host"))
+
     // -- Pokes --------------------------------------------------------------
 
     /** Poke `reins-do`: wraps [command] for [host] in the reins-do envelope. */
@@ -100,6 +106,31 @@ class ReinsApi(private val session: UrbitSession) : SessionFeed {
     /** Poke `reins-admin`: `{action, ship}`. */
     override suspend fun admin(action: String, ship: String) {
         channel.poke("reins", "reins-admin", adminAction(action, ship))
+    }
+
+    /** Poke `reins-task-do`: add a new task. */
+    override suspend fun addTask(project: String, item: String, assignee: Assignee, cwd: String) {
+        channel.poke("reins", "reins-task-do", taskAdd(project, item, assignee, cwd))
+    }
+
+    /** Poke `reins-task-do`: set a task's status (`open`/`done`/`cancelled`). */
+    override suspend fun setTaskStatus(id: String, status: String) {
+        channel.poke("reins", "reins-task-do", taskSetStatus(id, status))
+    }
+
+    /** Poke `reins-task-do`: delete a task. */
+    override suspend fun deleteTask(id: String) {
+        channel.poke("reins", "reins-task-do", taskDelete(id))
+    }
+
+    /** Poke `reins-admin`: designate (or, with null, clear) the task host. */
+    override suspend fun setTaskHost(host: String?) {
+        channel.poke("reins", "reins-admin", adminSetTaskHost(host))
+    }
+
+    /** Poke `reins-admin`: set (or, with null, clear) the dispatch tick interval. */
+    override suspend fun setTick(interval: String?) {
+        channel.poke("reins", "reins-admin", adminSetTick(interval))
     }
 
     // -- Subscription -------------------------------------------------------
@@ -121,6 +152,18 @@ class ReinsApi(private val session: UrbitSession) : SessionFeed {
         return sharedEvents
             .mapNotNull { parseUpdate(factPayload(it.body) ?: return@mapNotNull null) }
             .filter { it.sid == sid }
+    }
+
+    /**
+     * Subscribe to `/tasks`, AWAIT the subscribe PUT, then return a flow of its
+     * decoded `reins-task-update` facts. Like [openSession] it filters the
+     * SHARED event stream (F1) — `reins-task-update` facts decode via
+     * [parseTaskUpdate]; non-task facts yield null and are dropped.
+     */
+    override suspend fun openTasks(): Flow<TaskUpdate> {
+        channel.subscribe("reins", "/tasks")
+        return sharedEvents
+            .mapNotNull { parseTaskUpdate(factPayload(it.body) ?: return@mapNotNull null) }
     }
 
     /**

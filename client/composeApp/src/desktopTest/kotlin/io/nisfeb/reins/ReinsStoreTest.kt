@@ -1,5 +1,6 @@
 package io.nisfeb.reins
 
+import io.nisfeb.reins.reins.Assignee
 import io.nisfeb.reins.reins.Device
 import io.nisfeb.reins.reins.LogEntry
 import io.nisfeb.reins.reins.OutputContent
@@ -8,6 +9,9 @@ import io.nisfeb.reins.reins.SessionEvent
 import io.nisfeb.reins.reins.SessionFeed
 import io.nisfeb.reins.reins.SessionUpdate
 import io.nisfeb.reins.reins.Sid
+import io.nisfeb.reins.reins.Task
+import io.nisfeb.reins.reins.TaskHost
+import io.nisfeb.reins.reins.TaskUpdate
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -65,7 +69,50 @@ class ReinsStoreTest {
             calls.add("devices")
             return deviceResponse
         }
+
+        // -- tasks --
+        val taskFeed = MutableSharedFlow<TaskUpdate>(extraBufferCapacity = 64)
+        var tasksResponse: List<Task> = emptyList()
+        var taskHostResponse: TaskHost = TaskHost(null, null)
+
+        override suspend fun openTasks(): Flow<TaskUpdate> {
+            calls.add("openTasks")
+            return taskFeed
+        }
+
+        override suspend fun tasks(): List<Task> {
+            calls.add("tasks")
+            return tasksResponse
+        }
+
+        override suspend fun taskHost(): TaskHost {
+            calls.add("taskHost")
+            return taskHostResponse
+        }
+
+        override suspend fun addTask(project: String, item: String, assignee: Assignee, cwd: String) {
+            calls.add("addTask($project,$item,$cwd)")
+        }
+
+        override suspend fun setTaskStatus(id: String, status: String) {
+            calls.add("setTaskStatus($id,$status)")
+        }
+
+        override suspend fun deleteTask(id: String) {
+            calls.add("deleteTask($id)")
+        }
+
+        override suspend fun setTaskHost(host: String?) {
+            calls.add("setTaskHost($host)")
+        }
+
+        override suspend fun setTick(interval: String?) {
+            calls.add("setTick($interval)")
+        }
     }
+
+    private fun task(id: String, status: String = "open"): Task =
+        Task(id, "reins", "item-$id", Assignee("~tyr", "echo", "opus"), "/tmp", status, "~2026.6.29", "~tyr", null, null)
 
     private fun output(text: String): SessionEvent =
         SessionEvent.Output(OutputContent.Text(text))
@@ -274,6 +321,127 @@ class ReinsStoreTest {
         store.refreshDevices()
         advanceUntilIdle()
         assertEquals(listOf(Device("~bus", true, "claude")), store.devices.value)
+        store.dispose()
+    }
+
+    // -- tasks (Task 4) -----------------------------------------------------
+
+    @Test
+    fun connectTasksSeedsFromScries() = runTest {
+        val feed = FakeFeed()
+        feed.tasksResponse = listOf(task("0v1"), task("0v2"))
+        feed.taskHostResponse = TaskHost("~tyr", "~m30")
+        val store = newStore(feed)
+
+        store.connectTasks()
+        advanceUntilIdle()
+
+        assertEquals(setOf("0v1", "0v2"), store.tasks.value.keys)
+        assertEquals(TaskHost("~tyr", "~m30"), store.taskHost.value)
+        // subscribe precedes the seed scry (subscribe replays the task set).
+        assertTrue(feed.calls.indexOf("openTasks") < feed.calls.indexOf("tasks"), feed.calls.toString())
+        store.dispose()
+    }
+
+    @Test
+    fun connectTasksIsIdempotent() = runTest {
+        val feed = FakeFeed()
+        val store = newStore(feed)
+
+        store.connectTasks()
+        advanceUntilIdle()
+        store.connectTasks()
+        advanceUntilIdle()
+
+        assertEquals(1, feed.calls.count { it == "openTasks" }, feed.calls.toString())
+        store.dispose()
+    }
+
+    @Test
+    fun snapshotUpsertsTask() = runTest {
+        val feed = FakeFeed()
+        val store = newStore(feed)
+        store.connectTasks()
+        advanceUntilIdle()
+
+        feed.taskFeed.emit(TaskUpdate.Snapshot(task("0v1", "open")))
+        advanceUntilIdle()
+        assertEquals("open", store.tasks.value["0v1"]?.status)
+
+        // Re-snapshot same id updates in place (idempotent by id, no duplicate).
+        feed.taskFeed.emit(TaskUpdate.Snapshot(task("0v1", "done")))
+        advanceUntilIdle()
+        assertEquals(1, store.tasks.value.size)
+        assertEquals("done", store.tasks.value["0v1"]?.status)
+        store.dispose()
+    }
+
+    @Test
+    fun removedDeletesTask() = runTest {
+        val feed = FakeFeed()
+        feed.tasksResponse = listOf(task("0v1"))
+        val store = newStore(feed)
+        store.connectTasks()
+        advanceUntilIdle()
+        assertEquals(setOf("0v1"), store.tasks.value.keys)
+
+        feed.taskFeed.emit(TaskUpdate.Removed("0v1"))
+        advanceUntilIdle()
+        assertTrue(store.tasks.value.isEmpty())
+        store.dispose()
+    }
+
+    @Test
+    fun addTaskCallsFeed() = runTest {
+        val feed = FakeFeed()
+        val store = newStore(feed)
+        store.addTask("reins", "ship it", Assignee("~tyr", "echo", "opus"), "/tmp")
+        advanceUntilIdle()
+        assertTrue("addTask(reins,ship it,/tmp)" in feed.calls, feed.calls.toString())
+        store.dispose()
+    }
+
+    @Test
+    fun markDoneAndCancelMapToSetStatus() = runTest {
+        val feed = FakeFeed()
+        val store = newStore(feed)
+        store.markDone("0v1")
+        store.cancel("0v2")
+        advanceUntilIdle()
+        assertTrue("setTaskStatus(0v1,done)" in feed.calls, feed.calls.toString())
+        assertTrue("setTaskStatus(0v2,cancelled)" in feed.calls, feed.calls.toString())
+        store.dispose()
+    }
+
+    @Test
+    fun deleteTaskCallsFeed() = runTest {
+        val feed = FakeFeed()
+        val store = newStore(feed)
+        store.deleteTask("0v1")
+        advanceUntilIdle()
+        assertTrue("deleteTask(0v1)" in feed.calls, feed.calls.toString())
+        store.dispose()
+    }
+
+    @Test
+    fun setTaskHostOptimisticallyUpdatesAndCallsFeed() = runTest {
+        val feed = FakeFeed()
+        val store = newStore(feed)
+        store.setTaskHost("~tyr")
+        advanceUntilIdle()
+        assertEquals("~tyr", store.taskHost.value?.host)
+        assertTrue("setTaskHost(~tyr)" in feed.calls, feed.calls.toString())
+        store.dispose()
+    }
+
+    @Test
+    fun setTickOptimisticallyUpdatesAndCallsFeed() = runTest {
+        val feed = FakeFeed()
+        val store = newStore(feed)
+        store.setTick("~m30")
+        advanceUntilIdle()
+        assertEquals("~m30", store.taskHost.value?.tick)
+        assertTrue("setTick(~m30)" in feed.calls, feed.calls.toString())
         store.dispose()
     }
 }

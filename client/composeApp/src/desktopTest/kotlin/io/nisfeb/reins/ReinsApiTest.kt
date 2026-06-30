@@ -1,6 +1,7 @@
 package io.nisfeb.reins
 
 import io.nisfeb.reins.net.loggedInSession
+import io.nisfeb.reins.reins.Assignee
 import io.nisfeb.reins.reins.ReinsApi
 import io.nisfeb.reins.reins.Sid
 import io.nisfeb.reins.reins.adminAction
@@ -285,6 +286,155 @@ class ReinsApiTest {
         assertEquals("~bus", json["ship"]!!.jsonPrimitive.content)
         // Sanity: the builder we mirror produces the same shape.
         assertEquals(adminAction("allow", "~bus"), json)
+    }
+
+    // -- tasks (Task 4) -----------------------------------------------------
+
+    @Test
+    fun tasksHitsScryPathAndParses() = runTest {
+        server.enqueue(
+            MockResponse().setBody(
+                """[{"id":"0v4.cr3v0","project":"reins","item":"ship it",""" +
+                    """"assignee":{"device":"~tyr","agent":"echo","model":"opus"},""" +
+                    """"cwd":"/tmp","status":"open","created":"~2026.6.29","creator":"~tyr",""" +
+                    """"lastPrompted":null,"session":null}]""",
+            ),
+        )
+        val tasks = api.tasks()
+        assertEquals(1, tasks.size)
+        assertEquals("0v4.cr3v0", tasks[0].id)
+        assertEquals(Assignee("~tyr", "echo", "opus"), tasks[0].assignee)
+
+        val req = server.takeRequest()
+        assertEquals("/~/scry/reins/tasks.json", req.path)
+    }
+
+    @Test
+    fun taskHostHitsScryPathAndParses() = runTest {
+        server.enqueue(MockResponse().setBody("""{"host":"~tyr","tick":"~m30"}"""))
+        val th = api.taskHost()
+        assertEquals("~tyr", th.host)
+        assertEquals("~m30", th.tick)
+
+        val req = server.takeRequest()
+        assertEquals("/~/scry/reins/task-host.json", req.path)
+    }
+
+    @Test
+    fun addTaskPutsReinsTaskDoEnvelope() = runTest {
+        server.enqueue(MockResponse().setResponseCode(204))
+        api.addTask("reins", "ship it", Assignee("~tyr", "echo", "opus"), "/tmp")
+
+        val req = server.takeRequest()
+        assertEquals("PUT", req.method)
+        val msg = soleMessage(req.body.readUtf8())
+        assertEquals("poke", msg["action"]!!.jsonPrimitive.content)
+        assertEquals("reins", msg["app"]!!.jsonPrimitive.content)
+        assertEquals("reins-task-do", msg["mark"]!!.jsonPrimitive.content)
+        val json = msg["json"] as JsonObject
+        assertEquals("add", json["action"]!!.jsonPrimitive.content)
+        assertEquals("reins", json["project"]!!.jsonPrimitive.content)
+        assertEquals("ship it", json["item"]!!.jsonPrimitive.content)
+        assertEquals("/tmp", json["cwd"]!!.jsonPrimitive.content)
+        val assignee = json["assignee"] as JsonObject
+        assertEquals("~tyr", assignee["device"]!!.jsonPrimitive.content)
+        assertEquals("echo", assignee["agent"]!!.jsonPrimitive.content)
+        assertEquals("opus", assignee["model"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun setTaskStatusPutsReinsTaskDoEnvelope() = runTest {
+        server.enqueue(MockResponse().setResponseCode(204))
+        api.setTaskStatus("0v4.cr3v0", "done")
+
+        val req = server.takeRequest()
+        val msg = soleMessage(req.body.readUtf8())
+        assertEquals("reins-task-do", msg["mark"]!!.jsonPrimitive.content)
+        val json = msg["json"] as JsonObject
+        assertEquals("set-status", json["action"]!!.jsonPrimitive.content)
+        assertEquals("0v4.cr3v0", json["id"]!!.jsonPrimitive.content)
+        assertEquals("done", json["status"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun deleteTaskPutsReinsTaskDoEnvelope() = runTest {
+        server.enqueue(MockResponse().setResponseCode(204))
+        api.deleteTask("0v4.cr3v0")
+
+        val req = server.takeRequest()
+        val msg = soleMessage(req.body.readUtf8())
+        assertEquals("reins-task-do", msg["mark"]!!.jsonPrimitive.content)
+        val json = msg["json"] as JsonObject
+        assertEquals("delete", json["action"]!!.jsonPrimitive.content)
+        assertEquals("0v4.cr3v0", json["id"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun setTaskHostPutsReinsAdminEnvelope() = runTest {
+        server.enqueue(MockResponse().setResponseCode(204))
+        api.setTaskHost("~tyr")
+
+        val req = server.takeRequest()
+        val msg = soleMessage(req.body.readUtf8())
+        assertEquals("reins-admin", msg["mark"]!!.jsonPrimitive.content)
+        val json = msg["json"] as JsonObject
+        assertEquals("set-task-host", json["action"]!!.jsonPrimitive.content)
+        assertEquals("~tyr", json["host"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun setTaskHostNullPutsJsonNull() = runTest {
+        server.enqueue(MockResponse().setResponseCode(204))
+        api.setTaskHost(null)
+
+        val req = server.takeRequest()
+        val msg = soleMessage(req.body.readUtf8())
+        val json = msg["json"] as JsonObject
+        assertEquals("set-task-host", json["action"]!!.jsonPrimitive.content)
+        // host present and JSON null (the ship requires the field even to clear).
+        assertTrue(json.containsKey("host"), json.toString())
+        assertTrue(json["host"] is kotlinx.serialization.json.JsonNull, json.toString())
+    }
+
+    @Test
+    fun setTickPutsReinsAdminEnvelope() = runTest {
+        server.enqueue(MockResponse().setResponseCode(204))
+        api.setTick("~m30")
+
+        val req = server.takeRequest()
+        val msg = soleMessage(req.body.readUtf8())
+        assertEquals("reins-admin", msg["mark"]!!.jsonPrimitive.content)
+        val json = msg["json"] as JsonObject
+        assertEquals("set-tick", json["action"]!!.jsonPrimitive.content)
+        assertEquals("~m30", json["interval"]!!.jsonPrimitive.content)
+    }
+
+    // Real-time runBlocking: the SSE stream runs on real Dispatchers.IO threads.
+    @Test
+    fun openTasksEmitsParsedSnapshot() = runBlocking {
+        val fact = """{"id":1,"response":"diff","mark":"reins-task-update","json":{""" +
+            """"type":"snapshot","task":{"id":"0v4.cr3v0","project":"reins","item":"ship it",""" +
+            """"assignee":{"device":"~tyr","agent":"echo","model":"opus"},""" +
+            """"cwd":"/tmp","status":"open","created":"~2026.6.29","creator":"~tyr",""" +
+            """"lastPrompted":null,"session":null}}}"""
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                if (request.method == "GET") {
+                    MockResponse()
+                        .setHeader("Content-Type", "text/event-stream")
+                        .setBody("id: 1\ndata: $fact\n\n")
+                } else {
+                    MockResponse().setResponseCode(204)
+                }
+        }
+
+        try {
+            val update = withTimeout(5_000) { api.openTasks().first() }
+            val snap = update as io.nisfeb.reins.reins.TaskUpdate.Snapshot
+            assertEquals("0v4.cr3v0", snap.task.id)
+        } finally {
+            api.close()
+        }
     }
 
     /** The channel PUTs a one-element JSON array of action messages; return the sole object. */

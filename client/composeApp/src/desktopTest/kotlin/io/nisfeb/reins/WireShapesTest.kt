@@ -1,9 +1,13 @@
 package io.nisfeb.reins
 
+import io.nisfeb.reins.reins.Assignee
 import io.nisfeb.reins.reins.OutputContent
 import io.nisfeb.reins.reins.SessionEvent
 import io.nisfeb.reins.reins.Sid
+import io.nisfeb.reins.reins.TaskUpdate
 import io.nisfeb.reins.reins.adminAction
+import io.nisfeb.reins.reins.adminSetTaskHost
+import io.nisfeb.reins.reins.adminSetTick
 import io.nisfeb.reins.reins.answerPermission
 import io.nisfeb.reins.reins.endSession
 import io.nisfeb.reins.reins.parseDevices
@@ -11,10 +15,17 @@ import io.nisfeb.reins.reins.parseEvent
 import io.nisfeb.reins.reins.parseInventory
 import io.nisfeb.reins.reins.parseLogEntries
 import io.nisfeb.reins.reins.parseSessions
+import io.nisfeb.reins.reins.parseTask
+import io.nisfeb.reins.reins.parseTaskHost
+import io.nisfeb.reins.reins.parseTaskUpdate
+import io.nisfeb.reins.reins.parseTasks
 import io.nisfeb.reins.reins.parseUpdate
 import io.nisfeb.reins.reins.reinsDo
 import io.nisfeb.reins.reins.sendTurn
 import io.nisfeb.reins.reins.startSession
+import io.nisfeb.reins.reins.taskAdd
+import io.nisfeb.reins.reins.taskDelete
+import io.nisfeb.reins.reins.taskSetStatus
 import kotlinx.serialization.json.Json
 import org.junit.Test
 import kotlin.test.assertEquals
@@ -243,5 +254,167 @@ class WireShapesTest {
     @Test
     fun parseLogEntriesMalformedReturnsEmpty() {
         assertEquals(emptyList(), parseLogEntries(Json.parseToJsonElement("""{"nope":1}""")))
+    }
+
+    // ---------- task builders ----------
+
+    private val assignee = Assignee("~tyr", "echo", "opus")
+
+    @Test
+    fun taskAddPoke() {
+        assertEquals(
+            """{"action":"add","project":"reins","item":"ship it","assignee":{"device":"~tyr","agent":"echo","model":"opus"},"cwd":"/tmp"}""",
+            taskAdd("reins", "ship it", assignee, "/tmp").toString(),
+        )
+    }
+
+    @Test
+    fun taskSetStatusPoke() {
+        assertEquals(
+            """{"action":"set-status","id":"0v4.cr3v0","status":"done"}""",
+            taskSetStatus("0v4.cr3v0", "done").toString(),
+        )
+    }
+
+    @Test
+    fun taskDeletePoke() {
+        assertEquals(
+            """{"action":"delete","id":"0v4.cr3v0"}""",
+            taskDelete("0v4.cr3v0").toString(),
+        )
+    }
+
+    @Test
+    fun adminSetTaskHostShip() {
+        assertEquals(
+            """{"action":"set-task-host","host":"~tyr"}""",
+            adminSetTaskHost("~tyr").toString(),
+        )
+    }
+
+    @Test
+    fun adminSetTaskHostNullClears() {
+        assertEquals(
+            """{"action":"set-task-host","host":null}""",
+            adminSetTaskHost(null).toString(),
+        )
+    }
+
+    @Test
+    fun adminSetTickInterval() {
+        assertEquals(
+            """{"action":"set-tick","interval":"~m30"}""",
+            adminSetTick("~m30").toString(),
+        )
+    }
+
+    @Test
+    fun adminSetTickNullClears() {
+        assertEquals(
+            """{"action":"set-tick","interval":null}""",
+            adminSetTick(null).toString(),
+        )
+    }
+
+    // ---------- parseTask ----------
+
+    private val taskJsonPopulated =
+        """{"id":"0v4.cr3v0","project":"reins","item":"ship it",""" +
+            """"assignee":{"device":"~tyr","agent":"echo","model":"opus"},""" +
+            """"cwd":"/tmp","status":"open","created":"~2026.6.29..12.00.00..0000","creator":"~tyr",""" +
+            """"lastPrompted":"~2026.6.29..13.00.00..0000","session":{"controller":"~tyr","key":"0v3.abcde.fghij"}}"""
+
+    private val taskJsonNulls =
+        """{"id":"0v4.cr3v0","project":"reins","item":"ship it",""" +
+            """"assignee":{"device":"~tyr","agent":"echo","model":"opus"},""" +
+            """"cwd":"/tmp","status":"open","created":"~2026.6.29..12.00.00..0000","creator":"~tyr",""" +
+            """"lastPrompted":null,"session":null}"""
+
+    @Test
+    fun parseTaskPopulated() {
+        val t = parseTask(Json.parseToJsonElement(taskJsonPopulated))!!
+        assertEquals("0v4.cr3v0", t.id)
+        assertEquals("reins", t.project)
+        assertEquals("ship it", t.item)
+        assertEquals(Assignee("~tyr", "echo", "opus"), t.assignee)
+        assertEquals("/tmp", t.cwd)
+        assertEquals("open", t.status)
+        assertEquals("~tyr", t.creator)
+        assertEquals("~2026.6.29..13.00.00..0000", t.lastPrompted)
+        assertEquals(Sid("~tyr", "0v3.abcde.fghij"), t.session)
+    }
+
+    @Test
+    fun parseTaskNullLastPromptedAndSession() {
+        val t = parseTask(Json.parseToJsonElement(taskJsonNulls))!!
+        assertNull(t.lastPrompted)
+        assertNull(t.session)
+    }
+
+    @Test
+    fun parseTaskMalformedReturnsNull() {
+        assertNull(parseTask(Json.parseToJsonElement("""{"id":"0v4"}""")))
+        assertNull(parseTask(Json.parseToJsonElement("""[1,2]""")))
+        // missing assignee field.
+        assertNull(parseTask(Json.parseToJsonElement("""{"id":"x","project":"p","item":"i","cwd":"/","status":"open","created":"c","creator":"~z"}""")))
+    }
+
+    @Test
+    fun parseTasksArray() {
+        val tasks = parseTasks(Json.parseToJsonElement("""[$taskJsonNulls]"""))
+        assertEquals(1, tasks.size)
+        assertEquals("0v4.cr3v0", tasks[0].id)
+    }
+
+    @Test
+    fun parseTasksMalformedReturnsEmpty() {
+        assertEquals(emptyList(), parseTasks(Json.parseToJsonElement("""{"nope":1}""")))
+    }
+
+    // ---------- parseTaskUpdate ----------
+
+    @Test
+    fun parseTaskUpdateSnapshot() {
+        val u = parseTaskUpdate(Json.parseToJsonElement("""{"type":"snapshot","task":$taskJsonNulls}"""))
+        assertTrue(u is TaskUpdate.Snapshot)
+        assertEquals("0v4.cr3v0", (u as TaskUpdate.Snapshot).task.id)
+    }
+
+    @Test
+    fun parseTaskUpdateRemoved() {
+        val u = parseTaskUpdate(Json.parseToJsonElement("""{"type":"removed","id":"0v4.cr3v0"}"""))
+        assertTrue(u is TaskUpdate.Removed)
+        assertEquals("0v4.cr3v0", (u as TaskUpdate.Removed).id)
+    }
+
+    @Test
+    fun parseTaskUpdateMalformedReturnsNull() {
+        assertNull(parseTaskUpdate(Json.parseToJsonElement("""{"type":"snapshot","task":{"id":"x"}}""")))
+        assertNull(parseTaskUpdate(Json.parseToJsonElement("""{"type":"removed"}""")))
+        assertNull(parseTaskUpdate(Json.parseToJsonElement("""{"type":"unknown"}""")))
+        assertNull(parseTaskUpdate(Json.parseToJsonElement("""[1,2]""")))
+    }
+
+    // ---------- parseTaskHost ----------
+
+    @Test
+    fun parseTaskHostPopulated() {
+        val th = parseTaskHost(Json.parseToJsonElement("""{"host":"~tyr","tick":"~m30"}"""))
+        assertEquals("~tyr", th.host)
+        assertEquals("~m30", th.tick)
+    }
+
+    @Test
+    fun parseTaskHostNulls() {
+        val th = parseTaskHost(Json.parseToJsonElement("""{"host":null,"tick":null}"""))
+        assertNull(th.host)
+        assertNull(th.tick)
+    }
+
+    @Test
+    fun parseTaskHostMalformedReturnsNulls() {
+        val th = parseTaskHost(Json.parseToJsonElement("""[1,2]"""))
+        assertNull(th.host)
+        assertNull(th.tick)
     }
 }

@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 
@@ -38,6 +39,20 @@ interface SessionFeed {
      */
     suspend fun inventory(ship: String? = null): Pair<String, List<AgentDesc>> =
         "unknown" to emptyList()
+
+    // -- tasks (Task 4) -----------------------------------------------------
+    // Defaulted so session-only fakes needn't implement them; ReinsApi and the
+    // task-store fakes override.
+
+    /** Subscribe to `/tasks` and return its update flow; suspends until subscribed. */
+    suspend fun openTasks(): Flow<TaskUpdate> = emptyFlow()
+    suspend fun tasks(): List<Task> = emptyList()
+    suspend fun taskHost(): TaskHost = TaskHost(null, null)
+    suspend fun addTask(project: String, item: String, assignee: Assignee, cwd: String) {}
+    suspend fun setTaskStatus(id: String, status: String) {}
+    suspend fun deleteTask(id: String) {}
+    suspend fun setTaskHost(host: String?) {}
+    suspend fun setTick(interval: String?) {}
 }
 
 /**
@@ -90,6 +105,17 @@ class ReinsStore(
 
     private val _sessions = MutableStateFlow<Map<Sid, SessionUiState>>(emptyMap())
     val sessions: StateFlow<Map<Sid, SessionUiState>> = _sessions.asStateFlow()
+
+    // Cluster tasks keyed by task id, and the task host/tick. Seeded by the
+    // `/x/tasks` + `/x/task-host` scries and kept current by the `/tasks` feed.
+    private val _tasks = MutableStateFlow<Map<String, Task>>(emptyMap())
+    val tasks: StateFlow<Map<String, Task>> = _tasks.asStateFlow()
+
+    private val _taskHost = MutableStateFlow<TaskHost?>(null)
+    val taskHost: StateFlow<TaskHost?> = _taskHost.asStateFlow()
+
+    // The single `/tasks` collect job; [connectTasks] is idempotent.
+    private var taskCollectJob: Job? = null
 
     // Next contiguous seq expected per session; collect jobs keyed by sid.
     // Confined to the single-threaded [scope] — see class threading contract.
@@ -168,6 +194,60 @@ class ReinsStore(
             runCatching { feed.inventory(ship) }.onSuccess { (_, agents) ->
                 _inventoryByShip.value = _inventoryByShip.value + ((ship ?: controller) to agents)
             }
+        }
+    }
+
+    // -- tasks (Task 4) -----------------------------------------------------
+
+    /**
+     * Subscribe to `/tasks`, seed [tasks]/[taskHost] from the scries, then
+     * collect the feed. Subscribe FIRST (the subscribe replays the full task
+     * set, and snapshots are idempotent by id) so no update is lost in the gap
+     * between seeding and collecting. Idempotent: a second call is a no-op while
+     * a collect is live. Mutations stay confined to the single-threaded [scope].
+     */
+    fun connectTasks() {
+        if (taskCollectJob != null) return
+        taskCollectJob = scope.launch {
+            val flow = feed.openTasks() // suspends until subscribed
+            _tasks.value = feed.tasks().associateBy { it.id }
+            _taskHost.value = feed.taskHost()
+            flow.collect { applyTaskUpdate(it) }
+        }
+    }
+
+    fun addTask(project: String, item: String, assignee: Assignee, cwd: String) {
+        scope.launch { feed.addTask(project, item, assignee, cwd) }
+    }
+
+    fun markDone(id: String) {
+        scope.launch { feed.setTaskStatus(id, "done") }
+    }
+
+    fun cancel(id: String) {
+        scope.launch { feed.setTaskStatus(id, "cancelled") }
+    }
+
+    fun deleteTask(id: String) {
+        scope.launch { feed.deleteTask(id) }
+    }
+
+    /** Designate (or, with null, clear) the cluster task host. Optimistically reflected. */
+    fun setTaskHost(host: String?) {
+        _taskHost.value = (_taskHost.value ?: TaskHost(null, null)).copy(host = host)
+        scope.launch { feed.setTaskHost(host) }
+    }
+
+    /** Set (or, with null, clear) the dispatch tick interval. Optimistically reflected. */
+    fun setTick(interval: String?) {
+        _taskHost.value = (_taskHost.value ?: TaskHost(null, null)).copy(tick = interval)
+        scope.launch { feed.setTick(interval) }
+    }
+
+    private fun applyTaskUpdate(u: TaskUpdate) {
+        when (u) {
+            is TaskUpdate.Snapshot -> _tasks.value = _tasks.value + (u.task.id to u.task)
+            is TaskUpdate.Removed -> _tasks.value = _tasks.value - u.id
         }
     }
 
