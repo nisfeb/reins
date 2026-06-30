@@ -789,6 +789,15 @@
     %+  skim  ~(val by tasks)
     |=  t=task:reins
     ?&  ?=(%open status.t)
+        ::  ponytail: skip a due task whose assignee is THIS ship while the
+        ::  local harness is down — driving it hits ~| %harness-down !! in
+        ::  handle-command, which rolls back the whole wake (state + re-arm)
+        ::  and the consumed behn timer is gone, killing the loop forever.
+        ::  leaving it out of `due` keeps it %open with last-prompted intact,
+        ::  so it retries next tick; other due tasks still run; re-arm fires.
+        ::  only covers the local-harness-down crash — broader per-task
+        ::  failure isolation can come later if other crash sources appear.
+        ?!  ?&(=(our.bowl device.assignee.t) ?=(%down harness))
         ?|  ?=(~ last-prompted.t)
             (gte (sub now.bowl u.last-prompted.t) iv)
     ==  ==
