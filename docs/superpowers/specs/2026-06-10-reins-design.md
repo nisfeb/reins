@@ -297,12 +297,79 @@ the cross-ship e2e passed:
   implementation yet; pin it. The daemon must validate envelope `v` and
   should check the mark cord before parsing.
 
+## Task Manager (state-2)
+
+Added after Plan A: a synced action-item list layered on the same
+host/controller/mirror split as sessions.
+
+**Model.** One designated **task-host** ship owns the canonical `tasks` map;
+every authorized ship subscribes to its `/tasks` feed and routes mutations to
+it as `allow`-gated pokes. The task-host also runs a periodic **behn loop**
+that, each global **tick** interval, prompts every open task's assignee in one
+persistent reins session — `start-session` + `send-turn(item)` on the first due
+tick, `send-turn` nudges thereafter — until the user marks the task done (which
+`end-session`s it). Single authority, no multi-master merge; if the task-host
+is down the list is unreachable and the loop is stopped (v1: pick an always-on
+device, no failover).
+
+**Assignee** = `[device=ship agent=@ta model=@t]` — maps a task straight onto a
+session: `device` is the session host, `agent` the agent-id, `model` rides the
+session `opts`. A remote assignee is driven over the same ames path as a
+client-started session; an unreachable one surfaces via the existing
+`%status %unreachable` event, no crash.
+
+**State delta.** state-1 added `task-host=(unit ship)`, `tick=(unit @dr)`,
+`tasks=(map task-id task)`; **state-2** added `tick-timer=(unit @da)` — the
+deadline of the single outstanding `/tick` behn timer, tracked so `arm-tick`
+can `%rest` the prior wait before issuing a new one (behn keys timers by
+`[date duct]`, so exact cancellation needs the date). Exactly one live `/tick`
+timer at a time; every arming path (`%set-tick` / `%set-task-host`, on-load,
+each wake) funnels through `arm-tick`.
+
+**Shapes (`sur`).** `task-id=@uv`, `assignee`, `task-status=?(%open %done
+%cancelled)`, `task`, `task-do` (`%add` / `%set-status` / `%delete`),
+`task-update` (`%snapshot` / `%removed`); `admin` gained `%set-task-host` and
+`%set-tick`.
+
+**Marks.** `reins-task-do` (json-in self poke + noun, like `do`), `reins-task`
+(noun-only ames poke carrying `task-do`, allow-gated, like `command`),
+`reins-task-update` (json-out fact, like `update`); `reins-admin` extended. All
+**mold-style noun grabs** (the Plan-A clay/dais lesson).
+
+**Routing.** `route-task-do` (controller): a self-poke applies locally if we
+are the host, else forwards a `reins-task` poke to the host. `handle-task-do`
+(host): mutate `tasks`, `emit-task` a fact on `/tasks`; a finished task with a
+bound session is `end-session`ed. `mirror-task` (controller): apply a remote
+snapshot/removed to the local mirror + re-fact to local `/tasks` watchers.
+`on-watch /tasks` replays every current task as a snapshot.
+
+**Scries / paths.** `/x/tasks` (JSON array of all tasks), `/x/task-host`
+(`{host, tick}`); subscription `/tasks` carries `reins-task-update` facts.
+
+**Loop hardening (Task 6).** The `[%tick ~]` wake skips a due task whose
+`assignee.device` is the local ship while `harness=%down`: driving it would hit
+`handle-command`'s `~| %harness-down !!`, rolling back the whole wake (state +
+re-arm) and consuming the already-fired timer — the loop would die silently
+forever. The skip leaves the task `%open` (retried next tick); other due tasks
+still run and the wake always re-arms. (`ponytail:` — only the
+local-harness-down crash is isolated; broader per-task failure isolation can
+come later if other crash sources appear.) Verified by `tests/app/reins.hoon`:
+the wake survives + skips when `harness=%down`, drives the same task when
+`%up`, and always re-arms — and the down case crashes without the guard.
+
 ## Testing
 
 - **Hoon**: unit tests for envelope encode/decode and session state
-  transitions (`-test`). Cluster protocol exercised on the existing
+  transitions (`tests/lib`), plus agent tests for the task loop
+  (`tests/app`, via `lib/test-agent`) covering the harness-down skip / re-arm
+  and the harness-up drive. Cluster protocol exercised on the existing
   ~zod/~tyr fakenet pair via the urbit MCP tooling — a real 2-ship ames
   cluster; all development on fakes, never on production ships.
+- **Task loop e2e**: a gated single-ship `LiveE2eTest.taskLoopEcho` drives the
+  full task stack (loop → handle-command → lick → echo harness → events →
+  teardown) minus the ames hop; the two-ship task mirror is a manual procedure
+  (a second ship needs reins installed — `~zod` has no reins desk in this
+  toolchain), the same subscribe/replay/fact-over-ames path Plan A validated.
 - **Harness**: TS unit tests against a fake lick server (a unix socket
   speaking the ship side of the envelope); driver tests against the echo
   driver; jam/cue round-trip property tests.

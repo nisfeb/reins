@@ -1,6 +1,8 @@
 package io.nisfeb.reins
 
 import io.nisfeb.reins.net.FakeSessionStore
+import io.nisfeb.reins.reins.Assignee
+import io.nisfeb.reins.reins.LogEntry
 import io.nisfeb.reins.reins.OutputContent
 import io.nisfeb.reins.reins.ReinsApi
 import io.nisfeb.reins.reins.ReinsStore
@@ -125,6 +127,139 @@ class LiveE2eTest {
                 store.dispose()
                 api.close()
             }
+        }
+    }
+
+    /**
+     * Single-ship task-loop e2e: the same machine is the task host, the assignee
+     * device, and the echo harness host — so this exercises the WHOLE task stack
+     * (behn loop -> handle-do -> handle-command -> lick -> echo harness ->
+     * events -> session teardown) minus only the cross-ship ames hop (the two-ship
+     * mirror is documented in the README, not automated — ~zod has no reins desk).
+     *
+     * `our` (the ship we log into) is both task-host and assignee.device, so the
+     * loop drives the local harness directly. With REINS_E2E unset this returns
+     * immediately. Run with the echo harness up against the logged-in ship:
+     *
+     *   cd ../harness
+     *   REINS_SOCKET=/home/sneagan/software/tyr/.urb/dev/reins/reins.sock \
+     *     REINS_DRIVERS=echo node --import tsx src/index.ts &
+     *   cd ../client
+     *   REINS_E2E=1 REINS_ZOD_URL=http://localhost:8080 \
+     *     ./gradlew :composeApp:desktopTest --tests '*LiveE2eTest*'
+     *
+     * (localhost:8080 is ~tyr here — the ship the echo harness binds to.)
+     */
+    @Test
+    fun taskLoopEcho() {
+        if (System.getenv("REINS_E2E") != "1") return
+
+        val storeDispatcher = Dispatchers.IO.limitedParallelism(1)
+
+        runBlocking {
+            val session = UrbitSession(OkHttpClient(), FakeSessionStore())
+            val ship = session.login(zodUrl, zodCode).getOrThrow()
+
+            val api = ReinsApi(session)
+            val store = ReinsStore(api, storeDispatcher, controller = ship)
+
+            val project = "e2e"
+            val item = "task loop echo probe"
+
+            try {
+                // 1) Subscribe to /tasks, become the task host, arm a short tick.
+                store.connectTasks()
+                store.setTaskHost(ship)
+                store.setTick("~s5")
+
+                // 2) Add a task assigned to our own echo agent. id is minted by
+                // the host; find the row back by its (project, item).
+                store.addTask(project, item, Assignee(device = ship, agent = "echo", model = ""), "/tmp")
+
+                // 3) The loop wakes (<= tick), starts a session for the open task
+                // and binds its sid into the task. Await that binding.
+                val bound = withTimeout(40_000) {
+                    awaitUntil {
+                        store.tasks.value.values.any { it.item == item && it.session != null }
+                    }
+                    store.tasks.value.values.first { it.item == item }
+                }
+                val sid = bound.session
+                assertNotNull(sid, "loop never bound a session to the task")
+
+                // 4) The loop send-turn'd the item; the echo harness echoes it
+                // back into that bound session. Poll the session log via scry.
+                val echoed = withTimeout(40_000) {
+                    awaitSessionOutputContaining(api, sid!!, "echo: $item")
+                }
+                assertNotNull(echoed, "never saw the echoed item in the bound session")
+
+                // 5) Mark done -> host tears the bound session down + flips the
+                // task to %done (snapshot fact updates our subscribed mirror).
+                store.markDone(bound.id)
+                withTimeout(40_000) {
+                    awaitUntil { store.tasks.value[bound.id]?.status == "done" }
+                }
+                assertTrue(
+                    store.tasks.value[bound.id]?.status == "done",
+                    "expected task done, got ${store.tasks.value[bound.id]?.status}",
+                )
+
+                // 6) Confirm the bound session reported teardown.
+                val torn = withTimeout(40_000) {
+                    awaitSessionStatusIn(api, sid!!, setOf("killed", "done", "failed"))
+                }
+                assertTrue(torn, "bound session never reported teardown")
+            } finally {
+                // Disarm the loop and clean up the test task so re-arm stops
+                // prompting and the ship is left as found.
+                store.setTick(null)
+                store.tasks.value.values.filter { it.item == item }.forEach { store.deleteTask(it.id) }
+                delay(500)
+                store.dispose()
+                api.close()
+            }
+        }
+    }
+
+    /** Poll the bound session's scry log for an Output event containing [needle]. */
+    private suspend fun awaitSessionOutputContaining(
+        api: ReinsApi,
+        sid: Sid,
+        needle: String,
+    ): String? {
+        while (true) {
+            val hit = api.sessionLog(sid, 0).firstNotNullOfOrNull { entry: LogEntry ->
+                val event = entry.event
+                if (event is SessionEvent.Output) {
+                    val text = when (val c = event.content) {
+                        is OutputContent.Text -> c.text
+                        is OutputContent.Raw -> c.json
+                        is OutputContent.ToolUse -> "${c.name} ${c.input}"
+                    }
+                    if (text.contains(needle)) text else null
+                } else {
+                    null
+                }
+            }
+            if (hit != null) return hit
+            delay(200)
+        }
+    }
+
+    /** Poll the bound session's scry log until a Status event whose status is in [wanted]. */
+    private suspend fun awaitSessionStatusIn(
+        api: ReinsApi,
+        sid: Sid,
+        wanted: Set<String>,
+    ): Boolean {
+        while (true) {
+            val hit = api.sessionLog(sid, 0).any { entry ->
+                val event = entry.event
+                event is SessionEvent.Status && event.status in wanted
+            }
+            if (hit) return true
+            delay(200)
         }
     }
 

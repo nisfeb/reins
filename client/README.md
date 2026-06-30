@@ -85,6 +85,73 @@ Log in → **Devices** → add `~tyr` if it isn't already listed → tap it → 
 `echo` agent → start a new session (cwd defaults to `/tmp`) → chat, and answer
 the permission prompt when it appears.
 
+## Task Manager
+
+A synced action-item list across the cluster. One designated **task-host** ship
+owns the canonical list; every authorized ship subscribes to its `/tasks` feed
+and routes mutations (add / mark-done / delete) to it as allow-gated pokes. The
+task-host runs a ship-side **behn loop** that, on a global **tick** interval,
+prompts each open task's assignee in one persistent reins session (start once,
+`send-turn` the item to nudge each tick) until you mark the task done — which
+ends that session.
+
+An **assignee** is `[device, agent, model]`: the device ship hosts the session,
+the agent is its agent-id, the model rides the session `opts`. So a task is just
+a session the loop drives for you.
+
+**Tasks screen.** Log in → **Tasks**. The list is grouped by `project`; each row
+shows the item, its assignee (`device · agent · model`) and status, with
+mark-done / cancel / delete. The **Add** form takes a project, an item, assignee
+pickers (device dropdown from your devices, agent dropdown from that device's
+inventory, a model field) and a cwd (default `/tmp`). A small **task-host**
+control sets this ship or a peer as the host and an interval (`set-tick`, e.g.
+`~m30`; clear to disarm); it shows the current host + armed/disarmed from
+`/x/task-host`.
+
+Under the hood: marks `reins-task-do` (mutations) and `reins-task-update`
+(facts); admin pokes `set-task-host` / `set-tick` on `reins-admin`; scries
+`/x/tasks` and `/x/task-host`; subscription `/tasks`.
+
+### Gated task-loop e2e
+
+`LiveE2eTest.taskLoopEcho` drives the whole single-ship task stack — `setTaskHost`
+→ `setTick("~s5")` → `addTask(... echo ...)` → poll until the loop binds a
+session and the echo harness echoes the item → `markDone` → poll until the
+session is torn down and the task is `done` → disarm. It is gated off by default
+and runs against the **logged-in ship**, which must be both the task host and the
+echo harness's ship:
+
+```sh
+# 1. echo harness up against the host ship (here ~tyr's socket)
+cd ../harness
+REINS_SOCKET=/home/sneagan/software/tyr/.urb/dev/reins/reins.sock \
+  REINS_DRIVERS=echo node --import tsx src/index.ts &
+
+# 2. run the gated task e2e (point the URL at that same ship)
+cd ../client
+REINS_E2E=1 REINS_ZOD_URL=http://localhost:8080 \
+  ./gradlew :composeApp:desktopTest --tests '*LiveE2eTest.taskLoopEcho'
+```
+
+`REINS_ZOD_URL` is the controller ship's HTTP endpoint and its login `+code`
+must match (the test's hard-coded code is the fakezod default — override the URL
+to a ship whose code matches, or it fails at login). On this machine
+`http://localhost:8080` is `~tyr`.
+
+### Manual two-ship task mirror
+
+The cross-ship leg (ship A adds a task → ship B mirrors it over ames) needs reins
+installed on a **second** ship and is not automated here. To verify by hand:
+
+1. Install `%reins` on both ships and start each one's echo harness.
+2. On each ship `allow` the other (Devices → add the peer, or poke `reins-admin`
+   `[%allow ~other]`).
+3. Pick one ship as host on **both**: `setTaskHost(~host)` (the host designates
+   itself; the peer subscribes to the host's `/tasks`).
+4. On the **non-host** ship, add a task; confirm it appears on the host (and
+   vice-versa) via the Tasks screen or `/x/tasks`. This is the same
+   subscribe/replay/fact-over-ames path the session feature already uses.
+
 ## More
 
 Full design and protocol: [`../docs/superpowers/specs/2026-06-10-reins-design.md`](../docs/superpowers/specs/2026-06-10-reins-design.md).
