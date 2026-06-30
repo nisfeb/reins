@@ -7,7 +7,7 @@
 /-  reins
 /+  lib=reins, default-agent, dbug
 |%
-+$  versioned-state  $%(state-0 state-1)
++$  versioned-state  $%(state-0 state-1 state-2)
 +$  state-0
   $:  %0
       allow=(set ship)
@@ -31,10 +31,28 @@
       tick=(unit @dr)
       tasks=(map task-id:reins task:reins)
   ==
+::  state-2 adds tick-timer: the deadline of the single outstanding /tick
+::  behn timer (~ when disarmed). tracked so arm-tick can %rest the prior
+::  wait before issuing a new one — behn keys timers by [date duct], so
+::  exact cancellation needs the date. one live /tick timer at a time.
++$  state-2
+  $:  %2
+      allow=(set ship)
+      harness=?(%up %down)
+      inventory=(list agent-desc:reins)
+      hosted=(map sid:reins session:reins)
+      devices=(map ship device:reins)
+      mirrored=(map sid:reins session:reins)
+      pending=(map @uv [=ship sid=(unit sid:reins) deadline=@da])
+      task-host=(unit ship)
+      tick=(unit @dr)
+      tasks=(map task-id:reins task:reins)
+      tick-timer=(unit @da)
+  ==
 +$  card  card:agent:gall
 --
 %-  agent:dbug
-=|  state-1
+=|  state-2
 =*  state  -
 ^-  agent:gall
 =<
@@ -58,12 +76,27 @@
     %-  (slog 'reins: state migration failed, reinitializing' ~)
     on-init
   =/  spin=(list card)  [%pass /lick %arvo %l %spin /'reins.sock']~
-  ?-    -.u.old
-      %1  [spin this(state u.old)]
-  ::
-      %0
-    =/  new=state-1
-      :*  %1
+  =.  state
+    ?-    -.u.old
+        %2  u.old
+    ::
+        %1
+      :*  %2
+          allow.u.old
+          harness.u.old
+          inventory.u.old
+          hosted.u.old
+          devices.u.old
+          mirrored.u.old
+          pending.u.old
+          task-host.u.old
+          tick.u.old
+          tasks.u.old
+          ~                                 ::  tick-timer
+      ==
+    ::
+        %0
+      :*  %2
           allow.u.old
           harness.u.old
           inventory.u.old
@@ -74,9 +107,13 @@
           ~                                 ::  task-host
           ~                                 ::  tick
           ~                                 ::  tasks
+          ~                                 ::  tick-timer
       ==
-    [spin this(state new)]
-  ==
+    ==
+  ::  re-arm the periodic loop across the upgrade (rests the surviving
+  ::  timer via the tracked deadline, then waits afresh — one timer).
+  =^  tcards  state  arm-tick:hc
+  [(weld spin tcards) this]
 ::
 ++  on-poke
   |=  [=mark =vase]
@@ -264,7 +301,15 @@
         %poke-ack  `this
     ==
   ::
-      [%tasks ~]
+      [%tasks @ ~]
+    ::  wire keyed by host @p: ignore stale traffic (e.g. a kick from an
+    ::  old host during re-designation) that isn't the current task-host.
+    =/  who  (slaw %p i.t.wire)
+    ?~  who  `this
+    ::  compare against a local copy so the ?= narrowing doesn't pin
+    ::  state.task-host (the %fact branch reassigns state via =^).
+    =/  th  task-host
+    ?.  ?&(?=(^ th) =(u.who u.th))  `this
     ?-    -.sign
         %watch-ack
       ?~  p.sign  `this
@@ -339,6 +384,12 @@
     =.  devices  (~(put by devices) ship.u.pend [%.n %unknown])
     ?~  sid.u.pend  `this
     =^  cards  state  (fail-mirror:hc u.sid.u.pend 'host unreachable (timeout)')
+    [cards this]
+  ?:  ?=([%tick ~] wire)
+    ?.  ?=([%behn %wake *] sign)  `this
+    ?^  error.sign
+      ((slog 'reins: tick wake error' ~) `this)
+    =^  cards  state  tick-wake:hc
     [cards this]
   (on-arvo:def wire sign)
 ::
@@ -501,18 +552,26 @@
     =/  leave=(list card)
       ?~  task-host  ~
       ?:  =(u.task-host our.bowl)  ~         ::  we were host: nothing to leave
-      [%pass [%tasks ~] %agent [u.task-host %reins] %leave ~]~
+      ::  wire keyed by old host @p (see on-agent [%tasks @ ~])
+      [%pass [%tasks (scot %p u.task-host) ~] %agent [u.task-host %reins] %leave ~]~
     =/  watch=(list card)
       ?~  host.act  ~
       ?:  =(u.host.act our.bowl)  ~          ::  we are host: no subscription
-      [%pass [%tasks ~] %agent [u.host.act %reins] %watch /tasks]~
+      ::  wire keyed by new host @p
+      [%pass [%tasks (scot %p u.host.act) ~] %agent [u.host.act %reins] %watch /tasks]~
     =/  new-tasks=(map task-id:reins task:reins)
       ?~  host.act               ~          ::  cleared
       ?:  =(u.host.act our.bowl)  tasks      ::  we are host: keep our list
       ~                                      ::  remote host: reset the mirror
-    [(weld leave watch) state(task-host host.act, tasks new-tasks)]
+    =.  task-host  host.act
+    =.  tasks  new-tasks
+    ::  host designation changed → (dis)arm the loop accordingly
+    =^  tcards  state  arm-tick
+    [(weld (weld leave watch) tcards) state]
   ::
-      %set-tick  `state
+      %set-tick
+    =.  tick  interval.act
+    arm-tick
   ==
 ::  +handle-command: host role — a command for a session we host
 ::
@@ -649,13 +708,23 @@
     =/  cur  (~(get by tasks) id.act)
     ?~  cur  ~|('reins: no such task' !!)    ::  unknown id → nack
     =/  new=task:reins  u.cur(status status.act)
-    :_  state(tasks (~(put by tasks) id.act new))
-    [(emit-task [%snapshot new])]~
+    =.  tasks  (~(put by tasks) id.act new)
+    ::  finished a task with a live session → tear the session down
+    =^  ec  state
+      ?:  &(?=(?(%done %cancelled) status.act) ?=(^ session.u.cur))
+        (handle-do [device.assignee.u.cur %end-session u.session.u.cur])
+      `state
+    [(weld ec [(emit-task [%snapshot new])]~) state]
   ::
       %delete
-    ?.  (~(has by tasks) id.act)  ~|('reins: no such task' !!)
-    :_  state(tasks (~(del by tasks) id.act))
-    [(emit-task [%removed id.act])]~
+    =/  cur  (~(get by tasks) id.act)
+    ?~  cur  ~|('reins: no such task' !!)
+    =.  tasks  (~(del by tasks) id.act)
+    ::  deleting a task with a live session → tear the session down
+    =^  ec  state
+      ?~  session.u.cur  `state
+      (handle-do [device.assignee.u.cur %end-session u.session.u.cur])
+    [(weld ec [(emit-task [%removed id.act])]~) state]
   ==
 ::  +route-task-do: controller role — apply locally if host, else forward
 ::
@@ -682,4 +751,74 @@
     ==
   :_  state(tasks new-tasks)
   [(emit-task upd)]~                         ::  re-fact to local /tasks watchers
+::  +arm-tick: (re)arm the single periodic /tick behn timer.
+::
+::    cancels the prior /tick wait (tracked deadline) then, if we own the
+::    task list and a tick is set, schedules the next wake. exactly one
+::    live timer: every arming path (admin, on-load, wake) funnels here.
+::
+++  arm-tick
+  ^-  (quip card _state)
+  =/  rest=(list card)
+    ?~  tick-timer  ~                         ::  nothing outstanding
+    [%pass /tick %arvo %b %rest u.tick-timer]~
+  ?.  ?&(?=(^ task-host) =(our.bowl u.task-host) ?=(^ tick))
+    [rest state(tick-timer ~)]                ::  disarmed: cancel only
+  =/  deadline=@da  (add now.bowl u.tick)
+  =/  wait=card  [%pass /tick %arvo %b %wait deadline]
+  [(weld rest ~[wait]) state(tick-timer `deadline)]
+::  +en-opts: session opts JSON for a model — {"model": <model>}
+::
+++  en-opts
+  |=  model=@t
+  ^-  @t
+  %-  en:json:html
+  [%o (malt ~[['model' [%s model]]])]
+::  +tick-wake: periodic loop body — prompt each due open task, then re-arm.
+::
+++  tick-wake
+  ^-  (quip card _state)
+  ::  local copies so the guard's ?= narrowing doesn't pin state's legs
+  ::  (arm-tick reassigns state below, which needs the un-narrowed types).
+  =/  th  task-host
+  =/  tk  tick
+  ?.  ?&(?=(^ th) =(our.bowl u.th) ?=(^ tk))
+    arm-tick                                  ::  disarmed: cancel, don't loop
+  =/  iv=@dr  u.tk
+  =/  due=(list task:reins)
+    %+  skim  ~(val by tasks)
+    |=  t=task:reins
+    ?&  ?=(%open status.t)
+        ?|  ?=(~ last-prompted.t)
+            (gte (sub now.bowl u.last-prompted.t) iv)
+    ==  ==
+  =|  cards=(list card)
+  |-
+  ?~  due
+    =^  rc  state  arm-tick                   ::  re-arm the recurring chain
+    [(weld cards rc) state]
+  =^  caz  state  (prompt-task i.due)
+  $(due t.due, cards (weld cards caz))
+::  +prompt-task: drive the assignee for one due task (host role, in-core).
+::
+::    no bound session → mint a sid, start the session + send the item.
+::    bound session → nudge the item again. records last-prompted, facts
+::    a fresh snapshot. all session traffic routes through handle-do.
+::
+++  prompt-task
+  |=  t=task:reins
+  ^-  (quip card _state)
+  =/  host=ship  device.assignee.t
+  ?~  session.t
+    =/  s=sid:reins  [our.bowl (sham [eny.bowl now.bowl id.t])]
+    =/  opts=@t  (en-opts model.assignee.t)
+    =^  c1  state  (handle-do [host %start-session s agent.assignee.t cwd.t opts])
+    =^  c2  state  (handle-do [host %send-turn s item.t])
+    =/  nt=task:reins  t(session `s, last-prompted `now.bowl)
+    =.  tasks  (~(put by tasks) id.t nt)
+    [:(weld c1 c2 [(emit-task [%snapshot nt])]~) state]
+  =^  c1  state  (handle-do [host %send-turn u.session.t item.t])
+  =/  nt=task:reins  t(last-prompted `now.bowl)
+  =.  tasks  (~(put by tasks) id.t nt)
+  [(weld c1 [(emit-task [%snapshot nt])]~) state]
 --
