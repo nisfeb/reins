@@ -1,0 +1,114 @@
+# reins
+
+Command AI coding agents running across a cluster of your Urbit ships. A ship
+runs the `%reins` Gall agent as the source of truth; a local harness bridges it
+to AI CLI drivers (Claude Code, etc.); a desktop/mobile client drives it all
+over Eyre. Sessions and a shared task list sync across every authorized ship.
+
+## The three pieces
+
+| Component | What it is | Lives in | Setup |
+|-----------|-----------|----------|-------|
+| **Agent** (`%reins`) | Gall agent on the ship. Owns sessions, the device list, and the synced task list. Talks to the harness over a **lick** socket, to other ships over **ames**, and to the client over **Eyre**. | [`desk/`](desk/) | below |
+| **Harness** | Node daemon that connects to the agent's lick socket and runs the actual AI drivers (`echo`, `claude-code`), relaying spawn/send/output. | [`harness/`](harness/) | [`harness/README.md`](harness/README.md) |
+| **Client** | Compose Multiplatform app (desktop + Android). Logs into your ship over Eyre, browses devices/agents, runs sessions, manages tasks. | [`client/`](client/) | [`client/README.md`](client/README.md) |
+
+```
+client ──Eyre──▶ %reins agent ──lick──▶ harness ──▶ AI driver (claude-code / echo)
+                      │
+                      └──ames──▶ %reins on other authorized ships (session + task sync)
+```
+
+A single ship can run everything (agent + harness on the same machine, client
+pointed at it). Multiple ships form a cluster: one is designated the **task
+host**, and a ship-side loop periodically prompts each task's assignee.
+
+## Prerequisites
+
+- An Urbit ship (a fakezod is fine for dev) and its **pier** path.
+- **Node** (for the harness) — see [`harness/README.md`](harness/README.md).
+- **JDK 17 + Android SDK** (for the client) — see [`client/README.md`](client/README.md).
+
+## Install the `%reins` agent on a ship
+
+The desk is self-contained — `desk/` carries its own `lib/` (`default-agent`,
+`dbug`, …) and `mar/` marks, so there's nothing to copy from `%base`.
+
+In the ship's **dojo**, create and mount the desk:
+
+```
+|new-desk %reins
+|mount %reins
+```
+
+From your **shell**, copy the desk into the mount (replace `<pier>`):
+
+```
+rsync -a --delete --exclude='.urb' desk/ <pier>/reins/
+```
+
+Back in the **dojo**, commit and install:
+
+```
+|commit %reins
+|install our %reins
+```
+
+`|commit` surfaces any build errors; a clean commit means it compiled. Repeat on
+every ship that should join the cluster — all of them run the same agent, and
+they authorize each other via the client's device list (or `:reins &reins-admin
+[%allow ~othership]`).
+
+> **Author's shortcut:** [`deploy.sh`](deploy.sh) automates the rsync + commit
+> (and optional `--install`) but is hardcoded to this repo's `~zod`/`~tyr`
+> fakezod piers and drives the dojo over **tmux** panes. Use the manual flow
+> above for any other ship; adapt `deploy.sh` if you want the shortcut.
+
+### Run the agent tests
+
+In the dojo, after a commit:
+
+```
+-test /=reins=/tests ~
+```
+
+## Start the harness
+
+Point the harness at the same pier so it finds the agent's lick socket
+(`<pier>/.urb/dev/reins/reins.sock`):
+
+```
+cd harness
+npm install
+REINS_PIER=<pier> npm start
+```
+
+Drivers default to `echo,claude-code`. Full env vars, the systemd user unit, and
+driver details are in [`harness/README.md`](harness/README.md).
+
+## Run the client
+
+```
+cd client
+# desktop (needs a non-headless JDK + display):
+JAVA_HOME=<full-jdk> ./gradlew :composeApp:run
+# Android debug APK:
+ANDROID_HOME=<sdk> ./gradlew :composeApp:assembleDebug
+```
+
+Log in with your ship's URL and `+code`, then browse devices, start sessions, or
+open the task board. Login, usage, the task manager, and the live e2e tests are
+covered in [`client/README.md`](client/README.md).
+
+## Task manager
+
+The task host owns a list of action items, each with a **project**, an **item**,
+and an **assignee** (`device · agent · model`). The list syncs to every
+authorized ship over ames. On a global **tick** interval the host runs a behn
+loop that prompts each open task's assignee to work. Designate the host and arm
+the tick from the client's task board (the tick is an Urbit `@dr`, e.g. `~m30`).
+
+## Docs
+
+- Design spec: [`docs/superpowers/specs/2026-06-10-reins-design.md`](docs/superpowers/specs/2026-06-10-reins-design.md)
+- Build plans (historical, detailed): [`docs/superpowers/plans/`](docs/superpowers/plans/)

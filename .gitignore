@@ -6,3 +6,6 @@ client/build/
 client/composeApp/build/
 client/local.properties
 .superpowers/
+
+# local MCP server config — holds a ship auth cookie, do not commit
+.mcp.json
