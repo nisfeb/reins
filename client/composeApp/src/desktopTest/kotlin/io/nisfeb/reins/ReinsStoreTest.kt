@@ -466,6 +466,40 @@ class ReinsStoreTest {
     }
 
     @Test
+    fun connectTasksClearsErrorOnSuccessfulReconnect() = runTest {
+        // Fix 2: tasksError must be null after a successful reconnect, not stale
+        // from the previous failed connect attempt.
+        var opens = 0
+        val taskFeed = MutableSharedFlow<TaskUpdate>(extraBufferCapacity = 64)
+        val feed = object : SessionFeed {
+            override suspend fun openSession(sid: Sid): Flow<SessionUpdate> = emptyFlow()
+            override suspend fun sessionLog(sid: Sid, from: Long) = emptyList<LogEntry>()
+            override suspend fun do_(host: String, command: JsonObject) {}
+            override suspend fun admin(action: String, ship: String) {}
+            override suspend fun devices() = emptyList<Device>()
+            override suspend fun openTasks(): Flow<TaskUpdate> {
+                opens++
+                // First open throws; second succeeds with a live feed.
+                if (opens == 1) return flow { throw RuntimeException("tasks sse dropped") }
+                return taskFeed
+            }
+        }
+        val store = ReinsStore(feed, testDispatcher(), controller)
+
+        // First connect: feed errors → tasksError is set.
+        store.connectTasks()
+        advanceUntilIdle()
+        val err = store.tasksError.value
+        assertTrue(err != null && "tasks sse dropped" in err, "expected tasks error, got $err")
+
+        // Second connect: feed succeeds → tasksError must be cleared.
+        store.connectTasks()
+        advanceUntilIdle()
+        assertNull(store.tasksError.value, "tasksError should be null after successful reconnect")
+        store.dispose()
+    }
+
+    @Test
     fun setTickOptimisticallyUpdatesAndCallsFeed() = runTest {
         val feed = FakeFeed()
         val store = newStore(feed)

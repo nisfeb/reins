@@ -23,11 +23,6 @@
       [%set-task-host host=(unit ship)]
       [%set-tick interval=(unit @dr)]
   ==
-::  task-admin: the task-manager subset of admin (Task 2 wiring)
-+$  task-admin
-  $%  [%set-task-host host=(unit ship)]
-      [%set-tick interval=(unit @dr)]
-  ==
 +$  sess-status
   ?(%starting %running %done %failed %killed %orphaned %unreachable)
 ::  one entry in a session's event log

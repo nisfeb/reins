@@ -821,6 +821,11 @@
   ?~  session.t
     =/  s=sid:reins  [our.bowl (sham [eny.bowl now.bowl id.t])]
     =/  opts=@t  (en-opts model.assignee.t)
+    ::  ponytail: both handle-do drives mint the same req-key (same eny/now/key.s),
+    ::  so the second put overwrites the first in `pending`. intentional and harmless
+    ::  because start-session and send-turn share host+sid+deadline; acks are
+    ::  idempotent. salt the key with a nonce if independent timeout tracking is
+    ::  ever needed.
     =^  c1  state  (handle-do [host %start-session s agent.assignee.t cwd.t opts])
     =^  c2  state  (handle-do [host %send-turn s item.t])
     =/  nt=task:reins  t(session `s, last-prompted `now.bowl)

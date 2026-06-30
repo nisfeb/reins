@@ -216,6 +216,7 @@ class ReinsStore(
         if (taskCollectJob != null) return
         taskCollectJob = scope.launch {
             try {
+                _tasksError.value = null // clear stale error before each connect attempt
                 val flow = feed.openTasks() // suspends until subscribed
                 _tasks.value = feed.tasks().associateBy { it.id }
                 _taskHost.value = feed.taskHost()
