@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -436,39 +437,10 @@ class ReinsStoreTest {
     }
 
     @Test
-    fun connectTasksSurfacesFeedErrorAndAllowsReconnect() = runTest {
-        // F4: a `/tasks` flow that drops must surface a degraded marker AND reset
-        // taskCollectJob so a later connectTasks re-subscribes (no silent freeze).
-        var opens = 0
-        val feed = object : SessionFeed {
-            override suspend fun openSession(sid: Sid): Flow<SessionUpdate> = emptyFlow()
-            override suspend fun sessionLog(sid: Sid, from: Long) = emptyList<LogEntry>()
-            override suspend fun do_(host: String, command: JsonObject) {}
-            override suspend fun admin(action: String, ship: String) {}
-            override suspend fun devices() = emptyList<Device>()
-            override suspend fun openTasks(): Flow<TaskUpdate> {
-                opens++
-                return flow { throw RuntimeException("tasks sse dropped") }
-            }
-        }
-        val store = ReinsStore(feed, testDispatcher(), controller)
-
-        store.connectTasks()
-        advanceUntilIdle()
-        val err = store.tasksError.value
-        assertTrue(err != null && "tasks sse dropped" in err, "expected tasks error, got $err")
-
-        // The job reset on termination, so a second connectTasks re-subscribes.
-        store.connectTasks()
-        advanceUntilIdle()
-        assertEquals(2, opens, "connectTasks should re-establish after the feed dropped")
-        store.dispose()
-    }
-
-    @Test
-    fun connectTasksClearsErrorOnSuccessfulReconnect() = runTest {
-        // Fix 2: tasksError must be null after a successful reconnect, not stale
-        // from the previous failed connect attempt.
+    fun connectTasksSurfacesFeedErrorThenAutoReconnects() = runTest {
+        // F4: a `/tasks` flow that drops must surface a degraded marker AND
+        // re-subscribe on its own after the backoff — no manual reconnect, no
+        // silent freeze. First open throws, second yields a live feed.
         var opens = 0
         val taskFeed = MutableSharedFlow<TaskUpdate>(extraBufferCapacity = 64)
         val feed = object : SessionFeed {
@@ -479,23 +451,53 @@ class ReinsStoreTest {
             override suspend fun devices() = emptyList<Device>()
             override suspend fun openTasks(): Flow<TaskUpdate> {
                 opens++
-                // First open throws; second succeeds with a live feed.
                 if (opens == 1) return flow { throw RuntimeException("tasks sse dropped") }
                 return taskFeed
             }
         }
         val store = ReinsStore(feed, testDispatcher(), controller)
 
-        // First connect: feed errors → tasksError is set.
-        store.connectTasks()
-        advanceUntilIdle()
-        val err = store.tasksError.value
-        assertTrue(err != null && "tasks sse dropped" in err, "expected tasks error, got $err")
+        // Capture every tasksError transition so the (later-cleared) drop marker
+        // is observed even though it's null again once the reconnect succeeds.
+        val seen = mutableListOf<String?>()
+        backgroundScope.launch(testDispatcher()) { store.tasksError.collect { seen.add(it) } }
 
-        // Second connect: feed succeeds → tasksError must be cleared.
         store.connectTasks()
         advanceUntilIdle()
-        assertNull(store.tasksError.value, "tasksError should be null after successful reconnect")
+
+        assertEquals(2, opens, "store should auto-re-subscribe after the feed dropped")
+        assertTrue(
+            seen.any { it != null && "tasks sse dropped" in it },
+            "expected the drop to surface a marker; saw $seen",
+        )
+        store.dispose()
+    }
+
+    @Test
+    fun connectTasksClearsErrorOnSuccessfulReconnect() = runTest {
+        // tasksError must be null after the store auto-reconnects, not stale from
+        // the previous failed attempt.
+        var opens = 0
+        val taskFeed = MutableSharedFlow<TaskUpdate>(extraBufferCapacity = 64)
+        val feed = object : SessionFeed {
+            override suspend fun openSession(sid: Sid): Flow<SessionUpdate> = emptyFlow()
+            override suspend fun sessionLog(sid: Sid, from: Long) = emptyList<LogEntry>()
+            override suspend fun do_(host: String, command: JsonObject) {}
+            override suspend fun admin(action: String, ship: String) {}
+            override suspend fun devices() = emptyList<Device>()
+            override suspend fun openTasks(): Flow<TaskUpdate> {
+                opens++
+                if (opens == 1) return flow { throw RuntimeException("tasks sse dropped") }
+                return taskFeed
+            }
+        }
+        val store = ReinsStore(feed, testDispatcher(), controller)
+
+        store.connectTasks()
+        advanceUntilIdle()
+
+        assertEquals(2, opens, "store should auto-reconnect after the drop")
+        assertNull(store.tasksError.value, "tasksError should be null after a successful reconnect")
         store.dispose()
     }
 

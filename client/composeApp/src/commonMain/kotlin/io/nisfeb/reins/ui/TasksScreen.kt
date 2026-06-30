@@ -57,6 +57,7 @@ fun TasksScreen(
     devices: List<Device>,
     inventoryByShip: Map<String, List<AgentDesc>>,
     taskHost: TaskHost?,
+    tasksError: String?,
     ourPatp: String,
     onAdd: (project: String, item: String, assignee: Assignee, cwd: String) -> Unit,
     onMarkDone: (String) -> Unit,
@@ -78,6 +79,14 @@ fun TasksScreen(
     ) { padding ->
         LazyColumn(modifier = Modifier.fillMaxSize().padding(padding)) {
             item {
+                if (tasksError != null) {
+                    Text(
+                        "⚠ $tasksError — reconnecting…",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                }
                 TaskHostControl(
                     taskHost = taskHost,
                     deviceOptions = deviceOptions,
@@ -231,7 +240,9 @@ private fun TaskHostControl(
     onSetTaskHost: (String?) -> Unit,
     onSetTick: (String?) -> Unit,
 ) {
-    var tick by remember { mutableStateOf(taskHost?.tick ?: "") }
+    // Keyed on the ship's tick so the field re-syncs when taskHost arrives or
+    // is reconciled (a keyless remember stayed blank on first load forever).
+    var tick by remember(taskHost?.tick) { mutableStateOf(taskHost?.tick ?: "") }
     val host = taskHost?.host
     val armed = !taskHost?.tick.isNullOrBlank()
 
@@ -255,7 +266,7 @@ private fun TaskHostControl(
         ) {
             OutlinedTextField(
                 tick, { tick = it },
-                label = { Text("tick (e.g. 30m)") }, singleLine = true,
+                label = { Text("tick (@dr, e.g. ~m30 or ~h1)") }, singleLine = true,
                 modifier = Modifier.weight(1f),
             )
             Spacer(Modifier.width(8.dp))

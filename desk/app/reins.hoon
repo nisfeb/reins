@@ -110,8 +110,13 @@
           ~                                 ::  tick-timer
       ==
     ==
-  ::  re-arm the periodic loop across the upgrade (rests the surviving
-  ::  timer via the tracked deadline, then waits afresh — one timer).
+  ::  re-arm the periodic loop across the upgrade. for %0/%2 this rests the
+  ::  tracked deadline (if any) and waits afresh — exactly one timer. a %1 ship
+  ::  that armed /tick without tracking its deadline (a private intermediate
+  ::  build) can leave one untracked behn timer we can't %rest; it self-heals
+  ::  to one timer after its next wake (every wake funnels through arm-tick,
+  ::  which cancels the tracked timer and never re-tracks the orphan), and
+  ::  last-prompted dedups any double-fire inside one interval.
   =^  tcards  state  arm-tick:hc
   [(weld spin tcards) this]
 ::
@@ -313,12 +318,17 @@
     ?-    -.sign
         %watch-ack
       ?~  p.sign  `this
-      ::  task-host refused: clear the mirror
+      ::  task-host genuinely refused: clear the mirror
       %-  (slog 'reins: task-host refused subscription' ~)
       `this(tasks ~)
     ::
         %kick
-      `this(tasks ~)                        ::  lost the host: clear mirror
+      ::  a kick is usually a transient drop (host restart / ames blip), not a
+      ::  permanent loss. re-subscribe and keep the current mirror until the
+      ::  re-watch either replays a fresh list or its watch-ack nacks (clearing
+      ::  above). blanking on every kick stranded controllers on an empty list.
+      :_  this
+      [%pass [%tasks (scot %p u.th) ~] %agent [u.th %reins] %watch /tasks]~
     ::
         %fact
       ?.  =(%reins-task-update p.cage.sign)  `this
@@ -326,6 +336,18 @@
       [cards this]
     ::
         %poke-ack  `this
+    ==
+  ::
+      [%task ~]
+    ::  ack for a mutation we forwarded to the task-host (route-task-do). task
+    ::  mutations are fire-and-forget across ships — the host's /tasks feed is
+    ::  the source of truth, so there is no optimistic local state to roll back
+    ::  on a nack. surface a rejection in the log instead of letting it fall
+    ::  through to default-agent unremarked.
+    ?+    -.sign  `this
+        %poke-ack
+      ?~  p.sign  `this                       ::  host applied it
+      ((slog leaf+"reins: task-host rejected forwarded mutation" u.p.sign) `this)
     ==
   ::
       [%inv @ ~]
@@ -388,7 +410,10 @@
   ?:  ?=([%tick ~] wire)
     ?.  ?=([%behn %wake *] sign)  `this
     ?^  error.sign
-      ((slog 'reins: tick wake error' ~) `this)
+      ::  a behn wake error must NOT kill the loop: skip this beat's work
+      ::  but re-arm, or the consumed timer is gone and we never tick again.
+      =^  cards  state  arm-tick:hc
+      ((slog 'reins: tick wake error, re-arming' ~) [cards this])
     =^  cards  state  tick-wake:hc
     [cards this]
   (on-arvo:def wire sign)
@@ -559,12 +584,14 @@
       ?:  =(u.host.act our.bowl)  ~          ::  we are host: no subscription
       ::  wire keyed by new host @p
       [%pass [%tasks (scot %p u.host.act) ~] %agent [u.host.act %reins] %watch /tasks]~
-    =/  new-tasks=(map task-id:reins task:reins)
-      ?~  host.act               ~          ::  cleared
-      ?:  =(u.host.act our.bowl)  tasks      ::  we are host: keep our list
-      ~                                      ::  remote host: reset the mirror
+    ::  the authoritative list always starts empty here. reaching this branch
+    ::  means task-host changed (the same-host no-op returned above), so our
+    ::  `tasks` is either a remote's MIRROR or already empty — never our own
+    ::  authoritative list. adopting a foreign mirror would silently promote
+    ::  another ship's tasks to ours and drive its assignees. a remote host
+    ::  replays its real list over the fresh /tasks subscription.
     =.  task-host  host.act
-    =.  tasks  new-tasks
+    =.  tasks  ~
     ::  host designation changed → (dis)arm the loop accordingly
     =^  tcards  state  arm-tick
     [(weld (weld leave watch) tcards) state]
@@ -673,8 +700,28 @@
       next-seq  +(seq)
       status    %unreachable
     ==
+  ::  a loop-driven task whose remote start-session never landed (host down /
+  ::  rejected) is bound to this now-failed sid. unbind it so the next tick
+  ::  re-mints + re-starts rather than nudging a session that doesn't exist.
+  ::  ONLY when the session never got past %starting: a transient failure of an
+  ::  already-running session must keep its binding, or the next tick mints a
+  ::  duplicate session and two agents drive the one task. fact the unbound task
+  ::  so /tasks subscribers drop the stale sid too (not just our local copy).
+  =/  unbind=?  ?=(%starting status.u.cur)
+  =/  task-cards=(list card)
+    ?.  unbind  ~
+    %+  murn  ~(val by tasks)
+    |=  t=task:reins
+    ?.  =(`s session.t)  ~
+    `(emit-task [%snapshot t(session ~)])
+  =.  tasks
+    ?.  unbind  tasks
+    %-  ~(urn by tasks)
+    |=  [* t=task:reins]
+    ?:(=(`s session.t) t(session ~) t)
   :_  state(mirrored (~(put by mirrored) s new))
-  [%give %fact ~[(sess-path s)] %reins-update !>(upd)]~
+  :-  [%give %fact ~[(sess-path s)] %reins-update !>(upd)]
+  task-cards
 ::  +emit-task: fact a task-update to /tasks subscribers
 ::
 ++  emit-task
@@ -707,11 +754,16 @@
       %set-status
     =/  cur  (~(get by tasks) id.act)
     ?~  cur  ~|('reins: no such task' !!)    ::  unknown id → nack
-    =/  new=task:reins  u.cur(status status.act)
+    ::  finishing a task with a live session tears it down AND unbinds it, so a
+    ::  re-opened task re-mints a fresh session next tick (not a dead sid) and a
+    ::  later %delete won't re-issue end-session for an already-ended session.
+    =/  done=?  ?=(?(%done %cancelled) status.act)
+    =/  new=task:reins
+      ?:  &(done ?=(^ session.u.cur))  u.cur(status status.act, session ~)
+      u.cur(status status.act)
     =.  tasks  (~(put by tasks) id.act new)
-    ::  finished a task with a live session → tear the session down
     =^  ec  state
-      ?:  &(?=(?(%done %cancelled) status.act) ?=(^ session.u.cur))
+      ?:  ?&(done ?=(^ session.u.cur))
         (handle-do [device.assignee.u.cur %end-session u.session.u.cur])
       `state
     [(weld ec [(emit-task [%snapshot new])]~) state]
@@ -799,8 +851,12 @@
         ::  failure isolation can come later if other crash sources appear.
         ?!  ?&(=(our.bowl device.assignee.t) ?=(%down harness))
         ?|  ?=(~ last-prompted.t)
-            (gte (sub now.bowl u.last-prompted.t) iv)
-    ==  ==
+            ::  guard the sub underflow: a future last-prompted (clock skew /
+            ::  a stamp minted on another ship) is treated as not-yet-due, never
+            ::  a crash that would consume the timer and kill the loop.
+            ?&  (gte now.bowl u.last-prompted.t)
+                (gte (sub now.bowl u.last-prompted.t) iv)
+    ==  ==  ==
   =|  cards=(list card)
   |-
   ?~  due

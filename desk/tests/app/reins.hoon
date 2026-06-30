@@ -64,6 +64,46 @@
       (~(put by *(map task-id:sur task:sur)) `@uv`0v1 a-task)
       ~                                              ::  tick-timer
   ==
+::  a loop-bound sid and the task that points at it.
+++  s-sid  ^-  sid:sur  [~zod `@uv`0v2]
+++  bound-task
+  ^-  task:sur
+  =/  t  a-task
+  t(session `s-sid)
+::  state with one mirrored session (parameterized status) and one task bound to
+::  it — the shape fail-mirror sees when a loop-driven start fails vs a live
+::  session is transiently kicked.
+++  req-key  `@uv`0v3
+++  state-with-mirror
+  |=  st=sess-status:sur
+  ^-  state-2-replica
+  =/  ses=session:sur
+    :*  s-sid  ~zod  ~.echo  '/tmp'  st  `@da`~2024.1.1  ~  ~  0
+    ==
+  ::  an outstanding command poke keyed to this session, so a %poke-ack nack on
+  ::  /cmd routes into fail-mirror for s-sid.
+  =/  pend  (~(put by *(map @uv [ship=ship sid=(unit sid:sur) deadline=@da])) req-key [~zod `s-sid `@da`~2024.1.1])
+  :*  %2
+      ~                                              ::  allow
+      %up                                            ::  harness
+      ~                                              ::  inventory
+      ~                                              ::  hosted
+      ~                                              ::  devices
+      (~(put by *(map sid:sur session:sur)) s-sid ses)
+      pend                                           ::  pending
+      `~zod                                          ::  task-host
+      `~s5                                           ::  tick
+      (~(put by *(map task-id:sur task:sur)) `@uv`0v1 bound-task)
+      ~                                              ::  tick-timer
+  ==
+::  did a card fact a task-update? fail-mirror facts the unbound task only when
+::  it actually clears a binding (never-started session), not on a live kick.
+++  faced-task-update
+  |=  caz=(list card)
+  ^-  ?
+  %+  lien  caz
+  |=  =card
+  ?=([%give %fact * [%reins-task-update *]] card)
 ::  did the wake drive the task? a drive emits a lick %spit (start-session).
 ++  drove
   |=  caz=(list card)
@@ -99,4 +139,36 @@
   ;<  caz=(list card)  bind:m  (do-arvo /tick [%behn %wake ~])
   ;<  ~                bind:m  (ex-equal !>((drove caz)) !>(&))
   (ex-equal !>((re-armed caz)) !>(&))
+::  a /tick wake that carries a behn error must NOT kill the loop: it skips this
+::  beat's work (no drive) but still re-arms, so the next tick fires. without the
+::  fix the error branch returned `this` with no re-arm and the loop died forever.
+++  test-tick-wake-error-re-arms
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  *                bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  caz=(list card)  bind:m  (do-arvo /tick [%behn %wake `[leaf+"boom"]~])
+  ;<  ~                bind:m  (ex-equal !>((drove caz)) !>(|))
+  (ex-equal !>((re-armed caz)) !>(&))
+::  a mirror failure on a task's session that never got past %starting (its
+::  start-session never landed) unbinds the task — facting the cleared task — so
+::  the next tick re-mints rather than nudging a dead sid.
+++  test-fail-mirror-unbinds-never-started
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  *                bind:m  (do-load reins-agent `!>((state-with-mirror %starting)))
+  ;<  caz=(list card)  bind:m
+    (do-agent [%cmd (scot %uv req-key) ~] [~zod %reins] %poke-ack `[leaf+"nope"]~)
+  (ex-equal !>((faced-task-update caz)) !>(&))
+::  the SAME failure on an already-running session keeps the binding (no task
+::  fact): unbinding here would mint a duplicate session next tick.
+++  test-fail-mirror-keeps-running-session
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  *                bind:m  (do-load reins-agent `!>((state-with-mirror %running)))
+  ;<  caz=(list card)  bind:m
+    (do-agent [%cmd (scot %uv req-key) ~] [~zod %reins] %poke-ack `[leaf+"nope"]~)
+  (ex-equal !>((faced-task-update caz)) !>(|))
 --

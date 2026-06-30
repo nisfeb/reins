@@ -1,16 +1,19 @@
 package io.nisfeb.reins.reins
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 
@@ -216,20 +219,30 @@ class ReinsStore(
         if (taskCollectJob != null) return
         taskCollectJob = scope.launch {
             try {
-                _tasksError.value = null // clear stale error before each connect attempt
-                val flow = feed.openTasks() // suspends until subscribed
-                _tasks.value = feed.tasks().associateBy { it.id }
-                _taskHost.value = feed.taskHost()
-                flow
-                    .catch { e -> // F4: surface SSE drops instead of freezing silently
+                // Self-healing loop: a dropped subscription (kick, blip, host
+                // re-designation) — or a throw from the initial subscribe/scry —
+                // sets the degraded marker and re-subscribes after a backoff,
+                // instead of freezing the list forever. Cancellation (dispose)
+                // breaks the loop via the CancellationException re-throw.
+                while (isActive) {
+                    try {
+                        val flow = feed.openTasks() // suspends until subscribed
+                        _tasks.value = feed.tasks().associateBy { it.id }
+                        _taskHost.value = feed.taskHost()
+                        _tasksError.value = null // connected: clear the degraded marker
+                        flow.collect { applyTaskUpdate(it) }
+                        // collect returned without error → the feed completed
+                        // (server-side close). Treat as a drop and reconnect.
+                    } catch (c: CancellationException) {
+                        throw c
+                    } catch (e: Throwable) {
                         _tasksError.value = "feed error: ${e.message ?: e::class.simpleName}"
                     }
-                    .collect { applyTaskUpdate(it) }
+                    if (!isActive) break
+                    delay(RECONNECT_DELAY_MS) // backoff before re-subscribing
+                }
             } finally {
-                // Reset so connectTasks can re-establish after the collect
-                // terminates (error/cancel). Runs on the single-threaded [scope]
-                // — the confinement contract holds.
-                taskCollectJob = null
+                taskCollectJob = null // allow a fresh connectTasks after dispose/cancel
             }
         }
     }
@@ -250,13 +263,21 @@ class ReinsStore(
         scope.launch { feed.deleteTask(id) }
     }
 
-    /** Designate (or, with null, clear) the cluster task host. Optimistically reflected. */
+    // Designate the host / arm the tick. Optimistically reflected. We deliberately
+    // do NOT scry-to-reconcile after the poke: `poke` is fire-and-forget (it
+    // doesn't await the %poke-ack) and `taskHost()` reads already-committed state,
+    // so a follow-up scry races ahead of the poke and reads the PRE-poke value —
+    // reverting every set, even accepted ones. A genuinely rejected poke (rare:
+    // the host picker only offers known ships, and the tick hint matches the @dr
+    // parser) is re-corrected on the next /tasks reconnect, which re-seeds taskHost.
+
+    /** Designate (or, with null, clear) the cluster task host. */
     fun setTaskHost(host: String?) {
         _taskHost.value = (_taskHost.value ?: TaskHost(null, null)).copy(host = host)
         scope.launch { feed.setTaskHost(host) }
     }
 
-    /** Set (or, with null, clear) the dispatch tick interval. Optimistically reflected. */
+    /** Set (or, with null, clear) the dispatch tick interval. */
     fun setTick(interval: String?) {
         _taskHost.value = (_taskHost.value ?: TaskHost(null, null)).copy(tick = interval)
         scope.launch { feed.setTick(interval) }
@@ -359,5 +380,8 @@ class ReinsStore(
 
     private companion object {
         const val MAX_BACKFILL_ATTEMPTS = 5
+
+        // Backoff between `/tasks` reconnect attempts after a feed drop.
+        const val RECONNECT_DELAY_MS = 3_000L
     }
 }

@@ -95,6 +95,7 @@ private fun LoggedIn(
     val sessions by store.sessions.collectAsState()
     val tasks by store.tasks.collectAsState()
     val taskHost by store.taskHost.collectAsState()
+    val tasksError by store.tasksError.collectAsState()
 
     val backStack = remember { mutableStateListOf<Screen>(Screen.Devices) }
     val screen = backStack.last()
@@ -131,6 +132,7 @@ private fun LoggedIn(
                 devices = devices,
                 inventoryByShip = inventoryByShip,
                 taskHost = taskHost,
+                tasksError = tasksError,
                 ourPatp = ourPatp,
                 onAdd = { p, i, a, c -> store.addTask(p, i, a, c) },
                 onMarkDone = { store.markDone(it) },
