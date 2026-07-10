@@ -270,6 +270,65 @@ class ReinsApiTest {
         }
     }
 
+    // A kick arrives as an Eyre quit frame ({"id":N,"response":"quit"}, no
+    // "json" payload). It MUST surface as a throw from the openTasks flow —
+    // silently dropping it (the old mapNotNull behavior) parked the store's
+    // reconnect loop forever on a dead subscription.
+    @Test
+    fun openTasksThrowsOnQuitFrame() = runBlocking {
+        // Fresh ReinsApi: the /tasks subscribe is the first channel message, so
+        // its request id is 1 — the quit frame references that subscription.
+        val quit = """{"id":1,"response":"quit"}"""
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                if (request.method == "GET") {
+                    MockResponse()
+                        .setHeader("Content-Type", "text/event-stream")
+                        .setBody("id: 9\ndata: $quit\n\n")
+                } else {
+                    MockResponse().setResponseCode(204)
+                }
+        }
+        try {
+            val flow = api.openTasks()
+            val ex = runCatching { withTimeout(5_000) { flow.first() } }.exceptionOrNull()
+            assertTrue(
+                ex is java.io.IOException && "kicked" in (ex.message ?: ""),
+                "quit frame must throw out of the tasks flow; got $ex",
+            )
+        } finally {
+            api.close()
+        }
+    }
+
+    // SSE death (server closes the stream) must also surface as a throw — a
+    // plain SharedFlow swallows upstream termination and collectors park
+    // forever, which froze the task list on every real drop.
+    @Test
+    fun openTasksThrowsWhenStreamDies() = runBlocking {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                if (request.method == "GET") {
+                    // The SSE body completes immediately: a server-side close.
+                    MockResponse()
+                        .setHeader("Content-Type", "text/event-stream")
+                        .setBody("")
+                } else {
+                    MockResponse().setResponseCode(204)
+                }
+        }
+        try {
+            val flow = api.openTasks()
+            val ex = runCatching { withTimeout(5_000) { flow.first() } }.exceptionOrNull()
+            assertTrue(
+                ex is java.io.IOException && "stream closed" in (ex.message ?: ""),
+                "stream death must throw out of the tasks flow; got $ex",
+            )
+        } finally {
+            api.close()
+        }
+    }
+
     @Test
     fun adminPutsReinsAdminEnvelope() = runTest {
         server.enqueue(MockResponse().setResponseCode(204))

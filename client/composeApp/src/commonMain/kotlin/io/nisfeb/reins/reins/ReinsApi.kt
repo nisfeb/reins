@@ -10,12 +10,19 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.longOrNull
+import java.io.IOException
 
 /**
  * HTTP + Eyre-channel client for the `reins` agent.
@@ -49,14 +56,33 @@ class ReinsApi(private val session: UrbitSession) : SessionFeed {
     private val apiScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /**
-     * The single, shared event stream. Created once and multicast to every
-     * [openSession] collector via [shareIn]. The lone upstream collector acks
-     * each event exactly once (in [onEach], before fan-out) — acking must NOT
-     * happen per-session or each event would be acked once per subscriber.
+     * A multicast frame: a raw SSE body, or the death of the stream itself.
+     *
+     * A plain SharedFlow<UrbitEvent> SWALLOWS termination: when the SSE drops,
+     * the upstream exception kills only the sharing coroutine (under the
+     * apiScope SupervisorJob) and collectors just park forever — the store's
+     * reconnect/error machinery never fires. Materializing death as a [Dead]
+     * frame lets every derived flow see it and throw locally.
      */
-    private val sharedEvents: SharedFlow<UrbitEvent> =
+    private sealed interface StreamEvent {
+        data class Fact(val body: JsonElement) : StreamEvent
+        data class Dead(val cause: Throwable?) : StreamEvent
+    }
+
+    /**
+     * The single, shared event stream. Created once and multicast to every
+     * [openSession]/[openTasks] collector via [shareIn]. The lone upstream
+     * collector acks each event exactly once (in [onEach], before fan-out) —
+     * acking must NOT happen per-session or each event would be acked once per
+     * subscriber. SSE failure or a clean server close is emitted as [StreamEvent.Dead]
+     * (never on cancellation — that's our own teardown).
+     */
+    private val sharedEvents: SharedFlow<StreamEvent> =
         channel.events()
             .onEach { event -> event.id?.let { channel.ack(it) } }
+            .map<UrbitEvent, StreamEvent> { StreamEvent.Fact(it.body) }
+            .onCompletion { cause -> if (cause == null) emit(StreamEvent.Dead(null)) }
+            .catch { emit(StreamEvent.Dead(it)) }
             // replay > 0: a session's collector attaches to this shared stream
             // only when ReinsStore starts collecting openSession's flow, which
             // happens just after the start-session poke. A fast first fact (the
@@ -64,8 +90,37 @@ class ReinsApi(private val session: UrbitSession) : SessionFeed {
             // opening and that collector attaching; with replay=0 it would be
             // dropped and the store would wait forever. A small replay buffer
             // re-delivers those just-missed facts. The store's seq bookkeeping
-            // dedups any fact a collector thus sees twice.
+            // dedups any fact a collector thus sees twice. replayExpiration=0
+            // also clears a buffered Dead the instant sharing stops, so a
+            // reconnecting collector restarts the upstream (fresh SSE GET; a
+            // channel PUT recreates the channel server-side if the ship rebooted)
+            // instead of replaying the stale corpse.
             .shareIn(apiScope, SharingStarted.WhileSubscribed(replayExpirationMillis = 0), replay = 64)
+
+    /**
+     * The shared stream as live fact bodies; throws when the stream dies so
+     * downstream collectors (ReinsStore's reconnect loop / session error
+     * markers) actually observe the breakage.
+     */
+    private fun liveFacts(): Flow<JsonElement> =
+        sharedEvents.map { ev ->
+            when (ev) {
+                is StreamEvent.Dead -> throw IOException("event stream closed", ev.cause)
+                is StreamEvent.Fact -> ev.body
+            }
+        }
+
+    /**
+     * Is [body] Eyre's `{"id":N,"response":"quit"}` frame for subscription
+     * [subId]? A kick arrives as a quit, carries no `"json"` payload, and would
+     * otherwise be silently dropped by the fact parsers — the exact silent-freeze
+     * this layer exists to prevent.
+     */
+    private fun isQuit(body: JsonElement, subId: Long): Boolean {
+        val o = body as? JsonObject ?: return false
+        return (o["response"] as? JsonPrimitive)?.contentOrNull == "quit" &&
+            (o["id"] as? JsonPrimitive)?.longOrNull == subId
+    }
 
     // -- Scries -------------------------------------------------------------
     // session.openChannel().scry(app, path) builds /~/scry/<app><path>.json,
@@ -148,22 +203,43 @@ class ReinsApi(private val session: UrbitSession) : SessionFeed {
      * opens its own SSE connection and never acks (the shared collector does).
      */
     override suspend fun openSession(sid: Sid): Flow<SessionUpdate> {
-        channel.subscribe("reins", "/session/${sid.controller}/${sid.key}")
-        return sharedEvents
-            .mapNotNull { parseUpdate(factPayload(it.body) ?: return@mapNotNull null) }
+        val subId = channel.subscribe("reins", "/session/${sid.controller}/${sid.key}")
+        return liveFacts()
+            .mapNotNull { body ->
+                // a kick of THIS subscription surfaces as a throw so the store's
+                // session error marker fires instead of the view freezing.
+                if (isQuit(body, subId)) throw IOException("session subscription kicked")
+                parseUpdate(factPayload(body) ?: return@mapNotNull null)
+            }
             .filter { it.sid == sid }
     }
+
+    // The live /tasks subscription id. Only touched from openTasks, whose sole
+    // caller is ReinsStore's single-threaded reconnect loop.
+    private var taskSubId: Long? = null
 
     /**
      * Subscribe to `/tasks`, AWAIT the subscribe PUT, then return a flow of its
      * decoded `reins-task-update` facts. Like [openSession] it filters the
      * SHARED event stream (F1) — `reins-task-update` facts decode via
-     * [parseTaskUpdate]; non-task facts yield null and are dropped.
+     * [parseTaskUpdate]; non-task facts yield null and are dropped. A quit for
+     * this subscription, or stream death, THROWS out of the returned flow so
+     * the store's reconnect loop actually observes the drop.
+     *
+     * Called repeatedly by the reconnect loop, so the previous subscription is
+     * dropped first — otherwise every retry piles one more live /tasks
+     * subscription onto the ship. Best-effort: an unsubscribe of an id the ship
+     * no longer knows (or a dead channel) is harmless.
      */
     override suspend fun openTasks(): Flow<TaskUpdate> {
-        channel.subscribe("reins", "/tasks")
-        return sharedEvents
-            .mapNotNull { parseTaskUpdate(factPayload(it.body) ?: return@mapNotNull null) }
+        taskSubId?.let { runCatching { channel.unsubscribe(it) } }
+        taskSubId = null
+        val subId = channel.subscribe("reins", "/tasks")
+        taskSubId = subId
+        return liveFacts().mapNotNull { body ->
+            if (isQuit(body, subId)) throw IOException("/tasks subscription kicked")
+            parseTaskUpdate(factPayload(body) ?: return@mapNotNull null)
+        }
     }
 
     /**

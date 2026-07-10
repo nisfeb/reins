@@ -14,6 +14,7 @@ import io.nisfeb.reins.reins.TaskHost
 import io.nisfeb.reins.reins.TaskUpdate
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.emptyFlow
@@ -469,6 +470,40 @@ class ReinsStoreTest {
         assertTrue(
             seen.any { it != null && "tasks sse dropped" in it },
             "expected the drop to surface a marker; saw $seen",
+        )
+        store.dispose()
+    }
+
+    @Test
+    fun connectTasksKeepsErrorVisibleDuringFailingReconnect() = runTest {
+        // Pins the banner timing: tasksError is cleared only AFTER a reconnect
+        // attempt succeeds. A loop-top clear would blank the degraded banner at
+        // the start of every retry — while the feed is still down. Attempt 1
+        // fails; attempt 2 parks forever inside openTasks (dead network): the
+        // marker from attempt 1 must still be visible.
+        var opens = 0
+        val feed = object : SessionFeed {
+            override suspend fun openSession(sid: Sid): Flow<SessionUpdate> = emptyFlow()
+            override suspend fun sessionLog(sid: Sid, from: Long) = emptyList<LogEntry>()
+            override suspend fun do_(host: String, command: JsonObject) {}
+            override suspend fun admin(action: String, ship: String) {}
+            override suspend fun devices() = emptyList<Device>()
+            override suspend fun openTasks(): Flow<TaskUpdate> {
+                opens++
+                if (opens == 1) throw RuntimeException("tasks sse dropped")
+                awaitCancellation() // attempt 2: hangs like a dead network
+            }
+        }
+        val store = ReinsStore(feed, testDispatcher(), controller)
+
+        store.connectTasks()
+        advanceUntilIdle() // attempt 1 fails, backoff elapses, attempt 2 parks
+
+        assertEquals(2, opens, "second attempt should be in flight")
+        val err = store.tasksError.value
+        assertTrue(
+            err != null && "tasks sse dropped" in err,
+            "banner must stay up while the reconnect attempt is still failing; got $err",
         )
         store.dispose()
     }

@@ -96,6 +96,28 @@
       (~(put by *(map task-id:sur task:sur)) `@uv`0v1 bound-task)
       ~                                              ::  tick-timer
   ==
+::  a state with the bound session in HOSTED (local assignee), parameterized
+::  status — the shape prompt-task sees when a local loop session has died
+::  (harness restart → %failed) vs is still running.
+++  state-with-hosted
+  |=  st=sess-status:sur
+  ^-  state-2-replica
+  =/  ses=session:sur
+    :*  s-sid  ~zod  ~.echo  '/tmp'  st  `@da`~2024.1.1  ~  ~  0
+    ==
+  :*  %2
+      ~                                              ::  allow
+      %up                                            ::  harness
+      ~                                              ::  inventory
+      (~(put by *(map sid:sur session:sur)) s-sid ses)
+      ~                                              ::  devices
+      ~                                              ::  mirrored
+      ~                                              ::  pending
+      `~zod                                          ::  task-host
+      `~s5                                           ::  tick
+      (~(put by *(map task-id:sur task:sur)) `@uv`0v1 bound-task)
+      ~                                              ::  tick-timer
+  ==
 ::  did a card fact a task-update? fail-mirror facts the unbound task only when
 ::  it actually clears a binding (never-started session), not on a live kick.
 ++  faced-task-update
@@ -104,6 +126,32 @@
   %+  lien  caz
   |=  =card
   ?=([%give %fact * [%reins-task-update *]] card)
+::  did a card fact a %snapshot whose task has session=~? pins the PAYLOAD of
+::  the unbind fact, not just that some task-update went out.
+++  faced-unbound-snapshot
+  |=  caz=(list card)
+  ^-  ?
+  %+  lien  caz
+  |=  =card
+  ?.  ?=([%give %fact *] card)  %.n
+  ?.  =(%reins-task-update p.cage.p.card)  %.n
+  =/  upd  ((soft task-update:sur) q.q.cage.p.card)
+  ?&(?=([~ %snapshot *] upd) =(~ session.task.u.upd))
+::  did fail-mirror send the best-effort orphan reap (%end-session on /reap)?
+++  reaped
+  |=  caz=(list card)
+  ^-  ?
+  %+  lien  caz
+  |=  =card
+  ?=([%pass [%reap ~] %agent * %poke %reins-command *] card)
+::  the session sid the saved state's task 0v1 is bound to (~ if unbound).
+::  crashes (= test failure) if the state no longer soft-casts.
+++  saved-binding
+  |=  sav=vase
+  ^-  (unit sid:sur)
+  =/  st  ((soft state-2-replica) q.sav)
+  ?~  st  !!
+  session:(~(got by tasks.u.st) `@uv`0v1)
 ::  did the wake drive the task? a drive emits a lick %spit (start-session).
 ++  drove
   |=  caz=(list card)
@@ -160,9 +208,16 @@
   ;<  *                bind:m  (do-load reins-agent `!>((state-with-mirror %starting)))
   ;<  caz=(list card)  bind:m
     (do-agent [%cmd (scot %uv req-key) ~] [~zod %reins] %poke-ack `[leaf+"nope"]~)
-  (ex-equal !>((faced-task-update caz)) !>(&))
+  ::  the fact carries session=~ (not just "some task-update went out") ...
+  ;<  ~                bind:m  (ex-equal !>((faced-unbound-snapshot caz)) !>(&))
+  ::  ... a best-effort reap chases the possibly-late-landing orphan ...
+  ;<  ~                bind:m  (ex-equal !>((reaped caz)) !>(&))
+  ::  ... and the STATE itself is unbound (the fact alone isn't enough:
+  ::  tick-wake reads state, so a fact-without-unbind would still nudge).
+  ;<  sav=vase         bind:m  get-save
+  (ex-equal !>((saved-binding sav)) !>(~))
 ::  the SAME failure on an already-running session keeps the binding (no task
-::  fact): unbinding here would mint a duplicate session next tick.
+::  fact, no reap): unbinding here would mint a duplicate session next tick.
 ++  test-fail-mirror-keeps-running-session
   %-  eval-mare
   =/  m  (mare ,~)
@@ -170,5 +225,32 @@
   ;<  *                bind:m  (do-load reins-agent `!>((state-with-mirror %running)))
   ;<  caz=(list card)  bind:m
     (do-agent [%cmd (scot %uv req-key) ~] [~zod %reins] %poke-ack `[leaf+"nope"]~)
-  (ex-equal !>((faced-task-update caz)) !>(|))
+  ;<  ~                bind:m  (ex-equal !>((faced-task-update caz)) !>(|))
+  ;<  ~                bind:m  (ex-equal !>((reaped caz)) !>(|))
+  ;<  sav=vase         bind:m  get-save
+  (ex-equal !>((saved-binding sav)) !>(`s-sid))
+::  a task bound to a LOCAL session that terminally died (harness restart →
+::  %failed) is re-driven: the tick re-mints a fresh session instead of
+::  nudging the corpse forever. the saved binding must change.
+++  test-tick-remints-dead-local-session
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  *                bind:m  (do-load reins-agent `!>((state-with-hosted %failed)))
+  ;<  caz=(list card)  bind:m  (do-arvo /tick [%behn %wake ~])
+  ;<  ~                bind:m  (ex-equal !>((drove caz)) !>(&))
+  ;<  sav=vase         bind:m  get-save
+  =/  nb  (saved-binding sav)
+  (ex-equal !>(?&(?=(^ nb) !=(`s-sid nb))) !>(&))
+::  contrast: bound to a local session that is still %running → same sid kept
+::  (nudge, not re-mint).
+++  test-tick-keeps-running-local-session
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  *                bind:m  (do-load reins-agent `!>((state-with-hosted %running)))
+  ;<  caz=(list card)  bind:m  (do-arvo /tick [%behn %wake ~])
+  ;<  ~                bind:m  (ex-equal !>((drove caz)) !>(&))
+  ;<  sav=vase         bind:m  get-save
+  (ex-equal !>((saved-binding sav)) !>(`s-sid))
 --

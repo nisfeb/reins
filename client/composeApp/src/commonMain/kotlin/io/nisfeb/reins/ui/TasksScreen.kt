@@ -240,9 +240,13 @@ private fun TaskHostControl(
     onSetTaskHost: (String?) -> Unit,
     onSetTick: (String?) -> Unit,
 ) {
-    // Keyed on the ship's tick so the field re-syncs when taskHost arrives or
-    // is reconciled (a keyless remember stayed blank on first load forever).
-    var tick by remember(taskHost?.tick) { mutableStateOf(taskHost?.tick ?: "") }
+    // The field shows the ship's tick until the user starts typing; the draft
+    // then wins until submitted. This both tracks late-arriving/re-seeded ship
+    // state (a keyless remember stayed blank on first load forever) and never
+    // wipes in-progress typing when a feed update lands mid-edit (a
+    // remember(taskHost?.tick) key reset the field on every seed).
+    var draft by remember { mutableStateOf<String?>(null) }
+    val tick = draft ?: (taskHost?.tick ?: "")
     val host = taskHost?.host
     val armed = !taskHost?.tick.isNullOrBlank()
 
@@ -265,12 +269,17 @@ private fun TaskHostControl(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             OutlinedTextField(
-                tick, { tick = it },
+                tick, { draft = it },
                 label = { Text("tick (@dr, e.g. ~m30 or ~h1)") }, singleLine = true,
                 modifier = Modifier.weight(1f),
             )
             Spacer(Modifier.width(8.dp))
-            Button(onClick = { onSetTick(tick.trim().ifBlank { null }) }) { Text("Set tick") }
+            Button(
+                onClick = {
+                    onSetTick(tick.trim().ifBlank { null })
+                    draft = null // submitted: fall back to tracking the ship value
+                },
+            ) { Text("Set tick") }
         }
     }
 }

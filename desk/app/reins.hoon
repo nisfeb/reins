@@ -317,10 +317,19 @@
     ?.  ?&(?=(^ th) =(u.who u.th))  `this
     ?-    -.sign
         %watch-ack
-      ?~  p.sign  `this
-      ::  task-host genuinely refused: clear the mirror
-      %-  (slog 'reins: task-host refused subscription' ~)
-      `this(tasks ~)
+      ?^  p.sign
+        ::  task-host genuinely refused: clear the mirror
+        %-  (slog 'reins: task-host refused subscription' ~)
+        `this(tasks ~)
+      ::  accepted: the host's on-watch replay re-facts every LIVE task as a
+      ::  snapshot, but a %delete we missed while kicked is never replayed —
+      ::  snapshots only upsert, so a stale mirror would keep ghost tasks
+      ::  forever. fact %removed for everything we hold and clear; the replay
+      ::  that follows this ack repopulates ship AND client with the real list.
+      :_  this(tasks ~)
+      %+  turn  ~(tap in ~(key by tasks))
+      |=  id=task-id:reins
+      (emit-task:hc [%removed id])
     ::
         %kick
       ::  a kick is usually a transient drop (host restart / ames blip), not a
@@ -348,6 +357,14 @@
         %poke-ack
       ?~  p.sign  `this                       ::  host applied it
       ((slog leaf+"reins: task-host rejected forwarded mutation" u.p.sign) `this)
+    ==
+  ::
+      [%reap ~]
+    ::  ack for a best-effort orphan reap (fail-mirror unbind sends %end-session
+    ::  in case the start-session landed late). a nack is EXPECTED when the
+    ::  start truly never landed (%no-such-session) — swallow either way.
+    ?+    -.sign  `this
+        %poke-ack  `this
     ==
   ::
       [%inv @ ~]
@@ -707,13 +724,27 @@
   ::  already-running session must keep its binding, or the next tick mints a
   ::  duplicate session and two agents drive the one task. fact the unbound task
   ::  so /tasks subscribers drop the stale sid too (not just our local copy).
+  ::
+  ::  %starting-at-failure does NOT prove the start never landed: the 30s
+  ::  timeout is local (ames can deliver the poke later), and a kick can race
+  ::  the first status fact. so alongside the unbind, send a best-effort
+  ::  %end-session reap to the assignee device — if the start lands late the
+  ::  orphan is killed; if it never landed the reap nacks %no-such-session and
+  ::  the [%reap ~] arm swallows it. (mirrored sids only exist for REMOTE
+  ::  hosts, so the reap never routes into our own handle-command.)
   =/  unbind=?  ?=(%starting status.u.cur)
   =/  task-cards=(list card)
     ?.  unbind  ~
-    %+  murn  ~(val by tasks)
+    %-  zing
+    %+  turn
+      (skim ~(val by tasks) |=(t=task:reins =(`s session.t)))
     |=  t=task:reins
-    ?.  =(`s session.t)  ~
-    `(emit-task [%snapshot t(session ~)])
+    ^-  (list card)
+    :~  (emit-task [%snapshot t(session ~)])
+        :*  %pass  /reap  %agent  [device.assignee.t %reins]
+            %poke  %reins-command  !>(`command:reins`[%end-session s])
+        ==
+    ==
   =.  tasks
     ?.  unbind  tasks
     %-  ~(urn by tasks)
@@ -874,7 +905,19 @@
   |=  t=task:reins
   ^-  (quip card _state)
   =/  host=ship  device.assignee.t
-  ?~  session.t
+  ::  a bound session that has terminally died (harness restart marks hosted
+  ::  sessions %failed; a remote host facts %failed/%killed) must not be nudged
+  ::  forever — treat it as unbound so this wake mints a fresh session. no reap
+  ::  needed: terminal status means the process is already gone. %unreachable
+  ::  and %starting stay bound (transient: ames retries / start in flight).
+  =/  bound=(unit sid:reins)
+    ?~  session.t  ~
+    =/  ses  (~(get by hosted) u.session.t)
+    =/  ses  ?^(ses ses (~(get by mirrored) u.session.t))
+    ?~  ses  session.t                        ::  unknown: assume in flight
+    ?:  ?=(?(%done %failed %killed %orphaned) status.u.ses)  ~
+    session.t
+  ?~  bound
     =/  s=sid:reins  [our.bowl (sham [eny.bowl now.bowl id.t])]
     =/  opts=@t  (en-opts model.assignee.t)
     ::  ponytail: both handle-do drives mint the same req-key (same eny/now/key.s),
@@ -887,7 +930,7 @@
     =/  nt=task:reins  t(session `s, last-prompted `now.bowl)
     =.  tasks  (~(put by tasks) id.t nt)
     [:(weld c1 c2 [(emit-task [%snapshot nt])]~) state]
-  =^  c1  state  (handle-do [host %send-turn u.session.t item.t])
+  =^  c1  state  (handle-do [host %send-turn u.bound item.t])
   =/  nt=task:reins  t(last-prompted `now.bowl)
   =.  tasks  (~(put by tasks) id.t nt)
   [(weld c1 [(emit-task [%snapshot nt])]~) state]

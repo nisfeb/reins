@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
@@ -267,19 +268,26 @@ class ReinsStore(
     // do NOT scry-to-reconcile after the poke: `poke` is fire-and-forget (it
     // doesn't await the %poke-ack) and `taskHost()` reads already-committed state,
     // so a follow-up scry races ahead of the poke and reads the PRE-poke value —
-    // reverting every set, even accepted ones. A genuinely rejected poke (rare:
-    // the host picker only offers known ships, and the tick hint matches the @dr
-    // parser) is re-corrected on the next /tasks reconnect, which re-seeds taskHost.
+    // reverting every set, even accepted ones. The honest consequence: a NACKED
+    // admin poke leaves the UI optimistically wrong until the next reconnect
+    // re-seeds taskHost (the /tasks feed carries no host/tick facts). Rare in
+    // practice — the host picker only offers known ships and the tick hint
+    // matches the @dr parser — but real; surfacing Eyre poke-acks through
+    // UrbitChannel is the upgrade path if it bites.
+    //
+    // The optimistic writes run on the CALLER thread while the reconnect loop
+    // seeds _taskHost on the store scope — `update` (CAS) keeps the
+    // read-modify-write atomic so a concurrent seed isn't silently reverted.
 
     /** Designate (or, with null, clear) the cluster task host. */
     fun setTaskHost(host: String?) {
-        _taskHost.value = (_taskHost.value ?: TaskHost(null, null)).copy(host = host)
+        _taskHost.update { (it ?: TaskHost(null, null)).copy(host = host) }
         scope.launch { feed.setTaskHost(host) }
     }
 
     /** Set (or, with null, clear) the dispatch tick interval. */
     fun setTick(interval: String?) {
-        _taskHost.value = (_taskHost.value ?: TaskHost(null, null)).copy(tick = interval)
+        _taskHost.update { (it ?: TaskHost(null, null)).copy(tick = interval) }
         scope.launch { feed.setTick(interval) }
     }
 
