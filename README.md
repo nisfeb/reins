@@ -108,6 +108,15 @@ authorized ship over ames. On a global **tick** interval the host runs a behn
 loop that prompts each open task's assignee to work. Designate the host and arm
 the tick from the client's task board (the tick is an Urbit `@dr`, e.g. `~m30`).
 
+**Completion contract:** the first prompt tells the agent to output the exact
+token `%%reins-task-done%%` when the task is fully complete. The host watches
+the bound session's output (locally over lick, remotely via its session mirror)
+and flips the task to `done` — tearing the session down — the moment the token
+appears. Later ticks send a short status-check nudge rather than re-issuing the
+full instruction. Detection is a substring match, so an agent that *quotes* the
+token completes the task early; if that bites, the upgrade path is a structured
+report (MCP tool) instead of a token.
+
 ## Docs
 
 - Design spec: [`docs/superpowers/specs/2026-06-10-reins-design.md`](docs/superpowers/specs/2026-06-10-reins-design.md)

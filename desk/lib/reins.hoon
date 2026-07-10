@@ -397,6 +397,45 @@
     ?~  tid=(slaw %uv u.id)  ~
     `[%delete u.tid]
   ==
+::  +done-token: the completion contract. an assignee signals a task is
+::  finished by writing this exact token in its output; the task-host detects
+::  it (substring — output events are raw JSON blobs) and flips the task %done.
+::
+++  done-token  '%%reins-task-done%%'
+::  +task-first-prompt: the full instruction sent when the loop mints a
+::  session for a task: the item plus the completion contract.
+::
+++  task-first-prompt
+  |=  t=task:reins
+  ^-  @t
+  %-  crip
+  ;:  weld
+    (trip item.t)
+    "\0a\0aThis is reins task "
+    (scow %uv id.t)
+    " (project: "
+    (trip project.t)
+    "). When the task is fully complete - and only then - output the exact "
+    "token "
+    (trip done-token)
+    " on its own line. Never write that token in any other context."
+  ==
+::  +task-nudge: the periodic re-prompt for a bound live session. a status
+::  check, NOT a re-issue of the full instruction — the session already has
+::  context, and cold re-issues caused from-scratch re-work every tick.
+::
+++  task-nudge
+  |=  t=task:reins
+  ^-  @t
+  %-  crip
+  ;:  weld
+    "Status check on reins task "
+    (scow %uv id.t)
+    ": if the work is complete, output "
+    (trip done-token)
+    ". Otherwise continue working on: "
+    (trip item.t)
+  ==
 ::  +en-task: task → json object (for scry)
 ::
 ++  en-task

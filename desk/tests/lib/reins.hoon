@@ -14,6 +14,25 @@
       tick=(unit @dr)
       tasks=(map task-id:sur task:sur)
   ==
+::  the completion-contract prompt builders: the first prompt carries the item
+::  AND the token instruction; the nudge carries the token and the item but is
+::  a different (shorter, status-check) message.
+++  test-task-prompts-carry-contract
+  =/  t=task:sur
+    :*  `@uv`0v1  'proj'  'do the thing'  [~zod ~.echo '']  '/tmp'
+        %open  `@da`~2024.1.1  ~zod  ~  ~
+    ==
+  =/  first  (trip (task-first-prompt:reins t))
+  =/  nudge  (trip (task-nudge:reins t))
+  =/  token  (trip done-token:reins)
+  ;:  weld
+    (expect !>(?=(^ (find "do the thing" first))))
+    (expect !>(?=(^ (find token first))))
+    (expect !>(?=(^ (find "do the thing" nudge))))
+    (expect !>(?=(^ (find token nudge))))
+    (expect !>(!=(first nudge)))
+  ==
+::
 ++  test-env-roundtrip
   =/  body=json  [%o (malt ~[['action' [%s 'kill']]])]
   =/  txt  (en-env:reins 'req-1' 'req' body)

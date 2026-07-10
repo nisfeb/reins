@@ -541,7 +541,10 @@
     [[fact-inventory ~] state]
   ::
       %output
-    (emit-event sid.u.hev [%output content.u.hev])
+    =^  c1  state  (emit-event sid.u.hev [%output content.u.hev])
+    ::  completion contract: a local (hosted) loop session reports done here
+    =^  c2  state  (check-task-done sid.u.hev [%output content.u.hev])
+    [(weld c1 c2) state]
   ::
       %permission-request
     (emit-event sid.u.hev [%permission-request [req-id tool input]:u.hev])
@@ -700,8 +703,13 @@
       next-seq  +(seq.upd)
       status    ?:(?=(%status -.event.upd) status.event.upd status.u.cur)
     ==
-  :_  state(mirrored (~(put by mirrored) sid.upd new))
-  [%give %fact ~[(sess-path sid.upd)] %reins-update !>(upd)]~
+  =.  mirrored  (~(put by mirrored) sid.upd new)
+  ::  completion contract: a REMOTE loop session's output reaches the
+  ::  task-host here, as a fact on its mirror.
+  =^  dc  state  (check-task-done sid.upd event.upd)
+  :_  state
+  :-  [%give %fact ~[(sess-path sid.upd)] %reins-update !>(upd)]
+  dc
 ::  +fail-mirror: mark a mirrored session unreachable locally
 ::
 ++  fail-mirror
@@ -753,6 +761,32 @@
   :_  state(mirrored (~(put by mirrored) s new))
   :-  [%give %fact ~[(sess-path s)] %reins-update !>(upd)]
   task-cards
+::  +check-task-done: completion contract — an %output event carrying
+::  +done-token from a session bound to an %open task flips that task %done
+::  via the existing (tested) mutation path: teardown + unbind + snapshot.
+::
+::    host-only: the assignee device sees the same output for sessions it
+::    hosts, and may mirror the task list, but mutations belong to the host
+::    (which observes remote assignees' output through its session mirror).
+::    substring match — output events are raw JSON blobs, so line-anchoring
+::    is unreliable. ponytail: an agent that ECHOES the token completes the
+::    task early; prompt wording guards it, an MCP tool is the upgrade path.
+::
+++  check-task-done
+  |=  [s=sid:reins e=event:reins]
+  ^-  (quip card _state)
+  =/  th  task-host                          ::  local copy: don't pin state
+  ?.  ?&(?=(^ th) =(our.bowl u.th))  `state
+  ?.  ?=(%output -.e)  `state
+  ?~  (find (trip done-token:lib) (trip content.e))  `state
+  =/  hit=(unit task:reins)
+    =/  all  ~(val by tasks)
+    |-  ^-  (unit task:reins)
+    ?~  all  ~
+    ?:  ?&(?=(%open status.i.all) =(`s session.i.all))  `i.all
+    $(all t.all)
+  ?~  hit  `state
+  (handle-task-do our.bowl [%set-status id.u.hit %done])
 ::  +emit-task: fact a task-update to /tasks subscribers
 ::
 ++  emit-task
@@ -926,11 +960,14 @@
     ::  idempotent. salt the key with a nonce if independent timeout tracking is
     ::  ever needed.
     =^  c1  state  (handle-do [host %start-session s agent.assignee.t cwd.t opts])
-    =^  c2  state  (handle-do [host %send-turn s item.t])
+    ::  first prompt: the item plus the completion contract (+done-token)
+    =^  c2  state  (handle-do [host %send-turn s (task-first-prompt:lib t)])
     =/  nt=task:reins  t(session `s, last-prompted `now.bowl)
     =.  tasks  (~(put by tasks) id.t nt)
     [:(weld c1 c2 [(emit-task [%snapshot nt])]~) state]
-  =^  c1  state  (handle-do [host %send-turn u.bound item.t])
+  ::  bound live session: a short status-check nudge, not a cold re-issue of
+  ::  the full item (which caused from-scratch re-work every tick)
+  =^  c1  state  (handle-do [host %send-turn u.bound (task-nudge:lib t)])
   =/  nt=task:reins  t(last-prompted `now.bowl)
   =.  tasks  (~(put by tasks) id.t nt)
   [(weld c1 [(emit-task [%snapshot nt])]~) state]

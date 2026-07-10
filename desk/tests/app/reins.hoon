@@ -12,7 +12,7 @@
 ::    the crash, not an accidentally-undue task.
 ::
 /-  sur=reins
-/+  *test-agent
+/+  *test-agent, lib=reins
 /=  reins-agent  /app/reins
 |%
 ::  state-2-replica: structural copy of app/reins.hoon's state-2 (its mold is
@@ -97,10 +97,11 @@
       ~                                              ::  tick-timer
   ==
 ::  a state with the bound session in HOSTED (local assignee), parameterized
-::  status — the shape prompt-task sees when a local loop session has died
-::  (harness restart → %failed) vs is still running.
+::  status and task-host — the shape prompt-task sees when a local loop
+::  session has died (harness restart → %failed) vs is still running, and the
+::  shape check-task-done must IGNORE when we aren't the host.
 ++  state-with-hosted
-  |=  st=sess-status:sur
+  |=  [st=sess-status:sur host=ship]
   ^-  state-2-replica
   =/  ses=session:sur
     :*  s-sid  ~zod  ~.echo  '/tmp'  st  `@da`~2024.1.1  ~  ~  0
@@ -113,11 +114,58 @@
       ~                                              ::  devices
       ~                                              ::  mirrored
       ~                                              ::  pending
-      `~zod                                          ::  task-host
+      `host                                          ::  task-host
       `~s5                                           ::  tick
       (~(put by *(map task-id:sur task:sur)) `@uv`0v1 bound-task)
       ~                                              ::  tick-timer
   ==
+::  a state armed as host with one open UNBOUND task assigned to a REMOTE
+::  device (~tyr) — the shape the tick sees before minting a remote session.
+++  state-with-remote-task
+  ^-  state-2-replica
+  =/  t  a-task
+  =/  rt  t(assignee [~tyr ~.echo ''])
+  :*  %2
+      ~                                              ::  allow
+      %up                                             ::  harness
+      ~                                              ::  inventory
+      ~                                              ::  hosted
+      ~                                              ::  devices
+      ~                                              ::  mirrored
+      ~                                              ::  pending
+      `~zod                                          ::  task-host
+      `~s5                                           ::  tick
+      (~(put by *(map task-id:sur task:sur)) `@uv`0v1 rt)
+      ~                                              ::  tick-timer
+  ==
+::  a harness envelope carrying an %output h-event for [sid] — what the lick
+::  socket delivers when a local agent prints something.
+++  output-env
+  |=  [s=sid:sur content=@t]
+  ^-  @t
+  %-  en:json:html
+  :-  %o
+  %-  malt
+  ^-  (list [@t json])
+  :~  ['v' [%n '1']]
+      ['id' [%s 't1']]
+      ['kind' [%s 'event']]
+      :-  'body'
+      :-  %o
+      %-  malt
+      ^-  (list [@t json])
+      :~  ['type' [%s 'output']]
+          ['sid' (en-sid:lib s)]
+          ['content' [%s content]]
+      ==
+  ==
+::  the saved state's task 0v1 status. crashes if the state no longer casts.
+++  saved-status
+  |=  sav=vase
+  ^-  task-status:sur
+  =/  st  ((soft state-2-replica) q.sav)
+  ?~  st  !!
+  status:(~(got by tasks.u.st) `@uv`0v1)
 ::  did a card fact a task-update? fail-mirror facts the unbound task only when
 ::  it actually clears a binding (never-started session), not on a live kick.
 ++  faced-task-update
@@ -236,7 +284,7 @@
   %-  eval-mare
   =/  m  (mare ,~)
   ;<  *                bind:m  (do-init %reins reins-agent)
-  ;<  *                bind:m  (do-load reins-agent `!>((state-with-hosted %failed)))
+  ;<  *                bind:m  (do-load reins-agent `!>((state-with-hosted %failed ~zod)))
   ;<  caz=(list card)  bind:m  (do-arvo /tick [%behn %wake ~])
   ;<  ~                bind:m  (ex-equal !>((drove caz)) !>(&))
   ;<  sav=vase         bind:m  get-save
@@ -248,9 +296,79 @@
   %-  eval-mare
   =/  m  (mare ,~)
   ;<  *                bind:m  (do-init %reins reins-agent)
-  ;<  *                bind:m  (do-load reins-agent `!>((state-with-hosted %running)))
+  ;<  *                bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
   ;<  caz=(list card)  bind:m  (do-arvo /tick [%behn %wake ~])
   ;<  ~                bind:m  (ex-equal !>((drove caz)) !>(&))
   ;<  sav=vase         bind:m  get-save
   (ex-equal !>((saved-binding sav)) !>(`s-sid))
+::  completion contract, local path: a hosted loop session's output carrying
+::  +done-token flips the bound task %done — unbound, snapshot facted.
+++  test-token-completes-local-task
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  *                bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  caz=(list card)  bind:m
+    %+  do-arvo  /lick
+    [%lick %soak /'reins.sock' %reins (output-env s-sid (cat 3 'all wrapped up ' done-token:lib))]
+  ;<  ~                bind:m  (ex-equal !>((faced-task-update caz)) !>(&))
+  ;<  sav=vase         bind:m  get-save
+  ;<  ~                bind:m  (ex-equal !>((saved-status sav)) !>(%done))
+  (ex-equal !>((saved-binding sav)) !>(~))
+::  ordinary output without the token leaves the task untouched.
+++  test-output-without-token-no-op
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  *                bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  caz=(list card)  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid 'still working on it')])
+  ;<  ~                bind:m  (ex-equal !>((faced-task-update caz)) !>(|))
+  ;<  sav=vase         bind:m  get-save
+  ;<  ~                bind:m  (ex-equal !>((saved-status sav)) !>(%open))
+  (ex-equal !>((saved-binding sav)) !>(`s-sid))
+::  host guard: a ship that is NOT the task-host sees the same output for
+::  sessions it hosts but must never mutate its (mirrored) task list.
+++  test-token-ignored-on-non-host
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  *                bind:m  (do-load reins-agent `!>((state-with-hosted %running ~tyr)))
+  ;<  caz=(list card)  bind:m
+    %+  do-arvo  /lick
+    [%lick %soak /'reins.sock' %reins (output-env s-sid (cat 3 'done: ' done-token:lib))]
+  ;<  sav=vase         bind:m  get-save
+  ;<  ~                bind:m  (ex-equal !>((saved-status sav)) !>(%open))
+  (ex-equal !>((saved-binding sav)) !>(`s-sid))
+::  a token from a session no task is bound to is ignored (and doesn't crash).
+++  test-token-unknown-session-no-op
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  *                bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  caz=(list card)  bind:m
+    %+  do-arvo  /lick
+    [%lick %soak /'reins.sock' %reins (output-env [~zod `@uv`0v9] (cat 3 'noise ' done-token:lib))]
+  ;<  sav=vase         bind:m  get-save
+  (ex-equal !>((saved-status sav)) !>(%open))
+::  completion contract, REMOTE path: the tick mints + binds a session on a
+::  remote assignee; its output arrives as a %reins-update fact on the host's
+::  mirror, and a token there completes the task identically.
+++  test-token-completes-remote-task
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  *                bind:m  (do-load reins-agent `!>(state-with-remote-task))
+  ;<  *                bind:m  (do-arvo /tick [%behn %wake ~])
+  ;<  sav=vase         bind:m  get-save
+  =/  s  (saved-binding sav)
+  ?>  ?=(^ s)                                 ::  tick bound a fresh remote sid
+  =/  wir=wire  [%sess (scot %p controller.u.s) (scot %uv key.u.s) ~]
+  =/  upd=update:sur  [u.s 0 [%output (cat 3 'shipped ' done-token:lib)]]
+  ;<  caz=(list card)  bind:m
+    (do-agent wir [~tyr %reins] %fact %reins-update !>(upd))
+  ;<  ~                bind:m  (ex-equal !>((faced-task-update caz)) !>(&))
+  ;<  sav2=vase        bind:m  get-save
+  ;<  ~                bind:m  (ex-equal !>((saved-status sav2)) !>(%done))
+  (ex-equal !>((saved-binding sav2)) !>(~))
 --

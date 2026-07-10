@@ -92,8 +92,15 @@ owns the canonical list; every authorized ship subscribes to its `/tasks` feed
 and routes mutations (add / mark-done / delete) to it as allow-gated pokes. The
 task-host runs a ship-side **behn loop** that, on a global **tick** interval,
 prompts each open task's assignee in one persistent reins session (start once,
-`send-turn` the item to nudge each tick) until you mark the task done — which
+then a short status-check nudge each tick) until the task completes — which
 ends that session.
+
+**Completion contract:** the first prompt instructs the agent to output the
+exact token `%%reins-task-done%%` when the work is finished. The host detects
+the token in the session's output and flips the task to `done` on its own; you
+can still mark done / cancel manually at any time. Substring detection means an
+agent that quotes the token completes the task early (the echo driver does this
+by design — the gated e2e below leans on it).
 
 An **assignee** is `[device, agent, model]`: the device ship hosts the session,
 the agent is its agent-id, the model rides the session `opts`. So a task is just
@@ -116,8 +123,9 @@ Under the hood: marks `reins-task-do` (mutations) and `reins-task-update`
 
 `LiveE2eTest.taskLoopEcho` drives the whole single-ship task stack — `setTaskHost`
 → `setTick("~s5")` → `addTask(... echo ...)` → poll until the loop binds a
-session and the echo harness echoes the item → `markDone` → poll until the
-session is torn down and the task is `done` → disarm. It is gated off by default
+session and the echo harness echoes the wrapped prompt → poll until the task
+**self-completes** off the echoed `%%reins-task-done%%` token (no manual
+`markDone`) and the session is torn down → disarm. It is gated off by default
 and runs against the **logged-in ship**, which must be both the task host and the
 echo harness's ship:
 
@@ -129,14 +137,14 @@ REINS_SOCKET=/home/sneagan/software/tyr/.urb/dev/reins/reins.sock \
 
 # 2. run the gated task e2e (point the URL at that same ship)
 cd ../client
-REINS_E2E=1 REINS_ZOD_URL=http://localhost:8080 \
+REINS_E2E=1 REINS_ZOD_URL=http://localhost:8080 REINS_ZOD_CODE=<+code> \
   ./gradlew :composeApp:desktopTest --tests '*LiveE2eTest.taskLoopEcho'
 ```
 
-`REINS_ZOD_URL` is the controller ship's HTTP endpoint and its login `+code`
-must match (the test's hard-coded code is the fakezod default — override the URL
-to a ship whose code matches, or it fails at login). On this machine
-`http://localhost:8080` is `~tyr`.
+`REINS_ZOD_URL` is the controller ship's HTTP endpoint and `REINS_ZOD_CODE`
+its login `+code` (defaults to the fakezod code). On this machine
+`http://localhost:8080` is `~tyr`, whose code you get from its dojo with
+`+code`.
 
 ### Manual two-ship task mirror
 

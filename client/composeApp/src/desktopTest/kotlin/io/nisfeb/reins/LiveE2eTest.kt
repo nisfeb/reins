@@ -2,7 +2,6 @@ package io.nisfeb.reins
 
 import io.nisfeb.reins.net.FakeSessionStore
 import io.nisfeb.reins.reins.Assignee
-import io.nisfeb.reins.reins.LogEntry
 import io.nisfeb.reins.reins.OutputContent
 import io.nisfeb.reins.reins.ReinsApi
 import io.nisfeb.reins.reins.ReinsStore
@@ -43,11 +42,12 @@ class LiveE2eTest {
     @get:Rule
     val timeout: Timeout = Timeout.seconds(90)
 
-    // ~zod's live Eyre port. The plan named 8081, but on this machine 8081 is
-    // ~tyr and ~zod is on 8080 (verified: only http://localhost:8080 returns an
-    // urbauth-~zod cookie + login 200). Overridable via REINS_ZOD_URL.
+    // The logged-in ship's Eyre port + code. On this machine 8080 is ~tyr
+    // (+code norber-mirsyd-lapfer-nordes) and 8081 is ~zod (the fakezod
+    // default code below). Override both for whichever ship you point at:
+    //   REINS_ZOD_URL=http://localhost:8080 REINS_ZOD_CODE=norber-...
     private val zodUrl = System.getenv("REINS_ZOD_URL") ?: "http://localhost:8080"
-    private val zodCode = "lidlut-tabwed-pillex-ridrup"
+    private val zodCode = System.getenv("REINS_ZOD_CODE") ?: "lidlut-tabwed-pillex-ridrup"
     private val host = "~tyr"
 
     @Test
@@ -176,40 +176,34 @@ class LiveE2eTest {
                 // the host; find the row back by its (project, item).
                 store.addTask(project, item, Assignee(device = ship, agent = "echo", model = ""), "/tmp")
 
-                // 3) The loop wakes (<= tick), starts a session for the open task
-                // and binds its sid into the task. Await that binding.
-                val bound = withTimeout(40_000) {
-                    awaitUntil {
-                        store.tasks.value.values.any { it.item == item && it.session != null }
-                    }
+                // 3) The add lands and facts back to our /tasks mirror.
+                val added = withTimeout(40_000) {
+                    awaitUntil { store.tasks.value.values.any { it.item == item } }
                     store.tasks.value.values.first { it.item == item }
                 }
-                val sid = bound.session
-                assertNotNull(sid, "loop never bound a session to the task")
 
-                // 4) The loop send-turn'd the item; the echo harness echoes it
-                // back into that bound session. Poll the session log via scry.
-                val echoed = withTimeout(40_000) {
-                    awaitSessionOutputContaining(api, sid!!, "echo: $item")
-                }
-                assertNotNull(echoed, "never saw the echoed item in the bound session")
-
-                // 5) Mark done -> host tears the bound session down + flips the
-                // task to %done (snapshot fact updates our subscribed mirror).
-                store.markDone(bound.id)
+                // 4) Completion contract, end to end: the loop wakes (<= tick),
+                // mints a session, send-turns the WRAPPED first prompt; the echo
+                // driver reflects it — token included — and the host's detector
+                // flips the task %done + tears the session down, no manual
+                // markDone. (echo trivially trips the token's documented
+                // echo-ceiling; here that's the feature.) NOTE: we deliberately
+                // do NOT await the intermediate session binding — echo completes
+                // so fast that bound→done can flash by between polls.
                 withTimeout(40_000) {
-                    awaitUntil { store.tasks.value[bound.id]?.status == "done" }
+                    awaitUntil { store.tasks.value[added.id]?.status == "done" }
                 }
+                val done = store.tasks.value[added.id]
                 assertTrue(
-                    store.tasks.value[bound.id]?.status == "done",
-                    "expected task done, got ${store.tasks.value[bound.id]?.status}",
+                    done?.status == "done",
+                    "task never self-completed off the agent's token output; got ${done?.status}",
                 )
-
-                // 6) Confirm the bound session reported teardown.
-                val torn = withTimeout(40_000) {
-                    awaitSessionStatusIn(api, sid!!, setOf("killed", "done", "failed"))
-                }
-                assertTrue(torn, "bound session never reported teardown")
+                // The done flip runs through set-status %done, which also unbinds
+                // the (torn-down) session.
+                assertTrue(
+                    done?.session == null,
+                    "completed task should have its session unbound, got ${done?.session}",
+                )
             } finally {
                 // Disarm the loop and clean up the test task so re-arm stops
                 // prompting and the ship is left as found.
@@ -219,47 +213,6 @@ class LiveE2eTest {
                 store.dispose()
                 api.close()
             }
-        }
-    }
-
-    /** Poll the bound session's scry log for an Output event containing [needle]. */
-    private suspend fun awaitSessionOutputContaining(
-        api: ReinsApi,
-        sid: Sid,
-        needle: String,
-    ): String? {
-        while (true) {
-            val hit = api.sessionLog(sid, 0).firstNotNullOfOrNull { entry: LogEntry ->
-                val event = entry.event
-                if (event is SessionEvent.Output) {
-                    val text = when (val c = event.content) {
-                        is OutputContent.Text -> c.text
-                        is OutputContent.Raw -> c.json
-                        is OutputContent.ToolUse -> "${c.name} ${c.input}"
-                    }
-                    if (text.contains(needle)) text else null
-                } else {
-                    null
-                }
-            }
-            if (hit != null) return hit
-            delay(200)
-        }
-    }
-
-    /** Poll the bound session's scry log until a Status event whose status is in [wanted]. */
-    private suspend fun awaitSessionStatusIn(
-        api: ReinsApi,
-        sid: Sid,
-        wanted: Set<String>,
-    ): Boolean {
-        while (true) {
-            val hit = api.sessionLog(sid, 0).any { entry ->
-                val event = entry.event
-                event is SessionEvent.Status && event.status in wanted
-            }
-            if (hit) return true
-            delay(200)
         }
     }
 
