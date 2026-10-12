@@ -745,4 +745,48 @@
       !>  `[%a ~[(pairs:enjs:format ~[['ship' s+'~nec'] ['todayCents' (numb:enjs:format 120)] ['capCents' (numb:enjs:format 500)] ['remainingCents' ~]])]]
       !>  (~(get by p.j) 'hermes')
   ==
+::  permission mode toggle
+++  set-mode-json
+  |=  mode=@t
+  ^-  json
+  :-  %o
+  %-  malt
+  ^-  (list [@t json])
+  :~  ['action' [%s 'set-mode']]
+      ['sid' [%o (malt sid-fields)]]
+      ['mode' [%s mode]]
+  ==
+++  test-de-command-set-mode-valid
+  ;:  weld
+    %+  expect-eq  !>(`(unit command:sur)``[%set-mode [~zod 0v1] 'auto'])
+    !>((de-command:reins (set-mode-json 'auto')))
+    %+  expect-eq  !>(`(unit command:sur)``[%set-mode [~zod 0v1] 'default'])
+    !>((de-command:reins (set-mode-json 'default')))
+    %+  expect-eq  !>(`(unit command:sur)``[%set-mode [~zod 0v1] 'acceptEdits'])
+    !>((de-command:reins (set-mode-json 'acceptEdits')))
+    %+  expect-eq  !>(`(unit command:sur)``[%set-mode [~zod 0v1] 'plan'])
+    !>((de-command:reins (set-mode-json 'plan')))
+  ==
+++  test-de-command-set-mode-invalid
+  ;:  weld
+    %+  expect-eq  !>(`(unit command:sur)`~)
+    !>((de-command:reins (set-mode-json 'bypassPermissions')))
+    %+  expect-eq  !>(`(unit command:sur)`~)
+    !>((de-command:reins (set-mode-json 'dontAsk')))
+    %+  expect-eq  !>(`(unit command:sur)`~)
+    !>((de-command:reins (set-mode-json 'Auto')))
+    %+  missing-each
+      :~  ['action' [%s 'set-mode']]  ['sid' [%o (malt sid-fields)]]
+          ['mode' [%s 'plan']]
+      ==
+    de-command:reins
+  ==
+++  test-en-harness-req-mode
+  =/  jon  (en-harness-req:reins [%set-mode [~zod 0v1] 'acceptEdits'])
+  ?>  ?=([%o *] jon)
+  ;:  weld
+    (expect-eq !>(`json`[%s 'mode']) !>((~(got by p.jon) 'action')))
+    (expect-eq !>(`json`[%s 'acceptEdits']) !>((~(got by p.jon) 'mode')))
+    (expect-eq !>(`json`(en-sid:reins [~zod 0v1])) !>((~(got by p.jon) 'sid')))
+  ==
 --

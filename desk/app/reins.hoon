@@ -702,6 +702,7 @@
       %send-turn          sid.cmd
       %answer-permission  sid.cmd
       %end-session        sid.cmd
+      %set-mode           sid.cmd
     ==
   ?>  =(controller.s from)                ::  only your own sessions
   ?-    -.cmd
@@ -737,6 +738,7 @@
       %send-turn          sid.cmd
       %answer-permission  sid.cmd
       %end-session        sid.cmd
+      %set-mode           sid.cmd
     ==
   =/  req-key=@uv  (sham [eny.bowl now.bowl key.s])
   =/  deadline  (add now.bowl ~s30)

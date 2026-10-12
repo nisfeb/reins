@@ -213,6 +213,12 @@
     :~  ['action' [%s 'kill']]
         ['sid' (en-sid sid.cmd)]
     ==
+  ::
+      %set-mode
+    :~  ['action' [%s 'mode']]
+        ['sid' (en-sid sid.cmd)]
+        ['mode' [%s mode.cmd]]
+    ==
   ==
 ::  +en-event / +en-update / +en-inventory
 ::
@@ -322,7 +328,18 @@
   ::
       %'end-session'
     `[%end-session u.s]
+  ::
+      %'set-mode'
+    =/  md  (so-at m 'mode')
+    ?~  md  ~
+    ?.  (~(has in modes) u.md)  ~
+    `[%set-mode u.s u.md]
   ==
+::  +modes: the permission modes reins offers (never bypass or dontAsk)
+::
+++  modes
+  ^-  (set @t)
+  (silt `(list @t)`~['default' 'auto' 'acceptEdits' 'plan'])
 ::  +de-admin: client admin poke {action, ...}
 ::
 ++  de-admin

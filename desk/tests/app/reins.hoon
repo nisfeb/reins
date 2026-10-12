@@ -520,4 +520,34 @@
     (do-agent /inv/~nec [~nec %reins] %fact %reins-inventory !>(`inventory-update:sur`[%up ~]))
   %+  ex-equal  !>(&)
   !>  =(~ (skim caz watches-rep-nec))
+::  a %set-mode command for a hosted session spits a "mode" req to the
+::  harness and changes no state.
+++  spits-mode
+  |=  caz=(list card)
+  ^-  ?
+  %+  lien  caz
+  |=  =card
+  ?.  ?=([%pass * %arvo %l %spit *] card)  |
+  =/  n  ;;([%pass * %arvo %l %spit * * @t] card)
+  =/  env  (de-env:lib +>+>+>+.n)
+  ?~  env  |
+  ?.  ?=([%o *] body.u.env)  |
+  =(`[%s 'mode'] (~(get by p.body.u.env) 'action'))
+++  test-set-mode-spits-to-harness
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  *                bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  caz=(list card)  bind:m
+    (do-poke %reins-command !>(`command:sur`[%set-mode s-sid 'auto']))
+  (ex-equal !>((spits-mode caz)) !>(&))
+::  the controller path (handle-do, local host) forwards it the same way
+++  test-set-mode-do-local-spits
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  *                bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  caz=(list card)  bind:m
+    (do-poke %reins-do !>(`do:sur`[~zod %set-mode s-sid 'plan']))
+  (ex-equal !>((spits-mode caz)) !>(&))
 --

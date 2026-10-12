@@ -12,6 +12,7 @@
       [%send-turn =sid text=@t]
       [%answer-permission =sid req-id=@t =verdict]
       [%end-session =sid]
+      [%set-mode =sid mode=@t]               ::  permission mode, see +modes
   ==
 ::  client/dojo → own ship, mark %reins-do
 +$  do  [host=ship cmd=command]
