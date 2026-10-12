@@ -7,7 +7,7 @@
   "projectRoots": ["~/software/personal", "~/software/groundwire"],
   "fleet": {
     "bin": "~/software/personal/hoon-development/fleet/fleet",
-    "sets": { "lattice": "lattice-dev", "reins": "reins" }
+    "sets": { "personal/lattice": "lattice-dev", "personal/reins": "reins" }
   },
   "hermes": { "enabled": false, "bin": "hermes", "dailyCapUsd": 5, "openrouterKey": "" }
 }

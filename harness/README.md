@@ -27,7 +27,7 @@ The harness reads `~/.config/reins/harness.json`. Set `REINS_CONFIG` to use anot
 | `pier` | Pier path, used when neither `REINS_SOCKET` nor `REINS_PIER` is set | none |
 | `accounts` | List of `{ "id", "configDir" }`, one per Claude login | one account `default` at `~/.claude` |
 | `projectRoots` | Directories scanned for git repos (three levels deep) | none |
-| `fleet` | `{ "bin", "sets" }`: the `fleet` CLI and a map from project to fleet set | none |
+| `fleet` | `{ "bin", "sets" }`: the `fleet` CLI and a map from full project name (`<root>/<path>`, as the client shows it, e.g. `personal/reins`) to fleet set | none |
 | `hermes` | `{ "enabled", "bin", "dailyCapUsd", "openrouterKey" }` | disabled, `hermes`, 5, empty |
 
 The harness never searches for keys. `openrouterKey` stays empty until you fill it in.
@@ -52,7 +52,7 @@ Hermes is a second agent that runs `hermes acp` on OpenRouter, so it costs money
 
 When a session's project maps to a set in `fleet.sets`, the harness uses the hoon-development `fleet` CLI for it. On start it claims the set for the session, then resets the set to its `compiled` snapshot (or the golden one if there is none). The session gets `FLEET_WHO` in its env and a first prompt that names the set, its ships and their ports.
 
-When the session ends, the harness releases the claim. On startup it releases claims held by sessions that are no longer alive (a stale release). If another session holds the set, the session still starts and its first output says the set is busy. The harness never runs `fleet --force`.
+When the session ends, the harness releases the claim. On startup it releases claims held by sessions that are no longer alive (a stale release). The real `fleet claim` takes over a set whatever its holder, so the harness checks the claim file itself. A set held by anyone else is reported busy and left alone: no claim, no reset, and the session still starts with a first output that says so. The harness only releases claims it holds, and never runs `fleet --force`.
 
 ## Development
 
