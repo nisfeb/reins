@@ -504,7 +504,10 @@
   =/  ah  (nu-at m 'ahead')
   =/  be  (nu-at m 'behind')
   ?:  |(?=(~ nm) ?=(~ pa) ?=(~ br) ?=(~ di) ?=(~ ah) ?=(~ be))  ~
-  `[(need nm) (need pa) (need br) (need di) (need ah) (need be)]
+  ::  older harnesses send no lastCommit; 0 means no commits
+  =/  lc  (nu-at m 'lastCommit')
+  =/  last=@da  ?~(lc *@da ?:(=(0 u.lc) *@da (unix-da u.lc)))
+  `[(need nm) (need pa) (need br) (need di) (need ah) (need be) last]
 ::
 ++  de-usage
   |=  jon=json
@@ -678,6 +681,22 @@
   |=  hr=host-report:reins
   ^-  (list @t)
   (turn projects.hr |=(p=project-info:reins name.p))
+::  +project-last: the newest last commit of project [n] on any host
+::
+++  project-last
+  |=  [n=@t hrs=(list host-report:reins)]
+  ^-  @da
+  =/  ls=(list @da)
+    %-  zing
+    %+  turn  hrs
+    |=  hr=host-report:reins
+    ^-  (list @da)
+    %+  murn  projects.hr
+    |=  p=project-info:reins
+    ^-  (unit @da)
+    ?.  =(name.p n)  ~
+    `last.p
+  `@da`(roll ls max)
 ::  +en-dispatch: /x/dispatch body. every project, its ranked machines,
 ::  the ranked accounts, and spend for each host that offers hermes.
 ::
@@ -686,9 +705,14 @@
   ^-  json
   =/  hrs=(list host-report:reins)
     (turn hosts |=([* hr=host-report:reins] hr))
-  =/  names=(list @t)
-    %-  sort  :_  aor
-    ~(tap in (silt `(list @t)`(zing (turn hrs project-names))))
+  ::  most recently active first (newest last commit on any machine)
+  =/  names=(list [n=@t l=@da])
+    %+  sort
+      %+  turn  ~(tap in (silt `(list @t)`(zing (turn hrs project-names))))
+      |=(n=@t [n (project-last n hrs)])
+    |=  [a=[n=@t l=@da] b=[n=@t l=@da]]
+    ?.  =(l.a l.b)  (gth l.a l.b)
+    (aor n.a n.b)
   =/  known=(list @t)
     (zing (turn hrs |=(hr=host-report:reins ?~(machine.hr ~ accounts.u.machine.hr))))
   =/  usage  (merge-usage hrs)
@@ -696,9 +720,10 @@
   :~  :-  'projects'
       :-  %a
       %+  turn  names
-      |=  n=@t
+      |=  [n=@t l=@da]
       %-  pairs:enjs:format
       :~  ['name' s+n]
+          ['lastActivity' (numb:enjs:format ?:(=(*@da l) 0 (div (sub l ~1970.1.1) ~s1)))]
           ['machines' a+(turn (rank-machines n hosts) en-machine-rank)]
       ==
     ::

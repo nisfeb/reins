@@ -580,11 +580,23 @@
     :~  ['name' s+'personal/reins']  ['path' s+'/home/u/software/personal/reins']
         ['branch' s+'master']  ['dirty' b+|]
         ['ahead' (numb:enjs:format 0)]  ['behind' (numb:enjs:format 2)]
+        ['lastCommit' (numb:enjs:format 1.700.000.000)]
     ==
   =/  bad=json  (pairs:enjs:format ~[['name' s+'x']])
+  =/  last=@da  (add ~1970.1.1 (mul 1.700.000.000 ~s1))
   %+  expect-eq
-    !>  `[%projects ~[['personal/reins' '/home/u/software/personal/reins' 'master' | 0 2]]]
+    !>  `[%projects ~[['personal/reins' '/home/u/software/personal/reins' 'master' | 0 2 last]]]
     !>  (de-report:reins 'projects' [%a ~[good bad]])
+::  an older harness sends no lastCommit: the project still parses
+++  test-de-project-info-without-last-commit
+  =/  old=json
+    %-  pairs:enjs:format
+    :~  ['name' s+'p']  ['path' s+'/p']  ['branch' s+'m']  ['dirty' b+|]
+        ['ahead' (numb:enjs:format 0)]  ['behind' (numb:enjs:format 0)]
+    ==
+  %+  expect-eq
+    !>  `(unit project-info:sur)``['p' '/p' 'm' | 0 0 *@da]
+    !>  (de-project-info:reins old)
 ::
 ++  test-de-report-usage
   =/  w=json
@@ -639,7 +651,7 @@
 ++  proj
   |=  [dirty=? behind=@ud]
   ^-  project-info:sur
-  ['personal/reins' '/p/reins' 'master' dirty 0 behind]
+  ['personal/reins' '/p/reins' 'master' dirty 0 behind *@da]
 ++  host
   |=  [p=(list project-info:sur) free=@ud load1=@ud]
   ^-  host-report:sur
@@ -669,7 +681,7 @@
     !>  (rank-machines:reins 'personal/reins' ~[a])
 ::
 ++  test-rank-machines-reasons
-  =/  a  [~nec (host ~[['personal/reins' '/p' 'master' & 3 2]] 50 100)]
+  =/  a  [~nec (host ~[['personal/reins' '/p' 'master' & 3 2 *@da]] 50 100)]
   %+  expect-eq
     !>  ~['dirty' '3 unpushed' '2 behind' 'mem 50% free' 'load 25% per core']
     !>  reasons:(snag 0 (rank-machines:reins 'personal/reins' ~[a]))
@@ -788,5 +800,37 @@
     (expect-eq !>(`json`[%s 'mode']) !>((~(got by p.jon) 'action')))
     (expect-eq !>(`json`[%s 'acceptEdits']) !>((~(got by p.jon) 'mode')))
     (expect-eq !>(`json`(en-sid:reins [~zod 0v1])) !>((~(got by p.jon) 'sid')))
+  ==
+::  projects: most recently active first
+++  test-en-dispatch-orders-projects-by-last-activity
+  =/  pr
+    |=  [n=@t l=@da]
+    ^-  project-info:sur
+    [n '/p' 'master' | 0 0 l]
+  =/  nec=host-report:sur
+    %*  .  *host-report:sur
+      projects  ~[(pr 'a/old' ~2026.1.1) (pr 'b/new' ~2026.3.1) (pr 'c/none' *@da)]
+    ==
+  ::  ~bud has a newer commit of a/old: the newest across machines counts
+  =/  bud=host-report:sur
+    %*(. *host-report:sur projects ~[(pr 'a/old' ~2026.5.1) (pr 'd/also-none' *@da)])
+  =/  j  (en-dispatch:reins now ~[[~nec nec] [~bud bud]])
+  ?>  ?=([%o *] j)
+  =/  ps  (~(got by p.j) 'projects')
+  ?>  ?=([%a *] ps)
+  =/  field
+    |=  [k=@t p=json]
+    ?>  ?=([%o *] p)
+    (~(got by p.p) k)
+  ;:  weld
+    %+  expect-eq
+      !>  `(list json)`~[s+'a/old' s+'b/new' s+'c/none' s+'d/also-none']
+      !>  (turn p.ps |=(p=json (field 'name' p)))
+    %+  expect-eq
+      !>  (numb:enjs:format (div (sub ~2026.5.1 ~1970.1.1) ~s1))
+      !>  (field 'lastActivity' (snag 0 p.ps))
+    %+  expect-eq
+      !>  (numb:enjs:format 0)
+      !>  (field 'lastActivity' (snag 2 p.ps))
   ==
 --

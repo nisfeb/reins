@@ -67,8 +67,9 @@
   $:  cores=@ud  load1=@ud  mem-total=@ud  mem-free=@ud
       disk-free=@ud  live=@ud  accounts=(list @t)
   ==
+::  last: time of the HEAD commit (*@da when unknown)
 +$  project-info
-  [name=@t path=@t branch=@t dirty=? ahead=@ud behind=@ud]
+  [name=@t path=@t branch=@t dirty=? ahead=@ud behind=@ud last=@da]
 +$  window  ?(%five-hour %seven-day %seven-day-opus %seven-day-sonnet)
 +$  rate-status  ?(%allowed %allowed-warning %rejected)
 +$  usage-window  [=window util=@ud resets=@da status=rate-status]

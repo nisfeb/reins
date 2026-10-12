@@ -31,9 +31,19 @@
       tasks=(map task-id:sur task:sur)
       tick-timer=(unit @da)
   ==
-::  state-3-replica: the same for state-3.
-+$  state-3-replica
-  $:  %3
+::  the project-info and host-report shapes state-3 stored, before last
++$  project-info-3  [name=@t path=@t branch=@t dirty=? ahead=@ud behind=@ud]
++$  host-report-3
+  $:  agents=(list agent-desc:sur)
+      machine=(unit machine-report:sur)
+      projects=(list project-info-3)
+      usage=(map @t account-usage:sur)
+      spend=(unit spend:sur)
+      at=@da
+  ==
+::  state-4-replica: the same for state-4 (projects carry their last commit).
++$  state-4-replica
+  $:  %4
       allow=(set ship)
       harness=?(%up %down)
       inventory=(list agent-desc:sur)
@@ -47,6 +57,23 @@
       tick-timer=(unit @da)
       own=host-report:sur
       reports=(map ship host-report:sur)
+  ==
+::  state-3-replica: state-3 as it was stored, with the old project shape.
++$  state-3-replica
+  $:  %3
+      allow=(set ship)
+      harness=?(%up %down)
+      inventory=(list agent-desc:sur)
+      hosted=(map sid:sur session:sur)
+      devices=(map ship device:sur)
+      mirrored=(map sid:sur session:sur)
+      pending=(map @uv [ship=ship sid=(unit sid:sur) deadline=@da])
+      task-host=(unit ship)
+      tick=(unit @dr)
+      tasks=(map task-id:sur task:sur)
+      tick-timer=(unit @da)
+      own=host-report-3
+      reports=(map ship host-report-3)
   ==
 ::  one open task assigned to ~zod (== our in the test bowl) / agent echo.
 ++  a-task
@@ -187,7 +214,7 @@
 ++  saved-status
   |=  sav=vase
   ^-  task-status:sur
-  =/  st  ((soft state-3-replica) q.sav)
+  =/  st  ((soft state-4-replica) q.sav)
   ?~  st  !!
   status:(~(got by tasks.u.st) `@uv`0v1)
 ::  did a card fact a task-update? fail-mirror facts the unbound task only when
@@ -221,7 +248,7 @@
 ++  saved-binding
   |=  sav=vase
   ^-  (unit sid:sur)
-  =/  st  ((soft state-3-replica) q.sav)
+  =/  st  ((soft state-4-replica) q.sav)
   ?~  st  !!
   session:(~(got by tasks.u.st) `@uv`0v1)
 ::  did the wake drive the task? a drive emits a lick %spit (start-session).
@@ -414,7 +441,7 @@
 ++  a-host-report
   ^-  host-report:sur
   %*  .  *host-report:sur
-    projects  ~[['personal/reins' '/p/reins' 'master' | 0 0]]
+    projects  ~[['personal/reins' '/p/reins' 'master' | 0 0 *@da]]
     at        ~2026.1.1
   ==
 ::  the dispatch scry's project names
@@ -443,7 +470,7 @@
     !>  %+  lien  caz
         |=(c=card ?=([%give %fact [[%report ~] ~] %reins-report *] c))
   ;<  sav=vase  bind:m  get-save
-  =/  st  !<(state-3-replica sav)
+  =/  st  !<(state-4-replica sav)
   (ex-equal !>(1) !>((lent projects.own.st)))
 ::  an allowed ship watching /report gets the current report at once
 ++  test-report-watch-replays
@@ -473,12 +500,12 @@
   ;<  *          bind:m  (do-init %reins reins-agent)
   ;<  *          bind:m  (do-poke %noun !>([%watch-device ~nec]))
   ;<  sav0=vase  bind:m  get-save
-  =/  st0  !<(state-3-replica sav0)
+  =/  st0  !<(state-4-replica sav0)
   ;<  *          bind:m  (do-load reins-agent `!>(st0(devices ~)))
   ;<  *          bind:m
     (do-agent /rep/~nec [~nec %reins] %fact %reins-report !>(a-host-report))
   ;<  sav=vase   bind:m  get-save
-  (ex-equal !>(*(map ship host-report:sur)) !>(reports:!<(state-3-replica sav)))
+  (ex-equal !>(*(map ship host-report:sur)) !>(reports:!<(state-4-replica sav)))
 ::  watch-device subscribes to the device's /report too
 ++  test-watch-device-watches-report
   %-  eval-mare
@@ -617,4 +644,21 @@
   ;<  ~                bind:m  (ex-equal !>((faced-task-update caz)) !>(|))
   ;<  sav2=vase        bind:m  get-save
   (ex-equal !>((saved-status sav2)) !>(%open))
+::  state-3 -> state-4: stored projects keep their fields and gain last=*@da
+++  test-load-3-keeps-projects
+  =/  old-p=project-info-3  ['personal/reins' '/p' 'master' | 1 0]
+  =/  hr=host-report-3  [~ ~ ~[old-p] ~ ~ ~2026.1.1]
+  =/  st3=state-3-replica
+    :*  %3  ~  %up  ~  ~  ~  ~  ~  ~  ~  ~  ~
+        hr  (malt ~[[~nec hr]])
+    ==
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *          bind:m  (do-init %reins reins-agent)
+  ;<  *          bind:m  (do-load reins-agent `!>(st3))
+  ;<  sav=vase   bind:m  get-save
+  =/  st  !<(state-4-replica sav)
+  =/  want=(list project-info:sur)  ~[['personal/reins' '/p' 'master' | 1 0 *@da]]
+  ;<  ~  bind:m  (ex-equal !>(want) !>(projects.own.st))
+  (ex-equal !>(want) !>(projects:(~(got by reports.st) ~nec)))
 --
