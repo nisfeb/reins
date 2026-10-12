@@ -1,6 +1,13 @@
 package io.nisfeb.reins.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.DisableSelection
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +23,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -32,6 +41,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -99,16 +115,27 @@ fun SessionScreen(
                 }
             }
 
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                itemsIndexed(rows) { _, row ->
-                    when (row) {
-                        is Row.Outgoing -> Bubble(row.text, mine = true)
-                        is Row.Event -> EventRow(row.event)
+            // One SelectionContainer over the whole transcript, as talon's
+            // AssistantScreen does, so a drag or long-press can select
+            // across messages and Ctrl+C copies on desktop. The Box holds
+            // the weight: SelectionContainer does not pass it on, and the
+            // composer would be pushed off screen.
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                SelectionContainer {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        itemsIndexed(rows) { _, row ->
+                            when (row) {
+                                is Row.Outgoing -> MessageRow(markdownCopyItems(row.text)) {
+                                    Bubble(row.text, mine = true)
+                                }
+                                is Row.Event -> EventRow(row.event)
+                            }
+                        }
                     }
                 }
             }
@@ -164,9 +191,15 @@ fun SessionScreen(
 private fun EventRow(event: SessionEvent) {
     when (event) {
         is SessionEvent.Output -> when (val c = event.content) {
-            is OutputContent.Text -> Bubble(c.text, mine = false)
-            is OutputContent.ToolUse -> ToolUseRow(c.name, c.input)
-            is OutputContent.Raw -> Bubble(c.json, mine = false)
+            is OutputContent.Text -> MessageRow(markdownCopyItems(c.text)) {
+                Bubble(c.text, mine = false, markdown = true)
+            }
+            is OutputContent.ToolUse -> MessageRow(listOf("Copy" to "${c.name}: ${c.input}")) {
+                ToolUseRow(c.name, c.input)
+            }
+            is OutputContent.Raw -> MessageRow(listOf("Copy" to c.json)) {
+                Bubble(c.json, mine = false)
+            }
         }
         is SessionEvent.Status -> StatusLine(
             if (event.detail.isBlank()) event.status else "${event.status} — ${event.detail}",
@@ -176,8 +209,83 @@ private fun EventRow(event: SessionEvent) {
     }
 }
 
+/** "Copy text" gives the flattened text, "Copy as Markdown" the source. */
+private fun markdownCopyItems(md: String): List<Pair<String, String>> =
+    listOf("Copy text" to markdownToPlainText(md), "Copy as Markdown" to md)
+
+/**
+ * A transcript row with a whole-message copy menu, after talon's
+ * DmChatScreen.MessageRow. [items] pairs a menu label with the text that
+ * item puts on the clipboard. Android opens the menu with a tap on the
+ * row. Desktop opens it with a right-click or the hover "⋯", and leaves
+ * left-drag to the transcript's SelectionContainer.
+ */
 @Composable
-private fun Bubble(text: String, mine: Boolean) {
+private fun MessageRow(items: List<Pair<String, String>>, content: @Composable () -> Unit) {
+    val clipboard = LocalClipboardManager.current
+    var menuOpen by remember { mutableStateOf(false) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val hovered by interactionSource.collectIsHoveredAsState()
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .hoverable(interactionSource)
+            .background(
+                when {
+                    menuOpen -> MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                    hovered -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f)
+                    else -> Color.Transparent
+                },
+                RoundedCornerShape(8.dp),
+            )
+            // Touch only. On desktop a row clickable would swallow the
+            // left-drag that text selection needs.
+            .then(if (isTapToOpenMenuSupported) Modifier.clickable { menuOpen = true } else Modifier)
+            .onSecondaryClick { menuOpen = true },
+    ) {
+        Box(modifier = Modifier.weight(1f)) {
+            content()
+            // The popup inherits the transcript's SelectionContainer.
+            // Without DisableSelection a click on an item starts a text
+            // selection across two layout trees and crashes.
+            DisableSelection {
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    items.forEach { (label, text) ->
+                        DropdownMenuItem(
+                            text = { Text(label) },
+                            onClick = {
+                                clipboard.setText(AnnotatedString(text))
+                                menuOpen = false
+                            },
+                        )
+                    }
+                }
+            }
+        }
+        // Desktop: a hover "⋯" in its own slot beside the message, kept out
+        // of selection. The SelectionContainer eats a right-click over the
+        // text, so this is the reliable way in. Alpha-toggled so the slot
+        // never shifts.
+        if (!isTapToOpenMenuSupported) {
+            DisableSelection {
+                Text(
+                    "⋯",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .align(Alignment.Top)
+                        .alpha(if (hovered || menuOpen) 1f else 0f)
+                        .semantics { contentDescription = "Message actions" }
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { menuOpen = true }
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun Bubble(text: String, mine: Boolean, markdown: Boolean = false) {
     val bg = if (mine) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
     Box(
         modifier = Modifier.fillMaxWidth(),
@@ -188,7 +296,11 @@ private fun Bubble(text: String, mine: Boolean) {
             shape = MaterialTheme.shapes.medium,
             modifier = Modifier.widthIn(max = 320.dp),
         ) {
-            Text(text, modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodyMedium)
+            if (markdown) {
+                MarkdownText(text, modifier = Modifier.padding(12.dp))
+            } else {
+                Text(text, modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodyMedium)
+            }
         }
     }
 }
