@@ -10,3 +10,4 @@ client/local.properties
 # local MCP server config — holds a ship auth cookie, do not commit
 .mcp.json
 client/dist/
+client/composeApp/src/desktopMain/resources/icon.icns

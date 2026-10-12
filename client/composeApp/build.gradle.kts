@@ -186,6 +186,26 @@ compose.desktop {
             // jpackage builds a trimmed JRE: OkHttp needs java.naming (DNS) and
             // jdk.crypto.ec (EC TLS) or https connections fail in the package.
             modules("java.naming", "jdk.crypto.ec")
+            linux {
+                iconFile.set(project.file("src/desktopMain/resources/icon.png"))
+            }
+            windows {
+                iconFile.set(project.file("src/desktopMain/resources/icon.ico"))
+                // Start Menu entry and desktop shortcut, as talon has; a
+                // stable upgradeUuid so each MSI upgrades in place.
+                menu = true
+                menuGroup = "reins"
+                shortcut = true
+                upgradeUuid = "de43f2c1-06ab-48f1-b946-c3b4e01ab788"
+                dirChooser = true
+            }
+            macOS {
+                // icon.icns is generated on the macOS CI runner from icon.png
+                // by scripts/build-macos-icns.sh; without it jpackage uses
+                // its default icon.
+                val icnsFile = project.file("src/desktopMain/resources/icon.icns")
+                if (icnsFile.exists()) iconFile.set(icnsFile)
+            }
         }
     }
 }

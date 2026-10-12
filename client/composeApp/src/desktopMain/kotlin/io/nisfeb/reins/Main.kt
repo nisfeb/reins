@@ -30,7 +30,13 @@ fun main() {
     }.asCoroutineDispatcher()
 
     application {
-        Window(onCloseRequest = ::exitApplication, title = "reins") {
+        // icon.png is rendered from branding/icon-src.svg by scripts/build-icons.sh
+        @Suppress("DEPRECATION")
+        Window(
+            onCloseRequest = ::exitApplication,
+            title = "reins",
+            icon = androidx.compose.ui.res.painterResource("icon.png"),
+        ) {
             ReinsTheme {
                 App(
                     sessionStore = FileSessionStore(),
