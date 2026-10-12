@@ -59,6 +59,7 @@ fun SessionScreen(
     onAnswerPermission: (reqId: String, allow: Boolean) -> Unit,
     onEnd: () -> Unit,
     onBack: () -> Unit,
+    onResume: (() -> Unit)? = null,
 ) {
     var draft by remember { mutableStateOf("") }
     val outgoing = remember { mutableStateListOf<String>() }
@@ -84,7 +85,10 @@ fun SessionScreen(
                     }
                 },
                 navigationIcon = { TextButton(onClick = onBack) { Text("Back") } },
-                actions = { TextButton(onClick = onEnd) { Text("End") } },
+                actions = {
+                    onResume?.let { TextButton(onClick = it) { Text("Resume") } }
+                    TextButton(onClick = onEnd) { Text("End") }
+                },
             )
         },
     ) { padding ->

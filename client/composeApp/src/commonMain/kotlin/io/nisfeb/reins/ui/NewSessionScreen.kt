@@ -1,0 +1,104 @@
+package io.nisfeb.reins.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import io.nisfeb.reins.reins.*
+
+private fun dollars(c: Long) = "$" + (c / 100) + "." + (c % 100).toString().padStart(2, '0')
+
+/** The Hermes confirmation text, and whether a start is allowed. */
+fun hermesPrompt(s: HermesSpend): Pair<String, Boolean> {
+    val today = s.todayCents ?: return "OpenRouter spend unknown on ${s.ship}; not starting." to false
+    val cap = s.capCents ?: return "OpenRouter cap unknown on ${s.ship}; not starting." to false
+    if (today >= cap) return "OpenRouter today: ${dollars(today)}, at or over the ${dollars(cap)} cap." to false
+    return "OpenRouter today: ${dollars(today)} of ${dollars(cap)} cap. Start?" to true
+}
+
+/**
+ * Project first: pick a project, then the client preselects the ship's top
+ * machine and account from `/x/dispatch`. Either can be changed. Hermes asks
+ * for confirmation and is refused over the cap.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun NewSessionScreen(
+    dispatch: Dispatch?,
+    onRefresh: () -> Unit,
+    onStart: (host: String, agentId: String, cwd: String, opts: String) -> Unit,
+    onBack: () -> Unit,
+) {
+    LaunchedEffect(Unit) { onRefresh() }
+    var project by remember { mutableStateOf<ProjectChoice?>(null) }
+    var machine by remember { mutableStateOf<MachineRank?>(null) }
+    var account by remember { mutableStateOf<String?>(null) }
+    var hermes by remember { mutableStateOf(false) }
+    var confirm by remember { mutableStateOf<HermesSpend?>(null) }
+
+    Scaffold(topBar = {
+        TopAppBar(title = { Text(project?.name ?: "New session") },
+            navigationIcon = { TextButton(onClick = { if (project != null) project = null else onBack() }) { Text("Back") } },
+            actions = { TextButton(onClick = onRefresh) { Text("Refresh") } })
+    }) { pad ->
+        Column(Modifier.padding(pad).padding(16.dp).fillMaxSize()) {
+            if (dispatch == null) { Text("Loading…"); return@Column }
+            val p = project
+            if (p == null) {
+                LazyColumn { items(dispatch.projects) { pc ->
+                    Text(pc.name, Modifier.fillMaxWidth().clickable {
+                        project = pc; machine = pc.machines.firstOrNull()
+                        account = dispatch.accounts.firstOrNull()?.account; hermes = false
+                    }.padding(vertical = 8.dp))
+                } }
+                return@Column
+            }
+            Text("Machine", style = MaterialTheme.typography.titleSmall)
+            p.machines.forEach { m ->
+                Row(Modifier.fillMaxWidth().clickable { machine = m }.padding(vertical = 4.dp)) {
+                    RadioButton(selected = machine == m, onClick = { machine = m })
+                    Text("${m.ship}: ${m.reasons.joinToString(", ")}")
+                }
+            }
+            p.machines.filter { it != machine && (it.dirty || it.ahead > 0 || it.behind > 0) }.forEach {
+                Text("Warning: ${it.ship} copy is ${it.reasons.filter { r -> r == "dirty" || r.endsWith("unpushed") || r.endsWith("behind") }.joinToString(", ")}",
+                     color = MaterialTheme.colorScheme.error)
+            }
+            Spacer(Modifier.height(12.dp))
+            Text("Agent", style = MaterialTheme.typography.titleSmall)
+            Row(Modifier.clickable { hermes = false }) { RadioButton(selected = !hermes, onClick = { hermes = false }); Text("Claude Code") }
+            val spend = dispatch.hermes.firstOrNull { it.ship == machine?.ship }
+            if (spend != null) Row(Modifier.clickable { hermes = true }) { RadioButton(selected = hermes, onClick = { hermes = true }); Text("Hermes (OpenRouter, costs money)") }
+            if (!hermes) {
+                Spacer(Modifier.height(12.dp))
+                Text("Account", style = MaterialTheme.typography.titleSmall)
+                dispatch.accounts.forEach { a ->
+                    Row(Modifier.fillMaxWidth().clickable { account = a.account }.padding(vertical = 4.dp)) {
+                        RadioButton(selected = account == a.account, onClick = { account = a.account })
+                        Text("${a.account}: ${a.reasons.joinToString(", ")}")
+                    }
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            val m = machine
+            Button(enabled = m != null, onClick = {
+                if (m == null) return@Button
+                if (hermes && spend != null) confirm = spend
+                else onStart(m.ship, "claude-code", m.path, startOpts(account, p.name, null, null))
+            }) { Text("Start") }
+        }
+    }
+    confirm?.let { s ->
+        val (msg, ok) = hermesPrompt(s)
+        AlertDialog(onDismissRequest = { confirm = null }, text = { Text(msg) },
+            confirmButton = { TextButton(enabled = ok, onClick = {
+                confirm = null
+                machine?.let { onStart(it.ship, "hermes", it.path, startOpts(null, project?.name, null, null)) }
+            }) { Text("Start Hermes") } },
+            dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel") } })
+    }
+}

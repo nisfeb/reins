@@ -54,6 +54,7 @@ fun DevicesScreen(
     onAddDevice: (String) -> Unit,
     onSelectDevice: (String) -> Unit,
     onOpenTasks: () -> Unit,
+    onNewSession: () -> Unit,
     onLogout: () -> Unit,
 ) {
     var newShip by remember { mutableStateOf("") }
@@ -71,6 +72,7 @@ fun DevicesScreen(
             TopAppBar(
                 title = { Text("Devices") },
                 actions = {
+                    TextButton(onClick = onNewSession) { Text("New session") }
                     TextButton(onClick = onOpenTasks) { Text("Tasks") }
                     TextButton(onClick = onRefresh) { Text("Refresh") }
                     TextButton(onClick = onLogout) { Text("Logout") }

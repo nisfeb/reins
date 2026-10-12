@@ -11,13 +11,20 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.runComposeUiTest
 import io.nisfeb.reins.reins.AgentDesc
 import io.nisfeb.reins.reins.Assignee
+import io.nisfeb.reins.reins.AccountRank
 import io.nisfeb.reins.reins.Device
+import io.nisfeb.reins.reins.Dispatch
+import io.nisfeb.reins.reins.HermesSpend
+import io.nisfeb.reins.reins.MachineRank
+import io.nisfeb.reins.reins.ProjectChoice
 import io.nisfeb.reins.reins.OutputContent
 import io.nisfeb.reins.reins.SessionEvent
 import io.nisfeb.reins.reins.SessionUiState
 import io.nisfeb.reins.reins.Task
 import io.nisfeb.reins.reins.TaskHost
 import io.nisfeb.reins.ui.DevicesScreen
+import io.nisfeb.reins.ui.NewSessionScreen
+import io.nisfeb.reins.ui.hermesPrompt
 import io.nisfeb.reins.ui.SessionScreen
 import io.nisfeb.reins.ui.TasksScreen
 import org.junit.Rule
@@ -57,6 +64,7 @@ class UiSmokeTest {
                 onAddDevice = {},
                 onSelectDevice = {},
                 onOpenTasks = {},
+                onNewSession = {},
                 onLogout = {},
             )
         }
@@ -214,5 +222,49 @@ class UiSmokeTest {
         onNodeWithText("Allow").performClick()
         assertEquals("req-1", answeredReqId)
         assertEquals(true, answeredAllow)
+    }
+
+    private val sample = Dispatch(
+        projects = listOf(ProjectChoice("personal/reins", listOf(
+            MachineRank("~fus", "/a/reins", "master", false, 0, 0, listOf("mem 50% free")),
+            MachineRank("~dux", "/b/reins", "master", true, 2, 0, listOf("dirty", "2 unpushed"))))),
+        accounts = listOf(AccountRank("work", 10, false, listOf("10% used")), AccountRank("personal", 70, false, listOf("70% used"))),
+        hermes = listOf(HermesSpend("~fus", 120, 500, null)),
+    )
+
+    @Test fun newSessionPreselectsTopMachineAndAccount() = runComposeUiTest {
+        var started: List<String>? = null
+        setContent { NewSessionScreen(sample, {}, { h, a, c, o -> started = listOf(h, a, c, o) }, {}) }
+        onNodeWithText("personal/reins").performClick()
+        onNodeWithText("~dux: dirty, 2 unpushed").assertExists()
+        onNodeWithText("Start").performClick()
+        assertEquals(listOf("~fus", "claude-code", "/a/reins", """{"account":"work","project":"personal/reins"}"""), started)
+    }
+
+    @Test fun newSessionHermesAsksBeforeStarting() = runComposeUiTest {
+        var started: List<String>? = null
+        setContent { NewSessionScreen(sample, {}, { h, a, c, o -> started = listOf(h, a, c, o) }, {}) }
+        onNodeWithText("personal/reins").performClick()
+        onNodeWithText("Hermes (OpenRouter, costs money)").performClick()
+        onNodeWithText("Start").performClick()
+        onNodeWithText("OpenRouter today: \$1.20 of \$5.00 cap. Start?").assertExists()
+        assertNull(started)
+        onNodeWithText("Start Hermes").performClick()
+        assertEquals("hermes", started?.get(1))
+    }
+
+    @Test fun hermesPromptShowsSpendAndBlocksOverCap() {
+        assertEquals("OpenRouter today: \$1.20 of \$5.00 cap. Start?" to true, hermesPrompt(HermesSpend("~fus", 120, 500, null)))
+        assertEquals(false, hermesPrompt(HermesSpend("~fus", 500, 500, null)).second)
+        assertEquals(false, hermesPrompt(HermesSpend("~fus", null, null, null)).second)
+    }
+
+    @Test fun sessionScreenShowsResumeOnlyWhenOffered() = runComposeUiTest {
+        var resumed = false
+        setContent {
+            SessionScreen("t", SessionUiState(status = "orphaned"), {}, { _, _ -> }, {}, {}, onResume = { resumed = true })
+        }
+        onNodeWithText("Resume").performClick()
+        assertEquals(true, resumed)
     }
 }

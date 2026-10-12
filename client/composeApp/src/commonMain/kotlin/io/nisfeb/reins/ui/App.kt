@@ -22,6 +22,7 @@ import okhttp3.OkHttpClient
 sealed interface Screen {
     data object Devices : Screen
     data object Tasks : Screen
+    data object NewSession : Screen
     data class Agents(val ship: String) : Screen
     data class Session(val sid: Sid, val host: String, val title: String) : Screen
 }
@@ -93,6 +94,7 @@ private fun LoggedIn(
     val devices by store.devices.collectAsState()
     val inventoryByShip by store.inventoryByShip.collectAsState()
     val sessions by store.sessions.collectAsState()
+    val dispatch by store.dispatch.collectAsState()
     val tasks by store.tasks.collectAsState()
     val taskHost by store.taskHost.collectAsState()
     val tasksError by store.tasksError.collectAsState()
@@ -119,7 +121,17 @@ private fun LoggedIn(
             onAddDevice = { store.addDevice(it) },
             onSelectDevice = { push(Screen.Agents(it)) },
             onOpenTasks = { push(Screen.Tasks) },
+            onNewSession = { push(Screen.NewSession) },
             onLogout = onLogout,
+        )
+        is Screen.NewSession -> NewSessionScreen(
+            dispatch = dispatch,
+            onRefresh = { store.refreshDispatch() },
+            onStart = { host, agentId, cwd, opts ->
+                val sid = store.startSession(host, agentId, cwd, opts)
+                pop(); push(Screen.Session(sid, host, "$agentId @ $host"))
+            },
+            onBack = { pop() },
         )
         is Screen.Tasks -> {
             // The agent picker needs each device's inventory; pull them on entry.
@@ -153,9 +165,19 @@ private fun LoggedIn(
             },
             onBack = { pop() },
         )
-        is Screen.Session -> SessionScreen(
+        is Screen.Session -> {
+        val st = sessions[s.sid]
+        val resumeId = st?.let { io.nisfeb.reins.reins.claudeSessionId(it.log) }
+        SessionScreen(
             title = s.title,
-            state = sessions[s.sid] ?: io.nisfeb.reins.reins.SessionUiState(),
+            state = st ?: io.nisfeb.reins.reins.SessionUiState(),
+            onResume = if (resumeId != null && st.status in setOf("orphaned", "failed")) {
+                {
+                    // The old cwd is not kept on the client, so "" lets the driver pick its default.
+                    val sid = store.startSession(s.host, "claude-code", "", io.nisfeb.reins.reins.startOpts(null, null, null, resumeId))
+                    push(Screen.Session(sid, s.host, "resume @ ${s.host}"))
+                }
+            } else null,
             onSend = { store.sendTurn(s.sid, s.host, it) },
             onAnswerPermission = { reqId, allow ->
                 store.answerPermission(s.sid, reqId, s.host, allow)
@@ -163,5 +185,6 @@ private fun LoggedIn(
             onEnd = { store.endSession(s.sid, s.host); pop() },
             onBack = { pop() },
         )
+        }
     }
 }
