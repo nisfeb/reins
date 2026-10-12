@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, existsSync, rmSync } from 'node:fs';
+import { writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { Fleet } from '../src/fleet.js';
 import { stub } from './fleet-stub.js';
@@ -32,8 +32,9 @@ test('a busy set is reported and never reset or forced', async () => {
   const r = await new Fleet(s.bin, {}, s.home).prepare('reins', 'reins-abc');
   assert.equal(r.ok, false);
   assert.match(r.note, /busy/);
-  assert.deepEqual(s.log(), ['--as reins-abc claim reins reins-abc']);
-  assert.ok(!s.log().some(l => l.includes('--force')));
+  assert.match(r.note, /claimed by orrery-3/);
+  assert.deepEqual(s.log(), []);   // no claim, no reset
+  assert.equal(readFileSync(join(s.home, 'claims', 'reins'), 'utf8').trim(), 'orrery-3');
 });
 
 test('releases stale reins claims on startup', async () => {
@@ -61,4 +62,14 @@ test('describe failing after a claim releases the claim', async () => {
   const r = await new Fleet(s.bin, {}, s.home).prepare('reins', 'reins-abc');
   assert.equal(r.ok, false);
   assert.equal(s.log().at(-1), 'release reins');
+});
+
+test('release leaves a claim that someone else took over', async () => {
+  const s = stub();
+  const f = new Fleet(s.bin, {}, s.home);
+  await f.prepare('reins', 'reins-abc');
+  writeFileSync(join(s.home, 'claims', 'reins'), 'orrery-3\n');
+  await f.release('reins', 'reins-abc');
+  assert.ok(!s.log().some(l => l.startsWith('release')));
+  assert.equal(readFileSync(join(s.home, 'claims', 'reins'), 'utf8').trim(), 'orrery-3');
 });

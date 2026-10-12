@@ -80,7 +80,7 @@ export class Harness {
             session = new DeferredSession(fleet.prepare(set, who).then(({ note, ok }) => () => {
               const env = ok ? { FLEET_WHO: who } : {};
               let released = false;
-              const release = () => { if (ok && !released) { released = true; void fleet.release(set); } };
+              const release = () => { if (ok && !released) { released = true; void fleet.release(set, who); } };
               let s: DriverSession;
               try {
                 s = driver.start(req.sid, req.agentId, req.cwd,

@@ -30,20 +30,29 @@ export class Fleet {
   private fleet(args: string[]) { return run(this.bin, args, { timeout: 15 * 60_000 }); }
 
   async prepare(set: string, who: string): Promise<{ note: string; ok: boolean }> {
+    // the real CLI claims over any holder, so the check lives here
+    const holder = this.holder(set);
+    if (holder && holder !== who) return { ok: false, note: `fleet set ${set} is busy: claimed by ${holder}` };
     try { await this.fleet(['--as', who, 'claim', set, who]); }
-    catch (e: any) { return { ok: false, note: `fleet set ${set} is busy: ${String(e.stderr ?? e).trim()}` }; }
+    catch (e: any) { return { ok: false, note: `fleet claim ${set} failed: ${String(e.stderr ?? e).trim()}` }; }
     try {
       try { await this.fleet(['--as', who, 'reset', set, 'compiled']); }
       catch { await this.fleet(['--as', who, 'reset', set]); }
       const d = this.describe(set);
       return { ok: true, note: `fleet set ${set}: ${d.ships.map(s => `${s.ship} http://localhost:${s.port}`).join(', ')}` };
     } catch (e: any) {
-      await this.release(set);   // the claim succeeded, so do not leak it
+      await this.release(set, who);   // the claim succeeded, so do not leak it
       return { ok: false, note: `fleet reset ${set} failed: ${String(e.stderr ?? e).trim()}` };
     }
   }
 
-  async release(set: string): Promise<void> {
+  private holder(set: string): string | null {
+    try { return readFileSync(join(this.home, 'claims', set), 'utf8').trim() || null; } catch { return null; }
+  }
+
+  // only drops a claim we still hold; the CLI would delete anyone's
+  async release(set: string, who: string): Promise<void> {
+    if (this.holder(set) !== who) return;
     try { await this.fleet(['release', set]); } catch (e) { console.error(`[harness] fleet release ${set}: ${e}`); }
   }
 
@@ -54,8 +63,8 @@ export class Fleet {
     const ours = new Set(Object.values(this.sets));
     for (const set of files) {
       if (!ours.has(set)) continue;
-      const holder = readFileSync(join(this.home, 'claims', set), 'utf8').trim();
-      if (holder.startsWith('reins-')) { await this.release(set); out.push(set); }
+      const holder = this.holder(set);
+      if (holder?.startsWith('reins-')) { await this.release(set, holder); out.push(set); }
     }
     return out;
   }
