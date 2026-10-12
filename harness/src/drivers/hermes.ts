@@ -39,8 +39,8 @@ class HermesSession implements DriverSession {
       const env = { ...process.env, ...((o.env && typeof o.env === 'object') ? o.env as Record<string, string> : {}) };
       const child = spawn(bin, args, { cwd: cwd || process.cwd(), env, stdio: ['pipe', 'pipe', 'inherit'] });
       this.child = child;
-      child.on('error', e => this.finish('failed', String(e)));
-      child.on('exit', code => this.finish(code === 0 || this.dead ? 'done' : 'failed', `hermes exited ${code}`));
+      child.on('error', e => { this.finish('failed', String(e)); this.failPending(e); });
+      child.on('exit', code => { this.finish(code === 0 || this.dead ? 'done' : 'failed', `hermes exited ${code}`); this.failPending(new Error(`hermes exited ${code}`)); });
       createInterface({ input: child.stdout! }).on('line', l => this.onLine(l));
       this.events.emit('status', { status: 'running', detail: '' });
       const session = this.rpc('initialize', { protocolVersion: 1, clientCapabilities: {} })
@@ -52,6 +52,11 @@ class HermesSession implements DriverSession {
   }
 
   private write(m: unknown) { this.child?.stdin?.write(JSON.stringify(m) + '\n'); }
+  private failPending(e: Error) {
+    const waiting = [...this.pending.values()];
+    this.pending.clear();
+    for (const w of waiting) w({ error: { message: e.message } });
+  }
   private rpc(method: string, params: unknown): Promise<any> {
     const id = this.nextId++;
     this.write({ jsonrpc: '2.0', id, method, params });
@@ -91,10 +96,11 @@ class HermesSession implements DriverSession {
     this.sessionId
       .then(sessionId => this.rpc('session/prompt', { sessionId, prompt: [{ type: 'text', text: body }] }))
       .then(r => {
+        if (this.finished) return;
         this.flush();
         this.events.emit('status', { status: 'running', detail: r?.stopReason === 'end_turn' ? 'turn done' : `turn ended: ${r?.stopReason}` });
         void this.spend.refresh();
-      }, e => { this.flush(); this.events.emit('status', { status: 'running', detail: `turn failed: ${e}` }); });
+      }, e => { if (this.finished) return; this.flush(); this.events.emit('status', { status: 'running', detail: `turn failed: ${e}` }); });
   }
 
   answerPermission(reqId: string, verdict: 'allow' | 'deny'): void {

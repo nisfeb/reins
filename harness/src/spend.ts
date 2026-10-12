@@ -11,6 +11,7 @@ export class SpendTracker {
   private today: number | null = null;
   private remaining: number | null = null;
   private readAt = 0;
+  private lastFailed = false;
   private baseUrl: string; private stateFile: string; private maxAgeMs: number; private now: () => Date;
 
   constructor(private key: string, private capUsd: number,
@@ -44,7 +45,9 @@ export class SpendTracker {
       this.today = usage - st.base!;
       this.remaining = typeof data.limit_remaining === 'number' ? data.limit_remaining : null;
       this.readAt = this.now().getTime();
+      this.lastFailed = false;
     } catch (e) {
+      this.lastFailed = true;
       console.error(`[harness] openrouter spend read failed: ${e}`);
     }
   }
@@ -57,7 +60,7 @@ export class SpendTracker {
 
   check(): string | null {
     if (!this.key) return 'set hermes.openrouterKey in ~/.config/reins/harness.json';
-    if (this.today === null || this.now().getTime() - this.readAt > this.maxAgeMs)
+    if (this.today === null || this.lastFailed || this.now().getTime() - this.readAt > this.maxAgeMs)
       return 'OpenRouter spend is stale (last read failed); not starting';
     if (this.today >= this.capUsd) return `over daily cap ($${this.capUsd.toFixed(2)})`;
     return null;

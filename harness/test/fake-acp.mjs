@@ -17,6 +17,7 @@ rl.on('line', async line => {
     const chunk = t => out({ jsonrpc: '2.0', method: 'session/update',
       params: { sessionId: 's1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: t } } } });
     chunk('hel'); chunk(`lo ${text}`);
+    if (process.env.FAKE_EXIT === '1') process.exit(3);
     if (text.includes('permit')) {
       const id = nextId++;
       const answer = new Promise(r => waiting.set(id, r));

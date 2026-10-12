@@ -6,7 +6,8 @@ import { HermesDriver } from '../src/drivers/hermes.js';
 
 const fake = fileURLToPath(new URL('./fake-acp.mjs', import.meta.url));
 const sid = { controller: '~zod', key: '0v1' };
-const ok = { check: () => null, refresh: async () => {} };
+let refreshes = 0;
+const ok = { check: () => null, refresh: async () => { refreshes++; } };
 
 function collect(s: any) {
   const ev: any[] = [];
@@ -17,8 +18,10 @@ function collect(s: any) {
 test('a turn coalesces chunks into one output and ends with turn done', async () => {
   const s = new HermesDriver(process.execPath, ok, [fake]).start(sid, 'hermes', '/tmp', '{}');
   const ev = collect(s);
+  refreshes = 0;
   s.send('there');
   await sleep(400);
+  assert.equal(refreshes, 1);
   const outs = ev.filter(([k]) => k === 'output').map(([, e]) => JSON.parse(e.content).text);
   assert.deepEqual(outs, ['hello there']);
   assert.ok(ev.some(([k, e]) => k === 'status' && e.detail === 'turn done'));
@@ -64,4 +67,16 @@ test('kill before the deferred spawn never starts the child', async () => {
   s.kill();
   await sleep(50);
   assert.deepEqual(ev.map(([, e]) => e.status), ['killed']);
+});
+
+test('child exiting mid-turn ends the session and later sends do not hang', async () => {
+  const s = new HermesDriver(process.execPath, ok, [fake]).start(sid, 'hermes', '/tmp', JSON.stringify({ env: { FAKE_EXIT: '1' } }));
+  const ev = collect(s);
+  s.send('there');
+  await sleep(500);
+  const st = ev.filter(([k]) => k === 'status').map(([, e]) => e.status);
+  assert.deepEqual(st, ['running', 'failed']);
+  s.send('again');
+  await sleep(50);
+  assert.deepEqual(ev.filter(([k]) => k === 'status').map(([, e]) => e.status), ['running', 'failed']);
 });
