@@ -13,6 +13,7 @@ export interface MachineReport {
 }
 export interface ProjectInfo {
   name: string; path: string; branch: string; dirty: boolean; ahead: number; behind: number;
+  lastCommit: number;   // unix seconds of the HEAD commit, 0 if none
 }
 
 function meminfoKb(text: string, key: string): number | null {
@@ -80,7 +81,13 @@ export async function scanProjects(roots: string[]): Promise<ProjectInfo[]> {
           { encoding: 'utf8', timeout: 10_000 });
         st = parseGitStatus(stdout);
       } catch { /* report the repo with blank status */ }
-      out.push({ name: `${basename(root)}/${relative(root, path)}`, path, ...st });
+      let lastCommit = 0;
+      try {
+        const { stdout } = await execFileP('git', ['-C', path, 'log', '-1', '--format=%ct'],
+          { encoding: 'utf8', timeout: 10_000 });
+        lastCommit = Number.parseInt(stdout.trim(), 10) || 0;
+      } catch { /* no commits yet */ }
+      out.push({ name: `${basename(root)}/${relative(root, path)}`, path, ...st, lastCommit });
     }
   }
   return out;

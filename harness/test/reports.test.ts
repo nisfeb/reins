@@ -47,3 +47,18 @@ test('a root that is itself a git repo still yields the repos inside it', async 
   const ps = await scanProjects([join(base, 'personal')]);
   assert.deepEqual(ps.map(p => p.name).sort(), ['personal/a', 'personal/b']);
 });
+
+test('projects report the HEAD commit time as lastCommit, 0 without commits', async () => {
+  const base = mkdtempSync(join(tmpdir(), 'reins-roots-'));
+  const repo = join(base, 'personal', 'c');
+  gitInit(repo);
+  gitInit(join(base, 'personal', 'empty'));
+  writeFileSync(join(repo, 'f'), 'x');
+  const env = { ...process.env, GIT_AUTHOR_DATE: '@1700000000 +0000', GIT_COMMITTER_DATE: '@1700000000 +0000',
+    GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
+  execFileSync('git', ['-C', repo, 'add', 'f'], { env });
+  execFileSync('git', ['-C', repo, 'commit', '-q', '-m', 'one'], { env });
+  const ps = await scanProjects([join(base, 'personal')]);
+  assert.equal(ps.find(p => p.name === 'personal/c')!.lastCommit, 1700000000);
+  assert.equal(ps.find(p => p.name === 'personal/empty')!.lastCommit, 0);
+});
