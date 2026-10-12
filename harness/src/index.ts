@@ -19,7 +19,7 @@ for (const name of wanted) {
   if (name === 'echo') drivers.push(new EchoDriver());
   else if (name === 'claude-code') {
     const { ClaudeCodeDriver } = await import('./drivers/claude-code.js');
-    drivers.push(new ClaudeCodeDriver());
+    drivers.push(new ClaudeCodeDriver(cfg.accounts));
   } else console.error(`unknown driver ${name}, skipping`);
 }
 

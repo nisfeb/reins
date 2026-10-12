@@ -8,8 +8,17 @@ class EchoSession implements DriverSession {
   private permSeq = 1;
   private dead = false;   // set on kill (terminal): all further calls no-op
 
-  constructor() {
-    queueMicrotask(() => this.events.emit('status', { status: 'running', detail: '' }));
+  constructor(opts: string) {
+    queueMicrotask(() => {
+      this.events.emit('status', { status: 'running', detail: '' });
+      if (process.env.REINS_ECHO_USAGE === '1') {
+        let account = 'echo';
+        try { const o = JSON.parse(opts); if (typeof o.account === 'string') account = o.account; } catch { /* echo */ }
+        this.events.emit('usage', { account,
+          info: { status: 'allowed', rateLimitType: 'five_hour', utilization: 0.25,
+                  resetsAt: Math.floor(Date.now() / 1000) + 3600 } });
+      }
+    });
   }
   send(text: string): void {
     if (this.dead) return;
@@ -40,7 +49,7 @@ export class EchoDriver implements Driver {
   discover(): Promise<AgentDescriptor[]> {
     return Promise.resolve([{ id: 'echo', type: 'echo', name: 'Echo Agent', meta: '{}' }]);
   }
-  start(_sid: Sid, _agentId: string, _cwd: string, _opts: string): DriverSession {
-    return new EchoSession();
+  start(_sid: Sid, _agentId: string, _cwd: string, opts: string): DriverSession {
+    return new EchoSession(opts);
   }
 }

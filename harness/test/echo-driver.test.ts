@@ -67,3 +67,15 @@ test('dead after kill: double-kill and kill-then-send emit exactly one terminal,
   assert.equal(terminals.length, 1, 'exactly one terminal status');
   assert.deepEqual(got.at(-1), { ev: 'status', payload: { status: 'killed', detail: '' } });
 });
+
+test('REINS_ECHO_USAGE=1 emits a fixed usage event for opts.account', async () => {
+  process.env.REINS_ECHO_USAGE = '1';
+  try {
+    const s = new EchoDriver().start({ controller: '~zod', key: '0v1' }, 'echo', '/tmp', '{"account":"work"}');
+    const got: any[] = [];
+    s.events.on('usage', e => got.push(e));
+    await new Promise(r => setTimeout(r, 10));
+    assert.equal(got[0].account, 'work');
+    assert.equal(got[0].info.utilization, 0.25);
+  } finally { delete process.env.REINS_ECHO_USAGE; }
+});

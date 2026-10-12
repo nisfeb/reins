@@ -5,6 +5,9 @@ import { EventEmitter } from 'node:events';
 import { query, type SDKUserMessage, type PermissionResult } from '@anthropic-ai/claude-agent-sdk';
 import type { Driver, DriverSession } from '../driver.js';
 import type { AgentDescriptor, Sid } from '../envelope.js';
+import type { Account } from '../config.js';
+
+type QueryFn = typeof query;
 
 const PERMISSION_TIMEOUT_MS = 10 * 60 * 1000;   // spec: default 10 min → deny
 
@@ -46,10 +49,13 @@ class ClaudeCodeSession implements DriverSession {
   }>();
   private permSeq = 0;
   private killed = false;
+  private preamble = '';
+  private firstSent = false;
 
-  constructor(cwd: string, opts: string) {
+  constructor(cwd: string, opts: string, private accounts: Account[], private queryFn: QueryFn) {
     let parsed: Record<string, unknown> = {};
     try { parsed = JSON.parse(opts); } catch { /* opts optional */ }
+    this.preamble = typeof parsed.preamble === 'string' ? parsed.preamble : '';
     void this.run(cwd, parsed);
   }
 
@@ -58,12 +64,21 @@ class ClaudeCodeSession implements DriverSession {
     // synchronous constructor call chain.
     await Promise.resolve();
     try {
-      const response = query({
+      const accountId = typeof opts.account === 'string' ? opts.account : this.accounts[0]?.id;
+      const account = this.accounts.find(a => a.id === accountId);
+      if (!account) {
+        this.events.emit('status', { status: 'failed', detail: `unknown account ${accountId}` });
+        return;
+      }
+      const extraEnv = (opts.env && typeof opts.env === 'object') ? opts.env as Record<string, string> : {};
+      const response = this.queryFn({
         prompt: this.input,
         options: {
           cwd: cwd || process.cwd(),
           abortController: this.abort,
           permissionMode: 'default',
+          env: { ...process.env, ...extraEnv, CLAUDE_CONFIG_DIR: account.configDir },
+          ...(typeof opts.resume === 'string' ? { resume: opts.resume } : {}),
           ...(typeof opts.model === 'string' ? { model: opts.model } : {}),
           canUseTool: (toolName: string, input: Record<string, unknown>) =>
             this.requestPermission(toolName, input),
@@ -71,6 +86,14 @@ class ClaudeCodeSession implements DriverSession {
       });
       this.events.emit('status', { status: 'running', detail: '' });
       for await (const message of response) {
+        if (message.type === 'system' && (message as any).subtype === 'init') {
+          this.events.emit('output', { content: JSON.stringify({ claudeSession: (message as any).session_id }) });
+          continue;
+        }
+        if ((message as any).type === 'rate_limit_event') {
+          this.events.emit('usage', { account: account.id, info: (message as any).rate_limit_info });
+          continue;
+        }
         if (message.type === 'assistant') {
           for (const block of message.message.content) {
             if (block.type === 'text') {
@@ -116,9 +139,11 @@ class ClaudeCodeSession implements DriverSession {
   }
 
   send(text: string): void {
+    const body = !this.firstSent && this.preamble ? `${this.preamble}\n\n${text}` : text;
+    this.firstSent = true;
     this.input.push({
       type: 'user',
-      message: { role: 'user', content: [{ type: 'text', text }] },
+      message: { role: 'user', content: [{ type: 'text', text: body }] },
       parent_tool_use_id: null,
     });
   }
@@ -146,12 +171,12 @@ function summarize(input: unknown): string {
 
 export class ClaudeCodeDriver implements Driver {
   readonly type = 'claude-code';
+  constructor(private accounts: Account[], private queryFn: QueryFn = query) {}
   discover(): Promise<AgentDescriptor[]> {
-    return Promise.resolve([
-      { id: 'claude-code', type: 'claude-code', name: 'Claude Code', meta: '{}' },
-    ]);
+    return Promise.resolve([{ id: 'claude-code', type: 'claude-code', name: 'Claude Code',
+      meta: JSON.stringify({ accounts: this.accounts.map(a => a.id) }) }]);
   }
   start(_sid: Sid, _agentId: string, cwd: string, opts: string): DriverSession {
-    return new ClaudeCodeSession(cwd, opts);
+    return new ClaudeCodeSession(cwd, opts, this.accounts, this.queryFn);
   }
 }
