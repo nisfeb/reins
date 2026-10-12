@@ -634,4 +634,115 @@
     (expect-eq !>(2) !>(~(wyt by usage.hr)))
     (expect-eq !>(~2026.1.2) !>(at.hr))
   ==
+::  fleet dispatch: scoring
+::
+++  proj
+  |=  [dirty=? behind=@ud]
+  ^-  project-info:sur
+  ['personal/reins' '/p/reins' 'master' dirty 0 behind]
+++  host
+  |=  [p=(list project-info:sur) free=@ud load1=@ud]
+  ^-  host-report:sur
+  %*  .  *host-report:sur
+    projects  p
+    machine   `[4 load1 100 free 1.000 0 ~['work']]
+  ==
+++  test-rank-machines-clean-beats-free-memory
+  =/  dirty-roomy  [~nec (host ~[(proj & 0)] 90 0)]
+  =/  clean-tight  [~bud (host ~[(proj | 0)] 10 0)]
+  %+  expect-eq
+    !>  ~[~bud ~nec]
+    !>  (turn (rank-machines:reins 'personal/reins' ~[dirty-roomy clean-tight]) |=(r=machine-rank:sur ship.r))
+::
+++  test-rank-machines-memory-then-load
+  =/  a  [~nec (host ~[(proj | 0)] 50 400)]
+  =/  b  [~bud (host ~[(proj | 0)] 50 100)]
+  =/  c  [~wes (host ~[(proj | 0)] 80 900)]
+  %+  expect-eq
+    !>  ~[~wes ~bud ~nec]
+    !>  (turn (rank-machines:reins 'personal/reins' ~[a b c]) |=(r=machine-rank:sur ship.r))
+::
+++  test-rank-machines-skips-missing-project
+  =/  a  [~nec (host ~ 50 0)]
+  %+  expect-eq
+    !>  ~
+    !>  (rank-machines:reins 'personal/reins' ~[a])
+::
+++  test-rank-machines-reasons
+  =/  a  [~nec (host ~[['personal/reins' '/p' 'master' & 3 2]] 50 100)]
+  %+  expect-eq
+    !>  ~['dirty' '3 unpushed' '2 behind' 'mem 50% free' 'load 25% per core']
+    !>  reasons:(snag 0 (rank-machines:reins 'personal/reins' ~[a]))
+::
+++  now  ~2026.10.12
+++  win
+  |=  [u=@ud s=rate-status:sur r=@da]
+  ^-  usage-window:sur
+  [%five-hour u r s]
+++  test-rank-accounts-lowest-worst-first
+  =/  us=(map @t account-usage:sur)
+    %-  malt
+    :~  ['a' ['a' ~[(win 60 %allowed (add now ~h1))] now]]
+        ['b' ['b' ~[(win 20 %allowed (add now ~h1))] now]]
+    ==
+  %+  expect-eq
+    !>  ~['b' 'a']
+    !>  (turn (rank-accounts:reins now ~ us) |=(r=account-rank:sur account.r))
+::
+++  test-rank-accounts-limited-last
+  =/  us=(map @t account-usage:sur)
+    %-  malt
+    :~  ['a' ['a' ~[(win 10 %rejected (add now ~h1))] now]]
+        ['b' ['b' ~[(win 95 %allowed (add now ~h1))] now]]
+    ==
+  =/  r  (rank-accounts:reins now ~ us)
+  ;:  weld
+    (expect-eq !>(~['b' 'a']) !>((turn r |=(r=account-rank:sur account.r))))
+    (expect-eq !>(&) !>(limited:(snag 1 r)))
+  ==
+::
+++  test-rank-accounts-expired-reject
+  =/  us=(map @t account-usage:sur)
+    (malt ~[['a' ['a' ~[(win 100 %rejected (sub now ~h1))] now]]])
+  =/  r  (snag 0 (rank-accounts:reins now ~ us))
+  ;:  weld
+    (expect-eq !>(|) !>(limited.r))
+    (expect-eq !>(0) !>(worst.r))
+  ==
+::
+++  test-rank-accounts-stale-and-no-data
+  =/  us=(map @t account-usage:sur)
+    %-  malt
+    :~  ['old' ['old' ~[(win 10 %allowed (add now ~d2))] (sub now ~h7)]]
+        ['hot' ['hot' ~[(win 85 %allowed (add now ~h1))] now]]
+    ==
+  =/  r  (rank-accounts:reins now ~['new'] us)
+  ;:  weld
+    (expect-eq !>(~['new' 'old' 'hot']) !>((turn r |=(r=account-rank:sur account.r))))
+    (expect-eq !>(~['no data']) !>(reasons:(snag 0 r)))
+    (expect-eq !>(&) !>(?=(^ (find ~['stale'] reasons:(snag 1 r)))))
+  ==
+::
+++  test-merge-usage-newest-wins
+  =/  old=host-report:sur  %*(. *host-report:sur usage (malt ~[['a' ['a' ~ ~2026.1.1]]]))
+  =/  new=host-report:sur  %*(. *host-report:sur usage (malt ~[['a' ['a' ~ ~2026.1.5]]]))
+  %+  expect-eq
+    !>  `~2026.1.5
+    !>  (bind (~(get by (merge-usage:reins ~[new old])) 'a') |=(u=account-usage:sur at.u))
+::
+++  test-en-dispatch-shape
+  =/  hr=host-report:sur
+    %*  .  (host ~[(proj | 0)] 50 100)
+      agents  ~[[~.hermes 'hermes' 'Hermes' '{}']]
+      spend   `[120 500 ~]
+    ==
+  =/  j  (en-dispatch:reins now ~[[~nec hr]])
+  ?>  ?=([%o *] j)
+  ;:  weld
+    (expect-eq !>(&) !>((~(has by p.j) 'projects')))
+    (expect-eq !>(&) !>((~(has by p.j) 'accounts')))
+    %+  expect-eq
+      !>  `[%a ~[(pairs:enjs:format ~[['ship' s+'~nec'] ['todayCents' (numb:enjs:format 120)] ['capCents' (numb:enjs:format 500)] ['remainingCents' ~]])]]
+      !>  (~(get by p.j) 'hermes')
+  ==
 --

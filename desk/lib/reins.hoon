@@ -539,6 +539,171 @@
     %usage     hr(usage (~(put by usage.hr) account.r +.r))
     %spend     hr(spend `+.r)
   ==
+::  fleet dispatch: scoring. pure; the agent passes hosts whose harness is up.
+::
+::  +merge-usage: per account, the newest report across every host
+::
+++  merge-usage
+  |=  hrs=(list host-report:reins)
+  ^-  (map @t account-usage:reins)
+  =/  all=(list account-usage:reins)
+    (zing (turn hrs |=(hr=host-report:reins ~(val by usage.hr))))
+  %+  roll  all
+  |=  [u=account-usage:reins out=(map @t account-usage:reins)]
+  =/  old  (~(get by out) account.u)
+  ?:  &(?=(^ old) (gte at.u.old at.u))  out
+  (~(put by out) account.u u)
+::  +rank-machines: hosts that have project [name], best first.
+::    sort key, in order: clean and not behind; most free memory (percent);
+::    lowest load per core; fewest live sessions.
+::
+++  rank-machines
+  |=  [name=@t hosts=(list [=ship hr=host-report:reins])]
+  ^-  (list machine-rank:reins)
+  =/  cands=(list [k=[c=? f=@ud l=@ud v=@ud] r=machine-rank:reins])
+    %+  murn  hosts
+    |=  [=ship hr=host-report:reins]
+    ^-  (unit [[? @ud @ud @ud] machine-rank:reins])
+    =/  ps  (skim projects.hr |=(p=project-info:reins =(name.p name)))
+    ?~  ps  ~
+    =/  p  i.ps
+    =/  clean  &(!dirty.p =(0 behind.p))
+    =/  mr  machine.hr
+    =/  free=@ud
+      ?~  mr  0
+      ?:  =(0 mem-total.u.mr)  0
+      (div (mul 100 mem-free.u.mr) mem-total.u.mr)
+    ::  load1 is x100, so this is percent per core
+    =/  lpc=@ud  ?~(mr 1.000.000 (div load1.u.mr (max 1 cores.u.mr)))
+    =/  live=@ud  ?~(mr 0 live.u.mr)
+    =/  reasons=(list @t)
+      %-  zing
+      :~  ?:(dirty.p ~['dirty'] ~)
+          ?:(=(0 ahead.p) ~ ~[(crip "{(a-co:co ahead.p)} unpushed")])
+          ?:(=(0 behind.p) ~ ~[(crip "{(a-co:co behind.p)} behind")])
+          ?~  mr  ~['no machine report']
+          :~  (crip "mem {(a-co:co free)}% free")
+              (crip "load {(a-co:co lpc)}% per core")
+          ==
+      ==
+    `[[clean free lpc live] ship path.p branch.p dirty.p ahead.p behind.p reasons]
+  %+  turn
+    %+  sort  cands
+    |=  [a=[k=[c=? f=@ud l=@ud v=@ud] *] b=[k=[c=? f=@ud l=@ud v=@ud] *]]
+    ?.  =(c.k.a c.k.b)  c.k.a
+    ?.  =(f.k.a f.k.b)  (gth f.k.a f.k.b)
+    ?.  =(l.k.a l.k.b)  (lth l.k.a l.k.b)
+    (lth v.k.a v.k.b)
+  |=([* r=machine-rank:reins] r)
+::  +rank-accounts: accounts best first.
+::    windows whose reset has passed are ignored. tiers: fresh under 80% or
+::    no data (0), stale over 6h (1), fresh at 80% or more (2), limited (3).
+::    within a tier, lowest worst-window utilization first.
+::
+++  rank-accounts
+  |=  [now=@da known=(list @t) usage=(map @t account-usage:reins)]
+  ^-  (list account-rank:reins)
+  =/  names=(list @t)  ~(tap in (~(gas in ~(key by usage)) known))
+  =/  rows=(list [tier=@ud r=account-rank:reins])
+    %+  turn  names
+    |=  n=@t
+    ^-  [@ud account-rank:reins]
+    =/  u  (~(get by usage) n)
+    ?~  u  [0 n 0 | ~['no data']]
+    =/  live  (skim windows.u.u |=(w=usage-window:reins (gth resets.w now)))
+    =/  worst=@ud  (roll (turn live |=(w=usage-window:reins util.w)) max)
+    =/  rejected  (skim live |=(w=usage-window:reins ?=(%rejected status.w)))
+    =/  limited  ?=(^ rejected)
+    =/  stale  (gth (sub now (min now at.u.u)) ~h6)
+    =/  until=@da  `@da`(roll (turn rejected |=(w=usage-window:reins resets.w)) max)
+    =/  reasons=(list @t)
+      %-  zing
+      :~  ?.(limited ~ ~[(cat 3 'limited until ' (scot %da until))])
+          ?.(stale ~ ~['stale'])
+          ~[(crip "{(a-co:co worst)}% used")]
+      ==
+    =/  tier=@ud
+      ?:  limited  3
+      ?:  stale  1
+      ?:((lth worst 80) 0 2)
+    [tier n worst limited reasons]
+  %+  turn
+    %+  sort  rows
+    |=  [a=[tier=@ud r=account-rank:reins] b=[tier=@ud r=account-rank:reins]]
+    ?.  =(tier.a tier.b)  (lth tier.a tier.b)
+    ?.  =(worst.r.a worst.r.b)  (lth worst.r.a worst.r.b)
+    (aor account.r.a account.r.b)
+  |=([* r=account-rank:reins] r)
+::
+++  en-machine-rank
+  |=  r=machine-rank:reins
+  ^-  json
+  %-  pairs:enjs:format
+  :~  ['ship' s+(scot %p ship.r)]
+      ['path' s+path.r]
+      ['branch' s+branch.r]
+      ['dirty' b+dirty.r]
+      ['ahead' (numb:enjs:format ahead.r)]
+      ['behind' (numb:enjs:format behind.r)]
+      ['reasons' a+(turn reasons.r |=(t=@t s+t))]
+  ==
+::
+++  en-account-rank
+  |=  r=account-rank:reins
+  ^-  json
+  %-  pairs:enjs:format
+  :~  ['account' s+account.r]
+      ['worst' (numb:enjs:format worst.r)]
+      ['limited' b+limited.r]
+      ['reasons' a+(turn reasons.r |=(t=@t s+t))]
+  ==
+++  project-names
+  |=  hr=host-report:reins
+  ^-  (list @t)
+  (turn projects.hr |=(p=project-info:reins name.p))
+::  +en-dispatch: /x/dispatch body. every project, its ranked machines,
+::  the ranked accounts, and spend for each host that offers hermes.
+::
+++  en-dispatch
+  |=  [now=@da hosts=(list [=ship hr=host-report:reins])]
+  ^-  json
+  =/  hrs=(list host-report:reins)
+    (turn hosts |=([* hr=host-report:reins] hr))
+  =/  names=(list @t)
+    %-  sort  :_  aor
+    ~(tap in (silt `(list @t)`(zing (turn hrs project-names))))
+  =/  known=(list @t)
+    (zing (turn hrs |=(hr=host-report:reins ?~(machine.hr ~ accounts.u.machine.hr))))
+  =/  usage  (merge-usage hrs)
+  %-  pairs:enjs:format
+  :~  :-  'projects'
+      :-  %a
+      %+  turn  names
+      |=  n=@t
+      %-  pairs:enjs:format
+      :~  ['name' s+n]
+          ['machines' a+(turn (rank-machines n hosts) en-machine-rank)]
+      ==
+    ::
+      ['accounts' a+(turn (rank-accounts now known usage) en-account-rank)]
+    ::
+      :-  'hermes'
+      :-  %a
+      %+  murn  hosts
+      |=  [=ship hr=host-report:reins]
+      ^-  (unit json)
+      ?.  (lien agents.hr |=(a=agent-desc:reins =(%hermes id.a)))  ~
+      =/  sp  spend.hr
+      :-  ~
+      %-  pairs:enjs:format
+      :~  ['ship' s+(scot %p ship)]
+          ['todayCents' ?~(sp ~ (numb:enjs:format today.u.sp))]
+          ['capCents' ?~(sp ~ (numb:enjs:format cap.u.sp))]
+          :-  'remainingCents'
+          ?~(sp ~ ?~(remaining.u.sp ~ (numb:enjs:format u.remaining.u.sp)))
+      ==
+  ==
+::
 ::  +done-token: the completion contract. an assignee signals a task is
 ::  finished by writing this exact token in its output; the task-host detects
 ::  it (substring — output events are raw JSON blobs) and flips the task %done.
