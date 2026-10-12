@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- the family navy, as in branding/icon-src.svg -->
+    <color name="ic_launcher_background">#101541</color>
+</resources>

@@ -11,3 +11,4 @@ client/local.properties
 .mcp.json
 client/dist/
 client/composeApp/src/desktopMain/resources/icon.icns
+client/.kotlin/
