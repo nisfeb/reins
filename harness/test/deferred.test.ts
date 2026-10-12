@@ -42,3 +42,12 @@ test('kill before ready kills on arrival', async () => {
   await new Promise(r => setImmediate(r));
   assert.deepEqual(f.calls, ['kill']);
 });
+
+test('a throwing factory becomes a failed status', async () => {
+  const d = new DeferredSession(Promise.resolve(() => { throw new Error('nope'); }));
+  const st: any[] = [];
+  d.events.on('status', e => st.push(e));
+  await new Promise(r => setImmediate(r));
+  assert.equal(st[0].status, 'failed');
+  assert.match(st[0].detail, /nope/);
+});

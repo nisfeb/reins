@@ -32,13 +32,15 @@ export class Fleet {
   async prepare(set: string, who: string): Promise<{ note: string; ok: boolean }> {
     try { await this.fleet(['--as', who, 'claim', set, who]); }
     catch (e: any) { return { ok: false, note: `fleet set ${set} is busy: ${String(e.stderr ?? e).trim()}` }; }
-    try { await this.fleet(['--as', who, 'reset', set, 'compiled']); }
-    catch {
-      try { await this.fleet(['--as', who, 'reset', set]); }
-      catch (e: any) { return { ok: false, note: `fleet reset ${set} failed: ${String(e.stderr ?? e).trim()}` }; }
+    try {
+      try { await this.fleet(['--as', who, 'reset', set, 'compiled']); }
+      catch { await this.fleet(['--as', who, 'reset', set]); }
+      const d = this.describe(set);
+      return { ok: true, note: `fleet set ${set}: ${d.ships.map(s => `${s.ship} http://localhost:${s.port}`).join(', ')}` };
+    } catch (e: any) {
+      await this.release(set);   // the claim succeeded, so do not leak it
+      return { ok: false, note: `fleet reset ${set} failed: ${String(e.stderr ?? e).trim()}` };
     }
-    const d = this.describe(set);
-    return { ok: true, note: `fleet set ${set}: ${d.ships.map(s => `${s.ship} http://localhost:${s.port}`).join(', ')}` };
   }
 
   async release(set: string): Promise<void> {

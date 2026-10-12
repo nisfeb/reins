@@ -68,7 +68,10 @@ export class Harness {
           const driver = this.agentIndex.get(req.agentId);
           if (!driver) return this.error(id, `unknown agent ${req.agentId}`);
           let opts: Record<string, unknown> = {};
-          try { opts = JSON.parse(req.opts); } catch { /* opaque */ }
+          try {
+            const o = JSON.parse(req.opts);
+            if (o && typeof o === 'object' && !Array.isArray(o)) opts = o;
+          } catch { /* opaque */ }
           const set = this.fleet && typeof opts.project === 'string' ? this.fleet.setFor(opts.project) : null;
           let session: DriverSession;
           if (set && this.fleet) {
@@ -76,11 +79,16 @@ export class Harness {
             const fleet = this.fleet;
             session = new DeferredSession(fleet.prepare(set, who).then(({ note, ok }) => () => {
               const env = ok ? { FLEET_WHO: who } : {};
-              const s = driver.start(req.sid, req.agentId, req.cwd,
-                JSON.stringify({ ...opts, preamble: note, env }));
+              let released = false;
+              const release = () => { if (ok && !released) { released = true; void fleet.release(set); } };
+              let s: DriverSession;
+              try {
+                s = driver.start(req.sid, req.agentId, req.cwd,
+                  JSON.stringify({ ...opts, preamble: note, env }));
+              } catch (e) { release(); throw e; }
               queueMicrotask(() => s.events.emit('output', { content: JSON.stringify({ text: note }) }));
-              if (ok) s.events.on('status', ({ status }: { status: string }) => {
-                if (status === 'done' || status === 'failed' || status === 'killed') void fleet.release(set);
+              s.events.on('status', ({ status }: { status: string }) => {
+                if (status === 'done' || status === 'failed' || status === 'killed') release();
               });
               return s;
             }));

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { writeFileSync, existsSync, rmSync } from 'node:fs';
+import { join, dirname } from 'node:path';
 import { Fleet } from '../src/fleet.js';
 import { stub } from './fleet-stub.js';
 
@@ -44,4 +44,21 @@ test('releases stale reins claims on startup', async () => {
   assert.deepEqual(await f.releaseStale(), ['reins']);
   assert.ok(!existsSync(join(s.home, 'claims', 'reins')));
   assert.ok(existsSync(join(s.home, 'claims', 'other')));
+});
+
+test('a failed reset releases the claim and says reset failed', async () => {
+  const s = stub({ resetFails: true });
+  const r = await new Fleet(s.bin, {}, s.home).prepare('reins', 'reins-abc');
+  assert.equal(r.ok, false);
+  assert.match(r.note, /reset/);
+  assert.doesNotMatch(r.note, /busy/);
+  assert.equal(s.log().at(-1), 'release reins');
+});
+
+test('describe failing after a claim releases the claim', async () => {
+  const s = stub();
+  rmSync(join(dirname(s.bin), 'sets.conf'));
+  const r = await new Fleet(s.bin, {}, s.home).prepare('reins', 'reins-abc');
+  assert.equal(r.ok, false);
+  assert.equal(s.log().at(-1), 'release reins');
 });

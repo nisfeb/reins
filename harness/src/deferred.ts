@@ -18,7 +18,7 @@ export class DeferredSession implements DriverSession {
       for (const e of EVENTS) s.events.on(e, (x: unknown) => this.events.emit(e, x));
       if (this.killed) { s.kill(); return; }
       for (const f of this.queue.splice(0)) f(s);
-    }, err => {
+    }).catch(err => {
       this.events.emit('status', { status: 'failed', detail: `start failed: ${String(err)}` });
     });
   }
