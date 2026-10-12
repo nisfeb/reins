@@ -48,7 +48,11 @@ class LiveE2eTest {
     //   REINS_ZOD_URL=http://localhost:8080 REINS_ZOD_CODE=norber-...
     private val zodUrl = System.getenv("REINS_ZOD_URL") ?: "http://localhost:8080"
     private val zodCode = System.getenv("REINS_ZOD_CODE") ?: "lidlut-tabwed-pillex-ridrup"
-    private val host = "~tyr"
+    // The ship hosting the echo session, and the ship the full-stack test
+    // must log in as. Defaults are this machine's old ~zod/~tyr pair; the
+    // fleet set (scripts/fleet-e2e.sh) names its own two ships.
+    private val host = System.getenv("REINS_HOST") ?: "~tyr"
+    private val controller = System.getenv("REINS_CONTROLLER") ?: "~zod"
 
     @Test
     fun fullStackEchoSession() {
@@ -60,7 +64,7 @@ class LiveE2eTest {
         runBlocking {
             val session = UrbitSession(OkHttpClient(), FakeSessionStore())
             val ship = session.login(zodUrl, zodCode).getOrThrow()
-            assertTrue(ship == "~zod", "expected to log in as ~zod, got $ship")
+            assertTrue(ship == controller, "expected to log in as $controller, got $ship")
 
             val api = ReinsApi(session)
             val store = ReinsStore(api, storeDispatcher, controller = ship)
