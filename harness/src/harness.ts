@@ -51,12 +51,17 @@ export class Harness {
   // new-project made <root>/<name> and its fleet set: map them in the
   // config, reload the fleet map, and rescan so dispatch shows it at once
   async registerProject(root: string, name: string): Promise<void> {
-    if (this.cfgPath) {
-      addFleetSet(this.cfgPath, `${basename(root)}/${name}`, name);
-      const fleet = loadConfig(this.cfgPath).fleet;
-      this.fleet = fleet ? new Fleet(fleet.bin, fleet.sets) : null;
+    try {
+      if (this.cfgPath) {
+        addFleetSet(this.cfgPath, `${basename(root)}/${name}`, name);
+        const fleet = loadConfig(this.cfgPath).fleet;
+        this.fleet = fleet ? new Fleet(fleet.bin, fleet.sets) : null;
+      }
+    } catch (e) {
+      console.error(`[harness] mapping ${name} to its fleet set failed: ${e}`);
+    } finally {
+      await this.reporter.sendProjects();   // the project shows in dispatch either way
     }
-    await this.reporter.sendProjects();
   }
 
   fleetSets(): Record<string, string> { return this.fleet?.sets ?? {}; }

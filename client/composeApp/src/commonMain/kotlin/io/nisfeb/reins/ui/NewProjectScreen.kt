@@ -30,7 +30,13 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.nisfeb.reins.reins.Dispatch
+import io.nisfeb.reins.reins.OutputContent
 import io.nisfeb.reins.reins.ScaffoldHost
+import io.nisfeb.reins.reins.SessionEvent
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 
 private val PROJECT_NAME = Regex("[a-z][a-z0-9-]*")
 
@@ -117,14 +123,29 @@ fun NewProjectScreen(
     }
 }
 
-/** Under a new-project run: what to do once it ends. */
+/**
+ * Did the harness mark this run as one it may clean up? It emits
+ * `{"newProject":{"cleanupEligible":true,"name":…}}` only for a run it
+ * started that failed after making something; a refusal never gets it, so
+ * Clean up can never delete an earlier good project of the same name.
+ */
+fun cleanupEligible(log: List<Pair<Long, SessionEvent>>, name: String): Boolean =
+    log.any { (_, e) ->
+        val raw = ((e as? SessionEvent.Output)?.content as? OutputContent.Raw)?.json ?: return@any false
+        val np = runCatching { (Json.parseToJsonElement(raw) as? JsonObject)?.get("newProject") as? JsonObject }
+            .getOrNull() ?: return@any false
+        (np["cleanupEligible"] as? JsonPrimitive)?.booleanOrNull == true &&
+            (np["name"] as? JsonPrimitive)?.takeIf { it.isString }?.content == name
+    }
+
+/** Under a new-project run: what to do once it ends. Clean up only for an eligible failure. */
 @Composable
-fun ScaffoldActions(status: String, onStartClaude: () -> Unit, onCleanup: () -> Unit) {
-    when (status) {
-        "done" -> Button(onClick = onStartClaude, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+fun ScaffoldActions(status: String, cleanupEligible: Boolean, onStartClaude: () -> Unit, onCleanup: () -> Unit) {
+    when {
+        status == "done" -> Button(onClick = onStartClaude, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
             Text("Start a Claude session here")
         }
-        "failed" -> Button(onClick = onCleanup, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+        (status == "failed" || status == "killed") && cleanupEligible -> Button(onClick = onCleanup, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
             Text("Clean up")
         }
         else -> {}

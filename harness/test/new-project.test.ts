@@ -19,6 +19,7 @@ function stubs() {
 if [[ $1 == --cleanup ]]; then echo "cleanup args: $*"; exit 0; fi
 name=$1
 echo "TMUX=\${TMUX-unset} args: $*"
+case $name in refuse-*) echo "new-project: set $name already exists" >&2; exit 2 ;; esac
 echo "new-project: [1/9] scaffold the repo (0m01s elapsed)"
 echo "a warning" >&2
 case $name in
@@ -53,6 +54,8 @@ async function until(f: () => boolean, ms = 5000) {
   const t = Date.now();
   while (!f()) { if (Date.now() - t > ms) throw new Error('timed out'); await sleep(20); }
 }
+const eligible = (ev: any[]) => ev.filter(([k]) => k === 'output').map(([, e]) => JSON.parse(e.content).newProject)
+  .find(Boolean) ?? null;
 const terminal = (ev: any[]) => ev.find(([k, e]) => k === 'status' && e.status !== 'running')?.[1];
 
 test('discovered only when the bin exists', async () => {
@@ -103,7 +106,9 @@ test('bad names and existing dirs are refused without running', async () => {
     const ev = collect(sess);
     await until(() => !!terminal(ev));
     assert.equal(terminal(ev).status, 'failed', name);
-    assert.ok(!texts(ev).some(t => t.startsWith('TMUX=')), name);
+    assert.match(terminal(ev).detail, /^refused:/, name);
+    assert.ok(!texts(ev).some(t => t?.startsWith('TMUX=')), name);
+    assert.equal(eligible(ev), null, name);
   }
 });
 
@@ -130,16 +135,46 @@ test('send is ignored with a note', async () => {
   await until(() => !!terminal(ev));
 });
 
-test('cleanup runs new-project --cleanup with the root', async () => {
+test('a genuine failed run is cleanup-eligible, persisted, and cleanup runs --cleanup', async () => {
   const s = stubs();
+  const stateFile = join(s.dir, 'new-project-failed.json');
   const created: string[] = [];
-  const sess = new NewProjectDriver({ bin: s.bin, root: s.root }, { onCreated: n => { created.push(n); } })
-    .start(sid, 'new-project', '', JSON.stringify({ name: 'fail-b', cleanup: true }));
-  const ev = collect(sess);
-  await until(() => !!terminal(ev));
-  assert.equal(terminal(ev).status, 'done');
-  assert.ok(texts(ev).includes(`cleanup args: --cleanup fail-b --root ${s.root}`));
+  const run = (d: NewProjectDriver, opts: object) => {
+    const sess = d.start(sid, 'new-project', '', JSON.stringify(opts));
+    const ev = collect(sess);
+    return until(() => !!terminal(ev)).then(() => ev);
+  };
+  const ev1 = await run(new NewProjectDriver({ bin: s.bin, root: s.root, stateFile }, { onCreated: n => { created.push(n); } }), { name: 'fail-b' });
+  assert.equal(terminal(ev1).status, 'failed');
+  assert.deepEqual(eligible(ev1), { cleanupEligible: true, name: 'fail-b' });
+  assert.deepEqual(JSON.parse(readFileSync(stateFile, 'utf8')), ['fail-b']);
+  // a fresh harness (restart) still knows it from the file
+  const d2 = new NewProjectDriver({ bin: s.bin, root: s.root, stateFile }, { onCreated() {} });
+  const ev2 = await run(d2, { name: 'fail-b', cleanup: true });
+  assert.equal(terminal(ev2).status, 'done');
+  assert.ok(texts(ev2).includes(`cleanup args: --cleanup fail-b --root ${s.root}`));
+  assert.deepEqual(JSON.parse(readFileSync(stateFile, 'utf8')), []);
   assert.deepEqual(created, []);
+});
+
+test('a refusal is never cleanup-eligible, and a forged cleanup is refused', async () => {
+  const s = stubs();
+  const stateFile = join(s.dir, 'new-project-failed.json');
+  mkdirSync(join(s.root, 'good'));
+  const d = new NewProjectDriver({ bin: s.bin, root: s.root, stateFile }, { onCreated() {} });
+  for (const name of ['good', 'refuse-x']) {
+    const ev = collect(d.start(sid, 'new-project', '', JSON.stringify({ name })));
+    await until(() => !!terminal(ev));
+    assert.equal(terminal(ev).status, 'failed', name);
+    assert.match(terminal(ev).detail, /^refused:/, name);
+    assert.equal(eligible(ev), null, name);
+    const forged = collect(d.start(sid, 'new-project', '', JSON.stringify({ name, cleanup: true })));
+    await until(() => !!terminal(forged));
+    assert.equal(terminal(forged).status, 'failed', name);
+    assert.match(terminal(forged).detail, /^refused:.*nothing to clean up/, name);
+    assert.ok(!texts(forged).some(t => t?.startsWith('cleanup args')), name);
+  }
+  assert.ok(existsSync(join(s.root, 'good')));
 });
 
 test('github refuses unless gh is logged in as nisfeb', async () => {
@@ -229,6 +264,25 @@ test('a created project gets its fleet set mapped and an immediate projects resc
     await harness.registerProject(root, 'demo-h');
     assert.deepEqual(loadConfig(cfgPath).fleet?.sets, { 'personal/demo-h': 'demo-h' });
     assert.equal(harness.fleetSets()['personal/demo-h'], 'demo-h');
+    await until(() => reports() > before);
+  } finally { await harness.stop(); await ship.close(); }
+});
+
+test('a config that cannot be written still gets the projects rescan', async () => {
+  const { FakeShip } = await import('./fake-ship.js');
+  const { Harness } = await import('../src/harness.js');
+  const { EchoDriver } = await import('../src/drivers/echo.js');
+  const dir = mkdtempSync(join(tmpdir(), 'reins-reg-'));
+  const ship = new FakeShip();
+  await ship.listen();
+  const harness = new Harness(ship.sockPath, [new EchoDriver()],
+    { reconnectMs: 50, cfg: loadConfig(join(dir, 'none.json')), cfgPath: join(dir, 'missing', 'harness.json') });
+  try {
+    await harness.start();
+    await sleep(200);
+    const reports = () => ship.received.filter((m: any) => m.event?.type === 'report' && m.event.kind === 'projects').length;
+    const before = reports();
+    await harness.registerProject(dir, 'demo-i');
     await until(() => reports() > before);
   } finally { await harness.stop(); await ship.close(); }
 });

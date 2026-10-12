@@ -270,6 +270,7 @@ private fun LoggedIn(
                     val name = s.scaffold
                     if (name != null && !s.cleanup) ScaffoldActions(
                         status = st?.status ?: "",
+                        cleanupEligible = cleanupEligible(st?.log.orEmpty(), name),
                         onStartClaude = { pop(); push(Screen.NewSession(project = name, ship = s.host)) },
                         onCleanup = {
                             val c = store.startSession(s.host, "new-project", "", cleanupOpts(name))

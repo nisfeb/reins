@@ -4,6 +4,7 @@
 //   REINS_CONFIG  config file path (default ~/.config/reins/harness.json)
 //   REINS_DRIVERS comma list (default: echo,claude-code); hermes and
 //                 new-project come from harness.json
+import { dirname, join } from 'node:path';
 import { Harness } from './harness.js';
 import { EchoDriver } from './drivers/echo.js';
 import { loadConfig, DEFAULT_PATH } from './config.js';
@@ -25,9 +26,10 @@ for (const name of wanted) {
   } else console.error(`unknown driver ${name}, skipping`);
 }
 
-const harness = new Harness(sockPath, drivers, { cfg, cfgPath: process.env.REINS_CONFIG ?? DEFAULT_PATH });
+const cfgPath = process.env.REINS_CONFIG ?? DEFAULT_PATH;
+const harness = new Harness(sockPath, drivers, { cfg, cfgPath });
 if (cfg.newProject) {
-  const np = cfg.newProject;
+  const np = { ...cfg.newProject, stateFile: join(dirname(cfgPath), 'new-project-failed.json') };
   const { NewProjectDriver } = await import('./drivers/new-project.js');
   drivers.push(new NewProjectDriver(np, { onCreated: name => harness.registerProject(np.root, name) }));
 }

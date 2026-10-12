@@ -5,8 +5,8 @@
 // a private nisfeb repo over https, never ssh (that key is another account).
 import { EventEmitter } from 'node:events';
 import { spawn, execFile, type ChildProcess } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
 import type { Driver, DriverSession } from '../driver.js';
@@ -16,7 +16,33 @@ const run = promisify(execFile);
 export const NAME_RE = /^[a-z][a-z0-9-]*$/;
 const GITHUB_USER = 'nisfeb';
 
-export interface NewProjectConfig { bin: string; root: string; gh?: string; git?: string }
+// stateFile: where the cleanup-eligible names survive a restart
+export interface NewProjectConfig { bin: string; root: string; gh?: string; git?: string; stateFile?: string }
+
+// Names of runs this harness started that failed after making something.
+// Only these may be cleaned up: --cleanup on a refused name could delete a
+// good project of the same name made earlier.
+class FailedRuns {
+  private names: Set<string>;
+  constructor(private file?: string) {
+    let got: unknown = [];
+    try { if (file) got = JSON.parse(readFileSync(file, 'utf8')); } catch { /* none yet */ }
+    this.names = new Set(Array.isArray(got) ? got.filter((n): n is string => typeof n === 'string') : []);
+  }
+  has(name: string) { return this.names.has(name); }
+  add(name: string) { this.names.add(name); this.save(); }
+  delete(name: string) { if (this.names.delete(name)) this.save(); }
+  private save() {
+    if (!this.file) return;
+    try {
+      const tmp = join(dirname(this.file), `.new-project-failed.${process.pid}.tmp`);
+      writeFileSync(tmp, JSON.stringify([...this.names]) + '\n', { mode: 0o600 });
+      renameSync(tmp, this.file);
+    } catch (e) { console.error(`[harness] saving ${this.file}: ${e}`); }
+  }
+}
+// new-project prints [n/9] once it starts making things; a refusal exits before
+const PROGRESS = /\[\d+\/9\]/;
 export interface NewProjectHooks { onCreated(name: string): void | Promise<void> }
 
 class NewProjectSession implements DriverSession {
@@ -25,7 +51,7 @@ class NewProjectSession implements DriverSession {
   private killed = false;
   private finished = false;
 
-  constructor(private cfg: NewProjectConfig, private hooks: NewProjectHooks, opts: string) {
+  constructor(private cfg: NewProjectConfig, private hooks: NewProjectHooks, private failed: FailedRuns, opts: string) {
     let o: Record<string, unknown> = {};
     try { const p = JSON.parse(opts); if (p && typeof p === 'object') o = p; } catch { /* refused below */ }
     queueMicrotask(() => void this.run(o));
@@ -42,9 +68,12 @@ class NewProjectSession implements DriverSession {
     if (this.killed) return this.finish('killed', '');
     const name = typeof o.name === 'string' ? o.name : '';
     const cleanup = o.cleanup === true;
-    if (!NAME_RE.test(name)) return this.finish('failed', `bad project name "${name}": use [a-z][a-z0-9-]*`);
+    if (!NAME_RE.test(name)) return this.finish('failed', `refused: bad project name "${name}": use [a-z][a-z0-9-]*`);
+    if (cleanup && !this.failed.has(name)) {
+      return this.finish('failed', `refused: ${name} is not a failed run this harness started; nothing to clean up`);
+    }
     if (!cleanup && existsSync(join(this.cfg.root, name))) {
-      return this.finish('failed', `${join(this.cfg.root, name)} already exists`);
+      return this.finish('failed', `refused: ${join(this.cfg.root, name)} already exists`);
     }
     this.events.emit('status', { status: 'running', detail: '' });
     const args = cleanup ? ['--cleanup', name, '--root', this.cfg.root] : [name, '--root', this.cfg.root];
@@ -53,9 +82,10 @@ class NewProjectSession implements DriverSession {
     const child = spawn('env', ['-u', 'TMUX', this.cfg.bin, ...args],
       { cwd: this.cfg.root, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
     this.child = child;
+    let started = false;
     const lines = [child.stdout!, child.stderr!].map(s => {
       const rl = createInterface({ input: s });
-      rl.on('line', l => this.say(l));
+      rl.on('line', l => { if (PROGRESS.test(l)) started = true; this.say(l); });
       return new Promise<void>(r => rl.on('close', () => r()));
     });
     const code = await new Promise<number | null>(res => {
@@ -64,8 +94,17 @@ class NewProjectSession implements DriverSession {
     });
     await Promise.all(lines);
     this.child = null;
+    // a kill or failure after it began leaves things to clean up
+    if (!cleanup && code !== 0 && started) {
+      this.failed.add(name);
+      this.events.emit('output', { content: JSON.stringify({ newProject: { cleanupEligible: true, name } }) });
+    }
     if (this.killed) return this.finish('killed', '');
-    if (code !== 0) return this.finish('failed', `new-project exited ${code}`);
+    if (code !== 0) {
+      if (!cleanup && !started) return this.finish('failed', `refused: new-project exited ${code} before making anything`);
+      return this.finish('failed', `new-project exited ${code}`);
+    }
+    this.failed.delete(name);
     if (cleanup) return this.finish('done', `cleaned up ${name}`);
     try { await this.hooks.onCreated(name); }
     catch (e) { this.say(`registering ${name} failed: ${e}`); }
@@ -79,7 +118,7 @@ class NewProjectSession implements DriverSession {
     const gh = this.cfg.gh ?? 'gh', git = this.cfg.git ?? 'git';
     const dir = join(this.cfg.root, name);
     try {
-      const login = (await run(gh, ['api', 'user', '--jq', '.login'])).stdout.trim();
+      const login = (await run(gh, ['api', 'user', '--jq', '.login'], { timeout: 5 * 60_000 })).stdout.trim();
       if (login !== GITHUB_USER) {
         const why = `refused: gh is logged in as "${login}", not ${GITHUB_USER}`;
         this.say(`github: ${why}`);
@@ -122,13 +161,16 @@ class NewProjectSession implements DriverSession {
 
 export class NewProjectDriver implements Driver {
   readonly type = 'new-project';
-  constructor(private cfg: NewProjectConfig, private hooks: NewProjectHooks) {}
+  private failed: FailedRuns;
+  constructor(private cfg: NewProjectConfig, private hooks: NewProjectHooks) {
+    this.failed = new FailedRuns(cfg.stateFile);
+  }
   discover(): Promise<AgentDescriptor[]> {
     if (!existsSync(this.cfg.bin)) return Promise.resolve([]);
     return Promise.resolve([{ id: 'new-project', type: 'new-project', name: 'New project',
       meta: JSON.stringify({ kind: 'scaffold' }) }]);
   }
   start(_sid: Sid, _agentId: string, _cwd: string, opts: string): DriverSession {
-    return new NewProjectSession(this.cfg, this.hooks, opts);
+    return new NewProjectSession(this.cfg, this.hooks, this.failed, opts);
   }
 }

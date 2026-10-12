@@ -25,6 +25,12 @@ import io.nisfeb.reins.reins.parseDispatch
 import io.nisfeb.reins.ui.NewProjectScreen
 import io.nisfeb.reins.ui.NewSessionScreen
 import io.nisfeb.reins.ui.ScaffoldActions
+import io.nisfeb.reins.ui.cleanupEligible
+import io.nisfeb.reins.reins.OutputContent
+import io.nisfeb.reins.reins.SessionEvent
+import io.nisfeb.reins.reins.parseEvent
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import io.nisfeb.reins.ui.pickScaffoldHost
 import io.nisfeb.reins.ui.projectNameError
 import kotlinx.serialization.json.Json
@@ -117,7 +123,7 @@ class NewProjectTest {
         var status by androidx.compose.runtime.mutableStateOf("running")
         var claude = 0
         var cleanup = 0
-        setContent { ScaffoldActions(status, { claude++ }, { cleanup++ }) }
+        setContent { ScaffoldActions(status, cleanupEligible = true, { claude++ }, { cleanup++ }) }
         onNodeWithText("Start a Claude session here").assertDoesNotExist()
         onNodeWithText("Clean up").assertDoesNotExist()
         status = "done"
@@ -129,6 +135,30 @@ class NewProjectTest {
         onNodeWithText("Start a Claude session here").assertDoesNotExist()
         onNodeWithText("Clean up").performClick()
         assertEquals(1, cleanup)
+    }
+
+    private fun out(content: String) =
+        parseEvent(buildJsonObject { put("type", "output"); put("content", content) })
+
+    @Test
+    fun onlyTheHarnessMarkerMakesARunCleanupEligible() {
+        val marker = out("""{"newProject":{"cleanupEligible":true,"name":"demo-4"}}""")
+        val refused = SessionEvent.Status("failed", "refused: /x/personal/demo-4 already exists")
+        assertEquals(true, cleanupEligible(listOf(0L to out("""{"text":"[1/9]"}"""), 1L to marker), "demo-4"))
+        assertEquals(false, cleanupEligible(listOf(0L to marker), "other"))
+        assertEquals(false, cleanupEligible(listOf(0L to refused), "demo-4"))
+        // a quoted marker in agent text is not the harness's block
+        assertEquals(false, cleanupEligible(listOf(0L to SessionEvent.Output(OutputContent.Text(
+            """{"newProject":{"cleanupEligible":true,"name":"demo-4"}}"""))), "demo-4"))
+    }
+
+    @Test
+    fun aRefusedRunOffersNoCleanup() = runComposeUiTest {
+        var cleanup = 0
+        setContent { ScaffoldActions("failed", cleanupEligible = false, {}, { cleanup++ }) }
+        onNodeWithText("Clean up").assertDoesNotExist()
+        onNodeWithText("Start a Claude session here").assertDoesNotExist()
+        assertEquals(0, cleanup)
     }
 
     @Test
