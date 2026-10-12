@@ -19,7 +19,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 die() { echo "fleet-deploy: $*" >&2; exit 1; }
-(($# >= 1)) || { sed -n '2,19p' "$0"; exit 2; }
+(($# >= 1)) || { sed -n '2,18p' "$0"; exit 2; }
 pier=${1%/}; shift
 testdesk=''
 for a in "$@"; do

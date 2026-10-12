@@ -94,11 +94,9 @@ token). Each ship's `+code` is read over conn.sock and handed to the test
 in its environment, never printed. The test takes the ships from
 `REINS_CONTROLLER` and `REINS_HOST` (defaults `~zod`, `~tyr`).
 
-`dispatchSuggestsAndStarts` covers fleet dispatch, logged in to `~fus`. The script writes a temp harness config with an `e2e` account and a temp project root holding one git repo named `e2e`, and starts the harness with `REINS_CONFIG` pointing at it and `REINS_ECHO_USAGE=1`. With that variable the echo driver emits fake usage for the session's account, so the account has usage to rank. `~fus` watches `~dux`, which also watches its `/report`. The test polls `api.dispatch()` for up to 60 s until the project `REINS_E2E_PROJECT` (`<temp root name>/e2e`) lists `~dux` as its top machine and the `e2e` account is ranked. Then it starts an echo session on that machine with that account, sends `yo` and waits for `echo: yo`.
+`dispatchSuggestsAndStarts` covers fleet dispatch, logged in to `~fus`. The script writes a temp harness config with an `e2e` account and a temp project root holding one git repo named `e2e`, and starts the harness with `REINS_CONFIG` pointing at it and `REINS_ECHO_USAGE=1`. With that variable the echo driver gives the session's account fake usage (the account itself comes from the machine report), so the account has usage to rank. `~fus` watches `~dux`, which also watches its `/report`. The test polls `api.dispatch()` for up to 60 s until the project `REINS_E2E_PROJECT` (`<temp root name>/e2e`) lists `~dux` as its top machine and the `e2e` account is ranked. Then it starts an echo session on that machine with that account, sends `yo` and waits for `echo: yo`.
 
-Not covered here: the `claude-code` driver (it would spend real tokens
-through the Agent SDK, so it stays a manual check), the Android build,
-and the two-ship task mirror the client README describes as manual.
+Not covered here: the `claude-code` driver (it would spend real tokens through the Agent SDK, so it stays a manual check), the Android build, and the two-ship task mirror the client README describes as manual.
 Manual only: a real session on each account, a real Hermes turn.
 
 ## Deploying a change
