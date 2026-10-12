@@ -9,3 +9,10 @@ package io.nisfeb.reins.ui
  * ui/Capabilities.kt.
  */
 expect val isTapToOpenMenuSupported: Boolean
+
+/**
+ * Whether Enter in the session composer sends. Desktop: true (Shift+Enter
+ * breaks the line). Android: false, the soft keyboard's Enter inserts a
+ * newline and the Send button sends.
+ */
+expect val isEnterToSendSupported: Boolean

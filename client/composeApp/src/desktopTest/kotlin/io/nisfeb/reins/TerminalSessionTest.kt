@@ -147,13 +147,37 @@ class TerminalSessionTest {
     }
 
     @Test
-    fun dKeyDeniesWhileTheComposerIsEmpty() = runComposeUiTest {
+    fun bareLettersTypeInsteadOfAnswering() = runComposeUiTest {
         val answers = mutableListOf<Pair<String, Boolean>>()
         screen({ SessionUiState(pendingPermission = pending) }, onAnswer = { r, a -> answers.add(r to a) })
         val box = onNode(hasSetTextAction())
         box.performClick()
-        box.performKeyInput { pressKey(Key.D) }
-        assertEquals(listOf("req-1" to false), answers)
+        box.performKeyInput { pressKey(Key.A) }
+        box.performTextInput("ctually")
+        assertEquals(emptyList(), answers)
+        assertTrue(box.fetchSemanticsNode().config[SemanticsProperties.EditableText].text.endsWith("ctually"))
+    }
+
+    @Test
+    fun altAAllowsAndAltDDenies() = runComposeUiTest {
+        val answers = mutableListOf<Pair<String, Boolean>>()
+        screen({ SessionUiState(pendingPermission = pending) }, onAnswer = { r, a -> answers.add(r to a) })
+        val box = onNode(hasSetTextAction())
+        box.performClick()
+        box.performKeyInput { withKeyDown(Key.AltLeft) { pressKey(Key.A) } }
+        box.performKeyInput { withKeyDown(Key.AltLeft) { pressKey(Key.D) } }
+        assertEquals(listOf("req-1" to true, "req-1" to false), answers)
         assertEquals("", box.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+    }
+
+    @Test
+    fun upOnlyRecallsWithTheCaretAtTheStart() = runComposeUiTest {
+        screen({ SessionUiState(log = logOf(user("first"))) })
+        val box = onNode(hasSetTextAction())
+        fun value() = box.fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+        box.performClick()
+        box.performTextInput("draft")
+        box.performKeyInput { pressKey(Key.DirectionUp) }
+        assertEquals("draft", value())
     }
 }

@@ -20,7 +20,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -165,8 +164,8 @@ private sealed interface Line {
  * monospace transcript of `›` user lines, agent markdown, dim `⏺` tool and
  * `·` status lines, an inline `?` permission prompt, and a `›` prompt line
  * pinned at the bottom. Desktop: Enter sends, Shift+Enter breaks the line,
- * Up/Down recall this session's inputs, and a/d answer a permission prompt
- * while the composer is empty.
+ * Up/Down recall this session's inputs, and Alt+A/Alt+D answer a
+ * permission prompt.
  */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
@@ -322,9 +321,9 @@ private suspend fun LazyListState.scrollToEnd(count: Int) {
 
 /**
  * The `›` prompt line: monospace, growing to six lines. Desktop keys:
- * Enter sends, Shift+Enter inserts a newline, Up on the first line and
- * Down on the last walk [history], a/d answer [ask] while empty.
- * Android: the keyboard's send action or the Send button.
+ * Enter sends, Shift+Enter inserts a newline, Up at the very start and
+ * Down at the very end walk [history], Alt+A/Alt+D answer [ask].
+ * Android: Enter inserts a newline and the Send button sends.
  */
 @Composable
 private fun Composer(
@@ -336,7 +335,7 @@ private fun Composer(
     var field by remember { mutableStateOf(TextFieldValue("")) }
     var histIndex by remember { mutableStateOf<Int?>(null) }
     var stash by remember { mutableStateOf("") }
-    // After a/d answers a prompt, swallow the rest of that keystroke so the
+    // After Alt+A/Alt+D answers a prompt, swallow the rest of that keystroke so the
     // letter is not typed once the prompt clears.
     var swallow by remember { mutableStateOf<Key?>(null) }
 
@@ -354,17 +353,20 @@ private fun Composer(
         }
         if (ev.type != KeyEventType.KeyDown) return false
         val plain = !ev.isShiftPressed && !ev.isCtrlPressed && !ev.isAltPressed && !ev.isMetaPressed
+        val altOnly = ev.isAltPressed && !ev.isShiftPressed && !ev.isCtrlPressed && !ev.isMetaPressed
         val text = field.text
         val sel = field.selection
+        // an untouched recall may be walked further from anywhere in it
+        val recalled = histIndex?.let { history.getOrNull(it) == text } == true
         return when {
-            ev.key == Key.Enter || ev.key == Key.NumPadEnter -> {
+            isEnterToSendSupported && (ev.key == Key.Enter || ev.key == Key.NumPadEnter) -> {
                 if (ev.isShiftPressed) {
                     val t = text.replaceRange(sel.min, sel.max, "\n")
                     field = TextFieldValue(t, TextRange(sel.min + 1))
                 } else submit()
                 true
             }
-            ev.key == Key.DirectionUp && plain && text.lastIndexOf('\n', sel.start - 1) < 0 -> {
+            ev.key == Key.DirectionUp && plain && sel.collapsed && (sel.start == 0 || recalled) -> {
                 val idx = (histIndex ?: history.size) - 1
                 if (idx >= 0) {
                     if (histIndex == null) stash = text
@@ -372,12 +374,14 @@ private fun Composer(
                 }
                 true
             }
-            ev.key == Key.DirectionDown && plain && histIndex != null && text.indexOf('\n', sel.end) < 0 -> {
+            ev.key == Key.DirectionDown && plain && histIndex != null && sel.collapsed &&
+                (sel.end == text.length || recalled) -> {
                 val idx = histIndex!! + 1
                 if (idx >= history.size) { histIndex = null; set(stash) } else { histIndex = idx; set(history[idx]) }
                 true
             }
-            ask != null && plain && text.isEmpty() && (ev.key == Key.A || ev.key == Key.D) -> {
+            // Alt+A / Alt+D, never bare letters: typing "actually" must not approve a tool
+            ask != null && altOnly && (ev.key == Key.A || ev.key == Key.D) -> {
                 onAnswerPermission(ask.reqId, ev.key == Key.A)
                 swallow = ev.key
                 true
@@ -399,8 +403,8 @@ private fun Composer(
                 textStyle = MaterialTheme.typography.bodyMedium.copy(color = TermBright),
                 cursorBrush = SolidColor(TermAccent),
                 maxLines = 6,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onSend = { submit() }),
+                // the soft keyboard's Enter inserts a newline; Send sends
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
             )
             TextButton(onClick = { submit() }, enabled = field.text.isNotBlank()) { Text("Send") }
         }
