@@ -32,8 +32,13 @@ fun NewSessionScreen(
     onRefresh: () -> Unit,
     onStart: (host: String, agentId: String, cwd: String, opts: String) -> Unit,
     onBack: () -> Unit,
+    /** The permission mode to preselect: the last one the user picked. */
+    initialMode: String = "default",
+    /** Called when the user picks a mode, so it can be remembered. */
+    onModeChosen: (String) -> Unit = {},
 ) {
     LaunchedEffect(Unit) { onRefresh() }
+    var mode by remember { mutableStateOf(initialMode) }
     var project by remember { mutableStateOf<ProjectChoice?>(null) }
     var machine by remember { mutableStateOf<MachineRank?>(null) }
     var account by remember { mutableStateOf<String?>(null) }
@@ -90,13 +95,24 @@ fun NewSessionScreen(
                         Text("${a.account}: ${a.reasons.joinToString(", ")}")
                     }
                 }
+                Spacer(Modifier.height(12.dp))
+                Text("Permission mode", style = MaterialTheme.typography.titleSmall)
+                Row {
+                    PERMISSION_MODES.forEach { (value, label) ->
+                        val pick = { mode = value; onModeChosen(value) }
+                        Row(Modifier.clickable(onClick = pick).padding(end = 12.dp)) {
+                            RadioButton(selected = mode == value, onClick = pick)
+                            Text(label, Modifier.align(androidx.compose.ui.Alignment.CenterVertically))
+                        }
+                    }
+                }
             }
             Spacer(Modifier.height(16.dp))
             val m = machine
             Button(enabled = m != null, onClick = {
                 if (m == null) return@Button
                 if (useHermes) confirm = spend
-                else onStart(m.ship, "claude-code", m.path, startOpts(account, p.name, null, null))
+                else onStart(m.ship, "claude-code", m.path, startOpts(account, p.name, null, null, mode))
             }) { Text("Start") }
         }
     }

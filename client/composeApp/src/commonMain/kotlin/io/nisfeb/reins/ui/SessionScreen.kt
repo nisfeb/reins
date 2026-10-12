@@ -52,6 +52,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.nisfeb.reins.reins.OutputContent
+import io.nisfeb.reins.reins.PERMISSION_MODES
+import io.nisfeb.reins.reins.modeLabel
 import io.nisfeb.reins.reins.SessionEvent
 import io.nisfeb.reins.reins.SessionUiState
 
@@ -76,6 +78,7 @@ fun SessionScreen(
     onEnd: () -> Unit,
     onBack: () -> Unit,
     onResume: (() -> Unit)? = null,
+    onSetMode: (String) -> Unit = {},
 ) {
     var draft by remember { mutableStateOf("") }
     val outgoing = remember { mutableStateListOf<String>() }
@@ -102,6 +105,7 @@ fun SessionScreen(
                 },
                 navigationIcon = { TextButton(onClick = onBack) { Text("Back") } },
                 actions = {
+                    state.mode?.let { ModeChip(it, onSetMode) }
                     onResume?.let { TextButton(onClick = it) { Text("Resume") } }
                     TextButton(onClick = onEnd) { Text("End") }
                 },
@@ -187,6 +191,30 @@ fun SessionScreen(
     }
 }
 
+/**
+ * The session's permission mode as a top-bar chip. Shown only once the agent
+ * has reported a mode (Claude Code does; other agents never do). Tapping it
+ * opens the four modes; the chip follows what the agent reports back.
+ */
+@Composable
+private fun ModeChip(mode: String, onSetMode: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        TextButton(
+            onClick = { open = true },
+            modifier = Modifier.semantics { contentDescription = "Permission mode" },
+        ) { Text(modeLabel(mode)) }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            PERMISSION_MODES.forEach { (value, label) ->
+                DropdownMenuItem(
+                    text = { Text(label) },
+                    onClick = { open = false; if (value != mode) onSetMode(value) },
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun EventRow(event: SessionEvent) {
     when (event) {
@@ -200,6 +228,7 @@ private fun EventRow(event: SessionEvent) {
             is OutputContent.Raw -> MessageRow(listOf("Copy" to c.json)) {
                 Bubble(c.json, mine = false)
             }
+            is OutputContent.Mode -> StatusLine("mode: ${modeLabel(c.mode)}")
         }
         is SessionEvent.Status -> StatusLine(
             if (event.detail.isBlank()) event.status else "${event.status} — ${event.detail}",

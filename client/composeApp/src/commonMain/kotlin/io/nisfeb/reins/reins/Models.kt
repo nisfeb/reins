@@ -40,7 +40,20 @@ sealed interface OutputContent {
     data class Text(val text: String) : OutputContent
     data class ToolUse(val name: String, val input: String) : OutputContent
     data class Raw(val json: String) : OutputContent
+    /** The agent's current permission mode, reported as `{"mode":"..."}`. */
+    data class Mode(val mode: String) : OutputContent
 }
+
+/** The permission modes reins offers, wire value to label, in menu order. */
+val PERMISSION_MODES: List<Pair<String, String>> = listOf(
+    "default" to "Manual",
+    "auto" to "Auto",
+    "acceptEdits" to "Accept edits",
+    "plan" to "Plan",
+)
+
+/** The label for a wire mode; unknown modes show as sent. */
+fun modeLabel(mode: String): String = PERMISSION_MODES.firstOrNull { it.first == mode }?.second ?: mode
 
 /** A session event (the `event` object inside a `reins-update` fact / log entry). */
 sealed interface SessionEvent {

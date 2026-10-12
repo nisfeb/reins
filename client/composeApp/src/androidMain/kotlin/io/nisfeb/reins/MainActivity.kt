@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import io.nisfeb.reins.ui.App
 import io.nisfeb.reins.ui.theme.ReinsTheme
+import io.nisfeb.reins.urbit.AndroidPrefs
 import io.nisfeb.reins.urbit.AndroidSessionStore
 import kotlinx.coroutines.asCoroutineDispatcher
 import okhttp3.OkHttpClient
@@ -23,12 +24,14 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val sessions = AndroidSessionStore(applicationContext)
+        val prefs = AndroidPrefs(applicationContext)
         setContent {
             ReinsTheme {
                 App(
                     sessionStore = sessions,
                     storeDispatcher = storeDispatcher,
                     httpClient = http,
+                    prefs = prefs,
                 )
             }
         }

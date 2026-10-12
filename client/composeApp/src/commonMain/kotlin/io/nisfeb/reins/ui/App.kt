@@ -16,6 +16,8 @@ import io.nisfeb.reins.reins.SessionUiState
 import io.nisfeb.reins.reins.Sid
 import io.nisfeb.reins.reins.resumeOffer
 import io.nisfeb.reins.reins.startOpts
+import io.nisfeb.reins.urbit.MemoryPrefs
+import io.nisfeb.reins.urbit.Prefs
 import io.nisfeb.reins.urbit.SessionStore
 import io.nisfeb.reins.urbit.UrbitSession
 import kotlinx.coroutines.CoroutineDispatcher
@@ -42,6 +44,7 @@ fun App(
     sessionStore: SessionStore,
     storeDispatcher: CoroutineDispatcher,
     httpClient: OkHttpClient = OkHttpClient(),
+    prefs: Prefs = MemoryPrefs(),
 ) {
     var activeShip by remember { mutableStateOf(sessionStore.active()?.ship) }
 
@@ -64,6 +67,7 @@ fun App(
                         session = session,
                         ourPatp = current,
                         storeDispatcher = storeDispatcher,
+                        prefs = prefs,
                         onLogout = {
                             session.logout()
                             activeShip = sessionStore.activeShip()
@@ -79,6 +83,7 @@ private fun LoggedIn(
     session: UrbitSession,
     ourPatp: String,
     storeDispatcher: CoroutineDispatcher,
+    prefs: Prefs,
     onLogout: () -> Unit,
 ) {
     // Fresh api+store for this ship; disposed when this block leaves composition
@@ -136,6 +141,8 @@ private fun LoggedIn(
                 pop(); push(Screen.Session(sid, host, "$agentId @ $host"))
             },
             onBack = { pop() },
+            initialMode = prefs.get(MODE_PREF) ?: "default",
+            onModeChosen = { prefs.put(MODE_PREF, it) },
         )
         is Screen.Tasks -> {
             // The agent picker needs each device's inventory; pull them on entry.
@@ -180,7 +187,7 @@ private fun LoggedIn(
                     {
                         val sid = store.startSession(
                             info.host, "claude-code", info.cwd,
-                            startOpts(info.account, info.project, null, resumeId),
+                            startOpts(info.account, info.project, null, resumeId, st.mode),
                         )
                         push(Screen.Session(sid, info.host, "resume @ ${info.host}"))
                     }
@@ -189,9 +196,13 @@ private fun LoggedIn(
                 onAnswerPermission = { reqId, allow ->
                     store.answerPermission(s.sid, reqId, s.host, allow)
                 },
+                onSetMode = { store.setMode(s.sid, s.host, it) },
                 onEnd = { store.endSession(s.sid, s.host); pop() },
                 onBack = { pop() },
             )
         }
     }
 }
+
+/** Prefs key for the last permission mode picked for a new Claude Code session. */
+private const val MODE_PREF = "permissionMode"

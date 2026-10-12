@@ -75,6 +75,8 @@ data class SessionUiState(
     val status: String = "",
     val pendingPermission: SessionEvent.PermissionRequest? = null,
     val error: String? = null,
+    /** The latest permission mode the agent reported; null if it has none. */
+    val mode: String? = null,
 )
 
 /** What a session was started with, kept so Resume can repeat it. */
@@ -195,6 +197,11 @@ class ReinsStore(
         // Optimistically clear the prompt; the verdict travels to the host.
         update(sid) { it.copy(pendingPermission = null) }
         scope.launch { feed.do_(host, answerPermission(sid, reqId, allow)) }
+    }
+
+    /** Ask the host to switch [sid]'s permission mode; the agent reports it back. */
+    fun setMode(sid: Sid, host: String, mode: String) {
+        scope.launch { feed.do_(host, setMode(sid, mode)) }
     }
 
     fun endSession(sid: Sid, host: String) {
@@ -399,6 +406,7 @@ class ReinsStore(
             when (event) {
                 is SessionEvent.PermissionRequest -> next = next.copy(pendingPermission = event)
                 is SessionEvent.Status -> next = next.copy(status = event.status)
+                is SessionEvent.Output -> (event.content as? OutputContent.Mode)?.let { next = next.copy(mode = it.mode) }
                 else -> {}
             }
             next

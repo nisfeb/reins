@@ -62,6 +62,13 @@ fun endSession(sid: Sid): JsonObject = buildJsonObject {
     put("sid", sidObject(sid))
 }
 
+/** `{"action":"set-mode","sid":{…},"mode":…}`: switch a live session's permission mode. */
+fun setMode(sid: Sid, mode: String): JsonObject = buildJsonObject {
+    put("action", "set-mode")
+    put("sid", sidObject(sid))
+    put("mode", mode)
+}
+
 // ---------------------------------------------------------------------------
 // Builders — reins-task-do
 // ---------------------------------------------------------------------------
@@ -148,6 +155,7 @@ private fun parseOutputContent(content: String): OutputContent {
     val parsed = runCatching { Json.parseToJsonElement(content) }.getOrNull()
     val o = parsed as? JsonObject ?: return OutputContent.Raw(content)
     o["text"].asStr()?.let { return OutputContent.Text(it) }
+    o["mode"].asStr()?.let { return OutputContent.Mode(it) }
     val tool = o["toolUse"] as? JsonObject
     if (tool != null) {
         val name = tool["name"].asStr()
@@ -322,11 +330,15 @@ fun parseDispatch(el: JsonElement?): Dispatch {
 }
 
 /** Session opts for a dispatched start. Null fields are left out. */
-fun startOpts(account: String?, project: String?, model: String?, resume: String?): String = buildJsonObject {
+fun startOpts(
+    account: String?, project: String?, model: String?, resume: String?,
+    permissionMode: String? = null,
+): String = buildJsonObject {
     account?.let { put("account", it) }
     project?.let { put("project", it) }
     model?.let { put("model", it) }
     resume?.let { put("resume", it) }
+    permissionMode?.let { put("permissionMode", it) }
 }.toString()
 
 /** The Claude session id the harness logged, if any (for Resume). */

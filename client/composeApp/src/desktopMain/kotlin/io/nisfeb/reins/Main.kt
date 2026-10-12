@@ -4,6 +4,7 @@ import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import io.nisfeb.reins.ui.App
 import io.nisfeb.reins.ui.theme.ReinsTheme
+import io.nisfeb.reins.urbit.FilePrefs
 import io.nisfeb.reins.urbit.FileSessionStore
 import kotlinx.coroutines.asCoroutineDispatcher
 import okhttp3.OkHttpClient
@@ -42,6 +43,7 @@ fun main() {
                     sessionStore = FileSessionStore(),
                     storeDispatcher = storeDispatcher,
                     httpClient = http,
+                    prefs = FilePrefs(),
                 )
             }
         }

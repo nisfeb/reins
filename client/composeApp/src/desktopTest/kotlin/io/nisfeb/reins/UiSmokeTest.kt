@@ -238,7 +238,7 @@ class UiSmokeTest {
         onNodeWithText("personal/reins").performClick()
         onNodeWithText("~dux: dirty, 2 unpushed").assertExists()
         onNodeWithText("Start").performClick()
-        assertEquals(listOf("~fus", "claude-code", "/a/reins", """{"account":"work","project":"personal/reins"}"""), started)
+        assertEquals(listOf("~fus", "claude-code", "/a/reins", """{"account":"work","project":"personal/reins","permissionMode":"default"}"""), started)
     }
 
     @Test fun newSessionHermesAsksBeforeStarting() = runComposeUiTest {
@@ -261,7 +261,7 @@ class UiSmokeTest {
         onNodeWithText("~dux: dirty, 2 unpushed").performClick()
         onNodeWithText("Account").assertExists()
         onNodeWithText("Start").performClick()
-        assertEquals(listOf("~dux", "claude-code", "/b/reins", """{"account":"work","project":"personal/reins"}"""), started)
+        assertEquals(listOf("~dux", "claude-code", "/b/reins", """{"account":"work","project":"personal/reins","permissionMode":"default"}"""), started)
     }
 
     @Test fun warningUsesStructuredFieldsAndFollowsSelection() = runComposeUiTest {
