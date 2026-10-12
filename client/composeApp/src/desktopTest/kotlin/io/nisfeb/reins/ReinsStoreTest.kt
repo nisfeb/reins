@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -292,9 +293,9 @@ class ReinsStoreTest {
     }
 
     @Test
-    fun feedErrorMarksSessionDegraded() = runTest {
-        // F4: a feed whose flow errors (an SSE drop) must not silently freeze —
-        // the session's UiState.error reflects the break.
+    fun feedErrorMarksSessionReconnecting() = runTest {
+        // F4: a feed whose flow errors (an SSE drop) must not silently freeze.
+        // A drop is recoverable, so it shows as reconnecting, not an error.
         val feed = object : SessionFeed {
             override suspend fun openSession(sid: Sid): Flow<SessionUpdate> =
                 flow { throw RuntimeException("sse dropped") }
@@ -305,10 +306,10 @@ class ReinsStoreTest {
         }
         val store = ReinsStore(feed, testDispatcher(), controller)
         val sid = store.startSession("~bus", "a1", "/tmp")
-        advanceUntilIdle()
+        runCurrent() // the feed retries forever, so never advanceUntilIdle
 
-        val err = store.sessions.value[sid]!!.error
-        assertTrue(err != null && "sse dropped" in err, "expected degraded marker, got $err")
+        assertTrue(store.sessions.value[sid]!!.reconnecting, "expected reconnecting marker")
+        assertNull(store.sessions.value[sid]!!.error)
         store.dispose()
     }
 

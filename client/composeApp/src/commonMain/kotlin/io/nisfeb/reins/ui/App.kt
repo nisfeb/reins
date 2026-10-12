@@ -21,6 +21,8 @@ import io.nisfeb.reins.urbit.Prefs
 import io.nisfeb.reins.urbit.SessionStore
 import io.nisfeb.reins.urbit.UrbitSession
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import okhttp3.OkHttpClient
 
 /** Navigation targets. A simple back stack of these lives in [App]. */
@@ -45,6 +47,8 @@ fun App(
     storeDispatcher: CoroutineDispatcher,
     httpClient: OkHttpClient = OkHttpClient(),
     prefs: Prefs = MemoryPrefs(),
+    /** Fires when the app comes back to the foreground; dropped feeds retry at once. */
+    appResumed: Flow<Unit> = emptyFlow(),
 ) {
     var activeShip by remember { mutableStateOf(sessionStore.active()?.ship) }
 
@@ -68,6 +72,7 @@ fun App(
                         ourPatp = current,
                         storeDispatcher = storeDispatcher,
                         prefs = prefs,
+                        appResumed = appResumed,
                         onLogout = {
                             session.logout()
                             activeShip = sessionStore.activeShip()
@@ -84,6 +89,7 @@ private fun LoggedIn(
     ourPatp: String,
     storeDispatcher: CoroutineDispatcher,
     prefs: Prefs,
+    appResumed: Flow<Unit>,
     onLogout: () -> Unit,
 ) {
     // Fresh api+store for this ship; disposed when this block leaves composition
@@ -119,6 +125,9 @@ private fun LoggedIn(
     androidx.compose.runtime.LaunchedEffect(Unit) {
         store.refreshInventory(null)
         store.connectTasks()
+    }
+    androidx.compose.runtime.LaunchedEffect(appResumed) {
+        appResumed.collect { store.reconnectNow() }
     }
 
     when (val s = screen) {

@@ -7,6 +7,7 @@ import io.nisfeb.reins.ui.theme.ReinsTheme
 import io.nisfeb.reins.urbit.FilePrefs
 import io.nisfeb.reins.urbit.FileSessionStore
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.flow.MutableSharedFlow
 import okhttp3.OkHttpClient
 import java.util.concurrent.Executors
 import kotlin.system.exitProcess
@@ -30,6 +31,8 @@ fun main() {
         Thread(r, "reins-store").apply { isDaemon = true }
     }.asCoroutineDispatcher()
 
+    val resumed = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
     application {
         // icon.png is rendered from branding/icon-src.svg by scripts/build-icons.sh
         @Suppress("DEPRECATION")
@@ -38,12 +41,16 @@ fun main() {
             title = "reins",
             icon = androidx.compose.ui.res.painterResource("icon.png"),
         ) {
+            // Regaining focus counts as a resume: dropped feeds retry at once.
+            val focused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
+            androidx.compose.runtime.LaunchedEffect(focused) { if (focused) resumed.tryEmit(Unit) }
             ReinsTheme {
                 App(
                     sessionStore = FileSessionStore(),
                     storeDispatcher = storeDispatcher,
                     httpClient = http,
                     prefs = FilePrefs(),
+                    appResumed = resumed,
                 )
             }
         }

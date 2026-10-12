@@ -205,7 +205,11 @@ class ReinsApi(private val session: UrbitSession) : SessionFeed {
      * opens its own SSE connection and never acks (the shared collector does).
      */
     override suspend fun openSession(sid: Sid): Flow<SessionUpdate> {
+        // A reopen after a drop: drop the old subscription first so retries do
+        // not pile duplicate watches onto the ship (best-effort, like openTasks).
+        sessionSubIds.remove(sid)?.let { runCatching { channel.unsubscribe(it) } }
         val subId = channel.subscribe("reins", "/session/${sid.controller}/${sid.key}")
+        sessionSubIds[sid] = subId
         return liveFacts()
             .mapNotNull { body ->
                 // a kick of THIS subscription surfaces as a throw so the store's
@@ -215,6 +219,9 @@ class ReinsApi(private val session: UrbitSession) : SessionFeed {
             }
             .filter { it.sid == sid }
     }
+
+    // The live subscription id per session, so a reopen can drop the old one.
+    private val sessionSubIds = java.util.concurrent.ConcurrentHashMap<Sid, Long>()
 
     // The live /tasks subscription id. Only touched from openTasks, whose sole
     // caller is ReinsStore's single-threaded reconnect loop.

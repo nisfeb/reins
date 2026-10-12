@@ -7,16 +7,16 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 
@@ -77,6 +77,8 @@ data class SessionUiState(
     val error: String? = null,
     /** The latest permission mode the agent reported; null if it has none. */
     val mode: String? = null,
+    /** The feed dropped and is being retried; non-fatal, cleared on recovery. */
+    val reconnecting: Boolean = false,
 )
 
 /** What a session was started with, kept so Resume can repeat it. */
@@ -180,13 +182,68 @@ class ReinsStore(
         collectJobs[sid] = scope.launch {
             val flow = feed.openSession(sid) // suspends until subscribed (F2)
             feed.do_(host, startSession(sid, agentId, cwd, opts)) // poke only after
-            flow
-                .catch { e -> // F4: surface SSE drops instead of freezing silently
-                    update(sid) { it.copy(error = "feed error: ${e.message ?: e::class.simpleName}") }
-                }
-                .collect { applyUpdate(it) }
+            follow(sid, flow)
         }
         return sid
+    }
+
+    /**
+     * Collect [sid]'s feed for as long as the session is open. A drop (SSE
+     * death, kick, clean close) marks the session reconnecting and retries
+     * with backoff: re-subscribe via [SessionFeed.openSession], then backfill
+     * from [nextExpected] so the facts missed while down land in order.
+     */
+    private suspend fun follow(sid: Sid, first: Flow<SessionUpdate>) {
+        var flow: Flow<SessionUpdate>? = first
+        var attempt = 0
+        while (true) {
+            try {
+                val f = flow ?: feed.openSession(sid).also {
+                    catchUp(sid)
+                    update(sid) { s -> s.copy(reconnecting = false) }
+                }
+                flow = null
+                f.collect { u ->
+                    attempt = 0
+                    if (_sessions.value[sid]?.reconnecting == true) update(sid) { it.copy(reconnecting = false) }
+                    applyUpdate(u)
+                }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (_: Throwable) {
+                // the feed dropped or the retry failed; fall through to the backoff
+            }
+            flow = null
+            if (_sessions.value[sid]?.status in TERMINAL) return // nothing more will come
+            update(sid) { it.copy(reconnecting = true) }
+            backoff(attempt++)
+        }
+    }
+
+    /** Apply every logged entry from [nextExpected] on that is contiguous. */
+    private suspend fun catchUp(sid: Sid) {
+        for (e in feed.sessionLog(sid, nextExpected[sid] ?: 0L).sortedBy { it.seq }) {
+            val exp = nextExpected[sid] ?: 0L
+            if (e.seq < exp) continue
+            if (e.seq > exp) break
+            appendEvent(sid, e.seq, e.event)
+            nextExpected[sid] = e.seq + 1
+        }
+    }
+
+    // Bumped by [reconnectNow]; a backoff wait ends early when it changes.
+    private val wake = MutableStateFlow(0L)
+
+    /** Wait 1s, 2s, 4s ... capped at 30s, or until [reconnectNow]. */
+    private suspend fun backoff(attempt: Int) {
+        val seen = wake.value
+        val ms = (1_000L shl attempt.coerceAtMost(5)).coerceAtMost(MAX_BACKOFF_MS)
+        withTimeoutOrNull(ms) { wake.first { it != seen } }
+    }
+
+    /** Retry every dropped feed now instead of waiting out its backoff (app resume). */
+    fun reconnectNow() {
+        wake.update { it + 1 }
     }
 
     fun sendTurn(sid: Sid, host: String, text: String) {
@@ -251,6 +308,7 @@ class ReinsStore(
     fun connectTasks() {
         if (taskCollectJob != null) return
         taskCollectJob = scope.launch {
+            var attempt = 0
             try {
                 // Self-healing loop: a dropped subscription (kick, blip, host
                 // re-designation) — or a throw from the initial subscribe/scry —
@@ -263,6 +321,7 @@ class ReinsStore(
                         _tasks.value = feed.tasks().associateBy { it.id }
                         _taskHost.value = feed.taskHost()
                         _tasksError.value = null // connected: clear the degraded marker
+                        attempt = 0
                         flow.collect { applyTaskUpdate(it) }
                         // collect returned without error → the feed completed
                         // (server-side close). Treat as a drop and reconnect.
@@ -272,7 +331,7 @@ class ReinsStore(
                         _tasksError.value = "feed error: ${e.message ?: e::class.simpleName}"
                     }
                     if (!isActive) break
-                    delay(RECONNECT_DELAY_MS) // backoff before re-subscribing
+                    backoff(attempt++) // before re-subscribing
                 }
             } finally {
                 taskCollectJob = null // allow a fresh connectTasks after dispose/cancel
@@ -422,7 +481,10 @@ class ReinsStore(
     private companion object {
         const val MAX_BACKFILL_ATTEMPTS = 5
 
-        // Backoff between `/tasks` reconnect attempts after a feed drop.
-        const val RECONNECT_DELAY_MS = 3_000L
+        // Longest wait between reconnect attempts after a feed drop.
+        const val MAX_BACKOFF_MS = 30_000L
+
+        // Session statuses after which the host sends nothing more.
+        val TERMINAL = setOf("done", "failed", "killed")
     }
 }

@@ -118,6 +118,12 @@ fun SessionScreen(
                     Text(it, modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
                 }
             }
+            if (state.reconnecting) {
+                Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
+                    Text("reconnecting…", modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelSmall)
+                }
+            }
 
             // One SelectionContainer over the whole transcript, as talon's
             // AssistantScreen does, so a drag or long-press can select

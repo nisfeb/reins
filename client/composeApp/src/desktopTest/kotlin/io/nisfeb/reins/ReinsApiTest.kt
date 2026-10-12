@@ -329,6 +329,43 @@ class ReinsApiTest {
         }
     }
 
+    // Reconnect: after the shared SSE dies, reopening the session must PUT a
+    // fresh subscribe (which recreates the channel if Eyre reaped it), drop the
+    // old subscription, and open a NEW SSE GET that delivers facts again.
+    @Test
+    fun reopenAfterStreamDeathResubscribesOnAFreshStream() = runBlocking {
+        val sid = Sid("~zod", "0v3.abcde.fghij")
+        val fact = """{"id":2,"response":"diff","mark":"reins-update","json":{""" +
+            """"sid":{"controller":"~zod","key":"0v3.abcde.fghij"},""" +
+            """"seq":5,"event":{"type":"status","status":"running","detail":""}}}"""
+        val gets = java.util.concurrent.atomic.AtomicInteger(0)
+        val puts = java.util.concurrent.CopyOnWriteArrayList<String>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                if (request.method == "GET") {
+                    val body = if (gets.incrementAndGet() == 1) "" else "id: 2\ndata: $fact\n\n"
+                    MockResponse().setHeader("Content-Type", "text/event-stream").setBody(body)
+                } else {
+                    puts.add(request.body.readUtf8())
+                    MockResponse().setResponseCode(204)
+                }
+        }
+        try {
+            val first = api.openSession(sid)
+            val ex = runCatching { withTimeout(5_000) { first.first() } }.exceptionOrNull()
+            assertTrue(ex is java.io.IOException, "first stream dies; got $ex")
+            val again = api.openSession(sid)
+            val got = withTimeout(5_000) { again.first() }
+            assertEquals(5L, got.seq)
+            assertEquals(2, gets.get(), "a fresh SSE GET after the death")
+            assertEquals(2, puts.count { "\"action\":\"subscribe\"" in it })
+            assertTrue(puts.any { "\"action\":\"unsubscribe\"" in it && "\"subscription\":1" in it },
+                "the dead subscription is dropped; puts=$puts")
+        } finally {
+            api.close()
+        }
+    }
+
     @Test
     fun adminPutsReinsAdminEnvelope() = runTest {
         server.enqueue(MockResponse().setResponseCode(204))

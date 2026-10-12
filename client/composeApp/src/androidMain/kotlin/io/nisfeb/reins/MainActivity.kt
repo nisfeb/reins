@@ -8,6 +8,7 @@ import io.nisfeb.reins.ui.theme.ReinsTheme
 import io.nisfeb.reins.urbit.AndroidPrefs
 import io.nisfeb.reins.urbit.AndroidSessionStore
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.flow.MutableSharedFlow
 import okhttp3.OkHttpClient
 import java.util.concurrent.Executors
 
@@ -21,6 +22,14 @@ class MainActivity : ComponentActivity() {
         Thread(r, "reins-store").apply { isDaemon = true }
     }.asCoroutineDispatcher()
 
+    // Each ON_RESUME, so the store retries dropped feeds without waiting.
+    private val resumed = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    override fun onResume() {
+        super.onResume()
+        resumed.tryEmit(Unit)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val sessions = AndroidSessionStore(applicationContext)
@@ -32,6 +41,7 @@ class MainActivity : ComponentActivity() {
                     storeDispatcher = storeDispatcher,
                     httpClient = http,
                     prefs = prefs,
+                    appResumed = resumed,
                 )
             }
         }
