@@ -25,6 +25,23 @@ class SessionsService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    /**
+     * Android 15 caps a dataSync service's daily run time and calls this when
+     * it is spent; stop rather than be killed as an ANR. The next running-count
+     * change starts it again if the system allows.
+     */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    /** The app was swiped away: its store and feeds are gone, so is our reason to run. */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        stopSelf()
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val running = intent?.getIntExtra(EXTRA_RUNNING, 0) ?: 0
         if (running <= 0) {
