@@ -143,3 +143,14 @@ test('setMode calls setPermissionMode and reports the new mode', async () => {
   assert.equal(ev.filter(([k]) => k === 'output').at(-1)[1].content, JSON.stringify({ mode: 'auto' }));
   s.kill();
 });
+
+test('setMode before the query exists is applied when it is created', async () => {
+  const seen: any[] = [];
+  const s = new ClaudeCodeDriver(accounts, modeQuery(seen, []) as any).start(sid, 'claude-code', '/tmp', '{}');
+  const ev = collect(s);
+  s.setMode!('plan');            // run() has not created the query yet
+  await sleep(20);
+  assert.equal(seen[0].permissionMode, 'plan');
+  assert.ok(ev.some(([k, e]) => k === 'output' && e.content === JSON.stringify({ mode: 'plan' })));
+  s.kill();
+});

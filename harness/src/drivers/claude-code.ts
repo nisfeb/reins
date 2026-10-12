@@ -52,6 +52,8 @@ class ClaudeCodeSession implements DriverSession {
   private preamble = '';
   private firstSent = false;
   private query: { setPermissionMode?: (m: any) => Promise<void> } | null = null;
+  // a mode asked for before the query exists; the query starts in it
+  private pendingMode: string | null = null;
 
   constructor(cwd: string, opts: string, private accounts: Account[], private queryFn: QueryFn) {
     let parsed: Record<string, unknown> = {};
@@ -72,7 +74,8 @@ class ClaudeCodeSession implements DriverSession {
         return;
       }
       const extraEnv = (opts.env && typeof opts.env === 'object') ? opts.env as Record<string, string> : {};
-      const mode = isMode(opts.permissionMode) ? opts.permissionMode : 'default';
+      const mode = this.pendingMode ?? (isMode(opts.permissionMode) ? opts.permissionMode : 'default');
+      this.pendingMode = null;
       const response = this.queryFn({
         prompt: this.input,
         options: {
@@ -186,7 +189,9 @@ class ClaudeCodeSession implements DriverSession {
   }
 
   setMode(mode: string): void {
-    if (!isMode(mode) || !this.query?.setPermissionMode) return;
+    if (!isMode(mode)) return;
+    if (!this.query) { this.pendingMode = mode; return; }
+    if (!this.query.setPermissionMode) return;
     this.query.setPermissionMode(mode).then(
       () => this.events.emit('output', { content: JSON.stringify({ mode }) }),
       (err) => this.events.emit('output', { content: JSON.stringify({ text: `mode change failed: ${String(err)}` }) }));
