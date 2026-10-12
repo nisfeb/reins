@@ -1,5 +1,5 @@
 // Maintains the connection to the ship's lick socket: framing, reassembly,
-// reconnect with backoff. Emits: 'connect', 'disconnect',
+// reconnect with backoff. Emits: 'connect', 'disconnect', 'connect-error' (msg),
 // 'request' (id, ShipRequest), 'protocol-error' (msg).
 import net from 'node:net';
 import { EventEmitter } from 'node:events';
@@ -16,9 +16,16 @@ export class LickClient extends EventEmitter {
   private backoff: number;
   private reconnectTimer: NodeJS.Timeout | null = null;
 
+  private lastError = '';
+
   constructor(private sockPath: string, private opts: { reconnectMs?: number } = {}) {
     super();
     this.backoff = opts.reconnectMs ?? 1000;
+    // sun_path holds 108 bytes including the NUL. A longer path never
+    // connects, and the failure looked like a ship that is simply down.
+    if (Buffer.byteLength(sockPath) > 107)
+      throw new Error(`lick socket path is ${Buffer.byteLength(sockPath)} bytes, over the unix limit of 108; `
+        + `point the pier at a short symlink instead (e.g. ln -s <pier> ~/piers/<name>)`);
   }
 
   start(): Promise<void> { this.stopped = false; this.connect(); return Promise.resolve(); }
@@ -31,10 +38,16 @@ export class LickClient extends EventEmitter {
     sock.on('connect', () => {
       this.isConnected = true;
       this.backoff = this.opts.reconnectMs ?? 1000;
+      this.lastError = '';
       this.emit('connect');
     });
     sock.on('data', (chunk: Buffer) => this.onData(chunk));
-    sock.on('error', () => { /* close fires next */ });
+    // close fires next and reconnects; report each distinct error once so a
+    // down ship does not spam the log every retry
+    sock.on('error', (err: NodeJS.ErrnoException) => {
+      const msg = `${err.code ?? 'error'}: ${err.message}`;
+      if (msg !== this.lastError) { this.lastError = msg; this.emit('connect-error', msg); }
+    });
     sock.on('close', () => {
       this.isConnected = false;
       this.sock = null;

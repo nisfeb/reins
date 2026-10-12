@@ -24,7 +24,7 @@ The harness reads `~/.config/reins/harness.json`. Set `REINS_CONFIG` to use anot
 
 | Field | Meaning | Default |
 | --- | --- | --- |
-| `pier` | Pier path, used when neither `REINS_SOCKET` nor `REINS_PIER` is set | none |
+| `pier` | Pier path, used when neither `REINS_SOCKET` nor `REINS_PIER` is set. The socket path `<pier>/.urb/dev/reins/reins.sock` must be under 108 bytes, so a Groundwire comet with a long name needs a short symlink, e.g. `~/piers/<name>` | none |
 | `accounts` | List of `{ "id", "configDir" }`, one per Claude login | one account `default` at `~/.claude` |
 | `projectRoots` | Directories scanned for git repos (three levels deep) | none |
 | `fleet` | `{ "bin", "sets" }`: the `fleet` CLI and a map from full project name (`<root>/<path>`, as the client shows it, e.g. `personal/reins`) to fleet set | none |

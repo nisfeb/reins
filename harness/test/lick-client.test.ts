@@ -22,6 +22,22 @@ test('connects, sends an event, receives a req', async () => {
   await ship.close();
 });
 
+test('a socket path over the unix limit fails loudly at construction', () => {
+  const long = `/tmp/${'x'.repeat(110)}/reins.sock`;
+  assert.throws(() => new LickClient(long), /108|symlink/);
+});
+
+test('connect errors are reported once per distinct error', async () => {
+  const client = new LickClient('/tmp/reins-no-such-dir/reins.sock', { reconnectMs: 10 });
+  const errs: string[] = [];
+  client.on('connect-error', (msg: string) => errs.push(msg));
+  await client.start();
+  await sleep(120);
+  await client.stop();
+  assert.equal(errs.length, 1);
+  assert.match(errs[0]!, /ENOENT/);
+});
+
 test('reconnects with backoff after the ship drops', async () => {
   const ship = new FakeShip();
   await ship.listen();

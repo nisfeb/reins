@@ -27,6 +27,7 @@ export class Harness {
     this.client.on('connect', () => this.sendHello());
     this.client.on('request', (id: string, req: ShipRequest) => this.dispatch(id, req));
     this.client.on('protocol-error', (msg: string) => console.error(`[harness] protocol error: ${msg}`));
+    this.client.on('connect-error', (msg: string) => console.error(`[harness] lick socket: ${msg} (retrying)`));
   }
 
   async start(): Promise<void> {

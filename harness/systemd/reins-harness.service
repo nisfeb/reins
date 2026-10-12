@@ -1,5 +1,5 @@
 [Unit]
-Description=reins harness — bridges the local %reins urbit agent to local AI agents
+Description=reins harness — bridges the local %%reins urbit agent to local AI agents
 After=default.target
 
 [Service]
