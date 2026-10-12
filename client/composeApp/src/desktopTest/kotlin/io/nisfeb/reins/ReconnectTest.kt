@@ -107,6 +107,19 @@ class ReconnectTest {
     }
 
     @Test
+    fun replayedBacklogDoesNotResetTheBackoff() = runTest {
+        // every reopen replays seq 0 (already applied) and is kicked again:
+        // only new data may reset the backoff, so the gaps still grow
+        val feed = Feed { _, sid -> flow { emit(SessionUpdate(sid, 0, out("zero"))); throw IOException("kicked") } }
+        val store = store(feed)
+        store.startSession("~bus", "a1", "/tmp")
+        advanceTimeBy(7_500)
+        runCurrent()
+        store.dispose() // first: a failing assert must not leave the retry loop running
+        assertEquals(listOf(1_000L, 2_000L, 4_000L), feed.opened.zipWithNext { a, b -> b - a }.take(3))
+    }
+
+    @Test
     fun reconnectNowSkipsTheBackoff() = runTest {
         val live = MutableSharedFlow<SessionUpdate>(extraBufferCapacity = 8)
         val feed = Feed { n, _ -> if (n < 3) flow { throw IOException("event stream closed") } else live }

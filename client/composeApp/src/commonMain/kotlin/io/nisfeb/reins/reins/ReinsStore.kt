@@ -204,7 +204,9 @@ class ReinsStore(
                 }
                 flow = null
                 f.collect { u ->
-                    attempt = 0
+                    // only new data proves the feed is healthy; a replayed
+                    // backlog right before another kick must keep backing off
+                    if (u.seq >= (nextExpected[sid] ?: 0L)) attempt = 0
                     if (_sessions.value[sid]?.reconnecting == true) update(sid) { it.copy(reconnecting = false) }
                     applyUpdate(u)
                 }
