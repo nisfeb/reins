@@ -690,4 +690,33 @@
         =([%rep-retry '~nec' ~] p.c)
   ;<  caz2=(list card)  bind:m  (do-arvo /rep-retry/~nec [%behn %wake ~])
   (ex-equal !>(&) !>((lien caz2 watches-rep-nec)))
+::  clay builds a mark's dais by running grab:noun on its default sample
+::  (*vale). a gate that crashes there makes every received report fail
+::  to validate: the fact is nacked, the publisher kicks, /rep never holds.
+++  test-report-mark-default-sample-validates
+  =/  vale  noun:~(grab report-mark *host-report:sur)
+  %+  expect-eq:test
+    !>  *host-report:sur
+    !>  $:vale
+::  garbage still fails validation
+++  test-report-mark-rejects-garbage
+  =/  vale  noun:~(grab report-mark *host-report:sur)
+  %+  expect-eq:test
+    !>  %.n
+    !>  -:(mule |.((vale 42)))
+::  %watch-device on a known device re-issues only the missing watches
+++  test-watch-device-resyncs-missing-watches
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
+  ;<  *  bind:m  (do-agent /rep/~nec [~nec %reins] %kick ~)
+  ;<  ~  bind:m  (set-src ~zod)               ::  the kick made src ~nec
+  ;<  caz=(list card)  bind:m  (do-poke %noun !>([%watch-device ~nec]))
+  ;<  ~  bind:m  (ex-equal !>(&) !>((lien caz watches-rep-nec)))
+  ::  /inv is still live: not watched twice
+  %+  ex-equal  !>(|)
+  !>  %+  lien  caz
+      |=  c=card
+      ?=([%pass * %agent [@ %reins] %watch [%inventory ~]] c)
 --

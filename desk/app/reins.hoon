@@ -685,13 +685,16 @@
     `[%give %kick ~[path] `ship]
   ::
       %watch-device
-    ?:  (~(has by devices) ship.act)  `state
-    :_  state(devices (~(put by devices) ship.act [%.n %unknown]))
-    :~  :*  %pass  [%inv (scot %p ship.act) ~]  %agent  [ship.act %reins]
-            %watch  /inventory
-        ==
-        (watch-report ship.act)
-    ==
+    ::  idempotent re-sync: a known device gets back any watch it lost
+    =/  who  (scot %p ship.act)
+    =/  inv=card
+      [%pass [%inv who ~] %agent [ship.act %reins] %watch /inventory]
+    =/  cards=(list card)
+      %+  weld
+        ?:((~(has by wex.bowl) [[%inv who ~] ship.act %reins]) ~ ~[inv])
+      ?:((~(has by wex.bowl) [[%rep who ~] ship.act %reins]) ~ ~[(watch-report ship.act)])
+    ?:  (~(has by devices) ship.act)  [cards state]
+    [cards state(devices (~(put by devices) ship.act [%.n %unknown]))]
   ::
   ::  task-manager admin: designate who owns the synced task list.
   ::  remote host → subscribe to its /tasks; cleared/changed → leave the
