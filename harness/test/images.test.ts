@@ -104,3 +104,31 @@ test('harness passes images from the ship to the session', async () => {
     assert.ok(evs.some((e: any) => e.type === 'output' && e.content.includes('echo: yo [images: 1]')));
   } finally { await harness.stop(); await ship.close(); }
 });
+
+test('claude code: an images-only turn has no text block', async () => {
+  const msgs: any[] = [];
+  const q = ({ prompt }: any) => (async function* () {
+    for await (const m of prompt) { msgs.push(m); return; }
+  })();
+  const s = new ClaudeCodeDriver([{ id: 'p', configDir: '/c' }], q as any).start(sid, 'claude-code', '/tmp', '{}');
+  try {
+    s.send('', [png]);
+    await sleep(30);
+    assert.deepEqual(msgs[0].message.content, [
+      { type: 'image', source: { type: 'base64', media_type: 'image/png', data: png.data } },
+    ]);
+  } finally { s.kill(); }
+});
+
+test('hermes: an images-only turn has no text block', async () => {
+  const fake = fileURLToPath(new URL('./fake-acp.mjs', import.meta.url));
+  const s = new HermesDriver(process.execPath, { check: () => null, refresh: async () => {} }, [fake])
+    .start(sid, 'hermes', '/tmp', '{}');
+  const outs: string[] = [];
+  s.events.on('output', (e: any) => outs.push(JSON.parse(e.content).text));
+  try {
+    s.send('', [png]);
+    await sleep(400);
+    assert.deepEqual(outs, ['hello first=image [image image/png iVBORw0KGgo=]']);
+  } finally { s.kill(); }
+});

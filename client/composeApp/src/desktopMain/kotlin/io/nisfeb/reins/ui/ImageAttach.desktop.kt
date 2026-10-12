@@ -3,7 +3,11 @@ package io.nisfeb.reins.ui
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import java.awt.Color
@@ -72,6 +76,7 @@ private val IMAGE_EXTS = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp")
 @Composable
 actual fun rememberImagePicker(onPicked: (List<ByteArray>) -> Unit): () -> Unit {
     val latest by rememberUpdatedState(onPicked)
+    val scope = rememberCoroutineScope()
     return remember {
         {
             val dialog = FileDialog(null as Frame?, "Attach images", FileDialog.LOAD).apply {
@@ -80,15 +85,23 @@ actual fun rememberImagePicker(onPicked: (List<ByteArray>) -> Unit): () -> Unit 
             }
             dialog.isVisible = true
             val files = dialog.files.orEmpty().toList()
-            if (files.isNotEmpty()) {
-                // an oversized file is refused by its size, without reading it all
-                latest(files.map { f ->
-                    if (f.length() > MAX_RAW_IMAGE_BYTES) ByteArray(MAX_RAW_IMAGE_BYTES + 1) else f.readBytes()
-                })
+            if (files.isNotEmpty()) scope.launch {
+                // read off the UI thread; an oversized file is refused by its size, unread
+                val bytes = withContext(Dispatchers.IO) {
+                    files.map { f ->
+                        runCatching { if (f.length() > MAX_RAW_IMAGE_BYTES) OVERSIZED_IMAGE else f.readBytes() }
+                            .getOrDefault(ByteArray(0))
+                    }
+                }
+                latest(bytes)
             }
         }
     }
 }
+
+actual fun clipboardHasImage(): Boolean = runCatching {
+    Toolkit.getDefaultToolkit().systemClipboard.isDataFlavorAvailable(DataFlavor.imageFlavor)
+}.getOrDefault(false)
 
 actual fun clipboardImage(): ByteArray? = runCatching {
     val cb = Toolkit.getDefaultToolkit().systemClipboard

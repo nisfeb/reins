@@ -172,7 +172,8 @@ class ClaudeCodeSession implements DriverSession {
   send(text: string, images: Image[] = []): void {
     const body = !this.firstSent && this.preamble ? `${this.preamble}\n\n${text}` : text;
     this.firstSent = true;
-    const content: any[] = [{ type: 'text', text: body },
+    // a turn may be images only: no empty text block then
+    const content: any[] = [...(body ? [{ type: 'text', text: body }] : []),
       ...images.map(i => ({ type: 'image', source: { type: 'base64', media_type: i.mime, data: i.data } }))];
     this.input.push({
       type: 'user',

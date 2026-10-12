@@ -23,6 +23,8 @@ import io.nisfeb.reins.reins.reinsDo
 import io.nisfeb.reins.reins.sendTurn
 import io.nisfeb.reins.ui.MAX_IMAGES
 import io.nisfeb.reins.ui.MAX_RAW_IMAGE_BYTES
+import io.nisfeb.reins.ui.OVERSIZED_IMAGE
+import io.nisfeb.reins.ui.acceptsImageUri
 import io.nisfeb.reins.ui.PendingImage
 import io.nisfeb.reins.ui.SessionScreen
 import io.nisfeb.reins.ui.addImages
@@ -117,6 +119,38 @@ class TurnImagesTest {
         assertEquals("couldn't read that image", prepareImage(byteArrayOf(1, 2, 3)).exceptionOrNull()?.message)
         val big = ByteArray(MAX_RAW_IMAGE_BYTES + 1)
         assertTrue(prepareImage(big).exceptionOrNull()!!.message!!.contains("20 MB"))
+    }
+
+    @Test
+    fun theOversizeMarkerIsSmallAndRefused() {
+        assertTrue(OVERSIZED_IMAGE.size < 16)
+        assertTrue(prepareImage(OVERSIZED_IMAGE).exceptionOrNull()!!.message!!.contains("20 MB"))
+    }
+
+    @Test
+    fun onlyContentUrisAreRead() {
+        assertTrue(acceptsImageUri("content"))
+        for (s in listOf("file", "http", "https", null, "")) assertTrue(!acceptsImageUri(s), "$s")
+    }
+
+    @Test
+    fun storeKeepsTheLast50ImageTurnsPerSession() = runTest {
+        val feed = object : SessionFeed {
+            override suspend fun openSession(sid: Sid): Flow<SessionUpdate> = emptyFlow()
+            override suspend fun sessionLog(sid: Sid, from: Long): List<LogEntry> = emptyList()
+            override suspend fun do_(host: String, command: JsonObject) {}
+            override suspend fun admin(action: String, ship: String) {}
+            override suspend fun devices(): List<Device> = emptyList()
+        }
+        val store = ReinsStore(feed, StandardTestDispatcher(testScheduler), "~zod")
+        val img = PendingImage("image/jpeg", byteArrayOf(9))
+        repeat(55) { store.sendTurn(sid, "~tyr", "t$it", listOf(img)) }
+        advanceUntilIdle()
+        val kept = store.sentTurns.value[sid]!!
+        assertEquals(50, kept.size)
+        assertEquals("t5", kept.first().text)
+        assertEquals("t54", kept.last().text)
+        store.dispose()
     }
 
     @Test

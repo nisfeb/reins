@@ -796,4 +796,24 @@
       !>  `do:sur`[~nec %send-turn s-sid 'hi' ~]
       !>  (vale [~nec %send-turn s-sid 'hi'])
   ==
+:::  a remote send-turn's poke deadline grows ~s15 per image over ~s30
+++  timeout-at
+  |=  caz=(list card)
+  ^-  (unit @da)
+  ?~  caz  ~
+  ?:  ?=([%pass [%timeout *] %arvo %b %wait @] i.caz)
+    `;;(@da +>+>+.i.caz)
+  $(caz t.caz)
+++  test-send-turn-deadline-grows-with-images
+  =/  img=image:sur  ['image/png' 'AAAA']
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  =bowl            bind:m  get-bowl
+  ;<  caz=(list card)  bind:m
+    (do-poke %reins-do !>(`do:sur`[~nec %send-turn s-sid 'see' ~[img img img img]]))
+  ;<  ~  bind:m  (ex-equal !>((timeout-at caz)) !>(`(unit @da)``(add now.bowl ~s90)))
+  ;<  caz2=(list card)  bind:m
+    (do-poke %reins-do !>(`do:sur`[~nec %send-turn s-sid 'plain' ~]))
+  (ex-equal !>((timeout-at caz2)) !>(`(unit @da)``(add now.bowl ~s30)))
 --

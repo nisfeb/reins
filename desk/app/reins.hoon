@@ -781,7 +781,11 @@
       %set-mode           sid.cmd
     ==
   =/  req-key=@uv  (sham [eny.bowl now.bowl key.s])
-  =/  deadline  (add now.bowl ~s30)
+  ::  images take time to cross ames: ~s15 more per image
+  =/  deadline
+    %+  add  now.bowl
+    ?.  ?=(%send-turn -.cmd)  ~s30
+    (add ~s30 (mul ~s15 (lent images.cmd)))
   =/  cards=(list card)
     :~  :*  %pass  [%cmd (scot %uv req-key) ~]  %agent  [host.d %reins]
             %poke  %reins-command  !>(cmd)

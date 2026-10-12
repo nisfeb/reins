@@ -13,10 +13,11 @@ rl.on('line', async line => {
   if (m.method === 'session/new') return out({ jsonrpc: '2.0', id: m.id, result: { sessionId: 's1' } });
   if (m.method === 'session/cancel') process.exit(0);
   if (m.method === 'session/prompt') {
-    const text = m.params.prompt[0].text;
+    const first = m.params.prompt[0];
+    const text = first.type === 'text' ? first.text : `first=${first.type}`;
     const chunk = t => out({ jsonrpc: '2.0', method: 'session/update',
       params: { sessionId: 's1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: t } } } });
-    const imgs = m.params.prompt.slice(1).filter(b => b.type === 'image')
+    const imgs = m.params.prompt.filter(b => b.type === 'image')
       .map(b => ` [image ${b.mimeType} ${b.data}]`).join('');
     chunk('hel'); chunk(`lo ${text}${imgs}`);
     if (process.env.FAKE_EXIT === '1') process.exit(3);

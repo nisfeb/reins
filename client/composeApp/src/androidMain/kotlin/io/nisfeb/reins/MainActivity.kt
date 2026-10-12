@@ -36,6 +36,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         takeShare(intent)
+        setIntent(Intent())
     }
 
     @Suppress("DEPRECATION")
@@ -69,7 +70,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val sessions = AndroidSessionStore(applicationContext)
         val prefs = AndroidPrefs(applicationContext)
-        takeShare(intent)
+        // once per share: a rotation recreates the activity with the same intent
+        if (savedInstanceState == null) { takeShare(intent); setIntent(Intent()) }
         setContent {
             ReinsTheme {
                 App(

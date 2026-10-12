@@ -40,9 +40,15 @@ fun pickEncoding(jpeg: ByteArray, png: ByteArray?): PendingImage =
 /** Downscale and re-encode [raw]; null when it is not a readable image. Blocking: call off the UI thread. */
 expect fun downscaleImage(raw: ByteArray): PendingImage?
 
+/** What a picker hands back for a file over [MAX_RAW_IMAGE_BYTES], instead of reading it. */
+val OVERSIZED_IMAGE: ByteArray = byteArrayOf(0x4F, 0x56, 0x45, 0x52)
+
+/** Shared and picked images are read only from content:// URIs (never file:// or the network). */
+fun acceptsImageUri(scheme: String?): Boolean = scheme == "content"
+
 /** [downscaleImage] with the pick-time refusals, as user-facing messages. */
 fun prepareImage(raw: ByteArray): Result<PendingImage> {
-    if (raw.size > MAX_RAW_IMAGE_BYTES) return Result.failure(IllegalArgumentException("that image is over 20 MB"))
+    if (raw === OVERSIZED_IMAGE || raw.size > MAX_RAW_IMAGE_BYTES) return Result.failure(IllegalArgumentException("that image is over 20 MB"))
     val img = runCatching { downscaleImage(raw) }.getOrNull()
         ?: return Result.failure(IllegalArgumentException("couldn't read that image"))
     return Result.success(img)
@@ -79,5 +85,8 @@ expect fun decodeThumbnail(bytes: ByteArray): ImageBitmap?
 @Composable
 expect fun rememberImagePicker(onPicked: (List<ByteArray>) -> Unit): () -> Unit
 
-/** An image on the system clipboard, encoded, or null (always null where unsupported). */
+/** Whether the system clipboard holds an image (cheap; false where unsupported). */
+expect fun clipboardHasImage(): Boolean
+
+/** The clipboard image, encoded, or null. Blocking: call off the UI thread. */
 expect fun clipboardImage(): ByteArray?

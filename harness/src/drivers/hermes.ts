@@ -95,7 +95,7 @@ class HermesSession implements DriverSession {
     const body = !this.firstSent && this.preamble ? `${this.preamble}\n\n${text}` : text;
     this.firstSent = true;
     this.sessionId
-      .then(sessionId => this.rpc('session/prompt', { sessionId, prompt: [{ type: 'text', text: body }, ...imageBlocks] }))
+      .then(sessionId => this.rpc('session/prompt', { sessionId, prompt: [...(body ? [{ type: 'text', text: body }] : []), ...imageBlocks] }))
       .then(r => {
         if (this.finished) return;
         this.flush();

@@ -255,7 +255,7 @@ class ReinsStore(
 
     fun sendTurn(sid: Sid, host: String, text: String, images: List<PendingImage> = emptyList()) {
         if (images.isNotEmpty()) {
-            _sentTurns.update { it + (sid to (it[sid].orEmpty() + SentTurn(text, images))) }
+            _sentTurns.update { it + (sid to (it[sid].orEmpty() + SentTurn(text, images)).takeLast(MAX_SENT_TURNS)) }
         }
         scope.launch { feed.do_(host, sendTurn(sid, text, images)) }
     }
@@ -498,3 +498,6 @@ class ReinsStore(
         val TERMINAL = setOf("done", "failed", "killed")
     }
 }
+
+/** Image turns kept per session for thumbnails; older ones show as "[N images]". */
+const val MAX_SENT_TURNS = 50

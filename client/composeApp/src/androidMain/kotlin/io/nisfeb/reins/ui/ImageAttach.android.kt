@@ -51,8 +51,9 @@ actual fun decodeThumbnail(bytes: ByteArray): ImageBitmap? =
 
 /** The bytes behind [uri]; an oversized one is refused by its size, without reading it all. */
 fun readImageUri(resolver: ContentResolver, uri: Uri): ByteArray? = runCatching {
+    if (!acceptsImageUri(uri.scheme)) return null
     val size = resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
-    if (size > MAX_RAW_IMAGE_BYTES) ByteArray(MAX_RAW_IMAGE_BYTES + 1)
+    if (size > MAX_RAW_IMAGE_BYTES) OVERSIZED_IMAGE
     else resolver.openInputStream(uri)?.use { it.readBytes() }
 }.getOrNull()
 
@@ -74,5 +75,7 @@ actual fun rememberImagePicker(onPicked: (List<ByteArray>) -> Unit): () -> Unit 
         launcher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
     }
 }
+
+actual fun clipboardHasImage(): Boolean = false
 
 actual fun clipboardImage(): ByteArray? = null

@@ -403,8 +403,12 @@ private fun Composer(
         return when {
             // Ctrl+V (Cmd+V) with an image on the clipboard attaches it; text pastes as before
             ev.key == Key.V && (ev.isCtrlPressed || ev.isMetaPressed) && !ev.isAltPressed -> {
-                val img = clipboardImage() ?: return false
-                attachRaw(listOf(img))
+                if (!clipboardHasImage()) return false
+                if (images.size >= MAX_IMAGES) { notice = "at most $MAX_IMAGES images per turn"; return true }
+                scope.launch {
+                    val img = withContext(Dispatchers.Default) { clipboardImage() }
+                    if (img == null) notice = "couldn't read that image" else attachRaw(listOf(img))
+                }
                 true
             }
             isEnterToSendSupported && (ev.key == Key.Enter || ev.key == Key.NumPadEnter) -> {
