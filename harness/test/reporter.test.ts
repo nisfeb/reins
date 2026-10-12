@@ -1,14 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { Reporter } from '../src/reporter.js';
 import { loadConfig } from '../src/config.js';
 
 const cfg = { ...loadConfig('/nonexistent'), projectRoots: [] };
 
-test('sendAll sends machine and projects; usage merges per window', () => {
+test('sendAll sends machine and projects; usage merges per window', async () => {
   const sent: Array<[string, any]> = [];
   const r = new Reporter((k, b) => sent.push([k, b]), cfg, () => 0);
   r.sendAll();
+  await sleep(50);
   assert.deepEqual(sent.map(s => s[0]), ['machine', 'projects']);
   r.recordUsage('work', { status: 'allowed', rateLimitType: 'five_hour', utilization: 0.4, resetsAt: 100 });
   r.recordUsage('work', { status: 'allowed_warning', rateLimitType: 'seven_day', utilization: 0.8, resetsAt: 200 });
@@ -18,6 +20,7 @@ test('sendAll sends machine and projects; usage merges per window', () => {
   assert.deepEqual(last[1].windows.map((w: any) => [w.window, w.utilization]), [['five_hour', 40], ['seven_day', 80]]);
   sent.length = 0;
   r.sendAll();
+  await sleep(50);
   assert.ok(sent.some(s => s[0] === 'usage' && s[1].account === 'work'));
 });
 
@@ -26,4 +29,24 @@ test('usage without a window type is ignored', () => {
   const r = new Reporter((k, b) => sent.push([k, b]), cfg, () => 0);
   r.recordUsage('work', { status: 'allowed' });
   assert.equal(sent.length, 0);
+});
+
+test('usage without utilization keeps the previous value and reset', () => {
+  const sent: Array<[string, any]> = [];
+  const r = new Reporter((k, b) => sent.push([k, b]), cfg, () => 0);
+  r.recordUsage('work', { status: 'allowed', rateLimitType: 'five_hour', utilization: 0.8, resetsAt: 300 });
+  r.recordUsage('work', { status: 'allowed_warning', rateLimitType: 'five_hour' });
+  const w = sent.at(-1)![1].windows[0];
+  assert.equal(w.utilization, 80);
+  assert.equal(w.resetsAt, 300);
+  assert.equal(w.status, 'allowed_warning');
+});
+
+test('NaN and negative values become non-negative integers', () => {
+  const sent: Array<[string, any]> = [];
+  const r = new Reporter((k, b) => sent.push([k, b]), cfg, () => 0);
+  r.recordUsage('a', { status: 'x', rateLimitType: 'five_hour', utilization: NaN, resetsAt: -5 });
+  r.recordUsage('a', { status: 'x', rateLimitType: 'seven_day', utilization: -1, resetsAt: Infinity });
+  const ws = sent.at(-1)![1].windows;
+  for (const w of ws) { assert.equal(w.utilization, 0); assert.equal(w.resetsAt, 0); }
 });

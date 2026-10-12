@@ -103,7 +103,7 @@ export class Harness {
         this.client.sendEvent({ type: 'status', sid, status, detail });
         if (status === 'done' || status === 'failed' || status === 'killed') {
           this.sessions.delete(key);
-          this.reporter.sendProjects();
+          void this.reporter.sendProjects();
           session.events.removeAllListeners();   // terminal: drop listeners so a misbehaving session can't emit further
         }
       });

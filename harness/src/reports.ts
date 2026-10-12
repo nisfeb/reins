@@ -2,7 +2,10 @@
 import { cpus, loadavg, totalmem, freemem, homedir } from 'node:os';
 import { readFileSync, readdirSync, statfsSync, existsSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+
+const execFileP = promisify(execFile);
 
 export interface MachineReport {
   cores: number; load1: number; memTotalMb: number; memFreeMb: number;
@@ -63,7 +66,7 @@ function findRepos(dir: string, depth: number, out: string[]): void {
   }
 }
 
-export function scanProjects(roots: string[]): ProjectInfo[] {
+export async function scanProjects(roots: string[]): Promise<ProjectInfo[]> {
   const out: ProjectInfo[] = [];
   for (const root of roots) {
     if (!existsSync(root)) continue;
@@ -72,8 +75,9 @@ export function scanProjects(roots: string[]): ProjectInfo[] {
     for (const path of repos) {
       let st = { branch: '', dirty: false, ahead: 0, behind: 0 };
       try {
-        st = parseGitStatus(execFileSync('git', ['-C', path, 'status', '--porcelain=v2', '--branch'],
-          { encoding: 'utf8', timeout: 10_000 }));
+        const { stdout } = await execFileP('git', ['-C', path, 'status', '--porcelain=v2', '--branch'],
+          { encoding: 'utf8', timeout: 10_000 });
+        st = parseGitStatus(stdout);
       } catch { /* report the repo with blank status */ }
       out.push({ name: `${basename(root)}/${relative(root, path)}`, path, ...st });
     }

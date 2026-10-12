@@ -6,7 +6,8 @@ import { machineReport, scanProjects } from './reports.js';
 export interface RateLimitInfo { status: string; resetsAt?: number; rateLimitType?: string; utilization?: number }
 export interface UsageWindow { window: string; utilization: number; resetsAt: number; status: string }
 
-const toPercent = (u: number) => Math.max(0, Math.min(100, Math.round(u * 100)));
+const toPercent = (u: number) => Number.isFinite(u) ? Math.max(0, Math.min(100, Math.round(u * 100))) : 0;
+const toSecs = (t: number) => Number.isFinite(t) ? Math.max(0, Math.floor(t)) : 0;
 
 export class Reporter {
   private usage = new Map<string, Map<string, UsageWindow>>();
@@ -28,11 +29,14 @@ export class Reporter {
   sendMachine(): void {
     this.send('machine', machineReport(this.cfg.accounts.map(a => a.id), this.live()));
   }
-  sendProjects(): void { this.send('projects', scanProjects(this.cfg.projectRoots)); }
+  async sendProjects(): Promise<void> {
+    try { this.send('projects', await scanProjects(this.cfg.projectRoots)); }
+    catch (err) { console.error(`[harness] project scan failed: ${err}`); }
+  }
 
   sendAll(): void {
     this.sendMachine();
-    this.sendProjects();
+    void this.sendProjects();
     for (const account of this.usage.keys()) this.sendUsage(account);
     if (this.spend) this.send('spend', this.spend);
   }
@@ -40,10 +44,11 @@ export class Reporter {
   recordUsage(account: string, info: RateLimitInfo): void {
     if (!info.rateLimitType || info.rateLimitType === 'overage') return;
     const ws = this.usage.get(account) ?? new Map<string, UsageWindow>();
+    const prev = ws.get(info.rateLimitType);
     ws.set(info.rateLimitType, {
       window: info.rateLimitType,
-      utilization: toPercent(info.utilization ?? 0),
-      resetsAt: Math.floor(info.resetsAt ?? 0),
+      utilization: info.utilization === undefined ? (prev?.utilization ?? 0) : toPercent(info.utilization),
+      resetsAt: info.resetsAt === undefined ? (prev?.resetsAt ?? 0) : toSecs(info.resetsAt),
       status: info.status,
     });
     this.usage.set(account, ws);

@@ -27,13 +27,13 @@ function gitInit(dir: string) {
   execFileSync('git', ['init', '-q', '-b', 'main', dir]);
 }
 
-test('names projects by root basename', () => {
+test('names projects by root basename', async () => {
   const base = mkdtempSync(join(tmpdir(), 'reins-roots-'));
   gitInit(join(base, 'personal', 'x'));
   gitInit(join(base, 'groundwire', 'x'));
   gitInit(join(base, 'groundwire', 'nest', 'deep'));
   writeFileSync(join(base, 'personal', 'x', 'f'), 'dirty');
-  const ps = scanProjects([join(base, 'personal'), join(base, 'groundwire'), join(base, 'missing')]);
+  const ps = await scanProjects([join(base, 'personal'), join(base, 'groundwire'), join(base, 'missing')]);
   const names = ps.map(p => p.name).sort();
   assert.deepEqual(names, ['groundwire/nest/deep', 'groundwire/x', 'personal/x']);
   assert.equal(ps.find(p => p.name === 'personal/x')!.dirty, true);
