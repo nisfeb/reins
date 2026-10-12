@@ -16,6 +16,8 @@ export interface DriverSession {
   kill(): void;
   // switch the permission mode of a live session; absent when the agent has none
   setMode?(mode: string): void;
+  // switch the model of a live session ('default' clears it); absent when the agent can't
+  setModel?(model: string): void;
   readonly events: EventEmitter;
 }
 
@@ -27,5 +29,14 @@ export interface Driver {
 
 // output content for a mode request to an agent without permission modes
 export const NO_MODES = JSON.stringify({ text: 'this agent has no permission modes' });
+
+export const NO_MODELS = JSON.stringify({ text: 'this agent cannot switch models' });
+
+// A turn of exactly "/model <alias>" switches the model instead of
+// prompting: the ship relays it as an ordinary send, so no new command.
+export function modelCommand(text: string): string | null {
+  const m = /^\/model\s+([\w.\-\[\]]+)\s*$/.exec(text);
+  return m ? m[1] : null;
+}
 
 export function sidKey(sid: Sid): string { return `${sid.controller}/${sid.key}`; }

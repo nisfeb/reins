@@ -54,7 +54,9 @@ class ClaudeCodeSession implements DriverSession {
   private killed = false;
   private preamble = '';
   private firstSent = false;
-  private query: { setPermissionMode?: (m: any) => Promise<void> } | null = null;
+  private query: { setPermissionMode?: (m: any) => Promise<void>; setModel?: (m?: string) => Promise<void> } | null = null;
+  // a model asked for before the query exists; the query starts on it
+  private pendingModel: string | null = null;
   // a mode asked for before the query exists; the query starts in it
   private pendingMode: string | null = null;
 
@@ -79,6 +81,8 @@ class ClaudeCodeSession implements DriverSession {
       const extraEnv = (opts.env && typeof opts.env === 'object') ? opts.env as Record<string, string> : {};
       const mode = this.pendingMode ?? (isMode(opts.permissionMode) ? opts.permissionMode : 'default');
       this.pendingMode = null;
+      const model = this.pendingModel ?? (typeof opts.model === 'string' ? opts.model : null);
+      this.pendingModel = null;
       const response = this.queryFn({
         prompt: this.input,
         options: {
@@ -90,7 +94,7 @@ class ClaudeCodeSession implements DriverSession {
           permissionMode: mode as 'default',
           env: { ...process.env, ...extraEnv, CLAUDE_CONFIG_DIR: account.configDir },
           ...(typeof opts.resume === 'string' ? { resume: opts.resume } : {}),
-          ...(typeof opts.model === 'string' ? { model: opts.model } : {}),
+          ...(model && model !== 'default' ? { model } : {}),
           canUseTool: (toolName: string, input: Record<string, unknown>) =>
             this.requestPermission(toolName, input),
         },
@@ -98,6 +102,7 @@ class ClaudeCodeSession implements DriverSession {
       this.query = response as any;
       this.events.emit('status', { status: 'running', detail: '' });
       this.events.emit('output', { content: JSON.stringify({ mode }) });
+      if (model) this.events.emit('output', { content: JSON.stringify({ model }) });
       for await (const message of response) {
         if (message.type === 'system' && (message as any).subtype === 'init') {
           this.events.emit('output', { content: JSON.stringify({ claudeSession: (message as any).session_id }) });
@@ -248,6 +253,17 @@ class ClaudeCodeSession implements DriverSession {
     this.query.setPermissionMode(mode).then(
       () => this.events.emit('output', { content: JSON.stringify({ mode }) }),
       (err) => this.events.emit('output', { content: JSON.stringify({ text: `mode change failed: ${String(err)}` }) }));
+  }
+
+  setModel(model: string): void {
+    if (!this.query) { this.pendingModel = model; return; }
+    if (!this.query.setModel) {
+      this.events.emit('output', { content: JSON.stringify({ text: 'this SDK cannot switch models mid-session' }) });
+      return;
+    }
+    this.query.setModel(model === 'default' ? undefined : model).then(
+      () => this.events.emit('output', { content: JSON.stringify({ model }) }),
+      (err) => this.events.emit('output', { content: JSON.stringify({ text: `model change failed: ${String(err)}` }) }));
   }
 
   kill(): void {

@@ -160,7 +160,7 @@ class ReinsStoreTest {
         val store = newStore(FakeFeed())
         val sid = store.startSession("~bus", "claude-code", "/work/x", startOpts("work", "p/x", "opus", null))
         advanceUntilIdle()
-        assertEquals(StartInfo("~bus", "/work/x", "work", "p/x"), store.startInfo.value[sid])
+        assertEquals(StartInfo("~bus", "/work/x", "work", "p/x", model = "opus"), store.startInfo.value[sid])
         val bare = store.startSession("~bus", "a1", "/tmp")
         assertEquals(StartInfo("~bus", "/tmp", null, null), store.startInfo.value[bare])
         store.dispose()

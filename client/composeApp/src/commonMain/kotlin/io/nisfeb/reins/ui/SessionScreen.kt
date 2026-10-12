@@ -75,6 +75,8 @@ import io.nisfeb.reins.reins.SessionEvent
 import io.nisfeb.reins.reins.SentTurn
 import io.nisfeb.reins.reins.SessionUiState
 import io.nisfeb.reins.reins.modeLabel
+import io.nisfeb.reins.reins.MODELS
+import io.nisfeb.reins.reins.modelLabel
 import io.nisfeb.reins.reins.sessionUsage
 import io.nisfeb.reins.reins.statusLine
 import kotlinx.coroutines.Dispatchers
@@ -229,6 +231,8 @@ fun SessionScreen(
     onIncomingConsumed: () -> Unit = {},
     /** Shown above the composer, e.g. a new-project run's next step. */
     footer: @Composable () -> Unit = {},
+    /** /clear: a new session in the same project, machine and account; null hides it. */
+    onClear: (() -> Unit)? = null,
 ) = TerminalTheme {
     val echoes = remember { mutableStateListOf<Echo>() }
     val pending = pendingEchoes(state.log, echoes)
@@ -297,6 +301,7 @@ fun SessionScreen(
                 },
                 navigationIcon = { TextButton(onClick = onBack) { Text("Back") } },
                 actions = {
+                    state.model?.let { ModelChip(it) { m -> send("/model $m", emptyList()) } }
                     state.mode?.let { ModeChip(it, onSetMode) }
                     onResume?.let { TextButton(onClick = it) { Text("Resume") } }
                     TextButton(onClick = onEnd) { Text("End") }
@@ -367,6 +372,9 @@ fun SessionScreen(
             Composer(
                 history = history,
                 ask = ask,
+                commands = slashCommands(claude = state.mode != null, canClear = onClear != null),
+                onSetMode = onSetMode,
+                onClear = onClear ?: {},
                 onSend = ::send,
                 onAnswerPermission = onAnswerPermission,
                 incomingImages = incomingImages,
@@ -393,6 +401,9 @@ private suspend fun LazyListState.scrollToEnd(count: Int) {
 private fun Composer(
     history: List<String>,
     ask: SessionEvent.PermissionRequest?,
+    commands: List<Slash>,
+    onSetMode: (String) -> Unit,
+    onClear: () -> Unit,
     onSend: (String, List<PendingImage>) -> Unit,
     onAnswerPermission: (reqId: String, allow: Boolean) -> Unit,
     incomingImages: List<PendingImage>,
@@ -426,9 +437,28 @@ private fun Composer(
     // letter is not typed once the prompt clears.
     var swallow by remember { mutableStateOf<Key?>(null) }
 
+    var picker by remember { mutableStateOf<Slash?>(null) }
+
     fun set(text: String) { field = TextFieldValue(text, TextRange(text.length)) }
+    fun runSlash(cmd: Slash) {
+        set("")
+        when (cmd) {
+            Slash.Model, Slash.Mode -> picker = cmd
+            Slash.Clear -> onClear()
+            Slash.Compact -> onSend("/compact", emptyList())
+        }
+    }
     fun submit() {
         if (field.text.isBlank() && images.isEmpty()) return
+        val action = if (images.isEmpty()) parseSlash(field.text) else null
+        val handled = when (action) {
+            SlashAction.PickModel -> Slash.Model in commands && run { picker = Slash.Model; true }
+            SlashAction.PickMode -> Slash.Mode in commands && run { picker = Slash.Mode; true }
+            is SlashAction.SetMode -> Slash.Mode in commands && run { onSetMode(action.mode); true }
+            SlashAction.Clear -> Slash.Clear in commands && run { onClear(); true }
+            null -> false
+        }
+        if (handled) { set(""); histIndex = null; return }
         onSend(field.text, images)
         set(""); histIndex = null; images = emptyList(); notice = null
     }
@@ -489,6 +519,29 @@ private fun Composer(
 
     Surface(color = TermPanel, modifier = Modifier.fillMaxWidth()) {
       Column {
+        slashMenu(field.text, commands).forEach { cmd ->
+            Text(
+                "${cmd.command}  ${cmd.help}", color = TermFg, style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.fillMaxWidth().clickable { runSlash(cmd) }
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            )
+        }
+        Box {
+            val items = when (picker) {
+                Slash.Model -> MODELS
+                Slash.Mode -> PERMISSION_MODES
+                else -> emptyList()
+            }
+            DropdownMenu(expanded = picker != null, onDismissRequest = { picker = null }) {
+                items.forEach { (value, label) ->
+                    DropdownMenuItem(text = { Text(label) }, onClick = {
+                        val p = picker
+                        picker = null
+                        if (p == Slash.Model) onSend("/model $value", emptyList()) else onSetMode(value)
+                    })
+                }
+            }
+        }
         notice?.let {
             Text(it, color = TermWarn, style = MaterialTheme.typography.labelSmall,
                 modifier = Modifier.padding(start = 12.dp, top = 6.dp))
@@ -603,6 +656,7 @@ private fun EventLine(
             }
             is OutputContent.Usage -> {}
             is OutputContent.Mode -> DimLine("· mode: ${modeLabel(c.mode)}")
+            is OutputContent.Model -> DimLine("· model: ${modelLabel(c.model)}")
             is OutputContent.Raw -> MessageRow(listOf("Copy" to c.json)) { DimLine("· ${c.json}") }
         }
         is SessionEvent.Status -> DimLine("· ${event.detail.ifBlank { event.status }}")
@@ -684,6 +738,23 @@ private fun ModeChip(mode: String, onSetMode: (String) -> Unit) {
                     text = { Text(label) },
                     onClick = { open = false; if (value != mode) onSetMode(value) },
                 )
+            }
+        }
+    }
+}
+
+/** The session's model as a top-bar chip; picking another sends "/model <alias>". */
+@Composable
+private fun ModelChip(model: String, onPick: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        TextButton(
+            onClick = { open = true },
+            modifier = Modifier.semantics { contentDescription = "Model" },
+        ) { Text(modelLabel(model)) }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            MODELS.forEach { (value, label) ->
+                DropdownMenuItem(text = { Text(label) }, onClick = { open = false; if (value != model) onPick(value) })
             }
         }
     }

@@ -287,3 +287,33 @@ test('mode → setMode on the session; no setMode → a note; unknown sid → er
     && e.content === JSON.stringify({ text: 'this agent has no permission modes' })));
   await h2.stop(); await ship2.close();
 });
+
+test('a "/model x" turn switches the model; without setModel it gets a note', async () => {
+  const ship = new FakeShip();
+  await ship.listen();
+  const models: string[] = [];
+  const sent: string[] = [];
+  const modelled: Driver = {
+    type: 'modelled',
+    discover: () => Promise.resolve([{ id: 'modelled', type: 'modelled', name: 'M', meta: '{}' },
+      { id: 'plain', type: 'modelled', name: 'P', meta: '{}' }]),
+    start: (_s, agentId) => ({ events: new EventEmitter(), send(t: string) { sent.push(t); }, answerPermission() {}, kill() {},
+      ...(agentId === 'modelled' ? { setModel: (m: string) => { models.push(m); } } : {}) }),
+  };
+  const harness = new Harness(ship.sockPath, [modelled], { reconnectMs: 50 });
+  await harness.start();
+  await sleep(150);
+  const other = { controller: '~zod', key: '0v10' };
+  ship.sendReq('a', { action: 'start', sid, agentId: 'modelled', cwd: '/tmp', opts: '{}' });
+  ship.sendReq('b', { action: 'start', sid: other, agentId: 'plain', cwd: '/tmp', opts: '{}' });
+  await sleep(100);
+  ship.sendReq('c', { action: 'send', sid, text: '/model sonnet' });
+  ship.sendReq('d', { action: 'send', sid, text: '/models are cool' });
+  ship.sendReq('e', { action: 'send', sid: other, text: '/model opus' });
+  await sleep(100);
+  assert.deepEqual(models, ['sonnet']);
+  assert.deepEqual(sent, ['/models are cool']);
+  assert.ok(events(ship).some(e => e.type === 'output' && e.sid.key === '0v10'
+    && e.content === JSON.stringify({ text: 'this agent cannot switch models' })));
+  await harness.stop(); await ship.close();
+});

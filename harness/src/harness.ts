@@ -1,7 +1,7 @@
 // Core daemon: routes ship requests to driver sessions and driver events
 // back to the ship. Driver-agnostic; protocol knowledge lives in envelope.ts.
 import { LickClient } from './lick-client.js';
-import { sidKey, NO_MODES, type Driver, type DriverSession } from './driver.js';
+import { sidKey, NO_MODES, NO_MODELS, modelCommand, type Driver, type DriverSession } from './driver.js';
 import { Reporter, type RateLimitInfo } from './reporter.js';
 import { addFleetSet, loadConfig, type Config } from './config.js';
 import { basename } from 'node:path';
@@ -126,6 +126,11 @@ export class Harness {
         case 'send': {
           const live = this.sessions.get(key);
           if (!live) return this.error(id, `unknown session ${key}`);
+          const model = req.images.length ? null : modelCommand(req.text);
+          if (model) {
+            if (live.session.setModel) return live.session.setModel(model);
+            return this.client.sendEvent({ type: 'output', sid: req.sid, content: NO_MODELS });
+          }
           return live.session.send(req.text, req.images);
         }
         case 'permission': {

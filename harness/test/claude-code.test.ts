@@ -245,3 +245,45 @@ test('each turn reports its tokens and cost as a usage block', async () => {
     { inputTokens: 10, outputTokens: 20, cacheRead: 0, costUsd: 0.15 },
   ]);
 });
+
+function modelQuery(seen: any[], models: (string | undefined)[]) {
+  return ({ prompt, options }: any) => {
+    seen.push(options);
+    const gen: any = (async function* () {
+      for await (const _m of prompt) { yield { type: 'result', subtype: 'success' }; }
+    })();
+    gen.setModel = async (m?: string) => { models.push(m); };
+    return gen;
+  };
+}
+
+test('setModel calls the SDK and reports the model; default clears it', async () => {
+  const models: (string | undefined)[] = [];
+  const s = new ClaudeCodeDriver(accounts, modelQuery([], models) as any).start(sid, 'claude-code', '/tmp', '{}');
+  const ev = collect(s);
+  await sleep(20);
+  s.setModel!('opus');
+  s.setModel!('default');
+  await sleep(20);
+  assert.deepEqual(models, ['opus', undefined]);
+  const reported = ev.filter(([k, e]) => k === 'output' && e.content.includes('"model"')).map(([, e]) => JSON.parse(e.content).model);
+  assert.deepEqual(reported, ['opus', 'default']);
+  s.kill();
+});
+
+test('setModel before the query exists starts it on that model', async () => {
+  const seen: any[] = [];
+  const s = new ClaudeCodeDriver(accounts, modelQuery(seen, []) as any).start(sid, 'claude-code', '/tmp', JSON.stringify({ model: 'opus' }));
+  s.setModel!('haiku');
+  await sleep(20);
+  assert.equal(seen[0].model, 'haiku');
+  s.kill();
+});
+
+test('the start model is reported', async () => {
+  const s = new ClaudeCodeDriver(accounts, modelQuery([], []) as any).start(sid, 'claude-code', '/tmp', JSON.stringify({ model: 'sonnet' }));
+  const ev = collect(s);
+  await sleep(20);
+  assert.ok(ev.some(([k, e]) => k === 'output' && e.content === JSON.stringify({ model: 'sonnet' })));
+  s.kill();
+});

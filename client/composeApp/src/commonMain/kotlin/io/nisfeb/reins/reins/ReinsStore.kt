@@ -91,6 +91,8 @@ data class SessionUiState(
     val status: String = "",
     val pendingPermission: SessionEvent.PermissionRequest? = null,
     val error: String? = null,
+    /** The latest model the agent reported; null until it reports one. */
+    val model: String? = null,
     /** The latest permission mode the agent reported; null if it has none. */
     val mode: String? = null,
     /** The feed dropped and is being retried; non-fatal, cleared on recovery. */
@@ -104,6 +106,7 @@ class SubscribeRefused(message: String) : java.io.IOException(message)
 data class StartInfo(
     val host: String, val cwd: String, val account: String?, val project: String?,
     val mode: String? = null,
+    val model: String? = null,
 )
 
 /** The Claude session id to resume, only when the start is known and the session is dead. */
@@ -305,7 +308,7 @@ class ReinsStore(
         _startInfo.value = _startInfo.value +
             (sid to StartInfo(
                 host, cwd, o?.get("account").asStr(), o?.get("project").asStr(),
-                o?.get("permissionMode").asStr(),
+                o?.get("permissionMode").asStr(), o?.get("model").asStr(),
             ))
         _sessions.value = _sessions.value + (sid to SessionUiState())
         collectJobs[sid] = scope.launch {
@@ -622,7 +625,11 @@ class ReinsStore(
             when (event) {
                 is SessionEvent.PermissionRequest -> next = next.copy(pendingPermission = event)
                 is SessionEvent.Status -> next = next.copy(status = event.status)
-                is SessionEvent.Output -> (event.content as? OutputContent.Mode)?.let { next = next.copy(mode = it.mode) }
+                is SessionEvent.Output -> when (val c = event.content) {
+                    is OutputContent.Mode -> next = next.copy(mode = c.mode)
+                    is OutputContent.Model -> next = next.copy(model = c.model)
+                    else -> {}
+                }
                 else -> {}
             }
             next

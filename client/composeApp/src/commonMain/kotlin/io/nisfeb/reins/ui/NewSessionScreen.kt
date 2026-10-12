@@ -11,6 +11,8 @@ import androidx.compose.ui.unit.dp
 import io.nisfeb.reins.reins.*
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 
 private fun dollars(c: Long) = "$" + (c / 100) + "." + (c % 100).toString().padStart(2, '0')
 
@@ -52,6 +54,8 @@ fun NewSessionScreen(
     val searchFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { onRefresh() }
     var mode by remember { mutableStateOf(initialMode) }
+    var model by remember { mutableStateOf("default") }
+    var modelOpen by remember { mutableStateOf(false) }
     var project by remember { mutableStateOf<ProjectChoice?>(null) }
     var machine by remember { mutableStateOf<MachineRank?>(null) }
     var account by remember { mutableStateOf<String?>(null) }
@@ -137,6 +141,19 @@ fun NewSessionScreen(
                     }
                 }
                 Spacer(Modifier.height(12.dp))
+                Text("Model", style = MaterialTheme.typography.titleSmall)
+                Box {
+                    OutlinedButton(
+                        onClick = { modelOpen = true },
+                        modifier = Modifier.semantics { contentDescription = "Model" },
+                    ) { Text(modelLabel(model)) }
+                    DropdownMenu(expanded = modelOpen, onDismissRequest = { modelOpen = false }) {
+                        MODELS.forEach { (value, label) ->
+                            DropdownMenuItem(text = { Text(label) }, onClick = { model = value; modelOpen = false })
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
                 Text("Permission mode", style = MaterialTheme.typography.titleSmall)
                 Row {
                     PERMISSION_MODES.forEach { (value, label) ->
@@ -153,7 +170,7 @@ fun NewSessionScreen(
             Button(enabled = m != null, onClick = {
                 if (m == null) return@Button
                 if (useHermes) confirm = spend
-                else { onProjectUsed(p.name); onStart(m.ship, "claude-code", m.path, startOpts(account, p.name, null, null, mode)) }
+                else { onProjectUsed(p.name); onStart(m.ship, "claude-code", m.path, startOpts(account, p.name, model.takeIf { it != "default" }, null, mode)) }
             }) { Text("Start") }
         }
     }

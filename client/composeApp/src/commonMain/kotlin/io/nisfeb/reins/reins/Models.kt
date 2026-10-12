@@ -58,6 +58,8 @@ sealed interface OutputContent {
         val id: String, val name: String, val input: String,
         val diff: String? = null, val diffTruncated: Boolean = false,
     ) : OutputContent
+    /** The model the agent switched to (or started on), `{"model":"..."}`. */
+    data class Model(val model: String) : OutputContent
     /** One turn's spend, `{"usage":{inputTokens,outputTokens,cacheRead,costUsd?}}`; summed into the status line. */
     data class Usage(val inputTokens: Long, val outputTokens: Long, val cacheRead: Long, val costUsd: Double?) : OutputContent
     /** A tool's result, `{"toolResult":{"id","ok","text","truncated"}}`, folded into its [Tool] line. */
@@ -82,6 +84,17 @@ val PERMISSION_MODES: List<Pair<String, String>> = listOf(
     "acceptEdits" to "Accept edits",
     "plan" to "Plan",
 )
+
+/** The models a Claude Code session can pick, SDK alias to label; "default" sends none. */
+val MODELS: List<Pair<String, String>> = listOf(
+    "default" to "Default",
+    "opus" to "Opus",
+    "sonnet" to "Sonnet",
+    "haiku" to "Haiku",
+)
+
+/** The label for a model alias; unknown models show as sent. */
+fun modelLabel(model: String): String = MODELS.firstOrNull { it.first == model }?.second ?: model
 
 /** The label for a wire mode; unknown modes show as sent. */
 fun modeLabel(mode: String): String = PERMISSION_MODES.firstOrNull { it.first == mode }?.second ?: mode

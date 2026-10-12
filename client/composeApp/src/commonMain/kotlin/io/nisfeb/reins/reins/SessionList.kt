@@ -1,6 +1,7 @@
 package io.nisfeb.reins.reins
 
 import io.nisfeb.reins.ui.fuzzyFilterBy
+import io.nisfeb.reins.urbit.asStr
 
 /** Statuses after which a session does nothing more. */
 val FINISHED_STATUSES = setOf("done", "failed", "killed")
@@ -25,7 +26,13 @@ fun resumeInfo(summary: SessionSummary?, saved: StartInfo?): StartInfo? =
 
 /** What Resume needs, from the options the ship stored at start. */
 fun SessionSummary.toStartInfo(): StartInfo =
-    StartInfo(host, cwd, account.ifEmpty { null }, project.ifEmpty { null }, mode.ifEmpty { null })
+    StartInfo(
+        host, cwd, account.ifEmpty { null }, project.ifEmpty { null }, mode.ifEmpty { null },
+        runCatching {
+            (kotlinx.serialization.json.Json.parseToJsonElement(opts) as? kotlinx.serialization.json.JsonObject)
+                ?.get("model").asStr()
+        }.getOrNull(),
+    )
 
 /**
  * The session list for [query]: live and finished, each newest activity

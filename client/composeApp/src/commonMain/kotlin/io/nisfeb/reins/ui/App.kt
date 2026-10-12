@@ -325,7 +325,7 @@ private fun LoggedIn(
                     {
                         val sid = store.startSession(
                             info.host, "claude-code", info.cwd,
-                            startOpts(info.account, info.project, null, resumeId, st.mode ?: info.mode),
+                            startOpts(info.account, info.project, st.model ?: info.model, resumeId, st.mode ?: info.mode),
                         )
                         store.refreshSessions()
                         push(Screen.Session(sid, info.host, "resume @ ${shortShip(info.host)}"))
@@ -340,6 +340,18 @@ private fun LoggedIn(
                     store.answerPermission(s.sid, reqId, s.host, allow)
                 },
                 onSetMode = { store.setMode(s.sid, s.host, it) },
+                onClear = info?.let { i ->
+                    {
+                        // same project, machine, account, mode and model; a fresh conversation
+                        val agentId = summaries.firstOrNull { it.sid == s.sid }?.agentId ?: "claude-code"
+                        val sid = store.startSession(
+                            i.host, agentId, i.cwd,
+                            startOpts(i.account, i.project, st?.model ?: i.model, null, st?.mode ?: i.mode),
+                        )
+                        store.refreshSessions()
+                        pop(); push(Screen.Session(sid, i.host, "${i.project ?: agentId} @ ${shortShip(i.host)}"))
+                    }
+                },
                 onEnd = { store.endSession(s.sid, s.host); pop() },
                 onBack = { pop() },
                 footer = {
