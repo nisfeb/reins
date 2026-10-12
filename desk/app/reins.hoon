@@ -404,7 +404,12 @@
       ?.  =(%reins-inventory p.cage.sign)  `this
       ?.  (~(has by devices) u.who)  `this  ::  in-flight fact after disallow
       =/  inv  !<(inventory-update:reins q.cage.sign)
-      `this(devices (~(put by devices) u.who [%.y harness.inv]))
+      =.  devices  (~(put by devices) u.who [%.y harness.inv])
+      ::  a nacked /rep watch (device on an old desk) is never retried by
+      ::  itself; an inventory fact proves the device is up, so try again
+      ?:  (~(has by wex.bowl) [[%rep (scot %p u.who) ~] u.who %reins])
+        `this
+      [[(watch-report:hc u.who)]~ this]
     ::
         %kick
       `this(devices (~(put by devices) u.who [%.n %unknown]))

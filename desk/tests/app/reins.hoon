@@ -498,4 +498,26 @@
   ;<  caz=(list card)  bind:m  (do-load reins-agent `!>(old))
   %+  ex-equal  !>(&)
   !>  (lien caz watches-rep-nec)
+::  a nacked /rep watch is retried on the next inventory fact
+++  test-inv-fact-rewatches-nacked-rep
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
+  ;<  *  bind:m  (do-agent /rep/~nec [~nec %reins] %watch-ack `[leaf+"no report"]~)
+  ;<  caz=(list card)  bind:m
+    (do-agent /inv/~nec [~nec %reins] %fact %reins-inventory !>(`inventory-update:sur`[%up ~]))
+  %+  ex-equal  !>(&)
+  !>  (lien caz watches-rep-nec)
+::  with the /rep subscription live, an inventory fact does not watch again
+++  test-inv-fact-keeps-live-rep
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
+  ;<  *  bind:m  (do-agent /rep/~nec [~nec %reins] %watch-ack ~)
+  ;<  caz=(list card)  bind:m
+    (do-agent /inv/~nec [~nec %reins] %fact %reins-inventory !>(`inventory-update:sur`[%up ~]))
+  %+  ex-equal  !>(&)
+  !>  =(~ (skim caz watches-rep-nec))
 --
