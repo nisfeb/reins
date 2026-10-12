@@ -58,6 +58,8 @@ sealed interface OutputContent {
         val id: String, val name: String, val input: String,
         val diff: String? = null, val diffTruncated: Boolean = false,
     ) : OutputContent
+    /** One turn's spend, `{"usage":{inputTokens,outputTokens,cacheRead,costUsd?}}`; summed into the status line. */
+    data class Usage(val inputTokens: Long, val outputTokens: Long, val cacheRead: Long, val costUsd: Double?) : OutputContent
     /** A tool's result, `{"toolResult":{"id","ok","text","truncated"}}`, folded into its [Tool] line. */
     data class ToolResult(
         val id: String, val ok: Boolean, val text: String, val truncated: Boolean,

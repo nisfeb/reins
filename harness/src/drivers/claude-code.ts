@@ -127,6 +127,7 @@ class ClaudeCodeSession implements DriverSession {
           }
         } else if (message.type === 'result') {
           const ok = message.subtype === 'success';
+          this.emitUsage(message);
           this.events.emit('status', { status: 'running',
             detail: ok ? 'turn done' : `turn failed: ${message.subtype}` });
           void this.reportPlanUsage(response, account.id);
@@ -168,6 +169,24 @@ class ClaudeCodeSession implements DriverSession {
         ...(Number.isFinite(resets) ? { resetsAt: resets / 1000 } : {}),
       } });
     }
+  }
+
+  // total_cost_usd counts the whole session, so a turn's cost is the
+  // rise since the last result (or all of it, if the total ever drops)
+  private lastCost = 0;
+  private emitUsage(m: any): void {
+    if (!m.usage && typeof m.total_cost_usd !== 'number') return;
+    const u = m.usage ?? {};
+    const n = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : 0);
+    const usage: Record<string, number> = {
+      inputTokens: n(u.input_tokens), outputTokens: n(u.output_tokens), cacheRead: n(u.cache_read_input_tokens),
+    };
+    if (typeof m.total_cost_usd === 'number') {
+      const total = m.total_cost_usd;
+      usage.costUsd = Math.round((total >= this.lastCost ? total - this.lastCost : total) * 1e6) / 1e6;
+      this.lastCost = total;
+    }
+    this.events.emit('output', { content: JSON.stringify({ usage }) });
   }
 
   private toolResult(block: any, structured: any): Record<string, unknown> {

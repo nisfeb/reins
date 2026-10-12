@@ -25,6 +25,9 @@ class HermesSession implements DriverSession {
   private firstSent = false;
   private dead = false;
   private finished = false;
+  // OpenRouter cost so far, from ACP usage_update (cumulative); null until reported
+  private cost: number | null = null;
+  private costReported = 0;
 
   constructor(bin: string, args: string[], cwd: string, opts: string, private spend: Spend) {
     let o: Record<string, unknown> = {};
@@ -70,6 +73,8 @@ class HermesSession implements DriverSession {
     if (m.method === 'session/update') {
       const u = m.params?.update;
       if (u?.sessionUpdate === 'agent_message_chunk' && u.content?.type === 'text') this.chunk += u.content.text;
+      else if (u?.sessionUpdate === 'usage_update' && typeof u.cost?.amount === 'number'
+        && (u.cost.currency ?? 'USD') === 'USD') this.cost = u.cost.amount;
       else if (u?.sessionUpdate === 'tool_call')
         this.events.emit('output', { content: JSON.stringify({ toolUse: { name: String(u.title ?? 'tool'), input: '' } }) });
       return;
@@ -99,9 +104,24 @@ class HermesSession implements DriverSession {
       .then(r => {
         if (this.finished) return;
         this.flush();
+        this.emitUsage(r?.usage);
         this.events.emit('status', { status: 'running', detail: r?.stopReason === 'end_turn' ? 'turn done' : `turn ended: ${r?.stopReason}` });
         void this.spend.refresh();
       }, e => { if (this.finished) return; this.flush(); this.events.emit('status', { status: 'running', detail: `turn failed: ${e}` }); });
+  }
+
+  // ACP's (unstable) prompt result usage; cost only when the agent reported one
+  private emitUsage(u: any): void {
+    if (!u || typeof u !== 'object') return;
+    const n = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : 0);
+    const usage: Record<string, number> = {
+      inputTokens: n(u.inputTokens), outputTokens: n(u.outputTokens), cacheRead: n(u.cachedReadTokens),
+    };
+    if (this.cost !== null && this.cost !== this.costReported) {
+      usage.costUsd = Math.round((this.cost - this.costReported) * 1e6) / 1e6;
+      this.costReported = this.cost;
+    }
+    this.events.emit('output', { content: JSON.stringify({ usage }) });
   }
 
   answerPermission(reqId: string, verdict: 'allow' | 'deny'): void {

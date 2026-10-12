@@ -80,3 +80,21 @@ test('child exiting mid-turn ends the session and later sends do not hang', asyn
   await sleep(50);
   assert.deepEqual(ev.filter(([k]) => k === 'status').map(([, e]) => e.status), ['running', 'failed']);
 });
+
+test('a turn reports its tokens and OpenRouter cost as a usage block', async () => {
+  const s = new HermesDriver(process.execPath, ok, [fake]).start(sid, 'hermes', '/tmp', '{}');
+  const ev = collect(s);
+  try {
+  s.send('usage one');
+  await sleep(300);
+  s.send('usage two');
+  await sleep(300);
+  s.send('tokens only');
+  await sleep(300);
+  const us = ev.filter(([k, e]) => k === 'output' && e.content.includes('"usage"')).map(([, e]) => JSON.parse(e.content).usage);
+  assert.equal(us.length, 3);
+  assert.deepEqual(us[0], { inputTokens: 100, outputTokens: 50, cacheRead: 25, costUsd: 0.12 });
+  assert.equal(us[1].costUsd.toFixed(2), '0.12');   // the cost is cumulative; each turn reports its share
+  assert.deepEqual(us[2], { inputTokens: 20, outputTokens: 10, cacheRead: 0 });
+  } finally { s.kill(); }
+});

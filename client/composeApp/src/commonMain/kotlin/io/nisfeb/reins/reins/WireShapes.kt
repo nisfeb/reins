@@ -177,6 +177,13 @@ private fun parseOutputContent(content: String): OutputContent {
             t["diff"].asStr(), t["diffTruncated"].asBool() == true,
         )
     }
+    (o["usage"] as? JsonObject)?.let { u ->
+        val input = u["inputTokens"].asLong(); val out = u["outputTokens"].asLong()
+        if (input != null && out != null) return OutputContent.Usage(
+            input, out, u["cacheRead"].asLong() ?: 0,
+            (u["costUsd"] as? JsonPrimitive)?.takeIf { !it.isString }?.content?.toDoubleOrNull(),
+        )
+    }
     (o["toolResult"] as? JsonObject)?.let { r ->
         val id = r["id"].asStr(); val ok = r["ok"].asBool()
         if (id != null && ok != null) return OutputContent.ToolResult(

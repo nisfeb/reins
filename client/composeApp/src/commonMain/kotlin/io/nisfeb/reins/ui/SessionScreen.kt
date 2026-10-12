@@ -75,6 +75,8 @@ import io.nisfeb.reins.reins.SessionEvent
 import io.nisfeb.reins.reins.SentTurn
 import io.nisfeb.reins.reins.SessionUiState
 import io.nisfeb.reins.reins.modeLabel
+import io.nisfeb.reins.reins.sessionUsage
+import io.nisfeb.reins.reins.statusLine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -238,8 +240,9 @@ fun SessionScreen(
     val lines: List<Line> = buildList {
         var asked = false
         state.log.forEach { (seq, e) ->
-            val folded = ((e as? SessionEvent.Output)?.content as? OutputContent.ToolResult)?.id in called
-            if (folded) return@forEach
+            val c = (e as? SessionEvent.Output)?.content
+            // results fold into their call; usage sums into the status line
+            if ((c as? OutputContent.ToolResult)?.id in called || c is OutputContent.Usage) return@forEach
             if (e is SessionEvent.PermissionRequest && e.reqId == ask?.reqId) {
                 add(Line.Ask(e)); asked = true
             } else add(Line.Event(e, thumbs[seq].orEmpty()))
@@ -286,8 +289,9 @@ fun SessionScreen(
                 title = {
                     Column {
                         OneLine(title, style = MaterialTheme.typography.titleMedium)
-                        if (state.status.isNotBlank()) {
-                            OneLine(state.status, style = MaterialTheme.typography.labelSmall, color = TermDim)
+                        val status = statusLine(state.status, sessionUsage(state.log))
+                        if (status.isNotBlank()) {
+                            OneLine(status, style = MaterialTheme.typography.labelSmall, color = TermDim)
                         }
                     }
                 },
@@ -597,6 +601,7 @@ private fun EventLine(
             is OutputContent.ToolResult -> MessageRow(listOf("Copy" to c.text)) {
                 DimLine("  ⎿ ${c.text.lineSequence().firstOrNull().orEmpty()}")
             }
+            is OutputContent.Usage -> {}
             is OutputContent.Mode -> DimLine("· mode: ${modeLabel(c.mode)}")
             is OutputContent.Raw -> MessageRow(listOf("Copy" to c.json)) { DimLine("· ${c.json}") }
         }

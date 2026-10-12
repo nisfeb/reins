@@ -4,6 +4,7 @@
 import { createInterface } from 'node:readline';
 const out = m => process.stdout.write(JSON.stringify(m) + '\n');
 let nextId = 1000;
+let costTurns = 0;
 const waiting = new Map();
 const rl = createInterface({ input: process.stdin });
 rl.on('line', async line => {
@@ -30,6 +31,16 @@ rl.on('line', async line => {
       const r = await answer;
       chunk(`perm ${r.outcome.optionId}`);
     }
+    if (text.includes('usage')) {
+      // ACP (unstable): cumulative session cost on usage_update, tokens on the result
+      costTurns++;
+      out({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 's1',
+        update: { sessionUpdate: 'usage_update', used: 10, size: 100, cost: { amount: 0.12 * costTurns, currency: 'USD' } } } });
+      return out({ jsonrpc: '2.0', id: m.id, result: { stopReason: 'end_turn',
+        usage: { totalTokens: 175, inputTokens: 100, outputTokens: 50, cachedReadTokens: 25 } } });
+    }
+    if (text.includes('tokens')) return out({ jsonrpc: '2.0', id: m.id, result: { stopReason: 'end_turn',
+      usage: { totalTokens: 30, inputTokens: 20, outputTokens: 10 } } });
     out({ jsonrpc: '2.0', id: m.id, result: { stopReason: 'end_turn' } });
   }
 });
