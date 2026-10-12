@@ -419,8 +419,8 @@ private fun AskLine(req: SessionEvent.PermissionRequest, onAnswer: (String, Bool
             style = MaterialTheme.typography.bodyMedium)
         DisableSelection {
             Row {
-                TextButton(onClick = { onAnswer(req.reqId, true) }) { Text("[a] allow", color = TermAccent) }
-                TextButton(onClick = { onAnswer(req.reqId, false) }) { Text("[d] deny", color = TermWarn) }
+                TextButton(onClick = { onAnswer(req.reqId, true) }) { Text(if (isAltKeyShortcutSupported) "allow (Alt+A)" else "allow", color = TermAccent) }
+                TextButton(onClick = { onAnswer(req.reqId, false) }) { Text(if (isAltKeyShortcutSupported) "deny (Alt+D)" else "deny", color = TermWarn) }
             }
         }
     }

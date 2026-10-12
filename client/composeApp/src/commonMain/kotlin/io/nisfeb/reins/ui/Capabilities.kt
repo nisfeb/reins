@@ -16,3 +16,9 @@ expect val isTapToOpenMenuSupported: Boolean
  * newline and the Send button sends.
  */
 expect val isEnterToSendSupported: Boolean
+
+/**
+ * Whether Alt+A / Alt+D answer a permission prompt, so the buttons name
+ * them. Desktop: true. Android: false, the buttons say plain allow/deny.
+ */
+expect val isAltKeyShortcutSupported: Boolean
