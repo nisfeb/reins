@@ -721,6 +721,23 @@
       ==
   ==
 ::
+::  +user-turn: the %output content a host logs for a user's turn,
+::  {"user":"<text>"}. later fields (images) extend the object.
+::
+++  user-turn
+  |=  text=@t
+  ^-  @t
+  (en:json:html [%o (malt `(list [@t json])`~[['user' [%s text]]])])
+::  +is-user-turn: is this %output content a logged user turn?
+::
+++  is-user-turn
+  |=  content=@t
+  ^-  ?
+  =/  j  (de:json:html content)
+  ?~  j  |
+  ?.  ?=([%o *] u.j)  |
+  (~(has by p.u.j) 'user')
+::
 ::  +done-token: the completion contract. an assignee signals a task is
 ::  finished by writing this exact token in its output; the task-host detects
 ::  it (substring — output events are raw JSON blobs) and flips the task %done.

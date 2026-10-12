@@ -550,4 +550,71 @@
   ;<  caz=(list card)  bind:m
     (do-poke %reins-do !>(`do:sur`[~zod %set-mode s-sid 'plan']))
   (ex-equal !>((spits-mode caz)) !>(&))
+::  logged user turns (terminal brief part A)
+::
+::  the first %reins-update fact in caz, and its position in the list
+++  first-update
+  |=  caz=(list card)
+  ^-  (unit [idx=@ud upd=update:sur])
+  =/  i  0
+  |-
+  ?~  caz  ~
+  =*  c  i.caz
+  ?:  ?&  ?=([%give %fact * *] c)
+          =(%reins-update p.cage.p.c)
+      ==
+    `[i ;;(update:sur q.q.cage.p.c)]
+  $(caz t.caz, i +(i))
+::  the position of the first lick %spit in caz
+++  spit-idx
+  |=  caz=(list card)
+  ^-  (unit @ud)
+  =/  i  0
+  |-
+  ?~  caz  ~
+  ?:  ?=([%pass * %arvo %l %spit *] i.caz)  `i
+  $(caz t.caz, i +(i))
+++  test-send-turn-logs-user-before-spit
+  =/  txt=@t  (rap 3 ~['say "hi"' `@t`10 '<now>'])
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  *                bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  caz=(list card)  bind:m
+    (do-poke %reins-command !>(`command:sur`[%send-turn s-sid txt]))
+  =/  fu  (first-update caz)
+  =/  sp  (spit-idx caz)
+  ?>  ?=(^ fu)
+  ?>  ?=(^ sp)
+  ;<  ~  bind:m  (ex-equal !>((lth idx.u.fu u.sp)) !>(&))
+  ;<  ~  bind:m  (ex-equal !>(seq.upd.u.fu) !>(0))
+  ?>  ?=(%output -.event.upd.u.fu)
+  ;<  ~  bind:m
+    %+  ex-equal  !>((de:json:html content.event.upd.u.fu))
+    !>(`(unit json)``[%o (malt ~[['user' [%s txt]]])])
+  ::  the agent's reply lands after the logged turn
+  ;<  caz2=(list card)  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid '{"text":"hello"}')])
+  =/  fu2  (first-update caz2)
+  ?>  ?=(^ fu2)
+  (ex-equal !>(seq.upd.u.fu2) !>(1))
+::  a logged user turn quoting the done token (the loop's own prompt does)
+::  must not complete the task on the task-host's mirror.
+++  test-logged-user-turn-never-completes-task
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  *                bind:m  (do-load reins-agent `!>(state-with-remote-task))
+  ;<  *                bind:m  (do-arvo /tick [%behn %wake ~])
+  ;<  sav=vase         bind:m  get-save
+  =/  s  (saved-binding sav)
+  ?>  ?=(^ s)
+  =/  wir=wire  [%sess (scot %p controller.u.s) (scot %uv key.u.s) ~]
+  =/  turn=@t  (en:json:html [%o (malt ~[['user' [%s (cat 3 'when done output ' done-token:lib)]]])])
+  =/  upd=update:sur  [u.s 0 [%output turn]]
+  ;<  caz=(list card)  bind:m
+    (do-agent wir [~tyr %reins] %fact %reins-update !>(upd))
+  ;<  ~                bind:m  (ex-equal !>((faced-task-update caz)) !>(|))
+  ;<  sav2=vase        bind:m  get-save
+  (ex-equal !>((saved-status sav2)) !>(%open))
 --

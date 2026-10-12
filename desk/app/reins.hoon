@@ -718,10 +718,14 @@
       *
     ?.  (~(has by hosted) s)
       ~|  %no-such-session  !!
-    ?.  ?=(%up harness)
+    ::  =(), not ?=: narrowing harness would break the =^ on state below
+    ?.  =(%up harness)
       ~|  %harness-down  !!
-    :_  state
-    [(spit-req (en-harness-req:lib cmd))]~
+    =/  req=card  (spit-req (en-harness-req:lib cmd))
+    ?.  ?=(%send-turn -.cmd)  [~[req] state]
+    ::  log the user's turn first, so it sits before the agent's reply
+    =^  cards  state  (emit-event s [%output (user-turn:lib text.cmd)])
+    [(snoc cards req) state]
   ==
 ::  +handle-do: local poke (client/dojo) — controller role
 ::
@@ -851,6 +855,8 @@
   =/  th  task-host                          ::  local copy: don't pin state
   ?.  ?&(?=(^ th) =(our.bowl u.th))  `state
   ?.  ?=(%output -.e)  `state
+  ::  a logged user turn may quote the token (the loop's own prompt does)
+  ?:  (is-user-turn:lib content.e)  `state
   ?~  (find (trip done-token:lib) (trip content.e))  `state
   =/  hit=(unit task:reins)
     =/  all  ~(val by tasks)
