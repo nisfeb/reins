@@ -1,5 +1,6 @@
 package io.nisfeb.reins.reins
 
+import io.nisfeb.reins.urbit.asStr
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -16,6 +17,7 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 
 /**
@@ -75,6 +77,13 @@ data class SessionUiState(
     val error: String? = null,
 )
 
+/** What a session was started with, kept so Resume can repeat it. */
+data class StartInfo(val host: String, val cwd: String, val account: String?, val project: String?)
+
+/** The Claude session id to resume, only when the start is known and the session is dead. */
+fun resumeOffer(info: StartInfo?, status: String, log: List<Pair<Long, SessionEvent>>): String? =
+    if (info != null && status in setOf("orphaned", "failed")) claudeSessionId(log) else null
+
 /**
  * Observable state holder for reins sessions. Owns a [CoroutineScope] (its
  * dispatcher is injected so tests can drive it with a TestDispatcher);
@@ -120,6 +129,9 @@ class ReinsStore(
     private val _sessions = MutableStateFlow<Map<Sid, SessionUiState>>(emptyMap())
     val sessions: StateFlow<Map<Sid, SessionUiState>> = _sessions.asStateFlow()
 
+    private val _startInfo = MutableStateFlow<Map<Sid, StartInfo>>(emptyMap())
+    val startInfo: StateFlow<Map<Sid, StartInfo>> = _startInfo.asStateFlow()
+
     // Cluster tasks keyed by task id, and the task host/tick. Seeded by the
     // `/x/tasks` + `/x/task-host` scries and kept current by the `/tasks` feed.
     private val _tasks = MutableStateFlow<Map<String, Task>>(emptyMap())
@@ -159,6 +171,9 @@ class ReinsStore(
     fun startSession(host: String, agentId: String, cwd: String, opts: String = ""): Sid {
         val sid = Sid(controller, UvKey.random())
         nextExpected[sid] = 0L
+        val o = runCatching { Json.parseToJsonElement(opts) as? JsonObject }.getOrNull()
+        _startInfo.value = _startInfo.value +
+            (sid to StartInfo(host, cwd, o?.get("account").asStr(), o?.get("project").asStr()))
         _sessions.value = _sessions.value + (sid to SessionUiState())
         collectJobs[sid] = scope.launch {
             val flow = feed.openSession(sid) // suspends until subscribed (F2)

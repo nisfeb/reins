@@ -12,7 +12,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import io.nisfeb.reins.reins.ReinsApi
+import io.nisfeb.reins.reins.SessionUiState
 import io.nisfeb.reins.reins.Sid
+import io.nisfeb.reins.reins.resumeOffer
+import io.nisfeb.reins.reins.startOpts
 import io.nisfeb.reins.urbit.SessionStore
 import io.nisfeb.reins.urbit.UrbitSession
 import kotlinx.coroutines.CoroutineDispatcher
@@ -95,6 +98,7 @@ private fun LoggedIn(
     val inventoryByShip by store.inventoryByShip.collectAsState()
     val sessions by store.sessions.collectAsState()
     val dispatch by store.dispatch.collectAsState()
+    val startInfo by store.startInfo.collectAsState()
     val tasks by store.tasks.collectAsState()
     val taskHost by store.taskHost.collectAsState()
     val tasksError by store.tasksError.collectAsState()
@@ -166,25 +170,28 @@ private fun LoggedIn(
             onBack = { pop() },
         )
         is Screen.Session -> {
-        val st = sessions[s.sid]
-        val resumeId = st?.let { io.nisfeb.reins.reins.claudeSessionId(it.log) }
-        SessionScreen(
-            title = s.title,
-            state = st ?: io.nisfeb.reins.reins.SessionUiState(),
-            onResume = if (resumeId != null && st.status in setOf("orphaned", "failed")) {
-                {
-                    // The old cwd is not kept on the client, so "" lets the driver pick its default.
-                    val sid = store.startSession(s.host, "claude-code", "", io.nisfeb.reins.reins.startOpts(null, null, null, resumeId))
-                    push(Screen.Session(sid, s.host, "resume @ ${s.host}"))
-                }
-            } else null,
-            onSend = { store.sendTurn(s.sid, s.host, it) },
-            onAnswerPermission = { reqId, allow ->
-                store.answerPermission(s.sid, reqId, s.host, allow)
-            },
-            onEnd = { store.endSession(s.sid, s.host); pop() },
-            onBack = { pop() },
-        )
+            val st = sessions[s.sid]
+            val info = startInfo[s.sid]
+            val resumeId = st?.let { resumeOffer(info, it.status, it.log) }
+            SessionScreen(
+                title = s.title,
+                state = st ?: SessionUiState(),
+                onResume = if (resumeId != null && info != null) {
+                    {
+                        val sid = store.startSession(
+                            info.host, "claude-code", info.cwd,
+                            startOpts(info.account, info.project, null, resumeId),
+                        )
+                        push(Screen.Session(sid, info.host, "resume @ ${info.host}"))
+                    }
+                } else null,
+                onSend = { store.sendTurn(s.sid, s.host, it) },
+                onAnswerPermission = { reqId, allow ->
+                    store.answerPermission(s.sid, reqId, s.host, allow)
+                },
+                onEnd = { store.endSession(s.sid, s.host); pop() },
+                onBack = { pop() },
+            )
         }
     }
 }

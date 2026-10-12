@@ -245,12 +245,31 @@ class UiSmokeTest {
         var started: List<String>? = null
         setContent { NewSessionScreen(sample, {}, { h, a, c, o -> started = listOf(h, a, c, o) }, {}) }
         onNodeWithText("personal/reins").performClick()
-        onNodeWithText("Hermes (OpenRouter, costs money)").performClick()
+        onNodeWithText("Hermes (OpenRouter, \$1.20 today)").performClick()
         onNodeWithText("Start").performClick()
         onNodeWithText("OpenRouter today: \$1.20 of \$5.00 cap. Start?").assertExists()
         assertNull(started)
         onNodeWithText("Start Hermes").performClick()
         assertEquals("hermes", started?.get(1))
+    }
+
+    @Test fun staleHermesSelectionFallsBackToClaudeOnMachineWithoutHermes() = runComposeUiTest {
+        var started: List<String>? = null
+        setContent { NewSessionScreen(sample, {}, { h, a, c, o -> started = listOf(h, a, c, o) }, {}) }
+        onNodeWithText("personal/reins").performClick()
+        onNodeWithText("Hermes (OpenRouter, \$1.20 today)").performClick()
+        onNodeWithText("~dux: dirty, 2 unpushed").performClick()
+        onNodeWithText("Account").assertExists()
+        onNodeWithText("Start").performClick()
+        assertEquals(listOf("~dux", "claude-code", "/b/reins", """{"account":"work","project":"personal/reins"}"""), started)
+    }
+
+    @Test fun warningUsesStructuredFieldsAndFollowsSelection() = runComposeUiTest {
+        setContent { NewSessionScreen(sample, {}, { _, _, _, _ -> }, {}) }
+        onNodeWithText("personal/reins").performClick()
+        onNodeWithText("Warning: ~dux copy is dirty, 2 unpushed").assertExists()
+        onNodeWithText("~dux: dirty, 2 unpushed").performClick()
+        onNodeWithText("Warning: ~dux copy is dirty, 2 unpushed").assertDoesNotExist()
     }
 
     @Test fun hermesPromptShowsSpendAndBlocksOverCap() {

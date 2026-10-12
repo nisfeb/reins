@@ -65,15 +65,23 @@ fun NewSessionScreen(
                 }
             }
             p.machines.filter { it != machine && (it.dirty || it.ahead > 0 || it.behind > 0) }.forEach {
-                Text("Warning: ${it.ship} copy is ${it.reasons.filter { r -> r == "dirty" || r.endsWith("unpushed") || r.endsWith("behind") }.joinToString(", ")}",
-                     color = MaterialTheme.colorScheme.error)
+                val what = listOfNotNull(
+                    "dirty".takeIf { _ -> it.dirty },
+                    "${it.ahead} unpushed".takeIf { _ -> it.ahead > 0 },
+                    "${it.behind} behind".takeIf { _ -> it.behind > 0 },
+                )
+                Text("Warning: ${it.ship} copy is ${what.joinToString(", ")}", color = MaterialTheme.colorScheme.error)
             }
             Spacer(Modifier.height(12.dp))
             Text("Agent", style = MaterialTheme.typography.titleSmall)
-            Row(Modifier.clickable { hermes = false }) { RadioButton(selected = !hermes, onClick = { hermes = false }); Text("Claude Code") }
             val spend = dispatch.hermes.firstOrNull { it.ship == machine?.ship }
-            if (spend != null) Row(Modifier.clickable { hermes = true }) { RadioButton(selected = hermes, onClick = { hermes = true }); Text("Hermes (OpenRouter, costs money)") }
-            if (!hermes) {
+            val useHermes = hermes && spend != null
+            Row(Modifier.clickable { hermes = false }) { RadioButton(selected = !useHermes, onClick = { hermes = false }); Text("Claude Code") }
+            if (spend != null) {
+                val label = spend.todayCents?.let { "Hermes (OpenRouter, ${dollars(it)} today)" } ?: "Hermes (OpenRouter, costs money)"
+                Row(Modifier.clickable { hermes = true }) { RadioButton(selected = useHermes, onClick = { hermes = true }); Text(label) }
+            }
+            if (!useHermes) {
                 Spacer(Modifier.height(12.dp))
                 Text("Account", style = MaterialTheme.typography.titleSmall)
                 dispatch.accounts.forEach { a ->
@@ -87,7 +95,7 @@ fun NewSessionScreen(
             val m = machine
             Button(enabled = m != null, onClick = {
                 if (m == null) return@Button
-                if (hermes && spend != null) confirm = spend
+                if (useHermes) confirm = spend
                 else onStart(m.ship, "claude-code", m.path, startOpts(account, p.name, null, null))
             }) { Text("Start") }
         }

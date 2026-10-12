@@ -10,6 +10,9 @@ import io.nisfeb.reins.reins.ReinsStore
 import io.nisfeb.reins.reins.SessionEvent
 import io.nisfeb.reins.reins.SessionFeed
 import io.nisfeb.reins.reins.SessionUpdate
+import io.nisfeb.reins.reins.StartInfo
+import io.nisfeb.reins.reins.resumeOffer
+import io.nisfeb.reins.reins.startOpts
 import io.nisfeb.reins.reins.Sid
 import io.nisfeb.reins.reins.Task
 import io.nisfeb.reins.reins.TaskHost
@@ -137,6 +140,28 @@ class ReinsStoreTest {
 
     private fun TestScope.newStore(feed: SessionFeed) =
         ReinsStore(feed, testDispatcher(), controller)
+
+    @Test
+    fun startSessionRemembersCwdAndOpts() = runTest {
+        val store = newStore(FakeFeed())
+        val sid = store.startSession("~bus", "claude-code", "/work/x", startOpts("work", "p/x", "opus", null))
+        advanceUntilIdle()
+        assertEquals(StartInfo("~bus", "/work/x", "work", "p/x"), store.startInfo.value[sid])
+        val bare = store.startSession("~bus", "a1", "/tmp")
+        assertEquals(StartInfo("~bus", "/tmp", null, null), store.startInfo.value[bare])
+        store.dispose()
+    }
+
+    @Test
+    fun resumeOfferGate() {
+        val info = StartInfo("~bus", "/w", "work", "p/x")
+        val log = listOf(0L to SessionEvent.Output(OutputContent.Raw("""{"claudeSession":"abc"}""")))
+        assertEquals("abc", resumeOffer(info, "orphaned", log))
+        assertEquals("abc", resumeOffer(info, "failed", log))
+        assertNull(resumeOffer(info, "running", log))
+        assertNull(resumeOffer(null, "orphaned", log))
+        assertNull(resumeOffer(info, "orphaned", emptyList()))
+    }
 
     @Test
     fun inOrderUpdatesAppend() = runTest {
