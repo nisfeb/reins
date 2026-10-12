@@ -57,6 +57,9 @@ interface SessionFeed {
     suspend fun deleteTask(id: String) {}
     suspend fun setTaskHost(host: String?) {}
     suspend fun setTick(interval: String?) {}
+
+    /** Fleet dispatch ranking from `/x/dispatch`. */
+    suspend fun dispatch(): Dispatch = Dispatch(emptyList(), emptyList(), emptyList())
 }
 
 /**
@@ -104,6 +107,13 @@ class ReinsStore(
     private val _devices = MutableStateFlow<List<Device>>(emptyList())
     val devices: StateFlow<List<Device>> = _devices.asStateFlow()
 
+    private val _dispatch = MutableStateFlow<Dispatch?>(null)
+    val dispatch: StateFlow<Dispatch?> = _dispatch.asStateFlow()
+
+    fun refreshDispatch() {
+        scope.launch { runCatching { feed.dispatch() }.onSuccess { _dispatch.value = it } }
+    }
+
     private val _inventoryByShip = MutableStateFlow<Map<String, List<AgentDesc>>>(emptyMap())
     val inventoryByShip: StateFlow<Map<String, List<AgentDesc>>> = _inventoryByShip.asStateFlow()
 
@@ -146,13 +156,13 @@ class ReinsStore(
      * poke PUT cannot beat the subscribe PUT onto the wire — [openSession]
      * suspends until the subscribe is registered.
      */
-    fun startSession(host: String, agentId: String, cwd: String): Sid {
+    fun startSession(host: String, agentId: String, cwd: String, opts: String = ""): Sid {
         val sid = Sid(controller, UvKey.random())
         nextExpected[sid] = 0L
         _sessions.value = _sessions.value + (sid to SessionUiState())
         collectJobs[sid] = scope.launch {
             val flow = feed.openSession(sid) // suspends until subscribed (F2)
-            feed.do_(host, startSession(sid, agentId, cwd, "")) // poke only after
+            feed.do_(host, startSession(sid, agentId, cwd, opts)) // poke only after
             flow
                 .catch { e -> // F4: surface SSE drops instead of freezing silently
                     update(sid) { it.copy(error = "feed error: ${e.message ?: e::class.simpleName}") }

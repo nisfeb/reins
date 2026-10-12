@@ -2,6 +2,8 @@ package io.nisfeb.reins
 
 import io.nisfeb.reins.reins.Assignee
 import io.nisfeb.reins.reins.Device
+import io.nisfeb.reins.reins.Dispatch
+import io.nisfeb.reins.reins.ProjectChoice
 import io.nisfeb.reins.reins.LogEntry
 import io.nisfeb.reins.reins.OutputContent
 import io.nisfeb.reins.reins.ReinsStore
@@ -24,6 +26,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Test
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.test.assertEquals
@@ -37,9 +40,10 @@ class ReinsStoreTest {
     private val sid = Sid(controller, "0v3.abcde.fghij")
 
     /** Records the call order and lets the test drive the per-session feed flow. */
-    private class FakeFeed : SessionFeed {
+    private open class FakeFeed : SessionFeed {
         val feed = MutableSharedFlow<SessionUpdate>(extraBufferCapacity = 64)
         val calls = mutableListOf<String>()
+        val pokes = mutableListOf<JsonObject>()
         var logResponse: (Long) -> List<LogEntry> = { emptyList() }
         var deviceResponse: List<Device> = emptyList()
 
@@ -62,6 +66,7 @@ class ReinsStoreTest {
         override suspend fun do_(host: String, command: JsonObject) {
             if (!subscribed) pokeBeforeSubscribe = true
             calls.add("do_")
+            pokes.add(command)
         }
 
         override suspend fun admin(action: String, ship: String) {
@@ -545,5 +550,22 @@ class ReinsStoreTest {
         assertEquals("~m30", store.taskHost.value?.tick)
         assertTrue("setTick(~m30)" in feed.calls, feed.calls.toString())
         store.dispose()
+    }
+
+    @Test
+    fun refreshDispatchLoadsFromFeed() = runTest {
+        val want = Dispatch(listOf(ProjectChoice("p", emptyList())), emptyList(), emptyList())
+        val feed = object : FakeFeed() { override suspend fun dispatch() = want }
+        val store = newStore(feed)
+        store.refreshDispatch(); advanceUntilIdle()
+        assertEquals(want, store.dispatch.value)
+    }
+
+    @Test
+    fun startSessionPassesOpts() = runTest {
+        val feed = FakeFeed()
+        val store = newStore(feed)
+        store.startSession("~fus", "claude-code", "/p", """{"account":"work"}"""); advanceUntilIdle()
+        assertEquals("""{"account":"work"}""", feed.pokes.last()["opts"]!!.jsonPrimitive.content)
     }
 }

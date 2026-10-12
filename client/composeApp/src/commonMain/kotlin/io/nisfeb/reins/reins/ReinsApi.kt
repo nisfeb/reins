@@ -145,6 +145,8 @@ class ReinsApi(private val session: UrbitSession) : SessionFeed {
             channel.scry("reins", "/session/${sid.controller}/${sid.key}/log/$from"),
         )
 
+    override suspend fun dispatch(): Dispatch = parseDispatch(channel.scry("reins", "/dispatch"))
+
     override suspend fun tasks(): List<Task> =
         parseTasks(channel.scry("reins", "/tasks"))
 

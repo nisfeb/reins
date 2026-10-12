@@ -1,6 +1,13 @@
 package io.nisfeb.reins
 
+import io.nisfeb.reins.reins.AccountRank
 import io.nisfeb.reins.reins.Assignee
+import io.nisfeb.reins.reins.Dispatch
+import io.nisfeb.reins.reins.HermesSpend
+import io.nisfeb.reins.reins.MachineRank
+import io.nisfeb.reins.reins.claudeSessionId
+import io.nisfeb.reins.reins.parseDispatch
+import io.nisfeb.reins.reins.startOpts
 import io.nisfeb.reins.reins.OutputContent
 import io.nisfeb.reins.reins.SessionEvent
 import io.nisfeb.reins.reins.Sid
@@ -416,5 +423,35 @@ class WireShapesTest {
         val th = parseTaskHost(Json.parseToJsonElement("""[1,2]"""))
         assertNull(th.host)
         assertNull(th.tick)
+    }
+
+    @Test fun parseDispatchReadsAllThreeLists() {
+        val j = Json.parseToJsonElement("""
+          {"projects":[{"name":"personal/reins","machines":[{"ship":"~fus","path":"/p","branch":"master",
+            "dirty":true,"ahead":2,"behind":0,"reasons":["dirty","2 unpushed"]}]}],
+           "accounts":[{"account":"work","worst":12,"limited":false,"reasons":["12% used"]}],
+           "hermes":[{"ship":"~fus","todayCents":120,"capCents":500,"remainingCents":null}]}""")
+        val d = parseDispatch(j)
+        assertEquals("personal/reins", d.projects[0].name)
+        assertEquals(MachineRank("~fus", "/p", "master", true, 2, 0, listOf("dirty", "2 unpushed")), d.projects[0].machines[0])
+        assertEquals(AccountRank("work", 12, false, listOf("12% used")), d.accounts[0])
+        assertEquals(HermesSpend("~fus", 120, 500, null), d.hermes[0])
+    }
+
+    @Test fun parseDispatchDegradesOnGarbage() {
+        val d = parseDispatch(Json.parseToJsonElement("""{"projects":[{"name":1}],"accounts":"x"}"""))
+        assertEquals(Dispatch(emptyList(), emptyList(), emptyList()), d)
+    }
+
+    @Test fun startOptsOmitsNulls() {
+        assertEquals("""{"account":"work","project":"personal/reins"}""", startOpts("work", "personal/reins", null, null))
+        assertEquals("""{"resume":"s1"}""", startOpts(null, null, null, "s1"))
+    }
+
+    @Test fun claudeSessionIdFindsTheLoggedId() {
+        val log = listOf(0L to SessionEvent.Output(OutputContent.Raw("""{"claudeSession":"sess-1"}""")),
+                         1L to SessionEvent.Output(OutputContent.Text("hi")))
+        assertEquals("sess-1", claudeSessionId(log))
+        assertEquals(null, claudeSessionId(emptyList()))
     }
 }

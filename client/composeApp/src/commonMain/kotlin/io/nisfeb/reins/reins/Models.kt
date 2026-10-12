@@ -110,3 +110,14 @@ object UvKey {
         repeat(5) { append(ALPHABET[Random.nextInt(ALPHABET.length)]) }
     }
 }
+
+/** One machine that holds a project, best first. From `/x/dispatch`. */
+data class MachineRank(
+    val ship: String, val path: String, val branch: String,
+    val dirty: Boolean, val ahead: Long, val behind: Long, val reasons: List<String>,
+)
+data class ProjectChoice(val name: String, val machines: List<MachineRank>)
+data class AccountRank(val account: String, val worst: Long, val limited: Boolean, val reasons: List<String>)
+/** OpenRouter spend on a host that offers Hermes, in cents. Nulls mean no read yet. */
+data class HermesSpend(val ship: String, val todayCents: Long?, val capCents: Long?, val remainingCents: Long?)
+data class Dispatch(val projects: List<ProjectChoice>, val accounts: List<AccountRank>, val hermes: List<HermesSpend>)

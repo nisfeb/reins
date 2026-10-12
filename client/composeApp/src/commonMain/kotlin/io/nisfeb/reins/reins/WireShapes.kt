@@ -1,5 +1,6 @@
 package io.nisfeb.reins.reins
 
+import io.nisfeb.reins.urbit.asBool
 import io.nisfeb.reins.urbit.asLong
 import io.nisfeb.reins.urbit.asStr
 import kotlinx.serialization.json.Json
@@ -281,3 +282,56 @@ fun parseTaskHost(el: JsonElement): TaskHost {
     val o = el.obj() ?: return TaskHost(null, null)
     return TaskHost(o["host"].asStr(), o["tick"].asStr())
 }
+
+// ---------------------------------------------------------------------------
+// Fleet dispatch
+// ---------------------------------------------------------------------------
+
+private fun strings(el: JsonElement?): List<String> =
+    (el as? JsonArray)?.mapNotNull { it.asStr() } ?: emptyList()
+
+fun parseDispatch(el: JsonElement?): Dispatch {
+    val o = el as? JsonObject ?: return Dispatch(emptyList(), emptyList(), emptyList())
+    val projects = (o["projects"] as? JsonArray)?.mapNotNull { p ->
+        val po = p as? JsonObject ?: return@mapNotNull null
+        val name = po["name"].asStr() ?: return@mapNotNull null
+        val machines = (po["machines"] as? JsonArray)?.mapNotNull { m ->
+            val mo = m as? JsonObject ?: return@mapNotNull null
+            MachineRank(
+                ship = mo["ship"].asStr() ?: return@mapNotNull null,
+                path = mo["path"].asStr() ?: return@mapNotNull null,
+                branch = mo["branch"].asStr() ?: "",
+                dirty = mo["dirty"].asBool() ?: false,
+                ahead = mo["ahead"].asLong() ?: 0, behind = mo["behind"].asLong() ?: 0,
+                reasons = strings(mo["reasons"]),
+            )
+        } ?: emptyList()
+        ProjectChoice(name, machines)
+    } ?: emptyList()
+    val accounts = (o["accounts"] as? JsonArray)?.mapNotNull { a ->
+        val ao = a as? JsonObject ?: return@mapNotNull null
+        AccountRank(ao["account"].asStr() ?: return@mapNotNull null, ao["worst"].asLong() ?: 0,
+                    ao["limited"].asBool() ?: false, strings(ao["reasons"]))
+    } ?: emptyList()
+    val hermes = (o["hermes"] as? JsonArray)?.mapNotNull { h ->
+        val ho = h as? JsonObject ?: return@mapNotNull null
+        HermesSpend(ho["ship"].asStr() ?: return@mapNotNull null,
+                    ho["todayCents"].asLong(), ho["capCents"].asLong(), ho["remainingCents"].asLong())
+    } ?: emptyList()
+    return Dispatch(projects, accounts, hermes)
+}
+
+/** Session opts for a dispatched start. Null fields are left out. */
+fun startOpts(account: String?, project: String?, model: String?, resume: String?): String = buildJsonObject {
+    account?.let { put("account", it) }
+    project?.let { put("project", it) }
+    model?.let { put("model", it) }
+    resume?.let { put("resume", it) }
+}.toString()
+
+/** The Claude session id the harness logged, if any (for Resume). */
+fun claudeSessionId(log: List<Pair<Long, SessionEvent>>): String? =
+    log.firstNotNullOfOrNull { (_, e) ->
+        val raw = ((e as? SessionEvent.Output)?.content as? OutputContent.Raw)?.json ?: return@firstNotNullOfOrNull null
+        runCatching { (Json.parseToJsonElement(raw) as? JsonObject)?.get("claudeSession").asStr() }.getOrNull()
+    }
