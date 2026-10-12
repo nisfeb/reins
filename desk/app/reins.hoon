@@ -8,16 +8,6 @@
 /+  lib=reins, default-agent, dbug
 |%
 +$  versioned-state  $%(state-0 state-1 state-2 state-3 state-4)
-::  the project-info and host-report shapes state-3 stored, before last
-+$  project-info-3  [name=@t path=@t branch=@t dirty=? ahead=@ud behind=@ud]
-+$  host-report-3
-  $:  agents=(list agent-desc:reins)
-      machine=(unit machine-report:reins)
-      projects=(list project-info-3)
-      usage=(map @t account-usage:reins)
-      spend=(unit spend:reins)
-      at=@da
-  ==
 +$  state-0
   $:  %0
       allow=(set ship)
@@ -74,8 +64,8 @@
       tick=(unit @dr)
       tasks=(map task-id:reins task:reins)
       tick-timer=(unit @da)
-      own=host-report-3
-      reports=(map ship host-report-3)
+      own=host-report-3:reins
+      reports=(map ship host-report-3:reins)
   ==
 ::  state-4: projects carry their last commit time
 +$  state-4
@@ -126,9 +116,9 @@
         %4  u.old
         %3
       =/  up
-        |=  hr=host-report-3
+        |=  hr=host-report-3:reins
         ^-  host-report:reins
-        hr(projects (turn projects.hr |=(p=project-info-3 [name.p path.p branch.p dirty.p ahead.p behind.p *@da])))
+        hr(projects (turn projects.hr |=(p=project-info-3:reins [name.p path.p branch.p dirty.p ahead.p behind.p *@da])))
       u.old(- %4, own (up own.u.old), reports (~(run by reports.u.old) up))
         %2
       :*  %4
@@ -463,7 +453,10 @@
     ::
         %kick
       ?.  (~(has by devices) u.who)  `this
-      [[(watch-report:hc u.who)]~ this]
+      ::  re-watch after a pause, not at once: a peer that keeps kicking
+      ::  (crashing on our facts, say) would otherwise loop forever
+      :_  this
+      [%pass [%rep-retry i.t.wire ~] %arvo %b %wait (add now.bowl ~s10)]~
     ::
         %watch-ack
       ?~  p.sign  `this
@@ -509,6 +502,13 @@
     ?~  sid.u.pend  `this
     =^  cards  state  (fail-mirror:hc u.sid.u.pend 'host unreachable (timeout)')
     [cards this]
+  ?:  ?=([%rep-retry @ ~] wire)
+    ?.  ?=([%behn %wake *] sign)  `this
+    =/  who  (slaw %p i.t.wire)
+    ?~  who  `this
+    ?.  (~(has by devices) u.who)  `this    ::  disallowed meanwhile
+    ?:  (~(has by wex.bowl) [[%rep i.t.wire ~] u.who %reins])  `this
+    [[(watch-report:hc u.who)]~ this]
   ?:  ?=([%tick ~] wire)
     ?.  ?=([%behn %wake *] sign)  `this
     ?^  error.sign

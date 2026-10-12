@@ -12,8 +12,9 @@
 ::    the crash, not an accidentally-undue task.
 ::
 /-  sur=reins
-/+  *test-agent, lib=reins
+/+  *test-agent, lib=reins, test
 /=  reins-agent  /app/reins
+/=  report-mark  /mar/reins/report
 |%
 ::  state-2-replica: structural copy of app/reins.hoon's state-2 (its mold is
 ::  internal), built here and fed to +on-load via the soft-cast path.
@@ -661,4 +662,32 @@
   =/  want=(list project-info:sur)  ~[['personal/reins' '/p' 'master' | 1 0 *@da]]
   ;<  ~  bind:m  (ex-equal !>(want) !>(projects.own.st))
   (ex-equal !>(want) !>(projects:(~(got by reports.st) ~nec)))
+::  mixed desk versions: a lagging ship's old-shape report (projects
+::  without last) still converts, with last=*@da
+++  test-report-mark-accepts-old-shape
+  =/  old=host-report-3  [~ ~ ~[['p' '/p' 'm' | 1 0]] ~ ~ ~2026.1.1]
+  =/  new=host-report:sur  [~ ~ ~[['p' '/p' 'm' | 1 0 ~2026.2.2]] ~ ~ ~2026.1.1]
+  =/  grab  ~(grab report-mark *host-report:sur)
+  ;:  weld
+    %+  expect-eq:test
+      !>  `host-report:sur`[~ ~ ~[['p' '/p' 'm' | 1 0 *@da]] ~ ~ ~2026.1.1]
+      !>  (noun:grab old)
+    (expect-eq:test !>(new) !>((noun:grab new)))
+  ==
+::  a kicked /rep watch retries on a timer, not with an instant re-watch
+++  test-rep-kick-retries-on-a-timer
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
+  ;<  caz=(list card)  bind:m  (do-agent /rep/~nec [~nec %reins] %kick ~)
+  ;<  ~  bind:m  (ex-equal !>(&) !>(=(~ (skim caz watches-rep-nec))))
+  ;<  ~  bind:m
+    %+  ex-equal  !>(&)
+    !>  %+  lien  caz
+        |=  c=card
+        ?.  ?=([%pass * %arvo %b %wait *] c)  |
+        =([%rep-retry '~nec' ~] p.c)
+  ;<  caz2=(list card)  bind:m  (do-arvo /rep-retry/~nec [%behn %wake ~])
+  (ex-equal !>(&) !>((lien caz2 watches-rep-nec)))
 --

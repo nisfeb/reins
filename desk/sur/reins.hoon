@@ -82,6 +82,16 @@
       [%usage account-usage]
       [%spend spend]
   ==
+::  project-info and host-report before last (state-3, older desks)
++$  project-info-3  [name=@t path=@t branch=@t dirty=? ahead=@ud behind=@ud]
++$  host-report-3
+  $:  agents=(list agent-desc)
+      machine=(unit machine-report)
+      projects=(list project-info-3)
+      usage=(map @t account-usage)
+      spend=(unit spend)
+      at=@da
+  ==
 ::  everything one host has reported, newest value per kind
 +$  host-report
   $:  agents=(list agent-desc)
