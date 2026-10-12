@@ -48,6 +48,48 @@ test('no account means the first; resume is passed through', async () => {
   assert.equal(seen[0].resume, 'sess-9');
 });
 
+test('after a turn, plan usage from the SDK usage call becomes usage events', async () => {
+  const q = ({ prompt }: any) => {
+    const gen: any = (async function* () {
+      for await (const _m of prompt) { yield { type: 'result', subtype: 'success' }; return; }
+    })();
+    gen.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET = async () => ({
+      rate_limits_available: true,
+      rate_limits: {
+        five_hour: { utilization: 3, resets_at: '2026-10-12T20:00:00+00:00', locked_reason: null },
+        seven_day: { utilization: 100, resets_at: '2026-10-16T04:00:00+00:00', locked_reason: null },
+        seven_day_opus: null,
+      },
+    });
+    return gen;
+  };
+  const s = new ClaudeCodeDriver(accounts, q as any).start(sid, 'claude-code', '/tmp', JSON.stringify({ account: 'work' }));
+  const ev = collect(s);
+  s.send('hi');
+  await sleep(50);
+  const us = ev.filter(([k]) => k === 'usage').map(([, e]) => e);
+  assert.deepEqual(us.map(u => [u.account, u.info.rateLimitType, u.info.utilization, u.info.status, u.info.resetsAt]), [
+    ['work', 'five_hour', 0.03, 'allowed', Date.parse('2026-10-12T20:00:00Z') / 1000],
+    ['work', 'seven_day', 1, 'rejected', Date.parse('2026-10-16T04:00:00Z') / 1000],
+  ]);
+});
+
+test('a failing or missing usage call is ignored', async () => {
+  const q = ({ prompt }: any) => {
+    const gen: any = (async function* () {
+      for await (const _m of prompt) { yield { type: 'result', subtype: 'success' }; return; }
+    })();
+    gen.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET = async () => { throw new Error('gone'); };
+    return gen;
+  };
+  const s = new ClaudeCodeDriver(accounts, q as any).start(sid, 'claude-code', '/tmp', '{}');
+  const ev = collect(s);
+  s.send('hi');
+  await sleep(50);
+  assert.ok(ev.some(([k, e]) => k === 'status' && e.detail === 'turn done'));
+  assert.ok(!ev.some(([k]) => k === 'usage'));
+});
+
 test('unknown account fails the session', async () => {
   const d = new ClaudeCodeDriver(accounts, fakeQuery([]) as any);
   const s = d.start(sid, 'claude-code', '/tmp', JSON.stringify({ account: 'nope' }));

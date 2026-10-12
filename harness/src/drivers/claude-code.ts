@@ -107,6 +107,7 @@ class ClaudeCodeSession implements DriverSession {
           const ok = message.subtype === 'success';
           this.events.emit('status', { status: 'running',
             detail: ok ? 'turn done' : `turn failed: ${message.subtype}` });
+          void this.reportPlanUsage(response, account.id);
         }
       }
       // input closed or generator finished
@@ -121,6 +122,29 @@ class ClaudeCodeSession implements DriverSession {
         resolve({ behavior: 'deny', message: 'session ended' });
       }
       this.pendingPerms.clear();
+    }
+  }
+
+  // rate_limit_event carries utilization only on warnings (seen live
+  // 2026-10-12), so after each turn read the plan windows from the SDK's
+  // usage call. ponytail: that call is marked experimental; if it goes
+  // away or throws, usage falls back to rate_limit_event alone.
+  private async reportPlanUsage(response: unknown, account: string): Promise<void> {
+    const call = (response as any)?.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET;
+    if (typeof call !== 'function') return;
+    let u: any;
+    try { u = await call.call(response); } catch { return; }
+    if (!u?.rate_limits_available || !u.rate_limits) return;
+    for (const w of ['five_hour', 'seven_day', 'seven_day_opus', 'seven_day_sonnet']) {
+      const r = u.rate_limits[w];
+      if (!r || typeof r.utilization !== 'number') continue;
+      const resets = Date.parse(r.resets_at ?? '');
+      this.events.emit('usage', { account, info: {
+        status: r.locked_reason || r.utilization >= 100 ? 'rejected' : r.utilization >= 80 ? 'allowed_warning' : 'allowed',
+        rateLimitType: w,
+        utilization: r.utilization / 100,
+        ...(Number.isFinite(resets) ? { resetsAt: resets / 1000 } : {}),
+      } });
     }
   }
 
