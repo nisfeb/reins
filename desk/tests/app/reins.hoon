@@ -31,6 +31,23 @@
       tasks=(map task-id:sur task:sur)
       tick-timer=(unit @da)
   ==
+::  state-3-replica: the same for state-3.
++$  state-3-replica
+  $:  %3
+      allow=(set ship)
+      harness=?(%up %down)
+      inventory=(list agent-desc:sur)
+      hosted=(map sid:sur session:sur)
+      devices=(map ship device:sur)
+      mirrored=(map sid:sur session:sur)
+      pending=(map @uv [ship=ship sid=(unit sid:sur) deadline=@da])
+      task-host=(unit ship)
+      tick=(unit @dr)
+      tasks=(map task-id:sur task:sur)
+      tick-timer=(unit @da)
+      own=host-report:sur
+      reports=(map ship host-report:sur)
+  ==
 ::  one open task assigned to ~zod (== our in the test bowl) / agent echo.
 ++  a-task
   ^-  task:sur
@@ -138,6 +155,13 @@
       (~(put by *(map task-id:sur task:sur)) `@uv`0v1 rt)
       ~                                              ::  tick-timer
   ==
+::  is a card the /rep/~nec watch of ~nec's /report? (a ?= pattern cannot
+::  hold the wire's '~nec' cord, so the wire is compared by value)
+++  watches-rep-nec
+  |=  c=card
+  ^-  ?
+  ?.  ?=([%pass * %agent [@ %reins] %watch [%report ~]] c)  |
+  &(=([%rep '~nec' ~] p.c) =(~nec ship.q.c))
 ::  a harness envelope carrying an %output h-event for [sid] — what the lick
 ::  socket delivers when a local agent prints something.
 ++  output-env
@@ -163,7 +187,7 @@
 ++  saved-status
   |=  sav=vase
   ^-  task-status:sur
-  =/  st  ((soft state-2-replica) q.sav)
+  =/  st  ((soft state-3-replica) q.sav)
   ?~  st  !!
   status:(~(got by tasks.u.st) `@uv`0v1)
 ::  did a card fact a task-update? fail-mirror facts the unbound task only when
@@ -197,7 +221,7 @@
 ++  saved-binding
   |=  sav=vase
   ^-  (unit sid:sur)
-  =/  st  ((soft state-2-replica) q.sav)
+  =/  st  ((soft state-3-replica) q.sav)
   ?~  st  !!
   session:(~(got by tasks.u.st) `@uv`0v1)
 ::  did the wake drive the task? a drive emits a lick %spit (start-session).
@@ -371,4 +395,107 @@
   ;<  sav2=vase        bind:m  get-save
   ;<  ~                bind:m  (ex-equal !>((saved-status sav2)) !>(%done))
   (ex-equal !>((saved-binding sav2)) !>(~))
+::  a harness envelope carrying a report event
+++  report-env
+  |=  [kind=@t body=json]
+  ^-  @t
+  %-  en:json:html
+  %-  pairs:enjs:format
+  :~  ['v' [%n '1']]  ['id' s+'r1']  ['kind' s+'event']
+      :-  'body'
+      (pairs:enjs:format ~[['type' s+'report'] ['kind' s+kind] ['body' body]])
+  ==
+++  a-project
+  ^-  json
+  %-  pairs:enjs:format
+  :~  ['name' s+'personal/reins']  ['path' s+'/p/reins']  ['branch' s+'master']
+      ['dirty' b+|]  ['ahead' (numb:enjs:format 0)]  ['behind' (numb:enjs:format 0)]
+  ==
+++  a-host-report
+  ^-  host-report:sur
+  %*  .  *host-report:sur
+    projects  ~[['personal/reins' '/p/reins' 'master' | 0 0]]
+    at        ~2026.1.1
+  ==
+::  the dispatch scry's project names
+++  dispatch-names
+  |=  res=(unit (unit cage))
+  ^-  (list @t)
+  ?>  ?=([~ ~ %json *] res)
+  =/  j  !<(json q.u.u.res)
+  ?>  ?=([%o *] j)
+  =/  ps  (~(got by p.j) 'projects')
+  ?>  ?=([%a *] ps)
+  %+  turn  p.ps
+  |=  p=json
+  ?>  ?=([%o *] p)
+  =/  n  (~(got by p.p) 'name')
+  ?>(?=([%s *] n) p.n)
+::  a harness report updates own state and facts /report
+++  test-harness-report-facts-and-stores
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  caz=(list card)  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (report-env 'projects' [%a ~[a-project]])])
+  ;<  ~  bind:m
+    %+  ex-equal  !>(&)
+    !>  %+  lien  caz
+        |=(c=card ?=([%give %fact [[%report ~] ~] %reins-report *] c))
+  ;<  sav=vase  bind:m  get-save
+  =/  st  !<(state-3-replica sav)
+  (ex-equal !>(1) !>((lent projects.own.st)))
+::  an allowed ship watching /report gets the current report at once
+++  test-report-watch-replays
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  *                bind:m  (do-poke %noun !>([%allow ~nec]))
+  ;<  caz=(list card)  bind:m  ((do-as ~nec) (do-watch /report))
+  (ex-equal !>(&) !>(?=([[%give %fact ~ %reins-report *] ~] caz)))
+::  a known device's report fact lands in /x/dispatch
+++  test-report-fact-reaches-dispatch
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~nec]))
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
+  ;<  *  bind:m
+    (do-agent /inv/~nec [~nec %reins] %fact %reins-inventory !>(`inventory-update:sur`[%up ~]))
+  ;<  *  bind:m
+    (do-agent /rep/~nec [~nec %reins] %fact %reins-report !>(a-host-report))
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/dispatch)
+  (ex-equal !>(`(list @t)`~['personal/reins']) !>((dispatch-names res)))
+::  a fact from a ship we no longer watch is dropped
+++  test-report-fact-unknown-device-ignored
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *          bind:m  (do-init %reins reins-agent)
+  ;<  *          bind:m  (do-poke %noun !>([%watch-device ~nec]))
+  ;<  sav0=vase  bind:m  get-save
+  =/  st0  !<(state-3-replica sav0)
+  ;<  *          bind:m  (do-load reins-agent `!>(st0(devices ~)))
+  ;<  *          bind:m
+    (do-agent /rep/~nec [~nec %reins] %fact %reins-report !>(a-host-report))
+  ;<  sav=vase   bind:m  get-save
+  (ex-equal !>(*(map ship host-report:sur)) !>(reports:!<(state-3-replica sav)))
+::  watch-device subscribes to the device's /report too
+++  test-watch-device-watches-report
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  caz=(list card)  bind:m  (do-poke %noun !>([%watch-device ~nec]))
+  %+  ex-equal  !>(&)
+  !>  %+  lien  caz
+      watches-rep-nec
+::  upgrading from state 2 re-watches /report on every known device
+++  test-load-2-watches-reports
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  =/  old  (state-with %up)
+  =.  devices.old  (malt ~[[~nec [& %up]]])
+  ;<  caz=(list card)  bind:m  (do-load reins-agent `!>(old))
+  %+  ex-equal  !>(&)
+  !>  (lien caz watches-rep-nec)
 --

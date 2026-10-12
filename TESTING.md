@@ -112,12 +112,6 @@ On a ship without `%reins` it types `|new-desk %reins` and `|mount
 `|install our %reins` when the agent is not running, and waits for the
 lick socket. It refuses a pier outside `~/fleet/piers`.
 
-`desk/sys.kelvin` says `[%zuse 409]`, and the fleet's kernel is 408: a
-desk without its kernel's kelvin does not run. The copy on the ship gets
-the ship's own kelvin line added after the repo's; the repo's file is
-left as it is. Adding `[%zuse 408]` to `desk/sys.kelvin` is the real fix,
-for every ship on the current kernel.
-
 ## Looking inside
 
 ```sh

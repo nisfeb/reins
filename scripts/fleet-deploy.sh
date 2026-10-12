@@ -12,10 +12,6 @@
 # first time, and waits for the agent to run and its lick socket
 # (<pier>/.urb/dev/reins/reins.sock) to appear.
 #
-# desk/sys.kelvin says [%zuse 409]; the fleet's kernel is 408, which would
-# not run the desk. The copy on the ship gets the ship's own kelvin line
-# added (the repo's file is left alone): see TESTING.md.
-#
 #   --test-desk  make and mount %reins-test, then hoon-test.sh setup
 #
 # Refuses a pier outside ~/fleet/piers, so it never writes to the old dev
@@ -23,7 +19,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 die() { echo "fleet-deploy: $*" >&2; exit 1; }
-(($# >= 1)) || { sed -n '2,22p' "$0"; exit 2; }
+(($# >= 1)) || { sed -n '2,19p' "$0"; exit 2; }
 pier=${1%/}; shift
 testdesk=''
 for a in "$@"; do
@@ -71,13 +67,7 @@ desk() { # name: |new-desk and |mount it unless it is mounted already
 
 echo "== %reins on ~$ship"
 desk reins
-changed=$(rsync -ai --delete --exclude '.urb' --exclude '/sys.kelvin' desk/ "$pier/reins/")
-kel=$(head -1 "$pier/base/sys.kelvin")
-want=$(cat desk/sys.kelvin; grep -qxF "$kel" desk/sys.kelvin || printf '%s\n' "$kel")
-if [[ "$(cat "$pier/reins/sys.kelvin")" != "$want" ]]; then
-  printf '%s\n' "$want" > "$pier/reins/sys.kelvin"
-  changed+=" sys.kelvin"
-fi
+changed=$(rsync -ai --delete --exclude '.urb' desk/ "$pier/reins/")
 if [[ -n "$changed" ]]; then
   before=$(hash)
   dojo "|commit %reins"

@@ -7,7 +7,7 @@
 /-  reins
 /+  lib=reins, default-agent, dbug
 |%
-+$  versioned-state  $%(state-0 state-1 state-2)
++$  versioned-state  $%(state-0 state-1 state-2 state-3)
 +$  state-0
   $:  %0
       allow=(set ship)
@@ -49,10 +49,28 @@
       tasks=(map task-id:reins task:reins)
       tick-timer=(unit @da)
   ==
+::  state-3 adds fleet dispatch: own is what this ship's harness has
+::  reported; reports is the latest from each watched device.
++$  state-3
+  $:  %3
+      allow=(set ship)
+      harness=?(%up %down)
+      inventory=(list agent-desc:reins)
+      hosted=(map sid:reins session:reins)
+      devices=(map ship device:reins)
+      mirrored=(map sid:reins session:reins)
+      pending=(map @uv [=ship sid=(unit sid:reins) deadline=@da])
+      task-host=(unit ship)
+      tick=(unit @dr)
+      tasks=(map task-id:reins task:reins)
+      tick-timer=(unit @da)
+      own=host-report:reins
+      reports=(map ship host-report:reins)
+  ==
 +$  card  card:agent:gall
 --
 %-  agent:dbug
-=|  state-2
+=|  state-3
 =*  state  -
 ^-  agent:gall
 =<
@@ -78,38 +96,34 @@
   =/  spin=(list card)  [%pass /lick %arvo %l %spin /'reins.sock']~
   =.  state
     ?-    -.u.old
-        %2  u.old
+        %3  u.old
+        %2
+      :*  %3
+          allow.u.old  harness.u.old  inventory.u.old  hosted.u.old
+          devices.u.old  mirrored.u.old  pending.u.old
+          task-host.u.old  tick.u.old  tasks.u.old  tick-timer.u.old
+          *host-report:reins  ~
+      ==
     ::
         %1
-      :*  %2
-          allow.u.old
-          harness.u.old
-          inventory.u.old
-          hosted.u.old
-          devices.u.old
-          mirrored.u.old
-          pending.u.old
-          task-host.u.old
-          tick.u.old
-          tasks.u.old
-          ~                                 ::  tick-timer
+      :*  %3
+          allow.u.old  harness.u.old  inventory.u.old  hosted.u.old
+          devices.u.old  mirrored.u.old  pending.u.old
+          task-host.u.old  tick.u.old  tasks.u.old
+          ~  *host-report:reins  ~
       ==
     ::
         %0
-      :*  %2
-          allow.u.old
-          harness.u.old
-          inventory.u.old
-          hosted.u.old
-          devices.u.old
-          mirrored.u.old
-          pending.u.old
-          ~                                 ::  task-host
-          ~                                 ::  tick
-          ~                                 ::  tasks
-          ~                                 ::  tick-timer
+      :*  %3
+          allow.u.old  harness.u.old  inventory.u.old  hosted.u.old
+          devices.u.old  mirrored.u.old  pending.u.old
+          ~  ~  ~  ~  *host-report:reins  ~
       ==
     ==
+  ::  older states never watched /report: subscribe on every known device
+  =/  rewatch=(list card)
+    ?:  ?=(%3 -.u.old)  ~
+    (turn ~(tap in ~(key by devices)) watch-report:hc)
   ::  re-arm the periodic loop across the upgrade. for %0/%2 this rests the
   ::  tracked deadline (if any) and waits afresh — exactly one timer. a %1 ship
   ::  that armed /tick without tracking its deadline (a private intermediate
@@ -118,7 +132,7 @@
   ::  which cancels the tracked timer and never re-tracks the orphan), and
   ::  last-prompted dedups any double-fire inside one interval.
   =^  tcards  state  arm-tick:hc
-  [(weld spin tcards) this]
+  [:(weld spin rewatch tcards) this]
 ::
 ++  on-poke
   |=  [=mark =vase]
@@ -188,6 +202,11 @@
     |=  t=task:reins
     ^-  card
     [%give %fact ~ %reins-task-update !>(`task-update:reins`[%snapshot t])]
+  ::
+      [%report ~]
+    ?>  (allowed:hc src.bowl)
+    :_  this
+    [%give %fact ~ %reins-report !>(own-report:hc)]~
   ==
 ++  on-leave  on-leave:def
 ++  on-peek
@@ -240,6 +259,16 @@
     :~  ['host' ?~(task-host ~ [%s (scot %p u.task-host)])]
         ['tick' ?~(tick ~ [%s (scot %dr u.tick)])]
     ==
+  ::
+      [%x %dispatch ~]
+    =/  remote=(list [ship host-report:reins])
+      %+  murn  ~(tap by reports)
+      |=  [s=ship hr=host-report:reins]
+      =/  d  (~(get by devices) s)
+      ?.  ?&(?=(^ d) online.u.d ?=(%up harness.u.d))  ~
+      `[s hr]
+    =/  hosts  ?.(?=(%up harness) remote [[our.bowl own-report:hc] remote])
+    ``json+!>((en-dispatch:lib now.bowl hosts))
   ::
       [%x %session who=@ key=@ %log from=@ ~]
     =/  who  (slaw %p who.pole)
@@ -384,6 +413,24 @@
       ?~  p.sign  `this
       `this(devices (~(put by devices) u.who [%.n %unknown]))
     ==
+  ::
+      [%rep @ ~]
+    =/  who  (slaw %p i.t.wire)
+    ?~  who  `this
+    ?+    -.sign  `this
+        %fact
+      ?.  =(%reins-report p.cage.sign)  `this
+      ?.  (~(has by devices) u.who)  `this  ::  in-flight fact after disallow
+      `this(reports (~(put by reports) u.who !<(host-report:reins q.cage.sign)))
+    ::
+        %kick
+      ?.  (~(has by devices) u.who)  `this
+      [[(watch-report:hc u.who)]~ this]
+    ::
+        %watch-ack
+      ?~  p.sign  `this
+      ((slog leaf+"reins: {(scow %p u.who)} has no /report (old desk?)" ~) `this)
+    ==
   ==
 ::
 ++  on-arvo
@@ -483,6 +530,17 @@
     ==
   :_  state(hosted (~(put by hosted) s new))
   [%give %fact ~[(sess-path s)] %reins-update !>(upd)]~
+::  +own-report: this ship's report, with its current agent list
+::
+++  own-report
+  ^-  host-report:reins
+  own(agents inventory)
+::  +watch-report: subscribe to a device's /report
+::
+++  watch-report
+  |=  who=ship
+  ^-  card
+  [%pass [%rep (scot %p who) ~] %agent [who %reins] %watch /report]
 ::  +fact-inventory: push inventory to /inventory watchers
 ::
 ++  fact-inventory
@@ -555,9 +613,10 @@
       %error
     ((slog leaf+"reins: harness error {(trip msg.u.hev)}" ~) `state)
   ::
-  ::  reports are stored by a later task; ignore for now
       %report
-    `state
+    =.  own  (apply-report:lib own report.u.hev now.bowl)
+    :_  state
+    [%give %fact ~[/report] %reins-report !>(own-report)]~
   ==
 ::  +handle-admin: local admin poke — controller-side cluster management
 ::
@@ -571,11 +630,13 @@
       %disallow
     =/  leave=(list card)
       ?.  (~(has by devices) ship.act)  ~
-      :_  ~
-      [%pass [%inv (scot %p ship.act) ~] %agent [ship.act %reins] %leave ~]
+      :~  [%pass [%inv (scot %p ship.act) ~] %agent [ship.act %reins] %leave ~]
+          [%pass [%rep (scot %p ship.act) ~] %agent [ship.act %reins] %leave ~]
+      ==
     :_  %_  state
           allow    (~(del in allow) ship.act)
           devices  (~(del by devices) ship.act)
+          reports  (~(del by reports) ship.act)
         ==
     %+  weld  leave
     ^-  (list card)
@@ -591,6 +652,7 @@
     :~  :*  %pass  [%inv (scot %p ship.act) ~]  %agent  [ship.act %reins]
             %watch  /inventory
         ==
+        (watch-report ship.act)
     ==
   ::
   ::  task-manager admin: designate who owns the synced task list.
