@@ -50,8 +50,10 @@ class NewProjectSession implements DriverSession {
   private child: ChildProcess | null = null;
   private killed = false;
   private finished = false;
+  private held: string | null = null;   // the name this run holds in busy
 
-  constructor(private cfg: NewProjectConfig, private hooks: NewProjectHooks, private failed: FailedRuns, opts: string) {
+  constructor(private cfg: NewProjectConfig, private hooks: NewProjectHooks, private failed: FailedRuns,
+              private busy: Set<string>, opts: string) {
     let o: Record<string, unknown> = {};
     try { const p = JSON.parse(opts); if (p && typeof p === 'object') o = p; } catch { /* refused below */ }
     queueMicrotask(() => void this.run(o));
@@ -61,6 +63,7 @@ class NewProjectSession implements DriverSession {
   private finish(status: 'done' | 'failed' | 'killed', detail: string) {
     if (this.finished) return;
     this.finished = true;
+    if (this.held) { this.busy.delete(this.held); this.held = null; }
     this.events.emit('status', { status, detail });
   }
 
@@ -69,6 +72,12 @@ class NewProjectSession implements DriverSession {
     const name = typeof o.name === 'string' ? o.name : '';
     const cleanup = o.cleanup === true;
     if (!NAME_RE.test(name)) return this.finish('failed', `refused: bad project name "${name}": use [a-z][a-z0-9-]*`);
+    // one run per name: new-project only makes the dir in step 1, so two
+    // same-name starts could both pass its check, and the loser would be
+    // cleanup-eligible against the winner's project
+    if (this.busy.has(name)) return this.finish('failed', `refused: ${name} is already being set up`);
+    this.busy.add(name);
+    this.held = name;
     if (cleanup && !this.failed.has(name)) {
       return this.finish('failed', `refused: ${name} is not a failed run this harness started; nothing to clean up`);
     }
@@ -162,6 +171,7 @@ class NewProjectSession implements DriverSession {
 export class NewProjectDriver implements Driver {
   readonly type = 'new-project';
   private failed: FailedRuns;
+  private busy = new Set<string>();   // names with a run in flight here
   constructor(private cfg: NewProjectConfig, private hooks: NewProjectHooks) {
     this.failed = new FailedRuns(cfg.stateFile);
   }
@@ -171,6 +181,6 @@ export class NewProjectDriver implements Driver {
       meta: JSON.stringify({ kind: 'scaffold' }) }]);
   }
   start(_sid: Sid, _agentId: string, _cwd: string, opts: string): DriverSession {
-    return new NewProjectSession(this.cfg, this.hooks, this.failed, opts);
+    return new NewProjectSession(this.cfg, this.hooks, this.failed, this.busy, opts);
   }
 }

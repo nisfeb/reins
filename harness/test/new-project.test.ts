@@ -286,3 +286,27 @@ test('a config that cannot be written still gets the projects rescan', async () 
     await until(() => reports() > before);
   } finally { await harness.stop(); await ship.close(); }
 });
+
+test('a second start for a name already running is refused; the name frees on exit', async () => {
+  const s = stubs();
+  const stateFile = join(s.dir, 'new-project-failed.json');
+  const d = new NewProjectDriver({ bin: s.bin, root: s.root, stateFile }, { onCreated() {} });
+  const firstSess = d.start(sid, 'new-project', '', JSON.stringify({ name: 'slow-j' }));
+  const first = collect(firstSess);
+  await until(() => texts(first).some(t => t?.includes('[1/9]')));
+  for (const opts of [{ name: 'slow-j' }, { name: 'slow-j', cleanup: true }]) {
+    const ev = collect(d.start(sid, 'new-project', '', JSON.stringify(opts)));
+    await until(() => !!terminal(ev));
+    assert.equal(terminal(ev).status, 'failed');
+    assert.equal(terminal(ev).detail, 'refused: slow-j is already being set up');
+    assert.equal(eligible(ev), null);
+    assert.ok(!texts(ev).some(t => t?.startsWith('TMUX=')));
+  }
+  // end the first (killed after [1/9]: eligible), then the name is free again
+  firstSess.kill();
+  await until(() => !!terminal(first), 10000);
+  const again = collect(d.start(sid, 'new-project', '', JSON.stringify({ name: 'slow-j', cleanup: true })));
+  await until(() => !!terminal(again));
+  assert.equal(terminal(again).status, 'done');
+  assert.ok(texts(again).some(t => t?.startsWith('cleanup args')));
+});
