@@ -97,6 +97,9 @@ data class SessionUiState(
     val reconnecting: Boolean = false,
 )
 
+/** The ship refused a subscription (a nacked watch), e.g. an older desk without the path. */
+class SubscribeRefused(message: String) : java.io.IOException(message)
+
 /** What a session was started with, kept so Resume can repeat it. */
 data class StartInfo(
     val host: String, val cwd: String, val account: String?, val project: String?,
@@ -181,9 +184,17 @@ class ReinsStore(
         quietBelow[sid] = maxOf(quietBelow[sid] ?: 0L, s.events)
         if (sid !in _sessions.value) _sessions.value = _sessions.value + (sid to SessionUiState())
         collectJobs[sid] = scope.launch {
-            follow(sid, runCatching { feed.openSessionFrom(sid, nextExpected[sid] ?: 0L) }.getOrNull())
+            follow(sid, runCatching { openFrom(sid, nextExpected[sid] ?: 0L) }.getOrNull())
         }
     }
+
+    // An older ship nacked the /from session path: use the base path from
+    // now on (it replays the whole log; seq dedupe drops what we hold).
+    @Volatile private var fromRefused = false
+
+    /** Subscribe to [sid] from seq [from], or on the base path when that was refused. */
+    private suspend fun openFrom(sid: Sid, from: Long): Flow<SessionUpdate> =
+        if (from > 0 && !fromRefused) feed.openSessionFrom(sid, from) else feed.openSession(sid)
 
     // Per session followed from its current end: the first seq held, so
     // opening it later fetches the history before. Confined to [scope].
@@ -241,7 +252,7 @@ class ReinsStore(
                 return@launch
             }
             collectJobs[sid] = scope.launch {
-                val first = runCatching { feed.openSessionFrom(sid, nextExpected[sid] ?: 0L) }.getOrNull()
+                val first = runCatching { openFrom(sid, nextExpected[sid] ?: 0L) }.getOrNull()
                 if (first != null) catchUp(sid)
                 follow(sid, first)
             }
@@ -316,7 +327,7 @@ class ReinsStore(
         var attempt = 0
         while (true) {
             try {
-                val f = flow ?: feed.openSessionFrom(sid, nextExpected[sid] ?: 0L).also {
+                val f = flow ?: openFrom(sid, nextExpected[sid] ?: 0L).also {
                     catchUp(sid)
                     update(sid) { s -> s.copy(reconnecting = false) }
                 }
@@ -333,6 +344,12 @@ class ReinsStore(
                 throw c
             } catch (_: Finished) {
                 break
+            } catch (_: SubscribeRefused) {
+                if (!fromRefused) { // an older ship: retry at once on the base path
+                    fromRefused = true
+                    flow = null
+                    continue
+                }
             } catch (_: Throwable) {
                 // the feed dropped or the retry failed; fall through to the backoff
             }

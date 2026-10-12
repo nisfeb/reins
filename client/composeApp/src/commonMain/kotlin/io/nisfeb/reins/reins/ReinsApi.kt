@@ -122,6 +122,15 @@ class ReinsApi(private val session: UrbitSession) : SessionFeed {
             (o["id"] as? JsonPrimitive)?.longOrNull == subId
     }
 
+    /** The error of Eyre's subscribe nack for [subId], if [body] is one. */
+    private fun nackOf(body: JsonElement, subId: Long): String? {
+        val o = body as? JsonObject ?: return null
+        if ((o["response"] as? JsonPrimitive)?.contentOrNull != "subscribe") return null
+        if ((o["id"] as? JsonPrimitive)?.longOrNull != subId) return null
+        val err = o["err"] ?: return null
+        return (err as? JsonPrimitive)?.contentOrNull ?: err.toString()
+    }
+
     // -- Scries -------------------------------------------------------------
     // session.openChannel().scry(app, path) builds /~/scry/<app><path>.json,
     // so paths here begin with "/" and omit the .json suffix.
@@ -219,6 +228,7 @@ class ReinsApi(private val session: UrbitSession) : SessionFeed {
                 // a kick of THIS subscription surfaces as a throw so the store's
                 // session error marker fires instead of the view freezing.
                 if (isQuit(body, subId)) throw IOException("session subscription kicked")
+                nackOf(body, subId)?.let { throw SubscribeRefused(it) }
                 parseUpdate(factPayload(body) ?: return@mapNotNull null)
             }
             .filter { it.sid == sid }

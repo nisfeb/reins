@@ -12,6 +12,7 @@ import io.nisfeb.reins.reins.SessionFeed
 import io.nisfeb.reins.reins.SessionUpdate
 import io.nisfeb.reins.reins.SessionSummary
 import io.nisfeb.reins.reins.Notice
+import io.nisfeb.reins.reins.SubscribeRefused
 import io.nisfeb.reins.reins.StartInfo
 import io.nisfeb.reins.reins.resumeOffer
 import io.nisfeb.reins.reins.startOpts
@@ -244,6 +245,35 @@ class ReinsStoreTest {
         store.refreshSessions() // already followed: not again
         advanceUntilIdle()
         assertEquals(1, feed.calls.count { it.startsWith("open") })
+        store.dispose()
+    }
+
+    @Test
+    fun anOlderShipRefusingTheFromPathFallsBackToTheBasePath() = runTest {
+        val other = Sid(controller, "0v8.yyyyy")
+        val feed = object : FakeFeed() {
+            override suspend fun sessions(): List<SessionSummary> = listOf(
+                SessionSummary(sid, "~tyr", "echo", "/w", "running", 7),
+            )
+            override suspend fun openSessionFrom(sid: Sid, from: Long): Flow<SessionUpdate> {
+                calls.add("openSessionFrom($from)")
+                return flow { throw SubscribeRefused("no such path") }
+            }
+        }
+        val store = newStore(feed)
+        store.refreshSessions()
+        advanceUntilIdle()
+        // refused once, then straight to the base path: no backoff loop
+        assertEquals(listOf("openSessionFrom(7)", "openSession"), feed.calls.filter { it.startsWith("open") })
+        // the base path replays the whole log; only the new end lands
+        feed.feed.emit(SessionUpdate(sid, 0, output("old")))
+        feed.feed.emit(SessionUpdate(sid, 7, output("new")))
+        advanceUntilIdle()
+        assertEquals(listOf(7L), store.sessions.value[sid]!!.log.map { it.first })
+        // later follows skip the refused path altogether
+        store.openExisting(other)
+        advanceUntilIdle()
+        assertEquals(1, feed.calls.count { it.startsWith("openSessionFrom") })
         store.dispose()
     }
 

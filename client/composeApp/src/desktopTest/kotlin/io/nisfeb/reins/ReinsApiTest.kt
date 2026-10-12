@@ -210,6 +210,28 @@ class ReinsApiTest {
         }
     }
 
+    // An older ship nacks the /from path: Eyre sends a subscribe response
+    // with err for our id, which must surface as SubscribeRefused.
+    @Test
+    fun aNackedSessionSubscribeThrowsSubscribeRefused() = runBlocking {
+        val sid = Sid("~zod", "0v3.abcde.fghij")
+        val nack = """{"id":1,"response":"subscribe","err":"crash"}"""
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                if (request.method == "GET") {
+                    MockResponse().setHeader("Content-Type", "text/event-stream").setBody("id: 1\ndata: $nack\n\n")
+                } else {
+                    MockResponse().setResponseCode(204)
+                }
+        }
+        try {
+            val r = withTimeout(5_000) { runCatching { api.openSessionFrom(sid, 4).first() } }
+            assertTrue(r.exceptionOrNull() is io.nisfeb.reins.reins.SubscribeRefused, "$r")
+        } finally {
+            api.close()
+        }
+    }
+
     // F1: two concurrent openSession collectors share ONE SSE stream and the
     // event is acked exactly ONCE (in the shared upstream collector), not once
     // per session. We drive a single fact and count the ack PUTs after both

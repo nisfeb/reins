@@ -1003,4 +1003,36 @@
     !>  (turn caz |=(c=card ?>(?=([%give %fact * *] c) seq:;;(update:sur q.q.cage.p.c))))
   ;<  caz2=(list card)  bind:m  (do-watch /session/~zod/0v2)
   (ex-equal !>(3) !>((lent caz2)))
+::  live facts reach a /from subscriber too, on the host and on a mirror
+::  (gall delivers a fact only to the exact paths it names)
+++  fact-paths
+  |=  caz=(list card)
+  ^-  (list path)
+  %-  zing
+  %+  murn  caz
+  |=  c=card
+  ?.  ?=([%give %fact * %reins-update *] c)  ~
+  `paths.p.c
+++  test-live-facts-reach-from-subscribers
+  =/  r=sid:sur  [~zod `@uv`0v9]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  *  bind:m  (do-watch /session/~zod/0v2/5)
+  ;<  *  bind:m  (do-watch /session/~zod/0v2)
+  ;<  *  bind:m  (do-watch /session/~zod/0v22/3)
+  ;<  caz=(list card)  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid '{"text":"hi"}')])
+  =/  ps  (fact-paths caz)
+  ;<  ~  bind:m  (ex-equal !>(&) !>(?=(^ (find ~[/session/~zod/0v2/5] ps))))
+  ;<  ~  bind:m  (ex-equal !>(&) !>(?=(^ (find ~[/session/~zod/0v2] ps))))
+  ;<  ~  bind:m  (ex-equal !>(|) !>(?=(^ (find ~[/session/~zod/0v22/3] ps))))
+  ::  a mirror's re-fact
+  ;<  *  bind:m
+    (do-poke %reins-do !>(`do:sur`[~nec %start-session r ~.echo '/tmp' '{}']))
+  ;<  *  bind:m  (do-watch /session/~zod/0v9/0)
+  ;<  caz2=(list card)  bind:m
+    (do-agent /sess/~zod/0v9 [~nec %reins] %fact %reins-update !>(`update:sur`[r 0 %output '{"text":"yo"}']))
+  (ex-equal !>(&) !>(?=(^ (find ~[/session/~zod/0v9/0] (fact-paths caz2)))))
 --

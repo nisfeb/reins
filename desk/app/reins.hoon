@@ -555,6 +555,20 @@
   |=  s=sid:reins
   ^-  path
   /session/(scot %p controller.s)/(scot %uv key.s)
+::  +sess-paths: every path a session's live facts go to: the base path
+::  and each /from variant someone is subscribed on (gall delivers a fact
+::  only to the exact paths it names)
+::
+++  sess-paths
+  |=  s=sid:reins
+  ^-  (list path)
+  =/  base  (sess-path s)
+  =/  from=(list path)
+    %+  murn  ~(val by sup.bowl)
+    |=  [* p=path]
+    ?.  ?&(=(4 (lent p)) =(base (scag 3 p)))  ~
+    `p
+  [base ~(tap in (silt from))]
 ::  +spit-req: send one envelope to the harness
 ::
 ++  spit-req
@@ -585,7 +599,7 @@
       status    ?:(?=(%status -.e) status.e status.u.cur)
     ==
   :_  state(hosted (~(put by hosted) s new), meta (touch-meta s e))
-  [%give %fact ~[(sess-path s)] %reins-update !>(upd)]~
+  [%give %fact (sess-paths s) %reins-update !>(upd)]~
 ::  +touch-meta: a session moved now; one without meta gains empty values.
 ::  the first logged user turn becomes its title (only parsed while the
 ::  title is still empty).
@@ -866,7 +880,7 @@
   ::  task-host here, as a fact on its mirror.
   =^  dc  state  (check-task-done sid.upd event.upd)
   :_  state
-  :-  [%give %fact ~[(sess-path sid.upd)] %reins-update !>(upd)]
+  :-  [%give %fact (sess-paths sid.upd) %reins-update !>(upd)]
   dc
 ::  +fail-mirror: mark a mirrored session unreachable locally
 ::
@@ -917,7 +931,7 @@
     |=  [* t=task:reins]
     ?:(=(`s session.t) t(session ~) t)
   :_  state(mirrored (~(put by mirrored) s new), meta (touch-meta s [%status %unreachable why]))
-  :-  [%give %fact ~[(sess-path s)] %reins-update !>(upd)]
+  :-  [%give %fact (sess-paths s) %reins-update !>(upd)]
   task-cards
 ::  +check-task-done: completion contract — an %output event carrying
 ::  +done-token from a session bound to an %open task flips that task %done
