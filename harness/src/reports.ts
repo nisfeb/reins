@@ -1,0 +1,82 @@
+// Report builders: what this machine has free, and which git projects it holds.
+import { cpus, loadavg, totalmem, freemem, homedir } from 'node:os';
+import { readFileSync, readdirSync, statfsSync, existsSync } from 'node:fs';
+import { basename, join, relative } from 'node:path';
+import { execFileSync } from 'node:child_process';
+
+export interface MachineReport {
+  cores: number; load1: number; memTotalMb: number; memFreeMb: number;
+  diskFreeMb: number; liveSessions: number; accounts: string[];
+}
+export interface ProjectInfo {
+  name: string; path: string; branch: string; dirty: boolean; ahead: number; behind: number;
+}
+
+function meminfoKb(text: string, key: string): number | null {
+  const m = text.match(new RegExp(`^${key}:\\s+(\\d+) kB`, 'm'));
+  return m ? Number(m[1]) : null;
+}
+
+export function machineReport(accounts: string[], live: number,
+                              read: (p: string) => string = p => readFileSync(p, 'utf8')): MachineReport {
+  let total = Math.floor(totalmem() / 1024), avail = Math.floor(freemem() / 1024);
+  try {
+    const mi = read('/proc/meminfo');
+    total = meminfoKb(mi, 'MemTotal') ?? total;
+    avail = meminfoKb(mi, 'MemAvailable') ?? avail;
+  } catch { /* not linux: os values */ }
+  let diskFreeMb = 0;
+  try { const s = statfsSync(homedir()); diskFreeMb = Math.floor(s.bavail * s.bsize / 1048576); } catch { /* 0 */ }
+  return {
+    cores: cpus().length,
+    load1: Math.round(loadavg()[0] * 100),
+    memTotalMb: Math.floor(total / 1024),
+    memFreeMb: Math.floor(avail / 1024),
+    diskFreeMb,
+    liveSessions: live,
+    accounts,
+  };
+}
+
+export function parseGitStatus(out: string) {
+  let branch = '', ahead = 0, behind = 0, dirty = false;
+  for (const line of out.split('\n')) {
+    if (line.startsWith('# branch.head ')) branch = line.slice(14);
+    else if (line.startsWith('# branch.ab ')) {
+      const m = line.match(/\+(\d+) -(\d+)/);
+      if (m) { ahead = Number(m[1]); behind = Number(m[2]); }
+    } else if (line && !line.startsWith('#')) dirty = true;
+  }
+  return { branch, dirty, ahead, behind };
+}
+
+// ponytail: walks at most 3 levels and stops at the first .git; nested repos
+// inside a repo are not reported.
+function findRepos(dir: string, depth: number, out: string[]): void {
+  if (existsSync(join(dir, '.git'))) { out.push(dir); return; }
+  if (depth === 0) return;
+  let ents;
+  try { ents = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+  for (const e of ents) {
+    if (e.isDirectory() && !e.name.startsWith('.') && e.name !== 'node_modules')
+      findRepos(join(dir, e.name), depth - 1, out);
+  }
+}
+
+export function scanProjects(roots: string[]): ProjectInfo[] {
+  const out: ProjectInfo[] = [];
+  for (const root of roots) {
+    if (!existsSync(root)) continue;
+    const repos: string[] = [];
+    findRepos(root, 3, repos);
+    for (const path of repos) {
+      let st = { branch: '', dirty: false, ahead: 0, behind: 0 };
+      try {
+        st = parseGitStatus(execFileSync('git', ['-C', path, 'status', '--porcelain=v2', '--branch'],
+          { encoding: 'utf8', timeout: 10_000 }));
+      } catch { /* report the repo with blank status */ }
+      out.push({ name: `${basename(root)}/${relative(root, path)}`, path, ...st });
+    }
+  }
+  return out;
+}

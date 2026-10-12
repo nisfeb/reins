@@ -2,6 +2,8 @@
 // back to the ship. Driver-agnostic; protocol knowledge lives in envelope.ts.
 import { LickClient } from './lick-client.js';
 import { sidKey, type Driver, type DriverSession } from './driver.js';
+import { Reporter, type RateLimitInfo } from './reporter.js';
+import { loadConfig, type Config } from './config.js';
 import type { AgentDescriptor, ShipRequest, Sid } from './envelope.js';
 
 interface Live { sid: Sid; session: DriverSession }
@@ -11,9 +13,13 @@ export class Harness {
   private sessions = new Map<string, Live>();
   private agentIndex = new Map<string, Driver>();   // agentId → driver
   private descriptors: AgentDescriptor[] = [];
+  readonly reporter: Reporter;
 
-  constructor(sockPath: string, private drivers: Driver[], opts: { reconnectMs?: number } = {}) {
+  constructor(sockPath: string, private drivers: Driver[], opts: { reconnectMs?: number; cfg?: Config } = {}) {
     this.client = new LickClient(sockPath, opts);
+    this.reporter = new Reporter(
+      (kind, body) => this.client.sendEvent({ type: 'report', kind: kind as any, body }),
+      opts.cfg ?? loadConfig('/nonexistent'), () => this.sessions.size);
     this.client.on('connect', () => this.sendHello());
     this.client.on('request', (id: string, req: ShipRequest) => this.dispatch(id, req));
     this.client.on('protocol-error', (msg: string) => console.error(`[harness] protocol error: ${msg}`));
@@ -28,6 +34,7 @@ export class Harness {
         this.agentIndex.set(a.id, d);
       }
     }
+    this.reporter.start();
     await this.client.start();
   }
 
@@ -40,6 +47,7 @@ export class Harness {
       agents: this.descriptors,
       live: this.liveSids(),
     });
+    this.reporter.sendAll();
   }
 
   private error(reqId: string, msg: string): void {
@@ -88,17 +96,21 @@ export class Harness {
     session.events.on('permission-request',
       ({ reqId, tool, input }: { reqId: string; tool: string; input: string }) =>
         this.client.sendEvent({ type: 'permission-request', sid, reqId, tool, input }));
+    session.events.on('usage', ({ account, info }: { account: string; info: RateLimitInfo }) =>
+      this.reporter.recordUsage(account, info));
     session.events.on('status',
       ({ status, detail }: { status: 'running' | 'done' | 'failed' | 'killed'; detail: string }) => {
         this.client.sendEvent({ type: 'status', sid, status, detail });
         if (status === 'done' || status === 'failed' || status === 'killed') {
           this.sessions.delete(key);
+          this.reporter.sendProjects();
           session.events.removeAllListeners();   // terminal: drop listeners so a misbehaving session can't emit further
         }
       });
   }
 
   async stop(): Promise<void> {
+    this.reporter.stop();
     for (const { session } of this.sessions.values()) session.kill();
     await this.client.stop();
   }

@@ -27,6 +27,7 @@ test('sends hello with echo inventory on connect', async () => {
   assert.deepEqual(hello.drivers, ['echo']);
   assert.equal(hello.agents[0].id, 'echo');
   assert.deepEqual(hello.live, []);
+  assert.ok(events(ship).some(e => e.type === 'report' && e.kind === 'machine'));
   await harness.stop(); await ship.close();
 });
 

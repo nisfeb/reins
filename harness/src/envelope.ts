@@ -18,7 +18,8 @@ export type HarnessEvent =
   | { type: 'output'; sid: Sid; content: string }
   | { type: 'permission-request'; sid: Sid; reqId: string; tool: string; input: string }
   | { type: 'status'; sid: Sid; status: 'running' | 'done' | 'failed' | 'killed'; detail: string }
-  | { type: 'error'; reqId: string; msg: string };
+  | { type: 'error'; reqId: string; msg: string }
+  | { type: 'report'; kind: 'machine' | 'projects' | 'usage' | 'spend'; body: unknown };
 
 export type Decoded =
   | { id: string; req: ShipRequest }
