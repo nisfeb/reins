@@ -1,0 +1,72 @@
+name: release
+
+# Push a tag v<versionName> (matching reins.versionName in
+# client/gradle.properties) to build a signed APK and publish it as a
+# GitHub Release.
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check tag against versionName
+        id: ver
+        run: |
+          TAG="${GITHUB_REF#refs/tags/v}"
+          NAME=$(grep -E '^reins\.versionName=' gradle.properties | cut -d= -f2 | tr -d ' ')
+          if [ "$TAG" != "$NAME" ]; then
+            echo "::error::Tag v$TAG does not match reins.versionName ($NAME) in client/gradle.properties"
+            exit 1
+          fi
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Decode keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          : "${KEYSTORE_BASE64:?RELEASE_KEYSTORE_BASE64 secret is not set}"
+          umask 077
+          mkdir -p ~/.config/reins
+          echo "$KEYSTORE_BASE64" | base64 -d > ~/.config/reins/release.keystore
+          {
+            echo "storeFile=$HOME/.config/reins/release.keystore"
+            echo "storePassword=$STORE_PASSWORD"
+            echo "keyAlias=$KEY_ALIAS"
+            echo "keyPassword=$KEY_PASSWORD"
+          } > ~/.config/reins/keystore.properties
+
+      - name: Build signed APK
+        env:
+          RELEASE_KEYSTORE_PROPS: /home/runner/.config/reins/keystore.properties
+        run: ./gradlew :composeApp:assembleRelease
+
+      - name: Stage APK
+        run: cp composeApp/build/outputs/apk/release/composeApp-release.apk "reins-${{ steps.ver.outputs.name }}.apk"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: client/reins-${{ steps.ver.outputs.name }}.apk
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-rc') || contains(github.ref_name, '-beta') || contains(github.ref_name, '-alpha') }}

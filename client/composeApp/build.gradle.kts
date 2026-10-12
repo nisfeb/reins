@@ -1,3 +1,4 @@
+import java.util.Properties
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
@@ -96,9 +97,17 @@ kover {
     }
 }
 
-// Single source of truth for the app version.
-val reinsVersionCode = 1
-val reinsVersionName = "0.1.0"
+// Single source of truth for the app version: gradle.properties, which
+// the release workflow also checks against the v* tag.
+val reinsVersionCode = (property("reins.versionCode") as String).toInt()
+val reinsVersionName = property("reins.versionName") as String
+
+// Release signing: RELEASE_KEYSTORE_PROPS names a properties file with
+// storeFile, storePassword, keyAlias and keyPassword (CI writes one from
+// repo secrets). Without it, release builds stay unsigned.
+val releaseKeystoreProps = System.getenv("RELEASE_KEYSTORE_PROPS")
+    ?.let { file(it) }?.takeIf { it.exists() }
+    ?.let { f -> Properties().apply { f.inputStream().use { load(it) } } }
 
 android {
     namespace = "io.nisfeb.reins"
@@ -117,9 +126,21 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    signingConfigs {
+        releaseKeystoreProps?.let { p ->
+            create("release") {
+                storeFile = file(p.getProperty("storeFile"))
+                storePassword = p.getProperty("storePassword")
+                keyAlias = p.getProperty("keyAlias")
+                keyPassword = p.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         getByName("release") {
             isMinifyEnabled = false
+            if (releaseKeystoreProps != null) signingConfig = signingConfigs.getByName("release")
         }
     }
 
