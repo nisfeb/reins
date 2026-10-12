@@ -315,7 +315,7 @@ fun parseDispatch(el: JsonElement?): Dispatch {
                 reasons = strings(mo["reasons"]),
             )
         } ?: emptyList()
-        ProjectChoice(name, machines)
+        ProjectChoice(name, machines, po["lastActivity"].asLong() ?: 0)
     } ?: emptyList()
     val accounts = (o["accounts"] as? JsonArray)?.mapNotNull { a ->
         val ao = a as? JsonObject ?: return@mapNotNull null

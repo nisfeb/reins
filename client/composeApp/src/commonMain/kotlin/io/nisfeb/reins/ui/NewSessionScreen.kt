@@ -9,6 +9,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.nisfeb.reins.reins.*
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 
 private fun dollars(c: Long) = "$" + (c / 100) + "." + (c % 100).toString().padStart(2, '0')
 
@@ -36,7 +38,13 @@ fun NewSessionScreen(
     initialMode: String = "default",
     /** Called when the user picks a mode, so it can be remembered. */
     onModeChosen: (String) -> Unit = {},
+    /** When each project was last started from this device, unix seconds. */
+    lastUsed: Map<String, Long> = emptyMap(),
+    /** Called with the project name when a session is started. */
+    onProjectUsed: (String) -> Unit = {},
 ) {
+    var query by remember { mutableStateOf("") }
+    val searchFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { onRefresh() }
     var mode by remember { mutableStateOf(initialMode) }
     var project by remember { mutableStateOf<ProjectChoice?>(null) }
@@ -54,11 +62,25 @@ fun NewSessionScreen(
             if (dispatch == null) { Text("Loading…"); return@Column }
             val p = project
             if (p == null) {
-                LazyColumn { items(dispatch.projects) { pc ->
-                    Text(pc.name, Modifier.fillMaxWidth().clickable {
+                OutlinedTextField(
+                    query, { query = it },
+                    placeholder = { Text("Search projects") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().focusRequester(searchFocus),
+                )
+                LaunchedEffect(Unit) { runCatching { searchFocus.requestFocus() } }
+                val now = System.currentTimeMillis() / 1000
+                val shown = fuzzyFilter(sortProjects(dispatch.projects, lastUsed), query)
+                LazyColumn { items(shown) { pc ->
+                    Row(Modifier.fillMaxWidth().clickable {
                         project = pc; machine = pc.machines.firstOrNull()
                         account = dispatch.accounts.firstOrNull()?.account; hermes = false
-                    }.padding(vertical = 8.dp))
+                    }.padding(vertical = 8.dp)) {
+                        Text(pc.name, Modifier.weight(1f))
+                        Text(relativeAge(now, activity(pc, lastUsed)),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelSmall)
+                    }
                 } }
                 return@Column
             }
@@ -112,7 +134,7 @@ fun NewSessionScreen(
             Button(enabled = m != null, onClick = {
                 if (m == null) return@Button
                 if (useHermes) confirm = spend
-                else onStart(m.ship, "claude-code", m.path, startOpts(account, p.name, null, null, mode))
+                else { onProjectUsed(p.name); onStart(m.ship, "claude-code", m.path, startOpts(account, p.name, null, null, mode)) }
             }) { Text("Start") }
         }
     }
@@ -121,7 +143,10 @@ fun NewSessionScreen(
         AlertDialog(onDismissRequest = { confirm = null }, text = { Text(msg) },
             confirmButton = { TextButton(enabled = ok, onClick = {
                 confirm = null
-                machine?.let { onStart(it.ship, "hermes", it.path, startOpts(null, project?.name, null, null)) }
+                machine?.let {
+                    project?.let { pr -> onProjectUsed(pr.name) }
+                    onStart(it.ship, "hermes", it.path, startOpts(null, project?.name, null, null))
+                }
             }) { Text("Start Hermes") } },
             dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel") } })
     }

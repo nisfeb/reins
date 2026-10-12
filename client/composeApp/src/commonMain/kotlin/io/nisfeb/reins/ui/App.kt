@@ -23,6 +23,9 @@ import io.nisfeb.reins.urbit.UrbitSession
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.OkHttpClient
 
 /** Navigation targets. A simple back stack of these lives in [App]. */
@@ -152,6 +155,11 @@ private fun LoggedIn(
             onBack = { pop() },
             initialMode = prefs.get(MODE_PREF) ?: "default",
             onModeChosen = { prefs.put(MODE_PREF, it) },
+            lastUsed = readLastUsed(prefs),
+            onProjectUsed = { name ->
+                val used = readLastUsed(prefs) + (name to System.currentTimeMillis() / 1000)
+                prefs.put(LAST_USED_PREF, JsonObject(used.mapValues { JsonPrimitive(it.value) }).toString())
+            },
         )
         is Screen.Tasks -> {
             // The agent picker needs each device's inventory; pull them on entry.
@@ -215,3 +223,13 @@ private fun LoggedIn(
 
 /** Prefs key for the last permission mode picked for a new Claude Code session. */
 private const val MODE_PREF = "permissionMode"
+
+/** Prefs key for when each project was last started here: a JSON object of unix seconds. */
+private const val LAST_USED_PREF = "projectLastUsed"
+
+private fun readLastUsed(prefs: Prefs): Map<String, Long> =
+    runCatching {
+        (Json.parseToJsonElement(prefs.get(LAST_USED_PREF) ?: "{}") as JsonObject)
+            .mapNotNull { (k, v) -> (v as? JsonPrimitive)?.content?.toLongOrNull()?.let { k to it } }
+            .toMap()
+    }.getOrDefault(emptyMap())

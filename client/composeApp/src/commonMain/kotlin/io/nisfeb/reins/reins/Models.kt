@@ -131,7 +131,8 @@ data class MachineRank(
     val ship: String, val path: String, val branch: String,
     val dirty: Boolean, val ahead: Long, val behind: Long, val reasons: List<String>,
 )
-data class ProjectChoice(val name: String, val machines: List<MachineRank>)
+/** [lastActivity]: unix seconds of the newest commit on any machine, 0 if unknown. */
+data class ProjectChoice(val name: String, val machines: List<MachineRank>, val lastActivity: Long = 0)
 data class AccountRank(val account: String, val worst: Long, val limited: Boolean, val reasons: List<String>)
 /** OpenRouter spend on a host that offers Hermes, in cents. Nulls mean no read yet. */
 data class HermesSpend(val ship: String, val todayCents: Long?, val capCents: Long?, val remainingCents: Long?)
