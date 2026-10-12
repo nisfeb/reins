@@ -42,12 +42,12 @@ For a throwaway point, `$F --fast snap reins before-x` takes seconds.
 ## Offline tests (no ship)
 
 ```sh
-scripts/offline-tests.sh                                   # both suites, 35 tests, ~10 s
+scripts/offline-tests.sh                                   # both suites, 59 tests, ~10 s
 scripts/offline-tests.sh desk/tests/app/reins.hoon         # one suite
 python3 scripts/hoon-test-kit/offline-test.py desk/tests/lib/reins.hoon test-de-admin   # one arm
 node --test tools/jamcue.test.mjs                          # the jam/cue codec
-(cd harness && npm ci && npm test && npm run typecheck)    # the harness, 29 tests, fake ship
-JAVA_HOME=~/jdk-install/jdk-17.0.12+7 xvfb-run -a ./gradlew :composeApp:desktopTest   # in client/
+(cd harness && npm ci && npm test && npm run typecheck)    # the harness, 72 tests, fake ship
+JAVA_HOME=~/jdk-install/jdk-17.0.12+7 xvfb-run -a ./gradlew :composeApp:desktopTest   # in client/, 113 tests
 ```
 
 The Hoon suites run through `vere eval` with the kit's
@@ -66,7 +66,7 @@ The client's `desktopTest` includes the Compose UI smoke tests, hence
 
 ```sh
 scripts/hoon-test-kit/hoon-test.sh ~/fleet/piers/fus       # both Hoon suites on the ship
-scripts/fleet-e2e.sh                                       # the client's live e2e on ~fus and ~dux
+scripts/fleet-e2e.sh                                       # the client's live e2e on ~fus and ~dux (3 cases)
 python3 scripts/hoon-test-kit/hoon-mutate.py ~/fleet/piers/fus --since HEAD   # mutants no test kills
 python3 scripts/hoon-test-kit/hoon-mutate.py ~/fleet/piers/fus --ops branch,equal,flag
 $F reset reins compiled
@@ -94,9 +94,12 @@ token). Each ship's `+code` is read over conn.sock and handed to the test
 in its environment, never printed. The test takes the ships from
 `REINS_CONTROLLER` and `REINS_HOST` (defaults `~zod`, `~tyr`).
 
+`dispatchSuggestsAndStarts` covers fleet dispatch, logged in to `~fus`. The script writes a temp harness config with an `e2e` account and a temp project root holding one git repo named `e2e`, and starts the harness with `REINS_CONFIG` pointing at it and `REINS_ECHO_USAGE=1`. With that variable the echo driver emits fake usage for the session's account, so the account has usage to rank. `~fus` watches `~dux`, which also watches its `/report`. The test polls `api.dispatch()` for up to 60 s until the project `REINS_E2E_PROJECT` (`<temp root name>/e2e`) lists `~dux` as its top machine and the `e2e` account is ranked. Then it starts an echo session on that machine with that account, sends `yo` and waits for `echo: yo`.
+
 Not covered here: the `claude-code` driver (it would spend real tokens
 through the Agent SDK, so it stays a manual check), the Android build,
 and the two-ship task mirror the client README describes as manual.
+Manual only: a real session on each account, a real Hermes turn.
 
 ## Deploying a change
 

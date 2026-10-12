@@ -1,13 +1,14 @@
 // reins harness entry point. Config via env:
 //   REINS_SOCKET  full socket path (wins), or
 //   REINS_PIER    pier path → <pier>/.urb/dev/reins/reins.sock (falls back to pier in harness.json)
+//   REINS_CONFIG  config file path (default ~/.config/reins/harness.json)
 //   REINS_DRIVERS comma list (default: echo,claude-code)
 import { Harness } from './harness.js';
 import { EchoDriver } from './drivers/echo.js';
 import { loadConfig } from './config.js';
 import type { Driver } from './driver.js';
 
-const cfg = loadConfig();
+const cfg = loadConfig(process.env.REINS_CONFIG);
 const pier = process.env.REINS_PIER ?? cfg.pier;
 const sockPath = process.env.REINS_SOCKET
   ?? (pier ? `${pier}/.urb/dev/reins/reins.sock` : null);

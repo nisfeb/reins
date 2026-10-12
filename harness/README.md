@@ -13,8 +13,46 @@ jammed nouns.
 | `REINS_SOCKET`  | Full path to the lick socket (wins over `REINS_PIER`)              | —                    |
 | `REINS_PIER`    | Pier path; socket becomes `<pier>/.urb/dev/reins/reins.sock`       | —                    |
 | `REINS_DRIVERS` | Comma-separated driver list                                         | `echo,claude-code`   |
+| `REINS_CONFIG`  | Path of the config file                                            | `~/.config/reins/harness.json` |
+| `REINS_ECHO_USAGE` | Set to `1` and the echo driver emits fake usage for the session's account | unset |
 
-One of `REINS_SOCKET` or `REINS_PIER` is required.
+One of `REINS_SOCKET` or `REINS_PIER` is required. `REINS_PIER` may also come from the config file.
+
+## Config
+
+The harness reads `~/.config/reins/harness.json`. Set `REINS_CONFIG` to use another path. The file holds a key for OpenRouter, so keep it at mode 600 (`chmod 600`). It lives outside the repo and is never committed. A missing file or field falls back to its default, and env vars win over the file. [`harness.example.json`](harness.example.json) is a full example.
+
+| Field | Meaning | Default |
+| --- | --- | --- |
+| `pier` | Pier path, used when neither `REINS_SOCKET` nor `REINS_PIER` is set | none |
+| `accounts` | List of `{ "id", "configDir" }`, one per Claude login | one account `default` at `~/.claude` |
+| `projectRoots` | Directories scanned for git repos (three levels deep) | none |
+| `fleet` | `{ "bin", "sets" }`: the `fleet` CLI and a map from project to fleet set | none |
+| `hermes` | `{ "enabled", "bin", "dailyCapUsd", "openrouterKey" }` | disabled, `hermes`, 5, empty |
+
+The harness never searches for keys. `openrouterKey` stays empty until you fill it in.
+
+## Accounts
+
+An account id is the same string on every machine. That is how usage from two machines merges into one account, and how the client picks an account for a session. Log each account in once per machine:
+
+```sh
+CLAUDE_CONFIG_DIR=~/.claude-work claude /login
+```
+
+A session started with an account runs with that account's `configDir` as `CLAUDE_CONFIG_DIR`. An unknown account fails the start. With no account the first one in the config is used.
+
+## Hermes
+
+Hermes is a second agent that runs `hermes acp` on OpenRouter, so it costs money. It is off by default. To enable it, set `hermes.enabled` to `true` and put your key in `hermes.openrouterKey`. The harness then offers the `hermes` driver and reports today's spend every 5 minutes.
+
+`hermes.dailyCapUsd` is the daily limit. A start is refused when today's spend has reached the cap, or when the last spend read failed. Claude sessions are not affected. The client asks for a confirmation on every Hermes start and shows the spend against the cap.
+
+## Fleet sets
+
+When a session's project maps to a set in `fleet.sets`, the harness uses the hoon-development `fleet` CLI for it. On start it claims the set for the session, then resets the set to its `compiled` snapshot (or the golden one if there is none). The session gets `FLEET_WHO` in its env and a first prompt that names the set, its ships and their ports.
+
+When the session ends, the harness releases the claim. On startup it releases claims held by sessions that are no longer alive (a stale release). If another session holds the set, the session still starts and its first output says the set is busy. The harness never runs `fleet --force`.
 
 ## Development
 

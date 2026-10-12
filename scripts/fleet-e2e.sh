@@ -10,13 +10,16 @@
 #   1. pokes the host to allow the controller and the controller to watch
 #      the host (reins-admin %allow and %watch-device, over conn.sock), and
 #      makes the host its own task host (see below),
-#   2. starts the echo harness (harness/, REINS_DRIVERS=echo) on the host's
+#   2. starts the echo harness (harness/, REINS_DRIVERS=echo, fake usage) on the host's
 #      lick socket,
 #   3. runs LiveE2eTest.fullStackEchoSession logged in to the controller:
 #      client -> Eyre -> controller -> ames -> host -> lick -> harness,
 #   4. runs LiveE2eTest.taskLoopEcho logged in to the host (the task host,
 #      the assignee device and the harness's ship),
-#   5. stops the harness (it is node; the ships keep running).
+#   5. runs LiveE2eTest.dispatchSuggestsAndStarts logged in to the controller
+#      (an e2e account and a temp git repo in the harness config; reads the
+#      suggestion for that project, starts an echo session on it),
+#   6. stops the harness (it is node; the ships keep running).
 # Each ship's +code is read over conn.sock and handed to the test in its
 # environment, never printed.
 #
@@ -70,10 +73,17 @@ admin "$ctl" "[%watch-device $h]"
 admin "$hst" "[%set-task-host \`$h]"
 
 echo "== echo harness on $h"
+# The dispatch case needs an `e2e` account and one project (a git repo
+# named e2e under a temp root) in the harness config.
+tmp=$(mktemp -d); mkdir "$tmp/e2e"; git init -q "$tmp/e2e"
+cat >"$tmp/harness.json" <<CFG
+{"accounts":[{"id":"e2e","configDir":"/tmp/reins-e2e-claude"}],"projectRoots":["$tmp"]}
+CFG
+export REINS_E2E_PROJECT="$(basename "$tmp")/e2e"
 log=$(mktemp); (cd harness && REINS_SOCKET="$hst/.urb/dev/reins/reins.sock" REINS_DRIVERS=echo \
-  exec node --import tsx src/index.ts) >"$log" 2>&1 &
+  REINS_ECHO_USAGE=1 REINS_CONFIG="$tmp/harness.json" exec node --import tsx src/index.ts) >"$log" 2>&1 &
 hpid=$!
-trap 'kill -TERM $hpid 2>/dev/null; wait $hpid 2>/dev/null; rm -f "$log"' EXIT
+trap 'kill -TERM $hpid 2>/dev/null; wait $hpid 2>/dev/null; rm -rf "$log" "$tmp"' EXIT
 sleep 3
 kill -0 $hpid 2>/dev/null || { cat "$log"; die "the harness exited"; }
 
@@ -87,5 +97,7 @@ echo "== LiveE2eTest.fullStackEchoSession (log in to $c, session on $h)"
 if run "$curl_c" "$ctl" fullStackEchoSession; then echo "PASS fullStackEchoSession"; else echo "FAIL fullStackEchoSession"; rc=1; fi
 echo "== LiveE2eTest.taskLoopEcho (log in to $h)"
 if run "$curl_h" "$hst" taskLoopEcho; then echo "PASS taskLoopEcho"; else echo "FAIL taskLoopEcho"; rc=1; fi
+echo "== LiveE2eTest.dispatchSuggestsAndStarts (log in to $c, project $REINS_E2E_PROJECT)"
+if run "$curl_c" "$ctl" dispatchSuggestsAndStarts; then echo "PASS dispatchSuggestsAndStarts"; else echo "FAIL dispatchSuggestsAndStarts"; rc=1; fi
 echo "-- harness log (last 15 lines)"; tail -15 "$log"
 exit $rc

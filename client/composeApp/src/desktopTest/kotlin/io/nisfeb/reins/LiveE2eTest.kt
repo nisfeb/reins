@@ -7,6 +7,7 @@ import io.nisfeb.reins.reins.ReinsApi
 import io.nisfeb.reins.reins.ReinsStore
 import io.nisfeb.reins.reins.SessionEvent
 import io.nisfeb.reins.reins.SessionUiState
+import io.nisfeb.reins.reins.startOpts
 import io.nisfeb.reins.reins.Sid
 import io.nisfeb.reins.urbit.UrbitSession
 import kotlinx.coroutines.Dispatchers
@@ -214,6 +215,65 @@ class LiveE2eTest {
                 store.setTick(null)
                 store.tasks.value.values.filter { it.item == item }.forEach { store.deleteTask(it.id) }
                 delay(500)
+                store.dispose()
+                api.close()
+            }
+        }
+    }
+
+    /**
+     * Fleet dispatch e2e, logged in to the controller: the host's harness
+     * (echo, REINS_ECHO_USAGE=1, an `e2e` account and one git repo as a
+     * project root) reports to the controller, which ranks it. Reads the
+     * suggestion for REINS_E2E_PROJECT, then starts an echo session on the
+     * suggested machine and account. scripts/fleet-e2e.sh sets all of this up.
+     */
+    @Test
+    fun dispatchSuggestsAndStarts() {
+        if (System.getenv("REINS_E2E") != "1") return
+        val project = System.getenv("REINS_E2E_PROJECT") ?: error("REINS_E2E_PROJECT is not set")
+
+        val storeDispatcher = Dispatchers.IO.limitedParallelism(1)
+
+        runBlocking {
+            val session = UrbitSession(OkHttpClient(), FakeSessionStore())
+            val ship = session.login(zodUrl, zodCode).getOrThrow()
+            assertTrue(ship == controller, "expected to log in as $controller, got $ship")
+
+            val api = ReinsApi(session)
+            val store = ReinsStore(api, storeDispatcher, controller = ship)
+
+            try {
+                // 1) Wait for the host's reports to reach the controller.
+                var last = api.dispatch()
+                withTimeout(60_000) {
+                    while (true) {
+                        last = api.dispatch()
+                        val p = last.projects.firstOrNull { it.name == project }
+                        if (p?.machines?.firstOrNull()?.ship == host && last.accounts.any { it.account == "e2e" }) break
+                        delay(1_000)
+                    }
+                }
+                val machine = last.projects.first { it.name == project }.machines.first()
+
+                // 2) Start an echo session on the suggested machine and account.
+                val sid: Sid = store.startSession(
+                    machine.ship, "echo", machine.path, startOpts("e2e", project, null, null),
+                )
+                withTimeout(30_000) {
+                    awaitUntil {
+                        val s = store.sessions.value[sid]
+                        s != null && (s.log.isNotEmpty() || s.status.isNotBlank())
+                    }
+                }
+
+                // 3) A turn comes back echoed.
+                store.sendTurn(sid, machine.ship, "yo")
+                val out = withTimeout(30_000) { awaitOutputContaining(store, sid, "echo: yo") }
+                assertNotNull(out, "never saw echoed output for the dispatched session")
+
+                store.endSession(sid, machine.ship)
+            } finally {
                 store.dispose()
                 api.close()
             }

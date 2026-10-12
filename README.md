@@ -117,7 +117,12 @@ full instruction. Detection is a substring match, so an agent that *quotes* the
 token completes the task early; if that bites, the upgrade path is a structured
 report (MCP tool) instead of a token.
 
+### Fleet dispatch
+
+Pick a project in **New Session** and reins suggests where to run it. The controller ship merges the reports that each machine's harness sends: free cores, load, memory and disk for the machines, and the usage windows of each Claude account. Machines that hold the project are ranked by free resources, with a clean and current checkout ahead of a dirty or behind one. Accounts are ranked by the usage they have left, and an account that is rate limited or has stale data sorts last. The top machine and account are preselected and you can change either. Hermes (OpenRouter) is a costly option that asks for a confirmation and respects a daily cap. When the project has a hoon-development fleet set, the harness claims and resets it for the session and releases it after. Setup is in [`harness/README.md`](harness/README.md).
+
 ## Docs
 
 - Design spec: [`docs/superpowers/specs/2026-06-10-reins-design.md`](docs/superpowers/specs/2026-06-10-reins-design.md)
+- Fleet dispatch spec: [`docs/superpowers/specs/2026-10-12-reins-fleet-dispatch-design.md`](docs/superpowers/specs/2026-10-12-reins-fleet-dispatch-design.md)
 - Build plans (historical, detailed): [`docs/superpowers/plans/`](docs/superpowers/plans/)

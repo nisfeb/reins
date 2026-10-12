@@ -1,0 +1,13 @@
+{
+  "pier": "~/gw/comet",
+  "accounts": [
+    { "id": "personal", "configDir": "~/.claude" },
+    { "id": "work", "configDir": "~/.claude-work" }
+  ],
+  "projectRoots": ["~/software/personal", "~/software/groundwire"],
+  "fleet": {
+    "bin": "~/software/personal/hoon-development/fleet/fleet",
+    "sets": { "lattice": "lattice-dev", "reins": "reins" }
+  },
+  "hermes": { "enabled": false, "bin": "hermes", "dailyCapUsd": 5, "openrouterKey": "" }
+}
