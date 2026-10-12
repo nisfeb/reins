@@ -883,7 +883,7 @@
     (do-poke %reins-do !>(`do:sur`[~zod %start-session s-sid ~.echo '/tmp' opts-a]))
   ;<  sav=vase  bind:m  get-save
   %+  ex-equal
-    !>  `(unit sess-meta:sur)``['personal/reins' 'work' 'plan' opts-a now.bowl]
+    !>  `(unit sess-meta:sur)``['personal/reins' 'work' 'plan' opts-a now.bowl *@t]
   !>  (~(get by meta:(saved-5 sav)) s-sid)
 ::  a remote start (mirrored here) stores them on the controller too
 ++  test-start-remote-stores-meta
@@ -895,7 +895,7 @@
     (do-poke %reins-do !>(`do:sur`[~nec %start-session s-sid ~.echo '/tmp' opts-a]))
   ;<  sav=vase  bind:m  get-save
   %+  ex-equal
-    !>  `(unit sess-meta:sur)``['personal/reins' 'work' 'plan' opts-a now.bowl]
+    !>  `(unit sess-meta:sur)``['personal/reins' 'work' 'plan' opts-a now.bowl *@t]
   !>  (~(get by meta:(saved-5 sav)) s-sid)
 ::  an event moves last activity, on the host and on a mirror
 ++  test-events-touch-active
@@ -945,4 +945,62 @@
   ;<  ~  bind:m  (ex-equal !>(`(unit json)``[%s 'personal/reins']) !>((~(get by row) 'project')))
   ;<  ~  bind:m  (ex-equal !>(`(unit json)``[%s 'plan']) !>((~(get by row) 'mode')))
   (ex-equal !>(`(unit json)``[%s opts-a]) !>((~(get by row) 'opts')))
+::  the title is stored once, when the first user turn is logged, on
+::  the host and on a mirror; later turns do not change it
+++  test-first-user-turn-sets-title
+  =/  r=sid:sur  [~zod `@uv`0v9]
+  =/  turn  |=(t=@t (user-turn:lib t 0))
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m
+    (do-poke %reins-do !>(`do:sur`[~zod %start-session s-sid ~.echo '/tmp' opts-a]))
+  ;<  *  bind:m  (do-poke %reins-do !>(`do:sur`[~zod %send-turn s-sid 'first' ~]))
+  ;<  *  bind:m  (do-poke %reins-do !>(`do:sur`[~zod %send-turn s-sid 'second' ~]))
+  ;<  *  bind:m
+    (do-poke %reins-do !>(`do:sur`[~nec %start-session r ~.echo '/tmp' '{}']))
+  ;<  *  bind:m
+    (do-agent /sess/~zod/0v9 [~nec %reins] %fact %reins-update !>(`update:sur`[r 0 %output '{"text":"x"}']))
+  ;<  *  bind:m
+    (do-agent /sess/~zod/0v9 [~nec %reins] %fact %reins-update !>(`update:sur`[r 1 %output (turn 'remote')]))
+  ;<  sav=vase  bind:m  get-save
+  =/  st  (saved-5 sav)
+  ;<  ~  bind:m  (ex-equal !>('first') !>(title:(~(got by meta.st) s-sid)))
+  (ex-equal !>('remote') !>(title:(~(got by meta.st) r)))
+::  /x/sessions never walks the log: a session with a logged user turn
+::  but no meta (from before state 5) has no title
+++  test-sessions-scry-title-from-meta-only
+  =/  ses=session:sur
+    [s-sid ~zod ~.echo '/tmp' %running `@da`~2024.1.1 ~ ~[[0 %output (user-turn:lib 'old' 0)]] 1]
+  =/  st4=state-4-replica
+    :*  %4  ~  %up  ~  (malt ~[[s-sid ses]])  ~  ~  ~  ~  ~  ~  ~
+        *host-report:sur  ~
+    ==
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(st4))
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/sessions)
+  (ex-equal !>(`(unit json)``[%s '']) !>((~(get by (session-row res s-sid)) 'title')))
+::  a watch with a from seq replays only the log from there on
+++  test-session-watch-from-replays-the-tail
+  =/  ses=session:sur
+    :*  s-sid  ~zod  ~.echo  '/tmp'  %running  `@da`~2024.1.1  ~
+        ~[[2 %output 'c'] [1 %output 'b'] [0 %output 'a']]  3
+    ==
+  =/  st4=state-4-replica
+    :*  %4  ~  %up  ~  (malt ~[[s-sid ses]])  ~  ~  ~  ~  ~  ~  ~
+        *host-report:sur  ~
+    ==
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(st4))
+  ;<  caz=(list card)  bind:m  (do-watch /session/~zod/0v2/2)
+  ;<  ~  bind:m
+    %+  ex-equal  !>(`(list @ud)`~[2])
+    !>  (turn caz |=(c=card ?>(?=([%give %fact * *] c) seq:;;(update:sur q.q.cage.p.c))))
+  ;<  caz2=(list card)  bind:m  (do-watch /session/~zod/0v2)
+  (ex-equal !>(3) !>((lent caz2)))
 --

@@ -930,24 +930,41 @@
       (fall (so-at m 'permissionMode') '')
       opts
       now
+      *@t
   ==
-::  +session-title: the text of the first logged user turn, cut to 80
-::  characters; '' when there is none yet
+::  +turn-title: the title a logged %output gives its session: the text
+::  of a user turn, cut to 80 characters; ~ for anything else
 ::
-++  session-title
-  |=  log=(list [seq=@ud =event:reins])
+++  turn-title
+  |=  content=@t
+  ^-  (unit @t)
+  =/  j  (de:json:html content)
+  ?.  ?=([~ %o *] j)  ~
+  =/  t  (so-at p.u.j 'user')
+  ?~  t  ~
+  `(cut-chars u.t 80)
+::  +cut-chars: the first n characters of a cord. malformed UTF-8 never
+::  crashes it: it falls back to n bytes, backed off so the cut does not
+::  end inside a multibyte sequence.
+::
+++  cut-chars
+  |=  [t=@t n=@ud]
   ^-  @t
-  =/  old  (flop log)                       ::  log is newest first
+  =/  r  (mule |.((crip (tufa (scag n (tuba (trip t)))))))
+  ?:  ?=(%& -.r)  p.r
+  =/  len  (min n (met 3 t))
+  ::  back off over continuation bytes (10xxxxxx) and the lead byte
+  ::  they follow, unless the sequence fits whole
+  =/  k  len
   |-  ^-  @t
-  ?~  old  *@t
-  =/  e  event.i.old
-  =/  t=(unit @t)
-    ?.  ?=(%output -.e)  ~
-    =/  j  (de:json:html content.e)
-    ?.  ?=([~ %o *] j)  ~
-    (so-at p.u.j 'user')
-  ?~  t  $(old t.old)
-  (crip (tufa (scag 80 (tuba (trip u.t)))))
+  ?:  =(0 k)  (end [3 len] t)
+  =/  b  (cut 3 [(dec k) 1] t)
+  ?:  =(0x80 (dis b 0xc0))  $(k (dec k))                ::  continuation
+  ?:  (lth b 0xc0)  (end [3 len] t)                     ::  ascii: whole
+  ::  a lead byte at k-1: keep its sequence only if all of it fits
+  =/  need  ?:((gte b 0xf0) 4 ?:((gte b 0xe0) 3 2))
+  ?:  (lte (add (dec k) need) len)  (end [3 len] t)
+  (end [3 (dec k)] t)
 ::  +da-unix: @da to unix seconds (0 before the epoch)
 ::
 ++  da-unix
@@ -955,14 +972,15 @@
   ^-  @ud
   ?:  (lth d ~1970.1.1)  0
   (div (sub d ~1970.1.1) ~s1)
-::  +en-session: one /x/sessions row. without meta (a session from
-::  before state-5 that has not moved since) the options are '' and
-::  the last activity is the start time.
+::  +en-session: one /x/sessions row, from meta alone (never the log).
+::  without meta (a session from before state-5 that has not moved
+::  since) the options and title are '' and the last activity is the
+::  start time.
 ::
 ++  en-session
   |=  [s=session:reins m=(unit sess-meta:reins)]
   ^-  json
-  =/  mt=sess-meta:reins  (fall m [*@t *@t *@t *@t created.s])
+  =/  mt=sess-meta:reins  (fall m [*@t *@t *@t *@t created.s *@t])
   =/  active=@da  (max created.s active.mt)
   :-  %o
   %-  malt
@@ -973,7 +991,7 @@
       ['cwd' [%s cwd.s]]
       ['status' [%s `@t`status.s]]
       ['events' (numb:enjs:format next-seq.s)]
-      ['title' [%s (session-title log.s)]]
+      ['title' [%s title.mt]]
       ['project' [%s project.mt]]
       ['account' [%s account.mt]]
       ['mode' [%s mode.mt]]

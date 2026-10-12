@@ -225,10 +225,13 @@
     =/  inv=inventory-update:reins  [harness inventory]
     [%give %fact ~ %reins-inventory !>(inv)]~
   ::
-      [%session @ @ ~]
+      ?([%session @ @ ~] [%session @ @ @ ~])
+    ::  an optional from seq: replay only the log from there on (a client
+    ::  following a live session for notifications needs only new events)
     =/  who  (slaw %p i.t.path)
     =/  key  (slaw %uv i.t.t.path)
-    ?>  &(?=(^ who) ?=(^ key))
+    =/  fro=(unit @ud)  ?~(t.t.t.path `0 (slaw %ud i.t.t.t.path))
+    ?>  &(?=(^ who) ?=(^ key) ?=(^ fro))
     ?>  |((allowed:hc src.bowl) =(our.bowl src.bowl))
     ?>  |(=(src.bowl u.who) =(src.bowl our.bowl))
     =/  s=sid:reins  [u.who u.key]
@@ -236,7 +239,9 @@
     =/  ses  ?^(ses ses (~(get by mirrored) s))
     ?~  ses  `this                  ::  start poke may still be in flight
     :_  this
-    %+  turn  (flop log.u.ses)      ::  replay backlog, ascending
+    %+  turn
+      %+  skim  (flop log.u.ses)    ::  replay backlog, ascending
+      |=([seq=@ud *] (gte seq u.fro))
     |=  [seq=@ud e=event:reins]
     ^-  card
     [%give %fact ~ %reins-update !>(`update:reins`[s seq e])]
@@ -579,14 +584,18 @@
       finished  fin
       status    ?:(?=(%status -.e) status.e status.u.cur)
     ==
-  :_  state(hosted (~(put by hosted) s new), meta (touch-meta s))
+  :_  state(hosted (~(put by hosted) s new), meta (touch-meta s e))
   [%give %fact ~[(sess-path s)] %reins-update !>(upd)]~
-::  +touch-meta: a session moved now; one without meta gains empty values
+::  +touch-meta: a session moved now; one without meta gains empty values.
+::  the first logged user turn becomes its title (only parsed while the
+::  title is still empty).
 ::
 ++  touch-meta
-  |=  s=sid:reins
+  |=  [s=sid:reins e=event:reins]
   ^+  meta
-  =/  m=sess-meta:reins  (~(gut by meta) s [*@t *@t *@t *@t now.bowl])
+  =/  m=sess-meta:reins  (~(gut by meta) s [*@t *@t *@t *@t now.bowl *@t])
+  =?  title.m  ?&(=('' title.m) ?=(%output -.e))
+    (fall (turn-title:lib content.e) title.m)
   (~(put by meta) s m(active now.bowl))
 ::  +mode-meta: remember a requested permission mode as the session's mode
 ::
@@ -852,7 +861,7 @@
       status    ?:(?=(%status -.event.upd) status.event.upd status.u.cur)
     ==
   =.  mirrored  (~(put by mirrored) sid.upd new)
-  =.  meta  (touch-meta sid.upd)
+  =.  meta  (touch-meta sid.upd event.upd)
   ::  completion contract: a REMOTE loop session's output reaches the
   ::  task-host here, as a fact on its mirror.
   =^  dc  state  (check-task-done sid.upd event.upd)
@@ -907,7 +916,7 @@
     %-  ~(urn by tasks)
     |=  [* t=task:reins]
     ?:(=(`s session.t) t(session ~) t)
-  :_  state(mirrored (~(put by mirrored) s new), meta (touch-meta s))
+  :_  state(mirrored (~(put by mirrored) s new), meta (touch-meta s [%status %unreachable why]))
   :-  [%give %fact ~[(sess-path s)] %reins-update !>(upd)]
   task-cards
 ::  +check-task-done: completion contract — an %output event carrying

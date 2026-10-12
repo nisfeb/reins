@@ -935,31 +935,42 @@
   =/  o=@t  '{"account":"work","project":"personal/reins","permissionMode":"plan","model":"x"}'
   ;:  weld
     %+  expect-eq
-      !>  `sess-meta:sur`['personal/reins' 'work' 'plan' o ~2026.1.1]
+      !>  `sess-meta:sur`['personal/reins' 'work' 'plan' o ~2026.1.1 *@t]
       !>  (start-meta:reins o ~2026.1.1)
     %+  expect-eq
-      !>  `sess-meta:sur`[*@t *@t *@t '{}' ~2026.1.1]
+      !>  `sess-meta:sur`[*@t *@t *@t '{}' ~2026.1.1 *@t]
       !>  (start-meta:reins '{}' ~2026.1.1)
     %+  expect-eq
-      !>  `sess-meta:sur`[*@t *@t *@t 'nope' ~2026.1.1]
+      !>  `sess-meta:sur`[*@t *@t *@t 'nope' ~2026.1.1 *@t]
       !>  (start-meta:reins 'nope' ~2026.1.1)
   ==
 ::  +session-title: the first logged user turn (oldest first), cut to
 ::  80 characters (not bytes); none gives ''
-++  test-session-title-first-user-turn
+::  +turn-title: a logged user turn's text, cut to 80 characters;
+::  anything else gives ~
+++  test-turn-title
   =/  long=@t  (crip (reap 100 'é'))
-  =/  log=(list [seq=@ud =event:sur])
-    :~  [3 %output (user-turn:reins 'second' 0)]
-        [2 %output '{"text":"hi"}']
-        [1 %output (user-turn:reins 'first turn' 1)]
-        [0 %status %running '']
-    ==
   ;:  weld
-    (expect-eq !>('first turn') !>((session-title:reins log)))
-    (expect-eq !>('') !>((session-title:reins ~[[0 %output '{"text":"x"}']])))
+    (expect-eq !>(`(unit @t)``'fix it') !>((turn-title:reins (user-turn:reins 'fix it' 1))))
+    (expect-eq !>(*(unit @t)) !>((turn-title:reins '{"text":"x"}')))
+    (expect-eq !>(*(unit @t)) !>((turn-title:reins 'not json')))
     %+  expect-eq
-      !>  (crip (reap 80 'é'))
-      !>  (session-title:reins ~[[0 %output (user-turn:reins long 0)]])
+      !>  `(unit @t)``(crip (reap 80 'é'))
+      !>  (turn-title:reins (user-turn:reins long 0))
+  ==
+::  +cut-chars never crashes on malformed UTF-8: it falls back to a byte
+::  cut that does not end inside a multibyte sequence
+++  test-cut-chars-survives-bad-utf8
+  =/  bad=@t  (rap 3 (reap 50 `@`0xff))
+  =/  mixed=@t  (rap 3 ~[(crip (reap 79 'a')) 'é' `@`0xff])
+  ;:  weld
+    (expect !>((lte (met 3 (cut-chars:reins bad 80)) 80)))
+    ::  79 'a' then é (2 bytes): the cut keeps é whole or drops it
+    =/  c  (cut-chars:reins mixed 80)
+    %+  weld
+      (expect !>((lte (met 3 c) 81)))
+    (expect !>(!=(0xc3 (cut 3 [(dec (met 3 c)) 1] c))))
+    (expect-eq !>('abc') !>((cut-chars:reins 'abc' 80)))
   ==
 ::  +en-session: a /x/sessions row carries the start options, title,
 ::  times as unix seconds, and last activity (the start time without meta)
@@ -969,7 +980,7 @@
         (add ~1970.1.1 ~s100)  ~
         ~[[0 %output (user-turn:reins 'fix it' 0)]]  1
     ==
-  =/  m=sess-meta:sur  ['proj' 'work' 'auto' '{}' (add ~1970.1.1 ~s250)]
+  =/  m=sess-meta:sur  ['proj' 'work' 'auto' '{}' (add ~1970.1.1 ~s250) 'fix it']
   =/  row  (en-session:reins s `m)
   =/  bare  (en-session:reins s ~)
   ?>  ?=([%o *] row)
@@ -986,5 +997,7 @@
     (expect-eq !>(`[%s '~nec']) !>((~(get by p.row) 'host')))
     (expect-eq !>(`[%n '100']) !>((~(get by p.bare) 'active')))
     (expect-eq !>(`[%s '']) !>((~(get by p.bare) 'project')))
+    ::  no log walk: without meta there is no title, user turn or not
+    (expect-eq !>(`[%s '']) !>((~(get by p.bare) 'title')))
   ==
 --
