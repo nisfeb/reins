@@ -910,4 +910,20 @@
       !>  (de:json:html (user-turn:reins 'hi' 0))
     (expect !>((is-user-turn:reins (user-turn:reins 'hi' 1))))
   ==
+:::  new project: hosts offering the new-project agent, with free memory
+++  test-en-dispatch-scaffold
+  =/  np=agent-desc:sur  [~.new-project 'new-project' 'New project' '{"kind":"scaffold"}']
+  =/  nec=host-report:sur  %*(. (host ~ 50 100) agents ~[np])
+  =/  bud=host-report:sur  %*(. *host-report:sur agents ~[np])
+  =/  zod=host-report:sur  (host ~ 70 100)
+  =/  j  (en-dispatch:reins now ~[[~nec nec] [~bud bud] [~zod zod]])
+  ?>  ?=([%o *] j)
+  %+  expect-eq
+    !>  ^-  (unit json)
+        :-  ~
+        :-  %a
+        :~  (pairs:enjs:format ~[['ship' s+'~nec'] ['memFreeMb' (numb:enjs:format 50)]])
+            (pairs:enjs:format ~[['ship' s+'~bud'] ['memFreeMb' ~]])
+        ==
+    !>  (~(get by p.j) 'scaffold')
 --

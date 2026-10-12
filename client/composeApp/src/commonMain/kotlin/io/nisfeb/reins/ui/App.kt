@@ -14,6 +14,8 @@ import androidx.compose.ui.Modifier
 import io.nisfeb.reins.reins.ReinsApi
 import io.nisfeb.reins.reins.SessionUiState
 import io.nisfeb.reins.reins.Sid
+import io.nisfeb.reins.reins.cleanupOpts
+import io.nisfeb.reins.reins.newProjectOpts
 import io.nisfeb.reins.reins.resumeOffer
 import io.nisfeb.reins.reins.startOpts
 import io.nisfeb.reins.urbit.MemoryPrefs
@@ -35,9 +37,15 @@ import okhttp3.OkHttpClient
 sealed interface Screen {
     data object Devices : Screen
     data object Tasks : Screen
-    data object NewSession : Screen
+    /** [project]/[ship] preselect a project, e.g. one new-project just made. */
+    data class NewSession(val project: String? = null, val ship: String? = null) : Screen
+    data object NewProject : Screen
     data class Agents(val ship: String) : Screen
-    data class Session(val sid: Sid, val host: String, val title: String) : Screen
+    /** [scaffold]: the project a new-project session is making, or with [cleanup], undoing. */
+    data class Session(
+        val sid: Sid, val host: String, val title: String,
+        val scaffold: String? = null, val cleanup: Boolean = false,
+    ) : Screen
 }
 
 /**
@@ -163,7 +171,7 @@ private fun LoggedIn(
             onAddDevice = { store.addDevice(it) },
             onSelectDevice = { push(Screen.Agents(it)) },
             onOpenTasks = { push(Screen.Tasks) },
-            onNewSession = { push(Screen.NewSession) },
+            onNewSession = { push(Screen.NewSession()) },
             onLogout = onLogout,
             banner = when {
                 heldShare.isNotEmpty() -> "Pick a session for this image"
@@ -185,6 +193,18 @@ private fun LoggedIn(
                 val used = readLastUsed(prefs) + (name to System.currentTimeMillis() / 1000)
                 prefs.put(LAST_USED_PREF, JsonObject(used.mapValues { JsonPrimitive(it.value) }).toString())
             },
+            onNewProject = { push(Screen.NewProject) },
+            preselectProject = s.project,
+            preselectShip = s.ship,
+        )
+        is Screen.NewProject -> NewProjectScreen(
+            dispatch = dispatch,
+            onRefresh = { store.refreshDispatch() },
+            onStart = { ship, name, github ->
+                val sid = store.startSession(ship, "new-project", "", newProjectOpts(name, github))
+                pop(); push(Screen.Session(sid, ship, "new project $name @ $ship", scaffold = name))
+            },
+            onBack = { pop() },
         )
         is Screen.Tasks -> {
             // The agent picker needs each device's inventory; pull them on entry.
@@ -245,6 +265,18 @@ private fun LoggedIn(
                 onSetMode = { store.setMode(s.sid, s.host, it) },
                 onEnd = { store.endSession(s.sid, s.host); pop() },
                 onBack = { pop() },
+                footer = {
+                    // a cleanup run offers nothing further
+                    val name = s.scaffold
+                    if (name != null && !s.cleanup) ScaffoldActions(
+                        status = st?.status ?: "",
+                        onStartClaude = { pop(); push(Screen.NewSession(project = name, ship = s.host)) },
+                        onCleanup = {
+                            val c = store.startSession(s.host, "new-project", "", cleanupOpts(name))
+                            pop(); push(Screen.Session(c, s.host, "clean up $name @ ${s.host}", scaffold = name, cleanup = true))
+                        },
+                    )
+                },
             )
         }
     }

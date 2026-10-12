@@ -139,4 +139,9 @@ data class ProjectChoice(val name: String, val machines: List<MachineRank>, val 
 data class AccountRank(val account: String, val worst: Long, val limited: Boolean, val reasons: List<String>)
 /** OpenRouter spend on a host that offers Hermes, in cents. Nulls mean no read yet. */
 data class HermesSpend(val ship: String, val todayCents: Long?, val capCents: Long?, val remainingCents: Long?)
-data class Dispatch(val projects: List<ProjectChoice>, val accounts: List<AccountRank>, val hermes: List<HermesSpend>)
+/** A host whose harness offers the new-project agent; [memFreeMb] null until it reports. */
+data class ScaffoldHost(val ship: String, val memFreeMb: Long?)
+data class Dispatch(
+    val projects: List<ProjectChoice>, val accounts: List<AccountRank>, val hermes: List<HermesSpend>,
+    val scaffold: List<ScaffoldHost> = emptyList(),
+)

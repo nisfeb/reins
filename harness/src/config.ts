@@ -1,8 +1,8 @@
 // Harness config: ~/.config/reins/harness.json (mode 600). Missing file or
 // fields fall back to defaults; env vars in index.ts still win over it.
-import { readFileSync } from 'node:fs';
+import { chmodSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 export interface Account { id: string; configDir: string }
 export interface Config {
@@ -11,6 +11,8 @@ export interface Config {
   projectRoots: string[];
   fleet: { bin: string; sets: Record<string, string> } | null;
   hermes: { enabled: boolean; bin: string; dailyCapUsd: number; openrouterKey: string };
+  // hoon-development's new-project; null disables the new-project driver
+  newProject: { bin: string; root: string } | null;
 }
 
 export const DEFAULT_PATH = join(homedir(), '.config', 'reins', 'harness.json');
@@ -33,6 +35,8 @@ export function loadConfig(path: string = DEFAULT_PATH): Config {
     projectRoots: Array.isArray(raw.projectRoots) ? raw.projectRoots.map(expandHome) : [],
     fleet: raw.fleet && typeof raw.fleet.bin === 'string'
       ? { bin: expandHome(raw.fleet.bin), sets: raw.fleet.sets ?? {} } : null,
+    newProject: raw.newProject && typeof raw.newProject.bin === 'string' && typeof raw.newProject.root === 'string'
+      ? { bin: expandHome(raw.newProject.bin), root: expandHome(raw.newProject.root) } : null,
     hermes: {
       enabled: h.enabled === true,
       bin: typeof h.bin === 'string' ? expandHome(h.bin) : 'hermes',
@@ -40,4 +44,17 @@ export function loadConfig(path: string = DEFAULT_PATH): Config {
       openrouterKey: typeof h.openrouterKey === 'string' ? h.openrouterKey : '',
     },
   };
+}
+
+// Map a project to its fleet set in the config file: a temp file renamed
+// over it, so a crash never leaves half a config. Every other key is kept,
+// and the file stays mode 600 (it can hold an OpenRouter key).
+export function addFleetSet(path: string, project: string, set: string): void {
+  const raw = JSON.parse(readFileSync(path, 'utf8'));
+  raw.fleet = raw.fleet && typeof raw.fleet === 'object' ? raw.fleet : {};
+  raw.fleet.sets = { ...(raw.fleet.sets ?? {}), [project]: set };
+  const tmp = join(dirname(path), `.harness.json.${process.pid}.tmp`);
+  writeFileSync(tmp, JSON.stringify(raw, null, 2) + '\n', { mode: 0o600 });
+  chmodSync(tmp, 0o600);
+  renameSync(tmp, path);
 }

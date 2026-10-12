@@ -788,6 +788,20 @@
           :-  'remainingCents'
           ?~(sp ~ ?~(remaining.u.sp ~ (numb:enjs:format u.remaining.u.sp)))
       ==
+    ::
+    ::  hosts that can scaffold a new project, with their free memory
+      :-  'scaffold'
+      :-  %a
+      %+  murn  hosts
+      |=  [=ship hr=host-report:reins]
+      ^-  (unit json)
+      ?.  (lien agents.hr |=(a=agent-desc:reins =(%new-project id.a)))  ~
+      =/  mr  machine.hr
+      :-  ~
+      %-  pairs:enjs:format
+      :~  ['ship' s+(scot %p ship)]
+          ['memFreeMb' ?~(mr ~ (numb:enjs:format mem-free.u.mr))]
+      ==
   ==
 ::
 ::  +user-turn: the %output content a host logs for a user's turn,

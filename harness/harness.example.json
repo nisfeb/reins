@@ -9,5 +9,6 @@
     "bin": "~/software/personal/hoon-development/fleet/fleet",
     "sets": { "personal/lattice": "lattice-dev", "personal/reins": "reins" }
   },
-  "hermes": { "enabled": false, "bin": "hermes", "dailyCapUsd": 5, "openrouterKey": "" }
+  "hermes": { "enabled": false, "bin": "hermes", "dailyCapUsd": 5, "openrouterKey": "" },
+  "newProject": { "bin": "~/software/personal/hoon-development/new-project", "root": "~/software/personal" }
 }

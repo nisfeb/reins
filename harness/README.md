@@ -29,6 +29,7 @@ The harness reads `~/.config/reins/harness.json`. Set `REINS_CONFIG` to use anot
 | `projectRoots` | Directories scanned for git repos (three levels deep) | none |
 | `fleet` | `{ "bin", "sets" }`: the `fleet` CLI and a map from full project name (`<root>/<path>`, as the client shows it, e.g. `personal/reins`) to fleet set | none |
 | `hermes` | `{ "enabled", "bin", "dailyCapUsd", "openrouterKey" }` | disabled, `hermes`, 5, empty |
+| `newProject` | `{ "bin", "root" }` | none (no new-project agent) |
 
 The harness never searches for keys. `openrouterKey` stays empty until you fill it in.
 
@@ -41,6 +42,10 @@ CLAUDE_CONFIG_DIR=~/.claude-work claude /login
 ```
 
 A session started with an account runs with that account's `configDir` as `CLAUDE_CONFIG_DIR`. An unknown account fails the start. With no account the first one in the config is used.
+
+## New project
+
+With `newProject` set and its `bin` present, the harness offers a `new-project` agent (meta `{"kind":"scaffold"}`). Starting it with opts `{"name": "<name>", "github": false}` runs `new-project <name> --root <root>` without `TMUX`, and streams each line it prints. On success the harness adds `"<root basename>/<name>": "<name>"` to `fleet.sets` in this config file (written to a temp file and renamed, mode 600, other keys kept) and rescans projects at once. With `"github": true` it then makes a private `nisfeb/<name>` repo and pushes `master` over https with gh's credential helper; it refuses unless `gh api user` says `nisfeb`. Opts `{"cleanup": true, "name": ...}` run `new-project --cleanup`. Ending the session sends SIGTERM to the run's process group.
 
 ## Hermes
 

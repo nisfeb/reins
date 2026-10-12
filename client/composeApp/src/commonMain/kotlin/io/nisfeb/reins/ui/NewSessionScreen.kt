@@ -42,6 +42,11 @@ fun NewSessionScreen(
     lastUsed: Map<String, Long> = emptyMap(),
     /** Called with the project name when a session is started. */
     onProjectUsed: (String) -> Unit = {},
+    /** Opens the New project flow; null hides the action. */
+    onNewProject: (() -> Unit)? = null,
+    /** Open on this project (matched by its last path part) and machine, e.g. one just made. */
+    preselectProject: String? = null,
+    preselectShip: String? = null,
 ) {
     var query by remember { mutableStateOf("") }
     val searchFocus = remember { FocusRequester() }
@@ -52,11 +57,25 @@ fun NewSessionScreen(
     var account by remember { mutableStateOf<String?>(null) }
     var hermes by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<HermesSpend?>(null) }
+    var preselected by remember { mutableStateOf(false) }
+    LaunchedEffect(dispatch) {
+        if (preselected || preselectProject == null || dispatch == null) return@LaunchedEffect
+        val pc = dispatch.projects.firstOrNull { it.name.substringAfterLast('/') == preselectProject }
+            ?: return@LaunchedEffect
+        preselected = true
+        project = pc
+        machine = pc.machines.firstOrNull { it.ship == preselectShip } ?: pc.machines.firstOrNull()
+        account = dispatch.accounts.firstOrNull()?.account
+        hermes = false
+    }
 
     Scaffold(topBar = {
         TopAppBar(title = { Text(project?.name ?: "New session") },
             navigationIcon = { TextButton(onClick = { if (project != null) project = null else onBack() }) { Text("Back") } },
-            actions = { TextButton(onClick = onRefresh) { Text("Refresh") } })
+            actions = {
+                onNewProject?.let { TextButton(onClick = it) { Text("New project") } }
+                TextButton(onClick = onRefresh) { Text("Refresh") }
+            })
     }) { pad ->
         Column(Modifier.padding(pad).padding(16.dp).fillMaxSize()) {
             if (dispatch == null) { Text("Loading…"); return@Column }

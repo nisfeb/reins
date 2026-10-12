@@ -10,7 +10,7 @@ const run = promisify(execFile);
 export interface FleetSet { set: string; ships: Array<{ ship: string; port: number }> }
 
 export class Fleet {
-  constructor(private bin: string, private sets: Record<string, string>,
+  constructor(private bin: string, readonly sets: Record<string, string>,
               private home: string = process.env.FLEET_HOME ?? join(homedir(), 'fleet')) {}
 
   // A mapped set counts only if it has been built here: sets.conf is shared

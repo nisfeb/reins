@@ -1,0 +1,148 @@
+package io.nisfeb.reins
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.runComposeUiTest
+import io.nisfeb.reins.reins.AccountRank
+import io.nisfeb.reins.reins.Dispatch
+import io.nisfeb.reins.reins.MachineRank
+import io.nisfeb.reins.reins.ProjectChoice
+import io.nisfeb.reins.reins.ScaffoldHost
+import io.nisfeb.reins.reins.cleanupOpts
+import io.nisfeb.reins.reins.newProjectOpts
+import io.nisfeb.reins.reins.parseDispatch
+import io.nisfeb.reins.ui.NewProjectScreen
+import io.nisfeb.reins.ui.NewSessionScreen
+import io.nisfeb.reins.ui.ScaffoldActions
+import io.nisfeb.reins.ui.pickScaffoldHost
+import io.nisfeb.reins.ui.projectNameError
+import kotlinx.serialization.json.Json
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.Timeout
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+
+/** The New project flow (v0.1.6 brief part B), client side. */
+@OptIn(ExperimentalTestApi::class)
+class NewProjectTest {
+
+    @get:Rule
+    val timeout: Timeout = Timeout.seconds(60)
+
+    private val dispatch = Dispatch(
+        projects = listOf(ProjectChoice("personal/reins", listOf(
+            MachineRank("~fus", "/home/x/software/personal/reins", "master", false, 0, 0, emptyList())))),
+        accounts = listOf(AccountRank("work", 0, false, emptyList())),
+        hermes = emptyList(),
+        scaffold = listOf(ScaffoldHost("~fus", 2_000), ScaffoldHost("~dux", 9_000), ScaffoldHost("~nec", null)),
+    )
+
+    @Test
+    fun namesAreValidatedLive() {
+        val existing = listOf("personal/reins", "groundwire/lattice")
+        assertNull(projectNameError("demo-1", existing))
+        assertEquals("a name is needed", projectNameError("", existing))
+        for (bad in listOf("Demo", "1demo", "de_mo", "de mo", "-x")) {
+            assertEquals("lowercase letters, digits and -, starting with a letter", projectNameError(bad, existing), bad)
+        }
+        assertEquals("reins already exists", projectNameError("reins", existing))
+    }
+
+    @Test
+    fun theMachineWithTheMostFreeMemoryIsPreselected() {
+        assertEquals("~dux", pickScaffoldHost(dispatch.scaffold))
+        assertNull(pickScaffoldHost(emptyList()))
+    }
+
+    @Test
+    fun optsAndDispatchWire() {
+        assertEquals("""{"name":"demo","github":false}""", newProjectOpts("demo", false))
+        assertEquals("""{"name":"demo","cleanup":true}""", cleanupOpts("demo"))
+        val d = parseDispatch(Json.parseToJsonElement(
+            """{"projects":[],"accounts":[],"hermes":[],"scaffold":[{"ship":"~fus","memFreeMb":512},{"ship":"~dux","memFreeMb":null},{"bad":1}]}"""))
+        assertEquals(listOf(ScaffoldHost("~fus", 512), ScaffoldHost("~dux", null)), d.scaffold)
+        assertEquals(emptyList(), parseDispatch(Json.parseToJsonElement("""{"projects":[]}""")).scaffold)
+    }
+
+    @Test
+    fun newSessionOffersNewProject() = runComposeUiTest {
+        var opened = false
+        setContent { NewSessionScreen(dispatch, {}, { _, _, _, _ -> }, {}, onNewProject = { opened = true }) }
+        onNodeWithText("New project").performClick()
+        assertEquals(true, opened)
+    }
+
+    @Test
+    fun startNeedsAValidNameAndSendsMachineAndGithub() = runComposeUiTest {
+        var started: Triple<String, String, Boolean>? = null
+        setContent { NewProjectScreen(dispatch, {}, { s, n, g -> started = Triple(s, n, g) }, {}) }
+        onNodeWithText("Start").assertIsNotEnabled()
+        val name = onNode(hasSetTextAction())
+        name.performTextInput("Bad")
+        onNodeWithText("lowercase letters, digits and -, starting with a letter").assertExists()
+        onNodeWithText("Start").assertIsNotEnabled()
+        name.performTextClearance()
+        name.performTextInput("reins")
+        onNodeWithText("reins already exists").assertExists()
+        name.performTextClearance()
+        name.performTextInput("demo-2")
+        onNodeWithText("Start").assertIsEnabled()
+        onNodeWithContentDescription("Push to GitHub").assertIsOff()
+        onNodeWithText("~dux", substring = true).assertExists()
+        onNodeWithContentDescription("Machine ~dux").assertIsSelected()
+        onNodeWithText("Start").performClick()
+        assertEquals(Triple("~dux", "demo-2", false), started)
+    }
+
+    @Test
+    fun noMachineOffersItSaysSo() = runComposeUiTest {
+        setContent { NewProjectScreen(dispatch.copy(scaffold = emptyList()), {}, { _, _, _ -> }, {}) }
+        onNodeWithText("No machine with its harness up offers new-project", substring = true).assertExists()
+    }
+
+    @Test
+    fun doneOffersAClaudeSessionAndFailedOffersCleanup() = runComposeUiTest {
+        var status by androidx.compose.runtime.mutableStateOf("running")
+        var claude = 0
+        var cleanup = 0
+        setContent { ScaffoldActions(status, { claude++ }, { cleanup++ }) }
+        onNodeWithText("Start a Claude session here").assertDoesNotExist()
+        onNodeWithText("Clean up").assertDoesNotExist()
+        status = "done"
+        waitForIdle()
+        onNodeWithText("Start a Claude session here").performClick()
+        assertEquals(1, claude)
+        status = "failed"
+        waitForIdle()
+        onNodeWithText("Start a Claude session here").assertDoesNotExist()
+        onNodeWithText("Clean up").performClick()
+        assertEquals(1, cleanup)
+    }
+
+    @Test
+    fun newSessionCanOpenPreselectedOnTheNewProject() = runComposeUiTest {
+        var started: List<String>? = null
+        val d = dispatch.copy(projects = dispatch.projects + ProjectChoice("personal/demo-3", listOf(
+            MachineRank("~fus", "/f/demo-3", "master", false, 0, 0, emptyList()),
+            MachineRank("~dux", "/d/demo-3", "master", false, 0, 0, emptyList()))))
+        setContent {
+            NewSessionScreen(d, {}, { h, a, c, o -> started = listOf(h, a, c) }, {},
+                preselectProject = "demo-3", preselectShip = "~dux")
+        }
+        waitForIdle()
+        onNodeWithText("Start").performClick()
+        assertEquals(listOf("~dux", "claude-code", "/d/demo-3"), started)
+    }
+}

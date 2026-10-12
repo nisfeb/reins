@@ -191,6 +191,8 @@ fun SessionScreen(
     /** Images handed in from outside (the Android Share sheet) to attach to the composer. */
     incomingImages: List<PendingImage> = emptyList(),
     onIncomingConsumed: () -> Unit = {},
+    /** Shown above the composer, e.g. a new-project run's next step. */
+    footer: @Composable () -> Unit = {},
 ) = TerminalTheme {
     val echoes = remember { mutableStateListOf<Echo>() }
     val pending = pendingEchoes(state.log, echoes)
@@ -319,6 +321,7 @@ fun SessionScreen(
                 }
             }
 
+            footer()
             Composer(
                 history = history,
                 ask = ask,

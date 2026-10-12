@@ -2,10 +2,11 @@
 //   REINS_SOCKET  full socket path (wins), or
 //   REINS_PIER    pier path → <pier>/.urb/dev/reins/reins.sock (falls back to pier in harness.json)
 //   REINS_CONFIG  config file path (default ~/.config/reins/harness.json)
-//   REINS_DRIVERS comma list (default: echo,claude-code)
+//   REINS_DRIVERS comma list (default: echo,claude-code); hermes and
+//                 new-project come from harness.json
 import { Harness } from './harness.js';
 import { EchoDriver } from './drivers/echo.js';
-import { loadConfig } from './config.js';
+import { loadConfig, DEFAULT_PATH } from './config.js';
 import type { Driver } from './driver.js';
 
 const cfg = loadConfig(process.env.REINS_CONFIG);
@@ -24,7 +25,12 @@ for (const name of wanted) {
   } else console.error(`unknown driver ${name}, skipping`);
 }
 
-const harness = new Harness(sockPath, drivers, { cfg });
+const harness = new Harness(sockPath, drivers, { cfg, cfgPath: process.env.REINS_CONFIG ?? DEFAULT_PATH });
+if (cfg.newProject) {
+  const np = cfg.newProject;
+  const { NewProjectDriver } = await import('./drivers/new-project.js');
+  drivers.push(new NewProjectDriver(np, { onCreated: name => harness.registerProject(np.root, name) }));
+}
 if (cfg.hermes.enabled) {
   const { SpendTracker } = await import('./spend.js');
   const { HermesDriver } = await import('./drivers/hermes.js');

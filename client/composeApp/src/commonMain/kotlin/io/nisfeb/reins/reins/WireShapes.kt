@@ -334,7 +334,11 @@ fun parseDispatch(el: JsonElement?): Dispatch {
         HermesSpend(ho["ship"].asStr() ?: return@mapNotNull null,
                     ho["todayCents"].asLong(), ho["capCents"].asLong(), ho["remainingCents"].asLong())
     } ?: emptyList()
-    return Dispatch(projects, accounts, hermes)
+    val scaffold = (o["scaffold"] as? JsonArray)?.mapNotNull { h ->
+        val ho = h as? JsonObject ?: return@mapNotNull null
+        ScaffoldHost(ho["ship"].asStr() ?: return@mapNotNull null, ho["memFreeMb"].asLong())
+    } ?: emptyList()
+    return Dispatch(projects, accounts, hermes, scaffold)
 }
 
 /** Session opts for a dispatched start. Null fields are left out. */
@@ -355,3 +359,15 @@ fun claudeSessionId(log: List<Pair<Long, SessionEvent>>): String? =
         val raw = ((e as? SessionEvent.Output)?.content as? OutputContent.Raw)?.json ?: return@firstNotNullOfOrNull null
         runCatching { (Json.parseToJsonElement(raw) as? JsonObject)?.get("claudeSession").asStr() }.getOrNull()
     }
+
+/** Start opts for the new-project agent. */
+fun newProjectOpts(name: String, github: Boolean): String = buildJsonObject {
+    put("name", name)
+    put("github", github)
+}.toString()
+
+/** Start opts that make the new-project agent undo a failed run. */
+fun cleanupOpts(name: String): String = buildJsonObject {
+    put("name", name)
+    put("cleanup", true)
+}.toString()

@@ -3,7 +3,8 @@
 import { LickClient } from './lick-client.js';
 import { sidKey, NO_MODES, type Driver, type DriverSession } from './driver.js';
 import { Reporter, type RateLimitInfo } from './reporter.js';
-import { loadConfig, type Config } from './config.js';
+import { addFleetSet, loadConfig, type Config } from './config.js';
+import { basename } from 'node:path';
 import { Fleet } from './fleet.js';
 import { DeferredSession } from './deferred.js';
 import type { AgentDescriptor, ShipRequest, Sid } from './envelope.js';
@@ -18,7 +19,10 @@ export class Harness {
   readonly reporter: Reporter;
   private fleet: Fleet | null;
 
-  constructor(sockPath: string, private drivers: Driver[], opts: { reconnectMs?: number; cfg?: Config } = {}) {
+  private cfgPath?: string;
+
+  constructor(sockPath: string, private drivers: Driver[], opts: { reconnectMs?: number; cfg?: Config; cfgPath?: string } = {}) {
+    this.cfgPath = opts.cfgPath;
     this.client = new LickClient(sockPath, opts);
     this.fleet = opts.cfg?.fleet ? new Fleet(opts.cfg.fleet.bin, opts.cfg.fleet.sets) : null;
     this.reporter = new Reporter(
@@ -43,6 +47,19 @@ export class Harness {
     if (this.fleet) for (const s of await this.fleet.releaseStale()) console.log(`[harness] released stale claim on ${s}`);
     await this.client.start();
   }
+
+  // new-project made <root>/<name> and its fleet set: map them in the
+  // config, reload the fleet map, and rescan so dispatch shows it at once
+  async registerProject(root: string, name: string): Promise<void> {
+    if (this.cfgPath) {
+      addFleetSet(this.cfgPath, `${basename(root)}/${name}`, name);
+      const fleet = loadConfig(this.cfgPath).fleet;
+      this.fleet = fleet ? new Fleet(fleet.bin, fleet.sets) : null;
+    }
+    await this.reporter.sendProjects();
+  }
+
+  fleetSets(): Record<string, string> { return this.fleet?.sets ?? {}; }
 
   liveSids(): Sid[] { return [...this.sessions.values()].map(l => l.sid); }
 
