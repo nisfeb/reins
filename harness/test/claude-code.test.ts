@@ -48,6 +48,15 @@ test('no account means the first; resume is passed through', async () => {
   assert.equal(seen[0].resume, 'sess-9');
 });
 
+test('sessions get the Claude Code system prompt and the user settings', async () => {
+  const seen: any[] = [];
+  const d = new ClaudeCodeDriver(accounts, fakeQuery(seen) as any);
+  d.start(sid, 'claude-code', '/tmp', '');
+  await sleep(20);
+  assert.deepEqual(seen[0].systemPrompt, { type: 'preset', preset: 'claude_code' });
+  assert.deepEqual(seen[0].settingSources, ['user', 'project', 'local']);
+});
+
 test('after a turn, plan usage from the SDK usage call becomes usage events', async () => {
   const q = ({ prompt }: any) => {
     const gen: any = (async function* () {

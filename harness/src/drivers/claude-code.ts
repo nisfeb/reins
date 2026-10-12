@@ -80,6 +80,9 @@ class ClaudeCodeSession implements DriverSession {
         prompt: this.input,
         options: {
           cwd: cwd || process.cwd(),
+          // the user's Claude Code prompt, CLAUDE.md, plugins and MCP, like the CLI
+          systemPrompt: { type: 'preset', preset: 'claude_code' },
+          settingSources: ['user', 'project', 'local'],
           abortController: this.abort,
           permissionMode: mode as 'default',
           env: { ...process.env, ...extraEnv, CLAUDE_CONFIG_DIR: account.configDir },
