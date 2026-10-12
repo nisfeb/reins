@@ -554,6 +554,10 @@
   ::
       %error
     ((slog leaf+"reins: harness error {(trip msg.u.hev)}" ~) `state)
+  ::
+  ::  reports are stored by a later task; ignore for now
+      %report
+    `state
   ==
 ::  +handle-admin: local admin poke — controller-side cluster management
 ::
