@@ -4,6 +4,8 @@ import { LickClient } from './lick-client.js';
 import { sidKey, type Driver, type DriverSession } from './driver.js';
 import { Reporter, type RateLimitInfo } from './reporter.js';
 import { loadConfig, type Config } from './config.js';
+import { Fleet } from './fleet.js';
+import { DeferredSession } from './deferred.js';
 import type { AgentDescriptor, ShipRequest, Sid } from './envelope.js';
 
 interface Live { sid: Sid; session: DriverSession }
@@ -14,9 +16,11 @@ export class Harness {
   private agentIndex = new Map<string, Driver>();   // agentId → driver
   private descriptors: AgentDescriptor[] = [];
   readonly reporter: Reporter;
+  private fleet: Fleet | null;
 
   constructor(sockPath: string, private drivers: Driver[], opts: { reconnectMs?: number; cfg?: Config } = {}) {
     this.client = new LickClient(sockPath, opts);
+    this.fleet = opts.cfg?.fleet ? new Fleet(opts.cfg.fleet.bin, opts.cfg.fleet.sets) : null;
     this.reporter = new Reporter(
       (kind, body) => this.client.sendEvent({ type: 'report', kind: kind as any, body }),
       opts.cfg ?? loadConfig('/nonexistent'), () => this.sessions.size);
@@ -35,6 +39,7 @@ export class Harness {
       }
     }
     this.reporter.start();
+    if (this.fleet) for (const s of await this.fleet.releaseStale()) console.log(`[harness] released stale claim on ${s}`);
     await this.client.start();
   }
 
@@ -62,7 +67,26 @@ export class Harness {
           if (this.sessions.has(key)) return this.error(id, `duplicate session ${key}`);
           const driver = this.agentIndex.get(req.agentId);
           if (!driver) return this.error(id, `unknown agent ${req.agentId}`);
-          const session = driver.start(req.sid, req.agentId, req.cwd, req.opts);
+          let opts: Record<string, unknown> = {};
+          try { opts = JSON.parse(req.opts); } catch { /* opaque */ }
+          const set = this.fleet && typeof opts.project === 'string' ? this.fleet.setFor(opts.project) : null;
+          let session: DriverSession;
+          if (set && this.fleet) {
+            const who = `reins-${req.sid.key.replace(/^0v/, '').replace(/\./g, '')}`;
+            const fleet = this.fleet;
+            session = new DeferredSession(fleet.prepare(set, who).then(({ note, ok }) => () => {
+              const env = ok ? { FLEET_WHO: who } : {};
+              const s = driver.start(req.sid, req.agentId, req.cwd,
+                JSON.stringify({ ...opts, preamble: note, env }));
+              queueMicrotask(() => s.events.emit('output', { content: JSON.stringify({ text: note }) }));
+              if (ok) s.events.on('status', ({ status }: { status: string }) => {
+                if (status === 'done' || status === 'failed' || status === 'killed') void fleet.release(set);
+              });
+              return s;
+            }));
+          } else {
+            session = driver.start(req.sid, req.agentId, req.cwd, req.opts);
+          }
           // register before attach so a synchronously-emitting driver can't leave a ghost entry
           this.sessions.set(key, { sid: req.sid, session });
           this.attach(req.sid, key, session);

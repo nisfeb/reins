@@ -1,0 +1,60 @@
+// hoon-development fleet sets: claim and reset a project's set for a
+// session, release it after. Never passes --force.
+import { execFile } from 'node:child_process';
+import { readFileSync, readdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { homedir } from 'node:os';
+import { promisify } from 'node:util';
+
+const run = promisify(execFile);
+export interface FleetSet { set: string; ships: Array<{ ship: string; port: number }> }
+
+export class Fleet {
+  constructor(private bin: string, private sets: Record<string, string>,
+              private home: string = process.env.FLEET_HOME ?? join(homedir(), 'fleet')) {}
+
+  setFor(project: string): string | null { return this.sets[project] ?? null; }
+
+  describe(set: string): FleetSet {
+    const conf = readFileSync(join(dirname(this.bin), 'sets.conf'), 'utf8');
+    for (const line of conf.split('\n')) {
+      const f = line.replace(/#.*/, '').trim().split(/\s+/);
+      if (f[0] !== set) continue;
+      const port = Number(f[2]);
+      const ships = f.slice(3).filter(x => !x.includes('='));
+      return { set, ships: ships.map((s, i) => ({ ship: `~${s}`, port: port + i })) };
+    }
+    return { set, ships: [] };
+  }
+
+  private fleet(args: string[]) { return run(this.bin, args, { timeout: 15 * 60_000 }); }
+
+  async prepare(set: string, who: string): Promise<{ note: string; ok: boolean }> {
+    try { await this.fleet(['--as', who, 'claim', set, who]); }
+    catch (e: any) { return { ok: false, note: `fleet set ${set} is busy: ${String(e.stderr ?? e).trim()}` }; }
+    try { await this.fleet(['--as', who, 'reset', set, 'compiled']); }
+    catch {
+      try { await this.fleet(['--as', who, 'reset', set]); }
+      catch (e: any) { return { ok: false, note: `fleet reset ${set} failed: ${String(e.stderr ?? e).trim()}` }; }
+    }
+    const d = this.describe(set);
+    return { ok: true, note: `fleet set ${set}: ${d.ships.map(s => `${s.ship} http://localhost:${s.port}`).join(', ')}` };
+  }
+
+  async release(set: string): Promise<void> {
+    try { await this.fleet(['release', set]); } catch (e) { console.error(`[harness] fleet release ${set}: ${e}`); }
+  }
+
+  async releaseStale(): Promise<string[]> {
+    const out: string[] = [];
+    let files: string[] = [];
+    try { files = readdirSync(join(this.home, 'claims')); } catch { return out; }
+    const ours = new Set(Object.values(this.sets));
+    for (const set of files) {
+      if (!ours.has(set)) continue;
+      const holder = readFileSync(join(this.home, 'claims', set), 'utf8').trim();
+      if (holder.startsWith('reins-')) { await this.release(set); out.push(set); }
+    }
+    return out;
+  }
+}

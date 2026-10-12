@@ -1,0 +1,32 @@
+// A session whose real driver session arrives later (after fleet setup).
+// Calls made before then are replayed in order.
+import { EventEmitter } from 'node:events';
+import type { DriverSession } from './driver.js';
+
+const EVENTS = ['output', 'permission-request', 'status', 'usage'] as const;
+
+export class DeferredSession implements DriverSession {
+  readonly events = new EventEmitter();
+  private real: DriverSession | null = null;
+  private queue: Array<(s: DriverSession) => void> = [];
+  private killed = false;
+
+  constructor(ready: Promise<() => DriverSession>) {
+    ready.then(make => {
+      const s = make();
+      this.real = s;
+      for (const e of EVENTS) s.events.on(e, (x: unknown) => this.events.emit(e, x));
+      if (this.killed) { s.kill(); return; }
+      for (const f of this.queue.splice(0)) f(s);
+    }, err => {
+      this.events.emit('status', { status: 'failed', detail: `start failed: ${String(err)}` });
+    });
+  }
+  private call(f: (s: DriverSession) => void) { if (this.real) f(this.real); else this.queue.push(f); }
+  send(text: string): void { this.call(s => s.send(text)); }
+  answerPermission(reqId: string, verdict: 'allow' | 'deny'): void { this.call(s => s.answerPermission(reqId, verdict)); }
+  kill(): void {
+    if (this.real) this.real.kill();
+    else { this.killed = true; this.queue = []; this.events.emit('status', { status: 'killed', detail: '' }); }
+  }
+}

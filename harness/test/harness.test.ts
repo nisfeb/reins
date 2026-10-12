@@ -111,3 +111,29 @@ test('hello after reconnect lists live sessions', async () => {
   assert.deepEqual(hellos.at(-1).live, [sid]);
   await harness.stop(); await ship.close();
 });
+
+import { stub } from './fleet-stub.js';
+import { loadConfig } from '../src/config.js';
+
+test('a project with a fleet set gets a claim, a note, and a release', async () => {
+  const s = stub();
+  const cfg = { ...loadConfig('/nonexistent'), fleet: { bin: s.bin, sets: { 'personal/reins': 'reins' } } };
+  process.env.FLEET_HOME = s.home;
+  const ship = new FakeShip();
+  await ship.listen();
+  const harness = new Harness(ship.sockPath, [new EchoDriver()], { reconnectMs: 50, cfg });
+  await harness.start();
+  await sleep(150);
+  ship.sendReq('r1', { action: 'start', sid, agentId: 'echo', cwd: '/tmp', opts: '{"project":"personal/reins"}' });
+  ship.sendReq('r2', { action: 'send', sid, text: 'yo' });
+  await sleep(300);
+  const outs = events(ship).filter(e => e.type === 'output').map(e => e.content);
+  const note = outs.findIndex(c => c.includes('fleet set reins:'));
+  const echo = outs.findIndex(c => c.includes('echo: yo'));
+  assert.ok(note >= 0 && echo > note);
+  ship.sendReq('r3', { action: 'kill', sid });
+  await sleep(150);
+  assert.equal(s.log().at(-1), 'release reins');
+  delete process.env.FLEET_HOME;
+  await harness.stop(); await ship.close();
+});
