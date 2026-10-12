@@ -25,7 +25,13 @@ class UrbitSession(
 ) {
 
     private val cookieJar = InMemoryCookieJar()
-    val http: OkHttpClient = parentClient.newBuilder().cookieJar(cookieJar).build()
+    // readTimeout 0: the channel's SSE stream is quiet for ~20 s between
+    // Eyre heartbeats, and OkHttp's default 10 s kills it. RPC calls cap
+    // themselves per call (UrbitChannel.withRpcTimeout).
+    val http: OkHttpClient = parentClient.newBuilder()
+        .cookieJar(cookieJar)
+        .readTimeout(java.time.Duration.ZERO)
+        .build()
 
     @Volatile var baseUrl: HttpUrl? = null
         private set

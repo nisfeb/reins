@@ -27,6 +27,13 @@ class UrbitSessionTest {
         server.shutdown()
     }
 
+    // Eyre heartbeats only every ~20 s, so the SSE channel dies under
+    // OkHttp's default 10 s read timeout ("event stream closed").
+    @Test fun sessionClientHasNoReadTimeout() {
+        val session = UrbitSession(OkHttpClient(), FakeSessionStore())
+        assertEquals(0, session.http.readTimeoutMillis)
+    }
+
     @Test
     fun loginCapturesCookieAndFollowUpRequestCarriesIt() = runTest {
         // /~/login responds by setting the urbauth-~zod cookie (the ship's

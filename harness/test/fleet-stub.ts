@@ -2,9 +2,13 @@ import { mkdtempSync, writeFileSync, readFileSync, existsSync, mkdirSync, chmodS
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-export function stub(opts: { busy?: boolean; noCompiled?: boolean; resetFails?: boolean; claimDelay?: number } = {}) {
+export function stub(opts: { busy?: boolean; noCompiled?: boolean; resetFails?: boolean; claimDelay?: number; noSnaps?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'reins-fleet-'));
   const home = join(dir, 'home'); mkdirSync(join(home, 'claims'), { recursive: true });
+  if (!opts.noSnaps) {   // the set has been built on this machine
+    mkdirSync(join(home, 'snaps', 'reins'), { recursive: true });
+    writeFileSync(join(home, 'snaps', 'reins', opts.noCompiled ? 'golden.tar.zst' : 'compiled.tar.zst'), '');
+  }
   writeFileSync(join(dir, 'sets.conf'), '# set kernel port ships\nreins  stock  8131  fus dux\n');
   if (opts.busy) writeFileSync(join(home, 'claims', 'reins'), 'orrery-3\n');   // held by someone else
   const log = join(dir, 'log');

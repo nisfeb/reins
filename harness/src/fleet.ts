@@ -1,7 +1,7 @@
 // hoon-development fleet sets: claim and reset a project's set for a
 // session, release it after. Never passes --force.
 import { execFile } from 'node:child_process';
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { homedir } from 'node:os';
 import { promisify } from 'node:util';
@@ -13,7 +13,16 @@ export class Fleet {
   constructor(private bin: string, private sets: Record<string, string>,
               private home: string = process.env.FLEET_HOME ?? join(homedir(), 'fleet')) {}
 
-  setFor(project: string): string | null { return this.sets[project] ?? null; }
+  // A mapped set counts only if it has been built here: sets.conf is shared
+  // between machines, but a set's snapshots live in this machine's
+  // $FLEET_HOME/snaps/<set>. Without compiled or golden, reset would fail.
+  setFor(project: string): string | null {
+    const set = this.sets[project];
+    if (!set) return null;
+    const snaps = join(this.home, 'snaps', set);
+    return ['compiled', 'golden'].some(n => existsSync(join(snaps, `${n}.tar.zst`)) || existsSync(join(snaps, n)))
+      ? set : null;
+  }
 
   describe(set: string): FleetSet {
     const conf = readFileSync(join(dirname(this.bin), 'sets.conf'), 'utf8');

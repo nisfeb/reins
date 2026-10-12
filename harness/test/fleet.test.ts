@@ -5,6 +5,12 @@ import { join, dirname } from 'node:path';
 import { Fleet } from '../src/fleet.js';
 import { stub } from './fleet-stub.js';
 
+test('a set with no snapshot on this machine is not used', () => {
+  const s = stub({ noSnaps: true });
+  const f = new Fleet(s.bin, { 'personal/reins': 'reins' }, s.home);
+  assert.equal(f.setFor('personal/reins'), null);
+});
+
 test('describe reads ships and ports from sets.conf', () => {
   const s = stub();
   const f = new Fleet(s.bin, { 'personal/reins': 'reins' }, s.home);
