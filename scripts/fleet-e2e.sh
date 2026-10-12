@@ -99,5 +99,7 @@ echo "== LiveE2eTest.taskLoopEcho (log in to $h)"
 if run "$curl_h" "$hst" taskLoopEcho; then echo "PASS taskLoopEcho"; else echo "FAIL taskLoopEcho"; rc=1; fi
 echo "== LiveE2eTest.dispatchSuggestsAndStarts (log in to $c, project $REINS_E2E_PROJECT)"
 if run "$curl_c" "$ctl" dispatchSuggestsAndStarts; then echo "PASS dispatchSuggestsAndStarts"; else echo "FAIL dispatchSuggestsAndStarts"; rc=1; fi
+echo "== LiveE2eTest.imageTurnEcho (log in to $c, 4 images of 400 KB)"
+if run "$curl_c" "$ctl" imageTurnEcho; then echo "PASS imageTurnEcho"; else echo "FAIL imageTurnEcho"; rc=1; fi
 echo "-- harness log (last 15 lines)"; tail -15 "$log"
 exit $rc

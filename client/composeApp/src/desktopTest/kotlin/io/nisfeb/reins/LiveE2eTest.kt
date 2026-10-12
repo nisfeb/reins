@@ -41,7 +41,7 @@ import kotlin.test.assertTrue
 class LiveE2eTest {
 
     @get:Rule
-    val timeout: Timeout = Timeout.seconds(90)
+    val timeout: Timeout = Timeout.seconds(240)
 
     // The logged-in ship's Eyre port + code. On this machine 8080 is ~tyr
     // (+code norber-mirsyd-lapfer-nordes) and 8081 is ~zod (the fakezod
@@ -279,6 +279,65 @@ class LiveE2eTest {
                 assertNotNull(out, "never saw echoed output for the dispatched session")
 
                 store.endSession(sid, machine.ship)
+            } finally {
+                store.dispose()
+                api.close()
+            }
+        }
+    }
+
+    /**
+     * Four ~400 KB images in one turn, logged in to the controller: the
+     * poke crosses Eyre, ames and lick, and the echo harness reports how
+     * many images it got. A later text turn must still echo, so the flow
+     * is not blocked behind the big one.
+     */
+    @Test
+    fun imageTurnEcho() {
+        if (System.getenv("REINS_E2E") != "1") return
+
+        val storeDispatcher = Dispatchers.IO.limitedParallelism(1)
+
+        runBlocking {
+            val session = UrbitSession(OkHttpClient(), FakeSessionStore())
+            val ship = session.login(zodUrl, zodCode).getOrThrow()
+            assertTrue(ship == controller, "expected to log in as $controller, got $ship")
+
+            val api = ReinsApi(session)
+            val store = ReinsStore(api, storeDispatcher, controller = ship)
+
+            try {
+                store.refreshDevices()
+                withTimeout(30_000) { awaitUntil { store.devices.value.any { it.ship == host } } }
+
+                val sid: Sid = store.startSession(host, "echo", "/tmp")
+                withTimeout(30_000) {
+                    awaitUntil {
+                        val s = store.sessions.value[sid]
+                        s != null && (s.log.isNotEmpty() || s.status.isNotBlank())
+                    }
+                }
+
+                val rng = java.util.Random(16)
+                val images = List(4) {
+                    io.nisfeb.reins.ui.PendingImage("image/jpeg", ByteArray(400 * 1024).also { b -> rng.nextBytes(b) })
+                }
+                val t0 = System.nanoTime()
+                store.sendTurn(sid, host, "four pictures", images)
+                val out = withTimeout(120_000) { awaitOutputContaining(store, sid, "[images: 4]") }
+                println("imageTurnEcho: 4 images echoed in ${(System.nanoTime() - t0) / 1_000_000} ms")
+                assertNotNull(out, "never saw the echoed image count")
+                val st = store.sessions.value[sid]
+                assertTrue(
+                    st?.status !in setOf("failed", "unreachable") && st?.error == null,
+                    "session went bad after the image turn: status=${st?.status} error=${st?.error}",
+                )
+
+                store.sendTurn(sid, host, "after the pictures")
+                val later = withTimeout(30_000) { awaitOutputContaining(store, sid, "echo: after the pictures") }
+                assertNotNull(later, "a text turn after the image turn never echoed")
+
+                store.endSession(sid, host)
             } finally {
                 store.dispose()
                 api.close()
