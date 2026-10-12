@@ -48,7 +48,8 @@ export class Reporter {
     ws.set(info.rateLimitType, {
       window: info.rateLimitType,
       utilization: info.utilization === undefined ? (prev?.utilization ?? 0) : toPercent(info.utilization),
-      resetsAt: info.resetsAt === undefined ? (prev?.resetsAt ?? 0) : toSecs(info.resetsAt),
+      // ponytail: a new window with no resetsAt gets now + 5h, the shortest window, so it is not read as expired
+      resetsAt: info.resetsAt === undefined ? (prev?.resetsAt ?? Math.floor(Date.now() / 1000) + 5 * 3600) : toSecs(info.resetsAt),
       status: info.status,
     });
     this.usage.set(account, ws);

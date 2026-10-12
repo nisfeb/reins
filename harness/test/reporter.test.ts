@@ -50,3 +50,12 @@ test('NaN and negative values become non-negative integers', () => {
   const ws = sent.at(-1)![1].windows;
   for (const w of ws) { assert.equal(w.utilization, 0); assert.equal(w.resetsAt, 0); }
 });
+
+test('a new window with no resetsAt is not reported as already reset', () => {
+  const sent: Array<[string, any]> = [];
+  const r = new Reporter((k, b) => sent.push([k, b]), cfg, () => 0);
+  const now = Math.floor(Date.now() / 1000);
+  r.recordUsage('work', { status: 'rejected', rateLimitType: 'five_hour' });
+  const w = sent.at(-1)![1].windows[0];
+  assert.ok(w.resetsAt >= now + 5 * 3600 - 5 && w.resetsAt <= now + 5 * 3600 + 5);
+});
