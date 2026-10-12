@@ -64,6 +64,16 @@ class ReinsStoreTest {
             return feed
         }
 
+        override suspend fun openSessionFrom(sid: Sid, from: Long): Flow<SessionUpdate> {
+            calls.add("openSessionFrom($from)")
+            subscribed = true
+            return feed
+        }
+
+        override suspend fun closeSession(sid: Sid) {
+            calls.add("closeSession")
+        }
+
         override suspend fun sessionLog(sid: Sid, from: Long): List<LogEntry> {
             calls.add("sessionLog($from)")
             return logResponse(from)
@@ -176,7 +186,7 @@ class ReinsStoreTest {
         store.openExisting(sid)
         store.openExisting(sid) // already followed: no second subscribe
         advanceUntilIdle()
-        assertEquals(1, feed.calls.count { it == "openSession" })
+        assertEquals(1, feed.calls.count { it.startsWith("open") })
         feed.feed.emit(SessionUpdate(sid, 1L, output("new")))
         advanceUntilIdle()
         assertEquals(listOf(0L, 1L), store.sessions.value[sid]!!.log.map { it.first })
@@ -195,7 +205,7 @@ class ReinsStoreTest {
         store.openExisting(sid, quietBelow = 2)
         advanceUntilIdle()
         feed.feed.emit(SessionUpdate(sid, 0, SessionEvent.PermissionRequest("old", "Bash", "{}")))
-        feed.feed.emit(SessionUpdate(sid, 1, SessionEvent.Status("done", "")))
+        feed.feed.emit(SessionUpdate(sid, 1, SessionEvent.Status("running", "turn failed: x")))
         advanceUntilIdle()
         assertTrue(got.isEmpty())
         // a new turn: logged at t=0, done at t=45 s
@@ -216,17 +226,83 @@ class ReinsStoreTest {
     }
 
     @Test
-    fun refreshFollowsLiveSessionsQuietly() = runTest {
+    fun refreshFollowsOnlyRunningSessionsFromTheirCurrentEnd() = runTest {
         val feed = object : FakeFeed() {
             override suspend fun sessions(): List<SessionSummary> = listOf(
-                SessionSummary(sid, "~tyr", "echo", "/w", "running", 1),
+                SessionSummary(sid, "~tyr", "echo", "/w", "running", 7),
                 SessionSummary(Sid(controller, "0v9.zzzzz"), "~tyr", "echo", "/w", "done", 4),
+                SessionSummary(Sid(controller, "0v8.yyyyy"), "~tyr", "echo", "/w", "orphaned", 4),
+                SessionSummary(Sid(controller, "0v7.xxxxx"), "~tyr", "echo", "/w", "unreachable", 4),
             )
         }
         val store = newStore(feed)
         store.refreshSessions()
         advanceUntilIdle()
-        assertEquals(1, feed.calls.count { it == "openSession" }) // the live one only
+        // the running one only, subscribed from its current end, no log backfill
+        assertEquals(listOf("openSessionFrom(7)"), feed.calls.filter { it.startsWith("open") })
+        assertTrue(feed.calls.none { it.startsWith("sessionLog") })
+        store.refreshSessions() // already followed: not again
+        advanceUntilIdle()
+        assertEquals(1, feed.calls.count { it.startsWith("open") })
+        store.dispose()
+    }
+
+    @Test
+    fun followStopsAndUnsubscribesAtATerminalStatus() = runTest {
+        val feed = FakeFeed()
+        val store = newStore(feed)
+        store.openExisting(sid)
+        advanceUntilIdle()
+        assertEquals(1, feed.feed.subscriptionCount.value)
+        feed.feed.emit(SessionUpdate(sid, 0, SessionEvent.Status("running", "")))
+        feed.feed.emit(SessionUpdate(sid, 1, SessionEvent.Status("done", "")))
+        advanceUntilIdle()
+        assertEquals(0, feed.feed.subscriptionCount.value)
+        assertEquals(1, feed.calls.count { it == "closeSession" })
+        assertEquals("done", store.sessions.value[sid]!!.status)
+        store.dispose()
+    }
+
+    @Test
+    fun openingAPartlyFollowedSessionFillsInItsHistory() = runTest {
+        val feed = object : FakeFeed() {
+            override suspend fun sessions(): List<SessionSummary> =
+                listOf(SessionSummary(sid, "~tyr", "echo", "/w", "running", 2))
+        }
+        feed.logResponse = { from -> (from until 2L).map { LogEntry(it, output("h$it")) } }
+        val store = newStore(feed)
+        store.refreshSessions()
+        advanceUntilIdle()
+        feed.feed.emit(SessionUpdate(sid, 2, output("live")))
+        advanceUntilIdle()
+        assertEquals(listOf(2L), store.sessions.value[sid]!!.log.map { it.first })
+        store.openExisting(sid)
+        advanceUntilIdle()
+        assertEquals(listOf(0L, 1L, 2L), store.sessions.value[sid]!!.log.map { it.first })
+        assertEquals(1, feed.calls.count { it.startsWith("open") }) // no second subscribe
+        store.dispose()
+    }
+
+    @Test
+    fun aLaterUserTurnRestartsTheTurnClock() = runTest {
+        val feed = FakeFeed()
+        var now = 0L
+        val store = ReinsStore(feed, testDispatcher(), controller, clock = { now })
+        val got = mutableListOf<Notice>()
+        val collector = launch { store.notices.collect { got.add(it) } }
+        store.openExisting(sid)
+        advanceUntilIdle()
+        // a turn whose end we never saw, then a fresh one 100 s later
+        feed.feed.emit(SessionUpdate(sid, 0, SessionEvent.Output(OutputContent.User("one"))))
+        advanceUntilIdle()
+        now = 100_000
+        feed.feed.emit(SessionUpdate(sid, 1, SessionEvent.Output(OutputContent.User("two"))))
+        advanceUntilIdle()
+        now = 110_000
+        feed.feed.emit(SessionUpdate(sid, 2, SessionEvent.Status("running", "turn done")))
+        advanceUntilIdle()
+        assertTrue(got.isEmpty()) // 10 s turn: no notice
+        collector.cancel()
         store.dispose()
     }
 

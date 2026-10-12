@@ -8,8 +8,20 @@ val FINISHED_STATUSES = setOf("done", "failed", "killed")
 /** Not finished: starting, running, or orphaned/unreachable and maybe coming back. */
 fun SessionSummary.isLive(): Boolean = status !in FINISHED_STATUSES
 
-/** The list's title: the first user turn, else the agent and machine. */
-fun SessionSummary.displayTitle(): String = title.ifBlank { "$agentId @ ${shortShip(host)}" }
+/** The list's title: the first user turn, else the project, else the agent and machine. */
+fun SessionSummary.displayTitle(): String =
+    title.ifBlank { project.ifBlank { "$agentId @ ${shortShip(host)}" } }
+
+/** Sessions to follow for notifications: starting or running, and not followed yet. */
+fun toFollow(all: List<SessionSummary>, followed: Set<Sid>): List<SessionSummary> =
+    all.filter { it.status in RUNNING_STATUSES && it.sid !in followed }
+
+/**
+ * What Resume repeats: the options the ship stored, when it has them (a
+ * pre-v0.1.8 row has none), else what this device kept at start.
+ */
+fun resumeInfo(summary: SessionSummary?, saved: StartInfo?): StartInfo? =
+    if (summary != null && summary.opts.isNotEmpty()) summary.toStartInfo() else saved
 
 /** What Resume needs, from the options the ship stored at start. */
 fun SessionSummary.toStartInfo(): StartInfo =

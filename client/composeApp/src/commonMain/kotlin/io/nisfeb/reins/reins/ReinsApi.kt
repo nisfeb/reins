@@ -204,11 +204,15 @@ class ReinsApi(private val session: UrbitSession) : SessionFeed {
      * The returned flow filters the SHARED event stream (F1) by [sid]; it never
      * opens its own SSE connection and never acks (the shared collector does).
      */
-    override suspend fun openSession(sid: Sid): Flow<SessionUpdate> {
+    override suspend fun openSession(sid: Sid): Flow<SessionUpdate> = openSessionFrom(sid, 0)
+
+    /** [openSession], replaying only the log from seq [from] (a v0.1.8 ship's path). */
+    override suspend fun openSessionFrom(sid: Sid, from: Long): Flow<SessionUpdate> {
         // A reopen after a drop: drop the old subscription first so retries do
         // not pile duplicate watches onto the ship (best-effort, like openTasks).
         sessionSubIds.remove(sid)?.let { runCatching { channel.unsubscribe(it) } }
-        val subId = channel.subscribe("reins", "/session/${sid.controller}/${sid.key}")
+        val path = "/session/${sid.controller}/${sid.key}" + if (from > 0) "/$from" else ""
+        val subId = channel.subscribe("reins", path)
         sessionSubIds[sid] = subId
         return liveFacts()
             .mapNotNull { body ->
@@ -218,6 +222,10 @@ class ReinsApi(private val session: UrbitSession) : SessionFeed {
                 parseUpdate(factPayload(body) ?: return@mapNotNull null)
             }
             .filter { it.sid == sid }
+    }
+
+    override suspend fun closeSession(sid: Sid) {
+        sessionSubIds.remove(sid)?.let { runCatching { channel.unsubscribe(it) } }
     }
 
     // The live subscription id per session, so a reopen can drop the old one.

@@ -22,7 +22,7 @@ import io.nisfeb.reins.reins.noticeText
 import io.nisfeb.reins.reins.runningCount
 import io.nisfeb.reins.reins.resumeOffer
 import io.nisfeb.reins.reins.shortShip
-import io.nisfeb.reins.reins.toStartInfo
+import io.nisfeb.reins.reins.resumeInfo
 import io.nisfeb.reins.reins.startOpts
 import io.nisfeb.reins.urbit.MemoryPrefs
 import io.nisfeb.reins.urbit.Prefs
@@ -234,7 +234,8 @@ private fun LoggedIn(
             ourPatp = ourPatp,
             devices = devices,
             localAgents = inventoryByShip[ourPatp],
-            onRefresh = { store.refreshDevices(); store.refreshSessions() },
+            onRefresh = { store.refreshDevices() },
+            onRefreshSessions = { store.refreshSessions() },
             onAddDevice = { store.addDevice(it) },
             onSelectDevice = { push(Screen.Agents(it)) },
             onOpenTasks = { push(Screen.Tasks) },
@@ -315,7 +316,7 @@ private fun LoggedIn(
             val st = sessions[s.sid]
             // the options the ship stored work after a restart and from any
             // device; what this device kept at start is the fallback
-            val info = summaries.firstOrNull { it.sid == s.sid }?.toStartInfo() ?: startInfo[s.sid]
+            val info = resumeInfo(summaries.firstOrNull { it.sid == s.sid }, startInfo[s.sid])
             val resumeId = st?.let { resumeOffer(info, it.status, it.log) }
             SessionScreen(
                 title = s.title,

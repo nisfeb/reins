@@ -67,6 +67,8 @@ fun DevicesScreen(
     onOpenSession: (SessionSummary) -> Unit = {},
     /** Opens the notification settings; no button when null. */
     onOpenAlerts: (() -> Unit)? = null,
+    /** Refreshes the session list; only the Refresh button, not the 10 s poll. */
+    onRefreshSessions: () -> Unit = {},
 ) {
     var newShip by remember { mutableStateOf("") }
     var tab by remember { mutableStateOf(0) }
@@ -87,7 +89,7 @@ fun DevicesScreen(
                     TextButton(onClick = onNewSession) { Text("New session") }
                     TextButton(onClick = onOpenTasks) { Text("Tasks") }
                     onOpenAlerts?.let { TextButton(onClick = it) { Text("Alerts") } }
-                    TextButton(onClick = onRefresh) { Text("Refresh") }
+                    TextButton(onClick = { onRefresh(); onRefreshSessions() }) { Text("Refresh") }
                     TextButton(onClick = onLogout) { Text("Logout") }
                 },
             )

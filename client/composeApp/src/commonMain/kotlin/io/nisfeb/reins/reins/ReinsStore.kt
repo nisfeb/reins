@@ -64,6 +64,15 @@ interface SessionFeed {
     suspend fun setTaskHost(host: String?) {}
     suspend fun setTick(interval: String?) {}
 
+    /**
+     * Subscribe to [sid] replaying only its log from seq [from] on (a live
+     * session followed for notifications needs no history).
+     */
+    suspend fun openSessionFrom(sid: Sid, from: Long): Flow<SessionUpdate> = openSession(sid)
+
+    /** Drop [sid]'s subscription: it has finished and nothing more will come. */
+    suspend fun closeSession(sid: Sid) {}
+
     /** Every session this ship hosts or mirrors, from `/x/sessions`. */
     suspend fun sessions(): List<SessionSummary> = emptyList()
 
@@ -149,14 +158,43 @@ class ReinsStore(
     /** The ship's session list, as of the last [refreshSessions]. */
     val summaries: StateFlow<List<SessionSummary>> = _summaries.asStateFlow()
 
-    /** Load the ship's list and follow every live session in it, for notifications. */
+    /** Load the ship's list and follow its running sessions, for notifications. */
     fun refreshSessions() {
         scope.launch {
             runCatching { feed.sessions() }.onSuccess { list ->
                 _summaries.value = list
-                list.filter { it.isLive() }.forEach { openExisting(it.sid, it.events) }
+                toFollow(list, collectJobs.filterValues { it.isActive }.keys).forEach { followLive(it) }
             }
         }
+    }
+
+    /**
+     * Follow a running session from its current end, for its notifications:
+     * no history is fetched until the session is opened ([openExisting]).
+     */
+    private fun followLive(s: SessionSummary) {
+        val sid = s.sid
+        if (sid !in nextExpected) {
+            nextExpected[sid] = s.events
+            head[sid] = s.events
+        }
+        quietBelow[sid] = maxOf(quietBelow[sid] ?: 0L, s.events)
+        if (sid !in _sessions.value) _sessions.value = _sessions.value + (sid to SessionUiState())
+        collectJobs[sid] = scope.launch {
+            follow(sid, runCatching { feed.openSessionFrom(sid, nextExpected[sid] ?: 0L) }.getOrNull())
+        }
+    }
+
+    // Per session followed from its current end: the first seq held, so
+    // opening it later fetches the history before. Confined to [scope].
+    private val head = mutableMapOf<Sid, Long>()
+
+    /** Prepend the logged entries before [upTo] that a live-only follow skipped. */
+    private suspend fun fillHead(sid: Sid, upTo: Long) {
+        val older = runCatching { feed.sessionLog(sid, 0L) }.getOrNull() ?: return
+        head.remove(sid)
+        val entries = older.filter { it.seq < upTo }.map { it.seq to it.event }
+        update(sid) { st -> st.copy(log = (entries + st.log).distinctBy { it.first }.sortedBy { it.first }) }
     }
 
     private val _notices = MutableSharedFlow<Notice>(extraBufferCapacity = 64)
@@ -178,7 +216,7 @@ class ReinsStore(
         if (seq < (quietBelow[sid] ?: 0L)) return
         val now = clock()
         if ((event as? SessionEvent.Output)?.content is OutputContent.User) {
-            turnStart.getOrPut(sid) { now }
+            turnStart[sid] = now // a later turn restarts the clock
             return
         }
         val n = noticeFor(sid, event, turnStart[sid], now, focused.value, notifyPrefs)
@@ -193,12 +231,17 @@ class ReinsStore(
      */
     fun openExisting(sid: Sid, quietBelow: Long = 0) {
         scope.launch {
-            if (collectJobs[sid]?.isActive == true) return@launch
-            nextExpected.getOrPut(sid) { 0L }
             this@ReinsStore.quietBelow[sid] = maxOf(this@ReinsStore.quietBelow[sid] ?: 0L, quietBelow)
             if (sid !in _sessions.value) _sessions.value = _sessions.value + (sid to SessionUiState())
+            head[sid]?.let { fillHead(sid, it) }
+            if (collectJobs[sid]?.isActive == true) return@launch
+            nextExpected.getOrPut(sid) { 0L }
+            if (_sessions.value[sid]?.status in TERMINAL) { // finished: nothing to follow
+                catchUp(sid)
+                return@launch
+            }
             collectJobs[sid] = scope.launch {
-                val first = runCatching { feed.openSession(sid) }.getOrNull()
+                val first = runCatching { feed.openSessionFrom(sid, nextExpected[sid] ?: 0L) }.getOrNull()
                 if (first != null) catchUp(sid)
                 follow(sid, first)
             }
@@ -273,7 +316,7 @@ class ReinsStore(
         var attempt = 0
         while (true) {
             try {
-                val f = flow ?: feed.openSession(sid).also {
+                val f = flow ?: feed.openSessionFrom(sid, nextExpected[sid] ?: 0L).also {
                     catchUp(sid)
                     update(sid) { s -> s.copy(reconnecting = false) }
                 }
@@ -284,17 +327,27 @@ class ReinsStore(
                     if (u.seq >= (nextExpected[sid] ?: 0L)) attempt = 0
                     if (_sessions.value[sid]?.reconnecting == true) update(sid) { it.copy(reconnecting = false) }
                     applyUpdate(u)
+                    if (_sessions.value[sid]?.status in TERMINAL) throw Finished
                 }
             } catch (c: CancellationException) {
                 throw c
+            } catch (_: Finished) {
+                break
             } catch (_: Throwable) {
                 // the feed dropped or the retry failed; fall through to the backoff
             }
             flow = null
-            if (_sessions.value[sid]?.status in TERMINAL) return // nothing more will come
+            if (_sessions.value[sid]?.status in TERMINAL) break // nothing more will come
             update(sid) { it.copy(reconnecting = true) }
             backoff(attempt++)
         }
+        // finished: drop the subscription rather than hold it open forever
+        runCatching { feed.closeSession(sid) }
+    }
+
+    /** Thrown out of a session's collect to stop following it once it has finished. */
+    private object Finished : RuntimeException() {
+        private fun readResolve(): Any = Finished
     }
 
     /** Apply every logged entry from [nextExpected] on that is contiguous. */

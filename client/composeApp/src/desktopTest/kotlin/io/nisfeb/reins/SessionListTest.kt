@@ -7,6 +7,8 @@ import io.nisfeb.reins.reins.displayTitle
 import io.nisfeb.reins.reins.groupSessions
 import io.nisfeb.reins.reins.isLive
 import io.nisfeb.reins.reins.toStartInfo
+import io.nisfeb.reins.reins.resumeInfo
+import io.nisfeb.reins.reins.toFollow
 import io.nisfeb.reins.ui.sessionDetails
 import org.junit.Test
 import kotlin.test.assertEquals
@@ -58,6 +60,7 @@ class SessionListTest {
     fun titleFallsBackToAgentAndMachine() {
         assertEquals("fix it", s("a", title = "fix it").displayTitle())
         assertEquals("claude-code @ ~tyr", s("a").displayTitle())
+        assertEquals("p/x", s("a", project = "p/x").displayTitle()) // untitled: its project
         val comet = "~dozbud-ricsul-bilwyt-dozzod--nisfeb-mister-botter-dozzod"
         assertEquals("claude-code @ ~dozbud--dozzod", s("b", host = comet).displayTitle())
     }
@@ -74,5 +77,25 @@ class SessionListTest {
         val sum = s("a", project = "p/x").copy(account = "work", mode = "plan")
         assertEquals(StartInfo("~tyr", "/w", "work", "p/x", "plan"), sum.toStartInfo())
         assertEquals(StartInfo("~tyr", "/w", null, null, null), s("b").toStartInfo())
+    }
+
+    @Test
+    fun followsOnlyStartingOrRunningSessionsNotYetFollowed() {
+        val all = listOf(
+            s("a", "running"), s("b", "starting"), s("c", "orphaned"),
+            s("d", "unreachable"), s("e", "done"), s("f", "running"),
+        )
+        assertEquals(listOf("a", "b"), toFollow(all, setOf(Sid("~zod", "f"))).map { it.sid.key })
+    }
+
+    @Test
+    fun resumePrefersTheShipOptionsOnlyWhenItHasThem() {
+        val saved = StartInfo("~bus", "/saved", "home", "p/saved")
+        val stored = s("a", project = "p/x").copy(account = "work", opts = "{\"account\":\"work\"}")
+        assertEquals(stored.toStartInfo(), resumeInfo(stored, saved))
+        assertEquals(saved, resumeInfo(s("b"), saved)) // a pre-v0.1.8 row: no opts
+        assertEquals(saved, resumeInfo(null, saved))
+        assertEquals(stored.toStartInfo(), resumeInfo(stored, null))
+        assertEquals(null, resumeInfo(s("b"), null))
     }
 }
