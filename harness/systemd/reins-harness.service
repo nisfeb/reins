@@ -7,7 +7,7 @@ After=default.target
 Environment=REINS_PIER=%h/piers/zod
 Environment=REINS_DRIVERS=echo,claude-code
 WorkingDirectory=%h/software/personal/reins/harness
-ExecStart=/usr/bin/env npm start
+ExecStart=/usr/bin/node --import tsx src/index.ts
 Restart=always
 RestartSec=5
 

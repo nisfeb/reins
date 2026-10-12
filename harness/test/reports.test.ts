@@ -38,3 +38,12 @@ test('names projects by root basename', async () => {
   assert.deepEqual(names, ['groundwire/nest/deep', 'groundwire/x', 'personal/x']);
   assert.equal(ps.find(p => p.name === 'personal/x')!.dirty, true);
 });
+
+test('a root that is itself a git repo still yields the repos inside it', async () => {
+  const base = mkdtempSync(join(tmpdir(), 'reins-roots-'));
+  gitInit(join(base, 'personal'));
+  gitInit(join(base, 'personal', 'a'));
+  gitInit(join(base, 'personal', 'b'));
+  const ps = await scanProjects([join(base, 'personal')]);
+  assert.deepEqual(ps.map(p => p.name).sort(), ['personal/a', 'personal/b']);
+});

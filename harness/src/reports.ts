@@ -54,9 +54,10 @@ export function parseGitStatus(out: string) {
 }
 
 // ponytail: walks at most 3 levels and stops at the first .git; nested repos
-// inside a repo are not reported.
-function findRepos(dir: string, depth: number, out: string[]): void {
-  if (existsSync(join(dir, '.git'))) { out.push(dir); return; }
+// inside a repo are not reported. A root is never a project itself, even
+// when it is a git repo (beast's ~/software/personal is one).
+function findRepos(dir: string, depth: number, out: string[], isRoot = false): void {
+  if (!isRoot && existsSync(join(dir, '.git'))) { out.push(dir); return; }
   if (depth === 0) return;
   let ents;
   try { ents = readdirSync(dir, { withFileTypes: true }); } catch { return; }
@@ -71,7 +72,7 @@ export async function scanProjects(roots: string[]): Promise<ProjectInfo[]> {
   for (const root of roots) {
     if (!existsSync(root)) continue;
     const repos: string[] = [];
-    findRepos(root, 3, repos);
+    findRepos(root, 3, repos, true);
     for (const path of repos) {
       let st = { branch: '', dirty: false, ahead: 0, behind: 0 };
       try {
