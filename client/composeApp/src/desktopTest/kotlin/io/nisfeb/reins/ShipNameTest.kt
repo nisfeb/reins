@@ -4,6 +4,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
 import io.nisfeb.reins.reins.Device
 import io.nisfeb.reins.reins.shortShip
@@ -37,6 +38,7 @@ class ShipNameTest {
         setContent {
             DevicesScreen("~zod", listOf(Device(comet, true, "up")), null, {}, {}, {}, {}, {}, {})
         }
+        onNodeWithText("Devices (1)").performClick()   // Sessions is the default tab
         onNodeWithText("~lodnyd--daplyd", useUnmergedTree = true).assertExists()
         // the full name stays reachable, as a single-line details line
         val full = onNodeWithText(comet, useUnmergedTree = true).fetchSemanticsNode()

@@ -15,9 +15,11 @@ import io.nisfeb.reins.reins.ReinsApi
 import io.nisfeb.reins.reins.SessionUiState
 import io.nisfeb.reins.reins.Sid
 import io.nisfeb.reins.reins.cleanupOpts
+import io.nisfeb.reins.reins.displayTitle
 import io.nisfeb.reins.reins.newProjectOpts
 import io.nisfeb.reins.reins.resumeOffer
 import io.nisfeb.reins.reins.shortShip
+import io.nisfeb.reins.reins.toStartInfo
 import io.nisfeb.reins.reins.startOpts
 import io.nisfeb.reins.urbit.MemoryPrefs
 import io.nisfeb.reins.urbit.Prefs
@@ -129,6 +131,7 @@ private fun LoggedIn(
     val sessions by store.sessions.collectAsState()
     val dispatch by store.dispatch.collectAsState()
     val startInfo by store.startInfo.collectAsState()
+    val summaries by store.summaries.collectAsState()
     val tasks by store.tasks.collectAsState()
     val taskHost by store.taskHost.collectAsState()
     val tasksError by store.tasksError.collectAsState()
@@ -168,7 +171,7 @@ private fun LoggedIn(
             ourPatp = ourPatp,
             devices = devices,
             localAgents = inventoryByShip[ourPatp],
-            onRefresh = { store.refreshDevices() },
+            onRefresh = { store.refreshDevices(); store.refreshSessions() },
             onAddDevice = { store.addDevice(it) },
             onSelectDevice = { push(Screen.Agents(it)) },
             onOpenTasks = { push(Screen.Tasks) },
@@ -177,6 +180,11 @@ private fun LoggedIn(
             banner = when {
                 heldShare.isNotEmpty() -> "Pick a session for this image"
                 else -> shareNote
+            },
+            sessions = summaries,
+            onOpenSession = {
+                store.openExisting(it.sid)
+                push(Screen.Session(it.sid, it.host, it.displayTitle()))
             },
         )
         is Screen.NewSession -> NewSessionScreen(
@@ -241,7 +249,9 @@ private fun LoggedIn(
         )
         is Screen.Session -> {
             val st = sessions[s.sid]
-            val info = startInfo[s.sid]
+            // the options the ship stored work after a restart and from any
+            // device; what this device kept at start is the fallback
+            val info = summaries.firstOrNull { it.sid == s.sid }?.toStartInfo() ?: startInfo[s.sid]
             val resumeId = st?.let { resumeOffer(info, it.status, it.log) }
             SessionScreen(
                 title = s.title,
@@ -250,8 +260,9 @@ private fun LoggedIn(
                     {
                         val sid = store.startSession(
                             info.host, "claude-code", info.cwd,
-                            startOpts(info.account, info.project, null, resumeId, st.mode),
+                            startOpts(info.account, info.project, null, resumeId, st.mode ?: info.mode),
                         )
+                        store.refreshSessions()
                         push(Screen.Session(sid, info.host, "resume @ ${shortShip(info.host)}"))
                     }
                 } else null,

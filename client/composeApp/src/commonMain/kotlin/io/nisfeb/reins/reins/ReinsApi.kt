@@ -137,7 +137,7 @@ class ReinsApi(private val session: UrbitSession) : SessionFeed {
         return inv.harness to inv.agents
     }
 
-    suspend fun sessions(): List<SessionSummary> =
+    override suspend fun sessions(): List<SessionSummary> =
         parseSessions(channel.scry("reins", "/sessions"))
 
     override suspend fun sessionLog(sid: Sid, from: Long): List<LogEntry> =

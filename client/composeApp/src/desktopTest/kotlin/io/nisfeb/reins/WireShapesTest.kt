@@ -241,6 +241,24 @@ class WireShapesTest {
     }
 
     @Test
+    fun parseSessionsCarriesStartOptionsAndTitle() {
+        val sample = """[{"sid":{"controller":"~zod","key":"0v3.abcde.fghij"},"host":"~tyr","agentId":"claude-code","cwd":"/w","status":"done","events":9,"title":"fix it","project":"p/x","account":"work","mode":"plan","opts":"{}","created":100,"active":250}]"""
+        val s = parseSessions(Json.parseToJsonElement(sample)).single()
+        assertEquals("fix it", s.title)
+        assertEquals("p/x", s.project)
+        assertEquals("work", s.account)
+        assertEquals("plan", s.mode)
+        assertEquals("{}", s.opts)
+        assertEquals(100L, s.created)
+        assertEquals(250L, s.active)
+        // an older desk's row has none of them
+        val old = parseSessions(Json.parseToJsonElement(
+            """[{"sid":{"controller":"~zod","key":"0v3.abcde.fghij"},"host":"~tyr"}]""")).single()
+        assertEquals("", old.title)
+        assertEquals(0L, old.active)
+    }
+
+    @Test
     fun parseSessionsMalformedReturnsEmpty() {
         assertEquals(emptyList(), parseSessions(Json.parseToJsonElement("""{"nope":1}""")))
     }

@@ -15,12 +15,16 @@ fun sortProjects(ps: List<ProjectChoice>, lastUsed: Map<String, Long>): List<Pro
  * path segment starts with [query], then [query] appears contiguously,
  * then its letters appear in order. Within a rank the input order stays.
  */
-fun fuzzyFilter(ps: List<ProjectChoice>, query: String): List<ProjectChoice> {
+fun fuzzyFilter(ps: List<ProjectChoice>, query: String): List<ProjectChoice> =
+    fuzzyFilterBy(ps, query) { listOf(it.name) }
+
+/** [fuzzyFilter] over any items, each matched by its best-ranked field from [fields]. */
+fun <T> fuzzyFilterBy(items: List<T>, query: String, fields: (T) -> List<String>): List<T> {
     val q = query.trim().lowercase()
-    if (q.isEmpty()) return ps
-    return ps.mapNotNull { p -> matchRank(p.name.lowercase(), q)?.let { it to p } }
-        .sortedBy { it.first }
-        .map { it.second }
+    if (q.isEmpty()) return items
+    return items.mapNotNull { item ->
+        fields(item).mapNotNull { matchRank(it.lowercase(), q) }.minOrNull()?.let { it to item }
+    }.sortedBy { it.first }.map { it.second }
 }
 
 private fun matchRank(name: String, q: String): Int? = when {

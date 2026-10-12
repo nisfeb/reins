@@ -23,6 +23,9 @@ import io.nisfeb.reins.reins.SessionUiState
 import io.nisfeb.reins.reins.Task
 import io.nisfeb.reins.reins.TaskHost
 import io.nisfeb.reins.ui.DevicesScreen
+import io.nisfeb.reins.reins.SessionSummary
+import io.nisfeb.reins.reins.Sid
+import androidx.compose.ui.test.hasSetTextAction
 import io.nisfeb.reins.ui.NewSessionScreen
 import io.nisfeb.reins.ui.hermesPrompt
 import io.nisfeb.reins.ui.SessionScreen
@@ -69,8 +72,38 @@ class UiSmokeTest {
             )
         }
         // The device's patp row and its harness badge are both shown.
+        onNodeWithText("Devices (1)").performClick()
         onNodeWithText("~tyr").assertIsDisplayed()
         onNodeWithText("harness up").assertIsDisplayed()
+    }
+
+    @Test
+    fun homeListsSessionsLiveFirstAndOpensOne() = runComposeUiTest {
+        mainClock.autoAdvance = false
+        var opened: String? = null
+        val rows = listOf(
+            SessionSummary(Sid("~zod", "0v1.aaaaa"), "~tyr", "claude-code", "/w", "done", 5,
+                title = "old work", project = "p/old", active = 100),
+            SessionSummary(Sid("~zod", "0v2.bbbbb"), "~bus", "claude-code", "/w", "running", 2,
+                title = "fix the build", project = "personal/reins", account = "work", mode = "plan", active = 50),
+        )
+        setContent {
+            DevicesScreen(
+                ourPatp = "~zod", devices = emptyList(), localAgents = null,
+                onRefresh = {}, onAddDevice = {}, onSelectDevice = {}, onOpenTasks = {},
+                onNewSession = {}, onLogout = {},
+                sessions = rows, onOpenSession = { opened = it.sid.key },
+            )
+        }
+        onNodeWithText("fix the build").assertIsDisplayed()
+        onNodeWithText("old work").assertIsDisplayed()
+        onNodeWithText("Live").assertIsDisplayed()
+        onNodeWithText("Finished").assertIsDisplayed()
+        onNode(hasSetTextAction()).performTextInput("old")
+        mainClock.advanceTimeBy(100)
+        onNodeWithText("fix the build").assertDoesNotExist()
+        onNodeWithText("old work").performClick()
+        assertEquals("0v1.aaaaa", opened)
     }
 
     private fun seededTask(id: String, status: String = "open"): Task =

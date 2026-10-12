@@ -61,6 +61,9 @@ interface SessionFeed {
     suspend fun setTaskHost(host: String?) {}
     suspend fun setTick(interval: String?) {}
 
+    /** Every session this ship hosts or mirrors, from `/x/sessions`. */
+    suspend fun sessions(): List<SessionSummary> = emptyList()
+
     /** Fleet dispatch ranking from `/x/dispatch`. */
     suspend fun dispatch(): Dispatch = Dispatch(emptyList(), emptyList(), emptyList())
 }
@@ -83,7 +86,10 @@ data class SessionUiState(
 )
 
 /** What a session was started with, kept so Resume can repeat it. */
-data class StartInfo(val host: String, val cwd: String, val account: String?, val project: String?)
+data class StartInfo(
+    val host: String, val cwd: String, val account: String?, val project: String?,
+    val mode: String? = null,
+)
 
 /** The Claude session id to resume, only when the start is known and the session is dead. */
 fun resumeOffer(info: StartInfo?, status: String, log: List<Pair<Long, SessionEvent>>): String? =
@@ -134,6 +140,30 @@ class ReinsStore(
     private val _sessions = MutableStateFlow<Map<Sid, SessionUiState>>(emptyMap())
     val sessions: StateFlow<Map<Sid, SessionUiState>> = _sessions.asStateFlow()
 
+    private val _summaries = MutableStateFlow<List<SessionSummary>>(emptyList())
+    /** The ship's session list, as of the last [refreshSessions]. */
+    val summaries: StateFlow<List<SessionSummary>> = _summaries.asStateFlow()
+
+    fun refreshSessions() {
+        scope.launch { runCatching { feed.sessions() }.onSuccess { _summaries.value = it } }
+    }
+
+    /**
+     * Follow a session this client did not start here (from the session
+     * list, or after a restart): subscribe and backfill its log. A session
+     * already followed is left alone.
+     */
+    fun openExisting(sid: Sid) {
+        if (collectJobs[sid]?.isActive == true) return
+        nextExpected.getOrPut(sid) { 0L }
+        if (sid !in _sessions.value) _sessions.value = _sessions.value + (sid to SessionUiState())
+        collectJobs[sid] = scope.launch {
+            val first = runCatching { feed.openSession(sid) }.getOrNull()
+            if (first != null) catchUp(sid)
+            follow(sid, first)
+        }
+    }
+
     private val _startInfo = MutableStateFlow<Map<Sid, StartInfo>>(emptyMap())
     val startInfo: StateFlow<Map<Sid, StartInfo>> = _startInfo.asStateFlow()
 
@@ -178,7 +208,10 @@ class ReinsStore(
         nextExpected[sid] = 0L
         val o = runCatching { Json.parseToJsonElement(opts) as? JsonObject }.getOrNull()
         _startInfo.value = _startInfo.value +
-            (sid to StartInfo(host, cwd, o?.get("account").asStr(), o?.get("project").asStr()))
+            (sid to StartInfo(
+                host, cwd, o?.get("account").asStr(), o?.get("project").asStr(),
+                o?.get("permissionMode").asStr(),
+            ))
         _sessions.value = _sessions.value + (sid to SessionUiState())
         collectJobs[sid] = scope.launch {
             val flow = feed.openSession(sid) // suspends until subscribed (F2)
@@ -194,7 +227,7 @@ class ReinsStore(
      * with backoff: re-subscribe via [SessionFeed.openSession], then backfill
      * from [nextExpected] so the facts missed while down land in order.
      */
-    private suspend fun follow(sid: Sid, first: Flow<SessionUpdate>) {
+    private suspend fun follow(sid: Sid, first: Flow<SessionUpdate>?) {
         var flow: Flow<SessionUpdate>? = first
         var attempt = 0
         while (true) {

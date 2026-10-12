@@ -1,0 +1,78 @@
+package io.nisfeb.reins
+
+import io.nisfeb.reins.reins.SessionSummary
+import io.nisfeb.reins.reins.Sid
+import io.nisfeb.reins.reins.StartInfo
+import io.nisfeb.reins.reins.displayTitle
+import io.nisfeb.reins.reins.groupSessions
+import io.nisfeb.reins.reins.isLive
+import io.nisfeb.reins.reins.toStartInfo
+import io.nisfeb.reins.ui.sessionDetails
+import org.junit.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class SessionListTest {
+
+    private fun s(
+        key: String, status: String = "running", active: Long = 0, title: String = "",
+        project: String = "", host: String = "~tyr",
+    ) = SessionSummary(
+        sid = Sid("~zod", key), host = host, agentId = "claude-code", cwd = "/w",
+        status = status, events = 3, title = title, project = project, active = active,
+    )
+
+    @Test
+    fun liveIsAnythingNotFinished() {
+        listOf("starting", "running", "orphaned", "unreachable").forEach { assertTrue(s("a", it).isLive(), it) }
+        listOf("done", "failed", "killed").forEach { assertFalse(s("a", it).isLive(), it) }
+    }
+
+    @Test
+    fun groupsLiveAndFinishedNewestActivityFirst() {
+        val all = listOf(
+            s("a", "done", 100), s("b", "running", 50), s("c", "running", 300),
+            s("d", "failed", 400), s("e", "orphaned", 10),
+        )
+        val (live, finished) = groupSessions(all, "")
+        assertEquals(listOf("c", "b", "e"), live.map { it.sid.key })
+        assertEquals(listOf("d", "a"), finished.map { it.sid.key })
+    }
+
+    @Test
+    fun searchMatchesTitleProjectOrMachine() {
+        val all = listOf(
+            s("a", title = "fix the build", project = "personal/reins", host = "~tyr"),
+            s("b", title = "write docs", project = "work/api", host = "~bus"),
+            s("c", title = "", project = "", host = "~nec"),
+        )
+        assertEquals(listOf("a"), groupSessions(all, "build").first.map { it.sid.key })
+        assertEquals(listOf("b"), groupSessions(all, "api").first.map { it.sid.key })
+        assertEquals(listOf("c"), groupSessions(all, "~nec").first.map { it.sid.key })
+        assertEquals(listOf("a"), groupSessions(all, "reins").first.map { it.sid.key })
+        assertEquals(3, groupSessions(all, "  ").first.size)
+    }
+
+    @Test
+    fun titleFallsBackToAgentAndMachine() {
+        assertEquals("fix it", s("a", title = "fix it").displayTitle())
+        assertEquals("claude-code @ ~tyr", s("a").displayTitle())
+        val comet = "~dozbud-ricsul-bilwyt-dozzod--nisfeb-mister-botter-dozzod"
+        assertEquals("claude-code @ ~dozbud--dozzod", s("b", host = comet).displayTitle())
+    }
+
+    @Test
+    fun detailsUseTheShortMachineName() {
+        val comet = "~dozbud-ricsul-bilwyt-dozzod--nisfeb-mister-botter-dozzod"
+        val row = s("a", project = "p/x", host = comet).copy(account = "work", mode = "plan")
+        assertEquals("p/x · ~dozbud--dozzod · work · Plan", sessionDetails(row))
+    }
+
+    @Test
+    fun startInfoFromStoredOptions() {
+        val sum = s("a", project = "p/x").copy(account = "work", mode = "plan")
+        assertEquals(StartInfo("~tyr", "/w", "work", "p/x", "plan"), sum.toStartInfo())
+        assertEquals(StartInfo("~tyr", "/w", null, null, null), s("b").toStartInfo())
+    }
+}

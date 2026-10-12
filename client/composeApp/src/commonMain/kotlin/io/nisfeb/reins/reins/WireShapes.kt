@@ -222,7 +222,10 @@ fun parseInventory(el: JsonElement): Inventory? {
     return Inventory(harness, agents)
 }
 
-/** Parse `/x/sessions`: `[{sid,host,agentId,cwd,status,events}]`. Empty list on malformed. */
+/**
+ * Parse `/x/sessions`: `[{sid,host,agentId,cwd,status,events,title,project,
+ * account,mode,opts,created,active}]`. Empty list on malformed.
+ */
 fun parseSessions(el: JsonElement): List<SessionSummary> {
     val arr = el.arr() ?: return emptyList()
     return arr.mapNotNull { item ->
@@ -235,6 +238,13 @@ fun parseSessions(el: JsonElement): List<SessionSummary> {
             cwd = o["cwd"].asStr() ?: "",
             status = o["status"].asStr() ?: "",
             events = o["events"].asLong() ?: 0L,
+            title = o["title"].asStr() ?: "",
+            project = o["project"].asStr() ?: "",
+            account = o["account"].asStr() ?: "",
+            mode = o["mode"].asStr() ?: "",
+            opts = o["opts"].asStr() ?: "",
+            created = o["created"].asLong() ?: 0L,
+            active = o["active"].asLong() ?: 0L,
         )
     }
 }

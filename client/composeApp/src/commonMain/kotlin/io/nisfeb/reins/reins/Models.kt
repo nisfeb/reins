@@ -21,7 +21,11 @@ data class AgentDesc(val id: String, val type: String, val name: String, val met
 /** Local inventory of a harness. From `/x/inventory` / `reins-inventory` facts. */
 data class Inventory(val harness: String, val agents: List<AgentDesc>)
 
-/** A running/finished session row. From `/x/sessions`. */
+/**
+ * A running/finished session row. From `/x/sessions`. The start options,
+ * [title] (the first user turn) and the times (unix seconds) come from a
+ * v0.1.8 ship; an older one leaves them empty or 0.
+ */
 data class SessionSummary(
     val sid: Sid,
     val host: String,
@@ -29,6 +33,13 @@ data class SessionSummary(
     val cwd: String,
     val status: String,
     val events: Long,
+    val title: String = "",
+    val project: String = "",
+    val account: String = "",
+    val mode: String = "",
+    val opts: String = "",
+    val created: Long = 0,
+    val active: Long = 0,
 )
 
 /**

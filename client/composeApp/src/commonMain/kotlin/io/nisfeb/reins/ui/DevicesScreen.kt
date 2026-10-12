@@ -37,9 +37,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.nisfeb.reins.reins.AgentDesc
 import io.nisfeb.reins.reins.Device
+import io.nisfeb.reins.reins.SessionSummary
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import kotlinx.coroutines.delay
 
 /**
+ * Home: a Sessions tab (every session the ship knows) and a Devices tab.
  * Lists the cluster's devices (from the controller's `/x/devices`), plus a row
  * for our own local machine drawn from [localAgents]. Polls [onRefresh] every
  * 10s while shown and offers an "add device" affordance.
@@ -58,8 +62,12 @@ fun DevicesScreen(
     onLogout: () -> Unit,
     /** A note across the top, e.g. a shared image waiting for a session. */
     banner: String? = null,
+    /** The ship's session list (`/x/sessions`), shown on the Sessions tab. */
+    sessions: List<SessionSummary> = emptyList(),
+    onOpenSession: (SessionSummary) -> Unit = {},
 ) {
     var newShip by remember { mutableStateOf("") }
+    var tab by remember { mutableStateOf(0) }
 
     // Refresh on entry and poll every 10s while this screen is composed.
     androidx.compose.runtime.LaunchedEffect(Unit) {
@@ -72,7 +80,7 @@ fun DevicesScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Devices") },
+                title = { Text("reins") },
                 actions = {
                     TextButton(onClick = onNewSession) { Text("New session") }
                     TextButton(onClick = onOpenTasks) { Text("Tasks") }
@@ -87,6 +95,14 @@ fun DevicesScreen(
                 Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
                     Text(it, modifier = Modifier.padding(12.dp))
                 }
+            }
+            TabRow(selectedTabIndex = tab) {
+                Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Sessions (${sessions.size})") })
+                Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Devices (${devices.size})") })
+            }
+            if (tab == 0) {
+                SessionsList(sessions, onOpenSession)
+                return@Column
             }
             // Add-device affordance.
             Row(

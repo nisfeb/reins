@@ -10,6 +10,7 @@ import io.nisfeb.reins.reins.ReinsStore
 import io.nisfeb.reins.reins.SessionEvent
 import io.nisfeb.reins.reins.SessionFeed
 import io.nisfeb.reins.reins.SessionUpdate
+import io.nisfeb.reins.reins.SessionSummary
 import io.nisfeb.reins.reins.StartInfo
 import io.nisfeb.reins.reins.resumeOffer
 import io.nisfeb.reins.reins.startOpts
@@ -150,6 +151,35 @@ class ReinsStoreTest {
         assertEquals(StartInfo("~bus", "/work/x", "work", "p/x"), store.startInfo.value[sid])
         val bare = store.startSession("~bus", "a1", "/tmp")
         assertEquals(StartInfo("~bus", "/tmp", null, null), store.startInfo.value[bare])
+        store.dispose()
+    }
+
+    @Test
+    fun refreshSessionsLoadsTheShipList() = runTest {
+        val feed = object : FakeFeed() {
+            override suspend fun sessions(): List<SessionSummary> =
+                listOf(SessionSummary(sid, "~tyr", "echo", "/w", "running", 2, title = "hi"))
+        }
+        val store = newStore(feed)
+        store.refreshSessions()
+        advanceUntilIdle()
+        assertEquals(listOf("hi"), store.summaries.value.map { it.title })
+        store.dispose()
+    }
+
+    @Test
+    fun openExistingSubscribesOnceAndBackfills() = runTest {
+        val feed = FakeFeed()
+        feed.logResponse = { from -> if (from == 0L) listOf(LogEntry(0, output("old"))) else emptyList() }
+        val store = newStore(feed)
+        store.openExisting(sid)
+        store.openExisting(sid) // already followed: no second subscribe
+        advanceUntilIdle()
+        assertEquals(1, feed.calls.count { it == "openSession" })
+        feed.feed.emit(SessionUpdate(sid, 1L, output("new")))
+        advanceUntilIdle()
+        assertEquals(listOf(0L, 1L), store.sessions.value[sid]!!.log.map { it.first })
+        assertTrue(feed.pokes.isEmpty()) // attaching never starts anything
         store.dispose()
     }
 
