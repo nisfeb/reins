@@ -69,6 +69,28 @@
   =/  v  (~(get by m) key)
   ?.  ?=([~ %s *] v)  ~
   `p.u.v
+::  +nu-at: fetch a non-negative integer field
+::
+++  nu-at
+  |=  [m=(map @t json) key=@t]
+  ^-  (unit @ud)
+  =/  v  (~(get by m) key)
+  ?.  ?=([~ %n *] v)  ~
+  (rush p.u.v dem)
+::  +bo-at: fetch a boolean field
+::
+++  bo-at
+  |=  [m=(map @t json) key=@t]
+  ^-  (unit ?)
+  =/  v  (~(get by m) key)
+  ?.  ?=([~ %b *] v)  ~
+  `p.u.v
+::  +unix-da: unix seconds to @da
+::
+++  unix-da
+  |=  s=@ud
+  ^-  @da
+  (add ~1970.1.1 (mul s ~s1))
 ::  +de-status: harness-legal statuses only
 ::
 ++  de-status
@@ -149,6 +171,13 @@
   ::
       %'error'
     `[%error (fall (so-at m 'reqId') '') (fall (so-at m 'msg') '')]
+  ::
+      %'report'
+    =/  ki  (so-at m 'kind')
+    =/  bo  (~(get by m) 'body')
+    ?:  |(?=(~ ki) ?=(~ bo))  ~
+    %+  bind  (de-report (need ki) (need bo))
+    |=(r=report:reins [%report r])
   ==
 ::  +en-harness-req: command → req body for the harness
 ::
@@ -396,6 +425,119 @@
     ?~  id  ~
     ?~  tid=(slaw %uv u.id)  ~
     `[%delete u.tid]
+  ==
+::  fleet dispatch: report parsers. each is total: a bad field gives ~.
+::
+++  de-window
+  |=  t=@t
+  ^-  (unit window:reins)
+  ?+  t  ~
+    %'five_hour'         `%five-hour
+    %'seven_day'         `%seven-day
+    %'seven_day_opus'    `%seven-day-opus
+    %'seven_day_sonnet'  `%seven-day-sonnet
+  ==
+::
+++  de-rate-status
+  |=  t=@t
+  ^-  (unit rate-status:reins)
+  ?+  t  ~
+    %'allowed'          `%allowed
+    %'allowed_warning'  `%allowed-warning
+    %'rejected'         `%rejected
+  ==
+::
+++  de-usage-window
+  |=  jon=json
+  ^-  (unit usage-window:reins)
+  ?.  ?=([%o *] jon)  ~
+  =/  w  (biff (so-at p.jon 'window') de-window)
+  =/  u  (nu-at p.jon 'utilization')
+  =/  r  (nu-at p.jon 'resetsAt')
+  =/  s  (biff (so-at p.jon 'status') de-rate-status)
+  ?:  |(?=(~ w) ?=(~ u) ?=(~ r) ?=(~ s))  ~
+  `[(need w) (min 100 (need u)) (unix-da (need r)) (need s)]
+::
+++  de-machine
+  |=  jon=json
+  ^-  (unit machine-report:reins)
+  ?.  ?=([%o *] jon)  ~
+  =/  m  p.jon
+  =/  co  (nu-at m 'cores')
+  =/  lo  (nu-at m 'load1')
+  =/  mt  (nu-at m 'memTotalMb')
+  =/  mf  (nu-at m 'memFreeMb')
+  =/  df  (nu-at m 'diskFreeMb')
+  =/  lv  (nu-at m 'liveSessions')
+  =/  ac  (~(get by m) 'accounts')
+  ?:  |(?=(~ co) ?=(~ lo) ?=(~ mt) ?=(~ mf) ?=(~ df) ?=(~ lv))  ~
+  ?.  ?=([~ %a *] ac)  ~
+  =/  accounts  (murn p.u.ac |=(j=json ?:(?=([%s *] j) `p.j ~)))
+  `[(need co) (need lo) (need mt) (need mf) (need df) (need lv) accounts]
+::
+++  de-project-info
+  |=  jon=json
+  ^-  (unit project-info:reins)
+  ?.  ?=([%o *] jon)  ~
+  =/  m  p.jon
+  =/  nm  (so-at m 'name')
+  =/  pa  (so-at m 'path')
+  =/  br  (so-at m 'branch')
+  =/  di  (bo-at m 'dirty')
+  =/  ah  (nu-at m 'ahead')
+  =/  be  (nu-at m 'behind')
+  ?:  |(?=(~ nm) ?=(~ pa) ?=(~ br) ?=(~ di) ?=(~ ah) ?=(~ be))  ~
+  `[(need nm) (need pa) (need br) (need di) (need ah) (need be)]
+::
+++  de-usage
+  |=  jon=json
+  ^-  (unit account-usage:reins)
+  ?.  ?=([%o *] jon)  ~
+  =/  ac  (so-at p.jon 'account')
+  =/  at  (nu-at p.jon 'at')
+  =/  ws  (~(get by p.jon) 'windows')
+  ?:  |(?=(~ ac) ?=(~ at))  ~
+  ?.  ?=([~ %a *] ws)  ~
+  `[(need ac) (murn p.u.ws de-usage-window) (unix-da (need at))]
+::
+++  de-spend
+  |=  jon=json
+  ^-  (unit spend:reins)
+  ?.  ?=([%o *] jon)  ~
+  =/  td  (nu-at p.jon 'todayUsd')
+  =/  cp  (nu-at p.jon 'capUsd')
+  ?:  |(?=(~ td) ?=(~ cp))  ~
+  `[(need td) (need cp) (nu-at p.jon 'limitRemainingUsd')]
+::  +de-report: one harness report body, by kind
+::
+++  de-report
+  |=  [kind=@t body=json]
+  ^-  (unit report:reins)
+  ?+    kind  ~
+      %'machine'
+    (bind (de-machine body) |=(r=machine-report:reins [%machine r]))
+  ::
+      %'projects'
+    ?.  ?=([%a *] body)  ~
+    `[%projects (murn p.body de-project-info)]
+  ::
+      %'usage'
+    (bind (de-usage body) |=(u=account-usage:reins [%usage u]))
+  ::
+      %'spend'
+    (bind (de-spend body) |=(s=spend:reins [%spend s]))
+  ==
+::  +apply-report: fold one report into a host's latest
+::
+++  apply-report
+  |=  [hr=host-report:reins r=report:reins now=@da]
+  ^-  host-report:reins
+  =.  at.hr  now
+  ?-  -.r
+    %machine   hr(machine `+.r)
+    %projects  hr(projects projects.r)
+    %usage     hr(usage (~(put by usage.hr) account.r +.r))
+    %spend     hr(spend `+.r)
   ==
 ::  +done-token: the completion contract. an assignee signals a task is
 ::  finished by writing this exact token in its output; the task-host detects

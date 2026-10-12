@@ -55,9 +55,44 @@
       [%permission-request =sid req-id=@t tool=@t input=@t]
       [%status =sid status=sess-status detail=@t]
       [%error req-id=@t msg=@t]
+      [%report =report]
   ==
 ::  fact on /inventory, mark %reins-inventory
 +$  inventory-update  [harness=?(%up %down) agents=(list agent-desc)]
+::  fleet dispatch: typed harness reports (2026-10-12 spec)
+::
+::  load1 is the 1-minute load average x100; sizes are MB
++$  machine-report
+  $:  cores=@ud  load1=@ud  mem-total=@ud  mem-free=@ud
+      disk-free=@ud  live=@ud  accounts=(list @t)
+  ==
++$  project-info
+  [name=@t path=@t branch=@t dirty=? ahead=@ud behind=@ud]
++$  window  ?(%five-hour %seven-day %seven-day-opus %seven-day-sonnet)
++$  rate-status  ?(%allowed %allowed-warning %rejected)
++$  usage-window  [=window util=@ud resets=@da status=rate-status]
++$  account-usage  [account=@t windows=(list usage-window) at=@da]
+::  money in cents
++$  spend  [today=@ud cap=@ud remaining=(unit @ud)]
++$  report
+  $%  [%machine machine-report]
+      [%projects projects=(list project-info)]
+      [%usage account-usage]
+      [%spend spend]
+  ==
+::  everything one host has reported, newest value per kind
++$  host-report
+  $:  agents=(list agent-desc)
+      machine=(unit machine-report)
+      projects=(list project-info)
+      usage=(map @t account-usage)
+      spend=(unit spend)
+      at=@da
+  ==
+::  scoring results, best first
++$  machine-rank
+  [=ship path=@t branch=@t dirty=? ahead=@ud behind=@ud reasons=(list @t)]
++$  account-rank  [account=@t worst=@ud limited=? reasons=(list @t)]
 ::  task manager: synced to-do list across the cluster
 ::
 ::  task id: minted by the creator, unique without coordination (like sid.key)

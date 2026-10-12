@@ -547,4 +547,91 @@
     (expect-eq !>(`json`[%s 'allow']) !>((verdict %allow)))
     (expect-eq !>(`json`[%s 'deny']) !>((verdict %deny)))
   ==
+::  fleet dispatch: report parsers
+::
+++  machine-json
+  ^-  json
+  %-  pairs:enjs:format
+  :~  ['cores' (numb:enjs:format 8)]
+      ['load1' (numb:enjs:format 210)]
+      ['memTotalMb' (numb:enjs:format 32.000)]
+      ['memFreeMb' (numb:enjs:format 16.000)]
+      ['diskFreeMb' (numb:enjs:format 100.000)]
+      ['liveSessions' (numb:enjs:format 1)]
+      ['accounts' [%a ~[[%s 'personal'] [%s 'work']]]]
+  ==
+++  test-de-report-machine
+  %+  expect-eq
+    !>  `[%machine 8 210 32.000 16.000 100.000 1 ~['personal' 'work']]
+    !>  (de-report:reins 'machine' machine-json)
+::
+++  test-de-report-machine-missing-field
+  =/  mj=json  machine-json
+  =/  bad=json
+    ?>  ?=([%o *] mj)
+    [%o (~(del by p.mj) 'cores')]
+  %+  expect-eq
+    !>  ~
+    !>  (de-report:reins 'machine' bad)
+::
+++  test-de-report-projects-drops-bad-entries
+  =/  good=json
+    %-  pairs:enjs:format
+    :~  ['name' s+'personal/reins']  ['path' s+'/home/u/software/personal/reins']
+        ['branch' s+'master']  ['dirty' b+|]
+        ['ahead' (numb:enjs:format 0)]  ['behind' (numb:enjs:format 2)]
+    ==
+  =/  bad=json  (pairs:enjs:format ~[['name' s+'x']])
+  %+  expect-eq
+    !>  `[%projects ~[['personal/reins' '/home/u/software/personal/reins' 'master' | 0 2]]]
+    !>  (de-report:reins 'projects' [%a ~[good bad]])
+::
+++  test-de-report-usage
+  =/  w=json
+    %-  pairs:enjs:format
+    :~  ['window' s+'five_hour']  ['utilization' (numb:enjs:format 40)]
+        ['resetsAt' (numb:enjs:format 86.400)]  ['status' s+'allowed_warning']
+    ==
+  =/  body=json
+    %-  pairs:enjs:format
+    :~  ['account' s+'work']  ['at' (numb:enjs:format 60)]
+        ['windows' [%a ~[w]]]
+    ==
+  %+  expect-eq
+    !>  `[%usage 'work' ~[[%five-hour 40 (add ~1970.1.1 ~d1) %allowed-warning]] (add ~1970.1.1 ~m1)]
+    !>  (de-report:reins 'usage' body)
+::
+++  test-de-report-spend-null-remaining
+  =/  body=json
+    %-  pairs:enjs:format
+    :~  ['todayUsd' (numb:enjs:format 120)]  ['capUsd' (numb:enjs:format 500)]
+        ['limitRemainingUsd' ~]
+    ==
+  %+  expect-eq
+    !>  `[%spend 120 500 ~]
+    !>  (de-report:reins 'spend' body)
+::
+++  test-de-report-unknown-kind
+  %+  expect-eq
+    !>  ~
+    !>  (de-report:reins 'weather' machine-json)
+::
+++  test-de-h-event-report
+  =/  ev=json
+    %-  pairs:enjs:format
+    :~  ['type' s+'report']  ['kind' s+'machine']  ['body' machine-json]
+    ==
+  %+  expect-eq
+    !>  `[%report %machine 8 210 32.000 16.000 100.000 1 ~['personal' 'work']]
+    !>  (de-h-event:reins ev)
+::
+++  test-apply-report-usage-per-account
+  =/  a=account-usage:sur  ['a' ~ ~2026.1.1]
+  =/  b=account-usage:sur  ['b' ~ ~2026.1.2]
+  =/  hr  (apply-report:reins *host-report:sur [%usage a] ~2026.1.1)
+  =/  hr  (apply-report:reins hr [%usage b] ~2026.1.2)
+  ;:  weld
+    (expect-eq !>(2) !>(~(wyt by usage.hr)))
+    (expect-eq !>(~2026.1.2) !>(at.hr))
+  ==
 --
