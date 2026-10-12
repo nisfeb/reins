@@ -4,7 +4,7 @@
 import { EventEmitter } from 'node:events';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import type { Driver, DriverSession } from '../driver.js';
+import { ALWAYS_OFFER, splitAlways, type Driver, type DriverSession } from '../driver.js';
 import type { AgentDescriptor, Image, Sid } from '../envelope.js';
 
 interface Spend { check(): string | null; refresh(): Promise<void> }
@@ -80,8 +80,10 @@ class HermesSession implements DriverSession {
       return;
     }
     if (m.method === 'session/request_permission') {
-      const reqId = `perm-${++this.permSeq}`;
-      this.perms.set(reqId, { id: m.id, options: m.params?.options ?? [] });
+      const options = m.params?.options ?? [];
+      const always = options.some((o: any) => o?.kind === 'allow_always');
+      const reqId = `perm-${++this.permSeq}${always ? ALWAYS_OFFER : ''}`;
+      this.perms.set(reqId, { id: m.id, options });
       this.events.emit('permission-request', { reqId, tool: String(m.params?.toolCall?.title ?? 'tool'),
         input: JSON.stringify(m.params?.toolCall ?? {}) });
       return;
@@ -124,12 +126,14 @@ class HermesSession implements DriverSession {
     this.events.emit('output', { content: JSON.stringify({ usage }) });
   }
 
-  answerPermission(reqId: string, verdict: 'allow' | 'deny'): void {
+  answerPermission(answer: string, verdict: 'allow' | 'deny'): void {
+    const { reqId, always } = splitAlways(answer);
     const p = this.perms.get(reqId);
     if (!p) return;
     this.perms.delete(reqId);
-    const want = verdict === 'allow' ? /^allow/ : /^reject/;
-    const opt = p.options.find((o: any) => want.test(String(o.kind)));
+    const want = verdict === 'deny' ? /^reject/ : always ? /^allow_always$/ : /^allow_once$/;
+    const opt = p.options.find((o: any) => want.test(String(o.kind)))
+      ?? (verdict === 'allow' ? p.options.find((o: any) => /^allow/.test(String(o.kind))) : undefined);
     this.write({ jsonrpc: '2.0', id: p.id,
       result: { outcome: opt ? { outcome: 'selected', optionId: opt.optionId } : { outcome: 'cancelled' } } });
   }

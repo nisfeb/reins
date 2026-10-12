@@ -27,7 +27,9 @@ rl.on('line', async line => {
       const answer = new Promise(r => waiting.set(id, r));
       out({ jsonrpc: '2.0', id, method: 'session/request_permission', params: { sessionId: 's1',
         toolCall: { toolCallId: 't1', title: 'rm -rf /tmp/x' },
-        options: [{ optionId: 'ok', name: 'Allow', kind: 'allow_once' }, { optionId: 'no', name: 'Deny', kind: 'reject_once' }] } });
+        options: [{ optionId: 'ok', name: 'Allow', kind: 'allow_once' },
+          ...(text.includes('always') ? [{ optionId: 'ever', name: 'Always', kind: 'allow_always' }] : []),
+          { optionId: 'no', name: 'Deny', kind: 'reject_once' }] } });
       const r = await answer;
       chunk(`perm ${r.outcome.optionId}`);
     }

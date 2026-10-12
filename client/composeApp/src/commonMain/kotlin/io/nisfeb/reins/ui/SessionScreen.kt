@@ -84,6 +84,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.ui.layout.ContentScale
 
 // ---------------------------------------------------------------------------
@@ -369,6 +372,8 @@ fun SessionScreen(
             }
 
             footer()
+            val replies = if (ask == null && pending.isEmpty()) pendingQuestion(state.log)?.let(::quickReplies).orEmpty() else emptyList()
+            if (replies.isNotEmpty()) QuickReplies(replies) { send(it, emptyList()) }
             Composer(
                 history = history,
                 ask = ask,
@@ -615,6 +620,21 @@ private fun SentThumbs(thumbs: List<PendingImage>, count: Int) {
     }
 }
 
+/** One button per option the agent's question offers; a tap sends that option as a turn. */
+@Composable
+private fun QuickReplies(options: List<String>, onPick: (String) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        options.forEach { o ->
+            OutlinedButton(onClick = { onPick(o) }) {
+                Text(if (o.length > 40) o.take(39) + "…" else o, style = MaterialTheme.typography.labelMedium)
+            }
+        }
+    }
+}
+
 /** The open permission prompt, inline: `? tool wants to run: input` and two answers. */
 @Composable
 private fun AskLine(req: SessionEvent.PermissionRequest, onAnswer: (String, Boolean) -> Unit) {
@@ -625,6 +645,9 @@ private fun AskLine(req: SessionEvent.PermissionRequest, onAnswer: (String, Bool
             Row {
                 TextButton(onClick = { onAnswer(req.reqId, true) }) { Text(if (isAltKeyShortcutSupported) "allow (Alt+A)" else "allow", color = TermAccent) }
                 TextButton(onClick = { onAnswer(req.reqId, false) }) { Text(if (isAltKeyShortcutSupported) "deny (Alt+D)" else "deny", color = TermWarn) }
+                if (canAllowAlways(req.reqId)) {
+                    TextButton(onClick = { onAnswer(alwaysAnswer(req.reqId), true) }) { Text("allow always", color = TermAccent) }
+                }
             }
         }
     }

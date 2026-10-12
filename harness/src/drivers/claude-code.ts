@@ -3,7 +3,7 @@
 // is handled here.
 import { EventEmitter } from 'node:events';
 import { query, type SDKUserMessage, type PermissionResult } from '@anthropic-ai/claude-agent-sdk';
-import type { Driver, DriverSession } from '../driver.js';
+import { ALWAYS_OFFER, splitAlways, type Driver, type DriverSession } from '../driver.js';
 import { isMode, type AgentDescriptor, type Image, type Sid } from '../envelope.js';
 import type { Account } from '../config.js';
 import { unifiedDiff } from '../diff.js';
@@ -47,6 +47,7 @@ class ClaudeCodeSession implements DriverSession {
     resolve: (r: PermissionResult) => void;
     timer: NodeJS.Timeout;
     input: Record<string, unknown>;
+    suggestions?: unknown[];
   }>();
   private permSeq = 0;
   // tool calls by id, so a Write's result can diff against the old file
@@ -95,8 +96,8 @@ class ClaudeCodeSession implements DriverSession {
           env: { ...process.env, ...extraEnv, CLAUDE_CONFIG_DIR: account.configDir },
           ...(typeof opts.resume === 'string' ? { resume: opts.resume } : {}),
           ...(model && model !== 'default' ? { model } : {}),
-          canUseTool: (toolName: string, input: Record<string, unknown>) =>
-            this.requestPermission(toolName, input),
+          canUseTool: (toolName: string, input: Record<string, unknown>, o?: { suggestions?: unknown[] }) =>
+            this.requestPermission(toolName, input, o?.suggestions),
         },
       });
       this.query = response as any;
@@ -210,15 +211,18 @@ class ClaudeCodeSession implements DriverSession {
     return out;
   }
 
-  private requestPermission(toolName: string, input: Record<string, unknown>): Promise<PermissionResult> {
-    const reqId = `perm-${++this.permSeq}`;
+  private requestPermission(toolName: string, input: Record<string, unknown>, suggestions?: unknown[]): Promise<PermissionResult> {
+    // the SDK's suggestions are what "always allow" applies
+    const always = Array.isArray(suggestions) && suggestions.length > 0;
+    const reqId = `perm-${++this.permSeq}${always ? ALWAYS_OFFER : ''}`;
     return new Promise<PermissionResult>((resolve) => {
       const timer = setTimeout(() => {
         this.pendingPerms.delete(reqId);
         resolve({ behavior: 'deny', message: 'permission request timed out (reins)' });
       }, PERMISSION_TIMEOUT_MS);
       timer.unref();
-      this.pendingPerms.set(reqId, { resolve: (r) => { clearTimeout(timer); resolve(r); }, timer, input });
+      this.pendingPerms.set(reqId, { resolve: (r) => { clearTimeout(timer); resolve(r); }, timer, input,
+        ...(always ? { suggestions } : {}) });
       this.events.emit('permission-request',
         { reqId, tool: toolName, input: JSON.stringify(input) });
     });
@@ -237,12 +241,14 @@ class ClaudeCodeSession implements DriverSession {
     });
   }
 
-  answerPermission(reqId: string, verdict: 'allow' | 'deny'): void {
+  answerPermission(answer: string, verdict: 'allow' | 'deny'): void {
+    const { reqId, always } = splitAlways(answer);
     const pending = this.pendingPerms.get(reqId);
     if (!pending) return;
     this.pendingPerms.delete(reqId);
     pending.resolve(verdict === 'allow'
-      ? { behavior: 'allow', updatedInput: pending.input }
+      ? { behavior: 'allow', updatedInput: pending.input,
+          ...(always && pending.suggestions ? { updatedPermissions: pending.suggestions as any } : {}) }
       : { behavior: 'deny', message: 'denied via reins' });
   }
 

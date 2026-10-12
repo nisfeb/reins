@@ -30,6 +30,17 @@ export interface Driver {
 // output content for a mode request to an agent without permission modes
 export const NO_MODES = JSON.stringify({ text: 'this agent has no permission modes' });
 
+// Allow always rides the reqId, so the ship relays it unchanged: a
+// request that can be always-allowed has a reqId ending ALWAYS_OFFER,
+// and answering allow with reqId + ALWAYS_ANSWER allows it for good.
+export const ALWAYS_OFFER = '+always';
+export const ALWAYS_ANSWER = ':always';
+export function splitAlways(reqId: string): { reqId: string; always: boolean } {
+  return reqId.endsWith(ALWAYS_ANSWER)
+    ? { reqId: reqId.slice(0, -ALWAYS_ANSWER.length), always: true }
+    : { reqId, always: false };
+}
+
 export const NO_MODELS = JSON.stringify({ text: 'this agent cannot switch models' });
 
 // A turn of exactly "/model <alias>" switches the model instead of

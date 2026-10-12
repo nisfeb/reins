@@ -287,3 +287,44 @@ test('the start model is reported', async () => {
   assert.ok(ev.some(([k, e]) => k === 'output' && e.content === JSON.stringify({ model: 'sonnet' })));
   s.kill();
 });
+
+function permQuery(results: any[], suggestions?: any[]) {
+  return ({ prompt, options }: any) => (async function* () {
+    for await (const _m of prompt) {
+      results.push(await options.canUseTool('Bash', { command: 'ls' }, { signal: new AbortController().signal, suggestions }));
+      yield { type: 'result', subtype: 'success' };
+    }
+  })();
+}
+
+async function askOnce(suggestions: any[] | undefined, answer: (reqId: string) => [string, 'allow' | 'deny']) {
+  const results: any[] = [];
+  const s = new ClaudeCodeDriver(accounts, permQuery(results, suggestions) as any).start(sid, 'claude-code', '/tmp', '{}');
+  const reqs: any[] = [];
+  s.events.on('permission-request', (r: any) => reqs.push(r));
+  s.send('go');
+  await sleep(30);
+  s.answerPermission(...answer(reqs[0].reqId));
+  await sleep(30);
+  s.kill();
+  return { reqId: reqs[0].reqId as string, result: results[0] };
+}
+
+test('with SDK suggestions the request offers always, and ":always" allows with them', async () => {
+  const sug = [{ type: 'addRules', rules: [{ toolName: 'Bash' }], behavior: 'allow', destination: 'session' }];
+  const { reqId, result } = await askOnce(sug, r => [`${r}:always`, 'allow']);
+  assert.match(reqId, /\+always$/);
+  assert.deepEqual(result, { behavior: 'allow', updatedInput: { command: 'ls' }, updatedPermissions: sug });
+});
+
+test('a plain allow on an always-capable request allows once', async () => {
+  const sug = [{ type: 'addRules', rules: [{ toolName: 'Bash' }], behavior: 'allow', destination: 'session' }];
+  const { result } = await askOnce(sug, r => [r, 'allow']);
+  assert.deepEqual(result, { behavior: 'allow', updatedInput: { command: 'ls' } });
+});
+
+test('without suggestions there is no always offer, and ":always" is just allow', async () => {
+  const { reqId, result } = await askOnce(undefined, r => [`${r}:always`, 'allow']);
+  assert.doesNotMatch(reqId, /always/);
+  assert.deepEqual(result, { behavior: 'allow', updatedInput: { command: 'ls' } });
+});

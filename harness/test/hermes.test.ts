@@ -98,3 +98,17 @@ test('a turn reports its tokens and OpenRouter cost as a usage block', async () 
   assert.deepEqual(us[2], { inputTokens: 20, outputTokens: 10, cacheRead: 0 });
   } finally { s.kill(); }
 });
+
+test('an allow_always option is offered and picked by ":always"', async () => {
+  const s = new HermesDriver(process.execPath, ok, [fake]).start(sid, 'hermes', '/tmp', '{}');
+  const ev = collect(s);
+  try {
+    s.send('permit always');
+    await sleep(300);
+    const req = ev.find(([k]) => k === 'permission-request')![1];
+    assert.match(req.reqId, /\+always$/);
+    s.answerPermission(`${req.reqId}:always`, 'allow');
+    await sleep(300);
+    assert.ok(ev.some(([k, e]) => k === 'output' && e.content.includes('perm ever')));
+  } finally { s.kill(); }
+});
