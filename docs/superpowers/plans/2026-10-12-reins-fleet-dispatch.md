@@ -2831,8 +2831,11 @@ Repeat Step 2 on the second machine. The user gives its name and does the logins
 
 1. Back up ricsul's pier. Confirm the backup's size and location with the user.
 2. Install `%reins` on ricsul.
+   Devices (the comets) get the new desk before the controller (ricsul), so every device has `/report` when ricsul first watches it. An inventory fact also re-tries a nacked `/report` watch.
 3. On ricsul: `:reins &reins-admin [%allow ~<comet-1>]`, `[%watch-device ~<comet-1>]`, and the same for comet 2. On each comet: `:reins &reins-admin [%allow ~ricsul-bilwyt]`.
 4. Log the client in to ricsul, open New Session, and start a Claude session on a small project from the suggestion.
+
+Fleet claims: the real `fleet claim` takes over any holder, so the harness checks the claim file itself and only releases claims it holds (see `harness/src/fleet.ts`).
 
 - [ ] **Step 5: Record**
 
