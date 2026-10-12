@@ -6,10 +6,12 @@
 ::  agent descriptor reported by the harness; meta is raw JSON text
 +$  agent-desc  [id=@ta typ=@t name=@t meta=@t]
 +$  verdict  ?(%allow %deny)
+::  an image riding a turn; data is base64, never decoded on the ship
++$  image  [mime=@t data=@t]
 ::  ship → ship (controller → host), mark %reins-command
 +$  command
   $%  [%start-session =sid agent-id=@ta cwd=@t opts=@t]
-      [%send-turn =sid text=@t]
+      [%send-turn =sid text=@t images=(list image)]
       [%answer-permission =sid req-id=@t =verdict]
       [%end-session =sid]
       [%set-mode =sid mode=@t]               ::  permission mode, see +modes

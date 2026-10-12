@@ -1,5 +1,6 @@
 package io.nisfeb.reins.reins
 
+import io.nisfeb.reins.ui.PendingImage
 import io.nisfeb.reins.urbit.asStr
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -248,8 +249,15 @@ class ReinsStore(
         wake.update { it + 1 }
     }
 
-    fun sendTurn(sid: Sid, host: String, text: String) {
-        scope.launch { feed.do_(host, sendTurn(sid, text)) }
+    private val _sentTurns = MutableStateFlow<Map<Sid, List<SentTurn>>>(emptyMap())
+    /** Turns sent from here with images, per session, so the log can show their thumbnails. */
+    val sentTurns: StateFlow<Map<Sid, List<SentTurn>>> = _sentTurns.asStateFlow()
+
+    fun sendTurn(sid: Sid, host: String, text: String, images: List<PendingImage> = emptyList()) {
+        if (images.isNotEmpty()) {
+            _sentTurns.update { it + (sid to (it[sid].orEmpty() + SentTurn(text, images))) }
+        }
+        scope.launch { feed.do_(host, sendTurn(sid, text, images)) }
     }
 
     fun answerPermission(sid: Sid, reqId: String, host: String, allow: Boolean) {

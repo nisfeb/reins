@@ -94,7 +94,7 @@
     !>  (de-h-event:reins body)
 ::
 ++  test-en-harness-req-send
-  =/  cmd=command:reins  [%send-turn [~zod 0v1] 'hello there']
+  =/  cmd=command:reins  [%send-turn [~zod 0v1] 'hello there' ~]
   =/  jon  (en-harness-req:reins cmd)
   =/  got  (de-env:reins (en-env:reins 'x' 'req' jon))
   ?>  ?=(^ got)
@@ -832,5 +832,82 @@
     %+  expect-eq
       !>  (numb:enjs:format 0)
       !>  (field 'lastActivity' (snag 2 p.ps))
+  ==
+:::  turn images (2026-10-12 turn images spec)
+::
+++  turn-json
+  |=  imgs=(unit json)
+  ^-  json
+  :-  %o
+  %-  malt
+  ^-  (list [@t json])
+  %+  weld
+    ^-  (list [@t json])
+    :~  ['action' [%s 'send-turn']]
+        ['sid' (en-sid:reins [~zod 0v1])]
+        ['text' [%s 'look']]
+    ==
+  ^-  (list [@t json])
+  ?~(imgs ~ ~[['images' u.imgs]])
+++  img-json
+  |=  [mime=@t data=@t]
+  ^-  json
+  [%o (malt ~[['mime' [%s mime]] ['data' [%s data]]])]
+++  test-de-command-send-turn-images
+  =/  two=json  [%a ~[(img-json 'image/jpeg' 'AAA') (img-json 'image/png' 'BBB')]]
+  ;:  weld
+    %+  expect-eq
+      !>  ^-  (unit command:reins)
+          `[%send-turn [~zod 0v1] 'look' ~[['image/jpeg' 'AAA'] ['image/png' 'BBB']]]
+      !>  (de-command:reins (turn-json `two))
+    %+  expect-eq
+      !>  ^-  (unit command:reins)
+          `[%send-turn [~zod 0v1] 'look' ~]
+      !>  (de-command:reins (turn-json ~))
+  ==
+::  a malformed entry and a mime outside the four allowed are dropped
+++  test-de-command-drops-bad-images
+  =/  mixed=json
+    :-  %a
+    ^-  (list json)
+    :~  (img-json 'image/webp' 'W')
+        [%s 'nope']
+        [%o (malt ~[['mime' [%s 'image/gif']]])]
+        (img-json 'image/svg+xml' 'S')
+        (img-json 'text/plain' 'T')
+        (img-json 'image/gif' 'G')
+    ==
+  ;:  weld
+    %+  expect-eq
+      !>  ^-  (unit command:reins)
+          `[%send-turn [~zod 0v1] 'look' ~[['image/webp' 'W'] ['image/gif' 'G']]]
+      !>  (de-command:reins (turn-json `mixed))
+    ::  a non-array images is treated as none, not a refusal
+    %+  expect-eq
+      !>  ^-  (unit command:reins)
+          `[%send-turn [~zod 0v1] 'look' ~]
+      !>  (de-command:reins (turn-json `[%s 'x']))
+  ==
+++  test-en-harness-req-send-images
+  =/  with  (en-harness-req:reins [%send-turn [~zod 0v1] 'hi' ~[['image/png' 'QQ']]])
+  =/  without  (en-harness-req:reins [%send-turn [~zod 0v1] 'hi' ~])
+  ?>  ?=([%o *] with)
+  ?>  ?=([%o *] without)
+  ;:  weld
+    %+  expect-eq
+      !>  `json`[%a ~[(img-json 'image/png' 'QQ')]]
+      !>  (~(got by p.with) 'images')
+    (expect-eq !>(|) !>((~(has by p.without) 'images')))
+  ==
+::  the logged turn carries the image count, never the data
+++  test-user-turn-counts-images
+  ;:  weld
+    %+  expect-eq
+      !>  `(unit json)``[%o (malt `(list [@t json])`~[['user' [%s 'hi']] ['images' [%n '2']]])]
+      !>  (de:json:html (user-turn:reins 'hi' 2))
+    %+  expect-eq
+      !>  `(unit json)``[%o (malt `(list [@t json])`~[['user' [%s 'hi']] ['images' [%n '0']]])]
+      !>  (de:json:html (user-turn:reins 'hi' 0))
+    (expect !>((is-user-turn:reins (user-turn:reins 'hi' 1))))
   ==
 --

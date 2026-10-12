@@ -1,5 +1,6 @@
 package io.nisfeb.reins.reins
 
+import io.nisfeb.reins.ui.PendingImage
 import io.nisfeb.reins.urbit.asBool
 import io.nisfeb.reins.urbit.asLong
 import io.nisfeb.reins.urbit.asStr
@@ -44,10 +45,16 @@ fun startSession(sid: Sid, agentId: String, cwd: String, opts: String): JsonObje
     put("opts", opts)
 }
 
-fun sendTurn(sid: Sid, text: String): JsonObject = buildJsonObject {
+/** `images` is written only when there are some, so a plain turn is unchanged on the wire. */
+fun sendTurn(sid: Sid, text: String, images: List<PendingImage> = emptyList()): JsonObject = buildJsonObject {
     put("action", "send-turn")
     put("sid", sidObject(sid))
     put("text", text)
+    if (images.isNotEmpty()) {
+        put("images", JsonArray(images.map { i ->
+            buildJsonObject { put("mime", i.mime); put("data", i.base64()) }
+        }))
+    }
 }
 
 fun answerPermission(sid: Sid, reqId: String, allow: Boolean): JsonObject = buildJsonObject {
@@ -156,7 +163,7 @@ private fun parseOutputContent(content: String): OutputContent {
     val o = parsed as? JsonObject ?: return OutputContent.Raw(content)
     o["text"].asStr()?.let { return OutputContent.Text(it) }
     o["mode"].asStr()?.let { return OutputContent.Mode(it) }
-    o["user"].asStr()?.let { return OutputContent.User(it) }
+    o["user"].asStr()?.let { return OutputContent.User(it, o["images"].asLong()?.toInt()?.coerceAtLeast(0) ?: 0) }
     val tool = o["toolUse"] as? JsonObject
     if (tool != null) {
         val name = tool["name"].asStr()

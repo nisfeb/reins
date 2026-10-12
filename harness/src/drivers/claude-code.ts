@@ -4,7 +4,7 @@
 import { EventEmitter } from 'node:events';
 import { query, type SDKUserMessage, type PermissionResult } from '@anthropic-ai/claude-agent-sdk';
 import type { Driver, DriverSession } from '../driver.js';
-import { isMode, type AgentDescriptor, type Sid } from '../envelope.js';
+import { isMode, type AgentDescriptor, type Image, type Sid } from '../envelope.js';
 import type { Account } from '../config.js';
 
 type QueryFn = typeof query;
@@ -169,12 +169,14 @@ class ClaudeCodeSession implements DriverSession {
     });
   }
 
-  send(text: string): void {
+  send(text: string, images: Image[] = []): void {
     const body = !this.firstSent && this.preamble ? `${this.preamble}\n\n${text}` : text;
     this.firstSent = true;
+    const content: any[] = [{ type: 'text', text: body },
+      ...images.map(i => ({ type: 'image', source: { type: 'base64', media_type: i.mime, data: i.data } }))];
     this.input.push({
       type: 'user',
-      message: { role: 'user', content: [{ type: 'text', text: body }] },
+      message: { role: 'user', content },
       parent_tool_use_id: null,
     });
   }

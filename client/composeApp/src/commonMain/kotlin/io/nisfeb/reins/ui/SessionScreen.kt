@@ -72,9 +72,15 @@ import androidx.compose.ui.unit.dp
 import io.nisfeb.reins.reins.OutputContent
 import io.nisfeb.reins.reins.PERMISSION_MODES
 import io.nisfeb.reins.reins.SessionEvent
+import io.nisfeb.reins.reins.SentTurn
 import io.nisfeb.reins.reins.SessionUiState
 import io.nisfeb.reins.reins.modeLabel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.layout.ContentScale
 
 // ---------------------------------------------------------------------------
 // Pure helpers (unit-tested)
@@ -85,7 +91,7 @@ import kotlinx.coroutines.launch
  * [seenAtSend] counts the same text already logged or pending when it was
  * sent, so an earlier identical turn ("yes") does not clear a new echo.
  */
-data class Echo(val text: String, val seenAtSend: Int)
+data class Echo(val text: String, val seenAtSend: Int, val images: List<PendingImage> = emptyList())
 
 /** The user's turns as the host logged them, in log order. */
 private fun userTurns(log: List<Pair<Long, SessionEvent>>): List<String> =
@@ -154,8 +160,8 @@ private fun TerminalTheme(content: @Composable () -> Unit) {
 
 /** One transcript line: a logged event, a not-yet-logged echo, or the open permission prompt. */
 private sealed interface Line {
-    data class Event(val event: SessionEvent) : Line
-    data class Sending(val text: String) : Line
+    data class Event(val event: SessionEvent, val thumbs: List<PendingImage> = emptyList()) : Line
+    data class Sending(val text: String, val images: List<PendingImage>) : Line
     data class Ask(val req: SessionEvent.PermissionRequest) : Line
 }
 
@@ -178,19 +184,27 @@ fun SessionScreen(
     onBack: () -> Unit,
     onResume: (() -> Unit)? = null,
     onSetMode: (String) -> Unit = {},
+    /** Sends a turn with its images; defaults to [onSend] for text-only callers. */
+    onSendWithImages: (String, List<PendingImage>) -> Unit = { t, _ -> onSend(t) },
+    /** Turns sent from here with images, for the logged lines' thumbnails. */
+    sentTurns: List<SentTurn> = emptyList(),
+    /** Images handed in from outside (the Android Share sheet) to attach to the composer. */
+    incomingImages: List<PendingImage> = emptyList(),
+    onIncomingConsumed: () -> Unit = {},
 ) = TerminalTheme {
     val echoes = remember { mutableStateListOf<Echo>() }
     val pending = pendingEchoes(state.log, echoes)
     val ask = state.pendingPermission
 
+    val thumbs = thumbsForLog(state.log, sentTurns)
     val lines: List<Line> = buildList {
         var asked = false
-        state.log.forEach { (_, e) ->
+        state.log.forEach { (seq, e) ->
             if (e is SessionEvent.PermissionRequest && e.reqId == ask?.reqId) {
                 add(Line.Ask(e)); asked = true
-            } else add(Line.Event(e))
+            } else add(Line.Event(e, thumbs[seq].orEmpty()))
         }
-        pending.forEach { add(Line.Sending(it.text)) }
+        pending.forEach { add(Line.Sending(it.text, it.images)) }
         if (ask != null && !asked) add(Line.Ask(ask))
     }
     // Shell-like history: this session's logged turns, then any still in flight.
@@ -217,11 +231,11 @@ fun SessionScreen(
         }
     }
 
-    fun send(text: String) {
+    fun send(text: String, images: List<PendingImage>) {
         val t = text.trim()
-        if (t.isEmpty()) return
-        echoes.add(Echo(t, userTurns(state.log).count { it == t } + pending.count { it.text == t }))
-        onSend(t)
+        if (t.isEmpty() && images.isEmpty()) return
+        echoes.add(Echo(t, userTurns(state.log).count { it == t } + pending.count { it.text == t }, images))
+        onSendWithImages(t, images)
         following = true
     }
 
@@ -273,10 +287,13 @@ fun SessionScreen(
                     ) {
                         items(lines) { line ->
                             when (line) {
-                                is Line.Event -> EventLine(line.event)
+                                is Line.Event -> EventLine(line.event, line.thumbs)
                                 is Line.Sending -> MessageRow(rawCopyItems(line.text)) {
-                                    Text("› ${line.text}  sending…", color = TermDim,
-                                        style = MaterialTheme.typography.bodyMedium)
+                                    Column {
+                                        Text("› ${line.text}  sending…", color = TermDim,
+                                            style = MaterialTheme.typography.bodyMedium)
+                                        SentThumbs(line.images, line.images.size)
+                                    }
                                 }
                                 is Line.Ask -> AskLine(line.req, onAnswerPermission)
                             }
@@ -307,6 +324,8 @@ fun SessionScreen(
                 ask = ask,
                 onSend = ::send,
                 onAnswerPermission = onAnswerPermission,
+                incomingImages = incomingImages,
+                onIncomingConsumed = onIncomingConsumed,
             )
         }
     }
@@ -329,10 +348,33 @@ private suspend fun LazyListState.scrollToEnd(count: Int) {
 private fun Composer(
     history: List<String>,
     ask: SessionEvent.PermissionRequest?,
-    onSend: (String) -> Unit,
+    onSend: (String, List<PendingImage>) -> Unit,
     onAnswerPermission: (reqId: String, allow: Boolean) -> Unit,
+    incomingImages: List<PendingImage>,
+    onIncomingConsumed: () -> Unit,
 ) {
     var field by remember { mutableStateOf(TextFieldValue("")) }
+    var images by remember { mutableStateOf(listOf<PendingImage>()) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    fun attach(new: List<PendingImage>) {
+        val (all, note) = addImages(images, new)
+        images = all
+        notice = note
+    }
+    // raw picks and pastes are downscaled off the UI thread
+    fun attachRaw(raws: List<ByteArray>) {
+        if (images.size >= MAX_IMAGES) { notice = "at most $MAX_IMAGES images per turn"; return }
+        scope.launch {
+            val results = withContext(Dispatchers.Default) { raws.map { prepareImage(it) } }
+            attach(results.mapNotNull { it.getOrNull() })
+            results.firstNotNullOfOrNull { it.exceptionOrNull()?.message }?.let { notice = it }
+        }
+    }
+    val pick = rememberImagePicker(::attachRaw)
+    LaunchedEffect(incomingImages) {
+        if (incomingImages.isNotEmpty()) { attach(incomingImages); onIncomingConsumed() }
+    }
     var histIndex by remember { mutableStateOf<Int?>(null) }
     var stash by remember { mutableStateOf("") }
     // After Alt+A/Alt+D answers a prompt, swallow the rest of that keystroke so the
@@ -341,9 +383,9 @@ private fun Composer(
 
     fun set(text: String) { field = TextFieldValue(text, TextRange(text.length)) }
     fun submit() {
-        if (field.text.isBlank()) return
-        onSend(field.text)
-        set(""); histIndex = null
+        if (field.text.isBlank() && images.isEmpty()) return
+        onSend(field.text, images)
+        set(""); histIndex = null; images = emptyList(); notice = null
     }
 
     fun onKey(ev: KeyEvent): Boolean {
@@ -359,6 +401,12 @@ private fun Composer(
         // an untouched recall may be walked further from anywhere in it
         val recalled = histIndex?.let { history.getOrNull(it) == text } == true
         return when {
+            // Ctrl+V (Cmd+V) with an image on the clipboard attaches it; text pastes as before
+            ev.key == Key.V && (ev.isCtrlPressed || ev.isMetaPressed) && !ev.isAltPressed -> {
+                val img = clipboardImage() ?: return false
+                attachRaw(listOf(img))
+                true
+            }
             isEnterToSendSupported && (ev.key == Key.Enter || ev.key == Key.NumPadEnter) -> {
                 if (ev.isShiftPressed) {
                     val t = text.replaceRange(sel.min, sel.max, "\n")
@@ -391,6 +439,33 @@ private fun Composer(
     }
 
     Surface(color = TermPanel, modifier = Modifier.fillMaxWidth()) {
+      Column {
+        notice?.let {
+            Text(it, color = TermWarn, style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.padding(start = 12.dp, top = 6.dp))
+        }
+        if (images.isNotEmpty()) {
+            Row(
+                modifier = Modifier.padding(start = 12.dp, top = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                images.forEachIndexed { i, img ->
+                    Box {
+                        Thumb(img, 48, "Attached image ${i + 1}")
+                        Text(
+                            "×", color = TermBright, style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .semantics { contentDescription = "Remove image ${i + 1}" }
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(TermBg.copy(alpha = 0.7f))
+                                .clickable { images = images.filterIndexed { j, _ -> j != i }; notice = null }
+                                .padding(horizontal = 4.dp),
+                        )
+                    }
+                }
+            }
+        }
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.Top,
@@ -406,8 +481,35 @@ private fun Composer(
                 // the soft keyboard's Enter inserts a newline; Send sends
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
             )
-            TextButton(onClick = { submit() }, enabled = field.text.isNotBlank()) { Text("Send") }
+            TextButton(
+                onClick = pick,
+                modifier = Modifier.semantics { contentDescription = "Attach image" },
+            ) { Text("Attach") }
+            TextButton(onClick = { submit() }, enabled = field.text.isNotBlank() || images.isNotEmpty()) { Text("Send") }
         }
+      }
+    }
+}
+
+/** A small image, or a dim placeholder when it cannot be decoded. */
+@Composable
+private fun Thumb(img: PendingImage, sizeDp: Int, label: String) {
+    val bmp = remember(img) { decodeThumbnail(img.bytes) }
+    val mod = Modifier.size(sizeDp.dp).clip(RoundedCornerShape(4.dp)).semantics { contentDescription = label }
+    if (bmp != null) Image(bmp, contentDescription = label, modifier = mod, contentScale = ContentScale.Crop)
+    else Box(mod.background(TermLine))
+}
+
+/** Under a `›` line: the local thumbnails, or `[N images]` when this client has none (sent elsewhere). */
+@Composable
+private fun SentThumbs(thumbs: List<PendingImage>, count: Int) {
+    if (count == 0) return
+    if (thumbs.isEmpty()) {
+        DimLine("[$count image${if (count == 1) "" else "s"}]")
+        return
+    }
+    Row(modifier = Modifier.padding(start = 16.dp, top = 2.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        thumbs.forEachIndexed { i, img -> Thumb(img, 36, "Sent image ${i + 1}") }
     }
 }
 
@@ -427,12 +529,15 @@ private fun AskLine(req: SessionEvent.PermissionRequest, onAnswer: (String, Bool
 }
 
 @Composable
-private fun EventLine(event: SessionEvent) {
+private fun EventLine(event: SessionEvent, thumbs: List<PendingImage> = emptyList()) {
     when (event) {
         is SessionEvent.Output -> when (val c = event.content) {
             is OutputContent.User -> MessageRow(rawCopyItems(c.text)) {
-                Text("› ${c.text}", color = TermBright, fontWeight = FontWeight.Bold,
-                    style = MaterialTheme.typography.bodyMedium)
+                Column {
+                    Text("› ${c.text}", color = TermBright, fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.bodyMedium)
+                    SentThumbs(thumbs, c.images)
+                }
             }
             is OutputContent.Text -> MessageRow(markdownCopyItems(c.text)) { MarkdownText(c.text) }
             is OutputContent.ToolUse -> MessageRow(listOf("Copy" to "${c.name}: ${c.input}")) {

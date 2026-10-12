@@ -59,7 +59,7 @@ function handle(noun) {
                     tool: 'dangerous-tool', input: '{"arg":1}' });
       } else {
         sendEvent({ type: 'output', sid: b.sid,
-                    content: JSON.stringify({ text: `echo: ${b.text}` }) });
+                    content: JSON.stringify({ text: `echo: ${b.text}${Array.isArray(b.images) && b.images.length ? ` [images: ${b.images.length}]` : ''}` }) });
         sendEvent({ type: 'status', sid: b.sid, status: 'running', detail: 'turn done' });
       }
       break;

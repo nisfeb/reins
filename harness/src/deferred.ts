@@ -2,6 +2,7 @@
 // Calls made before then are replayed in order.
 import { EventEmitter } from 'node:events';
 import { NO_MODES, type DriverSession } from './driver.js';
+import type { Image } from './envelope.js';
 
 const EVENTS = ['output', 'permission-request', 'status', 'usage'] as const;
 
@@ -23,7 +24,7 @@ export class DeferredSession implements DriverSession {
     });
   }
   private call(f: (s: DriverSession) => void) { if (this.real) f(this.real); else this.queue.push(f); }
-  send(text: string): void { this.call(s => s.send(text)); }
+  send(text: string, images?: Image[]): void { this.call(s => s.send(text, images)); }
   answerPermission(reqId: string, verdict: 'allow' | 'deny'): void { this.call(s => s.answerPermission(reqId, verdict)); }
   setMode(mode: string): void {
     this.call(s => s.setMode ? s.setMode(mode) : this.events.emit('output', { content: NO_MODES }));

@@ -15,6 +15,8 @@
 /+  *test-agent, lib=reins, test
 /=  reins-agent  /app/reins
 /=  report-mark  /mar/reins/report
+/=  command-mark  /mar/reins/command
+/=  do-mark  /mar/reins/do
 |%
 ::  state-2-replica: structural copy of app/reins.hoon's state-2 (its mold is
 ::  internal), built here and fed to +on-load via the soft-cast path.
@@ -609,7 +611,7 @@
   ;<  *                bind:m  (do-init %reins reins-agent)
   ;<  *                bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
   ;<  caz=(list card)  bind:m
-    (do-poke %reins-command !>(`command:sur`[%send-turn s-sid txt]))
+    (do-poke %reins-command !>(`command:sur`[%send-turn s-sid txt ~]))
   =/  fu  (first-update caz)
   =/  sp  (spit-idx caz)
   ?>  ?=(^ fu)
@@ -619,7 +621,7 @@
   ?>  ?=(%output -.event.upd.u.fu)
   ;<  ~  bind:m
     %+  ex-equal  !>((de:json:html content.event.upd.u.fu))
-    !>(`(unit json)``[%o (malt ~[['user' [%s txt]]])])
+    !>(`(unit json)``[%o (malt `(list [@t json])`~[['user' [%s txt]] ['images' [%n '0']]])])
   ::  the agent's reply lands after the logged turn
   ;<  caz2=(list card)  bind:m
     (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid '{"text":"hello"}')])
@@ -719,4 +721,79 @@
   !>  %+  lien  caz
       |=  c=card
       ?=([%pass * %agent [@ %reins] %watch [%inventory ~]] c)
+:::  turn images: the logged turn counts them, the spit carries them
+++  spit-body
+  |=  caz=(list card)
+  ^-  (unit (map @t json))
+  ?~  caz  ~
+  ?.  ?=([%pass * %arvo %l %spit *] i.caz)  $(caz t.caz)
+  =/  n  ;;([%pass * %arvo %l %spit * * @t] i.caz)
+  =/  env  (de-env:lib +>+>+>+.n)
+  ?~  env  ~
+  ?.  ?=([%o *] body.u.env)  ~
+  `p.body.u.env
+++  test-send-turn-images-logged-as-count
+  =/  imgs=(list image:sur)  ~[['image/png' 'AAAA'] ['image/jpeg' 'BBBB']]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  *                bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  caz=(list card)  bind:m
+    (do-poke %reins-command !>(`command:sur`[%send-turn s-sid 'see' imgs]))
+  =/  fu  (first-update caz)
+  ?>  ?=(^ fu)
+  ?>  ?=(%output -.event.upd.u.fu)
+  ;<  ~  bind:m
+    %+  ex-equal  !>((de:json:html content.event.upd.u.fu))
+    !>(`(unit json)``[%o (malt `(list [@t json])`~[['user' [%s 'see']] ['images' [%n '2']]])])
+  =/  bod  (spit-body caz)
+  ?>  ?=(^ bod)
+  =/  im  (~(get by u.bod) 'images')
+  ?>  ?=([~ %a *] im)
+  (ex-equal !>((lent p.u.im)) !>(2))
+::  the task loop's prompts carry no images
+++  test-tick-drive-sends-no-images
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  *                bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  caz=(list card)  bind:m  (do-arvo /tick [%behn %wake ~])
+  =/  sends=(list (map @t json))
+    %+  murn  caz
+    |=  c=card
+    =/  b  (spit-body ~[c])
+    ?~  b  ~
+    ?.  =(`[%s 'send'] (~(get by u.b) 'action'))  ~
+    b
+  ;<  ~  bind:m  (ex-equal !>(=(~ sends)) !>(|))
+  %+  ex-equal  !>(|)
+  !>  (lien sends |=(b=(map @t json) (~(has by b) 'images')))
+::  mixed desk versions: clay builds the command dais from the default
+::  sample, so it must normalize; an old controller's three-field
+::  send-turn still lands, with no images
+++  test-command-mark-default-sample-validates
+  =/  vale  noun:~(grab command-mark *command:sur)
+  (expect-eq:test !>(*command:sur) !>($:vale))
+++  test-command-mark-accepts-old-send-turn
+  =/  vale  noun:~(grab command-mark *command:sur)
+  ;:  weld
+    %+  expect-eq:test
+      !>  `command:sur`[%send-turn s-sid 'hi' ~]
+      !>  (vale [%send-turn s-sid 'hi'])
+    %+  expect-eq:test
+      !>  `command:sur`[%send-turn s-sid 'hi' ~[['image/png' 'Q']]]
+      !>  (vale [%send-turn s-sid 'hi' ~[['image/png' 'Q']]])
+    %+  expect-eq:test
+      !>  `command:sur`[%end-session s-sid]
+      !>  (vale [%end-session s-sid])
+    (expect-eq:test !>(%.n) !>(-:(mule |.((vale 42)))))
+  ==
+++  test-do-mark-default-sample-validates
+  =/  vale  noun:~(grab do-mark *do:sur)
+  ;:  weld
+    (expect-eq:test !>(*do:sur) !>($:vale))
+    %+  expect-eq:test
+      !>  `do:sur`[~nec %send-turn s-sid 'hi' ~]
+      !>  (vale [~nec %send-turn s-sid 'hi'])
+  ==
 --

@@ -56,6 +56,8 @@ fun DevicesScreen(
     onOpenTasks: () -> Unit,
     onNewSession: () -> Unit,
     onLogout: () -> Unit,
+    /** A note across the top, e.g. a shared image waiting for a session. */
+    banner: String? = null,
 ) {
     var newShip by remember { mutableStateOf("") }
 
@@ -81,6 +83,11 @@ fun DevicesScreen(
         },
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+            banner?.let {
+                Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+                    Text(it, modifier = Modifier.padding(12.dp))
+                }
+            }
             // Add-device affordance.
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),

@@ -5,7 +5,7 @@ import { EventEmitter } from 'node:events';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import type { Driver, DriverSession } from '../driver.js';
-import type { AgentDescriptor, Sid } from '../envelope.js';
+import type { AgentDescriptor, Image, Sid } from '../envelope.js';
 
 interface Spend { check(): string | null; refresh(): Promise<void> }
 
@@ -89,12 +89,13 @@ class HermesSession implements DriverSession {
     this.chunk = '';
   }
 
-  send(text: string): void {
+  send(text: string, images: Image[] = []): void {
     if (this.dead) return;
+    const imageBlocks = images.map(i => ({ type: 'image', mimeType: i.mime, data: i.data }));
     const body = !this.firstSent && this.preamble ? `${this.preamble}\n\n${text}` : text;
     this.firstSent = true;
     this.sessionId
-      .then(sessionId => this.rpc('session/prompt', { sessionId, prompt: [{ type: 'text', text: body }] }))
+      .then(sessionId => this.rpc('session/prompt', { sessionId, prompt: [{ type: 'text', text: body }, ...imageBlocks] }))
       .then(r => {
         if (this.finished) return;
         this.flush();

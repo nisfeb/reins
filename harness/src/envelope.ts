@@ -4,11 +4,12 @@
 import { frame, deframe, stringToCord, cordToString, type Noun } from './jamcue.js';
 
 export interface Sid { controller: string; key: string }
+export interface Image { mime: string; data: string }
 export interface AgentDescriptor { id: string; type: string; name: string; meta: string }
 
 export type ShipRequest =
   | { action: 'start'; sid: Sid; agentId: string; cwd: string; opts: string }
-  | { action: 'send'; sid: Sid; text: string }
+  | { action: 'send'; sid: Sid; text: string; images: Image[] }
   | { action: 'permission'; sid: Sid; reqId: string; verdict: 'allow' | 'deny' }
   | { action: 'kill'; sid: Sid }
   | { action: 'mode'; sid: Sid; mode: string };
@@ -41,6 +42,14 @@ function isSid(x: unknown): x is Sid {
     && typeof (x as Sid).key === 'string' && (x as Sid).key.startsWith('0v');
 }
 
+// images are optional and lenient: a malformed entry is dropped
+function parseImages(x: unknown): Image[] {
+  if (!Array.isArray(x)) return [];
+  return x.filter((i): i is Image => !!i && typeof i === 'object'
+      && typeof (i as Image).mime === 'string' && typeof (i as Image).data === 'string')
+    .map(i => ({ mime: i.mime, data: i.data }));
+}
+
 function parseReq(body: unknown): ShipRequest | null {
   if (!body || typeof body !== 'object') return null;
   const b = body as Record<string, unknown>;
@@ -55,7 +64,7 @@ function parseReq(body: unknown): ShipRequest | null {
                opts: typeof b.opts === 'string' ? b.opts : '{}' };
     case 'send':
       if (typeof b.text !== 'string') return null;
-      return { action: 'send', sid, text: b.text };
+      return { action: 'send', sid, text: b.text, images: parseImages(b.images) };
     case 'permission':
       if (typeof b.reqId !== 'string' || (b.verdict !== 'allow' && b.verdict !== 'deny')) return null;
       return { action: 'permission', sid, reqId: b.reqId, verdict: b.verdict };

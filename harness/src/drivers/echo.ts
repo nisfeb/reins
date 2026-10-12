@@ -1,7 +1,7 @@
 // Deterministic test agent — behavior mirrors tools/fake-harness.mjs exactly.
 import { EventEmitter } from 'node:events';
 import type { Driver, DriverSession } from '../driver.js';
-import { isMode, type AgentDescriptor, type Sid } from '../envelope.js';
+import { isMode, type AgentDescriptor, type Image, type Sid } from '../envelope.js';
 
 class EchoSession implements DriverSession {
   readonly events = new EventEmitter();
@@ -23,14 +23,15 @@ class EchoSession implements DriverSession {
       }
     });
   }
-  send(text: string): void {
+  send(text: string, images: Image[] = []): void {
     if (this.dead) return;
+    const tag = images.length ? ` [images: ${images.length}]` : '';
     queueMicrotask(() => {
       if (text.includes('permit')) {
         this.events.emit('permission-request',
           { reqId: `perm-${this.permSeq++}`, tool: 'dangerous-tool', input: '{"arg":1}' });
       } else {
-        this.events.emit('output', { content: JSON.stringify({ text: `echo: ${text}` }) });
+        this.events.emit('output', { content: JSON.stringify({ text: `echo: ${text}${tag}` }) });
         this.events.emit('status', { status: 'running', detail: 'turn done' });
       }
     });

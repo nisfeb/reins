@@ -42,9 +42,12 @@ sealed interface OutputContent {
     data class Raw(val json: String) : OutputContent
     /** The agent's current permission mode, reported as `{"mode":"..."}`. */
     data class Mode(val mode: String) : OutputContent
-    /** A user's turn as the host logged it, `{"user":"..."}`. */
-    data class User(val text: String) : OutputContent
+    /** A user's turn as the host logged it, `{"user":"...","images":N}` (a count; the ship keeps no image data). */
+    data class User(val text: String, val images: Int = 0) : OutputContent
 }
+
+/** A turn this client sent with images, kept locally: the ship log has only their count. */
+data class SentTurn(val text: String, val images: List<io.nisfeb.reins.ui.PendingImage>)
 
 /** The permission modes reins offers, wire value to label, in menu order. */
 val PERMISSION_MODES: List<Pair<String, String>> = listOf(

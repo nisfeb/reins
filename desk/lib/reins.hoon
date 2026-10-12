@@ -197,10 +197,22 @@
     ==
   ::
       %send-turn
-    :~  ['action' [%s 'send']]
-        ['sid' (en-sid sid.cmd)]
-        ['text' [%s text.cmd]]
-    ==
+    %+  weld
+      ^-  (list [@t json])
+      :~  ['action' [%s 'send']]
+          ['sid' (en-sid sid.cmd)]
+          ['text' [%s text.cmd]]
+      ==
+    ^-  (list [@t json])
+    ?~  images.cmd  ~
+    :_  ~
+    :-  'images'
+    ^-  json
+    :-  %a
+    %+  turn  `(list image:reins)`images.cmd
+    |=  i=image:reins
+    ^-  json
+    [%o (malt `(list [@t json])`~[['mime' [%s mime.i]] ['data' [%s data.i]]])]
   ::
       %answer-permission
     :~  ['action' [%s 'permission']]
@@ -312,7 +324,7 @@
       %'send-turn'
     =/  tx  (so-at m 'text')
     ?~  tx  ~
-    `[%send-turn u.s u.tx]
+    `[%send-turn u.s u.tx (de-images (~(get by m) 'images'))]
   ::
       %'answer-permission'
     =/  rq  (so-at m 'reqId')
@@ -335,6 +347,38 @@
     ?.  (~(has in modes) u.md)  ~
     `[%set-mode u.s u.md]
   ==
+::  +de-images: a turn's images, leniently: no array is none, and a
+::  malformed entry or a mime outside +image-mimes is dropped
+::
+++  de-images
+  |=  j=(unit json)
+  ^-  (list image:reins)
+  ?.  ?=([~ %a *] j)  ~
+  %+  murn  p.u.j
+  |=  e=json
+  ^-  (unit image:reins)
+  ?.  ?=([%o *] e)  ~
+  =/  mi  (so-at p.e 'mime')
+  =/  da  (so-at p.e 'data')
+  ?:  |(?=(~ mi) ?=(~ da))  ~
+  ?.  (~(has in image-mimes) (need mi))  ~
+  `[(need mi) (need da)]
+::
+++  image-mimes
+  ^-  (set @t)
+  (silt `(list @t)`~['image/jpeg' 'image/png' 'image/webp' 'image/gif'])
+::  +norm-command: a received command noun, in either shape. a ship on
+::  an older desk sends send-turn without images; it lands with none.
+::  marks build their dais from the default sample, so callers default
+::  to *command, which this must (and does) normalize.
+::
+++  norm-command
+  |=  n=*
+  ^-  command:reins
+  ?:  ?=([%send-turn * @] n)
+    =/  o  ;;([%send-turn s=sid:reins t=@t] n)
+    [%send-turn s.o t.o ~]
+  ;;(command:reins n)
 ::  +modes: the permission modes reins offers (never bypass or dontAsk)
 ::
 ++  modes
@@ -747,12 +791,14 @@
   ==
 ::
 ::  +user-turn: the %output content a host logs for a user's turn,
-::  {"user":"<text>"}. later fields (images) extend the object.
+::  {"user":"<text>","images":<n>}: the image count only, never the data,
+::  so the log stays small.
 ::
 ++  user-turn
-  |=  text=@t
+  |=  [text=@t images=@ud]
   ^-  @t
-  (en:json:html [%o (malt `(list [@t json])`~[['user' [%s text]]])])
+  %-  en:json:html
+  [%o (malt `(list [@t json])`~[['user' [%s text]] ['images' (numb:enjs:format images)]])]
 ::  +is-user-turn: is this %output content a logged user turn?
 ::
 ++  is-user-turn

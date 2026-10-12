@@ -21,7 +21,10 @@ import io.nisfeb.reins.urbit.Prefs
 import io.nisfeb.reins.urbit.SessionStore
 import io.nisfeb.reins.urbit.UrbitSession
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -52,6 +55,8 @@ fun App(
     prefs: Prefs = MemoryPrefs(),
     /** Fires when the app comes back to the foreground; dropped feeds retry at once. */
     appResumed: Flow<Unit> = emptyFlow(),
+    /** Raw images shared into the app (Android Share sheet); the app takes and clears them. */
+    sharedImages: MutableStateFlow<List<ByteArray>> = MutableStateFlow(emptyList()),
 ) {
     var activeShip by remember { mutableStateOf(sessionStore.active()?.ship) }
 
@@ -76,6 +81,7 @@ fun App(
                         storeDispatcher = storeDispatcher,
                         prefs = prefs,
                         appResumed = appResumed,
+                        sharedImages = sharedImages,
                         onLogout = {
                             session.logout()
                             activeShip = sessionStore.activeShip()
@@ -93,6 +99,7 @@ private fun LoggedIn(
     storeDispatcher: CoroutineDispatcher,
     prefs: Prefs,
     appResumed: Flow<Unit>,
+    sharedImages: MutableStateFlow<List<ByteArray>>,
     onLogout: () -> Unit,
 ) {
     // Fresh api+store for this ship; disposed when this block leaves composition
@@ -116,6 +123,20 @@ private fun LoggedIn(
     val tasks by store.tasks.collectAsState()
     val taskHost by store.taskHost.collectAsState()
     val tasksError by store.tasksError.collectAsState()
+    val sentTurns by store.sentTurns.collectAsState()
+
+    // Shared images wait here until a session screen takes them.
+    val shared by sharedImages.collectAsState()
+    var heldShare by remember { mutableStateOf<List<PendingImage>>(emptyList()) }
+    var shareNote by remember { mutableStateOf<String?>(null) }
+    androidx.compose.runtime.LaunchedEffect(shared) {
+        if (shared.isEmpty()) return@LaunchedEffect
+        val raws = shared
+        sharedImages.value = emptyList()
+        val results = withContext(Dispatchers.Default) { raws.map { prepareImage(it) } }
+        heldShare = heldShare + results.mapNotNull { it.getOrNull() }
+        shareNote = results.firstNotNullOfOrNull { it.exceptionOrNull()?.message }
+    }
 
     val backStack = remember { mutableStateListOf<Screen>(Screen.Devices) }
     val screen = backStack.last()
@@ -144,6 +165,10 @@ private fun LoggedIn(
             onOpenTasks = { push(Screen.Tasks) },
             onNewSession = { push(Screen.NewSession) },
             onLogout = onLogout,
+            banner = when {
+                heldShare.isNotEmpty() -> "Pick a session for this image"
+                else -> shareNote
+            },
         )
         is Screen.NewSession -> NewSessionScreen(
             dispatch = dispatch,
@@ -210,6 +235,10 @@ private fun LoggedIn(
                     }
                 } else null,
                 onSend = { store.sendTurn(s.sid, s.host, it) },
+                onSendWithImages = { t, imgs -> store.sendTurn(s.sid, s.host, t, imgs) },
+                sentTurns = sentTurns[s.sid].orEmpty(),
+                incomingImages = heldShare,
+                onIncomingConsumed = { heldShare = emptyList(); shareNote = null },
                 onAnswerPermission = { reqId, allow ->
                     store.answerPermission(s.sid, reqId, s.host, allow)
                 },

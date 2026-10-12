@@ -1,5 +1,5 @@
 import type { EventEmitter } from 'node:events';
-import type { AgentDescriptor, Sid } from './envelope.js';
+import type { AgentDescriptor, Image, Sid } from './envelope.js';
 
 // Session events (driver → harness):
 //   'output'             (content: string)            raw JSON content block
@@ -11,7 +11,7 @@ import type { AgentDescriptor, Sid } from './envelope.js';
 //   Drivers must not emit events before start() returns — defer initial
 //   emissions with queueMicrotask.
 export interface DriverSession {
-  send(text: string): void;
+  send(text: string, images?: Image[]): void;
   answerPermission(reqId: string, verdict: 'allow' | 'deny'): void;
   kill(): void;
   // switch the permission mode of a live session; absent when the agent has none

@@ -760,7 +760,7 @@
     =/  req=card  (spit-req (en-harness-req:lib cmd))
     ?.  ?=(%send-turn -.cmd)  [~[req] state]
     ::  log the user's turn first, so it sits before the agent's reply
-    =^  cards  state  (emit-event s [%output (user-turn:lib text.cmd)])
+    =^  cards  state  (emit-event s [%output (user-turn:lib text.cmd (lent images.cmd))])
     [(snoc cards req) state]
   ==
 ::  +handle-do: local poke (client/dojo) — controller role
@@ -1076,13 +1076,13 @@
     ::  ever needed.
     =^  c1  state  (handle-do [host %start-session s agent.assignee.t cwd.t opts])
     ::  first prompt: the item plus the completion contract (+done-token)
-    =^  c2  state  (handle-do [host %send-turn s (task-first-prompt:lib t)])
+    =^  c2  state  (handle-do [host %send-turn s (task-first-prompt:lib t) ~])
     =/  nt=task:reins  t(session `s, last-prompted `now.bowl)
     =.  tasks  (~(put by tasks) id.t nt)
     [:(weld c1 c2 [(emit-task [%snapshot nt])]~) state]
   ::  bound live session: a short status-check nudge, not a cold re-issue of
   ::  the full item (which caused from-scratch re-work every tick)
-  =^  c1  state  (handle-do [host %send-turn u.bound (task-nudge:lib t)])
+  =^  c1  state  (handle-do [host %send-turn u.bound (task-nudge:lib t) ~])
   =/  nt=task:reins  t(last-prompted `now.bowl)
   =.  tasks  (~(put by tasks) id.t nt)
   [(weld c1 [(emit-task [%snapshot nt])]~) state]

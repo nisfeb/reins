@@ -104,7 +104,7 @@ export class Harness {
         case 'send': {
           const live = this.sessions.get(key);
           if (!live) return this.error(id, `unknown session ${key}`);
-          return live.session.send(req.text);
+          return live.session.send(req.text, req.images);
         }
         case 'permission': {
           const live = this.sessions.get(key);

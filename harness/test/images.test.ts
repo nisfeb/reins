@@ -1,0 +1,106 @@
+// turn images (2026-10-12 turn images spec): envelope, drivers, deferral
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { fileURLToPath } from 'node:url';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { decodeMessage } from '../src/envelope.js';
+import { frame, stringToCord } from '../src/jamcue.js';
+import { EchoDriver } from '../src/drivers/echo.js';
+import { ClaudeCodeDriver } from '../src/drivers/claude-code.js';
+import { HermesDriver } from '../src/drivers/hermes.js';
+import { DeferredSession } from '../src/deferred.js';
+import { FakeShip } from './fake-ship.js';
+import { Harness } from '../src/harness.js';
+
+const sid = { controller: '~zod', key: '0v1' };
+const png = { mime: 'image/png', data: 'iVBORw0KGgo=' };
+const jpg = { mime: 'image/jpeg', data: '/9j/4AAQ' };
+
+function req(body: object) {
+  return decodeMessage(frame([stringToCord('reins'),
+    stringToCord(JSON.stringify({ v: 1, id: 'r', kind: 'req', body }))]));
+}
+
+test('send parses images; missing means none; bad entries dropped', () => {
+  assert.deepEqual(req({ action: 'send', sid, text: 'hi', images: [png, jpg] }),
+    { id: 'r', req: { action: 'send', sid, text: 'hi', images: [png, jpg] } });
+  assert.deepEqual(req({ action: 'send', sid, text: 'hi' }),
+    { id: 'r', req: { action: 'send', sid, text: 'hi', images: [] } });
+  assert.deepEqual(req({ action: 'send', sid, text: 'hi', images: [png, { mime: 1 }, 'x', { mime: 'image/png' }] }),
+    { id: 'r', req: { action: 'send', sid, text: 'hi', images: [png] } });
+  assert.deepEqual(req({ action: 'send', sid, text: 'hi', images: 'nope' }),
+    { id: 'r', req: { action: 'send', sid, text: 'hi', images: [] } });
+});
+
+test('echo reports the image count', async () => {
+  const s = new EchoDriver().start(sid, 'echo', '/tmp', '{}');
+  const outs: string[] = [];
+  s.events.on('output', (e: any) => outs.push(JSON.parse(e.content).text));
+  await Promise.resolve();
+  s.send('look', [png, jpg]);
+  s.send('plain');
+  await Promise.resolve();
+  assert.deepEqual(outs.filter(Boolean), ['echo: look [images: 2]', 'echo: plain']);
+});
+
+test('claude code gets base64 image blocks after the text block', async () => {
+  const msgs: any[] = [];
+  const q = ({ prompt }: any) => (async function* () {
+    for await (const m of prompt) { msgs.push(m); if (msgs.length === 2) return; }
+  })();
+  const s = new ClaudeCodeDriver([{ id: 'p', configDir: '/c' }], q as any)
+    .start(sid, 'claude-code', '/tmp', JSON.stringify({ preamble: 'PRE' }));
+  try {
+    s.send('see', [png]);
+    s.send('again');
+    await sleep(30);
+    assert.deepEqual(msgs[0].message.content, [
+      { type: 'text', text: 'PRE\n\nsee' },
+      { type: 'image', source: { type: 'base64', media_type: 'image/png', data: png.data } },
+    ]);
+    assert.deepEqual(msgs[1].message.content, [{ type: 'text', text: 'again' }]);
+  } finally { s.kill(); }
+});
+
+test('hermes sends ACP image blocks after the text block', async () => {
+  const fake = fileURLToPath(new URL('./fake-acp.mjs', import.meta.url));
+  const s = new HermesDriver(process.execPath, { check: () => null, refresh: async () => {} }, [fake])
+    .start(sid, 'hermes', '/tmp', '{}');
+  const outs: string[] = [];
+  s.events.on('output', (e: any) => outs.push(JSON.parse(e.content).text));
+  try {
+    s.send('pic', [jpg, png]);
+    await sleep(400);
+    assert.deepEqual(outs, ['hello pic [image image/jpeg /9j/4AAQ] [image image/png iVBORw0KGgo=]']);
+  } finally { s.kill(); }
+});
+
+test('DeferredSession replays send with its images', async () => {
+  const calls: any[] = [];
+  const real = { events: new EventEmitter(), send: (t: string, i?: any) => calls.push([t, i]),
+    answerPermission() {}, kill() {} };
+  let resolve!: (f: any) => void;
+  const d = new DeferredSession(new Promise(r => { resolve = r; }));
+  d.send('a', [png]);
+  resolve(() => real);
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual(calls, [['a', [png]]]);
+});
+
+test('harness passes images from the ship to the session', async () => {
+  const ship = new FakeShip();
+  await ship.listen();
+  const harness = new Harness(ship.sockPath, [new EchoDriver()], { reconnectMs: 50 });
+  try {
+    await harness.start();
+    await sleep(150);
+    const s9 = { controller: '~zod', key: '0v9' };
+    ship.sendReq('r1', { action: 'start', sid: s9, agentId: 'echo', cwd: '/tmp', opts: '{}' });
+    await sleep(100);
+    ship.sendReq('r2', { action: 'send', sid: s9, text: 'yo', images: [png] });
+    await sleep(100);
+    const evs = ship.received.filter((m: any) => 'event' in m).map((m: any) => m.event);
+    assert.ok(evs.some((e: any) => e.type === 'output' && e.content.includes('echo: yo [images: 1]')));
+  } finally { await harness.stop(); await ship.close(); }
+});

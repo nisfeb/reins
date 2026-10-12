@@ -104,6 +104,12 @@ class LiveE2eTest {
                 }
                 assertNotNull(echoOut, "never saw echoed output for the first turn")
 
+                // 3b) A turn with one small image reaches the harness.
+                store.sendTurn(sid, host, "with a picture",
+                    listOf(io.nisfeb.reins.ui.PendingImage("image/png", byteArrayOf(-119, 80, 78, 71))))
+                val imgOut = withTimeout(30_000) { awaitOutputContaining(store, sid, "[images: 1]") }
+                assertNotNull(imgOut, "never saw the echoed image count")
+
                 // 4) Turn that provokes a permission request.
                 store.sendTurn(sid, host, "please permit this")
                 val req = withTimeout(30_000) {
