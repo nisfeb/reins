@@ -1,6 +1,8 @@
 package io.nisfeb.reins.urbit
 
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.Properties
 
 /** Desktop [Prefs] in prefs.properties under the reins config dir. */
@@ -18,7 +20,12 @@ class FilePrefs(dir: File = FileSessionStore.defaultDir()) : Prefs {
             file.parentFile?.mkdirs()
             val p = load()
             p.setProperty(key, value)
-            file.outputStream().use { p.store(it, null) }
+            // write a temp file and rename it over, so a crash mid-write
+            // never leaves a truncated prefs file
+            val tmp = File(file.parentFile, "${file.name}.tmp")
+            tmp.outputStream().use { p.store(it, null) }
+            Files.move(tmp.toPath(), file.toPath(),
+                StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
         }
     }
 }
