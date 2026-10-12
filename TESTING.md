@@ -42,7 +42,7 @@ For a throwaway point, `$F --fast snap reins before-x` takes seconds.
 ## Offline tests (no ship)
 
 ```sh
-scripts/offline-tests.sh                                   # both suites, 30 tests, ~10 s
+scripts/offline-tests.sh                                   # both suites, 35 tests, ~10 s
 scripts/offline-tests.sh desk/tests/app/reins.hoon         # one suite
 python3 scripts/hoon-test-kit/offline-test.py desk/tests/lib/reins.hoon test-de-admin   # one arm
 node --test tools/jamcue.test.mjs                          # the jam/cue codec
@@ -68,8 +68,12 @@ The client's `desktopTest` includes the Compose UI smoke tests, hence
 scripts/hoon-test-kit/hoon-test.sh ~/fleet/piers/fus       # both Hoon suites on the ship
 scripts/fleet-e2e.sh                                       # the client's live e2e on ~fus and ~dux
 python3 scripts/hoon-test-kit/hoon-mutate.py ~/fleet/piers/fus --since HEAD   # mutants no test kills
+python3 scripts/hoon-test-kit/hoon-mutate.py ~/fleet/piers/fus --ops branch,equal,flag
 $F reset reins compiled
 ```
+
+On 2026-10-12 every mutant of `lib/reins.hoon` that builds was killed
+(the default ops and `branch,equal,flag`, 64 in all, about 5 minutes).
 
 `hoon-test.sh` syncs `lib/reins.hoon`, the suites, the agent and the libs
 it imports into `%reins-test` (never `%reins`), commits it and runs every
@@ -78,7 +82,9 @@ desk as `tests/lib/reins-agent.hoon`, beside the lib suite of the same
 file name.
 
 `fleet-e2e.sh` pokes `~dux` to allow `~fus` and `~fus` to watch `~dux`
-(`reins-admin`, over conn.sock), starts the echo harness on `~dux`'s lick
+(`reins-admin`, over conn.sock), makes `~dux` its own task host (on a
+ship that never had one, `taskLoopEcho`'s add can land before its own
+set-task-host and be refused; see the script), starts the echo harness on `~dux`'s lick
 socket, then runs `LiveE2eTest`: `fullStackEchoSession` logged in to `~fus`
 (client, Eyre, `~fus`, Ames, `~dux`, lick, harness: a turn echoed, a
 permission asked and allowed, the session ended) and `taskLoopEcho`
