@@ -4,7 +4,11 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.ClipboardManager
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.width
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.hasSetTextAction
@@ -93,6 +97,38 @@ class SessionCopyMenuTest {
         onAllNodesWithContentDescription("Message actions")[0].performClick()
         onNodeWithText("Copy as Markdown").performClick()
         assertEquals("hi **there**", clip.copied?.text)
+        onAllNodesWithContentDescription("Message actions")[0].performClick()
+        onNodeWithText("Copy text").performClick()
+        assertEquals("hi **there**", clip.copied?.text)
+    }
+
+    @Test
+    fun multiLineParagraphRendersSeparateLines() = runComposeUiTest {
+        show(stateOf(OutputContent.Text("Key: a\nKey: b")), FakeClipboard())
+        val node = onNodeWithText("Key: a\nKey: b").fetchSemanticsNode()
+        val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        node.config[SemanticsActions.GetTextLayoutResult].action!!.invoke(layouts)
+        assertEquals(2, layouts.first().lineCount)
+    }
+
+    @Test
+    fun assistantMarkdownIsWiderThanUserBubbles() = runComposeUiTest {
+        val long = "word ".repeat(80).trim()
+        show(stateOf(OutputContent.Text(long)), FakeClipboard())
+        val w = onNodeWithText(long).getUnclippedBoundsInRoot().width
+        assert(w > 600.dp) { "assistant text only ${w} wide" }
+    }
+
+    @Test
+    fun wideTableKeepsAMinimumColumnWidth() = runComposeUiTest {
+        val cols = (1..8).map { "h$it" }
+        val md = cols.joinToString(" | ", "| ", " |") + "\n" +
+            cols.joinToString(" | ", "| ", " |") { "---" } + "\n" +
+            cols.joinToString(" | ", "| ", " |") { "v" }
+        show(stateOf(OutputContent.Text(md)), FakeClipboard())
+        val w = onNodeWithText("h1").getUnclippedBoundsInRoot().width
+        // The text node's bounds sit inside the cell's 8dp side padding.
+        assert(w >= 120.dp - 16.dp) { "column only ${w} wide" }
     }
 
     @Test

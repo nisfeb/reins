@@ -130,7 +130,7 @@ fun SessionScreen(
                     ) {
                         itemsIndexed(rows) { _, row ->
                             when (row) {
-                                is Row.Outgoing -> MessageRow(markdownCopyItems(row.text)) {
+                                is Row.Outgoing -> MessageRow(rawCopyItems(row.text)) {
                                     Bubble(row.text, mine = true)
                                 }
                                 is Row.Event -> EventRow(row.event)
@@ -208,6 +208,10 @@ private fun EventRow(event: SessionEvent) {
         is SessionEvent.Unknown -> StatusLine("· unknown event ·")
     }
 }
+
+/** The user's own words: both items copy exactly what was typed. */
+private fun rawCopyItems(text: String): List<Pair<String, String>> =
+    listOf("Copy text" to text, "Copy as Markdown" to text)
 
 /** "Copy text" gives the flattened text, "Copy as Markdown" the source. */
 private fun markdownCopyItems(md: String): List<Pair<String, String>> =
@@ -294,7 +298,9 @@ private fun Bubble(text: String, mine: Boolean, markdown: Boolean = false) {
         Surface(
             color = bg,
             shape = MaterialTheme.shapes.medium,
-            modifier = Modifier.widthIn(max = 320.dp),
+            // Agent markdown gets room for code and tables; the user's own
+            // bubbles stay narrow.
+            modifier = Modifier.widthIn(max = if (markdown) 720.dp else 320.dp),
         ) {
             if (markdown) {
                 MarkdownText(text, modifier = Modifier.padding(12.dp))

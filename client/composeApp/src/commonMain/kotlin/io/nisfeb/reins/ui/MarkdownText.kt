@@ -6,12 +6,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.DisableSelection
@@ -38,6 +40,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /*
@@ -72,12 +75,21 @@ private fun tableCells(line: String): List<String> {
     return t.split("|").map { it.trim() }
 }
 
-/** A table starts where a line with a pipe sits over a delimiter row. */
-private fun isTableStart(lines: List<String>, i: Int): Boolean =
-    i + 1 < lines.size &&
-        lines[i].contains('|') &&
-        lines[i + 1].contains('-') &&
-        TABLE_SEPARATOR.matches(lines[i + 1].trim())
+/**
+ * A table starts where a line with a pipe sits over a delimiter row with
+ * the same number of cells. The delimiter needs a pipe or at least three
+ * dashes, so a lone `-` under prose never makes a table.
+ */
+private fun isTableStart(lines: List<String>, i: Int): Boolean {
+    if (i + 1 >= lines.size || !lines[i].contains('|')) return false
+    val sep = lines[i + 1].trim()
+    if (!sep.contains('-') || !TABLE_SEPARATOR.matches(sep)) return false
+    if (!sep.contains('|') && sep.count { it == '-' } < 3) return false
+    return tableCells(sep).size == tableCells(lines[i]).size
+}
+
+/** `# Title` up to `###### Title`. The hashes need a space after them. */
+private val HEADING = Regex("""^(#{1,6})\s+(.*)$""")
 
 /** Split markdown source into block-level elements. Pure. */
 internal fun parseMarkdownBlocks(src: String): List<MdBlock> {
@@ -94,7 +106,9 @@ internal fun parseMarkdownBlocks(src: String): List<MdBlock> {
         val line = lines[i]
         val trimmed = line.trimStart()
         when {
-            trimmed.startsWith("```") -> {
+            // A fence opens only when the line does not close it again;
+            // ```ls``` on one line is inline code in a paragraph.
+            trimmed.startsWith("```") && trimmed.indexOf("```", 3) == -1 -> {
                 flushPara()
                 val sb = StringBuilder()
                 i++
@@ -118,10 +132,10 @@ internal fun parseMarkdownBlocks(src: String): List<MdBlock> {
                 out.add(MdBlock.Table(header, rows))
                 continue
             }
-            trimmed.startsWith("#") -> {
+            HEADING.matches(trimmed.trimEnd()) -> {
                 flushPara()
-                val level = trimmed.takeWhile { it == '#' }.length
-                out.add(MdBlock.Heading(level.coerceIn(1, 6), trimmed.dropWhile { it == '#' }.trim()))
+                val m = HEADING.matchEntire(trimmed.trimEnd())!!
+                out.add(MdBlock.Heading(m.groupValues[1].length, m.groupValues[2].trim()))
             }
             trimmed.startsWith("- ") || trimmed.startsWith("* ") -> {
                 flushPara()
@@ -140,8 +154,10 @@ internal fun parseMarkdownBlocks(src: String): List<MdBlock> {
                 )
             }
             trimmed.isBlank() -> flushPara()
+            // Soft breaks stay line breaks. Agent output is often
+            // "Key: value" lines or logs, which must not run together.
             else -> {
-                if (para.isNotEmpty()) para.append(' ')
+                if (para.isNotEmpty()) para.append('\n')
                 para.append(line.trim())
             }
         }
@@ -158,16 +174,49 @@ private val LINK_SPAN = SpanStyle(
 )
 
 /** Inline `code`, **bold**, *italic* and `[label](url)` within one block. */
-internal fun inlineAnnotated(text: String, codeBg: Color): AnnotatedString = buildAnnotatedString {
+internal fun inlineAnnotated(text: String, codeBg: Color): AnnotatedString =
+    buildAnnotatedString { appendInline(text, codeBg) }
+
+/** Link schemes that become clickable. Anything else stays plain text. */
+private val SAFE_LINK = Regex("""^(https?:|mailto:)""", RegexOption.IGNORE_CASE)
+
+/**
+ * The closing `**` for a bold run opened at [from]. A candidate is taken
+ * only when the body holds an even number of stars, so the inner italic
+ * in `**bold *it***` closes before the bold does.
+ */
+private fun boldClose(text: String, from: Int): Int {
+    var e = text.indexOf("**", from)
+    while (e != -1) {
+        if (text.substring(from, e).count { it == '*' } % 2 == 0) return e
+        e = text.indexOf("**", e + 1)
+    }
+    return -1
+}
+
+/**
+ * Appends [text] with its inline markup applied. Emphasis and link
+ * bodies recurse, so markup nests: **`code`**, **[a](u)**, ***x***.
+ */
+private fun AnnotatedString.Builder.appendInline(text: String, codeBg: Color) {
     var i = 0
     while (i < text.length) {
         when {
+            text.startsWith("***", i) && text.indexOf("***", i + 3) > i + 3 -> {
+                val end = text.indexOf("***", i + 3)
+                withStyle(SpanStyle(fontWeight = FontWeight.Bold, fontStyle = FontStyle.Italic)) {
+                    appendInline(text.substring(i + 3, end), codeBg)
+                }
+                i = end + 3
+            }
             text.startsWith("**", i) -> {
-                val end = text.indexOf("**", i + 2)
+                val end = boldClose(text, i + 2)
                 if (end == -1) {
-                    append(text.substring(i)); i = text.length
+                    append("**"); i += 2
                 } else {
-                    withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(text.substring(i + 2, end)) }
+                    withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
+                        appendInline(text.substring(i + 2, end), codeBg)
+                    }
                     i = end + 2
                 }
             }
@@ -181,47 +230,45 @@ internal fun inlineAnnotated(text: String, codeBg: Color): AnnotatedString = bui
                     append(text[i]); i++
                 } else {
                     withStyle(SpanStyle(fontStyle = FontStyle.Italic)) {
-                        append(text.substring(i + 1, end))
+                        appendInline(text.substring(i + 1, end), codeBg)
                     }
                     i = end + 1
                 }
             }
             text[i] == '`' -> {
-                val end = text.indexOf('`', i + 1)
+                // A code span closes on a run of as many backticks as
+                // opened it, so ```ls``` on one line is inline code too.
+                val run = text.substring(i).takeWhile { it == '`' }
+                val end = text.indexOf(run, i + run.length)
                 if (end == -1) {
-                    append(text.substring(i)); i = text.length
+                    append(run); i += run.length
                 } else {
                     withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = codeBg)) {
-                        append(text.substring(i + 1, end))
+                        append(text.substring(i + run.length, end))
                     }
-                    i = end + 1
+                    i = end + run.length
                 }
             }
             text[i] == '[' -> {
                 // `[label](url)`. The label ends at the ']' that balances
                 // this '[', and a '(' must follow it at once. Otherwise a
                 // bare `[1]` would swallow text up to a later real link.
-                var depth = 1
-                var close = -1
-                var j = i + 1
-                while (j < text.length) {
-                    when (text[j]) {
-                        '[' -> depth++
-                        ']' -> { depth--; if (depth == 0) { close = j; break } }
-                    }
-                    j++
-                }
+                val close = balancedClose(text, i, '[', ']')
                 val isLink = close != -1 && text.startsWith("](", close)
-                val end = if (isLink) text.indexOf(')', close + 2) else -1
+                // The URL may hold balanced parentheses, as in Foo_(bar).
+                val end = if (isLink) balancedClose(text, close + 1, '(', ')') else -1
                 if (end == -1) {
                     append(text[i]); i++
                 } else {
-                    withLink(
-                        LinkAnnotation.Url(
-                            url = text.substring(close + 2, end),
-                            styles = TextLinkStyles(style = LINK_SPAN),
-                        ),
-                    ) { append(text.substring(i + 1, close)) }
+                    val url = text.substring(close + 2, end)
+                    val label = text.substring(i + 1, close)
+                    if (SAFE_LINK.containsMatchIn(url)) {
+                        withLink(LinkAnnotation.Url(url = url, styles = TextLinkStyles(style = LINK_SPAN))) {
+                            appendInline(label, codeBg)
+                        }
+                    } else {
+                        appendInline(label, codeBg)
+                    }
                     i = end + 1
                 }
             }
@@ -230,6 +277,18 @@ internal fun inlineAnnotated(text: String, codeBg: Color): AnnotatedString = bui
             }
         }
     }
+}
+
+/** Index of the [close] that balances the [open] at [from], or -1. */
+private fun balancedClose(text: String, from: Int, open: Char, close: Char): Int {
+    var depth = 0
+    for (j in from until text.length) {
+        when (text[j]) {
+            open -> depth++
+            close -> { depth--; if (depth == 0) return j }
+        }
+    }
+    return -1
 }
 
 /** The text of one block's inline markup, with the markers gone. */
@@ -341,28 +400,48 @@ private fun CodeBlock(code: String) {
 /**
  * A GFM table styled as talon's chat table (StoryRenderer.StoryTableRow):
  * a rounded outline, dividers between rows and cells, and a tinted header
- * row with bold text.
+ * row with bold text. Columns share the width but never shrink below
+ * [MIN_COLUMN]; a table too wide for that scrolls sideways.
  */
 @Composable
 private fun TableBlock(table: MdBlock.Table, codeBg: Color) {
     val cols = maxOf(table.header.size, table.rows.maxOfOrNull { it.size } ?: 0)
+    if (cols == 0) return
     val outline = MaterialTheme.colorScheme.outlineVariant
-    Column(
-        modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .border(1.dp, outline, RoundedCornerShape(8.dp)),
-    ) {
-        TableRow(table.header, cols, header = true, outline = outline, codeBg = codeBg)
-        table.rows.forEach { row ->
-            HorizontalDivider(color = outline)
-            TableRow(row, cols, header = false, outline = outline, codeBg = codeBg)
+    BoxWithConstraints {
+        // Room left for cells once the dividers and border are drawn.
+        val cellRoom = maxWidth - (cols - 1).dp - 2.dp
+        val colWidth = maxOf(MIN_COLUMN, cellRoom / cols)
+        Box(modifier = Modifier.horizontalScroll(rememberScrollState())) {
+            Column(
+                modifier = Modifier
+                    .width(colWidth * cols + (cols - 1).dp + 2.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .border(1.dp, outline, RoundedCornerShape(8.dp)),
+            ) {
+                TableRow(table.header, cols, colWidth, header = true, outline = outline, codeBg = codeBg)
+                table.rows.forEach { row ->
+                    HorizontalDivider(color = outline)
+                    TableRow(row, cols, colWidth, header = false, outline = outline, codeBg = codeBg)
+                }
+            }
         }
     }
 }
 
+/** The narrowest a table column gets before the table scrolls. */
+private val MIN_COLUMN = 120.dp
+
 /** One table row. IntrinsicSize.Min lets dividers span the tallest cell. */
 @Composable
-private fun TableRow(cells: List<String>, cols: Int, header: Boolean, outline: Color, codeBg: Color) {
+private fun TableRow(
+    cells: List<String>,
+    cols: Int,
+    colWidth: Dp,
+    header: Boolean,
+    outline: Color,
+    codeBg: Color,
+) {
     val rowBg = if (header) MaterialTheme.colorScheme.surfaceVariant else Color.Unspecified
     Row(
         modifier = Modifier
@@ -378,7 +457,7 @@ private fun TableRow(cells: List<String>, cols: Int, header: Boolean, outline: C
                     if (header) it.copy(fontWeight = FontWeight.Bold) else it
                 },
                 modifier = Modifier
-                    .weight(1f)
+                    .width(colWidth)
                     .padding(horizontal = 8.dp, vertical = 6.dp),
             )
         }
