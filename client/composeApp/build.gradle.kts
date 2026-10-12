@@ -137,6 +137,17 @@ android {
         }
     }
 
+    // Per-ABI APKs plus a universal one, as talon ships: the universal
+    // APK stays the simple sideload, the splits are smaller downloads.
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a", "x86_64")
+            isUniversalApk = true
+        }
+    }
+
     buildTypes {
         getByName("release") {
             isMinifyEnabled = false
@@ -167,10 +178,22 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
             packageName = "reins"
-            packageVersion = "1.0.0"
+            // jpackage requires MAJOR > 0: map 0.MINOR.PATCH to 1.MINOR.PATCH
+            // until reins reaches 1.0 (talon does the same).
+            packageVersion = derivePackageVersion()
+            description = "Command AI agents across your Urbit fleet"
+            vendor = "nisfeb"
             // jpackage builds a trimmed JRE: OkHttp needs java.naming (DNS) and
             // jdk.crypto.ec (EC TLS) or https connections fail in the package.
             modules("java.naming", "jdk.crypto.ec")
         }
     }
+}
+
+fun derivePackageVersion(): String {
+    val parts = reinsVersionName.split(".")
+    if (parts.size < 3) return "1.0.0"
+    val major = parts[0].toIntOrNull() ?: return "1.0.0"
+    val patch = parts[2].substringBefore('-')
+    return if (major == 0) "1.${parts[1]}.$patch" else "${parts[0]}.${parts[1]}.$patch"
 }
