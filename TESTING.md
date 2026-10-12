@@ -1,0 +1,127 @@
+# Testing reins on the dev platform
+
+The `%reins` agent is tested on its own fleet set from
+[hoon-development](https://github.com/nisfeb/hoon-development): two fake
+ships built from the dev platform, one the controller and one the host
+that runs the echo harness. The old ~zod/~tyr pair (`deploy.sh`) is
+separate and untouched by anything here.
+
+| | |
+|---|---|
+| set | `reins` (in hoon-development's `fleet/sets.conf`) |
+| ships | `~fus` (controller), `~dux` (host), fake, piers `~/fleet/piers/<ship>` |
+| HTTP | http://localhost:8131 (~fus), http://localhost:8132 (~dux) |
+| dojo | `tmux attach -t fleet`, windows `fus`, `dux` |
+| platform | grubbery and `%unix` (hoon-development `platform/`); reins does not use them |
+| `%reins` | installed and running on both; its lick socket is `<pier>/.urb/dev/reins/reins.sock` |
+| test desk | `%reins-test` on `~fus`, mounted, set up for the kit |
+
+Below, `F=~/software/personal/hoon-development/fleet/fleet` and
+`U=~/software/personal/hoon-development/bridge/u`. Set `FLEET_WHO` to
+your session's name so claims know who is asking.
+
+```sh
+export VERE=~/software/vere-v4.6-linux-x86_64
+```
+
+## Reset
+
+```sh
+$F reset reins compiled   # %reins on both ships, test desk set up, no allows
+$F reset reins            # golden: the platform only
+$F ls                     # are the ships up?
+$F up reins               # restart from the event logs (vere 4.6 sometimes segfaults)
+$F down reins             # stop the set when you are done
+```
+
+Start every test from `compiled`, and reset after the e2e (it leaves
+the allow, the watched device and a finished session behind). Refresh it
+after a deploy that tests should start from: `$F snap reins compiled`.
+For a throwaway point, `$F --fast snap reins before-x` takes seconds.
+
+## Offline tests (no ship)
+
+```sh
+scripts/offline-tests.sh                                   # both suites, 30 tests, ~10 s
+scripts/offline-tests.sh desk/tests/app/reins.hoon         # one suite
+python3 scripts/hoon-test-kit/offline-test.py desk/tests/lib/reins.hoon test-de-admin   # one arm
+node --test tools/jamcue.test.mjs                          # the jam/cue codec
+(cd harness && npm ci && npm test && npm run typecheck)    # the harness, 29 tests, fake ship
+JAVA_HOME=~/jdk-install/jdk-17.0.12+7 xvfb-run -a ./gradlew :composeApp:desktopTest   # in client/
+```
+
+The Hoon suites run through `vere eval` with the kit's
+`offline-test.py`: `desk/tests/lib/reins.hoon` covers the pure codecs in
+`lib/reins.hoon`, and `desk/tests/app/reins.hoon` drives the agent's door
+in-process with `lib/test-agent.hoon` (its `/=  reins-agent  /app/reins`
+is built from the `FILES` entry `desk/app/reins.hoon=app/reins.hoon` in
+`hoon-test.conf`). The ship run is the verdict. To check a suite bites,
+break the code and rerun: flipping the harness-down guard in `+on-tick`'s
+due filter (`?=(%down harness)` to `%up`) fails two agent tests.
+
+The client's `desktopTest` includes the Compose UI smoke tests, hence
+`xvfb-run`; the live e2e in it is gated off unless `REINS_E2E=1`.
+
+## Ship tests
+
+```sh
+scripts/hoon-test-kit/hoon-test.sh ~/fleet/piers/fus       # both Hoon suites on the ship
+scripts/fleet-e2e.sh                                       # the client's live e2e on ~fus and ~dux
+python3 scripts/hoon-test-kit/hoon-mutate.py ~/fleet/piers/fus --since HEAD   # mutants no test kills
+$F reset reins compiled
+```
+
+`hoon-test.sh` syncs `lib/reins.hoon`, the suites, the agent and the libs
+it imports into `%reins-test` (never `%reins`), commits it and runs every
+`test-` arm over the pier's conn.sock. The agent suite lands on the test
+desk as `tests/lib/reins-agent.hoon`, beside the lib suite of the same
+file name.
+
+`fleet-e2e.sh` pokes `~dux` to allow `~fus` and `~fus` to watch `~dux`
+(`reins-admin`, over conn.sock), starts the echo harness on `~dux`'s lick
+socket, then runs `LiveE2eTest`: `fullStackEchoSession` logged in to `~fus`
+(client, Eyre, `~fus`, Ames, `~dux`, lick, harness: a turn echoed, a
+permission asked and allowed, the session ended) and `taskLoopEcho`
+logged in to `~dux` (task host, assignee device and harness ship: a task
+added, prompted by the behn loop and done off the echoed completion
+token). Each ship's `+code` is read over conn.sock and handed to the test
+in its environment, never printed. The test takes the ships from
+`REINS_CONTROLLER` and `REINS_HOST` (defaults `~zod`, `~tyr`).
+
+Not covered here: the `claude-code` driver (it would spend real tokens
+through the Agent SDK, so it stays a manual check), the Android build,
+and the two-ship task mirror the client README describes as manual.
+
+## Deploying a change
+
+```sh
+scripts/fleet-deploy.sh ~/fleet/piers/fus               # copy desk/ in, commit, install, wait for the socket
+scripts/fleet-deploy.sh ~/fleet/piers/dux
+scripts/fleet-deploy.sh ~/fleet/piers/fus --test-desk   # also make %reins-test and run the kit's setup
+```
+
+On a ship without `%reins` it types `|new-desk %reins` and `|mount
+%reins` into the ship's dojo; then it copies `desk/` into the mount as
+`deploy.sh` does, `|commit`s, waits for the desk's hash to change,
+`|install our %reins` when the agent is not running, and waits for the
+lick socket. It refuses a pier outside `~/fleet/piers`.
+
+`desk/sys.kelvin` says `[%zuse 409]`, and the fleet's kernel is 408: a
+desk without its kernel's kelvin does not run. The copy on the ship gets
+the ship's own kelvin line added after the repo's; the repo's file is
+left as it is. Adding `[%zuse 408]` to `desk/sys.kelvin` is the real fix,
+for every ship on the current kernel.
+
+## Looking inside
+
+```sh
+$U reins 'our'                                     # ~fus
+$U reins:dux 'our'                                 # set:ship picks the other ship
+$U reins state reins                               # %reins's state through dbug (checked first)
+$U reins '(en:json:html .^(json %gx /(scot %p our)/reins/(scot %da now)/devices/json))'
+```
+
+`state` checks the agent runs before reading. A raw `.^` you write is
+not checked, and one that misses crashes spider on the ship: read only
+paths `+on-peek` answers. The agent's own scry paths are in `desk/app/reins.hoon`'s
+`+on-peek` (`/x/devices`, `/x/tasks`, `/x/task-host`, sessions).
