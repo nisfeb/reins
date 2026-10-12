@@ -70,14 +70,14 @@ fun NewSessionScreen(
     }
 
     Scaffold(topBar = {
-        TopAppBar(title = { Text(project?.name ?: "New session") },
+        TopAppBar(title = { OneLine(project?.name ?: "New session") },
             navigationIcon = { TextButton(onClick = { if (project != null) project = null else onBack() }) { Text("Back") } },
             actions = {
                 onNewProject?.let { TextButton(onClick = it) { Text("New project") } }
                 TextButton(onClick = onRefresh) { Text("Refresh") }
             })
     }) { pad ->
-        Column(Modifier.padding(pad).padding(16.dp).fillMaxSize()) {
+        Column(Modifier.padding(pad).imeAbove(pad).padding(16.dp).fillMaxSize()) {
             if (dispatch == null) { Text("Loading…"); return@Column }
             val p = project
             if (p == null) {
@@ -107,7 +107,7 @@ fun NewSessionScreen(
             p.machines.forEach { m ->
                 Row(Modifier.fillMaxWidth().clickable { machine = m }.padding(vertical = 4.dp)) {
                     RadioButton(selected = machine == m, onClick = { machine = m })
-                    Text("${m.ship}: ${m.reasons.joinToString(", ")}")
+                    OneLine("${shortShip(m.ship)}: ${m.reasons.joinToString(", ")}")
                 }
             }
             p.machines.filter { it != machine && (it.dirty || it.ahead > 0 || it.behind > 0) }.forEach {
@@ -116,7 +116,7 @@ fun NewSessionScreen(
                     "${it.ahead} unpushed".takeIf { _ -> it.ahead > 0 },
                     "${it.behind} behind".takeIf { _ -> it.behind > 0 },
                 )
-                Text("Warning: ${it.ship} copy is ${what.joinToString(", ")}", color = MaterialTheme.colorScheme.error)
+                Text("Warning: ${shortShip(it.ship)} copy is ${what.joinToString(", ")}", color = MaterialTheme.colorScheme.error)
             }
             Spacer(Modifier.height(12.dp))
             Text("Agent", style = MaterialTheme.typography.titleSmall)

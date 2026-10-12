@@ -17,6 +17,7 @@ import io.nisfeb.reins.reins.Sid
 import io.nisfeb.reins.reins.cleanupOpts
 import io.nisfeb.reins.reins.newProjectOpts
 import io.nisfeb.reins.reins.resumeOffer
+import io.nisfeb.reins.reins.shortShip
 import io.nisfeb.reins.reins.startOpts
 import io.nisfeb.reins.urbit.MemoryPrefs
 import io.nisfeb.reins.urbit.Prefs
@@ -183,7 +184,7 @@ private fun LoggedIn(
             onRefresh = { store.refreshDispatch() },
             onStart = { host, agentId, cwd, opts ->
                 val sid = store.startSession(host, agentId, cwd, opts)
-                pop(); push(Screen.Session(sid, host, "$agentId @ $host"))
+                pop(); push(Screen.Session(sid, host, "$agentId @ ${shortShip(host)}"))
             },
             onBack = { pop() },
             initialMode = prefs.get(MODE_PREF) ?: "default",
@@ -202,7 +203,7 @@ private fun LoggedIn(
             onRefresh = { store.refreshDispatch() },
             onStart = { ship, name, github ->
                 val sid = store.startSession(ship, "new-project", "", newProjectOpts(name, github))
-                pop(); push(Screen.Session(sid, ship, "new project $name @ $ship", scaffold = name))
+                pop(); push(Screen.Session(sid, ship, "new project $name @ ${shortShip(ship)}", scaffold = name))
             },
             onBack = { pop() },
         )
@@ -234,7 +235,7 @@ private fun LoggedIn(
             onRefresh = { store.refreshInventory(if (s.ship == ourPatp) null else s.ship) },
             onStartSession = { agentId, cwd ->
                 val sid = store.startSession(s.ship, agentId, cwd)
-                push(Screen.Session(sid, s.ship, "$agentId @ ${s.ship}"))
+                push(Screen.Session(sid, s.ship, "$agentId @ ${shortShip(s.ship)}"))
             },
             onBack = { pop() },
         )
@@ -251,7 +252,7 @@ private fun LoggedIn(
                             info.host, "claude-code", info.cwd,
                             startOpts(info.account, info.project, null, resumeId, st.mode),
                         )
-                        push(Screen.Session(sid, info.host, "resume @ ${info.host}"))
+                        push(Screen.Session(sid, info.host, "resume @ ${shortShip(info.host)}"))
                     }
                 } else null,
                 onSend = { store.sendTurn(s.sid, s.host, it) },
@@ -274,7 +275,7 @@ private fun LoggedIn(
                         onStartClaude = { pop(); push(Screen.NewSession(project = name, ship = s.host)) },
                         onCleanup = {
                             val c = store.startSession(s.host, "new-project", "", cleanupOpts(name))
-                            pop(); push(Screen.Session(c, s.host, "clean up $name @ ${s.host}", scaffold = name, cleanup = true))
+                            pop(); push(Screen.Session(c, s.host, "clean up $name @ ${shortShip(s.host)}", scaffold = name, cleanup = true))
                         },
                     )
                 },

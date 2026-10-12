@@ -49,12 +49,12 @@ fun AgentsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(deviceShip) },
+                title = { OneLine(io.nisfeb.reins.reins.shortShip(deviceShip)) },
                 navigationIcon = { TextButton(onClick = onBack) { Text("Back") } },
             )
         },
     ) { padding ->
-        Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+        Column(modifier = Modifier.fillMaxSize().padding(padding).imeAbove(padding)) {
             if (agents == null) {
                 Text(
                     "No agent inventory for this device yet. The harness reports " +

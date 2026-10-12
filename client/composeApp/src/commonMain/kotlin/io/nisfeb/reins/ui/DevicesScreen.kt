@@ -82,7 +82,7 @@ fun DevicesScreen(
             )
         },
     ) { padding ->
-        Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+        Column(modifier = Modifier.fillMaxSize().padding(padding).imeAbove(padding)) {
             banner?.let {
                 Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
                     Text(it, modifier = Modifier.padding(12.dp))
@@ -135,10 +135,7 @@ private fun LocalDeviceRow(ourPatp: String, agents: List<AgentDesc>?, onClick: (
         ) {
             OnlineDot(online = true)
             Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(ourPatp, fontWeight = FontWeight.SemiBold)
-                Text("this machine", style = MaterialTheme.typography.bodySmall)
-            }
+            ShipLabel(ourPatp, Modifier.weight(1f), detail = "this machine")
             val harness = if (agents != null) "up" else "unknown"
             HarnessBadge(harness)
         }
@@ -157,7 +154,7 @@ private fun DeviceRow(device: Device, onClick: () -> Unit) {
         ) {
             OnlineDot(online = device.online)
             Spacer(Modifier.width(12.dp))
-            Text(device.ship, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            ShipLabel(device.ship, Modifier.weight(1f))
             HarnessBadge(device.harness)
         }
     }

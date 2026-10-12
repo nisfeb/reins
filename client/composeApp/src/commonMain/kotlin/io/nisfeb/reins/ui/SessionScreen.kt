@@ -247,9 +247,9 @@ fun SessionScreen(
             TopAppBar(
                 title = {
                     Column {
-                        Text(title, style = MaterialTheme.typography.titleMedium)
+                        OneLine(title, style = MaterialTheme.typography.titleMedium)
                         if (state.status.isNotBlank()) {
-                            Text(state.status, style = MaterialTheme.typography.labelSmall, color = TermDim)
+                            OneLine(state.status, style = MaterialTheme.typography.labelSmall, color = TermDim)
                         }
                     }
                 },
@@ -262,7 +262,7 @@ fun SessionScreen(
             )
         },
     ) { padding ->
-        Column(modifier = Modifier.fillMaxSize().padding(padding).background(TermBg)) {
+        Column(modifier = Modifier.fillMaxSize().padding(padding).imeAbove(padding).background(TermBg)) {
             state.error?.let {
                 Surface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
                     Text(it, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),

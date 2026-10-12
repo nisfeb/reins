@@ -77,7 +77,7 @@ fun TasksScreen(
             )
         },
     ) { padding ->
-        LazyColumn(modifier = Modifier.fillMaxSize().padding(padding)) {
+        LazyColumn(modifier = Modifier.fillMaxSize().padding(padding).imeAbove(padding)) {
             item {
                 if (tasksError != null) {
                     Text(
@@ -148,8 +148,8 @@ private fun TaskRow(
     Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
         Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
             Text(task.item, fontWeight = FontWeight.SemiBold)
-            Text(
-                "${a.device} · ${a.agent} · ${a.model}",
+            OneLine(
+                "${io.nisfeb.reins.reins.shortShip(a.device)} · ${a.agent} · ${a.model}",
                 style = MaterialTheme.typography.bodySmall,
             )
             Text("status: ${task.status}", style = MaterialTheme.typography.labelSmall)
@@ -253,7 +253,7 @@ private fun TaskHostControl(
     Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
         Text("Task host", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
         Text(
-            "current: ${host ?: "none"} · ${if (armed) "armed" else "disarmed"}",
+            "current: ${host?.let { io.nisfeb.reins.reins.shortShip(it) } ?: "none"} · ${if (armed) "armed" else "disarmed"}",
             style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.padding(top = 4.dp),
         )
@@ -301,14 +301,14 @@ private fun Picker(
             enabled = options.isNotEmpty(),
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Text(selected.ifBlank { "—" }, modifier = Modifier.weight(1f))
+            OneLine(io.nisfeb.reins.reins.shortShip(selected).ifBlank { "—" }, modifier = Modifier.weight(1f))
             Text("▾")
         }
         Box {
             DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                 options.forEach { opt ->
                     DropdownMenuItem(
-                        text = { Text(opt) },
+                        text = { OneLine(io.nisfeb.reins.reins.shortShip(opt)) },
                         onClick = { expanded = false; onSelected(opt) },
                     )
                 }

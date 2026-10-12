@@ -8,6 +8,7 @@ import io.nisfeb.reins.ui.readImageUri
 import kotlinx.coroutines.flow.MutableStateFlow
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import io.nisfeb.reins.ui.App
 import io.nisfeb.reins.ui.theme.ReinsTheme
 import io.nisfeb.reins.urbit.AndroidPrefs
@@ -67,6 +68,9 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // draw behind the system bars; Scaffold and imeAbove inset the content,
+        // so the keyboard resizes the screen instead of panning it away
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         val sessions = AndroidSessionStore(applicationContext)
         val prefs = AndroidPrefs(applicationContext)

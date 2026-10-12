@@ -80,7 +80,7 @@ fun NewProjectScreen(
             navigationIcon = { TextButton(onClick = onBack) { Text("Back") } },
             actions = { TextButton(onClick = onRefresh) { Text("Refresh") } })
     }) { pad ->
-        Column(Modifier.padding(pad).padding(16.dp).fillMaxSize()) {
+        Column(Modifier.padding(pad).imeAbove(pad).padding(16.dp).fillMaxSize()) {
             if (dispatch == null) { Text("Loading…"); return@Column }
             val error = projectNameError(name, dispatch.projects.map { it.name })
             OutlinedTextField(
@@ -102,7 +102,7 @@ fun NewProjectScreen(
                     verticalAlignment = Alignment.CenterVertically) {
                     RadioButton(selected = ship == h.ship, onClick = { ship = h.ship },
                         modifier = Modifier.semantics { contentDescription = "Machine ${h.ship}" })
-                    Text("${h.ship}: " + (h.memFreeMb?.let { "${it} MB free" } ?: "memory unknown"))
+                    OneLine("${io.nisfeb.reins.reins.shortShip(h.ship)}: " + (h.memFreeMb?.let { "${it} MB free" } ?: "memory unknown"))
                 }
             }
             Spacer(Modifier.height(12.dp))
