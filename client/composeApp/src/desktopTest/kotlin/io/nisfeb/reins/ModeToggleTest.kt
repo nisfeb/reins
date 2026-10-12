@@ -122,7 +122,7 @@ class ModeToggleTest {
             mode = "default",
         )
         waitForIdle()
-        onNodeWithText("mode: Manual").assertExists()
+        onNodeWithText("· mode: Manual").assertExists()
         onNodeWithContentDescription("Permission mode").performClick()
         onNodeWithText("Accept edits").performClick()
         assertEquals(listOf("acceptEdits"), chosen)

@@ -2,71 +2,171 @@ package io.nisfeb.reins.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.DisableSelection
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.DisableSelection
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.Typography
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import io.nisfeb.reins.reins.OutputContent
 import io.nisfeb.reins.reins.PERMISSION_MODES
-import io.nisfeb.reins.reins.modeLabel
 import io.nisfeb.reins.reins.SessionEvent
 import io.nisfeb.reins.reins.SessionUiState
+import io.nisfeb.reins.reins.modeLabel
+import kotlinx.coroutines.launch
 
-/** One row in the rendered transcript: either a server event or a local echo. */
-private sealed interface Row {
-    data class Event(val event: SessionEvent) : Row
-    data class Outgoing(val text: String) : Row
+// ---------------------------------------------------------------------------
+// Pure helpers (unit-tested)
+// ---------------------------------------------------------------------------
+
+/**
+ * A turn the user sent from this screen, shown dim until the host logs it.
+ * [seenAtSend] counts the same text already logged or pending when it was
+ * sent, so an earlier identical turn ("yes") does not clear a new echo.
+ */
+data class Echo(val text: String, val seenAtSend: Int)
+
+/** The user's turns as the host logged them, in log order. */
+private fun userTurns(log: List<Pair<Long, SessionEvent>>): List<String> =
+    log.mapNotNull { ((it.second as? SessionEvent.Output)?.content as? OutputContent.User)?.text }
+
+/** The echoes whose logged turn has not arrived yet. */
+fun pendingEchoes(log: List<Pair<Long, SessionEvent>>, echoes: List<Echo>): List<Echo> {
+    val turns = userTurns(log)
+    return echoes.filter { e -> turns.count { it == e.text } <= e.seenAtSend }
+}
+
+/** What to do when the transcript grows. */
+enum class GrowAction { Follow, ShowPill }
+
+/** Follow new output only while the view is pinned to the bottom. */
+fun onTranscriptGrow(following: Boolean): GrowAction =
+    if (following) GrowAction.Follow else GrowAction.ShowPill
+
+private const val TOOL_INPUT_MAX = 80
+
+/** `⏺ Name(short input)`, the input flattened to one line and truncated. */
+fun toolLine(name: String, input: String): String {
+    val flat = input.replace('\n', ' ')
+    val short = if (flat.length > TOOL_INPUT_MAX) flat.take(TOOL_INPUT_MAX - 1) + "…" else flat
+    return "⏺ $name($short)"
+}
+
+// ---------------------------------------------------------------------------
+// Terminal look
+// ---------------------------------------------------------------------------
+
+private val TermBg = Color(0xFF0D1117)
+private val TermPanel = Color(0xFF161B22)
+private val TermLine = Color(0xFF30363D)
+private val TermFg = Color(0xFFC9D1D9)
+private val TermBright = Color(0xFFF0F6FC)
+private val TermDim = Color(0xFF8B949E)
+private val TermAccent = Color(0xFF58A6FF)
+private val TermWarn = Color(0xFFD29922)
+
+private fun TextStyle.mono() = copy(fontFamily = FontFamily.Monospace)
+
+/** Dark, monospace, whatever the system theme: the session is a terminal. */
+@Composable
+private fun TerminalTheme(content: @Composable () -> Unit) {
+    val t = MaterialTheme.typography
+    val typography = Typography(
+        displayLarge = t.displayLarge.mono(), displayMedium = t.displayMedium.mono(),
+        displaySmall = t.displaySmall.mono(), headlineLarge = t.headlineLarge.mono(),
+        headlineMedium = t.headlineMedium.mono(), headlineSmall = t.headlineSmall.mono(),
+        titleLarge = t.titleLarge.mono(), titleMedium = t.titleMedium.mono(),
+        titleSmall = t.titleSmall.mono(), bodyLarge = t.bodyLarge.mono(),
+        bodyMedium = t.bodyMedium.mono(), bodySmall = t.bodySmall.mono(),
+        labelLarge = t.labelLarge.mono(), labelMedium = t.labelMedium.mono(),
+        labelSmall = t.labelSmall.mono(),
+    )
+    val colors = darkColorScheme(
+        primary = TermAccent, background = TermBg, onBackground = TermFg,
+        surface = TermBg, onSurface = TermFg, surfaceVariant = TermPanel,
+        onSurfaceVariant = TermDim, outlineVariant = TermLine,
+        secondaryContainer = TermPanel, onSecondaryContainer = TermFg,
+        errorContainer = Color(0xFF3D1418), onErrorContainer = Color(0xFFFFDCD7),
+    )
+    MaterialTheme(colorScheme = colors, typography = typography, content = content)
+}
+
+/** One transcript line: a logged event, a not-yet-logged echo, or the open permission prompt. */
+private sealed interface Line {
+    data class Event(val event: SessionEvent) : Line
+    data class Sending(val text: String) : Line
+    data class Ask(val req: SessionEvent.PermissionRequest) : Line
 }
 
 /**
- * The conversational session view: a scrolling transcript, a composer, the
- * permission dialog, a status chip and an End action. User turns are echoed
- * optimistically as right-aligned bubbles appended after the server log.
+ * The session view, styled as a terminal after Claude Code's own UI: a
+ * monospace transcript of `›` user lines, agent markdown, dim `⏺` tool and
+ * `·` status lines, an inline `?` permission prompt, and a `›` prompt line
+ * pinned at the bottom. Desktop: Enter sends, Shift+Enter breaks the line,
+ * Up/Down recall this session's inputs, and a/d answer a permission prompt
+ * while the composer is empty.
  */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
@@ -79,27 +179,62 @@ fun SessionScreen(
     onBack: () -> Unit,
     onResume: (() -> Unit)? = null,
     onSetMode: (String) -> Unit = {},
-) {
-    var draft by remember { mutableStateOf("") }
-    val outgoing = remember { mutableStateListOf<String>() }
+) = TerminalTheme {
+    val echoes = remember { mutableStateListOf<Echo>() }
+    val pending = pendingEchoes(state.log, echoes)
+    val ask = state.pendingPermission
+
+    val lines: List<Line> = buildList {
+        var asked = false
+        state.log.forEach { (_, e) ->
+            if (e is SessionEvent.PermissionRequest && e.reqId == ask?.reqId) {
+                add(Line.Ask(e)); asked = true
+            } else add(Line.Event(e))
+        }
+        pending.forEach { add(Line.Sending(it.text)) }
+        if (ask != null && !asked) add(Line.Ask(ask))
+    }
+    // Shell-like history: this session's logged turns, then any still in flight.
+    val history = userTurns(state.log) + pending.map { it.text }
+
     val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    var following by remember { mutableStateOf(true) }
+    var pill by remember { mutableStateOf(false) }
+    // A scroll that settles away from the bottom (the user's) unpins the view.
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
+            if (!scrolling) {
+                following = !listState.canScrollForward
+                if (following) pill = false
+            }
+        }
+    }
+    LaunchedEffect(lines.size) {
+        if (lines.isEmpty()) return@LaunchedEffect
+        when (onTranscriptGrow(following)) {
+            GrowAction.Follow -> listState.scrollToEnd(lines.size)
+            GrowAction.ShowPill -> pill = true
+        }
+    }
 
-    val rows: List<Row> =
-        state.log.map { Row.Event(it.second) } + outgoing.map { Row.Outgoing(it) }
-
-    // Auto-scroll to the newest row whenever the transcript grows.
-    LaunchedEffect(rows.size) {
-        if (rows.isNotEmpty()) listState.animateScrollToItem(rows.size - 1)
+    fun send(text: String) {
+        val t = text.trim()
+        if (t.isEmpty()) return
+        echoes.add(Echo(t, userTurns(state.log).count { it == t } + pending.count { it.text == t }))
+        onSend(t)
+        following = true
     }
 
     Scaffold(
+        containerColor = TermBg,
         topBar = {
             TopAppBar(
                 title = {
                     Column {
                         Text(title, style = MaterialTheme.typography.titleMedium)
                         if (state.status.isNotBlank()) {
-                            Text(state.status, style = MaterialTheme.typography.labelSmall)
+                            Text(state.status, style = MaterialTheme.typography.labelSmall, color = TermDim)
                         }
                     }
                 },
@@ -112,10 +247,11 @@ fun SessionScreen(
             )
         },
     ) { padding ->
-        Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+        Column(modifier = Modifier.fillMaxSize().padding(padding).background(TermBg)) {
             state.error?.let {
                 Surface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
-                    Text(it, modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
+                    Text(it, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        style = MaterialTheme.typography.bodySmall)
                 }
             }
             if (state.reconnecting) {
@@ -125,76 +261,191 @@ fun SessionScreen(
                 }
             }
 
-            // One SelectionContainer over the whole transcript, as talon's
-            // AssistantScreen does, so a drag or long-press can select
-            // across messages and Ctrl+C copies on desktop. The Box holds
-            // the weight: SelectionContainer does not pass it on, and the
-            // composer would be pushed off screen.
+            // One SelectionContainer over the whole transcript, so a drag or
+            // long-press selects across lines and Ctrl+C copies on desktop.
+            // The Box holds the weight: SelectionContainer does not pass it on.
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 SelectionContainer {
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        itemsIndexed(rows) { _, row ->
-                            when (row) {
-                                is Row.Outgoing -> MessageRow(rawCopyItems(row.text)) {
-                                    Bubble(row.text, mine = true)
+                        items(lines) { line ->
+                            when (line) {
+                                is Line.Event -> EventLine(line.event)
+                                is Line.Sending -> MessageRow(rawCopyItems(line.text)) {
+                                    Text("› ${line.text}  sending…", color = TermDim,
+                                        style = MaterialTheme.typography.bodyMedium)
                                 }
-                                is Row.Event -> EventRow(row.event)
+                                is Line.Ask -> AskLine(line.req, onAnswerPermission)
                             }
                         }
                     }
                 }
+                if (pill) {
+                    Surface(
+                        color = TermPanel,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(8.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                pill = false; following = true
+                                scope.launch { listState.scrollToEnd(lines.size) }
+                            },
+                    ) {
+                        Text("↓ new output", color = TermAccent, style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+                    }
+                }
             }
 
-            // Composer.
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                OutlinedTextField(
-                    draft, { draft = it },
-                    placeholder = { Text("Message…") },
-                    modifier = Modifier.weight(1f),
-                )
-                Spacer(Modifier.width(8.dp))
-                Button(
-                    onClick = {
-                        val t = draft.trim()
-                        if (t.isNotEmpty()) {
-                            outgoing.add(t)
-                            onSend(t)
-                            draft = ""
-                        }
-                    },
-                    enabled = draft.isNotBlank(),
-                ) { Text("Send") }
+            Composer(
+                history = history,
+                ask = ask,
+                onSend = ::send,
+                onAnswerPermission = onAnswerPermission,
+            )
+        }
+    }
+}
+
+/** Scroll to the very end, past the top of a tall last line. */
+private suspend fun LazyListState.scrollToEnd(count: Int) {
+    if (count == 0) return
+    scrollToItem(count - 1)
+    scrollBy(1_000_000f)
+}
+
+/**
+ * The `›` prompt line: monospace, growing to six lines. Desktop keys:
+ * Enter sends, Shift+Enter inserts a newline, Up on the first line and
+ * Down on the last walk [history], a/d answer [ask] while empty.
+ * Android: the keyboard's send action or the Send button.
+ */
+@Composable
+private fun Composer(
+    history: List<String>,
+    ask: SessionEvent.PermissionRequest?,
+    onSend: (String) -> Unit,
+    onAnswerPermission: (reqId: String, allow: Boolean) -> Unit,
+) {
+    var field by remember { mutableStateOf(TextFieldValue("")) }
+    var histIndex by remember { mutableStateOf<Int?>(null) }
+    var stash by remember { mutableStateOf("") }
+    // After a/d answers a prompt, swallow the rest of that keystroke so the
+    // letter is not typed once the prompt clears.
+    var swallow by remember { mutableStateOf<Key?>(null) }
+
+    fun set(text: String) { field = TextFieldValue(text, TextRange(text.length)) }
+    fun submit() {
+        if (field.text.isBlank()) return
+        onSend(field.text)
+        set(""); histIndex = null
+    }
+
+    fun onKey(ev: KeyEvent): Boolean {
+        if (swallow != null && ev.key == swallow) {
+            if (ev.type == KeyEventType.KeyUp) swallow = null
+            return true
+        }
+        if (ev.type != KeyEventType.KeyDown) return false
+        val plain = !ev.isShiftPressed && !ev.isCtrlPressed && !ev.isAltPressed && !ev.isMetaPressed
+        val text = field.text
+        val sel = field.selection
+        return when {
+            ev.key == Key.Enter || ev.key == Key.NumPadEnter -> {
+                if (ev.isShiftPressed) {
+                    val t = text.replaceRange(sel.min, sel.max, "\n")
+                    field = TextFieldValue(t, TextRange(sel.min + 1))
+                } else submit()
+                true
             }
+            ev.key == Key.DirectionUp && plain && text.lastIndexOf('\n', sel.start - 1) < 0 -> {
+                val idx = (histIndex ?: history.size) - 1
+                if (idx >= 0) {
+                    if (histIndex == null) stash = text
+                    histIndex = idx; set(history[idx])
+                }
+                true
+            }
+            ev.key == Key.DirectionDown && plain && histIndex != null && text.indexOf('\n', sel.end) < 0 -> {
+                val idx = histIndex!! + 1
+                if (idx >= history.size) { histIndex = null; set(stash) } else { histIndex = idx; set(history[idx]) }
+                true
+            }
+            ask != null && plain && text.isEmpty() && (ev.key == Key.A || ev.key == Key.D) -> {
+                onAnswerPermission(ask.reqId, ev.key == Key.A)
+                swallow = ev.key
+                true
+            }
+            else -> false
         }
     }
 
-    state.pendingPermission?.let { req ->
-        AlertDialog(
-            onDismissRequest = { /* require an explicit verdict */ },
-            title = { Text("Permission: ${req.tool}") },
-            text = {
-                Text(
-                    prettyJson(req.input),
-                    fontFamily = FontFamily.Monospace,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { onAnswerPermission(req.reqId, true) }) { Text("Allow") }
-            },
-            dismissButton = {
-                TextButton(onClick = { onAnswerPermission(req.reqId, false) }) { Text("Deny") }
-            },
-        )
+    Surface(color = TermPanel, modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Text("› ", color = TermAccent, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
+            BasicTextField(
+                value = field,
+                onValueChange = { field = it },
+                modifier = Modifier.weight(1f).onPreviewKeyEvent(::onKey),
+                textStyle = MaterialTheme.typography.bodyMedium.copy(color = TermBright),
+                cursorBrush = SolidColor(TermAccent),
+                maxLines = 6,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(onSend = { submit() }),
+            )
+            TextButton(onClick = { submit() }, enabled = field.text.isNotBlank()) { Text("Send") }
+        }
     }
+}
+
+/** The open permission prompt, inline: `? tool wants to run: input` and two answers. */
+@Composable
+private fun AskLine(req: SessionEvent.PermissionRequest, onAnswer: (String, Boolean) -> Unit) {
+    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+        Text("? ${req.tool} wants to run: ${req.input}", color = TermWarn,
+            style = MaterialTheme.typography.bodyMedium)
+        DisableSelection {
+            Row {
+                TextButton(onClick = { onAnswer(req.reqId, true) }) { Text("[a] allow", color = TermAccent) }
+                TextButton(onClick = { onAnswer(req.reqId, false) }) { Text("[d] deny", color = TermWarn) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EventLine(event: SessionEvent) {
+    when (event) {
+        is SessionEvent.Output -> when (val c = event.content) {
+            is OutputContent.User -> MessageRow(rawCopyItems(c.text)) {
+                Text("› ${c.text}", color = TermBright, fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.bodyMedium)
+            }
+            is OutputContent.Text -> MessageRow(markdownCopyItems(c.text)) { MarkdownText(c.text) }
+            is OutputContent.ToolUse -> MessageRow(listOf("Copy" to "${c.name}: ${c.input}")) {
+                DimLine(toolLine(c.name, c.input))
+            }
+            is OutputContent.Mode -> DimLine("· mode: ${modeLabel(c.mode)}")
+            is OutputContent.Raw -> MessageRow(listOf("Copy" to c.json)) { DimLine("· ${c.json}") }
+        }
+        is SessionEvent.Status -> DimLine("· ${event.detail.ifBlank { event.status }}")
+        is SessionEvent.PermissionRequest -> DimLine("? ${event.tool} wants to run: ${event.input}")
+        is SessionEvent.Unknown -> DimLine("· unknown event")
+    }
+}
+
+@Composable
+private fun DimLine(text: String) {
+    Text(text, color = TermDim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.fillMaxWidth())
 }
 
 /**
@@ -218,29 +469,6 @@ private fun ModeChip(mode: String, onSetMode: (String) -> Unit) {
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun EventRow(event: SessionEvent) {
-    when (event) {
-        is SessionEvent.Output -> when (val c = event.content) {
-            is OutputContent.Text -> MessageRow(markdownCopyItems(c.text)) {
-                Bubble(c.text, mine = false, markdown = true)
-            }
-            is OutputContent.ToolUse -> MessageRow(listOf("Copy" to "${c.name}: ${c.input}")) {
-                ToolUseRow(c.name, c.input)
-            }
-            is OutputContent.Raw -> MessageRow(listOf("Copy" to c.json)) {
-                Bubble(c.json, mine = false)
-            }
-            is OutputContent.Mode -> StatusLine("mode: ${modeLabel(c.mode)}")
-        }
-        is SessionEvent.Status -> StatusLine(
-            if (event.detail.isBlank()) event.status else "${event.status} — ${event.detail}",
-        )
-        is SessionEvent.PermissionRequest -> StatusLine("permission requested: ${event.tool}")
-        is SessionEvent.Unknown -> StatusLine("· unknown event ·")
     }
 }
 
@@ -323,68 +551,3 @@ private fun MessageRow(items: List<Pair<String, String>>, content: @Composable (
     }
 }
 
-@Composable
-private fun Bubble(text: String, mine: Boolean, markdown: Boolean = false) {
-    val bg = if (mine) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
-    Box(
-        modifier = Modifier.fillMaxWidth(),
-        contentAlignment = if (mine) Alignment.CenterEnd else Alignment.CenterStart,
-    ) {
-        Surface(
-            color = bg,
-            shape = MaterialTheme.shapes.medium,
-            // Agent markdown gets room for code and tables; the user's own
-            // bubbles stay narrow.
-            modifier = Modifier.widthIn(max = if (markdown) 720.dp else 320.dp),
-        ) {
-            if (markdown) {
-                MarkdownText(text, modifier = Modifier.padding(12.dp))
-            } else {
-                Text(text, modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodyMedium)
-            }
-        }
-    }
-}
-
-@Composable
-private fun ToolUseRow(name: String, input: String) {
-    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
-        Surface(
-            color = MaterialTheme.colorScheme.tertiaryContainer,
-            shape = MaterialTheme.shapes.medium,
-            modifier = Modifier.widthIn(max = 320.dp),
-        ) {
-            Column(modifier = Modifier.padding(12.dp)) {
-                Text("🔧 $name", fontWeight = FontWeight.SemiBold)
-                if (input.isNotBlank()) {
-                    Text(
-                        input,
-                        fontFamily = FontFamily.Monospace,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(top = 4.dp),
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun StatusLine(text: String) {
-    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        Text(
-            text,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
-
-private val prettyJsonFormat = kotlinx.serialization.json.Json { prettyPrint = true }
-
-/** Best-effort pretty indent of a JSON string for the permission dialog. */
-private fun prettyJson(raw: String): String =
-    runCatching {
-        val el = prettyJsonFormat.parseToJsonElement(raw)
-        prettyJsonFormat.encodeToString(kotlinx.serialization.json.JsonElement.serializer(), el)
-    }.getOrDefault(raw)

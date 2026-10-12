@@ -213,13 +213,13 @@ class UiSmokeTest {
                 onBack = {},
             )
         }
-        // The AlertDialog surfaces the tool name and the Allow/Deny buttons.
-        onNodeWithText("Permission: bash").assertIsDisplayed()
-        onNodeWithText("Allow").assertIsDisplayed()
+        // The inline prompt surfaces the tool, its input and the answers.
+        onNodeWithText("? bash wants to run: {\"cmd\":\"ls\"}").assertIsDisplayed()
+        onNodeWithText("[a] allow").assertIsDisplayed()
 
-        // Clicking Allow fires the answer callback with (reqId, allow=true).
+        // Clicking allow fires the answer callback with (reqId, allow=true).
         assertNull(answeredReqId)
-        onNodeWithText("Allow").performClick()
+        onNodeWithText("[a] allow").performClick()
         assertEquals("req-1", answeredReqId)
         assertEquals(true, answeredAllow)
     }

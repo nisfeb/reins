@@ -156,6 +156,7 @@ private fun parseOutputContent(content: String): OutputContent {
     val o = parsed as? JsonObject ?: return OutputContent.Raw(content)
     o["text"].asStr()?.let { return OutputContent.Text(it) }
     o["mode"].asStr()?.let { return OutputContent.Mode(it) }
+    o["user"].asStr()?.let { return OutputContent.User(it) }
     val tool = o["toolUse"] as? JsonObject
     if (tool != null) {
         val name = tool["name"].asStr()

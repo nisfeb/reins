@@ -42,6 +42,8 @@ sealed interface OutputContent {
     data class Raw(val json: String) : OutputContent
     /** The agent's current permission mode, reported as `{"mode":"..."}`. */
     data class Mode(val mode: String) : OutputContent
+    /** A user's turn as the host logged it, `{"user":"..."}`. */
+    data class User(val text: String) : OutputContent
 }
 
 /** The permission modes reins offers, wire value to label, in menu order. */
