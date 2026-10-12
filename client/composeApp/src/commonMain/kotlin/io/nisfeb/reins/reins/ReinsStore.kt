@@ -9,7 +9,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
@@ -120,6 +123,8 @@ class ReinsStore(
     dispatcher: CoroutineDispatcher,
     /** Our patp; the controller half of every minted [Sid]. */
     private val controller: String,
+    /** Milliseconds now; injected so tests can drive the turn-length rule. */
+    private val clock: () -> Long = { System.currentTimeMillis() },
 ) {
     private val job = SupervisorJob()
     private val scope = CoroutineScope(job + dispatcher)
@@ -144,8 +149,41 @@ class ReinsStore(
     /** The ship's session list, as of the last [refreshSessions]. */
     val summaries: StateFlow<List<SessionSummary>> = _summaries.asStateFlow()
 
+    /** Load the ship's list and follow every live session in it, for notifications. */
     fun refreshSessions() {
-        scope.launch { runCatching { feed.sessions() }.onSuccess { _summaries.value = it } }
+        scope.launch {
+            runCatching { feed.sessions() }.onSuccess { list ->
+                _summaries.value = list
+                list.filter { it.isLive() }.forEach { openExisting(it.sid, it.events) }
+            }
+        }
+    }
+
+    private val _notices = MutableSharedFlow<Notice>(extraBufferCapacity = 64)
+    /** Notifications to raise; see [noticeFor]. */
+    val notices: SharedFlow<Notice> = _notices.asSharedFlow()
+
+    /** The session open on screen with the window focused; it never notifies. */
+    val focused = MutableStateFlow<Sid?>(null)
+
+    /** Which notifications to raise. */
+    @Volatile var notifyPrefs: NotifyPrefs = NotifyPrefs()
+
+    // Per session: events below this seq were logged before we followed it
+    // (a replay), and when its current turn was sent. Confined to [scope].
+    private val quietBelow = mutableMapOf<Sid, Long>()
+    private val turnStart = mutableMapOf<Sid, Long>()
+
+    private fun maybeNotify(sid: Sid, seq: Long, event: SessionEvent) {
+        if (seq < (quietBelow[sid] ?: 0L)) return
+        val now = clock()
+        if ((event as? SessionEvent.Output)?.content is OutputContent.User) {
+            turnStart.getOrPut(sid) { now }
+            return
+        }
+        val n = noticeFor(sid, event, turnStart[sid], now, focused.value, notifyPrefs)
+        if (isTurnEnd(event)) turnStart.remove(sid)
+        n?.let { _notices.tryEmit(it) }
     }
 
     /**
@@ -153,14 +191,17 @@ class ReinsStore(
      * list, or after a restart): subscribe and backfill its log. A session
      * already followed is left alone.
      */
-    fun openExisting(sid: Sid) {
-        if (collectJobs[sid]?.isActive == true) return
-        nextExpected.getOrPut(sid) { 0L }
-        if (sid !in _sessions.value) _sessions.value = _sessions.value + (sid to SessionUiState())
-        collectJobs[sid] = scope.launch {
-            val first = runCatching { feed.openSession(sid) }.getOrNull()
-            if (first != null) catchUp(sid)
-            follow(sid, first)
+    fun openExisting(sid: Sid, quietBelow: Long = 0) {
+        scope.launch {
+            if (collectJobs[sid]?.isActive == true) return@launch
+            nextExpected.getOrPut(sid) { 0L }
+            this@ReinsStore.quietBelow[sid] = maxOf(this@ReinsStore.quietBelow[sid] ?: 0L, quietBelow)
+            if (sid !in _sessions.value) _sessions.value = _sessions.value + (sid to SessionUiState())
+            collectJobs[sid] = scope.launch {
+                val first = runCatching { feed.openSession(sid) }.getOrNull()
+                if (first != null) catchUp(sid)
+                follow(sid, first)
+            }
         }
     }
 
@@ -290,7 +331,10 @@ class ReinsStore(
         if (images.isNotEmpty()) {
             _sentTurns.update { it + (sid to (it[sid].orEmpty() + SentTurn(text, images)).takeLast(MAX_SENT_TURNS)) }
         }
-        scope.launch { feed.do_(host, sendTurn(sid, text, images)) }
+        scope.launch {
+            turnStart[sid] = clock()
+            feed.do_(host, sendTurn(sid, text, images))
+        }
     }
 
     fun answerPermission(sid: Sid, reqId: String, host: String, allow: Boolean) {
@@ -513,6 +557,7 @@ class ReinsStore(
             }
             next
         }
+        maybeNotify(sid, seq, event)
     }
 
     private inline fun update(sid: Sid, transform: (SessionUiState) -> SessionUiState) {

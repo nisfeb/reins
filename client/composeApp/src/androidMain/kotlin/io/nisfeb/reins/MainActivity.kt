@@ -1,6 +1,9 @@
 package io.nisfeb.reins
 
+import android.Manifest
 import android.content.Intent
+import androidx.activity.result.contract.ActivityResultContracts
+import io.nisfeb.reins.reins.Sid
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -18,6 +21,9 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import okhttp3.OkHttpClient
 import java.util.concurrent.Executors
 
+/** Prefs key: the notification permission has been asked for once. */
+private const val NOTIFY_ASKED = "notifyAsked"
+
 class MainActivity : ComponentActivity() {
 
     private val http = OkHttpClient()
@@ -34,10 +40,34 @@ class MainActivity : ComponentActivity() {
     // Images from the system Share sheet; App attaches them to a session.
     private val shared = MutableStateFlow<List<ByteArray>>(emptyList())
 
+    // A tapped session notification; App opens it and clears this.
+    private val openRequest = MutableStateFlow<Sid?>(null)
+
+    // Whether SessionsService is up, as far as we have told it.
+    private var serviceUp = false
+
+    private val askNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         takeShare(intent)
+        sessionOf(intent)?.let { openRequest.value = it }
         setIntent(Intent())
+    }
+
+    /** On Android 13+, ask once, after saying why, to post notifications. */
+    private fun askNotifyOnce(prefs: AndroidPrefs) {
+        if (Build.VERSION.SDK_INT < 33 || canNotify(this) || prefs.get(NOTIFY_ASKED) == "true") return
+        prefs.put(NOTIFY_ASKED, "true")
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Notifications")
+            .setMessage(
+                "reins can tell you when a session asks for permission, finishes a long " +
+                    "turn, or ends, and shows one quiet notification while sessions run.",
+            )
+            .setPositiveButton("Continue") { _, _ -> askNotify.launch(Manifest.permission.POST_NOTIFICATIONS) }
+            .setNegativeButton("Not now", null)
+            .show()
     }
 
     @Suppress("DEPRECATION")
@@ -62,6 +92,13 @@ class MainActivity : ComponentActivity() {
         }.start()
     }
 
+    override fun onDestroy() {
+        // the store (and its feeds) live in this activity's composition:
+        // once it finishes there is nothing left for the service to keep alive
+        if (isFinishing) serviceUp = SessionsService.sync(applicationContext, 0, serviceUp)
+        super.onDestroy()
+    }
+
     override fun onResume() {
         super.onResume()
         resumed.tryEmit(Unit)
@@ -75,7 +112,13 @@ class MainActivity : ComponentActivity() {
         val sessions = AndroidSessionStore(applicationContext)
         val prefs = AndroidPrefs(applicationContext)
         // once per share: a rotation recreates the activity with the same intent
-        if (savedInstanceState == null) { takeShare(intent); setIntent(Intent()) }
+        if (savedInstanceState == null) {
+            takeShare(intent)
+            sessionOf(intent)?.let { openRequest.value = it }
+            setIntent(Intent())
+        }
+        createChannels(applicationContext)
+        askNotifyOnce(prefs)
         setContent {
             ReinsTheme {
                 App(
@@ -85,6 +128,9 @@ class MainActivity : ComponentActivity() {
                     prefs = prefs,
                     appResumed = resumed,
                     sharedImages = shared,
+                    notifier = { sid, title, body -> notifySession(applicationContext, sid, title, body) },
+                    openRequest = openRequest,
+                    onRunningChanged = { n -> serviceUp = SessionsService.sync(applicationContext, n, serviceUp) },
                 )
             }
         }

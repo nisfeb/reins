@@ -65,6 +65,8 @@ fun DevicesScreen(
     /** The ship's session list (`/x/sessions`), shown on the Sessions tab. */
     sessions: List<SessionSummary> = emptyList(),
     onOpenSession: (SessionSummary) -> Unit = {},
+    /** Opens the notification settings; no button when null. */
+    onOpenAlerts: (() -> Unit)? = null,
 ) {
     var newShip by remember { mutableStateOf("") }
     var tab by remember { mutableStateOf(0) }
@@ -84,6 +86,7 @@ fun DevicesScreen(
                 actions = {
                     TextButton(onClick = onNewSession) { Text("New session") }
                     TextButton(onClick = onOpenTasks) { Text("Tasks") }
+                    onOpenAlerts?.let { TextButton(onClick = it) { Text("Alerts") } }
                     TextButton(onClick = onRefresh) { Text("Refresh") }
                     TextButton(onClick = onLogout) { Text("Logout") }
                 },

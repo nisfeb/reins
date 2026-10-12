@@ -14,9 +14,12 @@ import androidx.compose.ui.Modifier
 import io.nisfeb.reins.reins.ReinsApi
 import io.nisfeb.reins.reins.SessionUiState
 import io.nisfeb.reins.reins.Sid
+import io.nisfeb.reins.reins.NotifyPrefs
 import io.nisfeb.reins.reins.cleanupOpts
 import io.nisfeb.reins.reins.displayTitle
 import io.nisfeb.reins.reins.newProjectOpts
+import io.nisfeb.reins.reins.noticeText
+import io.nisfeb.reins.reins.runningCount
 import io.nisfeb.reins.reins.resumeOffer
 import io.nisfeb.reins.reins.shortShip
 import io.nisfeb.reins.reins.toStartInfo
@@ -68,6 +71,12 @@ fun App(
     appResumed: Flow<Unit> = emptyFlow(),
     /** Raw images shared into the app (Android Share sheet); the app takes and clears them. */
     sharedImages: MutableStateFlow<List<ByteArray>> = MutableStateFlow(emptyList()),
+    /** Shows a system notification for a session: its sid, title and body. */
+    notifier: (Sid, String, String) -> Unit = { _, _, _ -> },
+    /** A session to open, e.g. from a tapped notification; the app takes and clears it. */
+    openRequest: MutableStateFlow<Sid?> = MutableStateFlow(null),
+    /** How many sessions are running, whenever it changes (Android's keep-alive service). */
+    onRunningChanged: (Int) -> Unit = {},
 ) {
     var activeShip by remember { mutableStateOf(sessionStore.active()?.ship) }
 
@@ -93,6 +102,9 @@ fun App(
                         prefs = prefs,
                         appResumed = appResumed,
                         sharedImages = sharedImages,
+                        notifier = notifier,
+                        openRequest = openRequest,
+                        onRunningChanged = onRunningChanged,
                         onLogout = {
                             session.logout()
                             activeShip = sessionStore.activeShip()
@@ -111,6 +123,9 @@ private fun LoggedIn(
     prefs: Prefs,
     appResumed: Flow<Unit>,
     sharedImages: MutableStateFlow<List<ByteArray>>,
+    notifier: (Sid, String, String) -> Unit,
+    openRequest: MutableStateFlow<Sid?>,
+    onRunningChanged: (Int) -> Unit,
     onLogout: () -> Unit,
 ) {
     // Fresh api+store for this ship; disposed when this block leaves composition
@@ -166,6 +181,54 @@ private fun LoggedIn(
         appResumed.collect { store.reconnectNow() }
     }
 
+    // The session list, and with it a feed on every live session so their
+    // events can notify, kept fresh while logged in.
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        while (true) {
+            store.refreshSessions()
+            kotlinx.coroutines.delay(30_000)
+        }
+    }
+    fun titleOf(sid: Sid): String =
+        store.summaries.value.firstOrNull { it.sid == sid }?.displayTitle()
+            ?: store.startInfo.value[sid]?.let { it.project ?: "session @ ${shortShip(it.host)}" }
+            ?: "reins session"
+    fun hostOf(sid: Sid): String =
+        store.summaries.value.firstOrNull { it.sid == sid }?.host
+            ?: store.startInfo.value[sid]?.host
+            ?: sid.controller
+    var notifyPrefs by remember { mutableStateOf(NotifyPrefs.load(prefs)) }
+    var showAlerts by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        store.notices.collect { n ->
+            val (title, body) = noticeText(n, titleOf(n.sid))
+            notifier(n.sid, title, body)
+        }
+    }
+    androidx.compose.runtime.LaunchedEffect(notifyPrefs) { store.notifyPrefs = notifyPrefs }
+    // Only the session on screen while the window has focus stays quiet.
+    val windowFocused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
+    androidx.compose.runtime.LaunchedEffect(screen, windowFocused) {
+        store.focused.value = (screen as? Screen.Session)?.sid?.takeIf { windowFocused }
+    }
+    val running = runningCount(summaries, sessions.mapValues { it.value.status })
+    androidx.compose.runtime.LaunchedEffect(running) { onRunningChanged(running) }
+    val wanted by openRequest.collectAsState()
+    androidx.compose.runtime.LaunchedEffect(wanted) {
+        val sid = wanted ?: return@LaunchedEffect
+        openRequest.value = null
+        if ((backStack.last() as? Screen.Session)?.sid == sid) return@LaunchedEffect
+        store.openExisting(sid, store.summaries.value.firstOrNull { it.sid == sid }?.events ?: 0)
+        push(Screen.Session(sid, hostOf(sid), titleOf(sid)))
+    }
+    if (showAlerts) {
+        NotifySettingsDialog(
+            prefs = notifyPrefs,
+            onChange = { notifyPrefs = it; it.save(prefs) },
+            onDismiss = { showAlerts = false },
+        )
+    }
+
     when (val s = screen) {
         is Screen.Devices -> DevicesScreen(
             ourPatp = ourPatp,
@@ -182,8 +245,9 @@ private fun LoggedIn(
                 else -> shareNote
             },
             sessions = summaries,
+            onOpenAlerts = { showAlerts = true },
             onOpenSession = {
-                store.openExisting(it.sid)
+                store.openExisting(it.sid, it.events)
                 push(Screen.Session(it.sid, it.host, it.displayTitle()))
             },
         )

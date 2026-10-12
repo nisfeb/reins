@@ -1,6 +1,17 @@
 package io.nisfeb.reins
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.awt.ComposeWindow
+import androidx.compose.ui.window.Notification
+import androidx.compose.ui.window.Tray
 import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.rememberTrayState
+import androidx.compose.ui.window.rememberWindowState
+import io.nisfeb.reins.reins.Sid
+import kotlinx.coroutines.flow.MutableStateFlow
 import androidx.compose.ui.window.application
 import io.nisfeb.reins.ui.App
 import io.nisfeb.reins.ui.theme.ReinsTheme
@@ -32,15 +43,36 @@ fun main() {
     }.asCoroutineDispatcher()
 
     val resumed = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    // A clicked notification opens its session.
+    val openRequest = MutableStateFlow<Sid?>(null)
 
     application {
         // icon.png is rendered from branding/icon-src.svg by scripts/build-icons.sh
         @Suppress("DEPRECATION")
+        val icon = androidx.compose.ui.res.painterResource("icon.png")
+        val trayState = rememberTrayState()
+        val windowState = rememberWindowState()
+        var awtWindow by remember { mutableStateOf<ComposeWindow?>(null) }
+        var lastNotified by remember { mutableStateOf<Sid?>(null) }
+        // AWT reports a click on the tray icon or its notification as the
+        // tray's action: bring the window up on the last notified session.
+        Tray(
+            icon = icon,
+            state = trayState,
+            tooltip = "reins",
+            onAction = {
+                lastNotified?.let { openRequest.value = it }
+                windowState.isMinimized = false
+                awtWindow?.apply { isVisible = true; toFront(); requestFocus() }
+            },
+        )
         Window(
             onCloseRequest = ::exitApplication,
             title = "reins",
-            icon = androidx.compose.ui.res.painterResource("icon.png"),
+            icon = icon,
+            state = windowState,
         ) {
+            awtWindow = window
             // Regaining focus counts as a resume: dropped feeds retry at once.
             val focused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
             androidx.compose.runtime.LaunchedEffect(focused) { if (focused) resumed.tryEmit(Unit) }
@@ -51,6 +83,11 @@ fun main() {
                     httpClient = http,
                     prefs = FilePrefs(),
                     appResumed = resumed,
+                    notifier = { sid, title, body ->
+                        lastNotified = sid
+                        trayState.sendNotification(Notification(title, body, Notification.Type.Info))
+                    },
+                    openRequest = openRequest,
                 )
             }
         }

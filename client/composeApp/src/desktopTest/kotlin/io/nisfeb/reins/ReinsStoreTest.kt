@@ -11,6 +11,7 @@ import io.nisfeb.reins.reins.SessionEvent
 import io.nisfeb.reins.reins.SessionFeed
 import io.nisfeb.reins.reins.SessionUpdate
 import io.nisfeb.reins.reins.SessionSummary
+import io.nisfeb.reins.reins.Notice
 import io.nisfeb.reins.reins.StartInfo
 import io.nisfeb.reins.reins.resumeOffer
 import io.nisfeb.reins.reins.startOpts
@@ -180,6 +181,52 @@ class ReinsStoreTest {
         advanceUntilIdle()
         assertEquals(listOf(0L, 1L), store.sessions.value[sid]!!.log.map { it.first })
         assertTrue(feed.pokes.isEmpty()) // attaching never starts anything
+        store.dispose()
+    }
+
+    @Test
+    fun liveEventsRaiseNoticesButReplayedOnesDoNot() = runTest {
+        val feed = FakeFeed()
+        var now = 0L
+        val store = ReinsStore(feed, testDispatcher(), controller, clock = { now })
+        val got = mutableListOf<Notice>()
+        val collector = launch { store.notices.collect { got.add(it) } }
+        // two events were already logged when we attached: never notify
+        store.openExisting(sid, quietBelow = 2)
+        advanceUntilIdle()
+        feed.feed.emit(SessionUpdate(sid, 0, SessionEvent.PermissionRequest("old", "Bash", "{}")))
+        feed.feed.emit(SessionUpdate(sid, 1, SessionEvent.Status("done", "")))
+        advanceUntilIdle()
+        assertTrue(got.isEmpty())
+        // a new turn: logged at t=0, done at t=45 s
+        feed.feed.emit(SessionUpdate(sid, 2, SessionEvent.Output(OutputContent.User("go"))))
+        advanceUntilIdle()
+        now = 45_000
+        feed.feed.emit(SessionUpdate(sid, 3, SessionEvent.Status("running", "turn done")))
+        feed.feed.emit(SessionUpdate(sid, 4, SessionEvent.PermissionRequest("r", "Edit", "{}")))
+        advanceUntilIdle()
+        assertEquals(listOf(Notice.TurnDone(sid, "turn done"), Notice.Permission(sid, "Edit")), got)
+        // the open, focused session stays quiet
+        store.focused.value = sid
+        feed.feed.emit(SessionUpdate(sid, 5, SessionEvent.Status("done", "")))
+        advanceUntilIdle()
+        assertEquals(2, got.size)
+        collector.cancel()
+        store.dispose()
+    }
+
+    @Test
+    fun refreshFollowsLiveSessionsQuietly() = runTest {
+        val feed = object : FakeFeed() {
+            override suspend fun sessions(): List<SessionSummary> = listOf(
+                SessionSummary(sid, "~tyr", "echo", "/w", "running", 1),
+                SessionSummary(Sid(controller, "0v9.zzzzz"), "~tyr", "echo", "/w", "done", 4),
+            )
+        }
+        val store = newStore(feed)
+        store.refreshSessions()
+        advanceUntilIdle()
+        assertEquals(1, feed.calls.count { it == "openSession" }) // the live one only
         store.dispose()
     }
 
