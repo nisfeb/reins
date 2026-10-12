@@ -488,4 +488,63 @@
       !>  (~(get by tasks.val) 0v5)
       !>  (~(get by tasks.recovered) 0v5)
   ==
+::  every decoder answers ~ for an object missing any one field, rather
+::  than crashing on a (need ~) (hoon-mutate found each of these guards
+::  could be dropped with no test noticing). the full object decodes.
+++  missing-each
+  |=  [fields=(list [@t json]) de=$-(json *)]
+  ^-  tang
+  ?:  =(~ (de [%o (malt fields)]))  ~[leaf+"the full object did not decode"]
+  %-  zing
+  %+  turn  fields
+  |=  [k=@t *]
+  ?:  =(~ (de [%o (malt (skip fields |=([j=@t *] =(j k))))]))  ~
+  ~[leaf+"decoded without {(trip k)}"]
+++  sid-fields  ^-  (list [@t json])
+  ~[['controller' [%s '~zod']] ['key' [%s '0v1']]]
+++  test-de-sid-refuses-bad-values
+  ;:  weld
+    (missing-each sid-fields de-sid:reins)
+    %+  expect-eq  !>(`(unit sid:sur)`~)
+    !>((de-sid:reins [%o (malt ~[['controller' [%s 'zod']] ['key' [%s '0v1']]])]))
+    %+  expect-eq  !>(`(unit sid:sur)`~)
+    !>((de-sid:reins [%o (malt ~[['controller' [%s '~zod']] ['key' [%s '1']]])]))
+  ==
+++  test-de-agent-desc-refuses-missing-fields
+  %+  missing-each
+    ~[['id' [%s 'echo']] ['type' [%s 'echo']] ['name' [%s 'Echo']] ['meta' [%s '{}']]]
+  de-agent-desc:reins
+++  test-de-h-event-refuses-missing-fields
+  =/  sid=json  [%o (malt sid-fields)]
+  ;:  weld
+    %+  missing-each
+      ~[['type' [%s 'output']] ['sid' sid] ['content' [%s '{}']]]
+    de-h-event:reins
+    %+  missing-each
+      :~  ['type' [%s 'permission-request']]  ['sid' sid]
+          ['reqId' [%s 'r1']]  ['tool' [%s 'Bash']]  ['input' [%s '{}']]
+      ==
+    de-h-event:reins
+    %+  missing-each
+      ~[['type' [%s 'status']] ['sid' sid] ['status' [%s 'running']]]
+    de-h-event:reins
+  ==
+++  test-de-command-refuses-missing-fields
+  %+  missing-each
+    :~  ['action' [%s 'answer-permission']]  ['sid' [%o (malt sid-fields)]]
+        ['reqId' [%s 'r1']]  ['verdict' [%s 'allow']]
+    ==
+  de-command:reins
+::  the harness is told allow for an allow and deny for a deny (swapping
+::  them survived hoon-mutate)
+++  test-en-harness-req-verdicts
+  =/  verdict
+    |=  v=verdict:sur
+    =/  jon  (en-harness-req:reins [%answer-permission [~zod 0v1] 'r1' v])
+    ?>  ?=([%o *] jon)
+    (~(got by p.jon) 'verdict')
+  ;:  weld
+    (expect-eq !>(`json`[%s 'allow']) !>((verdict %allow)))
+    (expect-eq !>(`json`[%s 'deny']) !>((verdict %deny)))
+  ==
 --
