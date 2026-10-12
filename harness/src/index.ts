@@ -24,6 +24,15 @@ for (const name of wanted) {
 }
 
 const harness = new Harness(sockPath, drivers, { cfg });
+if (cfg.hermes.enabled) {
+  const { SpendTracker } = await import('./spend.js');
+  const { HermesDriver } = await import('./drivers/hermes.js');
+  const spend = new SpendTracker(cfg.hermes.openrouterKey, cfg.hermes.dailyCapUsd);
+  const refreshSpend = async () => { await spend.refresh(); harness.reporter.setSpend(spend.body()); };
+  drivers.push(new HermesDriver(cfg.hermes.bin, { check: () => spend.check(), refresh: refreshSpend }));
+  await refreshSpend();
+  setInterval(() => void refreshSpend(), 5 * 60_000).unref();
+}
 await harness.start();
 console.log(`reins harness up: socket=${sockPath} drivers=${wanted.join(',')}`);
 

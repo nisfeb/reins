@@ -1,0 +1,67 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { HermesDriver } from '../src/drivers/hermes.js';
+
+const fake = fileURLToPath(new URL('./fake-acp.mjs', import.meta.url));
+const sid = { controller: '~zod', key: '0v1' };
+const ok = { check: () => null, refresh: async () => {} };
+
+function collect(s: any) {
+  const ev: any[] = [];
+  for (const k of ['output', 'status', 'permission-request']) s.events.on(k, (e: any) => ev.push([k, e]));
+  return ev;
+}
+
+test('a turn coalesces chunks into one output and ends with turn done', async () => {
+  const s = new HermesDriver(process.execPath, ok, [fake]).start(sid, 'hermes', '/tmp', '{}');
+  const ev = collect(s);
+  s.send('there');
+  await sleep(400);
+  const outs = ev.filter(([k]) => k === 'output').map(([, e]) => JSON.parse(e.content).text);
+  assert.deepEqual(outs, ['hello there']);
+  assert.ok(ev.some(([k, e]) => k === 'status' && e.detail === 'turn done'));
+  s.kill();
+});
+
+test('permission requests map to reins verdicts', async () => {
+  const s = new HermesDriver(process.execPath, ok, [fake]).start(sid, 'hermes', '/tmp', '{}');
+  const ev = collect(s);
+  s.send('permit me');
+  await sleep(300);
+  const req = ev.find(([k]) => k === 'permission-request')![1];
+  assert.equal(req.tool, 'rm -rf /tmp/x');
+  s.answerPermission(req.reqId, 'allow');
+  await sleep(300);
+  assert.ok(ev.some(([k, e]) => k === 'output' && e.content.includes('perm ok')));
+  s.kill();
+});
+
+test('cap refusal fails the start without spawning', async () => {
+  const capped = { check: () => 'over daily cap ($5.00)', refresh: async () => {} };
+  const s = new HermesDriver('/nonexistent/hermes', capped).start(sid, 'hermes', '/tmp', '{}');
+  const ev = collect(s);
+  await sleep(20);
+  assert.ok(ev.some(([k, e]) => k === 'status' && e.status === 'failed' && e.detail.includes('cap')));
+});
+
+test('kill emits exactly one terminal status', async () => {
+  const s = new HermesDriver(process.execPath, ok, [fake]).start(sid, 'hermes', '/tmp', '{}');
+  const ev = collect(s);
+  s.send('there');
+  await sleep(300);
+  s.kill();
+  await sleep(300);
+  const terminal = ev.filter(([k, e]) => k === 'status' && ['done', 'failed', 'killed'].includes(e.status));
+  assert.equal(terminal.length, 1);
+  assert.equal(terminal[0][1].status, 'killed');
+});
+
+test('kill before the deferred spawn never starts the child', async () => {
+  const s = new HermesDriver('/nonexistent/hermes', ok).start(sid, 'hermes', '/tmp', '{}');
+  const ev = collect(s);
+  s.kill();
+  await sleep(50);
+  assert.deepEqual(ev.map(([, e]) => e.status), ['killed']);
+});

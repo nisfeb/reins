@@ -1,0 +1,31 @@
+// Fake ACP agent for tests: answers initialize and session/new, and on each
+// prompt streams two chunks, asks one permission if the text says "permit",
+// then ends the turn.
+import { createInterface } from 'node:readline';
+const out = m => process.stdout.write(JSON.stringify(m) + '\n');
+let nextId = 1000;
+const waiting = new Map();
+const rl = createInterface({ input: process.stdin });
+rl.on('line', async line => {
+  const m = JSON.parse(line);
+  if (m.id !== undefined && !m.method) { waiting.get(m.id)?.(m.result); return; }
+  if (m.method === 'initialize') return out({ jsonrpc: '2.0', id: m.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+  if (m.method === 'session/new') return out({ jsonrpc: '2.0', id: m.id, result: { sessionId: 's1' } });
+  if (m.method === 'session/cancel') process.exit(0);
+  if (m.method === 'session/prompt') {
+    const text = m.params.prompt[0].text;
+    const chunk = t => out({ jsonrpc: '2.0', method: 'session/update',
+      params: { sessionId: 's1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: t } } } });
+    chunk('hel'); chunk(`lo ${text}`);
+    if (text.includes('permit')) {
+      const id = nextId++;
+      const answer = new Promise(r => waiting.set(id, r));
+      out({ jsonrpc: '2.0', id, method: 'session/request_permission', params: { sessionId: 's1',
+        toolCall: { toolCallId: 't1', title: 'rm -rf /tmp/x' },
+        options: [{ optionId: 'ok', name: 'Allow', kind: 'allow_once' }, { optionId: 'no', name: 'Deny', kind: 'reject_once' }] } });
+      const r = await answer;
+      chunk(`perm ${r.outcome.optionId}`);
+    }
+    out({ jsonrpc: '2.0', id: m.id, result: { stopReason: 'end_turn' } });
+  }
+});
