@@ -61,6 +61,25 @@
       own=host-report:sur
       reports=(map ship host-report:sur)
   ==
+::  state-5-replica: state-5 adds each session's start options and last
+::  activity, as meta right after the tag (the rest is state-4's tail).
++$  state-5-replica
+  $:  %5
+      meta=(map sid:sur sess-meta:sur)
+      allow=(set ship)
+      harness=?(%up %down)
+      inventory=(list agent-desc:sur)
+      hosted=(map sid:sur session:sur)
+      devices=(map ship device:sur)
+      mirrored=(map sid:sur session:sur)
+      pending=(map @uv [ship=ship sid=(unit sid:sur) deadline=@da])
+      task-host=(unit ship)
+      tick=(unit @dr)
+      tasks=(map task-id:sur task:sur)
+      tick-timer=(unit @da)
+      own=host-report:sur
+      reports=(map ship host-report:sur)
+  ==
 ::  state-3-replica: state-3 as it was stored, with the old project shape.
 +$  state-3-replica
   $:  %3
@@ -217,7 +236,7 @@
 ++  saved-status
   |=  sav=vase
   ^-  task-status:sur
-  =/  st  ((soft state-4-replica) q.sav)
+  =/  st  ((soft state-5-replica) q.sav)
   ?~  st  !!
   status:(~(got by tasks.u.st) `@uv`0v1)
 ::  did a card fact a task-update? fail-mirror facts the unbound task only when
@@ -251,7 +270,7 @@
 ++  saved-binding
   |=  sav=vase
   ^-  (unit sid:sur)
-  =/  st  ((soft state-4-replica) q.sav)
+  =/  st  ((soft state-5-replica) q.sav)
   ?~  st  !!
   session:(~(got by tasks.u.st) `@uv`0v1)
 ::  did the wake drive the task? a drive emits a lick %spit (start-session).
@@ -473,7 +492,7 @@
     !>  %+  lien  caz
         |=(c=card ?=([%give %fact [[%report ~] ~] %reins-report *] c))
   ;<  sav=vase  bind:m  get-save
-  =/  st  !<(state-4-replica sav)
+  =/  st  !<(state-5-replica sav)
   (ex-equal !>(1) !>((lent projects.own.st)))
 ::  an allowed ship watching /report gets the current report at once
 ++  test-report-watch-replays
@@ -503,12 +522,12 @@
   ;<  *          bind:m  (do-init %reins reins-agent)
   ;<  *          bind:m  (do-poke %noun !>([%watch-device ~nec]))
   ;<  sav0=vase  bind:m  get-save
-  =/  st0  !<(state-4-replica sav0)
+  =/  st0  !<(state-5-replica sav0)
   ;<  *          bind:m  (do-load reins-agent `!>(st0(devices ~)))
   ;<  *          bind:m
     (do-agent /rep/~nec [~nec %reins] %fact %reins-report !>(a-host-report))
   ;<  sav=vase   bind:m  get-save
-  (ex-equal !>(*(map ship host-report:sur)) !>(reports:!<(state-4-replica sav)))
+  (ex-equal !>(*(map ship host-report:sur)) !>(reports:!<(state-5-replica sav)))
 ::  watch-device subscribes to the device's /report too
 ++  test-watch-device-watches-report
   %-  eval-mare
@@ -660,7 +679,7 @@
   ;<  *          bind:m  (do-init %reins reins-agent)
   ;<  *          bind:m  (do-load reins-agent `!>(st3))
   ;<  sav=vase   bind:m  get-save
-  =/  st  !<(state-4-replica sav)
+  =/  st  !<(state-5-replica sav)
   =/  want=(list project-info:sur)  ~[['personal/reins' '/p' 'master' | 1 0 *@da]]
   ;<  ~  bind:m  (ex-equal !>(want) !>(projects.own.st))
   (ex-equal !>(want) !>(projects:(~(got by reports.st) ~nec)))
@@ -816,4 +835,114 @@
   ;<  caz2=(list card)  bind:m
     (do-poke %reins-do !>(`do:sur`[~nec %send-turn s-sid 'plain' ~]))
   (ex-equal !>((timeout-at caz2)) !>(`(unit @da)``(add now.bowl ~s30)))
+::  session list (v018 part 1)
+::
+++  opts-a  '{"project":"personal/reins","account":"work","permissionMode":"plan"}'
+::  the saved state as state-5; crashes (= failure) if it no longer casts
+++  saved-5
+  |=  sav=vase
+  ^-  state-5-replica
+  =/  st  ((soft state-5-replica) q.sav)
+  ?~  st  !!
+  u.st
+::  the /x/sessions row for a sid, as a json object map
+++  session-row
+  |=  [res=(unit (unit cage)) s=sid:sur]
+  ^-  (map @t json)
+  ?>  ?=([~ ~ *] res)
+  =/  j  !<(json q.u.u.res)
+  ?>  ?=([%a *] j)
+  |-
+  ?~  p.j  !!
+  ?>  ?=([%o *] i.p.j)
+  ?:  =(`(en-sid:lib s) (~(get by p.i.p.j) 'sid'))  p.i.p.j
+  $(p.j t.p.j)
+::  state-4 -> state-5: sessions are kept and meta starts empty
+++  test-load-4-adds-empty-meta
+  =/  ses=session:sur  [s-sid ~zod ~.echo '/tmp' %running `@da`~2024.1.1 ~ ~ 0]
+  =/  st4=state-4-replica
+    :*  %4  ~  %up  ~  (malt ~[[s-sid ses]])  ~  ~  ~  ~  ~  ~  ~
+        *host-report:sur  ~
+    ==
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *         bind:m  (do-init %reins reins-agent)
+  ;<  *         bind:m  (do-load reins-agent `!>(st4))
+  ;<  sav=vase  bind:m  get-save
+  =/  st  (saved-5 sav)
+  ;<  ~  bind:m  (ex-equal !>(*(map sid:sur sess-meta:sur)) !>(meta.st))
+  (ex-equal !>(`(unit session:sur)``ses) !>((~(get by hosted.st) s-sid)))
+::  a local start (we host it) stores the start options
+++  test-start-local-stores-meta
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *         bind:m  (do-init %reins reins-agent)
+  ;<  *         bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  =bowl     bind:m  get-bowl
+  ;<  *         bind:m
+    (do-poke %reins-do !>(`do:sur`[~zod %start-session s-sid ~.echo '/tmp' opts-a]))
+  ;<  sav=vase  bind:m  get-save
+  %+  ex-equal
+    !>  `(unit sess-meta:sur)``['personal/reins' 'work' 'plan' opts-a now.bowl]
+  !>  (~(get by meta:(saved-5 sav)) s-sid)
+::  a remote start (mirrored here) stores them on the controller too
+++  test-start-remote-stores-meta
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *         bind:m  (do-init %reins reins-agent)
+  ;<  =bowl     bind:m  get-bowl
+  ;<  *         bind:m
+    (do-poke %reins-do !>(`do:sur`[~nec %start-session s-sid ~.echo '/tmp' opts-a]))
+  ;<  sav=vase  bind:m  get-save
+  %+  ex-equal
+    !>  `(unit sess-meta:sur)``['personal/reins' 'work' 'plan' opts-a now.bowl]
+  !>  (~(get by meta:(saved-5 sav)) s-sid)
+::  an event moves last activity, on the host and on a mirror
+++  test-events-touch-active
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *         bind:m  (do-init %reins reins-agent)
+  ;<  *         bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *         bind:m
+    (do-poke %reins-do !>(`do:sur`[~zod %start-session s-sid ~.echo '/tmp' opts-a]))
+  =/  r=sid:sur  [~zod `@uv`0v9]
+  ;<  *         bind:m
+    (do-poke %reins-do !>(`do:sur`[~nec %start-session r ~.echo '/tmp' '{}']))
+  ;<  ~         bind:m  (wait ~m5)
+  ;<  =bowl     bind:m  get-bowl
+  ;<  *         bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid '{"text":"hi"}')])
+  ;<  *         bind:m
+    (do-agent /sess/~zod/0v9 [~nec %reins] %fact %reins-update !>(`update:sur`[r 0 %output '{"text":"yo"}']))
+  ;<  sav=vase  bind:m  get-save
+  =/  st  (saved-5 sav)
+  ;<  ~  bind:m  (ex-equal !>(now.bowl) !>(active:(~(got by meta.st) s-sid)))
+  (ex-equal !>(now.bowl) !>(active:(~(got by meta.st) r)))
+::  a mode change is remembered as the session's mode
+++  test-set-mode-updates-meta
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *         bind:m  (do-init %reins reins-agent)
+  ;<  *         bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *         bind:m
+    (do-poke %reins-do !>(`do:sur`[~zod %start-session s-sid ~.echo '/tmp' opts-a]))
+  ;<  *         bind:m  (do-poke %reins-do !>(`do:sur`[~zod %set-mode s-sid 'auto']))
+  ;<  sav=vase  bind:m  get-save
+  (ex-equal !>('auto') !>(mode:(~(got by meta:(saved-5 sav)) s-sid)))
+::  /x/sessions rows carry the options and the first user turn as title
+++  test-sessions-scry-has-meta-and-title
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *    bind:m  (do-init %reins reins-agent)
+  ;<  *    bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *    bind:m
+    (do-poke %reins-do !>(`do:sur`[~zod %start-session s-sid ~.echo '/tmp' opts-a]))
+  ;<  *    bind:m
+    (do-poke %reins-do !>(`do:sur`[~zod %send-turn s-sid 'fix the build' ~]))
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/sessions)
+  =/  row  (session-row res s-sid)
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``[%s 'fix the build']) !>((~(get by row) 'title')))
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``[%s 'personal/reins']) !>((~(get by row) 'project')))
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``[%s 'plan']) !>((~(get by row) 'mode')))
+  (ex-equal !>(`(unit json)``[%s opts-a]) !>((~(get by row) 'opts')))
 --

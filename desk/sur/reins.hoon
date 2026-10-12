@@ -45,6 +45,10 @@
       log=(list [seq=@ud =event])                   ::  newest first
       next-seq=@ud
   ==
+::  what a session was started with, and when it last moved (state-5).
+::  kept beside session so its shape, and every older state, stay as is.
+::  opts is the raw start JSON; project, account and mode come out of it.
++$  sess-meta  [project=@t account=@t mode=@t opts=@t active=@da]
 ::  fact on /session/<controller>/<key>, mark %reins-update
 +$  update  [=sid seq=@ud =event]
 +$  device  [online=? harness=?(%up %down %unknown)]

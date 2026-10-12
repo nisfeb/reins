@@ -917,4 +917,68 @@
       ['online' [%b online]]
       ['harness' [%s `@t`harness]]
   ==
+::  +start-meta: a session's start options from its opts JSON; any
+::  field missing (or opts not JSON at all) is ''
+::
+++  start-meta
+  |=  [opts=@t now=@da]
+  ^-  sess-meta:reins
+  =/  j  (de:json:html opts)
+  =/  m=(map @t json)  ?.(?=([~ %o *] j) ~ p.u.j)
+  :*  (fall (so-at m 'project') '')
+      (fall (so-at m 'account') '')
+      (fall (so-at m 'permissionMode') '')
+      opts
+      now
+  ==
+::  +session-title: the text of the first logged user turn, cut to 80
+::  characters; '' when there is none yet
+::
+++  session-title
+  |=  log=(list [seq=@ud =event:reins])
+  ^-  @t
+  =/  old  (flop log)                       ::  log is newest first
+  |-  ^-  @t
+  ?~  old  *@t
+  =/  e  event.i.old
+  =/  t=(unit @t)
+    ?.  ?=(%output -.e)  ~
+    =/  j  (de:json:html content.e)
+    ?.  ?=([~ %o *] j)  ~
+    (so-at p.u.j 'user')
+  ?~  t  $(old t.old)
+  (crip (tufa (scag 80 (tuba (trip u.t)))))
+::  +da-unix: @da to unix seconds (0 before the epoch)
+::
+++  da-unix
+  |=  d=@da
+  ^-  @ud
+  ?:  (lth d ~1970.1.1)  0
+  (div (sub d ~1970.1.1) ~s1)
+::  +en-session: one /x/sessions row. without meta (a session from
+::  before state-5 that has not moved since) the options are '' and
+::  the last activity is the start time.
+::
+++  en-session
+  |=  [s=session:reins m=(unit sess-meta:reins)]
+  ^-  json
+  =/  mt=sess-meta:reins  (fall m [*@t *@t *@t *@t created.s])
+  =/  active=@da  (max created.s active.mt)
+  :-  %o
+  %-  malt
+  ^-  (list [@t json])
+  :~  ['sid' (en-sid sid.s)]
+      ['host' [%s (scot %p host.s)]]
+      ['agentId' [%s `@t`agent-id.s]]
+      ['cwd' [%s cwd.s]]
+      ['status' [%s `@t`status.s]]
+      ['events' (numb:enjs:format next-seq.s)]
+      ['title' [%s (session-title log.s)]]
+      ['project' [%s project.mt]]
+      ['account' [%s account.mt]]
+      ['mode' [%s mode.mt]]
+      ['opts' [%s opts.mt]]
+      ['created' (numb:enjs:format (da-unix created.s))]
+      ['active' (numb:enjs:format (da-unix active))]
+  ==
 --

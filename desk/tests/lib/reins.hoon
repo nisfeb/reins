@@ -926,4 +926,65 @@
             (pairs:enjs:format ~[['ship' s+'~bud'] ['memFreeMb' ~]])
         ==
     !>  (~(get by p.j) 'scaffold')
+::
+::  session list (v018 part 1)
+::
+::  +start-meta: the start opts JSON yields project, account and mode;
+::  missing or garbage opts give empty values, never a crash
+++  test-start-meta-parses-opts
+  =/  o=@t  '{"account":"work","project":"personal/reins","permissionMode":"plan","model":"x"}'
+  ;:  weld
+    %+  expect-eq
+      !>  `sess-meta:sur`['personal/reins' 'work' 'plan' o ~2026.1.1]
+      !>  (start-meta:reins o ~2026.1.1)
+    %+  expect-eq
+      !>  `sess-meta:sur`[*@t *@t *@t '{}' ~2026.1.1]
+      !>  (start-meta:reins '{}' ~2026.1.1)
+    %+  expect-eq
+      !>  `sess-meta:sur`[*@t *@t *@t 'nope' ~2026.1.1]
+      !>  (start-meta:reins 'nope' ~2026.1.1)
+  ==
+::  +session-title: the first logged user turn (oldest first), cut to
+::  80 characters (not bytes); none gives ''
+++  test-session-title-first-user-turn
+  =/  long=@t  (crip (reap 100 'é'))
+  =/  log=(list [seq=@ud =event:sur])
+    :~  [3 %output (user-turn:reins 'second' 0)]
+        [2 %output '{"text":"hi"}']
+        [1 %output (user-turn:reins 'first turn' 1)]
+        [0 %status %running '']
+    ==
+  ;:  weld
+    (expect-eq !>('first turn') !>((session-title:reins log)))
+    (expect-eq !>('') !>((session-title:reins ~[[0 %output '{"text":"x"}']])))
+    %+  expect-eq
+      !>  (crip (reap 80 'é'))
+      !>  (session-title:reins ~[[0 %output (user-turn:reins long 0)]])
+  ==
+::  +en-session: a /x/sessions row carries the start options, title,
+::  times as unix seconds, and last activity (the start time without meta)
+++  test-en-session-row
+  =/  s=session:sur
+    :*  [~zod 0v1]  ~nec  ~.claude-code  '/p'  %running
+        (add ~1970.1.1 ~s100)  ~
+        ~[[0 %output (user-turn:reins 'fix it' 0)]]  1
+    ==
+  =/  m=sess-meta:sur  ['proj' 'work' 'auto' '{}' (add ~1970.1.1 ~s250)]
+  =/  row  (en-session:reins s `m)
+  =/  bare  (en-session:reins s ~)
+  ?>  ?=([%o *] row)
+  ?>  ?=([%o *] bare)
+  ;:  weld
+    (expect-eq !>(`[%s 'fix it']) !>((~(get by p.row) 'title')))
+    (expect-eq !>(`[%s 'proj']) !>((~(get by p.row) 'project')))
+    (expect-eq !>(`[%s 'work']) !>((~(get by p.row) 'account')))
+    (expect-eq !>(`[%s 'auto']) !>((~(get by p.row) 'mode')))
+    (expect-eq !>(`[%s '{}']) !>((~(get by p.row) 'opts')))
+    (expect-eq !>(`[%n '100']) !>((~(get by p.row) 'created')))
+    (expect-eq !>(`[%n '250']) !>((~(get by p.row) 'active')))
+    (expect-eq !>(`[%s 'running']) !>((~(get by p.row) 'status')))
+    (expect-eq !>(`[%s '~nec']) !>((~(get by p.row) 'host')))
+    (expect-eq !>(`[%n '100']) !>((~(get by p.bare) 'active')))
+    (expect-eq !>(`[%s '']) !>((~(get by p.bare) 'project')))
+  ==
 --

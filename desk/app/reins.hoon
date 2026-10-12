@@ -7,7 +7,7 @@
 /-  reins
 /+  lib=reins, default-agent, dbug
 |%
-+$  versioned-state  $%(state-0 state-1 state-2 state-3 state-4)
++$  versioned-state  $%(state-0 state-1 state-2 state-3 state-4 state-5)
 +$  state-0
   $:  %0
       allow=(set ship)
@@ -84,10 +84,30 @@
       own=host-report:reins
       reports=(map ship host-report:reins)
   ==
+::  state-5: each session's start options and last activity (sess-meta),
+::  for the client's session list. meta sits right after the tag so the
+::  rest is state-4's tail as is; a session without meta has empty values.
++$  state-5
+  $:  %5
+      meta=(map sid:reins sess-meta:reins)
+      allow=(set ship)
+      harness=?(%up %down)
+      inventory=(list agent-desc:reins)
+      hosted=(map sid:reins session:reins)
+      devices=(map ship device:reins)
+      mirrored=(map sid:reins session:reins)
+      pending=(map @uv [=ship sid=(unit sid:reins) deadline=@da])
+      task-host=(unit ship)
+      tick=(unit @dr)
+      tasks=(map task-id:reins task:reins)
+      tick-timer=(unit @da)
+      own=host-report:reins
+      reports=(map ship host-report:reins)
+  ==
 +$  card  card:agent:gall
 --
 %-  agent:dbug
-=|  state-4
+=|  state-5
 =*  state  -
 ^-  agent:gall
 =<
@@ -112,6 +132,8 @@
     on-init
   =/  spin=(list card)  [%pass /lick %arvo %l %spin /'reins.sock']~
   =.  state
+    ?:  ?=(%5 -.u.old)  u.old
+    =/  s4=state-4
     ?-    -.u.old
         %4  u.old
         %3
@@ -143,9 +165,10 @@
           ~  ~  ~  ~  *host-report:reins  ~
       ==
     ==
+    [%5 ~ +.s4]
   ::  older states never watched /report: subscribe on every known device
   =/  rewatch=(list card)
-    ?:  ?=(?(%3 %4) -.u.old)  ~
+    ?:  ?=(?(%3 %4 %5) -.u.old)  ~
     (turn ~(tap in ~(key by devices)) watch-report:hc)
   ::  re-arm the periodic loop across the upgrade. for %0/%2 this rests the
   ::  tracked deadline (if any) and waits afresh — exactly one timer. a %1 ship
@@ -254,17 +277,7 @@
     :-  %a
     %+  turn  all
     |=  [* s=session:reins]
-    ^-  json
-    :-  %o
-    %-  malt
-    ^-  (list [@t json])
-    :~  ['sid' (en-sid:lib sid.s)]
-        ['host' [%s (scot %p host.s)]]
-        ['agentId' [%s `@t`agent-id.s]]
-        ['cwd' [%s cwd.s]]
-        ['status' [%s `@t`status.s]]
-        ['events' (numb:enjs:format next-seq.s)]
-    ==
+    (en-session:lib s (~(get by meta) sid.s))
   ::
       [%x %tasks ~]
     :^  ~  ~  %json
@@ -566,8 +579,22 @@
       finished  fin
       status    ?:(?=(%status -.e) status.e status.u.cur)
     ==
-  :_  state(hosted (~(put by hosted) s new))
+  :_  state(hosted (~(put by hosted) s new), meta (touch-meta s))
   [%give %fact ~[(sess-path s)] %reins-update !>(upd)]~
+::  +touch-meta: a session moved now; one without meta gains empty values
+::
+++  touch-meta
+  |=  s=sid:reins
+  ^+  meta
+  =/  m=sess-meta:reins  (~(gut by meta) s [*@t *@t *@t *@t now.bowl])
+  (~(put by meta) s m(active now.bowl))
+::  +mode-meta: remember a requested permission mode as the session's mode
+::
+++  mode-meta
+  |=  [s=sid:reins mode=@t]
+  ^+  meta
+  ?.  (~(has by meta) s)  meta
+  (~(jab by meta) s |=(m=sess-meta:reins m(mode mode)))
 ::  +own-report: this ship's report, with its current agent list
 ::
 ++  own-report
@@ -748,6 +775,7 @@
       ~|  %harness-down  !!                ::  nack → controller sees failure
     =/  new=session:reins
       [sid.cmd our.bowl agent-id.cmd cwd.cmd %starting now.bowl ~ ~ 0]
+    =.  meta  (~(put by meta) sid.cmd (start-meta:lib opts.cmd now.bowl))
     :_  state(hosted (~(put by hosted) sid.cmd new))
     [(spit-req (en-harness-req:lib cmd))]~
   ::
@@ -758,6 +786,7 @@
     ?.  =(%up harness)
       ~|  %harness-down  !!
     =/  req=card  (spit-req (en-harness-req:lib cmd))
+    =?  meta  ?=(%set-mode -.cmd)  (mode-meta s mode.cmd)
     ?.  ?=(%send-turn -.cmd)  [~[req] state]
     ::  log the user's turn first, so it sits before the agent's reply
     =^  cards  state  (emit-event s [%output (user-turn:lib text.cmd (lent images.cmd))])
@@ -793,8 +822,10 @@
         [%pass [%timeout (scot %uv req-key) ~] %arvo %b %wait deadline]
     ==
   =.  pending  (~(put by pending) req-key [host.d `s deadline])
+  =?  meta  ?=(%set-mode -.cmd)  (mode-meta s mode.cmd)
   ?.  ?=(%start-session -.cmd)
     [cards state]
+  =.  meta  (~(put by meta) s (start-meta:lib opts.cmd now.bowl))
   =.  mirrored
     %+  ~(put by mirrored)  s
     [s host.d agent-id.cmd cwd.cmd %starting now.bowl ~ ~ 0]
@@ -821,6 +852,7 @@
       status    ?:(?=(%status -.event.upd) status.event.upd status.u.cur)
     ==
   =.  mirrored  (~(put by mirrored) sid.upd new)
+  =.  meta  (touch-meta sid.upd)
   ::  completion contract: a REMOTE loop session's output reaches the
   ::  task-host here, as a fact on its mirror.
   =^  dc  state  (check-task-done sid.upd event.upd)
@@ -875,7 +907,7 @@
     %-  ~(urn by tasks)
     |=  [* t=task:reins]
     ?:(=(`s session.t) t(session ~) t)
-  :_  state(mirrored (~(put by mirrored) s new))
+  :_  state(mirrored (~(put by mirrored) s new), meta (touch-meta s))
   :-  [%give %fact ~[(sess-path s)] %reins-update !>(upd)]
   task-cards
 ::  +check-task-done: completion contract — an %output event carrying
