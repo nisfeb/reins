@@ -50,6 +50,19 @@ data class SessionSummary(
 sealed interface OutputContent {
     data class Text(val text: String) : OutputContent
     data class ToolUse(val name: String, val input: String) : OutputContent
+    /**
+     * A tool call, `{"tool":{"id","name","input"}}`: [input] is the raw JSON
+     * object; [diff] is a unified diff for Edit/MultiEdit/Write.
+     */
+    data class Tool(
+        val id: String, val name: String, val input: String,
+        val diff: String? = null, val diffTruncated: Boolean = false,
+    ) : OutputContent
+    /** A tool's result, `{"toolResult":{"id","ok","text","truncated"}}`, folded into its [Tool] line. */
+    data class ToolResult(
+        val id: String, val ok: Boolean, val text: String, val truncated: Boolean,
+        val diff: String? = null, val diffTruncated: Boolean = false,
+    ) : OutputContent
     data class Raw(val json: String) : OutputContent
     /** The agent's current permission mode, reported as `{"mode":"..."}`. */
     data class Mode(val mode: String) : OutputContent

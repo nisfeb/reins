@@ -369,6 +369,8 @@ class LiveE2eTest {
                         is OutputContent.ToolUse -> "${c.name} ${c.input}"
                         is OutputContent.Mode -> "mode ${c.mode}"
                         is OutputContent.User -> c.text
+                        is OutputContent.Tool -> "${c.name} ${c.input}"
+                        is OutputContent.ToolResult -> c.text
                     }
                     if (text.contains(needle)) text else null
                 } else {

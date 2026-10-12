@@ -119,6 +119,38 @@ fun toolLine(name: String, input: String): String {
     return "⏺ $name($short)"
 }
 
+private const val TOOL_ARG_MAX = 80
+
+/** The input fields that best name what a tool call touches, in order of preference. */
+private val TOOL_ARG_KEYS = listOf("file_path", "notebook_path", "path", "command", "pattern", "url", "query", "description")
+
+/** `● Name main-argument`: the tool and the one input field that says what it acts on. */
+fun toolHeader(name: String, input: String): String {
+    val o = runCatching { kotlinx.serialization.json.Json.parseToJsonElement(input) as? kotlinx.serialization.json.JsonObject }.getOrNull()
+    val arg = TOOL_ARG_KEYS.firstNotNullOfOrNull { k ->
+        ((o?.get(k) as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content)?.takeIf { it.isNotBlank() }
+    }?.replace('\n', ' ') ?: return "● $name"
+    val short = if (arg.length > TOOL_ARG_MAX) arg.take(TOOL_ARG_MAX - 1) + "…" else arg
+    return "● $name $short"
+}
+
+enum class DiffKind { Add, Remove, Hunk, Context }
+
+fun diffKind(line: String): DiffKind = when {
+    line.startsWith("@@") -> DiffKind.Hunk
+    line.startsWith("+") -> DiffKind.Add
+    line.startsWith("-") -> DiffKind.Remove
+    else -> DiffKind.Context
+}
+
+/** Each tool call's result in [log], by tool id, so the call's line can fold it in. */
+fun toolResults(log: List<Pair<Long, SessionEvent>>): Map<String, OutputContent.ToolResult> =
+    log.mapNotNull { ((it.second as? SessionEvent.Output)?.content as? OutputContent.ToolResult) }.associateBy { it.id }
+
+/** The tool ids called in [log]: their results are shown under the call, not as lines. */
+private fun toolIds(log: List<Pair<Long, SessionEvent>>): Set<String> =
+    log.mapNotNull { ((it.second as? SessionEvent.Output)?.content as? OutputContent.Tool)?.id }.toSet()
+
 // ---------------------------------------------------------------------------
 // Terminal look
 // ---------------------------------------------------------------------------
@@ -131,6 +163,8 @@ private val TermBright = Color(0xFFF0F6FC)
 private val TermDim = Color(0xFF8B949E)
 private val TermAccent = Color(0xFF58A6FF)
 private val TermWarn = Color(0xFFD29922)
+private val TermAdd = Color(0xFF3FB950)
+private val TermRemove = Color(0xFFF85149)
 
 private fun TextStyle.mono() = copy(fontFamily = FontFamily.Monospace)
 
@@ -199,9 +233,13 @@ fun SessionScreen(
     val ask = state.pendingPermission
 
     val thumbs = thumbsForLog(state.log, sentTurns)
+    val results = toolResults(state.log)
+    val called = toolIds(state.log)
     val lines: List<Line> = buildList {
         var asked = false
         state.log.forEach { (seq, e) ->
+            val folded = ((e as? SessionEvent.Output)?.content as? OutputContent.ToolResult)?.id in called
+            if (folded) return@forEach
             if (e is SessionEvent.PermissionRequest && e.reqId == ask?.reqId) {
                 add(Line.Ask(e)); asked = true
             } else add(Line.Event(e, thumbs[seq].orEmpty()))
@@ -289,7 +327,7 @@ fun SessionScreen(
                     ) {
                         items(lines) { line ->
                             when (line) {
-                                is Line.Event -> EventLine(line.event, line.thumbs)
+                                is Line.Event -> EventLine(line.event, line.thumbs, results)
                                 is Line.Sending -> MessageRow(rawCopyItems(line.text)) {
                                     Column {
                                         Text("› ${line.text}  sending…", color = TermDim,
@@ -536,7 +574,11 @@ private fun AskLine(req: SessionEvent.PermissionRequest, onAnswer: (String, Bool
 }
 
 @Composable
-private fun EventLine(event: SessionEvent, thumbs: List<PendingImage> = emptyList()) {
+private fun EventLine(
+    event: SessionEvent,
+    thumbs: List<PendingImage> = emptyList(),
+    results: Map<String, OutputContent.ToolResult> = emptyMap(),
+) {
     when (event) {
         is SessionEvent.Output -> when (val c = event.content) {
             is OutputContent.User -> MessageRow(rawCopyItems(c.text)) {
@@ -550,6 +592,11 @@ private fun EventLine(event: SessionEvent, thumbs: List<PendingImage> = emptyLis
             is OutputContent.ToolUse -> MessageRow(listOf("Copy" to "${c.name}: ${c.input}")) {
                 DimLine(toolLine(c.name, c.input))
             }
+            is OutputContent.Tool -> ToolLine(c, results[c.id])
+            // a result whose call is not in the log
+            is OutputContent.ToolResult -> MessageRow(listOf("Copy" to c.text)) {
+                DimLine("  ⎿ ${c.text.lineSequence().firstOrNull().orEmpty()}")
+            }
             is OutputContent.Mode -> DimLine("· mode: ${modeLabel(c.mode)}")
             is OutputContent.Raw -> MessageRow(listOf("Copy" to c.json)) { DimLine("· ${c.json}") }
         }
@@ -557,6 +604,55 @@ private fun EventLine(event: SessionEvent, thumbs: List<PendingImage> = emptyLis
         is SessionEvent.PermissionRequest -> DimLine("? ${event.tool} wants to run: ${event.input}")
         is SessionEvent.Unknown -> DimLine("· unknown event")
     }
+}
+
+/**
+ * A tool call as one dim `● Name arg` line, collapsed. A tap or click
+ * opens its diff (Edit/MultiEdit/Write) or its result; a failed result
+ * shows in the warning color.
+ */
+@Composable
+private fun ToolLine(tool: OutputContent.Tool, result: OutputContent.ToolResult?) {
+    var open by remember(tool.id) { mutableStateOf(false) }
+    val diff = result?.diff ?: tool.diff
+    val diffCut = if (result?.diff != null) result.diffTruncated else tool.diffTruncated
+    val copy = listOf("Copy" to "${tool.name}: ${tool.input}") +
+        (result?.let { listOf("Copy result" to it.text) } ?: emptyList())
+    MessageRow(copy) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(modifier = Modifier.fillMaxWidth().clickable { open = !open }) {
+                Text(if (open) "▾ " else "▸ ", color = TermDim, style = MaterialTheme.typography.bodySmall)
+                Text(toolHeader(tool.name, tool.input), color = if (result?.ok == false) TermWarn else TermDim,
+                    style = MaterialTheme.typography.bodySmall)
+            }
+            if (open) {
+                Column(modifier = Modifier.padding(start = 16.dp, top = 2.dp)) {
+                    if (diff != null) DiffView(diff, diffCut)
+                    if (result != null && (diff == null || !result.ok)) {
+                        Text(result.text, color = if (result.ok) TermFg else TermWarn,
+                            style = MaterialTheme.typography.bodySmall)
+                        if (result.truncated) DimLine("… truncated")
+                    }
+                    if (diff == null && result == null) DimLine("(no result yet)")
+                }
+            }
+        }
+    }
+}
+
+/** A unified diff, a line at a time: + green, - red, @@ dim. */
+@Composable
+private fun DiffView(diff: String, truncated: Boolean) {
+    diff.lines().forEach { line ->
+        val color = when (diffKind(line)) {
+            DiffKind.Add -> TermAdd
+            DiffKind.Remove -> TermRemove
+            DiffKind.Hunk -> TermDim
+            DiffKind.Context -> TermFg
+        }
+        Text(line, color = color, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
+    }
+    if (truncated) DimLine("… diff truncated")
 }
 
 @Composable

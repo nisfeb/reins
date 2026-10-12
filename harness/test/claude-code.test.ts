@@ -163,3 +163,72 @@ test('setMode before the query exists is applied when it is created', async () =
   assert.ok(ev.some(([k, e]) => k === 'output' && e.content === JSON.stringify({ mode: 'plan' })));
   s.kill();
 });
+
+function toolQuery(messages: any[]) {
+  return ({ prompt }: any) => (async function* () {
+    for await (const _m of prompt) { for (const m of messages) yield m; return; }
+  })();
+}
+
+async function outputsOf(messages: any[]) {
+  const s = new ClaudeCodeDriver(accounts, toolQuery(messages) as any).start(sid, 'claude-code', '/tmp', '{}');
+  const ev = collect(s);
+  s.send('go');
+  await sleep(50);
+  return ev.filter(([k]) => k === 'output').map(([, e]) => JSON.parse(e.content));
+}
+
+test('tool calls and results are structured blocks', async () => {
+  const out = await outputsOf([
+    { type: 'assistant', message: { content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'ls' } }] } },
+    { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: 'a\nb' }] } },
+    { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't2', is_error: true,
+      content: [{ type: 'text', text: 'boom' }] }] } },
+  ]);
+  assert.deepEqual(out.find(o => o.tool), { tool: { id: 't1', name: 'Bash', input: { command: 'ls' } } });
+  assert.deepEqual(out.filter(o => o.toolResult).map(o => o.toolResult), [
+    { id: 't1', ok: true, text: 'a\nb', truncated: false },
+    { id: 't2', ok: false, text: 'boom', truncated: false },
+  ]);
+  assert.ok(!out.some(o => o.toolUse));
+});
+
+test('a long tool result is cut to 4 KB and flagged', async () => {
+  const out = await outputsOf([
+    { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: 'é'.repeat(5000) }] } },
+  ]);
+  const r = out.find(o => o.toolResult).toolResult;
+  assert.equal(r.truncated, true);
+  assert.ok(Buffer.byteLength(r.text) <= 4096);
+  assert.ok(!r.text.includes('�'));
+});
+
+test('Edit, MultiEdit and Write carry a unified diff', async () => {
+  const out = await outputsOf([
+    { type: 'assistant', message: { content: [
+      { type: 'tool_use', id: 'e', name: 'Edit', input: { file_path: '/p/a.ts', old_string: 'x\ny', new_string: 'x\nz' } },
+      { type: 'tool_use', id: 'm', name: 'MultiEdit', input: { file_path: '/p/b.ts',
+        edits: [{ old_string: 'a', new_string: 'b' }, { old_string: 'c', new_string: 'd' }] } },
+      { type: 'tool_use', id: 'w', name: 'Write', input: { file_path: '/p/c.ts', content: 'new' } },
+    ] } },
+    { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'w', content: 'ok' }] },
+      tool_use_result: { type: 'update', originalFile: 'old' } },
+  ]);
+  const tools = out.filter(o => o.tool).map(o => o.tool);
+  assert.equal(tools[0].diff, '@@ -1,2 +1,2 @@\n x\n-y\n+z');
+  assert.equal(tools[1].diff, '@@ -1,1 +1,1 @@\n-a\n+b\n@@ -1,1 +1,1 @@\n-c\n+d');
+  assert.equal(tools[2].diff, '@@ -0,0 +1,1 @@\n+new');
+  // the result knows what the file held before the write
+  assert.equal(out.find(o => o.toolResult).toolResult.diff, '@@ -1,1 +1,1 @@\n-old\n+new');
+  assert.ok(!('diffTruncated' in tools[0]));
+});
+
+test('long strings in a tool input are clipped', async () => {
+  const out = await outputsOf([
+    { type: 'assistant', message: { content: [
+      { type: 'tool_use', id: 'w', name: 'Write', input: { file_path: '/p/c.ts', content: 'x'.repeat(10000) } }] } },
+  ]);
+  const t = out.find(o => o.tool).tool;
+  assert.equal(t.input.file_path, '/p/c.ts');
+  assert.ok(t.input.content.length <= 2049 && t.input.content.endsWith('…'));
+});

@@ -6,6 +6,7 @@ import { query, type SDKUserMessage, type PermissionResult } from '@anthropic-ai
 import type { Driver, DriverSession } from '../driver.js';
 import { isMode, type AgentDescriptor, type Image, type Sid } from '../envelope.js';
 import type { Account } from '../config.js';
+import { unifiedDiff } from '../diff.js';
 
 type QueryFn = typeof query;
 
@@ -48,6 +49,8 @@ class ClaudeCodeSession implements DriverSession {
     input: Record<string, unknown>;
   }>();
   private permSeq = 0;
+  // tool calls by id, so a Write's result can diff against the old file
+  private toolInputs = new Map<string, { name: string; input: any }>();
   private killed = false;
   private preamble = '';
   private firstSent = false;
@@ -109,9 +112,18 @@ class ClaudeCodeSession implements DriverSession {
             if (block.type === 'text') {
               this.events.emit('output', { content: JSON.stringify({ text: block.text }) });
             } else if (block.type === 'tool_use') {
+              this.toolInputs.set(block.id, { name: block.name, input: block.input });
               this.events.emit('output', { content: JSON.stringify({
-                toolUse: { name: block.name, input: summarize(block.input) } }) });
+                tool: { id: block.id, name: block.name, input: clip(block.input), ...toolDiff(block.name, block.input) } }) });
             }
+          }
+        } else if (message.type === 'user') {
+          const content = (message as any).message?.content;
+          if (!Array.isArray(content)) continue;
+          for (const block of content) {
+            if (block?.type !== 'tool_result') continue;
+            this.events.emit('output', { content: JSON.stringify({
+              toolResult: this.toolResult(block, (message as any).tool_use_result) }) });
           }
         } else if (message.type === 'result') {
           const ok = message.subtype === 'success';
@@ -156,6 +168,22 @@ class ClaudeCodeSession implements DriverSession {
         ...(Number.isFinite(resets) ? { resetsAt: resets / 1000 } : {}),
       } });
     }
+  }
+
+  private toolResult(block: any, structured: any): Record<string, unknown> {
+    const raw = typeof block.content === 'string' ? block.content
+      : Array.isArray(block.content)
+        ? block.content.filter((c: any) => c?.type === 'text').map((c: any) => c.text).join('\n')
+        : '';
+    const { text, truncated } = cutBytes(raw, RESULT_MAX_BYTES);
+    const call = this.toolInputs.get(block.tool_use_id);
+    this.toolInputs.delete(block.tool_use_id);
+    const out: Record<string, unknown> = { id: block.tool_use_id, ok: block.is_error !== true, text, truncated };
+    // the call's diff was against an empty file; the result knows the old one
+    if (call?.name === 'Write' && typeof structured?.originalFile === 'string' && typeof call.input?.content === 'string') {
+      Object.assign(out, diffFields(structured.originalFile, call.input.content));
+    }
+    return out;
   }
 
   private requestPermission(toolName: string, input: Record<string, unknown>): Promise<PermissionResult> {
@@ -210,9 +238,46 @@ class ClaudeCodeSession implements DriverSession {
   }
 }
 
-function summarize(input: unknown): string {
-  const s = JSON.stringify(input) ?? '';
-  return s.length > 400 ? `${s.slice(0, 400)}…` : s;
+const RESULT_MAX_BYTES = 4096;
+const INPUT_STRING_MAX = 2048;
+
+// a tool input as shown: long strings (a Write's content) shortened
+function clip(x: unknown): unknown {
+  if (typeof x === 'string') return x.length > INPUT_STRING_MAX ? `${x.slice(0, INPUT_STRING_MAX)}…` : x;
+  if (Array.isArray(x)) return x.map(clip);
+  if (x && typeof x === 'object') return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, clip(v)]));
+  return x;
+}
+const DIFF_MAX_LINES = 200;
+
+// cut to at most max UTF-8 bytes, never mid-character
+function cutBytes(s: string, max: number): { text: string; truncated: boolean } {
+  const buf = Buffer.from(s, 'utf8');
+  if (buf.length <= max) return { text: s, truncated: false };
+  let end = max;
+  while (end > 0 && (buf[end] & 0xc0) === 0x80) end--;
+  return { text: buf.subarray(0, end).toString('utf8'), truncated: true };
+}
+
+function diffFields(oldText: string, newText: string): { diff: string; diffTruncated?: true } {
+  const { diff, truncated } = unifiedDiff(oldText, newText, DIFF_MAX_LINES);
+  return truncated ? { diff, diffTruncated: true } : { diff };
+}
+
+// Edit/MultiEdit/Write calls carry a diff of what they change
+function toolDiff(name: string, input: any): { diff?: string; diffTruncated?: true } {
+  if (!input || typeof input !== 'object') return {};
+  const str = (x: unknown) => (typeof x === 'string' ? x : '');
+  if (name === 'Edit') return diffFields(str(input.old_string), str(input.new_string));
+  if (name === 'Write') return diffFields('', str(input.content));
+  if (name === 'MultiEdit' && Array.isArray(input.edits)) {
+    const parts = input.edits.map((e: any) => unifiedDiff(str(e?.old_string), str(e?.new_string), DIFF_MAX_LINES).diff)
+      .filter((d: string) => d);
+    const all = parts.join('\n').split('\n');
+    const diff = all.slice(0, DIFF_MAX_LINES).join('\n');
+    return all.length > DIFF_MAX_LINES ? { diff, diffTruncated: true } : { diff };
+  }
+  return {};
 }
 
 export class ClaudeCodeDriver implements Driver {

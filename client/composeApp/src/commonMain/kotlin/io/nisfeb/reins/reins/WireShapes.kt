@@ -170,6 +170,20 @@ private fun parseOutputContent(content: String): OutputContent {
         val input = tool["input"].asStr()
         if (name != null && input != null) return OutputContent.ToolUse(name, input)
     }
+    (o["tool"] as? JsonObject)?.let { t ->
+        val id = t["id"].asStr(); val name = t["name"].asStr()
+        if (id != null && name != null) return OutputContent.Tool(
+            id, name, (t["input"] ?: JsonObject(emptyMap())).toString(),
+            t["diff"].asStr(), t["diffTruncated"].asBool() == true,
+        )
+    }
+    (o["toolResult"] as? JsonObject)?.let { r ->
+        val id = r["id"].asStr(); val ok = r["ok"].asBool()
+        if (id != null && ok != null) return OutputContent.ToolResult(
+            id, ok, r["text"].asStr() ?: "", r["truncated"].asBool() == true,
+            r["diff"].asStr(), r["diffTruncated"].asBool() == true,
+        )
+    }
     return OutputContent.Raw(content)
 }
 
