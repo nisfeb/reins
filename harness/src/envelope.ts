@@ -10,7 +10,14 @@ export type ShipRequest =
   | { action: 'start'; sid: Sid; agentId: string; cwd: string; opts: string }
   | { action: 'send'; sid: Sid; text: string }
   | { action: 'permission'; sid: Sid; reqId: string; verdict: 'allow' | 'deny' }
-  | { action: 'kill'; sid: Sid };
+  | { action: 'kill'; sid: Sid }
+  | { action: 'mode'; sid: Sid; mode: string };
+
+// the permission modes reins offers (never bypassPermissions or dontAsk)
+export const MODES = ['default', 'auto', 'acceptEdits', 'plan'] as const;
+export function isMode(x: unknown): x is string {
+  return typeof x === 'string' && (MODES as readonly string[]).includes(x);
+}
 
 export type HarnessEvent =
   | { type: 'hello'; version: 1; drivers: string[]; agents: AgentDescriptor[]; live: Sid[] }
@@ -54,6 +61,9 @@ function parseReq(body: unknown): ShipRequest | null {
       return { action: 'permission', sid, reqId: b.reqId, verdict: b.verdict };
     case 'kill':
       return { action: 'kill', sid };
+    case 'mode':
+      if (!isMode(b.mode)) return null;
+      return { action: 'mode', sid, mode: b.mode };
     default:
       return null;
   }

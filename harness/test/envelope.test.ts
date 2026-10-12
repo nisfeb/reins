@@ -42,3 +42,15 @@ test('encodes an output event round-trippably', () => {
   // events are not reqs — decodeMessage returns {event} for kind:'event'
   assert.ok(got && 'event' in got && ((got as unknown as { event: { type: string } }).event.type === 'output'));
 });
+
+test('decodes a mode request for the four offered modes only', () => {
+  const sid = { controller: '~zod', key: '0v1' };
+  for (const mode of ['default', 'auto', 'acceptEdits', 'plan']) {
+    const got = decodeMessage(shipFrame({ v: 1, id: 'm', kind: 'req', body: { action: 'mode', sid, mode } }));
+    assert.deepEqual(got, { id: 'm', req: { action: 'mode', sid, mode } });
+  }
+  for (const mode of ['bypassPermissions', 'dontAsk', 'Auto', 7, undefined]) {
+    const got = decodeMessage(shipFrame({ v: 1, id: 'm', kind: 'req', body: { action: 'mode', sid, mode } }));
+    assert.ok(got && 'error' in got, String(mode));
+  }
+});

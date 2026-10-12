@@ -97,3 +97,49 @@ test('unknown account fails the session', async () => {
   await sleep(20);
   assert.ok(ev.some(([k, e]) => k === 'status' && e.status === 'failed' && e.detail.includes('nope')));
 });
+
+function modeQuery(seen: any[], modes: string[]) {
+  return ({ prompt, options }: any) => {
+    seen.push(options);
+    const gen: any = (async function* () {
+      for await (const _m of prompt) { yield { type: 'result', subtype: 'success' }; }
+    })();
+    gen.setPermissionMode = async (m: string) => { modes.push(m); };
+    return gen;
+  };
+}
+
+test('permissionMode from opts reaches the query and is reported', async () => {
+  const seen: any[] = [];
+  const s = new ClaudeCodeDriver(accounts, modeQuery(seen, []) as any)
+    .start(sid, 'claude-code', '/tmp', JSON.stringify({ permissionMode: 'acceptEdits' }));
+  const ev = collect(s);
+  await sleep(20);
+  assert.equal(seen[0].permissionMode, 'acceptEdits');
+  assert.equal(typeof seen[0].canUseTool, 'function');
+  assert.ok(ev.some(([k, e]) => k === 'output' && e.content === JSON.stringify({ mode: 'acceptEdits' })));
+  s.kill();
+});
+
+test('permissionMode defaults to default; never bypass', async () => {
+  const seen: any[] = [];
+  const a = new ClaudeCodeDriver(accounts, modeQuery(seen, []) as any).start(sid, 'claude-code', '/tmp', '{}');
+  const b = new ClaudeCodeDriver(accounts, modeQuery(seen, []) as any)
+    .start(sid, 'claude-code', '/tmp', JSON.stringify({ permissionMode: 'bypassPermissions' }));
+  await sleep(20);
+  assert.equal(seen[0].permissionMode, 'default');
+  assert.equal(seen[1].permissionMode, 'default');
+  a.kill(); b.kill();
+});
+
+test('setMode calls setPermissionMode and reports the new mode', async () => {
+  const modes: string[] = [];
+  const s = new ClaudeCodeDriver(accounts, modeQuery([], modes) as any).start(sid, 'claude-code', '/tmp', '{}');
+  const ev = collect(s);
+  await sleep(20);
+  s.setMode!('auto');
+  await sleep(20);
+  assert.deepEqual(modes, ['auto']);
+  assert.equal(ev.filter(([k]) => k === 'output').at(-1)[1].content, JSON.stringify({ mode: 'auto' }));
+  s.kill();
+});

@@ -51,3 +51,28 @@ test('a throwing factory becomes a failed status', async () => {
   assert.equal(st[0].status, 'failed');
   assert.match(st[0].detail, /nope/);
 });
+
+test('setMode is buffered until ready, then forwarded', async () => {
+  const f = fake();
+  const calls = f.calls;
+  (f.s as any).setMode = (m: string) => calls.push(`mode ${m}`);
+  let resolve!: (s: any) => void;
+  const d = new DeferredSession(new Promise(r => { resolve = r; }));
+  d.send('a'); d.setMode('plan');
+  assert.deepEqual(calls, []);
+  resolve(() => f.s);
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual(calls, ['send a', 'mode plan']);
+  d.setMode('auto');
+  assert.deepEqual(calls, ['send a', 'mode plan', 'mode auto']);
+});
+
+test('setMode on a real session without modes says so', async () => {
+  const f = fake();
+  const d = new DeferredSession(Promise.resolve(() => f.s));
+  const out: any[] = [];
+  d.events.on('output', e => out.push(e));
+  await new Promise(r => setImmediate(r));
+  d.setMode('auto');
+  assert.deepEqual(out, [{ content: JSON.stringify({ text: 'this agent has no permission modes' }) }]);
+});

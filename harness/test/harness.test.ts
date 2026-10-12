@@ -242,3 +242,48 @@ test('non-object opts JSON is treated as empty', async () => {
   assert.ok(events(f.ship).some(e => e.type === 'status' && e.status === 'running'));
   await f.done();
 });
+
+test('mode → setMode on the session; no setMode → a note; unknown sid → error', async () => {
+  const ship = new FakeShip();
+  await ship.listen();
+  const modes: string[] = [];
+  const moded: Driver = {
+    type: 'moded',
+    discover: () => Promise.resolve([{ id: 'moded', type: 'moded', name: 'Moded', meta: '{}' }]),
+    start: () => ({ events: new EventEmitter(), send() {}, answerPermission() {}, kill() {},
+      setMode: (m: string) => { modes.push(m); } }),
+  };
+  const harness = new Harness(ship.sockPath, [new EchoDriver(), moded], { reconnectMs: 50 });
+  await harness.start();
+  await sleep(150);
+  const other = { controller: '~zod', key: '0v10' };
+  ship.sendReq('m1', { action: 'start', sid, agentId: 'moded', cwd: '/tmp', opts: '{}' });
+  ship.sendReq('m2', { action: 'start', sid: other, agentId: 'echo', cwd: '/tmp', opts: '{}' });
+  await sleep(100);
+  ship.sendReq('m3', { action: 'mode', sid, mode: 'plan' });
+  await sleep(100);
+  assert.deepEqual(modes, ['plan']);
+  ship.sendReq('m4', { action: 'mode', sid: { controller: '~zod', key: '0v77' }, mode: 'plan' });
+  await sleep(100);
+  assert.ok(events(ship).some(e => e.type === 'error' && e.reqId === 'm4'));
+  await harness.stop(); await ship.close();
+
+  // a session without setMode: the harness answers with a note
+  const ship2 = new FakeShip();
+  await ship2.listen();
+  const plain: Driver = {
+    type: 'plain',
+    discover: () => Promise.resolve([{ id: 'plain', type: 'plain', name: 'Plain', meta: '{}' }]),
+    start: () => ({ events: new EventEmitter(), send() {}, answerPermission() {}, kill() {} }),
+  };
+  const h2 = new Harness(ship2.sockPath, [plain], { reconnectMs: 50 });
+  await h2.start();
+  await sleep(150);
+  ship2.sendReq('p1', { action: 'start', sid, agentId: 'plain', cwd: '/tmp', opts: '{}' });
+  await sleep(100);
+  ship2.sendReq('p2', { action: 'mode', sid, mode: 'auto' });
+  await sleep(100);
+  assert.ok(events(ship2).some(e => e.type === 'output' && e.sid.key === '0v9'
+    && e.content === JSON.stringify({ text: 'this agent has no permission modes' })));
+  await h2.stop(); await ship2.close();
+});

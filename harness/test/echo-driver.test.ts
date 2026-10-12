@@ -25,6 +25,7 @@ test('start → running; send → echo output + turn done', async () => {
   await Promise.resolve();
   assert.deepEqual(got, [
     { ev: 'status', payload: { status: 'running', detail: '' } },
+    { ev: 'output', payload: { content: JSON.stringify({ mode: 'default' }) } },
     { ev: 'output', payload: { content: JSON.stringify({ text: 'echo: hello there' }) } },
     { ev: 'status', payload: { status: 'running', detail: 'turn done' } },
   ]);
@@ -78,4 +79,18 @@ test('REINS_ECHO_USAGE=1 emits a fixed usage event for opts.account', async () =
     assert.equal(got[0].account, 'work');
     assert.equal(got[0].info.utilization, 0.25);
   } finally { delete process.env.REINS_ECHO_USAGE; }
+});
+
+test('echo reports its initial mode and echoes setMode', async () => {
+  const s = new EchoDriver().start(sid, 'echo', '/tmp', JSON.stringify({ permissionMode: 'plan' }));
+  const got = collect(s);
+  await Promise.resolve();
+  assert.deepEqual(got[1], { ev: 'output', payload: { content: JSON.stringify({ mode: 'plan' }) } });
+  s.setMode!('auto');
+  await Promise.resolve();
+  assert.deepEqual(got.at(-1), { ev: 'output', payload: { content: JSON.stringify({ mode: 'auto' }) } });
+  const d = new EchoDriver().start(sid, 'echo', '/tmp', '{}');
+  const g2 = collect(d);
+  await Promise.resolve();
+  assert.deepEqual(g2[1], { ev: 'output', payload: { content: JSON.stringify({ mode: 'default' }) } });
 });

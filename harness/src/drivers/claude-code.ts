@@ -4,7 +4,7 @@
 import { EventEmitter } from 'node:events';
 import { query, type SDKUserMessage, type PermissionResult } from '@anthropic-ai/claude-agent-sdk';
 import type { Driver, DriverSession } from '../driver.js';
-import type { AgentDescriptor, Sid } from '../envelope.js';
+import { isMode, type AgentDescriptor, type Sid } from '../envelope.js';
 import type { Account } from '../config.js';
 
 type QueryFn = typeof query;
@@ -51,6 +51,7 @@ class ClaudeCodeSession implements DriverSession {
   private killed = false;
   private preamble = '';
   private firstSent = false;
+  private query: { setPermissionMode?: (m: any) => Promise<void> } | null = null;
 
   constructor(cwd: string, opts: string, private accounts: Account[], private queryFn: QueryFn) {
     let parsed: Record<string, unknown> = {};
@@ -71,12 +72,13 @@ class ClaudeCodeSession implements DriverSession {
         return;
       }
       const extraEnv = (opts.env && typeof opts.env === 'object') ? opts.env as Record<string, string> : {};
+      const mode = isMode(opts.permissionMode) ? opts.permissionMode : 'default';
       const response = this.queryFn({
         prompt: this.input,
         options: {
           cwd: cwd || process.cwd(),
           abortController: this.abort,
-          permissionMode: 'default',
+          permissionMode: mode as 'default',
           env: { ...process.env, ...extraEnv, CLAUDE_CONFIG_DIR: account.configDir },
           ...(typeof opts.resume === 'string' ? { resume: opts.resume } : {}),
           ...(typeof opts.model === 'string' ? { model: opts.model } : {}),
@@ -84,7 +86,9 @@ class ClaudeCodeSession implements DriverSession {
             this.requestPermission(toolName, input),
         },
       });
+      this.query = response as any;
       this.events.emit('status', { status: 'running', detail: '' });
+      this.events.emit('output', { content: JSON.stringify({ mode }) });
       for await (const message of response) {
         if (message.type === 'system' && (message as any).subtype === 'init') {
           this.events.emit('output', { content: JSON.stringify({ claudeSession: (message as any).session_id }) });
@@ -179,6 +183,13 @@ class ClaudeCodeSession implements DriverSession {
     pending.resolve(verdict === 'allow'
       ? { behavior: 'allow', updatedInput: pending.input }
       : { behavior: 'deny', message: 'denied via reins' });
+  }
+
+  setMode(mode: string): void {
+    if (!isMode(mode) || !this.query?.setPermissionMode) return;
+    this.query.setPermissionMode(mode).then(
+      () => this.events.emit('output', { content: JSON.stringify({ mode }) }),
+      (err) => this.events.emit('output', { content: JSON.stringify({ text: `mode change failed: ${String(err)}` }) }));
   }
 
   kill(): void {

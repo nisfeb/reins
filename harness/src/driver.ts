@@ -14,6 +14,8 @@ export interface DriverSession {
   send(text: string): void;
   answerPermission(reqId: string, verdict: 'allow' | 'deny'): void;
   kill(): void;
+  // switch the permission mode of a live session; absent when the agent has none
+  setMode?(mode: string): void;
   readonly events: EventEmitter;
 }
 
@@ -22,5 +24,8 @@ export interface Driver {
   discover(): Promise<AgentDescriptor[]>;
   start(sid: Sid, agentId: string, cwd: string, opts: string): DriverSession;
 }
+
+// output content for a mode request to an agent without permission modes
+export const NO_MODES = JSON.stringify({ text: 'this agent has no permission modes' });
 
 export function sidKey(sid: Sid): string { return `${sid.controller}/${sid.key}`; }

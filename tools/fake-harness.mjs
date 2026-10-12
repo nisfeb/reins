@@ -47,6 +47,11 @@ function handle(noun) {
   switch (b.action) {
     case 'start':
       sendEvent({ type: 'status', sid: b.sid, status: 'running', detail: '' });
+      {
+        let mode = 'default';
+        try { const o = JSON.parse(b.opts); if (typeof o.permissionMode === 'string') mode = o.permissionMode; } catch { /* echo */ }
+        sendEvent({ type: 'output', sid: b.sid, content: JSON.stringify({ mode }) });
+      }
       break;
     case 'send':
       if (b.text.includes('permit')) {
@@ -64,6 +69,9 @@ function handle(noun) {
       break;
     case 'kill':
       sendEvent({ type: 'status', sid: b.sid, status: 'killed', detail: '' });
+      break;
+    case 'mode':
+      sendEvent({ type: 'output', sid: b.sid, content: JSON.stringify({ mode: b.mode }) });
       break;
   }
 }

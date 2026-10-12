@@ -1,7 +1,7 @@
 // Deterministic test agent — behavior mirrors tools/fake-harness.mjs exactly.
 import { EventEmitter } from 'node:events';
 import type { Driver, DriverSession } from '../driver.js';
-import type { AgentDescriptor, Sid } from '../envelope.js';
+import { isMode, type AgentDescriptor, type Sid } from '../envelope.js';
 
 class EchoSession implements DriverSession {
   readonly events = new EventEmitter();
@@ -11,6 +11,9 @@ class EchoSession implements DriverSession {
   constructor(opts: string) {
     queueMicrotask(() => {
       this.events.emit('status', { status: 'running', detail: '' });
+      let mode = 'default';
+      try { const o = JSON.parse(opts); if (isMode(o.permissionMode)) mode = o.permissionMode; } catch { /* echo */ }
+      this.events.emit('output', { content: JSON.stringify({ mode }) });
       if (process.env.REINS_ECHO_USAGE === '1') {
         let account = 'echo';
         try { const o = JSON.parse(opts); if (typeof o.account === 'string') account = o.account; } catch { /* echo */ }
@@ -36,6 +39,10 @@ class EchoSession implements DriverSession {
     if (this.dead) return;
     queueMicrotask(() =>
       this.events.emit('output', { content: JSON.stringify({ text: `permission ${verdict} received` }) }));
+  }
+  setMode(mode: string): void {
+    if (this.dead) return;
+    queueMicrotask(() => this.events.emit('output', { content: JSON.stringify({ mode }) }));
   }
   kill(): void {
     if (this.dead) return;
