@@ -65,6 +65,7 @@ fun searchText(e: SessionEvent, results: Map<String, OutputContent.ToolResult>, 
         is OutputContent.Raw -> "· ${c.json}"
         is OutputContent.Subagent -> subagentLine(c)
         is OutputContent.Usage -> ""
+        is OutputContent.Commands -> "" // hidden from the transcript
     }
     is SessionEvent.Status -> "· ${e.detail.ifBlank { e.status }}"
     is SessionEvent.PermissionRequest -> ""
