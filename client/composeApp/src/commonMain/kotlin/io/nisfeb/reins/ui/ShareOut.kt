@@ -67,7 +67,14 @@ private fun toolBlock(name: String, input: String, diff: String?, result: Output
     return inner.joinToString("\n\n")
 }
 
-private fun clip(s: String): String = if (s.length <= EXPORT_CLIP) s else s.take(EXPORT_CLIP).trimEnd() + "\n… (clipped)"
+private fun clip(s: String): String = clipExport(s)
+
+/** [s] cut at [EXPORT_CLIP] characters, never between the two halves of one character. */
+fun clipExport(s: String): String {
+    if (s.length <= EXPORT_CLIP) return s
+    val end = if (s[EXPORT_CLIP - 1].isHighSurrogate()) EXPORT_CLIP - 1 else EXPORT_CLIP
+    return s.take(end).trimEnd() + "\n… (clipped)"
+}
 
 /** [s] in a code fence longer than any run of backticks inside it. */
 private fun fenced(s: String, lang: String): String {
@@ -80,6 +87,9 @@ private fun htmlEscape(s: String) = s.replace("&", "&amp;").replace("<", "&lt;")
 
 /** Sharing text out of the app: the share sheet, a file, or (where neither) the clipboard. */
 interface ShareOut {
+    /** What went wrong with the last share or save, to show; null when nothing did. */
+    val failure: kotlinx.coroutines.flow.StateFlow<String?>
+    fun clearFailure()
     /** Hand [text] to the platform's share sheet; desktop copies it. */
     fun share(subject: String, text: String)
     /** Save [text] as a file named [fileName] where the user picks. */

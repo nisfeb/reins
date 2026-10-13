@@ -12,6 +12,7 @@ import io.nisfeb.reins.reins.SessionUiState
 import io.nisfeb.reins.ui.DetailRow
 import io.nisfeb.reins.ui.SessionScreen
 import io.nisfeb.reins.ui.sessionMarkdown
+import io.nisfeb.reins.ui.clipExport
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.Timeout
@@ -117,6 +118,16 @@ _resumed after a restart_
             0L to out(OutputContent.Tool("t", "Bash", "{}")), 1L to out(OutputContent.ToolResult("t", true, big, truncated = false))))
         assertTrue("… (clipped)" in md)
         assertTrue(md.length < 3_000)
+    }
+
+    @Test
+    fun clippingNeverSplitsACharacter() {
+        // a run of emoji (each a surrogate pair) across the clip point
+        val s = "a" + "😀".repeat(1_500)
+        val c = clipExport(s)
+        val body = c.substringBefore("\n… (clipped)")
+        assertTrue(body.isNotEmpty() && !Character.isHighSurrogate(body.last()), "ends mid-pair")
+        assertEquals(body.codePoints().toArray().size * 2 - 1, body.length)
     }
 
     @Test

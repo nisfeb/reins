@@ -501,6 +501,13 @@ fun SessionScreen(
                     }
                 }
             }
+            shareOut.failure.collectAsState().value?.let { msg ->
+                LaunchedEffect(msg) { kotlinx.coroutines.delay(6_000); shareOut.clearFailure() }
+                Surface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
+                    Text(msg, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelSmall)
+                }
+            }
             if (state.reconnecting) {
                 Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
                     Text("reconnecting…", modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
