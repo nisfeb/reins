@@ -203,6 +203,11 @@ private fun LoggedIn(
     // Android back walks the app's own stack; only home lets it leave the app.
     // Screens with steps of their own (New session's project pick) handle it first.
     PlatformBackHandler(enabled = afterBack(backStack) != null) { pop() }
+    // a fresh session raises the keyboard once; popping back to it later does not
+    androidx.compose.runtime.LaunchedEffect(screen) {
+        val settled = screen.settled()
+        if (settled != screen && backStack.lastOrNull() == screen) backStack[backStack.lastIndex] = settled
+    }
 
     // Always know our own local inventory for the "this machine" row, and keep
     // the cluster task feed live for the whole logged-in session.

@@ -3,6 +3,7 @@ package io.nisfeb.reins
 import io.nisfeb.reins.reins.Sid
 import io.nisfeb.reins.ui.Screen
 import io.nisfeb.reins.ui.afterBack
+import io.nisfeb.reins.ui.settled
 import org.junit.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -21,5 +22,12 @@ class BackStackTest {
     @Test
     fun backAtHomeLeavesTheApp() {
         assertNull(afterBack(listOf(Screen.Devices)))
+    }
+
+    @Test
+    fun aFreshSessionIsFreshOnlyOnce() {
+        val fresh = session.copy(fresh = true)
+        assertEquals(session, fresh.settled())
+        assertEquals(Screen.Tasks, Screen.Tasks.settled())
     }
 }

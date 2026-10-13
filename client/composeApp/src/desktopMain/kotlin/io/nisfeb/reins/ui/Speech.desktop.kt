@@ -8,12 +8,37 @@ import kotlinx.coroutines.flow.StateFlow
 import java.io.File
 
 /**
- * The OS's own speech command, when one is on hand: espeak-ng or espeak
- * (or spd-say) on Linux, `say` on macOS, SAPI through PowerShell on
- * Windows. The text goes on stdin (or, for PowerShell, as an argument
- * it reads from $args), never through a shell and never as an option.
+ * An OS speech command. [argv] is fixed: the text to read only ever goes
+ * on the process's stdin, never on its command line, so nothing in a
+ * message can become an argument or code. [stop], when set, is run to
+ * silence a speech daemon that outlives the process.
  */
-private class CommandSpeech(private val stdin: Boolean = true, private val command: (String) -> List<String>) : Speech {
+internal data class SpeechCommand(val argv: List<String>, val stop: List<String>? = null)
+
+/**
+ * This OS's speech command: `say` on macOS, SAPI through PowerShell on
+ * Windows (its script reads stdin), espeak-ng or espeak, then spd-say,
+ * on Linux; null when there is none. [onPath] says whether a tool exists.
+ */
+internal fun speechCommand(os: String, onPath: (String) -> Boolean): SpeechCommand? {
+    val o = os.lowercase()
+    return when {
+        o.contains("win") -> SpeechCommand(listOf("powershell", "-NoProfile", "-NonInteractive", "-Command",
+            "Add-Type -AssemblyName System.Speech; " +
+                "(New-Object System.Speech.Synthesis.SpeechSynthesizer).Speak([Console]::In.ReadToEnd())"))
+        o.contains("mac") -> if (onPath("say")) SpeechCommand(listOf("say", "-f", "-")) else null
+        onPath("espeak-ng") -> SpeechCommand(listOf("espeak-ng", "--stdin"))
+        onPath("espeak") -> SpeechCommand(listOf("espeak", "--stdin"))
+        onPath("spd-say") -> SpeechCommand(listOf("spd-say", "-w", "-e"), stop = listOf("spd-say", "-S"))
+        else -> null
+    }
+}
+
+/** Speech through [cmd]; [start] runs a process (swapped in tests). */
+internal class CommandSpeech(
+    private val cmd: SpeechCommand,
+    private val start: (List<String>) -> Process = { ProcessBuilder(it).redirectErrorStream(true).start() },
+) : Speech {
     override val available = true
     private val _speaking = MutableStateFlow(false)
     override val speaking: StateFlow<Boolean> = _speaking
@@ -22,44 +47,37 @@ private class CommandSpeech(private val stdin: Boolean = true, private val comma
     override fun speak(text: String) {
         stop()
         if (text.isBlank()) return
-        val p = runCatching { ProcessBuilder(command(text)).redirectErrorStream(true).start() }.getOrNull() ?: return
-        proc = p
         _speaking.value = true
-        runCatching { p.outputStream.use { if (stdin) it.write(text.toByteArray()) } }
+        // start, feed and wait off the UI thread
         Thread {
-            runCatching { p.inputStream.readAllBytes(); p.waitFor() }
+            val p = runCatching { start(cmd.argv) }.getOrNull()
+            if (p == null) { _speaking.value = false; return@Thread }
+            proc = p
+            runCatching {
+                p.outputStream.use { it.write(text.toByteArray()) }
+                p.inputStream.readAllBytes()
+                p.waitFor()
+            }
             if (proc === p) { proc = null; _speaking.value = false }
         }.apply { isDaemon = true }.start()
     }
 
     override fun stop() {
-        proc?.let { proc = null; it.destroy() }
+        val p = proc
+        proc = null
+        val wasSpeaking = _speaking.value
         _speaking.value = false
+        p?.destroy()
+        if (wasSpeaking || p != null) cmd.stop?.let { s -> Thread { runCatching { start(s).waitFor() } }.apply { isDaemon = true }.start() }
     }
 }
 
 private fun onPath(name: String): Boolean =
     System.getenv("PATH").orEmpty().split(File.pathSeparator).any { File(it, name).canExecute() }
 
-private fun findSpeech(): Speech? {
-    val os = System.getProperty("os.name").orEmpty().lowercase()
-    return when {
-        os.contains("mac") && onPath("say") -> CommandSpeech { listOf("say", "-f", "-") }
-        os.contains("win") -> CommandSpeech(stdin = false) { t ->
-            // PowerShell reads the text from $args, never parsing it
-            listOf("powershell", "-NoProfile", "-Command",
-                "Add-Type -AssemblyName System.Speech; (New-Object System.Speech.Synthesis.SpeechSynthesizer).Speak(\$args[0])", t)
-        }
-        onPath("espeak-ng") -> CommandSpeech { listOf("espeak-ng", "--stdin") }
-        onPath("espeak") -> CommandSpeech { listOf("espeak", "--stdin") }
-        onPath("spd-say") -> CommandSpeech { listOf("spd-say", "-w", "-e") }
-        else -> null
-    }
-}
-
 @Composable
 actual fun rememberSpeech(): Speech? {
-    val speech = remember { findSpeech() }
+    val speech = remember { speechCommand(System.getProperty("os.name").orEmpty(), ::onPath)?.let { CommandSpeech(it) } }
     DisposableEffect(speech) { onDispose { speech?.stop() } }
     return speech
 }
