@@ -97,6 +97,8 @@ fun DevicesScreen(
     versionWarnings: List<String> = emptyList(),
     /** Opens the theme settings; no button when null. */
     onOpenTheme: (() -> Unit)? = null,
+    /** Opens the local error reports; no menu item when null. */
+    onOpenReports: (() -> Unit)? = null,
     /** Shown beside the logo: the connection pip. */
     statusPip: @Composable () -> Unit = {},
 ) {
@@ -129,6 +131,9 @@ fun DevicesScreen(
                             }
                             onOpenAlerts?.let { open ->
                                 DropdownMenuItem(text = { Text("Alerts") }, onClick = { menuOpen = false; open() })
+                            }
+                            onOpenReports?.let { open ->
+                                DropdownMenuItem(text = { Text("Reports") }, onClick = { menuOpen = false; open() })
                             }
                             DropdownMenuItem(text = { Text("Logout") }, onClick = { menuOpen = false; onLogout() })
                         }

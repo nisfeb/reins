@@ -173,6 +173,8 @@ class ReinsStore(
      * for it (the mirror can take a while to catch up): about 10 s in all.
      */
     private val confirmDelaysMs: List<Long> = listOf(1_000, 2_000, 3_000, 4_000),
+    /** Told of every exception the store's coroutines did not handle (the error log). */
+    private val onError: (Throwable) -> Unit = {},
 ) {
     private val job = SupervisorJob()
 
@@ -183,7 +185,10 @@ class ReinsStore(
 
     // Nothing a poke throws may take the app down: whatever slips past the
     // call sites' own handling is shown instead.
-    private val handler = CoroutineExceptionHandler { _, e -> _problem.value = describe("command", e) }
+    private val handler = CoroutineExceptionHandler { _, e ->
+        _problem.value = describe("command", e)
+        runCatching { onError(e) }
+    }
     private val scope = CoroutineScope(job + dispatcher + handler)
 
     private fun describe(what: String, e: Throwable): String = when (e) {

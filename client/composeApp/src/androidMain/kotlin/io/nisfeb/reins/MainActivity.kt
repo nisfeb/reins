@@ -135,6 +135,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         val sessions = AndroidSessionStore(applicationContext)
+        val errorLog = Reports.log(applicationContext)
         val prefs = AndroidPrefs(applicationContext)
         // once per share: a rotation recreates the activity with the same intent
         if (savedInstanceState == null) {
@@ -147,6 +148,8 @@ class MainActivity : ComponentActivity() {
         setContent {
             App(
                 sessionStore = sessions,
+                errorLog = errorLog,
+                platform = Reports.platform,
                 storeDispatcher = storeDispatcher,
                 httpClient = http,
                 prefs = prefs,

@@ -34,6 +34,10 @@ private fun shutdownHttp(http: OkHttpClient) {
 }
 
 fun main() {
+    // the client's own errors, kept beside its other files; crashes too
+    val platform = "desktop ${System.getProperty("os.name").orEmpty()}"
+    val errorLog = io.nisfeb.reins.reins.ErrorLog(java.io.File(FileSessionStore.defaultDir(), "reports.json"))
+    io.nisfeb.reins.reins.installCrashHandler(errorLog, io.nisfeb.reins.reins.CLIENT_VERSION, platform)
     val http = OkHttpClient()
     // Single-threaded dispatcher for ReinsStore (F3: its cross-session maps are
     // confined to one thread). A daemon thread so it never blocks JVM shutdown.
@@ -77,6 +81,8 @@ fun main() {
             androidx.compose.runtime.LaunchedEffect(focused) { if (focused) resumed.tryEmit(Unit) }
             App(
                 sessionStore = FileSessionStore(),
+                errorLog = errorLog,
+                platform = platform,
                 storeDispatcher = storeDispatcher,
                 httpClient = http,
                 prefs = FilePrefs(),

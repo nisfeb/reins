@@ -12,6 +12,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import io.nisfeb.reins.reins.ReinsApi
+import io.nisfeb.reins.reins.ErrorLog
+import io.nisfeb.reins.reins.ErrorReport
+import io.nisfeb.reins.reins.REPORTS_PROJECT
+import io.nisfeb.reins.reins.reportAssignee
+import io.nisfeb.reins.reins.reportFrom
+import io.nisfeb.reins.reins.reportsTaskItem
 import io.nisfeb.reins.reins.DEFAULT_PERMISSION_MODE
 import io.nisfeb.reins.reins.SessionUiState
 import io.nisfeb.reins.reins.Sid
@@ -69,6 +75,7 @@ sealed interface Screen {
     data class NewSession(val project: String? = null, val ship: String? = null) : Screen
     data object NewProject : Screen
     data object Theme : Screen
+    data object Reports : Screen
     data class Agents(val ship: String) : Screen
     /** [scaffold]: the project a new-project session is making, or with [cleanup], undoing. */
     data class Session(
@@ -89,6 +96,10 @@ sealed interface Screen {
 @Composable
 fun App(
     sessionStore: SessionStore,
+    /** The client's local error log (crashes, caught errors, refused actions); null keeps none. */
+    errorLog: ErrorLog? = null,
+    /** This platform, for error reports, e.g. "android 15" or "desktop Linux". */
+    platform: String = "",
     storeDispatcher: CoroutineDispatcher,
     httpClient: OkHttpClient = OkHttpClient(),
     prefs: Prefs = MemoryPrefs(),
@@ -165,6 +176,8 @@ fun App(
                         themePreference = themePreference,
                         uiPrefs = uiPrefs,
                         multiShip = multiShip,
+                        errorLog = errorLog,
+                        platform = platform,
                         onLogout = {
                             session.logout()
                             activeShip = sessionStore.activeShip()
@@ -195,13 +208,17 @@ private fun LoggedIn(
     themePreference: ThemePreference,
     uiPrefs: TalonUiPrefs,
     multiShip: Boolean,
+    errorLog: ErrorLog?,
+    platform: String,
     onLogout: () -> Unit,
 ) {
     // Fresh api+store for this ship; disposed when this block leaves composition
     // (logout re-keys the parent, dropping us).
     val api = remember { ReinsApi(session) }
     val store = remember {
-        io.nisfeb.reins.reins.ReinsStore(api, storeDispatcher, ourPatp)
+        io.nisfeb.reins.reins.ReinsStore(api, storeDispatcher, ourPatp, onError = { e ->
+            errorLog?.add(reportFrom(e, "error", "store", CLIENT_VERSION, platform, System.currentTimeMillis()))
+        })
     }
     // a notification's Allow or Deny answers over this login's channel
     androidx.compose.runtime.DisposableEffect(Unit) {
@@ -233,7 +250,9 @@ private fun LoggedIn(
     }
     val problem by store.problem.collectAsState()
     androidx.compose.runtime.LaunchedEffect(problem) {
-        if (problem == null) return@LaunchedEffect
+        val p = problem ?: return@LaunchedEffect
+        // refused and unconfirmed actions go in the error log too
+        errorLog?.add(ErrorReport(System.currentTimeMillis(), CLIENT_VERSION, platform, "refused", p, p, ""))
         kotlinx.coroutines.delay(10_000)
         store.clearProblem()
     }
@@ -455,6 +474,7 @@ private fun LoggedIn(
             sessions = summaries,
             onOpenAlerts = { showAlerts = true },
             onOpenTheme = { push(Screen.Theme) },
+            onOpenReports = errorLog?.let { { push(Screen.Reports) } },
             statusPip = { ConnectionPip({ pipFor(null, null) }) },
             onOpenSession = {
                 store.openExisting(it.sid, it.events)
@@ -486,6 +506,26 @@ private fun LoggedIn(
             preselectProject = s.project,
             preselectShip = s.ship,
         )
+        is Screen.Reports -> {
+            val log = errorLog
+            if (log != null) {
+                val reports by log.reports.collectAsState()
+                androidx.compose.runtime.LaunchedEffect(Unit) {
+                    store.refreshDispatch()
+                    store.refreshInventory(null)
+                    devices.forEach { store.refreshInventory(it.ship) }
+                }
+                ReportsScreen(
+                    reports = reports,
+                    onSend = { rs ->
+                        val (who, cwd) = reportAssignee(dispatch, listOf(ourPatp) + devices.map { it.ship }, inventoryByShip, ourPatp)
+                        store.addTask(REPORTS_PROJECT, reportsTaskItem(rs), who, cwd)
+                    },
+                    onClear = { log.clear() },
+                    onBack = { pop() },
+                )
+            }
+        }
         is Screen.Theme -> {
             val mode by themePreference.mode.collectAsState()
             val themes by uiPrefs.themes.collectAsState()
