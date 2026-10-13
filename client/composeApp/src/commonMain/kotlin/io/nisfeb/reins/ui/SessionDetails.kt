@@ -106,9 +106,14 @@ private fun fleetSet(opts: String?): String? {
 }
 
 /** The details, in a sheet: each row its label and value, ids and paths with a Copy. */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-fun SessionDetailsSheet(rows: List<DetailRow>, onDismiss: () -> Unit) {
+fun SessionDetailsSheet(
+    rows: List<DetailRow>,
+    onDismiss: () -> Unit,
+    /** Things to do with the whole session, e.g. export it, as buttons under the details. */
+    actions: List<Pair<String, () -> Unit>> = emptyList(),
+) {
     val clipboard = LocalClipboardManager.current
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -134,6 +139,11 @@ fun SessionDetailsSheet(rows: List<DetailRow>, onDismiss: () -> Unit) {
                         TextButton(onClick = { clipboard.setText(AnnotatedString(r.value)) },
                             modifier = Modifier.semantics { contentDescription = "Copy ${r.label.lowercase()}" }) { Text("Copy") }
                     }
+                }
+            }
+            if (actions.isNotEmpty()) {
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    actions.forEach { (label, act) -> androidx.compose.material3.OutlinedButton(onClick = act) { Text(label) } }
                 }
             }
         }

@@ -275,6 +275,8 @@ fun SessionScreen(
     activeAt: Long? = null,
     /** Milliseconds now, for the working counters; a test's virtual clock. */
     clock: () -> Long = { System.currentTimeMillis() },
+    /** Where Share and Save send the session or a message: the platform's by default. */
+    shareOut: ShareOut = rememberShareOut(),
 ) = TerminalTheme {
     val echoes = remember { mutableStateListOf<Echo>() }
     val pending = pendingEchoes(state.log, echoes)
@@ -448,7 +450,15 @@ fun SessionScreen(
                   Row(verticalAlignment = Alignment.CenterVertically) {
                     statusPip()
                     var showDetails by remember { mutableStateOf(false) }
-                    if (showDetails && details != null) SessionDetailsSheet(details) { showDetails = false }
+                    if (showDetails && details != null) {
+                        val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+                        fun markdown() = sessionMarkdown(title, details, state.log)
+                        SessionDetailsSheet(details, onDismiss = { showDetails = false }, actions = listOf(
+                            "Copy as markdown" to { clipboard.setText(androidx.compose.ui.text.AnnotatedString(markdown())) },
+                            "Save as file" to { shareOut.save(exportFileName(title), markdown()) },
+                            "Share session" to { shareOut.share(title, markdown()) },
+                        ))
+                    }
                     Column(
                         if (details == null) Modifier
                         else Modifier.clickable { showDetails = true }.semantics { contentDescription = "Session details" },
@@ -512,7 +522,7 @@ fun SessionScreen(
                         itemsIndexed(lines) { i, line ->
                           val mark = if (searching && query.isNotBlank())
                               SearchMark(query, if (hits.getOrNull(hitIndex)?.line == i) currentHitStyle else hitStyle) else null
-                          CompositionLocalProvider(LocalSearchMark provides mark) {
+                          CompositionLocalProvider(LocalSearchMark provides mark, LocalShareOut provides shareOut) {
                             when (line) {
                                 is Line.Event -> EventLine(line.event, line.thumbs, results, cwd,
                                     expanded = expandedSet,
@@ -1077,8 +1087,12 @@ private fun EventLine(
             }
             is OutputContent.Text -> {
                 val speech = LocalSpeech.current?.takeIf { it.available }
+                val share = LocalShareOut.current
                 MessageRow(markdownCopyItems(c.text),
-                    actions = listOfNotNull(speech?.let { s -> "Read aloud" to { s.speak(speechText(c.text)) } })) {
+                    actions = listOfNotNull(
+                        speech?.let { s -> "Read aloud" to { s.speak(speechText(c.text)) } },
+                        share?.let { sh -> "Share" to { sh.share("reins", c.text) } },
+                    )) {
                     MarkdownText(c.text)
                 }
             }
