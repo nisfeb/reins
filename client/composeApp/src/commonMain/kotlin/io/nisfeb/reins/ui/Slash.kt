@@ -23,8 +23,9 @@ fun slashCommands(claude: Boolean, canClear: Boolean): List<Slash> = Slash.entri
 
 /** The menu for what is typed: open while a lone first word starting "/" is typed. */
 fun slashMenu(text: String, available: List<Slash>): List<Slash> {
-    if (!text.startsWith("/") || text.any { it.isWhitespace() }) return emptyList()
-    return available.filter { it.command.startsWith(text) }
+    val t = text.trimStart()
+    if (!t.startsWith("/") || t.any { it.isWhitespace() }) return emptyList()
+    return available.filter { it.command.startsWith(t) }
 }
 
 sealed interface SlashAction {

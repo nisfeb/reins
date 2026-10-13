@@ -52,6 +52,7 @@ class SlashTest {
         assertEquals(emptyList(), slashMenu("hello", all))
         assertEquals(emptyList(), slashMenu("/model x", all))
         assertEquals(emptyList(), slashMenu("", all))
+        assertEquals(listOf(Slash.Clear, Slash.Compact), slashMenu("  /c", all))   // leading space, as the harness trims
     }
 
     @Test

@@ -11,7 +11,8 @@ fun SessionSummary.isLive(): Boolean = status !in FINISHED_STATUSES
 
 /** The list's title: the first user turn, else the project, else the agent and machine. */
 fun SessionSummary.displayTitle(): String =
-    title.ifBlank { project.ifBlank { "$agentId @ ${shortShip(host)}" } }
+    title.takeUnless { it.isBlank() || it.trimStart().startsWith("/") }   // a slash command is no title
+        ?: project.ifBlank { "$agentId @ ${shortShip(host)}" }
 
 /** Sessions to follow for notifications: starting or running, and not followed yet. */
 fun toFollow(all: List<SessionSummary>, followed: Set<Sid>): List<SessionSummary> =

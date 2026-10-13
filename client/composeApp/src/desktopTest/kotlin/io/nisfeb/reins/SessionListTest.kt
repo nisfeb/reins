@@ -61,6 +61,9 @@ class SessionListTest {
         assertEquals("fix it", s("a", title = "fix it").displayTitle())
         assertEquals("claude-code @ ~tyr", s("a").displayTitle())
         assertEquals("p/x", s("a", project = "p/x").displayTitle()) // untitled: its project
+        // a slash command is no title: the project, or agent and machine
+        assertEquals("p/x", s("a", title = "/model opus", project = "p/x").displayTitle())
+        assertEquals("claude-code @ ~tyr", s("a", title = "/compact").displayTitle())
         val comet = "~dozbud-ricsul-bilwyt-dozzod--nisfeb-mister-botter-dozzod"
         assertEquals("claude-code @ ~dozbud--dozzod", s("b", host = comet).displayTitle())
     }

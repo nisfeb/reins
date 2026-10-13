@@ -46,6 +46,13 @@ class QuickRepliesTest {
         assertEquals(emptyList(), quickReplies("Should I go ahead?"))
         assertEquals(emptyList(), quickReplies("Pick one?\n1. Only one"))
         assertEquals(emptyList(), quickReplies("Which?\n1. a\n3. b"))
+        // a summary list then an unrelated question: no option buttons
+        assertEquals(emptyList(), quickReplies("Done:\n1. Fixed X\n2. Fixed Y\n\nWant me to commit?"))
+        assertEquals(emptyList(), quickReplies("1. Fixed X\n2. Fixed Y\nWant me to commit?"))
+        // a trailing question that names a choice still offers them
+        assertEquals(listOf("a", "b"), quickReplies("1. a\n2. b\n\nWhich would you prefer?"))
+        assertEquals(listOf("a", "b"), quickReplies("Plans:\n1. a\n2. b\nShould I do the first or the second?"))
+        assertEquals(listOf("y", "n"), quickReplies("1. Fixed X\n2. Fixed Y\nCommit? (y/n)"))
         assertEquals(emptyList(), quickReplies(""))
     }
 

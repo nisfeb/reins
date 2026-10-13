@@ -15,12 +15,14 @@ fun alwaysAnswer(reqId: String): String = reqId + ALWAYS_ANSWER
 private const val MAX_OPTIONS = 9
 
 private val YES_NO = Regex("""[(\[]\s*(y(?:es)?)\s*/\s*(n(?:o)?)\s*[)\]]\s*\??\s*$""", RegexOption.IGNORE_CASE)
+private val CHOICE_WORDS = Regex("""\b(which|or|options?|choose|pick|prefer)\b""", RegexOption.IGNORE_CASE)
 private val NUMBERED = Regex("""^\s*(\d+)[.)]\s+(.+)$""")
 
 /**
  * The explicit options a question offers, as the text a reply would send:
  * a trailing "(y/n)" or "[yes/no]", or a numbered list (1, 2, ... in order,
- * at least two) that a question introduces or follows. Anything else,
+ * at least two) that a question introduces, or that a question naming a
+ * choice (which, or, option, choose, pick, prefer) follows. Anything else,
  * including a numbered list with no question, offers none.
  */
 fun quickReplies(text: String): List<String> {
@@ -30,7 +32,10 @@ fun quickReplies(text: String): List<String> {
 
     var i = lines.lastIndex
     var asked = false
-    if (!NUMBERED.matches(lines[i]) && lines[i].endsWith("?")) {   // "Which do you want?" after the list
+    if (!NUMBERED.matches(lines[i]) && lines[i].endsWith("?")) {
+        // a question after the list offers it only if it names a choice:
+        // "Which do you want?" does, "Want me to commit?" does not
+        if (!CHOICE_WORDS.containsMatchIn(lines[i])) return emptyList()
         asked = true
         i--
         while (i >= 0 && lines[i].isBlank()) i--
