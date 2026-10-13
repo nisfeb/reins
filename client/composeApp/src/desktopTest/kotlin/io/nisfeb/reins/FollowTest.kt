@@ -12,6 +12,17 @@ import io.nisfeb.reins.reins.OutputContent
 import io.nisfeb.reins.reins.SessionEvent
 import io.nisfeb.reins.reins.SessionUiState
 import io.nisfeb.reins.ui.SessionScreen
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import io.nisfeb.reins.ui.FollowEvent
+import io.nisfeb.reins.ui.followAfter
+import io.nisfeb.reins.ui.scrollsToEnd
+import kotlin.test.assertEquals
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.Timeout
@@ -65,5 +76,49 @@ class FollowTest {
         state = state.copy(log = state.log + (45L to SessionEvent.Output(OutputContent.Text("the very end"))))
         waitForIdle()
         onNodeWithText("the very end").assertIsDisplayed()
+    }
+
+    @Test
+    fun followingSurvivesResizesAndOnlyAUserScrollChangesIt() {
+        assertEquals(true, followAfter(true, FollowEvent.ViewportResized))
+        assertEquals(false, followAfter(false, FollowEvent.ViewportResized))
+        assertEquals(true, followAfter(true, FollowEvent.AutoScrollSettled(atEnd = false)))   // never unpins
+        assertEquals(false, followAfter(true, FollowEvent.UserScrollSettled(atEnd = false)))
+        assertEquals(true, followAfter(false, FollowEvent.UserScrollSettled(atEnd = true)))
+        assertEquals(true, scrollsToEnd(true, FollowEvent.ViewportResized))
+        assertEquals(false, scrollsToEnd(false, FollowEvent.ViewportResized))
+    }
+
+    @Test
+    fun shrinkingTheViewportKeepsTheLastLineVisible() = runComposeUiTest {
+        var height by mutableStateOf(800.dp)
+        val state = SessionUiState(log = (0 until 40).map { it.toLong() to text(it) } +
+            (40L to SessionEvent.Output(OutputContent.Text("the very end"))))
+        setContent { Box(Modifier.height(height)) { SessionScreen("t", state, {}, { _, _ -> }, {}, {}) } }
+        waitForIdle()
+        onNodeWithText("the very end").assertIsDisplayed()
+        height = 400.dp     // the keyboard comes up
+        waitForIdle()
+        onNodeWithText("the very end").assertIsDisplayed()
+        height = 800.dp     // and goes down
+        waitForIdle()
+        height = 300.dp
+        waitForIdle()
+        onNodeWithText("the very end").assertIsDisplayed()
+    }
+
+    @Test
+    fun aUserScrollUpStopsFollowingAndResizesDoNotJump() = runComposeUiTest {
+        var height by mutableStateOf(800.dp)
+        var state by mutableStateOf(SessionUiState(log = (0 until 40).map { it.toLong() to text(it) }))
+        setContent { Box(Modifier.height(height)) { SessionScreen("t", state, {}, { _, _ -> }, {}, {}) } }
+        waitForIdle()
+        onNode(hasScrollAction()).performTouchInput { swipeDown(durationMillis = 300) }
+        waitForIdle()
+        height = 400.dp
+        state = state.copy(log = state.log + (40L to SessionEvent.Output(OutputContent.Text("the very end"))))
+        waitForIdle()
+        onNodeWithText("↓ new output").assertIsDisplayed()
+        onNodeWithText("the very end").assertDoesNotExist()   // off screen, so not even composed
     }
 }

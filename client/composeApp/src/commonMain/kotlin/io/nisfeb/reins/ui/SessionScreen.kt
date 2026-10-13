@@ -44,6 +44,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -116,6 +121,25 @@ enum class GrowAction { Follow, ShowPill }
 /** Follow new output only while the view is pinned to the bottom. */
 fun onTranscriptGrow(following: Boolean): GrowAction =
     if (following) GrowAction.Follow else GrowAction.ShowPill
+
+/** What can move the transcript's follow-the-bottom state. */
+sealed interface FollowEvent {
+    /** A scroll the user made (drag, wheel, fling) came to rest. */
+    data class UserScrollSettled(val atEnd: Boolean) : FollowEvent
+    /** The view's own scroll to the end came to rest, perhaps cut short. */
+    data class AutoScrollSettled(val atEnd: Boolean) : FollowEvent
+    /** The viewport changed size: keyboard, rotation, composer or strip. */
+    data object ViewportResized : FollowEvent
+}
+
+/** Following after [e]: only the user's own scroll unpins, and coming back to the end pins again. */
+fun followAfter(following: Boolean, e: FollowEvent): Boolean = when (e) {
+    is FollowEvent.UserScrollSettled -> e.atEnd
+    else -> following
+}
+
+/** Whether [e] should bring the last line back into view. */
+fun scrollsToEnd(following: Boolean, e: FollowEvent): Boolean = following && e is FollowEvent.ViewportResized
 
 private const val TOOL_INPUT_MAX = 80
 
@@ -234,13 +258,37 @@ fun SessionScreen(
     val scope = rememberCoroutineScope()
     var following by remember { mutableStateOf(true) }
     var pill by remember { mutableStateOf(false) }
-    // A scroll that settles away from the bottom (the user's) unpins the view.
+    // A user scroll (drag, wheel, fling) passes through nested scrolling;
+    // the view's own scrollToItem/scrollBy never does. Only a user scroll
+    // that settles away from the bottom unpins the view.
+    var userScrolled by remember { mutableStateOf(false) }
+    val userScroll = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                userScrolled = true
+                return Offset.Zero
+            }
+        }
+    }
     LaunchedEffect(listState) {
         snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
-            if (!scrolling) {
-                following = !listState.canScrollForward
-                if (following) pill = false
-            }
+            if (scrolling) return@collect
+            val atEnd = !listState.canScrollForward
+            val e = if (userScrolled) FollowEvent.UserScrollSettled(atEnd) else FollowEvent.AutoScrollSettled(atEnd)
+            userScrolled = false
+            following = followAfter(following, e)
+            if (following) pill = false
+        }
+    }
+    // While following, a resize (keyboard up or down, rotation, the composer
+    // or agents strip growing) keeps the last line in view.
+    val lineCount by rememberUpdatedState(lines.size)
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.layoutInfo.viewportSize }.collect {
+            if (!scrollsToEnd(following, FollowEvent.ViewportResized)) return@collect
+            // the size is read inside a layout pass: scroll on the next frame
+            androidx.compose.runtime.withFrameNanos { }
+            listState.scrollToEnd(lineCount)
         }
     }
     LaunchedEffect(lines.size) {
@@ -304,7 +352,7 @@ fun SessionScreen(
                 SelectionContainer {
                     LazyColumn(
                         state = listState,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.fillMaxSize().nestedScroll(userScroll),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
