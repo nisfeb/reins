@@ -1,0 +1,69 @@
+package io.nisfeb.reins
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.runComposeUiTest
+import io.nisfeb.reins.reins.OutputContent
+import io.nisfeb.reins.reins.SessionEvent
+import io.nisfeb.reins.reins.SessionUiState
+import io.nisfeb.reins.ui.SessionScreen
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.Timeout
+
+/**
+ * A burst of output must leave the view pinned to the bottom: the
+ * auto-scroll that one event starts can be cut short by the next, and
+ * that must not count as the user scrolling away.
+ */
+@OptIn(ExperimentalTestApi::class)
+class FollowTest {
+
+    @get:Rule
+    val timeout: Timeout = Timeout.seconds(60)
+
+    private fun text(i: Int) = SessionEvent.Output(OutputContent.Text("line $i " + "word ".repeat(30)))
+
+    @Test
+    fun aBurstOfOutputStaysFollowed() = runComposeUiTest {
+        var state by mutableStateOf(SessionUiState(log = (0 until 40).map { it.toLong() to text(it) }))
+        setContent { SessionScreen("t", state, {}, { _, _ -> }, {}, {}) }
+        waitForIdle()
+        mainClock.autoAdvance = false
+        for (i in 40 until 60) {
+            state = state.copy(log = state.log + (i.toLong() to text(i)))
+            mainClock.advanceTimeByFrame()
+        }
+        state = state.copy(log = state.log + (60L to SessionEvent.Output(OutputContent.Text("the very end"))))
+        mainClock.autoAdvance = true
+        waitForIdle()
+        onNodeWithText("the very end").assertIsDisplayed()
+    }
+
+    @Test
+    fun answeringATallPromptThenABurstStaysFollowed() = runComposeUiTest {
+        val big = """{"questions":[{"question":"What's goofy about the legend?","header":"Legend","options":[""" +
+            (1..4).joinToString(",") { """{"label":"Option $it","description":"${"words ".repeat(40)}"}""" } + """],"multiSelect":true}]}"""
+        val req = SessionEvent.PermissionRequest("perm-1", "AskUserQuestion", big)
+        val base = (0 until 30).map { it.toLong() to text(it) } + (30L to req)
+        var state by mutableStateOf(SessionUiState(log = base, pendingPermission = req))
+        setContent {
+            SessionScreen("t", state, {}, { _, _ -> state = state.copy(pendingPermission = null) }, {}, {})
+        }
+        waitForIdle()
+        onNodeWithText("allow", substring = true).performClick()
+        waitForIdle()
+        state = state.copy(log = state.log + (31L to SessionEvent.Output(OutputContent.ToolResult("t", true, "no answer", false))))
+        state = state.copy(log = state.log + (32L to SessionEvent.Output(OutputContent.Text("No answer — I'll make the safe, minimal tidy: " + "x ".repeat(80)))))
+        waitForIdle()
+        for (i in 33 until 45) { state = state.copy(log = state.log + (i.toLong() to text(i))) }
+        state = state.copy(log = state.log + (45L to SessionEvent.Output(OutputContent.Text("the very end"))))
+        waitForIdle()
+        onNodeWithText("the very end").assertIsDisplayed()
+    }
+}

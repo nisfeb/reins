@@ -351,3 +351,18 @@ test('clipped input strings never split a surrogate pair', async () => {
   assert.ok(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(c), 'no lone high surrogate');
   assert.ok(c.length <= 2049);
 });
+
+test('every text block reaches the log: text, tool_use, text in one message, and a message split in two', async () => {
+  const long = "No answer — I'll make the safe, minimal tidy: the legend packs items with uneven `&nbsp;` hacks.";
+  const out = await outputsOf([
+    { type: 'assistant', message: { id: 'm1', content: [
+      { type: 'text', text: long },
+      { type: 'tool_use', id: 't1', name: 'Edit', input: { file_path: '/a', old_string: 'a', new_string: 'b' } },
+      { type: 'text', text: 'after the tool' },
+    ] } },
+    // the CLI streams one API message as several SDK messages, a block each
+    { type: 'assistant', message: { id: 'm2', content: [{ type: 'text', text: 'first half' }] } },
+    { type: 'assistant', message: { id: 'm2', content: [{ type: 'text', text: 'second half' }] } },
+  ]);
+  assert.deepEqual(out.filter(o => o.text).map(o => o.text), [long, 'after the tool', 'first half', 'second half']);
+});
