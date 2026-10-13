@@ -647,9 +647,13 @@ fun freshAnswerer(store: io.nisfeb.reins.urbit.SessionStore, http: okhttp3.OkHtt
         try {
             api.do_(host, answerPermission(sid, reqId, allow))
         } finally {
-            api.closeAndDelete(FRESH_DELETE_TIMEOUT_MS)
-            session.http.dispatcher.executorService.shutdown()
-            session.http.connectionPool.evictAll()
+            // even when an outer timeout cancels the answer, the channel and
+            // the client still go
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                api.closeAndDelete(FRESH_DELETE_TIMEOUT_MS)
+                session.http.dispatcher.executorService.shutdown()
+                session.http.connectionPool.evictAll()
+            }
         }
     }
 }

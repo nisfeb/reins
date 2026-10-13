@@ -131,10 +131,17 @@ fun cancelPermissionNotification(ctx: Context, sid: Sid, reqId: String) {
 fun notifyAnswered(ctx: Context, sid: Sid, title: String, outcome: String) {
     if (!canNotify(ctx)) return
     postedPermission.remove(sid)
+    val public = NotificationCompat.Builder(ctx, CHANNEL_SESSIONS)
+        .setSmallIcon(R.drawable.ic_launcher_foreground)
+        .setContentTitle("reins")
+        .setContentText("Permission answered")
+        .build()
     val b = NotificationCompat.Builder(ctx, CHANNEL_SESSIONS)
         .setSmallIcon(R.drawable.ic_launcher_foreground)
         .setContentTitle(title)
         .setContentText(outcome)
+        .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+        .setPublicVersion(public)
         .setContentIntent(openSessionIntent(ctx, sid))
         .setOnlyAlertOnce(true)
         .setAutoCancel(true)
