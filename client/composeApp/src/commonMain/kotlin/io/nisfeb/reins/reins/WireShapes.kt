@@ -356,7 +356,11 @@ fun parseSessions(el: JsonElement): List<SessionSummary> {
             opts = o["opts"].asStr() ?: "",
             created = o["created"].asLong() ?: 0L,
             active = o["active"].asLong() ?: 0L,
-            working = (o["working"] as? kotlinx.serialization.json.JsonPrimitive)?.takeUnless { it is kotlinx.serialization.json.JsonNull }?.content?.toBooleanStrictOrNull(),
+            turn = when ((o["working"] as? kotlinx.serialization.json.JsonPrimitive)?.takeUnless { it is kotlinx.serialization.json.JsonNull }?.content) {
+                "true" -> TurnState.Working
+                "false" -> TurnState.Idle
+                else -> null
+            },
         )
     }
 }

@@ -15,7 +15,8 @@ import io.nisfeb.reins.reins.Sid
 import io.nisfeb.reins.reins.fleetPlan
 import io.nisfeb.reins.reins.parseEvent
 import io.nisfeb.reins.reins.parseSessions
-import io.nisfeb.reins.reins.turnWorking
+import io.nisfeb.reins.reins.TurnState
+import io.nisfeb.reins.reins.turnState
 import io.nisfeb.reins.reins.workingOn
 import io.nisfeb.reins.ui.SessionScreen
 import io.nisfeb.reins.ui.SessionsList
@@ -36,8 +37,8 @@ class TurnStateTest {
     val timeout: Timeout = Timeout.seconds(60)
 
     private fun turn(w: Boolean?) = SessionEvent.Output(OutputContent.Turn(w))
-    private fun summary(key: String, host: String, status: String = "running", working: Boolean? = null) =
-        SessionSummary(Sid("~zod", key), host, "claude-code", "/w", status, 3, title = "t-$key", working = working)
+    private fun summary(key: String, host: String, status: String = "running", turn: TurnState? = null) =
+        SessionSummary(Sid("~zod", key), host, "claude-code", "/w", status, 3, title = "t-$key", turn = turn)
 
     @Test
     fun turnMarksAndTheShipsWordParse() {
@@ -50,28 +51,30 @@ class TurnStateTest {
             {"sid":{"controller":"~zod","key":"0v2"},"host":"~dux","working":false},
             {"sid":{"controller":"~zod","key":"0v3"},"host":"~dux","working":null},
             {"sid":{"controller":"~zod","key":"0v4"},"host":"~dux"}]"""))
-        assertEquals(listOf(true, false, null, null), rows.map { it.working })
+        assertEquals(listOf(TurnState.Working, TurnState.Idle, null, null), rows.map { it.turn })
     }
 
     @Test
     fun theLastMarkSaysWhetherATurnIsInFlight() {
         val user = SessionEvent.Output(OutputContent.User("hi", 0))
-        assertNull(turnWorking(listOf(0L to user)))
-        assertEquals(true, turnWorking(listOf(0L to user, 1L to turn(true))))
-        assertEquals(false, turnWorking(listOf(0L to user, 1L to turn(true), 2L to turn(false))))
+        assertNull(turnState(listOf(0L to user)))
+        assertEquals(TurnState.Working, turnState(listOf(0L to user, 1L to turn(true))))
+        assertEquals(TurnState.Idle, turnState(listOf(0L to user, 1L to turn(true), 2L to turn(false))))
         // a turn the harness marked unknown (silent too long) is unknown again
-        assertNull(turnWorking(listOf(0L to user, 1L to turn(false), 2L to turn(null))))
+        assertEquals(TurnState.Unknown, turnState(listOf(0L to user, 1L to turn(false), 2L to turn(null))))
         // the working row's turn ends at an idle mark too
         assertNull(inFlightTurn(listOf(0L to user, 1L to turn(true), 2L to turn(false))))
     }
 
     @Test
     fun onlyWorkingSessionsBlockAnUpdate() {
-        val s = listOf(summary("0v1", "~dux", working = false), summary("0v2", "~dux", working = true),
-            summary("0v3", "~dux", working = null), summary("0v4", "~dux", "done"), summary("0v5", "~bus", working = false))
+        val s = listOf(summary("0v1", "~dux", turn = TurnState.Idle), summary("0v2", "~dux", turn = TurnState.Working),
+            summary("0v3", "~dux", turn = null), summary("0v4", "~dux", "done"), summary("0v5", "~bus", turn = TurnState.Idle))
         assertEquals(2, workingOn("~dux", s, emptyMap(), emptyMap()))   // working, and unknown taken as working
         // what this client saw live is newer than the ship's list
-        assertEquals(1, workingOn("~dux", s, emptyMap(), mapOf(Sid("~zod", "0v2") to false)))
+        assertEquals(1, workingOn("~dux", s, emptyMap(), mapOf(Sid("~zod", "0v2") to TurnState.Idle)))
+        // a live unknown is its own state: a stale idle from the ship does not win
+        assertEquals(3, workingOn("~dux", s, emptyMap(), mapOf(Sid("~zod", "0v1") to TurnState.Unknown)))
         assertEquals(0, workingOn("~bus", s, emptyMap(), emptyMap()))
         val hv = HarnessVersion("0.2.14", "aaa", 10)
         val info = DeviceInfo(listOf(Device("~bus", true, "up", protocol = 10, harnessVersion = hv),
@@ -84,11 +87,11 @@ class TurnStateTest {
     @Test
     fun theListAndDetailsGateTheSame() {
         // a starting session shows its turn state in both
-        val starting = summary("0v1", "~dux", status = "starting", working = true)
+        val starting = summary("0v1", "~dux", status = "starting", turn = TurnState.Working)
         assertEquals(true, io.nisfeb.reins.ui.sessionDetails(starting).endsWith("working"))
         val rows = sessionDetails(starting.sid, starting, null, null, emptyList(), "~zod", 0)
         assertEquals("working", rows.first { it.label == "Turn" }.value)
-        val done = summary("0v2", "~dux", status = "done", working = false)
+        val done = summary("0v2", "~dux", status = "done", turn = TurnState.Idle)
         assertEquals(false, io.nisfeb.reins.ui.sessionDetails(done).endsWith("idle"))
         assertEquals(null, sessionDetails(done.sid, done, null, null, emptyList(), "~zod", 0).firstOrNull { it.label == "Turn" })
     }
@@ -96,19 +99,25 @@ class TurnStateTest {
     @Test
     fun theListAndDetailsSayIdleOrWorking() = runComposeUiTest {
         setContent {
-            SessionsList(listOf(summary("0v1", "~dux", working = false), summary("0v2", "~dux", working = true)), {})
+            SessionsList(listOf(summary("0v1", "~dux", turn = TurnState.Idle), summary("0v2", "~dux", turn = TurnState.Working),
+                summary("0v3", "~dux", turn = TurnState.Unknown)), {})
         }
         onNodeWithText("idle", substring = true).assertIsDisplayed()
         onNodeWithText("working", substring = true).assertIsDisplayed()
+        onNodeWithText("unknown", substring = true).assertIsDisplayed()
     }
 
     @Test
     fun detailsSayTheTurnState() {
         val st = SessionUiState(status = "running", log = listOf(1L to turn(true)))
-        val rows = sessionDetails(Sid("~zod", "0v1"), summary("0v1", "~dux", working = false), null, st, emptyList(), "~zod", 0)
+        val rows = sessionDetails(Sid("~zod", "0v1"), summary("0v1", "~dux", turn = TurnState.Idle), null, st, emptyList(), "~zod", 0)
         assertEquals("working", rows.first { it.label == "Turn" }.value)
-        val idle = sessionDetails(Sid("~zod", "0v1"), summary("0v1", "~dux", working = false), null, null, emptyList(), "~zod", 0)
+        val idle = sessionDetails(Sid("~zod", "0v1"), summary("0v1", "~dux", turn = TurnState.Idle), null, null, emptyList(), "~zod", 0)
         assertEquals("idle", idle.first { it.label == "Turn" }.value)
+        // a live unknown wins over the ship's stale idle
+        val unk = SessionUiState(status = "running", log = listOf(1L to turn(null)))
+        assertEquals("unknown", sessionDetails(Sid("~zod", "0v1"), summary("0v1", "~dux", turn = TurnState.Idle), null, unk, emptyList(), "~zod", 0)
+            .first { it.label == "Turn" }.value)
     }
 
     @Test

@@ -71,9 +71,12 @@ data class SessionSummary(
     val opts: String = "",
     val created: Long = 0,
     val active: Long = 0,
-    /** A turn in flight, as the ship last heard from the harness; null when unknown (an older harness). */
-    val working: Boolean? = null,
+    /** The turn state the ship lists; null when it does not know (an older harness, a turn gone silent). */
+    val turn: TurnState? = null,
 )
+
+/** Whether a session has a turn in flight; Unknown is a turn the harness marked so (silent too long). */
+enum class TurnState { Working, Idle, Unknown }
 
 /**
  * The parsed payload of an output event's `content` string. The ship sends

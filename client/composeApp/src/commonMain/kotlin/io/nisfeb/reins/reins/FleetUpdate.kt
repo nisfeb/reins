@@ -32,7 +32,7 @@ data class FleetPlan(val machines: List<MachinePlan>, val shipNote: String)
  * rehearsal, as [FleetPlan.shipNote] says.
  */
 fun fleetPlan(our: String, info: DeviceInfo, summaries: List<SessionSummary>, live: Map<Sid, String>,
-              liveWorking: Map<Sid, Boolean?> = emptyMap()): FleetPlan {
+              liveTurns: Map<Sid, TurnState?> = emptyMap()): FleetPlan {
     val shas = info.devices.mapNotNull { it.harnessVersion?.sha }
     val usual = shas.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
     val machines = info.devices.filter { it.ship != our }.sortedBy { it.ship }.map { d ->
@@ -40,7 +40,7 @@ fun fleetPlan(our: String, info: DeviceInfo, summaries: List<SessionSummary>, li
         MachinePlan(
             ship = d.ship, online = d.online, sha = sha, version = d.harnessVersion?.version, protocol = d.protocol,
             // only a turn in flight blocks: an idle session resumes after the restart
-            running = workingOn(d.ship, summaries, live, liveWorking),
+            running = workingOn(d.ship, summaries, live, liveTurns),
             updatable = d.harnessVersion != null,
             shaDiffers = sha != null && usual != null && sha != usual,
         )
