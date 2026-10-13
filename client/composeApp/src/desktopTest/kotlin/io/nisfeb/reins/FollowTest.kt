@@ -23,6 +23,7 @@ import kotlin.test.assertEquals
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeUp
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.Timeout
@@ -151,6 +152,22 @@ class FollowTest {
             waitForIdle()
         }
         state = state.copy(log = state.log + (60L to SessionEvent.Output(OutputContent.Text("the very end"))))
+        waitForIdle()
+        onNodeWithText("the very end").assertIsDisplayed()
+    }
+
+    @Test
+    fun aTapOnTheTranscriptIsNotAScroll() = runComposeUiTest {
+        var height by mutableStateOf(800.dp)
+        var state by mutableStateOf(SessionUiState(log = (0 until 40).map { it.toLong() to text(it) }))
+        setContent { Box(Modifier.height(height)) { SessionScreen("t", state, {}, { _, _ -> }, {}, {}) } }
+        waitForIdle()
+        // a press that never moves, then a drag that cannot move (already at the end)
+        onNode(hasScrollAction()).performTouchInput { down(center); up() }
+        onNode(hasScrollAction()).performTouchInput { swipeUp(durationMillis = 200) }
+        waitForIdle()
+        state = state.copy(log = state.log + (40L to SessionEvent.Output(OutputContent.Text("the very end"))))
+        height = 400.dp
         waitForIdle()
         onNodeWithText("the very end").assertIsDisplayed()
     }

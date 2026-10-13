@@ -45,6 +45,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -269,8 +270,14 @@ fun SessionScreen(
     val userScroll = remember {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                userScrolled = true
+                if (available != Offset.Zero) userScrolled = true
                 return Offset.Zero
+            }
+            // every drag ends in a fling, even one that never moved the list:
+            // with no scroll left to settle, the mark must not outlive it
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                if (!listState.isScrollInProgress) userScrolled = false
+                return Velocity.Zero
             }
         }
     }

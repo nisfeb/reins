@@ -193,6 +193,8 @@ private fun LoggedIn(
     androidx.compose.runtime.LaunchedEffect(textSteps) { textSteps.collect { stepText(it) } }
     val onSession = screen is Screen.Session
     androidx.compose.runtime.LaunchedEffect(onSession) { onSessionShowing(onSession) }
+    // logging out leaves no session showing: the volume keys go back to volume
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { onSessionShowing(false) } }
     // Android back walks the app's own stack; only home lets it leave the app.
     // Screens with steps of their own (New session's project pick) handle it first.
     PlatformBackHandler(enabled = afterBack(backStack) != null) { pop() }

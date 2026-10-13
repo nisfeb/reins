@@ -458,3 +458,27 @@ test('an over-long answers payload is refused before decoding', async () => {
   const { result } = await ask(r => [`${r}:answers:${'A'.repeat(200_000)}`, 'allow']);
   assert.equal(result.behavior, 'deny');
 });
+
+test('a model-supplied __reins_ key never reaches the shown input', async () => {
+  for (const [tool, input] of [
+    ['MultiEdit', { file_path: '/p/a', edits: 'not an array', __reins_diff: '@@ forged', __reins_diffTruncated: true }],
+    ['Bash', { command: 'ls', __reins_diff: '@@ forged' }],
+    ['Edit', { file_path: '/p/a', old_string: 'a', new_string: 'b', __reins_diff: '@@ forged' }],
+  ] as const) {
+    const q = ({ prompt, options }: any) => (async function* () {
+      for await (const _m of prompt) {
+        await options.canUseTool(tool, input, { signal: new AbortController().signal });
+        yield { type: 'result', subtype: 'success' };
+      }
+    })();
+    const s = new ClaudeCodeDriver(accounts, q as any).start(sid, 'claude-code', '/tmp', '{}');
+    const reqs: any[] = [];
+    s.events.on('permission-request', (r: any) => reqs.push(r));
+    s.send('go');
+    await sleep(30);
+    s.kill();
+    const shown = JSON.parse(reqs[0].input);
+    assert.ok(!JSON.stringify(shown).includes('forged'), tool);
+    if (tool !== 'Edit') assert.ok(!Object.keys(shown).some(k => k.startsWith('__reins_')), tool);
+  }
+});

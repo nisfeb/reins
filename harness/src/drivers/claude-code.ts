@@ -230,9 +230,11 @@ class ClaudeCodeSession implements DriverSession {
         ...(always ? { suggestions } : {}) });
       // the ship relays tool and input as they are, so an edit's diff rides
       // in the shown input under a reserved key; updatedInput never has it
+      // (any __reins_ key the model put in the input is dropped first)
       const d = toolDiff(toolName, input);
+      const own = Object.fromEntries(Object.entries(input).filter(([k]) => !k.startsWith('__reins_')));
       const shown = d.diff !== undefined
-        ? { ...input, __reins_diff: d.diff, ...(d.diffTruncated ? { __reins_diffTruncated: true } : {}) } : input;
+        ? { ...own, __reins_diff: d.diff, ...(d.diffTruncated ? { __reins_diffTruncated: true } : {}) } : own;
       this.events.emit('permission-request',
         { reqId, tool: toolName, input: JSON.stringify(shown) });
     });
