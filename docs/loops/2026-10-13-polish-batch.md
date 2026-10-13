@@ -69,6 +69,8 @@ In flight before this loop: v0.2.8 task status (last run, next run, session link
 
 - [ ] **X1. Harness restart for v0.2.8.** P1's pier size and P2's command list need both harnesses restarted. Do it only when ricsul shows no running or starting sessions on that machine.
   - State:
+- [ ] **X3. Log-exempt handoff transfer.** F1 moves transcripts as chunks that land in ship session logs (helpers are forgotten afterwards). Add a log-exempt event kind or a direct harness-to-harness path so transcript bytes are never written to a ship log.
+  - State:
 - [ ] **X2. Next tick off the host.** The task host is the foundation comet, so ricsul's /x/task-host shows nextTick null and the Tasks screen reads "not scheduled". Forward the host's nextTick to controllers (a fact on /tasks or the task-host watch), with a mixed-version-safe wire change.
   - State:
 
