@@ -85,3 +85,28 @@ class VersionTest {
         assertEquals(listOf("~zod: desk too old to report its protocol — update needed"), w)
     }
 }
+
+class UpdateGateTest {
+    private val v = HarnessVersion("0.2.0", "abc", CLIENT_PROTOCOL)
+
+    @Test
+    fun onlyAHarnessThatReportsItsVersionCanUpdate() {
+        val info = DeviceInfo(listOf(Device("~nec", true, "up", harnessVersion = v), Device("~old", true, "up")), selfHarness = v)
+        assertTrue(io.nisfeb.reins.reins.canUpdateHarness("~nec", "~zod", info))
+        assertTrue(io.nisfeb.reins.reins.canUpdateHarness("~zod", "~zod", info))
+        assertTrue(!io.nisfeb.reins.reins.canUpdateHarness("~old", "~zod", info))
+        assertTrue(!io.nisfeb.reins.reins.canUpdateHarness("~nec", "~zod", null))
+    }
+
+    @Test
+    fun runningOnCountsOneHost() {
+        val a = io.nisfeb.reins.reins.Sid("~zod", "0v1")
+        val b = io.nisfeb.reins.reins.Sid("~zod", "0v2")
+        val rows = listOf(
+            io.nisfeb.reins.reins.SessionSummary(a, "~nec", "echo", "/", "running", 0),
+            io.nisfeb.reins.reins.SessionSummary(b, "~bus", "echo", "/", "running", 0),
+        )
+        assertEquals(1, io.nisfeb.reins.reins.runningOn("~nec", rows, emptyMap()))
+        assertEquals(0, io.nisfeb.reins.reins.runningOn("~nec", rows, mapOf(a to "done")))
+    }
+}

@@ -87,6 +87,19 @@ systemctl --user enable --now reins-harness
 
 Logs: `journalctl --user -u reins-harness -f`
 
+## Remote update
+
+The client's Devices → machine → **Update harness** starts an
+`update-harness` session on that machine (not an advertised agent). The
+harness, with no shell and a timeout, refuses if other sessions run (unless
+forced) or its checkout has uncommitted changes, fetches `origin master`,
+refuses anything but a fast-forward, merges it, runs `npm ci` only when
+`harness/package-lock.json` changed (and stops with "dependencies changed;
+npm missing" where there is no npm), reports old → new and exits so
+systemd's `Restart=always` brings it back on the new code. It never touches
+vere or the comet. Its hello carries its version, checkout sha and the desk
+protocol it expects (`src/version.ts`, equal to the desk's `++protocol`).
+
 ## More
 
 Design spec: [`../docs/superpowers/specs/2026-06-10-reins-design.md`](../docs/superpowers/specs/2026-06-10-reins-design.md)

@@ -41,6 +41,9 @@ interface SessionFeed {
     suspend fun admin(action: String, ship: String)
     suspend fun devices(): List<Device>
 
+    /** Ask our ship to update [ship]'s harness as session `[us key]`. */
+    suspend fun updateHarness(ship: String, key: String, force: Boolean) {}
+
     /** `/x/devices` whole, with this ship's own health; defaulted for fakes. */
     suspend fun deviceInfo(): DeviceInfo = DeviceInfo(devices())
 
@@ -328,6 +331,24 @@ class ReinsStore(
         collectJobs[sid] = scope.launch {
             val flow = feed.openSession(sid) // suspends until subscribed (F2)
             feed.do_(host, startSession(sid, agentId, cwd, opts)) // poke only after
+            follow(sid, flow)
+        }
+        return sid
+    }
+
+    /**
+     * Update [ship]'s harness: like [startSession], subscribe to the
+     * update's session first, then ask our ship for it; its progress
+     * streams as the session's output and status.
+     */
+    fun updateHarness(ship: String, force: Boolean): Sid {
+        val sid = Sid(controller, UvKey.random())
+        nextExpected[sid] = 0L
+        _startInfo.value = _startInfo.value + (sid to StartInfo(ship, "", null, null))
+        _sessions.value = _sessions.value + (sid to SessionUiState())
+        collectJobs[sid] = scope.launch {
+            val flow = feed.openSession(sid)
+            feed.updateHarness(ship, sid.key, force)
             follow(sid, flow)
         }
         return sid

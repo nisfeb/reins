@@ -176,6 +176,10 @@ class ReinsApi(private val session: UrbitSession) : SessionFeed {
         channel.poke("reins", "reins-admin", adminAction(action, ship))
     }
 
+    override suspend fun updateHarness(ship: String, key: String, force: Boolean) {
+        channel.poke("reins", "reins-admin", adminUpdateHarness(ship, key, force))
+    }
+
     /** Poke `reins-task-do`: add a new task. */
     override suspend fun addTask(project: String, item: String, assignee: Assignee, cwd: String) {
         channel.poke("reins", "reins-task-do", taskAdd(project, item, assignee, cwd))

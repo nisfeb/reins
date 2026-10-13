@@ -1079,4 +1079,22 @@
     !>  (en-harness-ver:reins ['0.2.0' 'abc1234' 9])
 ++  test-protocol-is-set
   (expect !>((gth protocol:reins 0)))
+::  remote harness update (v0.2.0)
+::
+++  test-de-admin-update-harness
+  =/  mk
+    |=  extra=(list [@t json])
+    %-  pairs:enjs:format
+    (weld ~[['action' s+'update-harness'] ['ship' s+'~nec'] ['key' s+'0v1']] extra)
+  ;:  weld
+    %+  expect-eq
+      !>  `(unit admin:sur)``[%update-harness ~nec 0v1 &]
+      !>  (de-admin:reins (mk ~[['force' b+&]]))
+    %+  expect-eq
+      !>  `(unit admin:sur)``[%update-harness ~nec 0v1 |]
+      !>  (de-admin:reins (mk ~))
+    %+  expect-eq
+      !>  `(unit admin:sur)`~
+      !>  (de-admin:reins (pairs:enjs:format ~[['action' s+'update-harness'] ['ship' s+'~nec'] ['key' s+'bad']]))
+  ==
 --

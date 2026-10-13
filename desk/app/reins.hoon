@@ -934,6 +934,14 @@
       %set-tick
     =.  tick  interval.act
     arm-tick
+  ::
+  ::  an update is an update-harness session on the machine, so it rides
+  ::  the session routing and its permission checks (the host takes it
+  ::  only from an allowed controller) and streams its progress like any
+  ::  session; no new command tag
+      %update-harness
+    =/  opts=@t  (en:json:html (pairs:enjs:format ~[['force' b+force.act]]))
+    (handle-do [ship.act %start-session [our.bowl key.act] %update-harness '' opts])
   ==
 ::  +handle-command: host role — a command for a session we host
 ::

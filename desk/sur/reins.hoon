@@ -25,6 +25,10 @@
       [%watch-device =ship]
       [%set-task-host host=(unit ship)]
       [%set-tick interval=(unit @dr)]
+      ::  pull a machine's harness forward and restart it (v0.2.0): an
+      ::  update-harness session [our key] on [ship]; force ends running
+      ::  sessions
+      [%update-harness =ship key=@uv force=?]
   ==
 +$  sess-status
   ?(%starting %running %done %failed %killed %orphaned %unreachable)

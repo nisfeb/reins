@@ -9,6 +9,7 @@ import { Fleet } from './fleet.js';
 import { DeferredSession } from './deferred.js';
 import type { AgentDescriptor, ShipRequest, Sid } from './envelope.js';
 import { harnessVersion, type HarnessVersion } from './version.js';
+import { UpdateSession, UPDATE_AGENT, type UpdateSessionDeps } from './update.js';
 
 interface Live { sid: Sid; session: DriverSession }
 
@@ -22,10 +23,13 @@ export class Harness {
 
   private cfgPath?: string;
   private version: HarnessVersion | null = null;
+  private update: Partial<UpdateSessionDeps>;
 
   constructor(sockPath: string, private drivers: Driver[],
-              opts: { reconnectMs?: number; cfg?: Config; cfgPath?: string; pier?: string } = {}) {
+              opts: { reconnectMs?: number; cfg?: Config; cfgPath?: string; pier?: string;
+                      update?: Partial<UpdateSessionDeps> } = {}) {
     this.cfgPath = opts.cfgPath;
+    this.update = opts.update ?? {};
     this.client = new LickClient(sockPath, opts);
     this.fleet = opts.cfg?.fleet ? new Fleet(opts.cfg.fleet.bin, opts.cfg.fleet.sets) : null;
     this.reporter = new Reporter(
@@ -93,6 +97,18 @@ export class Harness {
       switch (req.action) {
         case 'start': {
           if (this.sessions.has(key)) return this.error(id, `duplicate session ${key}`);
+          if (req.agentId === UPDATE_AGENT) {
+            const others = this.sessions.size;
+            const session = new UpdateSession(req.opts, {
+              busy: () => others,
+              // stop sessions cleanly, then exit for systemd to restart us
+              exit: () => { void this.stop().then(() => process.exit(0)); },
+              ...this.update,
+            });
+            this.sessions.set(key, { sid: req.sid, session });
+            this.attach(req.sid, key, session);
+            return;
+          }
           const driver = this.agentIndex.get(req.agentId);
           if (!driver) return this.error(id, `unknown agent ${req.agentId}`);
           let opts: Record<string, unknown> = {};

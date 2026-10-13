@@ -128,6 +128,17 @@ fun adminSetTaskHost(host: String?): JsonObject = buildJsonObject {
     put("host", host)
 }
 
+/**
+ * `{"action":"update-harness","ship","key","force"}`: an update-harness
+ * session `[our key]` on [ship]; [force] ends its running sessions.
+ */
+fun adminUpdateHarness(ship: String, key: String, force: Boolean): JsonObject = buildJsonObject {
+    put("action", "update-harness")
+    put("ship", ship)
+    put("key", key)
+    put("force", force)
+}
+
 /** `{"action":"set-tick","interval":…|null}`. Explicit null clears the tick. */
 fun adminSetTick(interval: String?): JsonObject = buildJsonObject {
     put("action", "set-tick")

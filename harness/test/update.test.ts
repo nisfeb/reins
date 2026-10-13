@@ -1,0 +1,197 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { updateHarness, UpdateSession, UPDATE_AGENT } from '../src/update.js';
+import { runFile, type Run } from '../src/reports.js';
+import { FakeShip } from './fake-ship.js';
+import { Harness } from '../src/harness.js';
+import { EchoDriver } from '../src/drivers/echo.js';
+
+const env = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
+const git = (dir: string, ...args: string[]) =>
+  execFileSync('git', ['-C', dir, ...args], { env, encoding: 'utf8' }).trim();
+
+function commit(dir: string, file: string, text: string, msg: string) {
+  mkdirSync(join(dir, file, '..'), { recursive: true });
+  writeFileSync(join(dir, file), text);
+  git(dir, 'add', '.');
+  git(dir, 'commit', '-q', '-m', msg);
+}
+
+// An origin with master, a checkout of it (harness/ inside), and a second
+// clone to push new commits from.
+function repos() {
+  const base = mkdtempSync(join(tmpdir(), 'reins-upd-'));
+  const origin = join(base, 'origin.git');
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'master', origin]);
+  const dev = join(base, 'dev');
+  execFileSync('git', ['clone', '-q', origin, dev], { env });
+  git(dev, 'checkout', '-q', '-b', 'master');
+  commit(dev, 'harness/package-lock.json', '{"v":1}\n', 'one');
+  commit(dev, 'harness/src.ts', 'a\n', 'two');
+  git(dev, 'push', '-q', 'origin', 'master');
+  const checkout = join(base, 'checkout');
+  execFileSync('git', ['clone', '-q', '-b', 'master', origin, checkout], { env });
+  return { dev, checkout, harnessDir: join(checkout, 'harness') };
+}
+
+function deps(r: ReturnType<typeof repos>, over: Partial<Parameters<typeof updateHarness>[1]> = {}) {
+  const lines: string[] = [];
+  return { lines, d: { checkout: r.checkout, harnessDir: r.harnessDir, busy: () => 0, say: (l: string) => lines.push(l), ...over } };
+}
+
+test('a fast-forward updates and asks for a restart, reporting old→new', async () => {
+  const r = repos();
+  const old = git(r.checkout, 'rev-parse', '--short', 'HEAD');
+  commit(r.dev, 'harness/src.ts', 'b\n', 'three');
+  git(r.dev, 'push', '-q', 'origin', 'master');
+  const want = git(r.dev, 'rev-parse', '--short', 'HEAD');
+  const { lines, d } = deps(r);
+  const res = await updateHarness(false, d);
+  assert.equal(res.ok, true, res.detail);
+  assert.equal(res.restart, true);
+  assert.equal(git(r.checkout, 'rev-parse', '--short', 'HEAD'), want);
+  assert.match(res.detail, new RegExp(`${old} → ${want}`));
+  assert.ok(lines.length > 0);
+});
+
+test('already up to date: nothing to do, no restart', async () => {
+  const r = repos();
+  const res = await updateHarness(false, deps(r).d);
+  assert.equal(res.ok, true);
+  assert.equal(res.restart, false);
+  assert.match(res.detail, /up to date/);
+});
+
+test('a non-fast-forward is refused and the checkout left alone', async () => {
+  const r = repos();
+  commit(r.dev, 'harness/src.ts', 'b\n', 'theirs');
+  git(r.dev, 'push', '-q', 'origin', 'master');
+  commit(r.checkout, 'harness/other.ts', 'x\n', 'ours');
+  const before = git(r.checkout, 'rev-parse', 'HEAD');
+  const res = await updateHarness(false, deps(r).d);
+  assert.equal(res.ok, false);
+  assert.equal(res.restart, false);
+  assert.match(res.detail, /fast-forward/);
+  assert.equal(git(r.checkout, 'rev-parse', 'HEAD'), before);
+});
+
+test('a dirty working tree is refused before fetching', async () => {
+  const r = repos();
+  writeFileSync(join(r.harnessDir, 'src.ts'), 'edited\n');
+  const calls: string[] = [];
+  const run: Run = async (cmd, args, o) => { calls.push(`${cmd} ${args.join(' ')}`); return runFile(cmd, args, o); };
+  const res = await updateHarness(false, deps(r, { run }).d);
+  assert.equal(res.ok, false);
+  assert.match(res.detail, /uncommitted|clean/);
+  assert.ok(!calls.some(c => c.includes('fetch')), calls.join('\n'));
+});
+
+test('running sessions refuse unless forced', async () => {
+  const r = repos();
+  commit(r.dev, 'harness/src.ts', 'b\n', 'three');
+  git(r.dev, 'push', '-q', 'origin', 'master');
+  const refused = await updateHarness(false, deps(r, { busy: () => 2 }).d);
+  assert.equal(refused.ok, false);
+  assert.match(refused.detail, /2 sessions running/);
+  const forced = await updateHarness(true, deps(r, { busy: () => 2 }).d);
+  assert.equal(forced.ok, true, forced.detail);
+  assert.equal(forced.restart, true);
+});
+
+test('a changed package-lock with no npm merges but stops before the restart', async () => {
+  const r = repos();
+  commit(r.dev, 'harness/package-lock.json', '{"v":2}\n', 'deps');
+  git(r.dev, 'push', '-q', 'origin', 'master');
+  const run: Run = async (cmd, args, o) => {
+    if (cmd === 'npm') throw Object.assign(new Error('spawn npm ENOENT'), { code: 'ENOENT' });
+    return runFile(cmd, args, o);
+  };
+  const res = await updateHarness(false, deps(r, { run }).d);
+  assert.equal(res.ok, false);
+  assert.equal(res.restart, false);
+  assert.equal(res.detail, 'dependencies changed; npm missing');
+});
+
+test('a changed package-lock runs npm ci in the harness directory when npm exists', async () => {
+  const r = repos();
+  commit(r.dev, 'harness/package-lock.json', '{"v":2}\n', 'deps');
+  git(r.dev, 'push', '-q', 'origin', 'master');
+  const calls: Array<[string, string, string | undefined]> = [];
+  const run: Run = async (cmd, args, o) => {
+    if (cmd === 'npm') { calls.push([cmd, args.join(' '), o?.cwd]); return { stdout: '10.0.0\n' }; }
+    return runFile(cmd, args, o);
+  };
+  const res = await updateHarness(false, deps(r, { run }).d);
+  assert.equal(res.ok, true, res.detail);
+  assert.equal(res.restart, true);
+  assert.deepEqual(calls.find(c => c[1] === 'ci'), ['npm', 'ci', r.harnessDir]);
+});
+
+test('an unchanged package-lock never runs npm', async () => {
+  const r = repos();
+  commit(r.dev, 'harness/src.ts', 'b\n', 'three');
+  git(r.dev, 'push', '-q', 'origin', 'master');
+  const calls: string[] = [];
+  const run: Run = async (cmd, args, o) => { calls.push(cmd); return runFile(cmd, args, o); };
+  await updateHarness(false, deps(r, { run }).d);
+  assert.ok(!calls.includes('npm'));
+  assert.ok(calls.every(c => c === 'git'), calls.join(','));
+});
+
+test('the session streams output, ends done, then exits for the restart', async () => {
+  const r = repos();
+  commit(r.dev, 'harness/src.ts', 'b\n', 'three');
+  git(r.dev, 'push', '-q', 'origin', 'master');
+  let exited = 0;
+  const s = new UpdateSession('{"force":false}',
+    { checkout: r.checkout, harnessDir: r.harnessDir, busy: () => 0, exit: () => { exited++; }, exitDelayMs: 10 });
+  const outs: string[] = []; const sts: any[] = [];
+  s.events.on('output', ({ content }) => outs.push(JSON.parse(content).text));
+  s.events.on('status', st => sts.push(st));
+  await sleep(1500);
+  assert.equal(sts[0].status, 'running');
+  assert.equal(sts.at(-1).status, 'done');
+  assert.ok(outs.some(o => o.includes('→')), outs.join('\n'));
+  assert.equal(exited, 1);
+});
+
+test('a refused update ends failed and never exits', async () => {
+  const r = repos();
+  let exited = 0;
+  const s = new UpdateSession('{}', { checkout: r.checkout, harnessDir: r.harnessDir, busy: () => 1, exit: () => { exited++; }, exitDelayMs: 10 });
+  const sts: any[] = [];
+  s.events.on('status', st => sts.push(st));
+  await sleep(500);
+  assert.equal(sts.at(-1).status, 'failed');
+  assert.match(sts.at(-1).detail, /1 session running/);
+  assert.equal(exited, 0);
+});
+
+test('the harness runs update-harness without listing it as an agent, counting other sessions', async () => {
+  const r = repos();
+  const ship = new FakeShip();
+  await ship.listen();
+  let exited = 0;
+  const harness = new Harness(ship.sockPath, [new EchoDriver()],
+    { reconnectMs: 50, update: { checkout: r.checkout, harnessDir: r.harnessDir, exit: () => { exited++; }, exitDelayMs: 10 } });
+  await harness.start();
+  await sleep(150);
+  const evs = () => ship.received.filter((m: any) => 'event' in m).map((m: any) => m.event);
+  const hello = evs().find((e: any) => e.type === 'hello');
+  assert.ok(!hello.agents.some((a: any) => a.id === UPDATE_AGENT));
+  ship.sendReq('r0', { action: 'start', sid: { controller: '~zod', key: '0v1' }, agentId: 'echo', cwd: '/tmp', opts: '{}' });
+  await sleep(100);
+  const usid = { controller: '~zod', key: '0v2' };
+  ship.sendReq('r1', { action: 'start', sid: usid, agentId: UPDATE_AGENT, cwd: '', opts: '{}' });
+  await sleep(800);
+  const st = evs().filter((e: any) => e.type === 'status' && e.sid.key === '0v2').at(-1);
+  assert.equal(st.status, 'failed');
+  assert.match(st.detail, /1 session running/);
+  assert.equal(exited, 0);
+  await harness.stop(); await ship.close();
+});

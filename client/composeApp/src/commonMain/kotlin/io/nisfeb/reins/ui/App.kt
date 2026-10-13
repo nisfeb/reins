@@ -18,6 +18,8 @@ import io.nisfeb.reins.reins.NotifyPrefs
 import io.nisfeb.reins.reins.CLIENT_PROTOCOL
 import io.nisfeb.reins.reins.CLIENT_VERSION
 import io.nisfeb.reins.reins.versionWarnings
+import io.nisfeb.reins.reins.canUpdateHarness
+import io.nisfeb.reins.reins.runningOn
 import io.nisfeb.reins.reins.cleanupOpts
 import io.nisfeb.reins.reins.displayTitle
 import io.nisfeb.reins.reins.newProjectOpts
@@ -328,6 +330,15 @@ private fun LoggedIn(
                 push(Screen.Session(sid, s.ship, "$agentId @ ${shortShip(s.ship)}"))
             },
             onBack = { pop() },
+            // only a v0.2.0 harness (one that reports its version) can update itself
+            onUpdateHarness = if (canUpdateHarness(s.ship, ourPatp, deviceInfo)) {
+                { force ->
+                    val sid = store.updateHarness(s.ship, force)
+                    store.refreshSessions()
+                    push(Screen.Session(sid, s.ship, "update harness @ ${shortShip(s.ship)}"))
+                }
+            } else null,
+            runningOnDevice = runningOn(s.ship, summaries, sessions.mapValues { it.value.status }),
         )
         is Screen.Session -> {
             val st = sessions[s.sid]

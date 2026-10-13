@@ -437,6 +437,12 @@
     ?~  who=(slaw %p p.u.hv)  ~
     `[%set-task-host `u.who]
   ::
+      %'update-harness'
+    =/  shp  (biff (so-at m 'ship') (cury slaw %p))
+    =/  key  (biff (so-at m 'key') (cury slaw %uv))
+    ?:  |(?=(~ shp) ?=(~ key))  ~
+    `[%update-harness (need shp) (need key) (fall (bo-at m 'force') |)]
+  ::
       %'set-tick'
     =/  iv  (~(get by m) 'interval')
     ?~  iv  ~                                ::  field required

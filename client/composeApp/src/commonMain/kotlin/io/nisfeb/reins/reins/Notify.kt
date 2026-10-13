@@ -93,6 +93,13 @@ fun runningCount(summaries: List<SessionSummary>, live: Map<Sid, String>): Int {
     return status.values.count { it in RUNNING_STATUSES }
 }
 
+/** Sessions hosted on [host] running now, by the same rule as [runningCount]. */
+fun runningOn(host: String, summaries: List<SessionSummary>, live: Map<Sid, String>): Int {
+    val status = summaries.filter { it.host == host }.associate { it.sid to it.status }.toMutableMap()
+    live.forEach { (sid, st) -> if (sid in status && st.isNotEmpty()) status[sid] = st }
+    return status.values.count { it in RUNNING_STATUSES }
+}
+
 enum class ServiceAction { Start, Update, Stop, None }
 
 /** What to do with the keep-alive service, given [running] sessions and whether it is [up]. */

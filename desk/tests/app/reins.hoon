@@ -1407,4 +1407,59 @@
     (expect-eq:test !>(`version-info:sur`[9 `['a' 'b' 9]]) !>((vale [9 `['a' 'b' 9]])))
     (expect-eq:test !>(%.n) !>(-:(mule |.((vale 42)))))
   ==
+::  remote harness update (v0.2.0)
+::
+::  the opts a spat start-session request carried, if any card is one
+++  spat-start
+  |=  caz=(list card)
+  ^-  (unit [agent=@t opts=@t])
+  |-
+  ?~  caz  ~
+  =/  c  i.caz
+  ?.  ?=([%pass * %arvo %l %spit * %reins @] c)  $(caz t.caz)
+  =/  env  (de-env:lib ;;(@t +>+>+>+.c))
+  ?~  env  $(caz t.caz)
+  ?.  ?=([%o *] body.u.env)  $(caz t.caz)
+  =/  m  p.body.u.env
+  ?.  =(`'start' (so-at:lib m 'action'))  $(caz t.caz)
+  `[(fall (so-at:lib m 'agentId') '') (fall (so-at:lib m 'opts') '')]
+::  updating our own harness starts an update-harness session on it
+++  test-update-harness-local
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  *                bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  caz=(list card)  bind:m
+    (do-poke %reins-admin !>(`admin:sur`[%update-harness ~zod 0v7 &]))
+  ;<  ~  bind:m  (ex-equal !>(`(unit [@t @t])``['update-harness' '{"force":true}']) !>((spat-start caz)))
+  ;<  sav=vase  bind:m  get-save
+  (ex-equal !>(&) !>((~(has by hosted:(saved sav)) [~zod 0v7])))
+::  a device's update goes as an ordinary start-session command to it
+++  test-update-harness-remote
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  caz=(list card)  bind:m
+    (do-poke %reins-admin !>(`admin:sur`[%update-harness ~nec 0v7 |]))
+  ;<  ~  bind:m
+    %+  ex-equal  !>(&)
+    !>  %+  lien  caz
+        |=  c=card
+        ?.  ?=([%pass * %agent [@ %reins] %poke %reins-command *] c)  |
+        =/  cmd  !<(command:sur q.cage.task.q.c)
+        ?&  =(~nec ship.q.c)
+            ?=(%start-session -.cmd)
+            =(%update-harness agent-id.cmd)
+            =('{"force":false}' opts.cmd)
+            =([~zod 0v7] sid.cmd)
+        ==
+  ;<  sav=vase  bind:m  get-save
+  (ex-equal !>(&) !>((~(has by mirrored:(saved sav)) [~zod 0v7])))
+::  only our own ship may ask for an update
+++  test-update-harness-only-ours
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~nec]))
+  (ex-fail ((do-as ~nec) (do-poke %reins-admin !>(`admin:sur`[%update-harness ~zod 0v7 &]))))
 --

@@ -35,3 +35,10 @@ fun versionWarnings(our: String, info: DeviceInfo): List<String> = buildList {
 private fun harnessWarning(ship: String, h: HarnessVersion): String? =
     if (h.protocol == CLIENT_PROTOCOL) null
     else "$ship: harness ${h.version} (${h.sha}) expects protocol ${h.protocol}, client $CLIENT_PROTOCOL — update needed"
+
+/** Whether [ship]'s harness can update itself: it reports a version (v0.2.0 on). */
+fun canUpdateHarness(ship: String, our: String, info: DeviceInfo?): Boolean = when {
+    info == null -> false
+    ship == our -> info.selfHarness != null
+    else -> info.devices.firstOrNull { it.ship == ship }?.harnessVersion != null
+}

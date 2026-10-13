@@ -41,8 +41,13 @@ fun AgentsScreen(
     onRefresh: () -> Unit,
     onStartSession: (agentId: String, cwd: String) -> Unit,
     onBack: () -> Unit,
+    /** Update this machine's harness (true: end its running sessions); null hides the button. */
+    onUpdateHarness: ((force: Boolean) -> Unit)? = null,
+    /** Sessions running on this machine, which an update would end. */
+    runningOnDevice: Int = 0,
 ) {
     var pendingAgent by remember { mutableStateOf<AgentDesc?>(null) }
+    var confirmUpdate by remember { mutableStateOf(false) }
 
     LaunchedEffect(deviceShip) { onRefresh() }
 
@@ -51,6 +56,11 @@ fun AgentsScreen(
             TopAppBar(
                 title = { OneLine(io.nisfeb.reins.reins.shortShip(deviceShip)) },
                 navigationIcon = { TextButton(onClick = onBack) { Text("Back") } },
+                actions = {
+                    if (onUpdateHarness != null) {
+                        TextButton(onClick = { confirmUpdate = true }) { Text("Update harness") }
+                    }
+                },
             )
         },
     ) { padding ->
@@ -77,6 +87,30 @@ fun AgentsScreen(
                 }
             }
         }
+    }
+
+    if (confirmUpdate && onUpdateHarness != null) {
+        val ship = io.nisfeb.reins.reins.shortShip(deviceShip)
+        AlertDialog(
+            onDismissRequest = { confirmUpdate = false },
+            title = { Text("Update harness on $ship?") },
+            text = {
+                Text(
+                    if (runningOnDevice > 0) {
+                        "$runningOnDevice session${if (runningOnDevice == 1) " is" else "s are"} running on $ship. " +
+                            "Updating restarts its harness and ends them."
+                    } else {
+                        "Pulls origin master (fast-forward only) and restarts the harness on $ship."
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { confirmUpdate = false; onUpdateHarness(runningOnDevice > 0) }) {
+                    Text(if (runningOnDevice > 0) "End them and update" else "Update")
+                }
+            },
+            dismissButton = { TextButton(onClick = { confirmUpdate = false }) { Text("Cancel") } },
+        )
     }
 
     pendingAgent?.let { agent ->
