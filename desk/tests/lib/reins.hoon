@@ -101,6 +101,19 @@
   %+  expect-eq
     !>  `(unit json)``(numb:enjs:format protocol:reins)
   !>  (~(get by p.jon) 'protocol')
+::  a host's schedule survives the trip to its controllers; junk does not
+++  test-tick-schedule-round-trips
+  =/  at=@da  (unix-da:reins 1.800.000.000)
+  ;:  weld
+    %+  expect-eq  !>(`[`~h1 `at])
+    !>((de-tick:reins (en-tick:reins `~h1 `at)))
+    %+  expect-eq  !>(`[~ ~])
+    !>((de-tick:reins (en-tick:reins ~ ~)))
+    %+  expect-eq  !>(~)
+    !>((de-tick:reins (pairs:enjs:format ~[['tick' s+'soon'] ['nextTick' ~]])))
+    %+  expect-eq  !>(~)
+    !>((de-tick:reins [%s 'x']))
+  ==
 ++  test-en-harness-req-send
   =/  cmd=command:reins  [%send-turn [~zod 0v1] 'hello there' ~]
   =/  jon  (en-harness-req:reins cmd)

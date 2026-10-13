@@ -1171,6 +1171,36 @@
   =/  need  ?:((gte b 0xf0) 4 ?:((gte b 0xe0) 3 2))
   ?:  (lte (add (dec k) need) len)  (end [3 len] t)
   (end [3 (dec k)] t)
+::  +en-tick: a task host's schedule for its controllers, the /task-tick
+::  fact: {"tick": "~h1"|null, "nextTick": unix s|null}
+::
+++  en-tick
+  |=  [tick=(unit @dr) next=(unit @da)]
+  ^-  json
+  %-  pairs:enjs:format
+  :~  ['tick' ?~(tick ~ s+(scot %dr u.tick))]
+      ['nextTick' ?~(next ~ (numb:enjs:format (da-unix u.next)))]
+  ==
+::  +de-tick: the same back; ~ when malformed
+::
+++  de-tick
+  |=  j=json
+  ^-  (unit [tick=(unit @dr) next=(unit @da)])
+  ?.  ?=([%o *] j)  ~
+  =/  tk  (~(get by p.j) 'tick')
+  =/  nx  (~(get by p.j) 'nextTick')
+  =/  tick=(unit (unit @dr))
+    ?:  ?|(?=(~ tk) ?=([~ ~] tk))  `~
+    ?.  ?=([~ %s *] tk)  ~
+    =/  d  (slaw %dr p.u.tk)
+    ?~(d ~ ``u.d)
+  =/  next=(unit (unit @da))
+    ?:  ?|(?=(~ nx) ?=([~ ~] nx))  `~
+    ?.  ?=([~ %n *] nx)  ~
+    =/  n  (rush p.u.nx dem)
+    ?~(n ~ ``(unix-da u.n))
+  ?.  &(?=(^ tick) ?=(^ next))  ~
+  `[u.tick u.next]
 ::  +da-unix: @da to unix seconds (0 before the epoch)
 ::
 ++  da-unix

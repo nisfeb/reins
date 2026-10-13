@@ -148,6 +148,9 @@
 +$  card  card:agent:gall
 --
 %-  agent:dbug
+::  each task host's schedule as it last told us (/task-tick). not saved:
+::  a reload re-watches, and the host re-sends it on watch
+=|  host-ticks=(map ship [tick=(unit @dr) next=(unit @da)])
 =|  state-7
 =*  state  -
 ^-  agent:gall
@@ -233,7 +236,7 @@
   ::  which cancels the tracked timer and never re-tracks the orphan), and
   ::  last-prompted dedups any double-fire inside one interval.
   =^  tcards  state  arm-tick:hc
-  [:(weld spin rewatch tcards) this]
+  [:(weld spin rewatch tcards watch-tick:hc) this]
 ::
 ++  on-poke
   |=  [=mark =vase]
@@ -314,6 +317,12 @@
     ^-  card
     [%give %fact ~ %reins-task-update !>(`task-update:reins`[%snapshot t])]
   ::
+      [%task-tick ~]
+    ::  our tick schedule, now and at each re-arm (+arm-tick)
+    ?>  (allowed:hc src.bowl)
+    :_  this
+    [%give %fact ~ %json !>((en-tick:lib own-tick:hc))]~
+  ::
       [%report ~]
     ?>  (allowed:hc src.bowl)
     :_  this
@@ -383,10 +392,14 @@
     :-  %o
     %-  malt
     ^-  (list [@t json])
+    ::  off the host, its schedule as it last told us
+    =/  [tk=(unit @dr) nx=(unit @da)]
+      ?:  =(task-host `our.bowl)  [tick tick-timer]
+      schedule:hc
     :~  ['host' ?~(task-host ~ [%s (scot %p u.task-host)])]
-        ['tick' ?~(tick ~ [%s (scot %dr u.tick)])]
-        ::  when our tick next fires (unix s); null off the host or disarmed
-        ['nextTick' ?~(tick-timer ~ (numb:enjs:format (da-unix:lib u.tick-timer)))]
+        ['tick' ?~(tk ~ [%s (scot %dr u.tk)])]
+        ::  when the host's tick next fires (unix s); null when disarmed or unknown
+        ['nextTick' ?~(nx ~ (numb:enjs:format (da-unix:lib u.nx)))]
     ==
   ::
       [%x %dispatch ~]
@@ -512,6 +525,27 @@
       [cards this]
     ::
         %poke-ack  `this
+    ==
+  ::
+      [%task-tick @ ~]
+    ::  our task host's schedule; traffic from any other ship is stale
+    =/  who  (slaw %p i.t.wire)
+    =/  th  task-host
+    ?.  ?&(?=(^ who) ?=(^ th) =(u.who u.th))  `this
+    ?-    -.sign
+        %poke-ack  `this
+        %watch-ack
+      ::  an older host has no /task-tick: its controllers show no schedule
+      ?~  p.sign  `this
+      ((slog 'reins: task host sends no schedule (older desk)' ~) `this)
+        %kick
+      :_  this
+      [%pass wire %agent [u.th %reins] %watch /task-tick]~
+        %fact
+      ?.  =(%json p.cage.sign)  `this
+      =/  t  (de-tick:lib !<(json q.cage.sign))
+      ?~  t  `this
+      `this(host-ticks (~(put by host-ticks) u.th u.t))
     ==
   ::
       [%task ~]
@@ -976,12 +1010,16 @@
       ?~  task-host  ~
       ?:  =(u.task-host our.bowl)  ~         ::  we were host: nothing to leave
       ::  wire keyed by old host @p (see on-agent [%tasks @ ~])
-      [%pass [%tasks (scot %p u.task-host) ~] %agent [u.task-host %reins] %leave ~]~
+      :~  [%pass [%tasks (scot %p u.task-host) ~] %agent [u.task-host %reins] %leave ~]
+          [%pass [%task-tick (scot %p u.task-host) ~] %agent [u.task-host %reins] %leave ~]
+      ==
     =/  watch=(list card)
       ?~  host.act  ~
       ?:  =(u.host.act our.bowl)  ~          ::  we are host: no subscription
       ::  wire keyed by new host @p
-      [%pass [%tasks (scot %p u.host.act) ~] %agent [u.host.act %reins] %watch /tasks]~
+      :~  [%pass [%tasks (scot %p u.host.act) ~] %agent [u.host.act %reins] %watch /tasks]
+          [%pass [%task-tick (scot %p u.host.act) ~] %agent [u.host.act %reins] %watch /task-tick]
+      ==
     ::  the authoritative list always starts empty here. reaching this branch
     ::  means task-host changed (the same-host no-op returned above), so our
     ::  `tasks` is either a remote's MIRROR or already empty — never our own
@@ -1354,9 +1392,10 @@
 ++  task-status
   |=  t=task:reins
   ^-  json
+  =/  [tk=(unit @dr) nx=(unit @da)]  schedule
   =/  next=(unit @da)
-    ?.  &(?=(%open status.t) ?=(^ tick))  ~
-    (next-run:lib last-prompted.t u.tick tick-timer)
+    ?.  &(?=(%open status.t) ?=(^ tk))  ~
+    (next-run:lib last-prompted.t u.tk nx)
   =/  ses
     ?~  session.t  ~
     =/  h  (~(get by hosted) u.session.t)
@@ -1407,10 +1446,41 @@
     ?~  tick-timer  ~                         ::  nothing outstanding
     [%pass /tick %arvo %b %rest u.tick-timer]~
   ?.  ?&(?=(^ task-host) =(our.bowl u.task-host) ?=(^ tick))
-    [rest state(tick-timer ~)]                ::  disarmed: cancel only
+    [(snoc rest (give-tick ~ ~)) state(tick-timer ~)]   ::  disarmed: cancel only
   =/  deadline=@da  (add now.bowl u.tick)
   =/  wait=card  [%pass /tick %arvo %b %wait deadline]
-  [(weld rest ~[wait]) state(tick-timer `deadline)]
+  [(weld rest ~[wait (give-tick tick `deadline)]) state(tick-timer `deadline)]
+::  +give-tick: tell our controllers our schedule (/task-tick)
+::
+++  give-tick
+  |=  [tk=(unit @dr) nx=(unit @da)]
+  ^-  card
+  [%give %fact ~[/task-tick] %json !>((en-tick:lib tk nx))]
+::  +own-tick: our schedule as the host, or none
+::
+++  own-tick
+  ^-  [(unit @dr) (unit @da)]
+  ?.  =(task-host `our.bowl)  [~ ~]
+  [tick tick-timer]
+::  +schedule: the task host's schedule: ours when we are it, else what it
+::  last told us (none from an older host)
+::
+++  schedule
+  ^-  [(unit @dr) (unit @da)]
+  ?~  task-host  [~ ~]
+  ?:  =(u.task-host our.bowl)  [tick tick-timer]
+  (~(gut by host-ticks) u.task-host [~ ~])
+::  +watch-tick: (re)watch a remote task host's schedule; a reload starts
+::  with none, and the host re-sends it on watch
+::
+++  watch-tick
+  ^-  (list card)
+  ?~  task-host  ~
+  ?:  =(u.task-host our.bowl)  ~
+  =/  w=wire  [%task-tick (scot %p u.task-host) ~]
+  :~  [%pass w %agent [u.task-host %reins] %leave ~]
+      [%pass w %agent [u.task-host %reins] %watch /task-tick]
+  ==
 ::  +en-opts: session opts JSON for a model — {"model": <model>}
 ::
 ::  and the task it is for, {"task": <id>}, so a harness can tell

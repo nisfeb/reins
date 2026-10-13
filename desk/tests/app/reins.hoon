@@ -2138,4 +2138,119 @@
   ;<  sav=vase  bind:m  get-save
   =/  st  (saved sav)
   (ex-equal !>('') !>(title:(~(got by meta.st) s-sid)))
+::  the host's tick schedule reaches its controllers (v0.2.13)
+::
+++  tick-fact
+  |=  [tk=(unit @t) next=(unit @ud)]
+  ^-  json
+  %-  pairs:enjs:format
+  :~  ['tick' ?~(tk ~ s+u.tk)]
+      ['nextTick' ?~(next ~ (numb:enjs:format u.next))]
+  ==
+::  the json of a lone /task-tick fact among cards, else ~
+++  tick-given
+  |=  caz=(list card)
+  ^-  (unit json)
+  =/  f
+    %+  murn  caz
+    |=  c=card
+    ?.  ?=([%give %fact * %json *] c)  ~
+    ?.  |(=(~ paths.p.c) =(~[/task-tick] paths.p.c))  ~
+    `!<(json q.cage.p.c)
+  ?.  ?=([* ~] f)  ~
+  `i.f
+++  watches-tick-nec
+  |=  c=card
+  ?&  ?=([%pass * %agent [@ %reins] %watch [%task-tick ~]] c)
+      =(/task-tick/~nec p.c)
+  ==
+::  a controller watching /task-tick gets the host's schedule at once
+++  test-host-gives-its-tick-on-watch
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~nec]))
+  ;<  =bowl  bind:m  get-bowl
+  ;<  caz=(list card)  bind:m  ((do-as ~nec) (do-watch /task-tick))
+  %+  ex-equal
+    !>(`(unit json)``(tick-fact `'~s5' `(da-unix:lib (add now.bowl ~s5))))
+  !>((tick-given caz))
+::  a ship not allowed here may not watch it
+++  test-tick-watch-needs-allow
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  (ex-fail ((do-as ~nec) (do-watch /task-tick)))
+::  each re-arm tells controllers; a disarmed host says null
+++  test-host-gives-its-tick-on-rearm-and-null-disarmed
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  =bowl  bind:m  get-bowl
+  ;<  caz=(list card)  bind:m  (do-poke %reins-admin !>(`admin:sur`[%set-tick `~m5]))
+  ;<  ~  bind:m
+    (ex-equal !>(`(unit json)``(tick-fact `'~m5' `(da-unix:lib (add now.bowl ~m5)))) !>((tick-given caz)))
+  ;<  caz2=(list card)  bind:m  (do-poke %reins-admin !>(`admin:sur`[%set-tick ~]))
+  (ex-equal !>(`(unit json)``(tick-fact ~ ~)) !>((tick-given caz2)))
+::  a controller serves its host's schedule in /x/task-host and /x/tasks
+++  test-controller-serves-its-hosts-tick
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~nec)))
+  ;<  *  bind:m
+    (do-agent /task-tick/~nec [~nec %reins] %fact %json !>((tick-fact `'~h1' `1.800.000.000)))
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/task-host)
+  =/  o  (json-obj res)
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``(numb:enjs:format 1.800.000.000)) !>((~(get by o) 'nextTick')))
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``s+'~h1') !>((~(get by o) 'tick')))
+  ;<  res2=(unit (unit cage))  bind:m  (get-peek /x/tasks)
+  ;<  ~  bind:m
+    (ex-equal !>(`(unit json)``(numb:enjs:format 1.800.000.000)) !>((~(get by (first-task res2)) 'nextRun')))
+  ::  the host disarms: null again
+  ;<  *  bind:m
+    (do-agent /task-tick/~nec [~nec %reins] %fact %json !>((tick-fact ~ ~)))
+  ;<  res3=(unit (unit cage))  bind:m  (get-peek /x/task-host)
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``~) !>((~(get by (json-obj res3)) 'nextTick')))
+  ;<  res4=(unit (unit cage))  bind:m  (get-peek /x/tasks)
+  (ex-equal !>(`(unit json)``~) !>((~(get by (first-task res4)) 'nextRun')))
+::  a former host's schedule is not ours once the host changes
+++  test-a-former-hosts-tick-is-not-served
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~nec)))
+  ;<  *  bind:m
+    (do-agent /task-tick/~nec [~nec %reins] %fact %json !>((tick-fact `'~h1' `1.800.000.000)))
+  ;<  ~  bind:m  (set-src ~zod)
+  ;<  *  bind:m  (do-poke %reins-admin !>(`admin:sur`[%set-task-host `~bus]))
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/task-host)
+  (ex-equal !>(`(unit json)``~) !>((~(get by (json-obj res)) 'nextTick')))
+::  an old host has no /task-tick: its nack is taken quietly, null stays
+++  test-old-host-nack-leaves-tick-null
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~nec)))
+  ;<  caz=(list card)  bind:m
+    (do-agent /task-tick/~nec [~nec %reins] %watch-ack `[leaf+"no such path"]~)
+  ;<  ~  bind:m  (ex-equal !>(|) !>((lien caz watches-tick-nec)))
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/task-host)
+  (ex-equal !>(`(unit json)``~) !>((~(get by (json-obj res)) 'nextTick')))
+::  a controller watches its host's schedule on designation, after a kick
+::  and after its own reload (the schedule is not saved, so it is re-sent)
+++  test-controller-watches-the-tick
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  caz=(list card)  bind:m  (do-poke %reins-admin !>(`admin:sur`[%set-task-host `~nec]))
+  ;<  ~  bind:m  (ex-equal !>(&) !>((lien caz watches-tick-nec)))
+  ;<  caz2=(list card)  bind:m  (do-agent /task-tick/~nec [~nec %reins] %kick ~)
+  ;<  ~  bind:m  (ex-equal !>(&) !>((lien caz2 watches-tick-nec)))
+  ;<  sav=vase  bind:m  get-save
+  ;<  caz3=(list card)  bind:m  (do-load reins-agent `sav)
+  (ex-equal !>(&) !>((lien caz3 watches-tick-nec)))
 --
