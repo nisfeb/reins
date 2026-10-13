@@ -2,6 +2,7 @@ package io.nisfeb.reins.urbit
 
 import io.nisfeb.reins.ui.theme.AccentMode
 import io.nisfeb.reins.ui.theme.AccentSettings
+import io.nisfeb.reins.ui.theme.CustomTheme
 import io.nisfeb.reins.ui.theme.ThemeSettings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -10,6 +11,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -30,6 +32,36 @@ fun encodeThemes(t: ThemeSettings): JsonElement = Json.parseToJsonElement(t.toJs
 
 fun decodeThemes(v: JsonElement?): ThemeSettings? =
     (v as? JsonObject)?.let { ThemeSettings.fromJson(it.toString()) }
+
+/**
+ * [t] written over [raw], the entry as the ship last held it, so keys
+ * this version of talon's shape does not know (on the entry or on any
+ * theme, matched by id) survive an edit. With no [raw], talon's own
+ * encoding.
+ */
+internal fun mergeThemes(t: ThemeSettings, raw: JsonObject?): JsonElement {
+    if (raw == null) return encodeThemes(t)
+    val rawById = (raw["themes"] as? JsonArray).orEmpty()
+        .mapNotNull { it as? JsonObject }.associateBy { it["id"].asStr() }
+    val themes = t.themes.map { th ->
+        val plain = Json.encodeToJsonElement(CustomTheme.serializer(), th) as JsonObject
+        rawById[th.id]?.let { JsonObject(it + plain) } ?: plain
+    }
+    val out = LinkedHashMap<String, JsonElement>(raw)
+    if (themes.isEmpty()) out.remove("themes") else out["themes"] = JsonArray(themes)
+    if (t.activeId == null) out.remove("activeId") else out["activeId"] = JsonPrimitive(t.activeId)
+    return JsonObject(out)
+}
+
+/** [a] written over [raw], keeping keys talon's accent shape does not know. */
+internal fun mergeAccent(a: AccentSettings, raw: JsonObject?): JsonElement {
+    if (raw == null) return encodeAccent(a)
+    val out = LinkedHashMap<String, JsonElement>(raw)
+    if (a.enabled == null) out.remove("enabled") else out["enabled"] = JsonPrimitive(a.enabled)
+    out["mode"] = JsonPrimitive(a.mode.name)
+    if (a.customHex == null) out.remove("customHex") else out["customHex"] = JsonPrimitive(a.customHex)
+    return JsonObject(out)
+}
 
 /** Talon's `accent` entry: `{enabled?, mode, customHex?}`. */
 fun encodeAccent(a: AccentSettings): JsonElement = buildJsonObject {
@@ -140,6 +172,27 @@ class TalonUiPrefs(private val prefs: Prefs) {
  */
 class TalonSettingsSync(private val link: SettingsLink, private val state: TalonUiPrefs) {
 
+    // Whether this connection has read each entry: parsed it, or found the
+    // ship has none. Each write sends the whole entry, so a write from a
+    // guess (a cache, a default, an entry we could not read) could wipe the
+    // user's talon themes; until then edits are refused.
+    private val _themesKnown = MutableStateFlow(false)
+    val themesKnown: StateFlow<Boolean> = _themesKnown.asStateFlow()
+    private val _accentKnown = MutableStateFlow(false)
+    val accentKnown: StateFlow<Boolean> = _accentKnown.asStateFlow()
+
+    // Each entry as the ship holds it, so a write keeps keys we do not know.
+    @Volatile private var themesRaw: JsonObject? = null
+    @Volatile private var accentRaw: JsonObject? = null
+
+    /** The connection dropped: what it read may be out of date. */
+    fun disconnected() {
+        _themesKnown.value = false
+        _accentKnown.value = false
+        themesRaw = null
+        accentRaw = null
+    }
+
     /**
      * Read the ship's word. An entry the ship lacks means talon's built-in
      * default; a ship we could not reach is not a ship with no settings, so
@@ -182,22 +235,47 @@ class TalonSettingsSync(private val link: SettingsLink, private val state: Talon
         applyEntry(ENTRY_ACCENT, unwrap(entries?.get(ENTRY_ACCENT)))
     }
 
-    /** A null [value] means the entry is gone: back to talon's default. */
+    /**
+     * A null [value] means the entry is gone: back to talon's default, and
+     * known. One that will not parse leaves the state alone and unknown.
+     */
     private fun applyEntry(entry: String, value: JsonElement?) {
         when (entry) {
-            ENTRY_THEMES -> state.applyThemes(if (value == null) ThemeSettings() else decodeThemes(value) ?: return)
-            ENTRY_ACCENT -> state.applyAccent(if (value == null) AccentSettings() else decodeAccent(value) ?: return)
+            ENTRY_THEMES -> {
+                val t = if (value == null) ThemeSettings() else decodeThemes(value)
+                if (t == null) { _themesKnown.value = false; return }
+                themesRaw = value as? JsonObject
+                state.applyThemes(t)
+                _themesKnown.value = true
+            }
+            ENTRY_ACCENT -> {
+                val a = if (value == null) AccentSettings() else decodeAccent(value)
+                if (a == null) { _accentKnown.value = false; return }
+                accentRaw = value as? JsonObject
+                state.applyAccent(a)
+                _accentKnown.value = true
+            }
         }
     }
 
-    suspend fun setThemes(t: ThemeSettings) {
+    /** Write talon's themes entry; false, and nothing sent, until it is known. */
+    suspend fun setThemes(t: ThemeSettings): Boolean {
+        if (!_themesKnown.value) return false
+        val merged = mergeThemes(t, themesRaw)
+        themesRaw = merged as? JsonObject
         state.applyThemes(t)
-        link.poke("settings", "settings-event", putEntryPoke(ENTRY_THEMES, encodeThemes(t)))
+        link.poke("settings", "settings-event", putEntryPoke(ENTRY_THEMES, merged))
+        return true
     }
 
-    suspend fun setAccent(a: AccentSettings) {
+    /** Write talon's accent entry; false, and nothing sent, until it is known. */
+    suspend fun setAccent(a: AccentSettings): Boolean {
+        if (!_accentKnown.value) return false
+        val merged = mergeAccent(a, accentRaw)
+        accentRaw = merged as? JsonObject
         state.applyAccent(a)
-        link.poke("settings", "settings-event", putEntryPoke(ENTRY_ACCENT, encodeAccent(a)))
+        link.poke("settings", "settings-event", putEntryPoke(ENTRY_ACCENT, merged))
+        return true
     }
 
     /**
@@ -207,6 +285,7 @@ class TalonSettingsSync(private val link: SettingsLink, private val state: Talon
      */
     suspend fun run(retryMs: Long = 5_000) {
         while (true) {
+            disconnected()
             try {
                 val facts = link.watch("settings", "/desk/$TALON_DESK")
                 bootstrap()
@@ -216,6 +295,7 @@ class TalonSettingsSync(private val link: SettingsLink, private val state: Talon
             } catch (_: Exception) {
                 // dropped or refused; retry below
             }
+            disconnected()
             delay(retryMs)
         }
     }

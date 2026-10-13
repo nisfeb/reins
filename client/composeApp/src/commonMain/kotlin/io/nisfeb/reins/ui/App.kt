@@ -376,6 +376,8 @@ private fun LoggedIn(
                 multiShip = multiShip,
                 profileAccentPreview = profileColor?.let(::parseHexColor),
                 onBack = { pop() },
+                themesKnown = settingsSync.themesKnown.collectAsState().value,
+                accentKnown = settingsSync.accentKnown.collectAsState().value,
             )
         }
         is Screen.NewProject -> NewProjectScreen(

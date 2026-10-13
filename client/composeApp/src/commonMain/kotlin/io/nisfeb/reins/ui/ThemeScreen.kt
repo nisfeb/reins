@@ -70,6 +70,10 @@ fun ThemeScreen(
     /** The ship's %contacts color, the Profile accent's preview; null when unset. */
     profileAccentPreview: Color?,
     onBack: () -> Unit,
+    /** Whether talon's themes entry has been read from the ship; edits wait for it. */
+    themesKnown: Boolean = true,
+    /** Whether talon's accent entry has been read from the ship; edits wait for it. */
+    accentKnown: Boolean = true,
 ) {
     Scaffold(
         topBar = {
@@ -103,6 +107,13 @@ fun ThemeScreen(
             var themeDraft by remember { mutableStateOf<CustomTheme?>(null) }
             val darkNow = MaterialTheme.colorScheme.background.luminance() < 0.5f
             Text("Custom themes", style = MaterialTheme.typography.bodyMedium)
+            if (!themesKnown || !accentKnown) {
+                Text(
+                    "Loading your talon theme…",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
             Text(
                 "Pick your own colors. Saved themes sync to your ship with " +
                     "your other settings, so they follow you to every device.",
@@ -115,32 +126,34 @@ fun ThemeScreen(
             ) {
                 FilterChip(
                     selected = themes.activeId == null,
+                    enabled = themesKnown,
                     onClick = { onThemes(themes.copy(activeId = null)) },
                     label = { Text("Built-in") },
                 )
                 themes.themes.forEach { t ->
                     FilterChip(
                         selected = themes.activeId == t.id,
+                        enabled = themesKnown,
                         onClick = { onThemes(themes.copy(activeId = t.id)) },
                         label = { Text(t.name) },
                     )
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = {
+                OutlinedButton(enabled = themesKnown, onClick = {
                     themeDraft = CustomTheme.blank(
                         dark = darkNow,
                         id = kotlin.random.Random.nextLong().toString(36).trimStart('-'),
                     )
                 }) { Text("New theme") }
                 themes.active?.let { t ->
-                    OutlinedButton(onClick = { themeDraft = t }) { Text("Edit") }
-                    TextButton(onClick = {
+                    OutlinedButton(enabled = themesKnown, onClick = { themeDraft = t }) { Text("Edit") }
+                    TextButton(enabled = themesKnown, onClick = {
                         onThemes(themes.copy(themes = themes.themes.filter { it.id != t.id }, activeId = null))
                     }) { Text("Delete") }
                 }
             }
-            themeDraft?.let { d ->
+            themeDraft?.takeIf { themesKnown }?.let { d ->
                 CustomThemeEditor(
                     draft = d,
                     onDraft = { themeDraft = it },
@@ -169,8 +182,9 @@ fun ThemeScreen(
                 },
                 enabled = accentEnabled,
                 onChange = { on -> onAccent(accent.copy(enabled = on)) },
+                switchEnabled = accentKnown,
             )
-            if (accentEnabled) {
+            if (accentEnabled && accentKnown) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
                         selected = accent.mode == AccentMode.Profile,
@@ -225,7 +239,13 @@ private fun ThemePreference.Mode.label(): String = when (this) {
 }
 
 @Composable
-private fun FeatureToggleRow(label: String, description: String, enabled: Boolean, onChange: (Boolean) -> Unit) {
+private fun FeatureToggleRow(
+    label: String,
+    description: String,
+    enabled: Boolean,
+    onChange: (Boolean) -> Unit,
+    switchEnabled: Boolean = true,
+) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -239,7 +259,7 @@ private fun FeatureToggleRow(label: String, description: String, enabled: Boolea
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Switch(checked = enabled, onCheckedChange = onChange)
+        Switch(checked = enabled, onCheckedChange = onChange, enabled = switchEnabled)
     }
 }
 

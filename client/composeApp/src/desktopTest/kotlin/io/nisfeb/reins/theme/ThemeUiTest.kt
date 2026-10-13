@@ -17,6 +17,8 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.isToggleable
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import io.nisfeb.reins.ui.TasksScreen
@@ -85,5 +87,36 @@ class ThemeUiTest {
         onNodeWithText("Built-in").performClick()
         waitForIdle()
         assertEquals(talonColors(true).background, tasksCorner())
+    }
+
+    @Test
+    fun editsWaitForTheShipsThemes() = runComposeUiTest {
+        var themes by mutableStateOf(ThemeSettings(listOf(ocean)))
+        var accent by mutableStateOf(AccentSettings())
+        var mode by mutableStateOf(ThemePreference.Mode.Light)
+        setContent {
+            ReinsTheme {
+                ThemeScreen(
+                    mode = mode, onMode = { mode = it },
+                    themes = themes, onThemes = { themes = it },
+                    accent = accent, onAccent = { accent = it },
+                    multiShip = false, profileAccentPreview = null,
+                    onBack = {},
+                    themesKnown = false, accentKnown = false,
+                )
+            }
+        }
+        onNodeWithText("Loading your talon theme…").assertExists()
+        onNodeWithText("Ocean").performClick()
+        onNodeWithText("New theme").performClick()
+        onNode(isToggleable()).assertIsNotEnabled()
+        waitForIdle()
+        assertEquals(null, themes.activeId)
+        assertEquals(AccentSettings(), accent)
+        onNodeWithText("Theme name").assertDoesNotExist()
+        // the mode is this device's own, so it stays live
+        onNodeWithText("Dark").performClick()
+        waitForIdle()
+        assertEquals(ThemePreference.Mode.Dark, mode)
     }
 }

@@ -178,9 +178,10 @@ class TalonSettingsSyncTest {
 
     @Test
     fun editsWriteBackToTalonsEntries() = runTest {
-        val link = FakeLink()
+        val link = FakeLink(mapOf("settings/desk/talon" to j("""{"desk":{}}""")))
         val state = TalonUiPrefs(MemoryPrefs())
         val sync = TalonSettingsSync(link, state)
+        sync.bootstrap()
         val t = ThemeSettings(listOf(ocean), "a1")
         sync.setThemes(t)
         sync.setAccent(AccentSettings(enabled = true, mode = AccentMode.Custom, customHex = "#38BDF8"))
@@ -203,5 +204,99 @@ class TalonSettingsSyncTest {
         assertEquals(listOf("settings/desk/talon"), link.watched)
         assertEquals(AccentSettings(true, AccentMode.Brand), state.accent.value)
         job.cancel()
+    }
+
+    private fun deskWith(themes: JsonElement?, accent: JsonElement? = null) = FakeLink(mapOf(
+        "settings/desk/talon" to JsonObject(mapOf("desk" to JsonObject(mapOf(
+            "ui-prefs" to JsonObject(buildMap {
+                themes?.let { put("themes", it) }
+                accent?.let { put("accent", it) }
+            }),
+        )))),
+    ))
+
+    @Test
+    fun anEditBeforeTheShipAnswersIsRefused() = runTest {
+        val link = FakeLink()
+        val state = TalonUiPrefs(MemoryPrefs())
+        val sync = TalonSettingsSync(link, state)
+        assertEquals(false, sync.themesKnown.value)
+        assertEquals(false, sync.setThemes(ThemeSettings(listOf(ocean), "a1")))
+        assertEquals(false, sync.setAccent(AccentSettings(enabled = true)))
+        assertEquals(emptyList(), link.pokes)
+        assertEquals(ThemeSettings(), state.themes.value)
+        // an unreachable ship tells us nothing either
+        sync.bootstrap()
+        assertEquals(false, sync.setThemes(ThemeSettings(listOf(ocean), "a1")))
+        assertEquals(emptyList(), link.pokes)
+    }
+
+    @Test
+    fun anEntryThatWillNotParseBlocksEdits() = runTest {
+        val link = deskWith(JsonPrimitive("not json"), JsonPrimitive("[1,2]"))
+        val sync = TalonSettingsSync(link, TalonUiPrefs(MemoryPrefs()))
+        sync.bootstrap()
+        assertEquals(false, sync.themesKnown.value)
+        assertEquals(false, sync.accentKnown.value)
+        assertEquals(false, sync.setThemes(ThemeSettings(listOf(ocean), "a1")))
+        assertEquals(false, sync.setAccent(AccentSettings(enabled = true)))
+        assertEquals(emptyList(), link.pokes)
+    }
+
+    @Test
+    fun aGoodReadOrAConfirmedAbsenceAllowsEdits() = runTest {
+        val link = deskWith(themesCord)
+        val sync = TalonSettingsSync(link, TalonUiPrefs(MemoryPrefs()))
+        sync.bootstrap()
+        assertEquals(true, sync.themesKnown.value)
+        // the ship has no accent entry: talon's default, known
+        assertEquals(true, sync.accentKnown.value)
+        assertEquals(true, sync.setThemes(ThemeSettings(listOf(ocean))))
+        assertEquals(true, sync.setAccent(AccentSettings(enabled = true)))
+        assertEquals(2, link.pokes.size)
+    }
+
+    @Test
+    fun aNewConnectionForgetsWhatItKnew() = runTest {
+        val link = deskWith(themesCord)
+        val sync = TalonSettingsSync(link, TalonUiPrefs(MemoryPrefs()))
+        sync.bootstrap()
+        sync.disconnected()
+        assertEquals(false, sync.themesKnown.value)
+        assertEquals(false, sync.setThemes(ThemeSettings()))
+    }
+
+    @Test
+    fun unknownFieldsSurviveAnEdit() = runTest {
+        val raw = j("""{"themes":[{"id":"a1","name":"Ocean","dark":true,"primary":"#38BDF8","secondary":"#A78BFA",
+            "tertiary":"#34D399","background":"#0B1120","surface":"#111827","gradient":"x"}],"activeId":"a1","future":1}""")
+        val link = deskWith(JsonPrimitive(raw.toString()), JsonPrimitive("""{"mode":"Brand","shade":2}"""))
+        val state = TalonUiPrefs(MemoryPrefs())
+        val sync = TalonSettingsSync(link, state)
+        sync.bootstrap()
+        assertEquals(ocean, state.themes.value.active)
+        val paper = CustomTheme.blank(dark = false, id = "p1").copy(name = "Paper")
+        sync.setThemes(ThemeSettings(listOf(ocean.copy(name = "Deep"), paper), activeId = null))
+        sync.setAccent(AccentSettings(enabled = true, mode = AccentMode.Brand))
+        val themes = j((link.pokes[0].third.jsonObject["put-entry"]!!.jsonObject["value"] as JsonPrimitive).content).jsonObject
+        assertEquals(JsonPrimitive(1), themes["future"])
+        assertNull(themes["activeId"])
+        val list = themes["themes"] as kotlinx.serialization.json.JsonArray
+        val deep = list[0].jsonObject
+        assertEquals("Deep", deep["name"]!!.jsonPrimitive.content)
+        assertEquals("x", deep["gradient"]!!.jsonPrimitive.content)
+        assertEquals(encodeThemes(ThemeSettings(listOf(paper))).jsonObject["themes"]!!.let { (it as kotlinx.serialization.json.JsonArray)[0] }, list[1])
+        val accent = j((link.pokes[1].third.jsonObject["put-entry"]!!.jsonObject["value"] as JsonPrimitive).content)
+        assertEquals(j("""{"mode":"Brand","shade":2,"enabled":true}"""), accent)
+    }
+
+    @Test
+    fun withNothingExtraTheWriteIsTalonsOwn() = runTest {
+        val link = deskWith(null)
+        val sync = TalonSettingsSync(link, TalonUiPrefs(MemoryPrefs()))
+        sync.bootstrap()
+        val t = ThemeSettings(listOf(ocean), "a1")
+        sync.setThemes(t)
+        assertEquals(putEntryPoke("themes", encodeThemes(t)), link.pokes[0].third)
     }
 }
