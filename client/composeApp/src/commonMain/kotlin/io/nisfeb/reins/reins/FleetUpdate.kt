@@ -8,7 +8,21 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** One host's update may take this long before it counts as failed. */
+/**
+ * How an update-harness session treats working sessions: [Plain] refuses,
+ * [WhenIdle] gets the update ready and restarts once none works (an older
+ * harness ignores it and refuses, as plain), [Force] ends them.
+ */
+enum class UpdateMode { Plain, WhenIdle, Force }
+
+/** The update pseudo-agent, and the opts that start it when idle. */
+const val UPDATE_HARNESS_AGENT = "update-harness"
+const val WHEN_IDLE_OPTS = """{"whenIdle":true}"""
+
+/** The harness's word for a when-idle update that is ready and waiting. */
+const val UPDATE_WAITING = "update ready; waiting"
+
+/** One host's update may take this long before it counts as failed (or pending). */
 const val UPDATE_TIMEOUT_MS = 5 * 60_000L
 
 /**
@@ -51,37 +65,36 @@ fun fleetPlan(our: String, info: DeviceInfo, summaries: List<SessionSummary>, li
 /** Where one host's update stands. */
 sealed interface StepState {
     data object Waiting : StepState
-    /** Sessions run there: waiting for the user to say whether to end them. */
-    data class Confirm(val running: Int) : StepState
     data class Updating(val sid: Sid) : StepState
+    /** Ready, waiting for the host's working sessions; the run moved on. */
+    data class Pending(val why: String) : StepState
     data object Done : StepState
     data class Failed(val why: String) : StepState
     data class Skipped(val why: String) : StepState
 }
 
-/** "2 updated, 1 failed, 3 skipped": a finished run in a line. */
+/** "2 updated, 1 failed, 3 skipped": a finished run in a line (and how many pend, if any). */
 fun fleetSummary(steps: List<Pair<String, StepState>>): String {
     val done = steps.count { it.second == StepState.Done }
+    val pending = steps.count { it.second is StepState.Pending }
     val failed = steps.count { it.second is StepState.Failed }
     val skipped = steps.count { it.second is StepState.Skipped }
-    return "$done updated, $failed failed, $skipped skipped"
+    return "$done updated, " + (if (pending > 0) "$pending pending, " else "") + "$failed failed, $skipped skipped"
 }
 
 /**
  * Updates a fleet's harnesses one host at a time through the existing
- * update-harness session ([start], given the ship and whether to force),
- * following each session's status and detail ([status]) until it finishes.
- * A host with sessions running is only forced when the user agrees (the
- * confirm callback); otherwise it is skipped. Offline hosts, and harnesses
- * too old to update themselves, are skipped.
+ * update-harness session, started when idle ([start]), following each
+ * session's status and detail ([status]) until it finishes or says it is
+ * waiting for working sessions: that host is then pending, and the run
+ * goes on. Nothing is ended. Offline hosts, and harnesses too old to
+ * update themselves, are skipped.
  */
 class FleetUpdater(
-    private val start: (ship: String, force: Boolean) -> Sid,
+    private val start: (ship: String, mode: UpdateMode) -> Sid,
     private val status: (Sid) -> Flow<Pair<String, String>?>,
     /** How long one host's update may take before it counts as failed. */
     private val timeoutMs: Long = UPDATE_TIMEOUT_MS,
-    /** The sessions running on a host now, read just before it is updated; negative to trust the plan. */
-    private val runningNow: (String) -> Int = { -1 },
 ) {
     private val _running = MutableStateFlow(false)
     /** Whether a run is under way; only one at a time. */
@@ -92,10 +105,10 @@ class FleetUpdater(
      * second tap (or a return to the screen) never starts another. Returns
      * whether it started.
      */
-    fun begin(scope: kotlinx.coroutines.CoroutineScope, plan: FleetPlan, confirm: suspend (MachinePlan) -> Boolean): Boolean {
+    fun begin(scope: kotlinx.coroutines.CoroutineScope, plan: FleetPlan): Boolean {
         if (!_running.compareAndSet(false, true)) return false
         scope.launch {
-            try { runSteps(plan, confirm) } finally { _running.value = false }
+            try { runSteps(plan) } finally { _running.value = false }
         }
         return true
     }
@@ -109,30 +122,22 @@ class FleetUpdater(
     }
 
     /** Run the whole plan here, to the end (for tests and callers that hold their own guard). */
-    suspend fun run(plan: FleetPlan, confirm: suspend (MachinePlan) -> Boolean) = runSteps(plan, confirm)
+    suspend fun run(plan: FleetPlan) = runSteps(plan)
 
-    private suspend fun runSteps(plan: FleetPlan, confirm: suspend (MachinePlan) -> Boolean) {
+    private suspend fun runSteps(plan: FleetPlan) {
         _steps.value = plan.machines.map { it.ship to StepState.Waiting }
         for (m in plan.machines) {
             if (!m.online) { set(m.ship, StepState.Skipped("offline")); continue }
             if (!m.updatable) { set(m.ship, StepState.Skipped("harness too old to update itself")); continue }
-            // the plan may be minutes old: count again just before
-            val running = runningNow(m.ship).takeIf { it >= 0 } ?: m.running
-            var force = false
-            if (running > 0) {
-                set(m.ship, StepState.Confirm(running))
-                if (!confirm(m.copy(running = running))) {
-                    set(m.ship, StepState.Skipped("$running session${if (running == 1) "" else "s"} running; left alone"))
-                    continue
-                }
-                force = true
-            }
-            val sid = start(m.ship, force)
+            val sid = start(m.ship, UpdateMode.WhenIdle)
             set(m.ship, StepState.Updating(sid))
-            val end = withTimeoutOrNull(timeoutMs) { status(sid).first { it != null && it.first in FINISHED } }
+            val end = withTimeoutOrNull(timeoutMs) {
+                status(sid).first { it != null && (it.first in FINISHED || it.second.startsWith(UPDATE_WAITING)) }
+            }
             set(m.ship, when {
                 end == null -> StepState.Failed("timed out")
                 end.first == "done" -> StepState.Done
+                end.first !in FINISHED -> StepState.Pending(end.second)
                 else -> StepState.Failed(end.second.ifBlank { end.first })
             })
         }

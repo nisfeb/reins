@@ -14,6 +14,19 @@ fun SessionSummary.displayTitle(): String =
     title.takeUnless { it.isBlank() || it.trimStart().startsWith("/") }   // a slash command is no title
         ?: project.ifBlank { "$agentId @ ${shortShip(host)}" }
 
+/**
+ * What a row says of its status: an update-harness session started when
+ * idle that still runs is "update pending" (its few seconds of fetching
+ * included); everything else, the status itself.
+ */
+fun sessionStatusLabel(s: SessionSummary): String =
+    if (s.agentId == UPDATE_HARNESS_AGENT && s.status == "running" &&
+        runCatching {
+            (kotlinx.serialization.json.Json.parseToJsonElement(s.opts) as? kotlinx.serialization.json.JsonObject)
+                ?.get("whenIdle")?.toString() == "true"
+        }.getOrDefault(false)
+    ) "update pending" else s.status
+
 /** Sessions to follow for notifications: starting or running, and not followed yet. */
 fun toFollow(all: List<SessionSummary>, followed: Set<Sid>): List<SessionSummary> =
     all.filter { it.status in RUNNING_STATUSES && it.sid !in followed }

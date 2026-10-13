@@ -7,9 +7,9 @@ import io.nisfeb.reins.reins.HarnessVersion
 import io.nisfeb.reins.reins.SessionSummary
 import io.nisfeb.reins.reins.Sid
 import io.nisfeb.reins.reins.StepState
+import io.nisfeb.reins.reins.UpdateMode
 import io.nisfeb.reins.reins.fleetPlan
 import io.nisfeb.reins.reins.fleetSummary
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -52,42 +52,37 @@ class FleetUpdateTest {
     }
 
     @Test
-    fun updatesGoInOrderAndSessionsAreEndedOnlyWhenTheUserSaysSo() = runTest {
+    fun updatesGoInOrderWhenIdleAndEndNothing() = runTest {
         val plan = fleetPlan("~ricsul", info, summaries, emptyMap())
-        val started = mutableListOf<Pair<String, Boolean>>()
+        val started = mutableListOf<Pair<String, UpdateMode>>()
         val statuses = mutableMapOf<Sid, MutableStateFlow<Pair<String, String>?>>()
-        val asked = mutableListOf<Pair<String, Int>>()
         val updater = FleetUpdater(
-            start = { ship, force ->
-                started += ship to force
+            start = { ship, mode ->
+                started += ship to mode
                 Sid("~ricsul", "0vu${started.size}").also { statuses[it] = MutableStateFlow(null) }
             },
             status = { sid -> statuses.getValue(sid) },
         )
-        val answers = mapOf("~bus" to true, "~dux" to false)
-        val job = launch {
-            updater.run(plan) { m -> asked += m.ship to m.running; answers.getValue(m.ship) }
-        }
+        val job = launch { updater.run(plan) }
         runCurrent()
-        // ~bus has a running session: asked, the user ends it, so forced
-        assertEquals(listOf("~bus" to 1), asked.take(1))
-        assertEquals(listOf("~bus" to true), started)
+        assertEquals(listOf("~bus" to UpdateMode.WhenIdle), started)
         assertTrue(updater.steps.value.first { it.first == "~bus" }.second is StepState.Updating)
         statuses.values.first().value = "done" to ""
         runCurrent()
-        // ~dux: asked, declined, skipped; ~fus idle: unforced
-        assertEquals(listOf("~bus" to 1, "~dux" to 2), asked)
-        assertEquals(listOf("~bus" to true, "~fus" to false), started)
+        assertEquals(listOf("~bus", "~dux"), started.map { it.first })
+        statuses.values.last().value = "running" to "update ready; waiting for 2 working sessions"
+        runCurrent()
         statuses.values.last().value = "failed" to "fast-forward refused"
         runCurrent()
         job.join()
+        assertTrue(started.all { it.second == UpdateMode.WhenIdle })
         val steps = updater.steps.value.toMap()
         assertEquals(StepState.Done, steps["~bus"])
-        assertEquals(StepState.Skipped("2 sessions running; left alone"), steps["~dux"])
+        assertEquals(StepState.Pending("update ready; waiting for 2 working sessions"), steps["~dux"])
         assertEquals(StepState.Failed("fast-forward refused"), steps["~fus"])
         assertEquals(StepState.Skipped("offline"), steps["~off"])
         assertEquals(StepState.Skipped("harness too old to update itself"), steps["~old"])
-        assertEquals("1 updated, 1 failed, 3 skipped", fleetSummary(updater.steps.value))
+        assertEquals("1 updated, 1 pending, 1 failed, 2 skipped", fleetSummary(updater.steps.value))
     }
 
     private fun one(ship: String, running: Int = 0) = io.nisfeb.reins.reins.FleetPlan(listOf(
@@ -96,7 +91,7 @@ class FleetUpdateTest {
     @Test
     fun aHostThatNeverFinishesTimesOut() = runTest {
         val updater = FleetUpdater(start = { _, _ -> Sid("~r", "0v1") }, status = { MutableStateFlow(null) }, timeoutMs = 300_000)
-        updater.run(one("~fus")) { true }
+        updater.run(one("~fus"))
         assertEquals(StepState.Failed("timed out"), updater.steps.value.single().second)
     }
 
@@ -104,7 +99,7 @@ class FleetUpdateTest {
     fun unreachableAndAFailedPokeFinishTheStep() = runTest {
         for ((st, why) in listOf("unreachable" to "unreachable", "failed" to "harness update rejected by the host")) {
             val updater = FleetUpdater(start = { _, _ -> Sid("~r", "0v1") }, status = { MutableStateFlow(st to (if (st == "failed") why else "")) })
-            updater.run(one("~fus")) { true }
+            updater.run(one("~fus"))
             assertEquals(StepState.Failed(why), updater.steps.value.single().second)
         }
     }
@@ -113,26 +108,12 @@ class FleetUpdateTest {
     fun oneRunAtATime() = runTest {
         val gate = MutableStateFlow<Pair<String, String>?>(null)
         val updater = FleetUpdater(start = { _, _ -> Sid("~r", "0v1") }, status = { gate })
-        assertTrue(updater.begin(this, one("~fus")) { true })
+        assertTrue(updater.begin(this, one("~fus")))
         assertTrue(updater.running.value)
         // a second start while the first runs is refused
-        assertEquals(false, updater.begin(this, one("~fus")) { true })
+        assertEquals(false, updater.begin(this, one("~fus")))
         gate.value = "done" to ""
         advanceUntilIdle()
         assertEquals(false, updater.running.value)
-    }
-
-    @Test
-    fun theRunningCountIsReadAgainJustBeforeEachUpdate() = runTest {
-        val started = mutableListOf<Pair<String, Boolean>>()
-        val updater = FleetUpdater(
-            start = { s, f -> started += s to f; Sid("~r", "0v1") },
-            status = { MutableStateFlow("done" to "") },
-            runningNow = { 0 }, // the session the plan saw has since ended
-        )
-        var asked = 0
-        updater.run(one("~fus", running = 1)) { asked++; true }
-        assertEquals(0, asked)
-        assertEquals(listOf("~fus" to false), started)
     }
 }

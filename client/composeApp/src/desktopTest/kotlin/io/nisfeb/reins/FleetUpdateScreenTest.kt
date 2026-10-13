@@ -27,12 +27,11 @@ class FleetUpdateScreenTest {
     ), "ship desk: deploy from foundation")
 
     @Test
-    fun thePlanThenTheGateThenProgress() = runComposeUiTest {
+    fun thePlanThenProgress() = runComposeUiTest {
         var started = 0
-        val answers = mutableListOf<Boolean>()
         var steps by androidx.compose.runtime.mutableStateOf(emptyList<Pair<String, StepState>>())
         setContent {
-            FleetUpdateScreen(plan, steps, onStart = { started++ }, onConfirm = { answers += it }, onBack = {})
+            FleetUpdateScreen(plan, steps, onStart = { started++ }, onBack = {})
         }
         onNodeWithText("~bus", substring = true).assertExists()
         onNodeWithText("bbb222", substring = true).assertExists()
@@ -40,17 +39,14 @@ class FleetUpdateScreenTest {
         onNodeWithText("ship desk: deploy from foundation").assertExists()
         onNodeWithText("Update all").performClick()
         assertEquals(1, started)
-        steps = listOf("~bus" to StepState.Confirm(1), "~fus" to StepState.Waiting)
+        steps = listOf("~bus" to StepState.Pending("update ready; waiting for 1 working session"),
+            "~fus" to StepState.Updating(Sid("~r", "0v1")))
         waitForIdle()
-        onNodeWithText("End 1 session on ~bus?").assertExists()
-        onNodeWithText("End and update").performClick()
-        assertEquals(listOf(true), answers)
-        steps = listOf("~bus" to StepState.Done, "~fus" to StepState.Updating(Sid("~r", "0v1")))
-        waitForIdle()
-        onNodeWithText("updated", substring = true).assertExists()
+        onNodeWithText("update pending: waiting for 1 working session").assertExists()
         onNodeWithText("updating…", substring = true).assertExists()
-        steps = listOf("~bus" to StepState.Done, "~fus" to StepState.Failed("no fast-forward"))
+        steps = listOf("~bus" to StepState.Pending("update ready; waiting for 1 working session"),
+            "~fus" to StepState.Failed("no fast-forward"))
         waitForIdle()
-        onNodeWithText("1 updated, 1 failed, 0 skipped").assertExists()
+        onNodeWithText("0 updated, 1 pending, 1 failed, 0 skipped").assertExists()
     }
 }

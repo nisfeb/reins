@@ -42,8 +42,8 @@ fun AgentsScreen(
     onStartSession: (agentId: String, cwd: String) -> Unit,
     onBack: () -> Unit,
     /** Update this machine's harness (true: end its running sessions); null hides the button. */
-    onUpdateHarness: ((force: Boolean) -> Unit)? = null,
-    /** Sessions running on this machine, which an update would end. */
+    onUpdateHarness: ((io.nisfeb.reins.reins.UpdateMode) -> Unit)? = null,
+    /** Sessions working on this machine, which a forced update would end. */
     runningOnDevice: Int = 0,
 ) {
     var pendingAgent by remember { mutableStateOf<AgentDesc?>(null) }
@@ -97,19 +97,30 @@ fun AgentsScreen(
             text = {
                 Text(
                     if (runningOnDevice > 0) {
-                        "$runningOnDevice session${if (runningOnDevice == 1) " is" else "s are"} running on $ship. " +
-                            "Updating restarts its harness and ends them."
+                        "$runningOnDevice session${if (runningOnDevice == 1) " is" else "s are"} working on $ship. " +
+                            "When idle gets the update ready and restarts its harness once none works " +
+                            "(it gives up after 2 hours). Force restarts it now and ends them."
                     } else {
                         "Pulls origin master (fast-forward only) and restarts the harness on $ship."
                     },
                 )
             },
             confirmButton = {
-                TextButton(onClick = { confirmUpdate = false; onUpdateHarness(runningOnDevice > 0) }) {
-                    Text(if (runningOnDevice > 0) "End them and update" else "Update")
+                val mode = if (runningOnDevice > 0) io.nisfeb.reins.reins.UpdateMode.WhenIdle else io.nisfeb.reins.reins.UpdateMode.Plain
+                TextButton(onClick = { confirmUpdate = false; onUpdateHarness(mode) }) {
+                    Text(if (runningOnDevice > 0) "When idle" else "Update")
                 }
             },
-            dismissButton = { TextButton(onClick = { confirmUpdate = false }) { Text("Cancel") } },
+            dismissButton = {
+                androidx.compose.foundation.layout.Row {
+                    TextButton(onClick = { confirmUpdate = false }) { Text("Cancel") }
+                    if (runningOnDevice > 0) {
+                        TextButton(onClick = { confirmUpdate = false; onUpdateHarness(io.nisfeb.reins.reins.UpdateMode.Force) }) {
+                            Text("Force")
+                        }
+                    }
+                }
+            },
         )
     }
 

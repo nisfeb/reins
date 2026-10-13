@@ -220,7 +220,7 @@ private fun SessionRow(s: SessionSummary, now: Long, onOpen: (SessionSummary) ->
             }
             Spacer(Modifier.width(8.dp))
             Column(horizontalAlignment = Alignment.End) {
-                Text(s.status, style = MaterialTheme.typography.labelSmall)
+                Text(io.nisfeb.reins.reins.sessionStatusLabel(s), style = MaterialTheme.typography.labelSmall)
                 Text(relativeAge(now, s.active), style = MaterialTheme.typography.labelSmall)
             }
             actions()

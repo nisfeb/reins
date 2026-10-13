@@ -272,7 +272,7 @@ private fun LoggedIn(
     // Update all: one host's harness after another, through update-harness sessions
     val fleetUpdater = remember {
         io.nisfeb.reins.reins.FleetUpdater(
-            start = { ship, force -> store.updateHarness(ship, force).also { store.refreshSessions() } },
+            start = { ship, mode -> store.updateHarness(ship, mode).also { store.refreshSessions() } },
             status = { sid ->
                 store.sessions.map { m ->
                     val st = m[sid] ?: return@map null
@@ -284,17 +284,11 @@ private fun LoggedIn(
                     }
                 }
             },
-            runningNow = { ship ->
-                val ss = store.sessions.value
-                io.nisfeb.reins.reins.workingOn(ship, store.summaries.value, ss.mapValues { it.value.status },
-                    ss.mapValues { io.nisfeb.reins.reins.turnState(it.value.log) })
-            },
         )
     }
     val fleetSteps by fleetUpdater.steps.collectAsState()
     val fleetRunning by fleetUpdater.running.collectAsState()
     var fleetPlanned by remember { mutableStateOf<io.nisfeb.reins.reins.FleetPlan?>(null) }
-    var fleetConfirm by remember { mutableStateOf<kotlinx.coroutines.CompletableDeferred<Boolean>?>(null) }
     val inventoryByShip by store.inventoryByShip.collectAsState()
     val sessions by store.sessions.collectAsState()
     val dispatch by store.dispatch.collectAsState()
@@ -575,14 +569,8 @@ private fun LoggedIn(
                 steps = fleetSteps,
                 running = fleetRunning,
                 onStart = {
-                    val started = fleetUpdater.begin(scope, plan) { _ ->
-                        val answer = kotlinx.coroutines.CompletableDeferred<Boolean>()
-                        fleetConfirm = answer
-                        answer.await().also { fleetConfirm = null }
-                    }
-                    if (started) fleetPlanned = plan
+                    if (fleetUpdater.begin(scope, plan)) fleetPlanned = plan
                 },
-                onConfirm = { fleetConfirm?.complete(it) },
                 onBack = { pop() },
             )
         }
@@ -692,8 +680,8 @@ private fun LoggedIn(
             onBack = { pop() },
             // only a v0.2.0 harness (one that reports its version) can update itself
             onUpdateHarness = if (canUpdateHarness(s.ship, ourPatp, deviceInfo)) {
-                { force ->
-                    val sid = store.updateHarness(s.ship, force)
+                { mode ->
+                    val sid = store.updateHarness(s.ship, mode)
                     store.refreshSessions()
                     push(Screen.Session(sid, s.ship, "update harness @ ${shortShip(s.ship)}"))
                 }

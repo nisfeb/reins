@@ -58,7 +58,7 @@ class UpdateHarnessTest {
     fun theStoreSubscribesBeforeItAsks() = runTest {
         val feed = Feed()
         val store = ReinsStore(feed, coroutineContext[ContinuationInterceptor] as CoroutineDispatcher, "~zod")
-        val sid = store.updateHarness("~nec", force = false)
+        val sid = store.updateHarness("~nec", io.nisfeb.reins.reins.UpdateMode.Plain)
         advanceUntilIdle()
         assertEquals("~zod", sid.controller)
         assertEquals(listOf("open ${sid.key}", "update ~nec ${sid.key} false"), feed.calls)
@@ -68,7 +68,7 @@ class UpdateHarnessTest {
 
     @Test
     fun updateAsksToConfirmAndForcesOnlyWithRunningSessions() = runComposeUiTest {
-        var asked: Boolean? = null
+        var asked: io.nisfeb.reins.reins.UpdateMode? = null
         var running by androidx.compose.runtime.mutableStateOf(0)
         setContent {
             AgentsScreen("~nec", emptyList(), {}, { _, _ -> }, {},
@@ -76,16 +76,16 @@ class UpdateHarnessTest {
         }
         onNodeWithText("Update harness").performClick()
         onNodeWithText("Update", substring = false).performClick()
-        assertEquals(false, asked)
+        assertEquals(io.nisfeb.reins.reins.UpdateMode.Plain, asked)
         asked = null
         running = 2
         onNodeWithText("Update harness").performClick()
-        onNodeWithText("2 sessions are running", substring = true).assertExists()
+        onNodeWithText("2 sessions are working", substring = true).assertExists()
         onNodeWithText("Cancel").performClick()
         assertNull(asked)
         onNodeWithText("Update harness").performClick()
-        onNodeWithText("End them and update").performClick()
-        assertEquals(true, asked)
+        onNodeWithText("Force").performClick()
+        assertEquals(io.nisfeb.reins.reins.UpdateMode.Force, asked)
     }
 
     @Test

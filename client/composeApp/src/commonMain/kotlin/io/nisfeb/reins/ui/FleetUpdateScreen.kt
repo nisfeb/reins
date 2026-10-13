@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
@@ -28,8 +27,8 @@ import io.nisfeb.reins.reins.shortShip
 /**
  * Update all: first what will change (each host's harness checkout, its
  * desk protocol and the sessions an update would end), then on Update
- * all, each host in turn with its progress, a confirm before ending a
- * host's sessions, and a summary at the end. Our own ship's desk is
+ * all, each host in turn with its progress (a host with sessions working
+ * updates when idle, and is pending until then), and a summary at the end. Our own ship's desk is
  * deployed by hand, as the plan says.
  */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
@@ -38,15 +37,13 @@ fun FleetUpdateScreen(
     plan: FleetPlan,
     steps: List<Pair<String, StepState>>,
     onStart: () -> Unit,
-    /** The answer to "end N sessions on ~x?": true ends them and updates. */
-    onConfirm: (Boolean) -> Unit,
     onBack: () -> Unit,
     /** A run is under way: no second start. */
     running: Boolean = false,
 ) {
     val byShip = steps.toMap()
     val started = steps.isNotEmpty()
-    val finished = started && steps.none { (_, s) -> s is StepState.Waiting || s is StepState.Confirm || s is StepState.Updating }
+    val finished = started && steps.none { (_, s) -> s is StepState.Waiting || s is StepState.Updating }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -74,16 +71,6 @@ fun FleetUpdateScreen(
             }
         }
     }
-    steps.firstOrNull { it.second is StepState.Confirm }?.let { (ship, s) ->
-        val n = (s as StepState.Confirm).running
-        AlertDialog(
-            onDismissRequest = {},
-            title = { Text("End $n session${if (n == 1) "" else "s"} on ${shortShip(ship)}?") },
-            text = { Text("Updating restarts the harness on ${shortShip(ship)} and ends what runs there.") },
-            confirmButton = { TextButton(onClick = { onConfirm(true) }) { Text("End and update") } },
-            dismissButton = { TextButton(onClick = { onConfirm(false) }) { Text("Skip it") } },
-        )
-    }
 }
 
 @Composable
@@ -103,9 +90,9 @@ private fun MachineCard(m: MachinePlan, step: StepState?) {
             step?.let {
                 val (text, bad) = when (it) {
                     StepState.Waiting -> "waiting" to false
-                    is StepState.Confirm -> "asking" to false
                     is StepState.Updating -> "updating…" to false
                     StepState.Done -> "updated" to false
+                    is StepState.Pending -> "update pending: ${it.why.removePrefix("update ready; ")}" to false
                     is StepState.Failed -> "failed: ${it.why}" to true
                     is StepState.Skipped -> "skipped: ${it.why}" to false
                 }

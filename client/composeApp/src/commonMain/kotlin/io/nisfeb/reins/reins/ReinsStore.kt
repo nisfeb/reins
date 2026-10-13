@@ -462,9 +462,11 @@ class ReinsStore(
     /**
      * Update [ship]'s harness: like [startSession], subscribe to the
      * update's session first, then ask our ship for it; its progress
-     * streams as the session's output and status.
+     * streams as the session's output and status. [UpdateMode.WhenIdle]
+     * starts the session as a plain start-session with `{"whenIdle":true}`:
+     * the desk's update poke carries only force.
      */
-    fun updateHarness(ship: String, force: Boolean): Sid {
+    fun updateHarness(ship: String, mode: UpdateMode): Sid {
         val sid = Sid(controller, UvKey.random())
         nextExpected[sid] = 0L
         _startInfo.value = _startInfo.value + (sid to StartInfo(ship, "", null, null))
@@ -472,7 +474,8 @@ class ReinsStore(
         collectJobs[sid] = scope.launch {
             val flow = runCatching { feed.openSession(sid) }.getOrNull()
             try {
-                feed.updateHarness(ship, sid.key, force)
+                if (mode == UpdateMode.WhenIdle) feed.do_(ship, startSession(sid, UPDATE_HARNESS_AGENT, "", WHEN_IDLE_OPTS))
+                else feed.updateHarness(ship, sid.key, mode == UpdateMode.Force)
             } catch (c: CancellationException) {
                 throw c
             } catch (e: Exception) {

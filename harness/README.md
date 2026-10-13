@@ -117,7 +117,15 @@ when `harness/package-lock.json` changed refuses with "dependencies
 changed; npm missing" where there is no npm, all before merging. It then
 merges, runs `npm ci` if the lock changed, reports old → new and exits so
 systemd's `Restart=always` brings it back on the new code. It never touches
-vere or the comet. Its hello carries its version, checkout sha and the desk
+vere or the comet.
+
+Started with `{"whenIdle":true}` in its opts, the update does all of the
+above up to the merge, then, while sessions work, says "update ready;
+waiting for N working sessions" and asks again every 5 s; it merges and
+restarts once none works. HEAD and the tree stay put while it waits, so
+giving up (after 2 hours, failed) or a kill (killed) leaves the checkout
+as a refused update does, with only `origin/master` moved. An older
+harness ignores `whenIdle` and refuses as before. Its hello carries its version, checkout sha and the desk
 protocol it expects (`src/version.ts`, equal to the desk's `++protocol`).
 
 ## Turns
