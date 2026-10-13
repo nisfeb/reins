@@ -185,7 +185,13 @@ test('the attempt count is saved before the start and cleared once the session r
   const { ship, harness } = await harnessWith(wrapped, file);
   await sleep(60);
   assert.equal(seen, 3);
+  // its init report comes on every resume, so it does not count as coming up
   started[0].ev.emit('output', { content: JSON.stringify({ claudeSession: 'cs-10' }) });
+  await sleep(30);
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).sessions[0].attempts, 3);
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).sessions[0].claudeSession, 'cs-10');
+  // a turn's output does
+  started[0].ev.emit('output', { content: JSON.stringify({ text: 'hi' }) });
   await sleep(30);
   assert.equal(JSON.parse(readFileSync(file, 'utf8')).sessions[0].attempts, undefined);
   await harness.stop(); await ship.close();
@@ -206,4 +212,21 @@ test('an end from the ship forgets a kept session even if it never stops', async
   await sleep(50);
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).sessions, []);
   await harness.stop(); await ship.close();
+});
+
+test('a session that inits and then crashes the harness still gives up after three resumes', async () => {
+  const file = join(stateDir(), 'sessions.json');
+  writeFileSync(file, JSON.stringify({ sessions: [
+    { sid, agentId: 'claude-code', cwd: '/w', opts: {}, claudeSession: 'cs-9', inFlight: false },
+  ] }));
+  const { d, started } = claudeLike();
+  for (let life = 0; life < 5; life++) {
+    const { ship, harness } = await harnessWith(d, file);
+    await sleep(60);
+    started.at(-1)?.ev.emit('output', { content: JSON.stringify({ claudeSession: `cs-9-${life}` }) });
+    await sleep(20);
+    await harness.stop(); await ship.close();   // the crash: no turn output
+  }
+  assert.equal(started.length, 3);
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).sessions, []);
 });

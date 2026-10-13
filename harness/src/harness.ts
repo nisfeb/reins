@@ -284,7 +284,9 @@ export class Harness {
     let o: any;
     try { o = JSON.parse(content); } catch { return; }
     if (!o || typeof o !== 'object') return;
-    if (typeof o.claudeSession === 'string') this.kept.update(key, k => { k.claudeSession = o.claudeSession; delete k.attempts; });
+    if (typeof o.claudeSession === 'string') this.kept.update(key, k => { k.claudeSession = o.claudeSession; });
+    // only a turn's output proves it came up: the init report above comes
+    // on every resume, even one that then crashes the harness
     else if ((typeof o.text === 'string' || o.tool) && this.kept.get(key)?.attempts) this.kept.update(key, k => { delete k.attempts; });
     else if (typeof o.mode === 'string') this.kept.update(key, k => { k.opts.permissionMode = o.mode; });
     else if (typeof o.model === 'string') this.kept.update(key, k => { k.opts.model = o.model; });
