@@ -86,20 +86,37 @@ export async function updateHarness(mode: UpdateMode, d: UpdateDeps): Promise<Up
     // stay as they are until no session works, so giving up (or a kill)
     // leaves the checkout as a refusal does (only origin/master moved)
     if (mode === 'idle' && d.busy() > 0) {
-      const waited = await waitIdle(d);
+      const waited = await waitIdle(d, d.giveUpMs ?? GIVE_UP_MS,
+        n => `update ready; waiting for ${n} working session${n === 1 ? '' : 's'}`);
       if (waited) return fail(waited);
       const moved = await unfit()
         ?? (await git(['rev-parse', 'HEAD']) !== old ? `${d.checkout} moved while waiting; refused` : null);
       if (moved) return fail(moved);
     }
 
+    // a kill (during the fetch, or as the wait ended) never merges
+    if (d.signal?.aborted) return fail('update cancelled; nothing merged');
     say(`fast-forwarding ${short(old)} → ${short(target)}`);
     await git(['merge', '--ff-only', target], 60_000);
+    const merged = `merged ${short(old)} → ${short(target)}`;
 
     if (lockChanged) {
       say('dependencies changed: npm ci');
-      await run('npm', ['ci'], { cwd: d.harnessDir, timeout: 600_000 });
+      try {
+        await run('npm', ['ci'], { cwd: d.harnessDir, timeout: 600_000 });
+      } catch (e: any) {
+        return fail(`npm ci failed after the merge (${String(e?.stderr || e?.message || e).trim().split('\n')[0]}): ` +
+          `${merged}, node_modules is likely wiped and the harness was not restarted; run npm ci in ${d.harnessDir}`);
+      }
     }
+
+    // a turn started during the fetch, merge or npm holds the restart; the
+    // tree is merged, so there is no giving up, only a kill
+    if (mode !== 'force' && d.busy() > 0) {
+      const waited = await waitIdle(d, null, n => `update merged; waiting for ${n} working session${n === 1 ? '' : 's'} to restart`);
+      if (waited) return fail(`${merged}; cancelled while waiting, not restarted`);
+    }
+    if (d.signal?.aborted) return fail(`${merged}; cancelled, not restarted`);
     return { ok: true, restart: true, detail: `updated ${short(old)} → ${short(target)}; restarting` };
   } catch (e: any) {
     return fail(`update failed: ${String(e?.stderr || e?.message || e).trim().split('\n')[0]}`);
@@ -107,24 +124,23 @@ export async function updateHarness(mode: UpdateMode, d: UpdateDeps): Promise<Up
 }
 
 // Poll busy() until it is 0: null then, else why the wait ended (given up
-// after giveUpMs, or cancelled through the signal). Each new count is
-// reported, so a turn started meanwhile shows and is waited for too.
-async function waitIdle(d: UpdateDeps): Promise<string | null> {
+// after giveUpMs unless null, or cancelled through the signal). Each new
+// count is reported, so a turn started meanwhile shows and is waited for too.
+async function waitIdle(d: UpdateDeps, giveUpMs: number | null, saying: (n: number) => string): Promise<string | null> {
   const pollMs = d.pollMs ?? POLL_MS;
-  const giveUpMs = d.giveUpMs ?? GIVE_UP_MS;
   const start = Date.now();
   let last = -1;
   for (;;) {
     if (d.signal?.aborted) return 'update cancelled while waiting; nothing merged';
     const n = d.busy();
     if (n === 0) return null;
-    if (Date.now() - start >= giveUpMs) {
+    if (giveUpMs !== null && Date.now() - start >= giveUpMs) {
       const mins = Math.round(giveUpMs / 60_000);
       return `gave up after ${mins >= 60 ? `${mins / 60} h` : `${mins} min`}: ${plural(n)}; nothing merged`;
     }
     if (n !== last) {
       last = n;
-      d.onWait?.(`update ready; waiting for ${n} working session${n === 1 ? '' : 's'}`);
+      d.onWait?.(saying(n));
     }
     try { await sleep(pollMs, undefined, { signal: d.signal }); } catch { /* aborted: checked above */ }
   }
@@ -181,9 +197,10 @@ export class UpdateSession implements DriverSession {
       pollMs: this.d.pollMs, giveUpMs: this.d.giveUpMs, signal: this.abort.signal,
     });
     this.out(res.detail);
-    const status = this.abort.signal.aborted && !res.ok ? 'killed' : res.ok ? 'done' : 'failed';
+    const killed = this.abort.signal.aborted;
+    const status = killed ? 'killed' : res.ok ? 'done' : 'failed';
     this.events.emit('status', { status, detail: res.detail });
-    if (res.restart) this.exitTimer = setTimeout(() => this.d.exit(), this.d.exitDelayMs ?? 1_000);
+    if (res.restart && !killed) this.exitTimer = setTimeout(() => this.d.exit(), this.d.exitDelayMs ?? 1_000);
   }
 
   send(): void {}

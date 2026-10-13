@@ -314,9 +314,13 @@ export class Harness {
     }
   }
 
-  /** Sessions with a turn in flight (or of unknown state), besides [except]. */
+  /**
+   * Agent sessions with a turn in flight (or of unknown state), besides
+   * [except]. Pseudo-agents (an update, a handoff) have no turns and never
+   * count, so two updates never wait on each other.
+   */
   workingSessions(except?: string): number {
-    return [...this.sessions].filter(([k, l]) => k !== except && l.turns?.mark !== 'idle').length;
+    return [...this.sessions].filter(([k, l]) => k !== except && l.turns !== undefined && l.turns.mark !== 'idle').length;
   }
 
   private quietMs: number;

@@ -393,3 +393,107 @@ test('the harness keeps a when-idle update pending while a turn runs, and kills 
   assert.equal(exited, 0);
   await harness.stop(); await ship.close();
 });
+
+test('two when-idle updates wait only for agent turns, not for each other', async () => {
+  const r = repos();
+  pushed(r);
+  const ship = new FakeShip();
+  await ship.listen();
+  let exited = 0;
+  const harness = new Harness(ship.sockPath, [new EchoDriver()],
+    { reconnectMs: 50, update: { checkout: r.checkout, harnessDir: r.harnessDir, exit: () => { exited++; }, exitDelayMs: 10, pollMs: 10 } });
+  await harness.start();
+  await sleep(150);
+  const evs = () => ship.received.filter((m: any) => 'event' in m).map((m: any) => m.event);
+  const last = (k: string) => evs().filter((e: any) => e.type === 'status' && e.sid.key === k).at(-1);
+  ship.sendReq('r0', { action: 'start', sid: { controller: '~zod', key: '0v1' }, agentId: 'echo', cwd: '/tmp', opts: '{}' });
+  ship.sendReq('r0b', { action: 'send', sid: { controller: '~zod', key: '0v1' }, text: 'permit', images: [] });
+  await sleep(100);
+  ship.sendReq('r1', { action: 'start', sid: { controller: '~zod', key: '0v2' }, agentId: UPDATE_AGENT, cwd: '', opts: '{"whenIdle":true}' });
+  await sleep(600);   // its fetch done: two fetches at once race on the ref lock
+  ship.sendReq('r2', { action: 'start', sid: { controller: '~zod', key: '0v3' }, agentId: UPDATE_AGENT, cwd: '', opts: '{"whenIdle":true}' });
+  await sleep(800);
+  assert.equal(harness.workingSessions(), 1);
+  assert.equal(last('0v2').detail, 'update ready; waiting for 1 working session');
+  assert.equal(last('0v3').detail, 'update ready; waiting for 1 working session');
+  ship.sendReq('r3', { action: 'kill', sid: { controller: '~zod', key: '0v2' } });
+  ship.sendReq('r4', { action: 'kill', sid: { controller: '~zod', key: '0v1' } });
+  await sleep(800);
+  assert.equal(last('0v2').status, 'killed');
+  assert.equal(last('0v3').status, 'done', last('0v3').detail);
+  assert.equal(exited, 1);
+  await harness.stop(); await ship.close();
+});
+
+test('a turn started during the merge holds the restart until idle, with no give-up', async () => {
+  const r = repos();
+  commit(r.dev, 'harness/package-lock.json', '{"v":2}\n', 'deps');
+  git(r.dev, 'push', '-q', 'origin', 'master');
+  let working = 0;
+  const run: Run = async (cmd, args, o) => {
+    if (cmd === 'npm') { if (args[0] === 'ci') working = 1; return { stdout: '10.0.0\n' }; }
+    return runFile(cmd, args, o);
+  };
+  const waits: string[] = [];
+  let done = false;
+  const p = updateHarness('plain', deps(r, { run, busy: () => working, pollMs: 10, giveUpMs: 20, onWait: (w: string) => waits.push(w) }).d)
+    .then(x => { done = true; return x; });
+  await sleep(400);
+  assert.equal(done, false);
+  assert.deepEqual(waits, ['update merged; waiting for 1 working session to restart']);
+  working = 0;
+  const res = await p;
+  assert.equal(res.ok, true, res.detail);
+  assert.equal(res.restart, true);
+});
+
+test('a kill during the fetch never merges or restarts', async () => {
+  const r = repos();
+  pushed(r);
+  const before = git(r.checkout, 'rev-parse', 'HEAD');
+  let exited = 0; let s: UpdateSession;
+  const run: Run = async (cmd, args, o) => {
+    if (args.includes('fetch')) s.kill();
+    return runFile(cmd, args, o);
+  };
+  s = new UpdateSession('{}', { checkout: r.checkout, harnessDir: r.harnessDir, busy: () => 0, exit: () => { exited++; }, exitDelayMs: 10, run });
+  const sts: any[] = [];
+  s.events.on('status', st => sts.push(st));
+  await sleep(800);
+  assert.equal(sts.at(-1).status, 'killed', JSON.stringify(sts));
+  assert.equal(git(r.checkout, 'rev-parse', 'HEAD'), before);
+  assert.equal(exited, 0);
+});
+
+test('a kill during npm ci leaves the merge but never restarts', async () => {
+  const r = repos();
+  commit(r.dev, 'harness/package-lock.json', '{"v":2}\n', 'deps');
+  git(r.dev, 'push', '-q', 'origin', 'master');
+  let exited = 0; let s: UpdateSession;
+  const run: Run = async (cmd, args, o) => {
+    if (cmd === 'npm') { if (args[0] === 'ci') s.kill(); return { stdout: '10.0.0\n' }; }
+    return runFile(cmd, args, o);
+  };
+  s = new UpdateSession('{}', { checkout: r.checkout, harnessDir: r.harnessDir, busy: () => 0, exit: () => { exited++; }, exitDelayMs: 10, run });
+  const sts: any[] = [];
+  s.events.on('status', st => sts.push(st));
+  await sleep(800);
+  assert.equal(sts.at(-1).status, 'killed', JSON.stringify(sts));
+  assert.match(sts.at(-1).detail, /not restarted/);
+  await sleep(50);
+  assert.equal(exited, 0);
+});
+
+test('npm ci failing after the merge says node_modules is gone and nothing restarted', async () => {
+  const r = repos();
+  commit(r.dev, 'harness/package-lock.json', '{"v":2}\n', 'deps');
+  git(r.dev, 'push', '-q', 'origin', 'master');
+  const run: Run = async (cmd, args, o) => {
+    if (cmd === 'npm') { if (args[0] === 'ci') throw new Error('ERESOLVE'); return { stdout: '10.0.0\n' }; }
+    return runFile(cmd, args, o);
+  };
+  const res = await updateHarness('plain', deps(r, { run }).d);
+  assert.equal(res.ok, false);
+  assert.equal(res.restart, false);
+  assert.match(res.detail, /npm ci failed after the merge.*node_modules.*not restarted/);
+});

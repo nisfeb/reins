@@ -19,8 +19,15 @@ enum class UpdateMode { Plain, WhenIdle, Force }
 const val UPDATE_HARNESS_AGENT = "update-harness"
 const val WHEN_IDLE_OPTS = """{"whenIdle":true}"""
 
-/** The harness's word for a when-idle update that is ready and waiting. */
+/**
+ * The harness's words for an update waiting on working sessions: ready
+ * (when idle, before the merge), or merged and holding its restart.
+ */
 const val UPDATE_WAITING = "update ready; waiting"
+const val UPDATE_MERGED_WAITING = "update merged; waiting"
+
+/** Pseudo-agents: they have no turns, so they never count as working. */
+val PSEUDO_AGENTS = setOf(UPDATE_HARNESS_AGENT, "handoff-export", "handoff-import", "handoff-copy")
 
 /** One host's update may take this long before it counts as failed (or pending). */
 const val UPDATE_TIMEOUT_MS = 5 * 60_000L
@@ -132,7 +139,7 @@ class FleetUpdater(
             val sid = start(m.ship, UpdateMode.WhenIdle)
             set(m.ship, StepState.Updating(sid))
             val end = withTimeoutOrNull(timeoutMs) {
-                status(sid).first { it != null && (it.first in FINISHED || it.second.startsWith(UPDATE_WAITING)) }
+                status(sid).first { it != null && (it.first in FINISHED || it.second.startsWith(UPDATE_WAITING) || it.second.startsWith(UPDATE_MERGED_WAITING)) }
             }
             set(m.ship, when {
                 end == null -> StepState.Failed("timed out")

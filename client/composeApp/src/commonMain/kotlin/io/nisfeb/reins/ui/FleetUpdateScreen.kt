@@ -92,7 +92,7 @@ private fun MachineCard(m: MachinePlan, step: StepState?) {
                     StepState.Waiting -> "waiting" to false
                     is StepState.Updating -> "updating…" to false
                     StepState.Done -> "updated" to false
-                    is StepState.Pending -> "update pending: ${it.why.removePrefix("update ready; ")}" to false
+                    is StepState.Pending -> "update pending: ${it.why.removePrefix("update ready; ").removePrefix("update merged; ")}" to false
                     is StepState.Failed -> "failed: ${it.why}" to true
                     is StepState.Skipped -> "skipped: ${it.why}" to false
                 }

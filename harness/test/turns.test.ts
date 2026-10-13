@@ -231,3 +231,16 @@ test('without the CLI state events an injected prompt waits its turn', async () 
   assert.deepEqual(seen, [true, false]);
   s.kill();
 });
+
+test('pseudo-agent sessions (update, handoff) never count as working', async () => {
+  const { ship, harness } = await up();
+  ship.sendReq('r1', { action: 'start', sid: sid('0v1'), agentId: 'handoff-import', cwd: '/tmp',
+    opts: JSON.stringify({ cwd: '/tmp', n: 2, claudeSession: '0123abcd-0000-0000-0000-000000000000' }) });   // lingers, waiting for chunks
+  ship.sendReq('r2', { action: 'start', sid: sid('0v2'), agentId: 'echo', cwd: '/tmp', opts: '{}' });
+  await sleep(60);
+  assert.equal(harness.workingSessions(), 0);
+  ship.sendReq('r3', { action: 'send', sid: sid('0v2'), text: 'permit', images: [] });
+  await sleep(60);
+  assert.equal(harness.workingSessions(), 1);
+  await harness.stop(); await ship.close();
+});

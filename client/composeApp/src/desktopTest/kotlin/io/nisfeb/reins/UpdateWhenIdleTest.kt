@@ -127,5 +127,20 @@ class UpdateWhenIdleTest {
         assertEquals("running", sessionStatusLabel(coding))
         // the harness never counts an update session as working; neither does the app
         assertEquals(1, workingOn("~dux", listOf(coding, upd("running", """{"whenIdle":true}""")), emptyMap(), emptyMap()))
+        // nor a handoff: only agent sessions have turns, as the harness counts
+        val handoff = SessionSummary(Sid("~zod", "0v8"), "~dux", "handoff-import", "/w", "running", 3)
+        assertEquals(1, workingOn("~dux", listOf(coding, handoff), emptyMap(), emptyMap()))
+    }
+
+    @Test
+    fun anUpdateMergedAndWaitingToRestartIsPendingToo() = runTest {
+        val st = MutableStateFlow<Pair<String, String>?>(null)
+        val updater = FleetUpdater(start = { _, _ -> Sid("~r", "0v1") }, status = { st })
+        val job = launch { updater.run(FleetPlan(listOf(MachinePlan("~bus", true, "aaa", "0.2.18", 10, 0, updatable = true, shaDiffers = false)), "")) }
+        runCurrent()
+        st.value = "running" to "update merged; waiting for 1 working session to restart"
+        runCurrent()
+        job.join()
+        assertEquals(StepState.Pending("update merged; waiting for 1 working session to restart"), updater.steps.value.toMap()["~bus"])
     }
 }

@@ -125,12 +125,20 @@ waiting for N working sessions" and asks again every 5 s; it merges and
 restarts once none works. HEAD and the tree stay put while it waits, so
 giving up (after 2 hours, failed) or a kill (killed) leaves the checkout
 as a refused update does, with only `origin/master` moved. An older
-harness ignores `whenIdle` and refuses as before. Its hello carries its version, checkout sha and the desk
+harness ignores `whenIdle` and refuses as before.
+
+Unless forced, a turn that starts during the fetch, merge or `npm ci`
+holds the restart: the update says "update merged; waiting for N working
+sessions to restart" and waits with no limit, since the tree is already
+merged. A kill before the merge merges nothing; a kill after it leaves
+the merge and never restarts. If `npm ci` fails after the merge, the
+update fails saying node_modules is likely wiped and the harness was not
+restarted. Its hello carries its version, checkout sha and the desk
 protocol it expects (`src/version.ts`, equal to the desk's `++protocol`).
 
 ## Turns
 
-Each agent session tells the ship its turn state, as a logged output `{"turn":"working"}`, `{"turn":"idle"}` or `{"turn":"unknown"}`, sent only on a change. A driver may report its turns itself (it declares `reportsTurns` and sends `turn` events): the Claude driver hands the SDK one prompt at a time (a message sent mid-turn runs as the next turn; an `inject` send option, unused so far, joins the running turn instead without opening one) and counts the prompts it has handed over less the results it has had, idle only at none, so queued prompts, a prompt released at a result under cost caps, and slash commands (each ends in a result; checked with SDK 0.3.173 for `/clear`, `/compact` and `/cost`) keep it right, and a prompt refused over a cap never opens a turn. For the other drivers the harness counts the same way: a send opens a turn and a `turn …` status closes one. A turn that stays silent (no output, permission request, usage or status) for 10 minutes is marked unknown and logged; any later sign of life marks it working again, and its result or the session's end marks it idle. Ending the session (kill) clears an unknown turn. A session's end marks it idle before its terminal status; a graceful stop marks each kept session idle, and on start every kept session is marked idle before it resumes (with no prompt). A remote update counts sessions working or unknown, and pseudo-agent sessions such as a handoff, as busy; idle Claude sessions resume after the restart.
+Each agent session tells the ship its turn state, as a logged output `{"turn":"working"}`, `{"turn":"idle"}` or `{"turn":"unknown"}`, sent only on a change. A driver may report its turns itself (it declares `reportsTurns` and sends `turn` events): the Claude driver hands the SDK one prompt at a time (a message sent mid-turn runs as the next turn; an `inject` send option, unused so far, joins the running turn instead without opening one) and counts the prompts it has handed over less the results it has had, idle only at none, so queued prompts, a prompt released at a result under cost caps, and slash commands (each ends in a result; checked with SDK 0.3.173 for `/clear`, `/compact` and `/cost`) keep it right, and a prompt refused over a cap never opens a turn. For the other drivers the harness counts the same way: a send opens a turn and a `turn …` status closes one. A turn that stays silent (no output, permission request, usage or status) for 10 minutes is marked unknown and logged; any later sign of life marks it working again, and its result or the session's end marks it idle. Ending the session (kill) clears an unknown turn. A session's end marks it idle before its terminal status; a graceful stop marks each kept session idle, and on start every kept session is marked idle before it resumes (with no prompt). A remote update counts agent sessions working or unknown as busy; pseudo-agent sessions (an update, a handoff) have no turns and never count, so two updates never wait on each other. Idle Claude sessions resume after the restart.
 
 ## More
 

@@ -110,8 +110,8 @@ fun turnState(log: List<Pair<Long, SessionEvent>>): TurnState? {
  * client saw arrive) are newer than the ship's list.
  */
 fun workingOn(host: String, summaries: List<SessionSummary>, live: Map<Sid, String>, liveTurns: Map<Sid, TurnState?>): Int =
-    // an update session is never working: the harness does not count it either
-    summaries.filter { it.host == host && it.agentId != UPDATE_HARNESS_AGENT }.count { s ->
+    // only agent sessions have turns: the harness counts no pseudo-agent either
+    summaries.filter { it.host == host && it.agentId !in PSEUDO_AGENTS }.count { s ->
         val st = live[s.sid]?.takeIf { it.isNotEmpty() } ?: s.status
         st in RUNNING_STATUSES && (liveTurns[s.sid] ?: s.turn) != TurnState.Idle
     }
