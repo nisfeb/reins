@@ -292,7 +292,8 @@ class ReinsStore(
 
     // Per session: events below this seq were logged before we followed it
     // (a replay), and when its current turn was sent. Confined to [scope].
-    private val quietBelow = mutableMapOf<Sid, Long>()
+    // Read off the store's dispatcher too (the screen's working row), so concurrent.
+    private val quietBelow = java.util.concurrent.ConcurrentHashMap<Sid, Long>()
     private val turnStart = mutableMapOf<Sid, Long>()
 
     private fun maybeNotify(sid: Sid, seq: Long, event: SessionEvent) {
@@ -506,6 +507,7 @@ class ReinsStore(
             backoff(attempt++)
         }
         // finished: drop the subscription rather than hold it open forever
+        liveTimes.remove(sid)
         runCatching { feed.closeSession(sid) }
     }
 
@@ -811,6 +813,7 @@ class ReinsStore(
     /** Cancel the owning scope and all session-collect jobs. */
     fun dispose() {
         scope.cancel()
+        liveTimes.clear()
     }
 
     // -- internals ----------------------------------------------------------
@@ -878,15 +881,32 @@ class ReinsStore(
         }
     }
 
-    // When this client saw each event of a session arrive, ms; only live ones,
-    // not a replay of what was logged before it followed (see [quietBelow]).
-    private val eventSeen = java.util.concurrent.ConcurrentHashMap<Sid, java.util.concurrent.ConcurrentHashMap<Long, Long>>()
+    /** When the latest user turn and the newest output of a session arrived live (seq to ms). */
+    private data class LiveTimes(val turn: Pair<Long, Long>? = null, val output: Pair<Long, Long>? = null)
 
-    /** When this client saw [sid]'s event [seq] arrive live, if it did. */
-    fun eventSeenAt(sid: Sid, seq: Long): Long? = eventSeen[sid]?.get(seq)
+    // Per session, only what the working row needs, and only events seen
+    // live, not a replay of what was logged before it followed (see
+    // [quietBelow]); dropped once the session finishes.
+    private val liveTimes = java.util.concurrent.ConcurrentHashMap<Sid, LiveTimes>()
+
+    /** When this client saw [sid]'s event [seq] arrive live: its latest user turn or newest output. */
+    fun eventSeenAt(sid: Sid, seq: Long): Long? = liveTimes[sid]?.let { t ->
+        t.turn?.takeIf { it.first == seq }?.second ?: t.output?.takeIf { it.first == seq }?.second
+    }
+
+    private fun noteLive(sid: Sid, seq: Long, event: SessionEvent) {
+        if (seq < (quietBelow[sid] ?: 0L)) return
+        if (event is SessionEvent.Status && event.status in TERMINAL) { liveTimes.remove(sid); return }
+        val content = (event as? SessionEvent.Output)?.content ?: return
+        val at = seq to clock()
+        liveTimes.compute(sid) { _, t ->
+            val cur = t ?: LiveTimes()
+            if (content is OutputContent.User) cur.copy(turn = at) else cur.copy(output = at)
+        }
+    }
 
     private fun appendEvent(sid: Sid, seq: Long, event: SessionEvent) {
-        if (seq >= (quietBelow[sid] ?: 0L)) eventSeen.getOrPut(sid) { java.util.concurrent.ConcurrentHashMap() }[seq] = clock()
+        noteLive(sid, seq, event)
         update(sid) { state ->
             var next = state.copy(log = state.log + (seq to event))
             // anything logged proves an unconfirmed start went through

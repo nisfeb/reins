@@ -10,9 +10,9 @@ class ConnectionPipTest {
         streamOpen: Boolean = true, lastActivityAt: Long = 100_000, now: Long = 110_000,
         reconnecting: Boolean = false, slowSend: Boolean = false,
         host: String? = null, hostOnline: Boolean? = null, hostHarness: String? = null,
-        everOpen: Boolean = true, replacing: Boolean = false,
+        everOpen: Boolean = true, replacing: Boolean = false, createdAt: Long? = null,
     ) = connectionPip("~ricsul-bilwyt", streamOpen, lastActivityAt, now, reconnecting, slowSend, host, hostOnline, hostHarness,
-        everOpen = everOpen, replacing = replacing)
+        everOpen = everOpen, replacing = replacing, channelCreatedAt = createdAt)
 
     @Test
     fun greenWhenFlowing() {
@@ -59,5 +59,15 @@ class ConnectionPipTest {
         assertEquals(PipLevel.Red, pip(streamOpen = false, everOpen = true, replacing = false).level)
         // a dead host is red even while connecting
         assertEquals(PipLevel.Red, pip(streamOpen = false, everOpen = false, host = "~t", hostOnline = false).level)
+    }
+
+    @Test
+    fun aChannelThatNeverOpensTurnsRed() {
+        // created 10 s ago and not open yet: still connecting
+        assertEquals(PipLevel.Amber, pip(streamOpen = false, everOpen = false, createdAt = 100_000, now = 110_000).level)
+        // 20 s and still nothing: the ship cannot be reached
+        val stuck = pip(streamOpen = false, everOpen = false, createdAt = 100_000, now = 121_000)
+        assertEquals(PipLevel.Red, stuck.level)
+        assertEquals("can't reach ~ricsul-bilwyt", stuck.text)
     }
 }

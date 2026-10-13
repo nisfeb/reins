@@ -211,6 +211,21 @@ class ReinsStoreTest {
         assertNull(store.eventSeenAt(sid, 0))
         assertNull(store.eventSeenAt(sid, 1))
         assertEquals(9_000L, store.eventSeenAt(sid, 2))
+        // only what the working row needs: the latest turn and newest output
+        now = 10_000L
+        feed.feed.emit(SessionUpdate(sid, 3, output("on it")))
+        advanceUntilIdle()
+        now = 11_000L
+        feed.feed.emit(SessionUpdate(sid, 4, SessionEvent.Output(OutputContent.User("more"))))
+        advanceUntilIdle()
+        assertNull(store.eventSeenAt(sid, 2), "an older turn is forgotten")
+        assertEquals(10_000L, store.eventSeenAt(sid, 3))
+        assertEquals(11_000L, store.eventSeenAt(sid, 4))
+        // a finished session keeps nothing
+        feed.feed.emit(SessionUpdate(sid, 5, SessionEvent.Status("done", "")))
+        advanceUntilIdle()
+        assertNull(store.eventSeenAt(sid, 3))
+        assertNull(store.eventSeenAt(sid, 4))
         store.dispose()
     }
 

@@ -218,7 +218,7 @@ private fun LoggedIn(
         val reconnecting = if (sid != null) store.sessions.value[sid]?.reconnecting == true else store.tasksError.value != null
         val device = host?.let { h -> store.devices.value.firstOrNull { it.ship == h } }
         return connectionPip(ourPatp, ch.open, ch.lastActivityAt, now, reconnecting, slow, host, device?.online, device?.harness,
-            everOpen = ch.everOpened, replacing = ch.replacing)
+            everOpen = ch.everOpened, replacing = ch.replacing, channelCreatedAt = ch.createdAt)
     }
     val problem by store.problem.collectAsState()
     androidx.compose.runtime.LaunchedEffect(problem) {

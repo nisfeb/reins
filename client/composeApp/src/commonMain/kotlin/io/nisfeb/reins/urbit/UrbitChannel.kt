@@ -62,6 +62,9 @@ class UrbitChannel internal constructor(
     @Volatile var created: Boolean = false
         private set
 
+    /** When this channel was made, epoch ms. */
+    val createdAt: Long = System.currentTimeMillis()
+
     /** Whether the event stream has ever opened. */
     @Volatile var everOpened: Boolean = false
         private set

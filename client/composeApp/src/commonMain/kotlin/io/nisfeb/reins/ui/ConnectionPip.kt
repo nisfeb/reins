@@ -30,6 +30,9 @@ enum class PipLevel { Green, Amber, Red }
 /** The pip's colour level and its one-line explanation. */
 data class Pip(val level: PipLevel, val text: String)
 
+/** A channel not open this long after it was made has failed to reach the ship. */
+const val CONNECT_GIVE_UP_MS = 20_000L
+
 /** No byte from the ship (Eyre heartbeats included) for longer than this, and the pip turns amber. */
 const val PIP_STALE_MS = 30_000L
 
@@ -51,10 +54,14 @@ fun connectionPip(
     everOpen: Boolean = true,
     /** Whether a replacement channel is on its way. */
     replacing: Boolean = false,
+    /** When the current channel was made, ms; null before there is one. */
+    channelCreatedAt: Long? = null,
 ): Pip = when {
     host != null && hostOnline == false -> Pip(PipLevel.Red, "$host is offline")
     host != null && hostHarness == "down" -> Pip(PipLevel.Red, "harness down on $host")
     reconnecting || slowSend -> Pip(PipLevel.Amber, "reconnecting…")
+    !streamOpen && !everOpen && channelCreatedAt != null && now - channelCreatedAt > CONNECT_GIVE_UP_MS ->
+        Pip(PipLevel.Red, "can't reach $ourShip")
     !streamOpen && (!everOpen || replacing) -> Pip(PipLevel.Amber, "connecting…")
     !streamOpen -> Pip(PipLevel.Red, "disconnected from $ourShip")
     now - lastActivityAt > PIP_STALE_MS ->

@@ -233,7 +233,7 @@ class ReinsApi(
     fun channelStatus(): ChannelStatus {
         val c = current?.channel
         val replacing = synchronized(connLock) { replaceScheduled || pendingInBackground != null }
-        return ChannelStatus(c?.streamOpen == true, c?.lastActivityAt ?: 0L, c?.everOpened == true, replacing)
+        return ChannelStatus(c?.streamOpen == true, c?.lastActivityAt ?: 0L, c?.everOpened == true, replacing, c?.createdAt)
     }
 
     /** The subscription id of an Eyre subscribe nack, if [body] is one. */
@@ -620,4 +620,8 @@ fun idempotentPoke(app: String, mark: String, json: JsonElement): Boolean {
 class PokeRefused(message: String) : IOException(message)
 
 /** A channel's stream for the pip: open now, its last byte, whether it ever opened, and a replacement coming. */
-data class ChannelStatus(val open: Boolean, val lastActivityAt: Long, val everOpened: Boolean, val replacing: Boolean)
+data class ChannelStatus(
+    val open: Boolean, val lastActivityAt: Long, val everOpened: Boolean, val replacing: Boolean,
+    /** When the live channel was made, ms; null before the first. */
+    val createdAt: Long? = null,
+)

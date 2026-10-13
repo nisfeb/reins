@@ -541,13 +541,16 @@ fun SessionScreen(
             // kept across a reopen: from when the turn and the newest output
             // were seen, or the session's last activity, not from now
             val opened = remember(inFlight) { clock() }
-            val turnSeq = inFlightTurn(state.log)
-            val outputSeq = state.log.lastOrNull { (_, e) ->
-                e is SessionEvent.Output && e.content !is OutputContent.User
-            }?.first
-            val sentAt = (turnSeq?.let { seq ->
-                (state.log.first { it.first == seq }.second as SessionEvent.Output).content.let { (it as OutputContent.User).text }
-            } ?: pending.firstOrNull()?.text)?.let { text -> sendFor(text, turnSends)?.startedAt }
+            // the log is scanned when it grows, not on every tick
+            val (turnSeq, turnText, outputSeq) = remember(state.log.size) {
+                val seq = inFlightTurn(state.log)
+                val text = seq?.let { s ->
+                    ((state.log.firstOrNull { it.first == s }?.second as? SessionEvent.Output)?.content as? OutputContent.User)?.text
+                }
+                val out = state.log.lastOrNull { (_, e) -> e is SessionEvent.Output && e.content !is OutputContent.User }?.first
+                Triple(seq, text, out)
+            }
+            val sentAt = (turnText ?: pending.firstOrNull()?.text)?.let { text -> sendFor(text, turnSends)?.startedAt }
             val times = workingTimes(turnSeq?.let(knownAt), sentAt, outputSeq?.let(knownAt), activeAt, opened)
             if (working) ActivityRow(times.turnStartAt, times.lastOutputAt, tick, frame)
             val replies = if (ask == null && pending.isEmpty()) pendingQuestion(state.log)?.let(::quickReplies).orEmpty() else emptyList()
