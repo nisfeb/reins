@@ -13,6 +13,11 @@ import { harnessVersion, type HarnessVersion } from './version.js';
 import { UpdateSession, UPDATE_AGENT, type UpdateSessionDeps } from './update.js';
 import { KeptSessions } from './persist.js';
 import { HANDOFF_AGENTS, handoffSession } from './handoff.js';
+import { HARNESS_CONFIG_AGENT, HARNESS_CONFIG_DESCRIPTOR, HarnessConfigSession, type Section } from './harness-config.js';
+import type { ConfigSections } from './config.js';
+import type { CapTracker } from './caps.js';
+import type { BackupsDriver } from './backups.js';
+import type { ShellDriver } from './drivers/shell.js';
 import type { Account } from './config.js';
 
 // only Claude Code sessions can be resumed (the SDK's resume option)
@@ -51,11 +56,14 @@ export class Harness {
   // set by a graceful stop: kept sessions end quietly, to be resumed
   private stopping = false;
   private connected: Promise<void>;
+  // the Claude cost caps the app's harness settings change in place
+  private caps: CapTracker | null;
 
   constructor(sockPath: string, private drivers: Driver[],
               opts: { reconnectMs?: number; cfg?: Config; cfgPath?: string; pier?: string;
                       update?: Partial<UpdateSessionDeps>; stateFile?: string; legacyStateFile?: string;
-                      turnQuietMs?: number } = {}) {
+                      turnQuietMs?: number; caps?: CapTracker | null } = {}) {
+    this.caps = opts.caps ?? null;
     this.quietMs = opts.turnQuietMs ?? TURN_QUIET_MS;
     this.cfgPath = opts.cfgPath;
     this.update = opts.update ?? {};
@@ -84,6 +92,7 @@ export class Harness {
         this.agentIndex.set(a.id, d);
       }
     }
+    if (this.cfgPath) this.descriptors.push(HARNESS_CONFIG_DESCRIPTOR);
     this.version = await harnessVersion();
     this.reporter.start();
     const keep = new Set(this.kept.all().flatMap(k => (k.fleet ? [k.fleet.who] : [])));
@@ -115,7 +124,15 @@ export class Harness {
   private invTimer: NodeJS.Timeout | null = null;
   async refreshInventory(): Promise<void> {
     const agents: AgentDescriptor[] = [];
-    for (const d of this.drivers) agents.push(...await d.discover());
+    for (const d of this.drivers) {
+      for (const a of await d.discover()) {
+        agents.push(a);
+        // kept once known: a driver that stops listing an agent (backups or
+        // the shell turned off) still answers a start with its own refusal
+        this.agentIndex.set(a.id, d);
+      }
+    }
+    if (this.cfgPath) agents.push(HARNESS_CONFIG_DESCRIPTOR);
     this.descriptors = agents;
     this.client.sendEvent({ type: 'inventory', agents });
   }
@@ -126,6 +143,31 @@ export class Harness {
       this.refreshInventory().catch(e => console.error(`[harness] inventory refresh: ${e}`));
     }, 5_000);
     this.invTimer.unref();
+  }
+
+  // The app's harness settings, in force where they can be without a
+  // restart: the caps in place, backups on or off, the shell off (or on
+  // again while its driver is registered) and its controllers. A shell
+  // never registered (off at boot) waits for a restart.
+  private applyConfig(after: ConfigSections, touched: Section[]): { applied: Section[]; restart: Section[] } {
+    const applied: Section[] = [], restart: Section[] = [];
+    const backups = this.drivers.find(d => d.type === 'backups') as BackupsDriver | undefined;
+    const shell = this.drivers.find(d => d.type === SHELL_AGENT) as ShellDriver | undefined;
+    for (const k of touched) {
+      if (k === 'claudeCaps') {
+        this.caps?.setCaps(after.claudeCaps ?? {});
+        applied.push(k);
+      } else if (k === 'backups') {
+        if (backups) { backups.setConfig(after.backups); applied.push(k); } else restart.push(k);
+      } else if (k === 'shell') {
+        if (shell) { shell.setEnabled(after.shell); applied.push(k); } else if (after.shell) restart.push(k);
+        else applied.push(k);
+      } else if (k === 'shellControllers') {
+        if (shell) { shell.setControllers(after.shellControllers); applied.push(k); } else restart.push(k);
+      }
+    }
+    void this.refreshInventory().catch(e => console.error(`[harness] inventory refresh: ${e}`));
+    return { applied, restart };
   }
 
   liveSids(): Sid[] { return [...this.sessions.values()].map(l => l.sid); }
@@ -205,6 +247,18 @@ export class Harness {
       switch (req.action) {
         case 'start': {
           if (this.sessions.has(key)) return this.error(id, `duplicate session ${key}`);
+          // the app's harness settings: before the agents, fleet and kept
+          // sessions, never resumed, and only for the owner the desk names
+          if (req.agentId === HARNESS_CONFIG_AGENT) {
+            const cfgPath = this.cfgPath;
+            const session = cfgPath
+              ? new HarnessConfigSession(req.opts, req.owner === true,
+                  { cfgPath, apply: (after, touched) => this.applyConfig(after, touched) })
+              : refusedShell('harness settings refused: this harness has no config file');
+            this.sessions.set(key, { sid: req.sid, session });
+            this.attach(req.sid, key, session);
+            return;
+          }
           if (req.agentId === UPDATE_AGENT) {
             const session = new UpdateSession(req.opts, {
               busy: () => this.workingSessions(key),

@@ -256,11 +256,17 @@ class ShellSession implements DriverSession {
 
 export class ShellDriver implements Driver {
   readonly type = SHELL_AGENT;
+  private enabled = true;
   constructor(private controllers: string[]) {}
+  /** The app's harness settings: off refuses new shells (running ones go on); on again needs no restart. */
+  setEnabled(on: boolean): void { this.enabled = on; }
+  setControllers(controllers: string[]): void { this.controllers = [...controllers]; }
   discover(): Promise<AgentDescriptor[]> {
+    if (!this.enabled) return Promise.resolve([]);
     return Promise.resolve([{ id: SHELL_AGENT, type: SHELL_AGENT, name: 'Shell', meta: JSON.stringify({ shell: true }) }]);
   }
   start(sid: Sid, _agentId: string, cwd: string, opts: string): DriverSession {
+    if (!this.enabled) return refusedShell('shell refused: the shell is turned off on this machine');
     if (!this.controllers.length) return refusedShell('shell refused: no shellControllers in harness.json');
     if (!this.controllers.includes(sid.controller)) {
       return refusedShell(`shell refused: ${sid.controller} may not open a shell here (shellControllers)`);

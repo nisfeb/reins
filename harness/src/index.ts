@@ -24,15 +24,16 @@ for (const name of wanted) {
   else if (name === 'claude-code') {
     const { ClaudeCodeDriver } = await import('./drivers/claude-code.js');
     const { CapTracker } = await import('./caps.js');
-    // cost caps, with the day's spend kept beside the config
-    caps = cfg.claudeCaps ? new CapTracker(cfg.claudeCaps, join(dirname(process.env.REINS_CONFIG ?? DEFAULT_PATH), 'claude-spend.json')) : null;
+    // cost caps, with the day's spend kept beside the config; always made,
+    // so caps set later from the app's harness settings apply at once
+    caps = new CapTracker(cfg.claudeCaps ?? {}, join(dirname(process.env.REINS_CONFIG ?? DEFAULT_PATH), 'claude-spend.json'));
     drivers.push(new ClaudeCodeDriver(cfg.accounts, undefined, caps));
   } else console.error(`unknown driver ${name}, skipping`);
 }
 
 const cfgPath = process.env.REINS_CONFIG ?? DEFAULT_PATH;
 // running Claude sessions are kept here across a restart (or a crash)
-const harness = new Harness(sockPath, drivers, { cfg, cfgPath, pier, stateFile: join(dirname(cfgPath), 'harness-sessions.json'), legacyStateFile: join(dirname(cfgPath), 'sessions.json') });
+const harness = new Harness(sockPath, drivers, { cfg, cfgPath, pier, stateFile: join(dirname(cfgPath), 'harness-sessions.json'), legacyStateFile: join(dirname(cfgPath), 'sessions.json'), caps });
 // the line-mode shell, only when this machine opts in
 if (cfg.shell) {
   const { ShellDriver, reapOrphans } = await import('./drivers/shell.js');
@@ -44,7 +45,9 @@ if (cfg.newProject) {
   const { NewProjectDriver } = await import('./drivers/new-project.js');
   drivers.push(new NewProjectDriver(np, { onCreated: name => harness.registerProject(np.root, name) }));
 }
-if (cfg.backups) {
+// always registered: backups turned on from the app's harness settings
+// apply without a restart (the agent is listed only while they are set up)
+{
   const { BackupsDriver } = await import('./backups.js');
   drivers.push(new BackupsDriver(cfg.backups));
 }

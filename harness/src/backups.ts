@@ -15,7 +15,7 @@ export interface BackupsConfig { sshTarget: string; sshPort: number; glob: strin
 export interface Backup { name: string; date: string; sizeMb: number }
 
 const NAME = /^reins-bak-([0-9]{4})([0-9]{2})([0-9]{2})-([0-9]{2})([0-9]{2})-[a-z0-9-]*[a-z0-9]$/;
-const GLOB = '~/reins-bak-*';
+export const GLOB = '~/reins-bak-*';
 // The one listing command; the glob expands on the remote side.
 const LIST_COMMAND = `du -sm ${GLOB}`;
 
@@ -24,13 +24,23 @@ export function validBackupName(name: string): boolean {
   return NAME.test(name);
 }
 
-// harness.json's backups, or null (off) unless every field is there and sane.
-export function backupsConfig(raw: any): BackupsConfig | null {
+// What is wrong with a harness.json backups section, or null when it is sane.
+export function backupsProblem(b: any): string | null {
+  if (!b || typeof b !== 'object' || Array.isArray(b)) return 'backups must be an object';
+  if (typeof b.sshTarget !== 'string' || !/^[a-z_][a-z0-9_-]*@[A-Za-z0-9.-]+$/.test(b.sshTarget)) return 'backups.sshTarget must be user@host';
+  if (!Number.isInteger(b.sshPort) || b.sshPort < 1 || b.sshPort > 65535) return 'backups.sshPort must be a port from 1 to 65535';
+  if (b.glob !== GLOB) return `backups.glob must be ${GLOB}`;
+  return null;
+}
+
+// harness.json's backups, or null (off) unless every field is there and
+// sane; a section that is there but wrong is said through warn.
+export function backupsConfig(raw: any, warn: (msg: string) => void = () => {}): BackupsConfig | null {
   const b = raw?.backups;
-  if (!b || typeof b !== 'object') return null;
-  if (typeof b.sshTarget !== 'string' || !/^[a-z_][a-z0-9_-]*@[A-Za-z0-9.-]+$/.test(b.sshTarget)) return null;
-  if (!Number.isInteger(b.sshPort) || b.sshPort < 1 || b.sshPort > 65535) return null;
-  if (b.glob !== GLOB) return null;
+  if (b === undefined || b === null) return null;
+  const bad = backupsProblem(b);
+  if (bad) { warn(`${bad}; backups are off`); return null; }
+  if (b.keep !== undefined && !(Number.isInteger(b.keep) && b.keep >= 1)) warn('backups.keep must be a whole number from 1; keeping 5');
   const keep = Number.isInteger(b.keep) && b.keep >= 1 ? b.keep : 5;
   return { sshTarget: b.sshTarget, sshPort: b.sshPort, glob: b.glob, keep };
 }
@@ -117,12 +127,15 @@ export class BackupsSession implements DriverSession {
   kill(): void {}
 }
 
-// Registered only when harness.json sets backups up: elsewhere the agent is
-// unknown and a start is refused.
+// Always registered; listed only while harness.json sets backups up, and a
+// start without them is refused.
 export class BackupsDriver implements Driver {
   readonly type = 'backups';
-  constructor(private cfg: BackupsConfig, private run: Run = runFile) {}
+  constructor(private cfg: BackupsConfig | null, private run: Run = runFile) {}
+  /** The app's harness settings: null turns backups off, and the agent leaves the inventory. */
+  setConfig(cfg: BackupsConfig | null): void { this.cfg = cfg; }
   discover(): Promise<AgentDescriptor[]> {
+    if (!this.cfg) return Promise.resolve([]);
     return Promise.resolve([{ id: BACKUPS_AGENT, type: 'backups', name: 'Desk backups', meta: '{}' }]);
   }
   start(_sid: Sid, _agentId: string, _cwd: string, opts: string): DriverSession {

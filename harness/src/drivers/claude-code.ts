@@ -71,7 +71,8 @@ class ClaudeCodeSession implements DriverSession {
               private caps: CapTracker | null = null) {
     let parsed: Record<string, unknown> = {};
     try { parsed = JSON.parse(opts); } catch { /* opts optional */ }
-    this.spend = caps?.enabled ? caps.session() : null;
+    // counted even with no cap set, so a cap set later from the app applies at once
+    this.spend = caps ? caps.session() : null;
     if (this.spend && parsed.overrideCap === true) this.spend.overridden = true;
     this.preamble = typeof parsed.preamble === 'string' ? parsed.preamble : '';
     void this.run(cwd, parsed);
@@ -420,7 +421,7 @@ class ClaudeCodeSession implements DriverSession {
 
   // the user lets this session go past its caps
   overrideCap(): void {
-    if (!this.spend) {
+    if (!this.spend || !this.caps?.enabled) {
       this.events.emit('output', { content: JSON.stringify({ text: 'this machine has no cost cap' }) });
       return;
     }

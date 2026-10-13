@@ -157,3 +157,42 @@ test('cache writes count toward the token total', async () => {
   assert.equal(t.today().tokens, 10);
   s.kill();
 });
+
+test('warnPct moves the early note from 80%', () => {
+  clock = new Date(2026, 9, 13, 10, 0, 0);
+  const t = new CapTracker({ perDayUsd: 10, warnPct: 50 }, file(), now);
+  assert.deepEqual(t.afterTurn(t.session(), 5, 0), ['50% of the daily cap ($5.00 of $10.00)']);
+  assert.equal(new CapTracker({ warnPct: 50 }, file(), now).enabled, false, 'warnPct alone caps nothing');
+});
+
+test('setCaps changes the caps in place and keeps the day spent so far, file and all', () => {
+  clock = new Date(2026, 9, 13, 10, 0, 0);
+  const f = file();
+  const t = new CapTracker({}, f, now);
+  t.afterTurn(t.session(), 3, 100);
+  const before = readFileSync(f, 'utf8');
+  t.setCaps({ perDayUsd: 2 });
+  assert.equal(t.enabled, true);
+  assert.deepEqual(t.today(), { usd: 3, tokens: 100 });
+  assert.equal(readFileSync(f, 'utf8'), before);
+  assert.match(t.refusal(t.session())!, /over the daily cap \(\$3\.00 of \$2\.00\)/);
+  t.setCaps({});
+  assert.equal(t.enabled, false);
+  assert.equal(t.refusal(t.session()), null);
+});
+
+test('a daily cap set while a session runs applies to it at once', async () => {
+  clock = new Date(2026, 9, 13, 10, 0, 0);
+  const t = new CapTracker({}, file(), now);
+  const seen: string[] = [];
+  const s = new ClaudeCodeDriver([{ id: 'a', configDir: '/c' }], turnQuery(seen, () => 0.6) as any, t)
+    .start({ controller: '~zod', key: '0v1' }, 'claude-code', '/tmp', '{}');
+  const outs: any[] = [];
+  s.events.on('output', (e: any) => outs.push(JSON.parse(e.content)));
+  s.send('a'); await sleep(20);
+  t.setCaps({ perDayUsd: 0.5 });
+  s.send('b'); await sleep(20);
+  assert.deepEqual(seen, ['a']);
+  assert.ok(outs.some(o => o.action === 'override-cap' && /over the daily cap/.test(o.note)));
+  s.kill();
+});

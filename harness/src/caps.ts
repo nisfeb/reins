@@ -5,7 +5,8 @@
 // Hermes enforces dailyCapUsd: a turn over a cap is refused, never killed.
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 
-export interface Caps { perSessionUsd?: number; perDayUsd?: number; perSessionTokens?: number; perDayTokens?: number }
+// warnPct: the early note's percent of each cap (80 unless set)
+export interface Caps { perSessionUsd?: number; perDayUsd?: number; perSessionTokens?: number; perDayTokens?: number; warnPct?: number }
 
 /** A session's own running totals, which caps it has been warned of, and whether the user overrode the caps. */
 export interface SessionSpend { usd: number; tokens: number; warned: Set<string>; overridden: boolean }
@@ -20,11 +21,19 @@ export class CapTracker {
   /** Called after each turn's spend is counted (the harness re-reports its inventory). */
   onChange: () => void = () => {};
 
-  constructor(readonly caps: Caps, private file?: string, private now: () => Date = () => new Date()) {
+  constructor(private current: Caps, private file?: string, private now: () => Date = () => new Date()) {
     this.d = this.load();
   }
 
-  get enabled(): boolean { return Object.values(this.caps).some(v => typeof v === 'number' && v > 0); }
+  get caps(): Caps { return this.current; }
+
+  /** New caps from the app's harness settings: in place, the day's spend (and its file) kept. */
+  setCaps(caps: Caps): void { this.current = { ...caps }; }
+
+  get enabled(): boolean {
+    const c = this.current;
+    return [c.perSessionUsd, c.perDayUsd, c.perSessionTokens, c.perDayTokens].some(v => typeof v === 'number' && v > 0);
+  }
 
   private dayKey(): string {
     const t = this.now();
@@ -69,19 +78,20 @@ export class CapTracker {
     return out;
   }
 
-  /** Count a turn's spend; the notes to log: each cap's 80% and 100%, once each (daily ones once a day). */
+  /** Count a turn's spend; the notes to log: each cap's warnPct (80%) and 100%, once each (daily ones once a day). */
   afterTurn(s: SessionSpend, usd: number, tokens: number): string[] {
     this.roll();
     this.d.usd += usd; this.d.tokens += tokens;
     s.usd += usd; s.tokens += tokens;
     const notes: string[] = [];
     for (const [scope, label, spent, cap, fmt] of this.limits(s)) {
-      for (const pct of [80, 100]) {
+      const warn = this.current.warnPct ?? 80;
+      for (const pct of [warn, 100]) {
         if (spent < cap * pct / 100) continue;
         const key = `${scope}-${pct}`;
         const daily = scope.startsWith('day');
         if (daily ? this.d.warned.includes(key) : s.warned.has(key)) continue;
-        if (pct === 80 && spent >= cap) {   // straight past 80%: only the 100% note
+        if (pct === warn && spent >= cap) {   // straight past the warning: only the 100% note
           if (daily) this.d.warned.push(key); else s.warned.add(key);
           continue;
         }

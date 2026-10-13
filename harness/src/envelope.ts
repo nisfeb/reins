@@ -8,7 +8,9 @@ export interface Image { mime: string; data: string }
 export interface AgentDescriptor { id: string; type: string; name: string; meta: string }
 
 export type ShipRequest =
-  | { action: 'start'; sid: Sid; agentId: string; cwd: string; opts: string; protocol?: number }
+  // owner: the desk vouches the start comes from the machine's owner (its
+  // own ship or its only allowed ship); sent only for harness-config
+  | { action: 'start'; sid: Sid; agentId: string; cwd: string; opts: string; protocol?: number; owner?: true }
   // inject: into the running turn ("send now", v0.2.16)
   | { action: 'send'; sid: Sid; text: string; images: Image[]; inject?: true }
   | { action: 'permission'; sid: Sid; reqId: string; verdict: 'allow' | 'deny' }
@@ -65,7 +67,8 @@ function parseReq(body: unknown): ShipRequest | null {
                cwd: typeof b.cwd === 'string' ? b.cwd : '',
                opts: typeof b.opts === 'string' ? b.opts : '{}',
                // the desk's protocol (0.2.11 on); an older desk sends none
-               ...(typeof b.protocol === 'number' ? { protocol: b.protocol } : {}) };
+               ...(typeof b.protocol === 'number' ? { protocol: b.protocol } : {}),
+               ...(b.owner === true ? { owner: true as const } : {}) };
     case 'send':
       if (typeof b.text !== 'string') return null;
       return { action: 'send', sid, text: b.text, images: parseImages(b.images),
