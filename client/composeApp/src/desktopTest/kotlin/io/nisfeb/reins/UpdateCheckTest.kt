@@ -93,4 +93,27 @@ class UpdateCheckTest {
         repeat(30) { mainClock.advanceTimeByFrame() }
         onNodeWithText("Update available: v0.2.14").assertExists()
     }
+
+    @Test
+    fun aFailedRefetchKeepsWhatWasKnown() = runTest {
+        val prefs = MemoryPrefs()
+        var now = 1_000_000_000_000L
+        var answer: AppRelease? = AppRelease("v0.2.14", "https://github.com/nisfeb/reins/releases/tag/v0.2.14")
+        val check = UpdateCheck(prefs, current = "0.2.13", clock = { now }, fetch = { answer })
+        assertEquals("v0.2.14", check.newer()?.tag)
+        // a day on the request fails: the release known before still stands
+        now += 25 * 3_600_000L
+        answer = null
+        assertEquals("v0.2.14", check.newer()?.tag)
+        // and within the next day it is not asked again
+        now += 3_600_000L
+        answer = AppRelease("v0.2.15", "https://github.com/nisfeb/reins/releases/tag/v0.2.15")
+        assertEquals("v0.2.14", check.newer()?.tag)
+    }
+
+    @Test
+    fun cancellingTheCheckCancelsIt() = runTest {
+        val check = UpdateCheck(MemoryPrefs(), "0.2.13", { 0L }) { throw kotlinx.coroutines.CancellationException("gone") }
+        assertTrue(runCatching { check.newer() }.exceptionOrNull() is kotlinx.coroutines.CancellationException)
+    }
 }

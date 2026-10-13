@@ -27,4 +27,4 @@ fun relativeTime(now: Long, t: Long): String {
 /** [t] (unix seconds) as a local clock time, "2027-01-15 08:00". */
 fun clockTime(t: Long, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): String =
     java.time.Instant.ofEpochSecond(t).atZone(zone)
-        .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+        .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", java.util.Locale.ROOT))

@@ -64,7 +64,8 @@ fun taskGlyph(status: String): String = when (status) {
  * a finished one shows only its last run.
  */
 fun taskTimes(now: Long, lastRun: Long?, nextRun: Long?, open: Boolean): String {
-    val last = lastRun?.let { "last run ${relativeTime(now, it)}" } ?: "never run"
+    // a run a little ahead of this device's clock (the ship's runs fast) just happened
+    val last = lastRun?.let { "last run ${relativeTime(now, minOf(it, now))}" } ?: "never run"
     if (!open) return last
     val next = when {
         nextRun == null -> "not scheduled"
@@ -74,11 +75,16 @@ fun taskTimes(now: Long, lastRun: Long?, nextRun: Long?, open: Boolean): String 
     return "$last · $next"
 }
 
-/** The same run times as clock times, for the long press or hover: "last run 2027-01-15 08:00 · next run …". */
-fun taskClockTimes(lastRun: Long?, nextRun: Long?, open: Boolean): String {
-    val last = lastRun?.let { "last run ${clockTime(it)}" } ?: "never run"
-    if (!open || nextRun == null) return last
-    return "$last · next run ${clockTime(nextRun)}"
+/**
+ * The same run times as clock times, for the long press or hover: "last
+ * run 2027-01-15 08:00 · next run …"; null when there is no time to show.
+ */
+fun taskClockTimes(lastRun: Long?, nextRun: Long?, open: Boolean): String? {
+    val parts = listOfNotNull(
+        lastRun?.let { "last run ${clockTime(it)}" },
+        nextRun?.takeIf { open }?.let { "next run ${clockTime(it)}" },
+    )
+    return parts.joinToString(" · ").ifEmpty { null }
 }
 
 /**
@@ -237,8 +243,8 @@ private fun Act(label: String, color: androidx.compose.ui.graphics.Color = TermA
 private fun TaskRow(
     task: Task,
     times: String,
-    /** The run times as clock times: shown on a long press, or on hover on desktop. */
-    clockTimes: String,
+    /** The run times as clock times: shown on a long press, or on hover on desktop; null shows none. */
+    clockTimes: String?,
     session: SessionSummary?,
     onOpenSession: () -> Unit,
     onRunNow: () -> Unit,
@@ -274,8 +280,10 @@ private fun TaskRow(
             )
         }
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 18.dp)) {
-            // the clock times on a long press (touch) or hover (desktop)
-            androidx.compose.material3.TooltipBox(
+            // the clock times on a long press (touch) or hover (desktop), when there are any
+            if (clockTimes == null) {
+                OneLine(times, style = MaterialTheme.typography.labelSmall, color = TermDim, modifier = Modifier.weight(1f))
+            } else androidx.compose.material3.TooltipBox(
                 positionProvider = androidx.compose.material3.TooltipDefaults.rememberPlainTooltipPositionProvider(),
                 tooltip = { PlainTooltip { Text(clockTimes) } },
                 state = androidx.compose.material3.rememberTooltipState(),

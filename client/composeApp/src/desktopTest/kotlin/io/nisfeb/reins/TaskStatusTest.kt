@@ -82,6 +82,11 @@ class TaskStatusTest {
         assertEquals("last run 2 h ago · not scheduled", taskTimes(now = 10_000, lastRun = 10_000 - 7_200, nextRun = null, open = true))
         assertEquals("last run yesterday", taskTimes(now = 100_000, lastRun = 100_000 - 86_400, nextRun = null, open = false))
         assertEquals("never run · due now", taskTimes(now = 10_000, lastRun = null, nextRun = 9_990, open = true))
+        // the device's clock a little behind the ship's: a run "in the future" just happened
+        assertEquals("last run just now", taskTimes(now = 10_000, lastRun = 10_020, nextRun = null, open = false))
+        // nothing to show as clock times: no tooltip; never run says so once
+        assertNull(io.nisfeb.reins.ui.taskClockTimes(null, null, open = true))
+        assertEquals("next run ${io.nisfeb.reins.ui.clockTime(10_300)}", io.nisfeb.reins.ui.taskClockTimes(null, 10_300, open = true))
     }
 
     private val sid = Sid("~zod", "0v2")
