@@ -10,7 +10,6 @@ import io.nisfeb.reins.reins.SessionEvent
 import io.nisfeb.reins.reins.SessionUiState
 import io.nisfeb.reins.ui.SessionScreen
 import io.nisfeb.reins.ui.ToolPrompt
-import io.nisfeb.reins.ui.promptDiff
 import io.nisfeb.reins.ui.relPath
 import io.nisfeb.reins.ui.toolPrompt
 import org.junit.Rule
@@ -39,7 +38,7 @@ class ToolPromptTest {
         assertEquals("Edit src/a.kt", p.title)
         assertEquals("-x\n-y\n+x\n+z", p.diff)
         // the harness's diff, when the log has it, wins
-        val q = toolPrompt("Edit", """{"file_path":"/elsewhere/a.kt","old_string":"a","new_string":"b"}""", cwd, diff = "@@ -1,1 +1,1 @@\n-a\n+b")
+        val q = toolPrompt("Edit", """{"file_path":"/elsewhere/a.kt","old_string":"a","new_string":"b","__reins_diff":"@@ -1,1 +1,1 @@\n-a\n+b"}""", cwd)
         assertEquals("Edit /elsewhere/a.kt", q.title)
         assertEquals("@@ -1,1 +1,1 @@\n-a\n+b", q.diff)
     }
@@ -102,13 +101,25 @@ class ToolPromptTest {
     }
 
     @Test
-    fun theHarnessDiffIsFoundForAPendingEdit() {
-        val input = """{"file_path":"/w/a.kt","old_string":"a","new_string":"b"}"""
-        val log = listOf(
-            0L to SessionEvent.Output(OutputContent.Tool("t0", "Edit", """{"file_path":"/w/other.kt"}""", "@@ other")),
-            1L to SessionEvent.Output(OutputContent.Tool("t1", "Edit", """{"file_path":"/w/a.kt"}""", "@@ -1,1 +1,1 @@\n-a\n+b")),
-        )
-        assertEquals("@@ -1,1 +1,1 @@\n-a\n+b", promptDiff(log, SessionEvent.PermissionRequest("p", "Edit", input)))
+    fun theRequestCarriesItsOwnDiffNeverTheLogs() {
+        // the parent edited a.kt earlier; a subagent now asks to edit it differently
+        val parentLog = listOf(0L to SessionEvent.Output(OutputContent.Tool("t1", "Edit", """{"file_path":"/w/a.kt"}""", "@@ parent\n-p\n+q")))
+        val req = SessionEvent.PermissionRequest("p", "Edit",
+            """{"file_path":"/w/a.kt","old_string":"s","new_string":"t","__reins_diff":"@@ -1,1 +1,1 @@\n-s\n+t"}""")
+        assertEquals("@@ -1,1 +1,1 @@\n-s\n+t", toolPrompt(req.tool, req.input, "/w").diff)
+        // no diff in the request (an older harness): its own old and new strings
+        assertEquals("-s\n+t", toolPrompt("Edit", """{"file_path":"/w/a.kt","old_string":"s","new_string":"t"}""", "/w").diff)
+        assertTrue(parentLog.isNotEmpty())
+    }
+
+    @Test
+    fun reservedKeysAndLongTextAreKeptOut() {
+        val p = toolPrompt("Mystery", """{"a":"b","__reins_diff":"@@ x","__reins_diffTruncated":true}""", cwd)
+        assertEquals(listOf("a: b"), p.lines)
+        val bash = toolPrompt("Bash", """{"command":"${"y".repeat(3000)}"}""", cwd)
+        assertTrue(bash.code!!.length <= 2001 && bash.code!!.endsWith("…"))
+        val read = toolPrompt("Read", """{"file_path":"/${"d".repeat(3000)}"}""", cwd)
+        assertTrue(read.title.length <= 2001)
     }
 
     @Test

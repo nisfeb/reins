@@ -74,3 +74,29 @@ test('task_updated ends a subagent that never sends a notification; housekeeping
   const subs = outs.filter(o => o.subagent).map(o => o.subagent);
   assert.deepEqual(subs.map(s => [s.id, s.status]), [['a1', 'running'], ['a1', 'stopped']]);
 });
+
+test('identical progress sends nothing new, and blocks are at most one per 5 s', async () => {
+  const same = { type: 'system', subtype: 'task_progress', task_id: 'a1', tool_use_id: 'tu1',
+    description: 'Find the bug', subagent_type: 'Explore', last_tool_name: 'Grep' };
+  const steps: any[] = [started];
+  for (let n = 0; n < 20; n++) steps.push(same, 150);   // ~3 s of the same state
+  const outs = await run([...steps, sub([{ type: 'text', text: 'new state' }]), 300], 3600);
+  const subs = outs.filter(o => o.subagent?.status === 'running').map(o => o.subagent);
+  // the start, then nothing: 5 s has not passed and a repeat is never resent
+  assert.deepEqual(subs.map(s => s.activity), ['']);
+});
+
+test('a killed session stops its running subagents with a final block', async () => {
+  const s = new ClaudeCodeDriver(accounts, scripted([started, 150]) as any).start(sid, 'claude-code', '/tmp', '{}');
+  const outs: any[] = [];
+  const order: string[] = [];
+  s.events.on('output', (e: any) => { outs.push(JSON.parse(e.content)); order.push('output'); });
+  s.events.on('status', (e: any) => order.push(e.status));
+  s.send('go');
+  await sleep(50);
+  s.kill();
+  await sleep(300);
+  const subs = outs.filter(o => o.subagent).map(o => o.subagent);
+  assert.deepEqual(subs.map(x => x.status), ['running', 'stopped']);
+  assert.equal(order.at(-1), 'killed', order.join(','));   // nothing after the terminal status
+});

@@ -315,8 +315,7 @@ fun SessionScreen(
                                         SentThumbs(line.images, line.images.size)
                                     }
                                 }
-                                is Line.Ask -> AskLine(line.req, toolPrompt(line.req.tool, line.req.input, cwd,
-                                    promptDiff(state.log, line.req)), onAnswerPermission)
+                                is Line.Ask -> AskLine(line.req, toolPrompt(line.req.tool, line.req.input, cwd), onAnswerPermission)
                             }
                         }
                     }
@@ -709,6 +708,11 @@ private fun QuestionCard(req: SessionEvent.PermissionRequest, questions: List<Qu
                         },
                     )
                 }
+            }
+            // the answers would not fit the 8 KB a reqId may carry
+            if (answers.all { it != null } && encoded == null) {
+                Text("answers are over the 8 KB limit; shorten the Other text", color = TermWarn,
+                    style = MaterialTheme.typography.bodySmall)
             }
             Row {
                 TextButton(onClick = { encoded?.let { onAnswer(it, true) } }, enabled = encoded != null) {

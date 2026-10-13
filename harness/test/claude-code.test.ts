@@ -425,3 +425,36 @@ test('padded base64url answers (as the client sends them) are taken', async () =
   const { result } = await ask(r => [`${r}:answers:${padded}`, 'allow']);
   assert.deepEqual(result, { behavior: 'allow', updatedInput: { ...askInput, answers } });
 });
+
+test('an Edit request carries its own diff in the shown input; allow echoes the input without it', async () => {
+  const input = { file_path: '/p/a.ts', old_string: 'x\ny', new_string: 'x\nz' };
+  const results: any[] = [];
+  const q = ({ prompt, options }: any) => (async function* () {
+    for await (const _m of prompt) {
+      results.push(await options.canUseTool('Edit', input, { signal: new AbortController().signal }));
+      yield { type: 'result', subtype: 'success' };
+    }
+  })();
+  const s = new ClaudeCodeDriver(accounts, q as any).start(sid, 'claude-code', '/tmp', '{}');
+  const reqs: any[] = [];
+  s.events.on('permission-request', (r: any) => reqs.push(r));
+  s.send('go');
+  await sleep(30);
+  const shown = JSON.parse(reqs[0].input);
+  assert.equal(shown.__reins_diff, '@@ -1,2 +1,2 @@\n x\n-y\n+z');
+  assert.equal(shown.file_path, '/p/a.ts');
+  s.answerPermission(reqs[0].reqId, 'allow');
+  await sleep(30);
+  s.kill();
+  assert.deepEqual(results[0], { behavior: 'allow', updatedInput: input });
+});
+
+test('answers on a request that never offered them are denied', async () => {
+  const { result } = await ask(r => [`${r}:answers:${b64({ 'Which colour?': 'Red' })}`, 'allow'], 'Bash', { command: 'ls' });
+  assert.equal(result.behavior, 'deny');
+});
+
+test('an over-long answers payload is refused before decoding', async () => {
+  const { result } = await ask(r => [`${r}:answers:${'A'.repeat(200_000)}`, 'allow']);
+  assert.equal(result.behavior, 'deny');
+});

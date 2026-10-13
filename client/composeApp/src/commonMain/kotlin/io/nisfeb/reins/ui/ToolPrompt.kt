@@ -23,6 +23,12 @@ data class ToolPrompt(
 )
 
 private const val VALUE_MAX = 200
+private const val TEXT_MAX = 2000
+
+/** Keys the harness adds to a request's shown input (an edit's diff); never tool fields. */
+private const val RESERVED = "__reins_"
+
+private fun clipText(s: String): String = if (s.length > TEXT_MAX) s.take(TEXT_MAX) + "…" else s
 private const val CRUDE_DIFF_MAX_LINES = 200
 
 /** [path] relative to [cwd] when inside it, else as given. */
@@ -34,7 +40,7 @@ fun relPath(path: String, cwd: String): String {
 private fun clipValue(s: String): String = if (s.length > VALUE_MAX) s.take(VALUE_MAX - 1) + "…" else s
 
 /** One line per top-level field: strings unquoted, the rest compact JSON, all clipped to one line. */
-fun kvLines(o: JsonObject): List<String> = o.map { (k, v) ->
+fun kvLines(o: JsonObject): List<String> = o.filterKeys { !it.startsWith(RESERVED) }.map { (k, v) ->
     val shown = if (v is JsonPrimitive && v.isString) v.content else v.toString()
     "$k: ${clipValue(shown.replace('\n', ' '))}"
 }
@@ -49,12 +55,20 @@ private fun JsonObject.str(k: String): String? = (this[k] as? JsonPrimitive)?.ta
 
 /**
  * How a pending request for [tool] with raw JSON [input] reads. [cwd]
- * shortens paths inside it; [diff] is the harness's diff for an edit,
- * when the log has one.
+ * shortens paths inside it. An edit's diff is the one the harness sent
+ * with this very request (`__reins_diff` in its input); without one, the
+ * request's own old and new strings stand in. Never another call's diff.
  */
-fun toolPrompt(tool: String, input: String, cwd: String = "", diff: String? = null): ToolPrompt {
+fun toolPrompt(tool: String, input: String, cwd: String = ""): ToolPrompt {
     val o = runCatching { Json.parseToJsonElement(input) as? JsonObject }.getOrNull()
         ?: return ToolPrompt(tool, lines = listOf(clipValue(input.replace('\n', ' '))))
+    val diff = o.str("${RESERVED}diff")
+    return clipped(describe(tool, o, input, cwd, diff))
+}
+
+private fun clipped(p: ToolPrompt) = p.copy(title = clipText(p.title), code = p.code?.let(::clipText), note = p.note?.let(::clipText))
+
+private fun describe(tool: String, o: JsonObject, input: String, cwd: String, diff: String?): ToolPrompt {
     fun path(k: String = "file_path") = o.str(k)?.let { relPath(it, cwd) }
     return when (tool) {
         "Bash" -> ToolPrompt("Run a command", code = o.str("command") ?: "", note = o.str("description"))
@@ -90,18 +104,6 @@ fun toolPrompt(tool: String, input: String, cwd: String = "", diff: String? = nu
     }
 }
 
-/** The harness's diff for a pending edit: the latest call to the same tool on the same file. */
-fun promptDiff(log: List<Pair<Long, SessionEvent>>, req: SessionEvent.PermissionRequest): String? {
-    if (req.tool !in setOf("Edit", "MultiEdit", "Write")) return null
-    val file = runCatching { (Json.parseToJsonElement(req.input) as? JsonObject)?.str("file_path") }.getOrNull() ?: return null
-    return log.asReversed().firstNotNullOfOrNull { (_, e) ->
-        val t = (e as? SessionEvent.Output)?.content as? OutputContent.Tool ?: return@firstNotNullOfOrNull null
-        if (t.name != req.tool || t.diff == null) return@firstNotNullOfOrNull null
-        val f = runCatching { (Json.parseToJsonElement(t.input) as? JsonObject)?.str("file_path") }.getOrNull()
-        t.diff.takeIf { f == file }
-    }
-}
-
 // ---------------------------------------------------------------------------
 // AskUserQuestion
 // ---------------------------------------------------------------------------
@@ -116,7 +118,7 @@ fun parseQuestions(input: String): List<Question>? {
         val q = el as? JsonObject ?: return@mapNotNull null
         val text = q.str("question") ?: return@mapNotNull null
         Question(
-            text, q.str("header") ?: "",
+            clipText(text), q.str("header") ?: "",
             (q["options"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.let { op ->
                 op.str("label")?.let { l -> QuestionOption(l, op.str("description") ?: "") }
             } },

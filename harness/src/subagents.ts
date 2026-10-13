@@ -7,10 +7,10 @@ type Status = 'running' | 'done' | 'failed' | 'stopped';
 interface Sub {
   id: string; type: string; description: string; status: Status; activity: string;
   tokens?: number; durationMs?: number; summary?: string;
-  toolUseId?: string; lastEmit: number; timer: NodeJS.Timeout | null; summarized: boolean;
+  toolUseId?: string; lastEmit: number; timer: NodeJS.Timeout | null; summarized: boolean; lastSent: string;
 }
 
-const THROTTLE_MS = 2000;
+const THROTTLE_MS = 5000;
 const ACTIVITY_MAX = 120;
 const ARG_KEYS = ['file_path', 'notebook_path', 'path', 'command', 'pattern', 'url', 'query', 'description'];
 
@@ -57,12 +57,18 @@ export class Subagents {
 
   stop(): void { for (const s of this.subs.values()) if (s.timer) clearTimeout(s.timer); }
 
+  // the session is ending: every running subagent ends with it
+  stopAll(): void {
+    for (const s of this.subs.values()) if (s.status === 'running') { s.status = 'stopped'; this.now(s); }
+    this.stop();
+  }
+
   private started(m: any): void {
     if (m.skip_transcript || this.subs.has(m.task_id)) return;
     const sub: Sub = { id: String(m.task_id), type: String(m.subagent_type ?? m.task_type ?? 'agent'),
       description: String(m.description ?? ''), status: 'running', activity: '',
       ...(typeof m.tool_use_id === 'string' ? { toolUseId: m.tool_use_id } : {}),
-      lastEmit: 0, timer: null, summarized: false };
+      lastEmit: 0, timer: null, summarized: false, lastSent: '' };
     this.subs.set(sub.id, sub);
     this.now(sub);
   }
@@ -108,12 +114,16 @@ export class Subagents {
     sub.timer.unref();
   }
 
+  // send the current state, unless it is what was last sent
   private now(sub: Sub): void {
     if (sub.timer) { clearTimeout(sub.timer); sub.timer = null; }
-    sub.lastEmit = Date.now();
     const { id, type, description, status, activity, tokens, durationMs, summary } = sub;
-    this.emit(JSON.stringify({ subagent: { id, type, description, status, activity,
+    const payload = JSON.stringify({ subagent: { id, type, description, status, activity,
       ...(tokens !== undefined ? { tokens } : {}), ...(durationMs !== undefined ? { durationMs } : {}),
-      ...(summary !== undefined ? { summary } : {}) } }));
+      ...(summary !== undefined ? { summary } : {}) } });
+    if (payload === sub.lastSent) return;
+    sub.lastSent = payload;
+    sub.lastEmit = Date.now();
+    this.emit(payload);
   }
 }

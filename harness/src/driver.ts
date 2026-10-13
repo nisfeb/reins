@@ -56,7 +56,7 @@ export function splitAnswers(answer: string): { reqId: string; answers: string |
 // The answers, if they are an object of question -> string over questions
 // that were asked, within ANSWERS_MAX_BYTES; else null.
 export function decodeAnswers(b64: string, input: unknown): Record<string, string> | null {
-  if (!/^[A-Za-z0-9_-]*={0,2}$/.test(b64)) return null;
+  if (b64.length > Math.ceil(ANSWERS_MAX_BYTES / 3) * 4 + 4 || !/^[A-Za-z0-9_-]*={0,2}$/.test(b64)) return null;
   const raw = Buffer.from(b64, 'base64url');
   if (raw.length === 0 || raw.length > ANSWERS_MAX_BYTES) return null;
   let parsed: unknown;

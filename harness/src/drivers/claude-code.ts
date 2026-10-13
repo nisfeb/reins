@@ -49,6 +49,7 @@ class ClaudeCodeSession implements DriverSession {
     timer: NodeJS.Timeout;
     input: Record<string, unknown>;
     suggestions?: unknown[];
+    tool: string;
   }>();
   private permSeq = 0;
   private subagents = new Subagents(content => this.events.emit('output', { content }));
@@ -225,10 +226,15 @@ class ClaudeCodeSession implements DriverSession {
         resolve({ behavior: 'deny', message: 'permission request timed out (reins)' });
       }, PERMISSION_TIMEOUT_MS);
       timer.unref();
-      this.pendingPerms.set(reqId, { resolve: (r) => { clearTimeout(timer); resolve(r); }, timer, input,
+      this.pendingPerms.set(reqId, { resolve: (r) => { clearTimeout(timer); resolve(r); }, timer, input, tool: toolName,
         ...(always ? { suggestions } : {}) });
+      // the ship relays tool and input as they are, so an edit's diff rides
+      // in the shown input under a reserved key; updatedInput never has it
+      const d = toolDiff(toolName, input);
+      const shown = d.diff !== undefined
+        ? { ...input, __reins_diff: d.diff, ...(d.diffTruncated ? { __reins_diffTruncated: true } : {}) } : input;
       this.events.emit('permission-request',
-        { reqId, tool: toolName, input: JSON.stringify(input) });
+        { reqId, tool: toolName, input: JSON.stringify(shown) });
     });
   }
 
@@ -252,6 +258,11 @@ class ClaudeCodeSession implements DriverSession {
     if (!pending) return;
     this.pendingPerms.delete(reqId);
     if (b64 !== null && verdict === 'allow') {
+      // answers only for a request that offered them
+      if (pending.tool !== 'AskUserQuestion' || !reqId.split('+').includes(ANSWERS_OFFER.slice(1))) {
+        pending.resolve({ behavior: 'deny', message: 'reins: answers for a request that asked no questions' });
+        return;
+      }
       const answers = decodeAnswers(b64, pending.input);
       pending.resolve(answers
         ? { behavior: 'allow', updatedInput: { ...pending.input, answers } }
@@ -285,6 +296,7 @@ class ClaudeCodeSession implements DriverSession {
   }
 
   kill(): void {
+    if (!this.killed) this.subagents.stopAll();
     this.killed = true;
     this.toolInputs.clear();
     this.input.close();

@@ -142,4 +142,20 @@ class AskQuestionTest {
         assertEquals(0, onAllNodesWithText("\"questions\"", substring = true).fetchSemanticsNodes().size)
         onNodeWithText("? Ask you: What's goofy about the legend?").assertIsDisplayed()
     }
+
+    @Test
+    fun overTheCapSubmitIsDisabledAndSaysWhy() = runComposeUiTest {
+        val one = """{"questions":[{"question":"Which?","header":"Pick","multiSelect":false,"options":[{"label":"A","description":""},{"label":"B","description":""}]}]}"""
+        val req = SessionEvent.PermissionRequest("perm-1+answers", "AskUserQuestion", one)
+        setContent { SessionScreen("t", SessionUiState(log = listOf(0L to req), pendingPermission = req), {}, { _, _ -> }, {}, {}) }
+        onNode(hasSetTextAction() and hasContentDescription("Other")).performTextInput("z".repeat(9000))
+        onNodeWithText("Submit").assertIsNotEnabled()
+        onNodeWithText("answers are over the 8 KB limit", substring = true).assertExists()
+    }
+
+    @Test
+    fun longQuestionTextIsClipped() {
+        val q = parseQuestions("""{"questions":[{"question":"${"q".repeat(3000)}","header":"H","multiSelect":false,"options":[]}]}""")!!
+        assertTrue(q[0].question.length <= 2001)
+    }
 }
