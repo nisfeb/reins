@@ -8,7 +8,7 @@ private const val ALWAYS_OFFER = "+always"
 /** Answering allow with the reqId plus this suffix allows the tool for good. */
 private const val ALWAYS_ANSWER = ":always"
 
-fun canAllowAlways(reqId: String): Boolean = reqId.endsWith(ALWAYS_OFFER)
+fun canAllowAlways(reqId: String): Boolean = ALWAYS_OFFER.removePrefix("+") in reqOffers(reqId)
 
 fun alwaysAnswer(reqId: String): String = reqId + ALWAYS_ANSWER
 

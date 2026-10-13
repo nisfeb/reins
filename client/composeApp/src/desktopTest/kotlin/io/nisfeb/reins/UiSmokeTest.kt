@@ -274,7 +274,8 @@ class UiSmokeTest {
             )
         }
         // The inline prompt surfaces the tool, its input and the answers.
-        onNodeWithText("? bash wants to run: {\"cmd\":\"ls\"}").assertIsDisplayed()
+        onNodeWithText("? bash").assertIsDisplayed()
+        onNodeWithText("cmd: ls").assertIsDisplayed()
         onNodeWithText("allow (Alt+A)").assertIsDisplayed()
 
         // Clicking allow fires the answer callback with (reqId, allow=true).

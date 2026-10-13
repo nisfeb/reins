@@ -199,6 +199,8 @@ fun SessionScreen(
     footer: @Composable () -> Unit = {},
     /** /clear: a new session in the same project, machine and account; null hides it. */
     onClear: (() -> Unit)? = null,
+    /** The session's working directory: paths inside it show relative. */
+    cwd: String = "",
 ) = TerminalTheme {
     val echoes = remember { mutableStateListOf<Echo>() }
     val pending = pendingEchoes(state.log, echoes)
@@ -302,7 +304,7 @@ fun SessionScreen(
                     ) {
                         items(lines) { line ->
                             when (line) {
-                                is Line.Event -> EventLine(line.event, line.thumbs, results)
+                                is Line.Event -> EventLine(line.event, line.thumbs, results, cwd)
                                 is Line.Sending -> MessageRow(rawCopyItems(line.text)) {
                                     Column {
                                         Text("› ${line.text}  sending…", color = TermDim,
@@ -310,7 +312,8 @@ fun SessionScreen(
                                         SentThumbs(line.images, line.images.size)
                                     }
                                 }
-                                is Line.Ask -> AskLine(line.req, onAnswerPermission)
+                                is Line.Ask -> AskLine(line.req, toolPrompt(line.req.tool, line.req.input, cwd,
+                                    promptDiff(state.log, line.req)), onAnswerPermission)
                             }
                         }
                     }
@@ -476,7 +479,8 @@ private fun Composer(
                 true
             }
             // Alt+A / Alt+D, never bare letters: typing "actually" must not approve a tool
-            ask != null && altOnly && (ev.key == Key.A || ev.key == Key.D) -> {
+            // a question is answered on its card, not with a bare allow
+            ask != null && !isQuestion(ask) && altOnly && (ev.key == Key.A || ev.key == Key.D) -> {
                 onAnswerPermission(ask.reqId, ev.key == Key.A)
                 swallow = ev.key
                 true
@@ -598,12 +602,21 @@ private fun QuickReplies(options: List<String>, onPick: (String) -> Unit) {
     }
 }
 
-/** The open permission prompt, inline: `? tool wants to run: input` and two answers. */
+/** An AskUserQuestion this harness takes answers for: shown as a question card. */
+private fun isQuestion(req: SessionEvent.PermissionRequest): Boolean =
+    req.tool == "AskUserQuestion" && canAnswer(req.reqId) && parseQuestions(req.input) != null
+
+/**
+ * The open permission prompt, inline and readable: `? title`, then the
+ * command, note, fields, diff or a collapsed preview, and the answers.
+ * An AskUserQuestion the harness takes answers for is a question card.
+ */
 @Composable
-private fun AskLine(req: SessionEvent.PermissionRequest, onAnswer: (String, Boolean) -> Unit) {
+private fun AskLine(req: SessionEvent.PermissionRequest, prompt: ToolPrompt, onAnswer: (String, Boolean) -> Unit) {
+    if (isQuestion(req)) return QuestionCard(req, parseQuestions(req.input)!!, onAnswer)
     Column(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
-        Text("? ${req.tool} wants to run: ${req.input}", color = TermWarn,
-            style = MaterialTheme.typography.bodyMedium)
+        Text("? ${prompt.title}", color = TermWarn, style = MaterialTheme.typography.bodyMedium)
+        PromptBody(prompt)
         DisableSelection {
             Row {
                 TextButton(onClick = { onAnswer(req.reqId, true) }) { Text(if (isAltKeyShortcutSupported) "allow (Alt+A)" else "allow", color = TermAccent) }
@@ -617,10 +630,98 @@ private fun AskLine(req: SessionEvent.PermissionRequest, onAnswer: (String, Bool
 }
 
 @Composable
+private fun PromptBody(prompt: ToolPrompt) {
+    Column(modifier = Modifier.padding(start = 16.dp, top = 2.dp)) {
+        prompt.code?.let {
+            Surface(color = TermPanel, shape = RoundedCornerShape(4.dp)) {
+                Text(it, color = TermBright, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
+            }
+        }
+        prompt.note?.let { Text(it, color = TermDim, style = MaterialTheme.typography.bodySmall) }
+        prompt.lines.forEach { Text(it, color = TermFg, style = MaterialTheme.typography.bodySmall) }
+        prompt.diff?.takeIf { it.isNotEmpty() }?.let { DiffView(it, false) }
+        prompt.preview?.takeIf { it.isNotEmpty() }?.let { p ->
+            var open by remember(p) { mutableStateOf(false) }
+            Text(if (open) "▾ hide" else "▸ show content", color = TermAccent, style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.clickable { open = !open })
+            if (open) Text(p, color = TermFg, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
+        }
+    }
+}
+
+/**
+ * AskUserQuestion as questions: each with its header chip, its text, one
+ * choice per option (checkboxes for a multi-select) with its description,
+ * and an Other field. Submit allows with the answers; Skip denies.
+ */
+@Composable
+private fun QuestionCard(req: SessionEvent.PermissionRequest, questions: List<Question>, onAnswer: (String, Boolean) -> Unit) {
+    val picked = remember(req.reqId) { mutableStateListOf<Set<String>>().apply { repeat(questions.size) { add(emptySet()) } } }
+    val other = remember(req.reqId) { mutableStateListOf<String>().apply { repeat(questions.size) { add("") } } }
+    val answers = questions.mapIndexed { i, q -> answerFor(q, picked[i], other[i]) }
+    val encoded = if (answers.all { it != null }) answersReqId(req.reqId,
+        questions.mapIndexed { i, q -> q.question to answers[i]!! }.toMap()) else null
+    DisableSelection {
+        Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            questions.forEachIndexed { i, q ->
+                Column {
+                    if (q.header.isNotBlank()) {
+                        Surface(color = TermPanel, shape = RoundedCornerShape(10.dp)) {
+                            Text(q.header, color = TermAccent, style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+                        }
+                    }
+                    Text(q.question, color = TermBright, style = MaterialTheme.typography.bodyMedium)
+                    q.options.forEach { op ->
+                        val on = op.label in picked[i]
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                picked[i] = if (q.multiSelect) (if (on) picked[i] - op.label else picked[i] + op.label)
+                                    else setOf(op.label)
+                            }.padding(vertical = 2.dp),
+                        ) {
+                            Text(if (q.multiSelect) (if (on) "[x] " else "[ ] ") else (if (on) "(•) " else "( ) "),
+                                color = TermAccent, style = MaterialTheme.typography.bodyMedium)
+                            Column {
+                                Text(op.label, color = TermFg, style = MaterialTheme.typography.bodyMedium)
+                                if (op.description.isNotBlank()) {
+                                    Text(op.description, color = TermDim, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                    }
+                    BasicTextField(
+                        value = other[i], onValueChange = { other[i] = it },
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = TermBright),
+                        cursorBrush = SolidColor(TermAccent),
+                        modifier = Modifier.fillMaxWidth().background(TermPanel, RoundedCornerShape(4.dp))
+                            .semantics { contentDescription = "Other" }.padding(6.dp),
+                        decorationBox = { inner ->
+                            Box {
+                                if (other[i].isEmpty()) Text("Other…", color = TermDim, style = MaterialTheme.typography.bodyMedium)
+                                inner()
+                            }
+                        },
+                    )
+                }
+            }
+            Row {
+                TextButton(onClick = { encoded?.let { onAnswer(it, true) } }, enabled = encoded != null) {
+                    Text("Submit", color = if (encoded != null) TermAccent else TermDim)
+                }
+                TextButton(onClick = { onAnswer(req.reqId, false) }) { Text("Skip", color = TermWarn) }
+            }
+        }
+    }
+}
+
+@Composable
 private fun EventLine(
     event: SessionEvent,
     thumbs: List<PendingImage> = emptyList(),
     results: Map<String, OutputContent.ToolResult> = emptyMap(),
+    cwd: String = "",
 ) {
     when (event) {
         is SessionEvent.Output -> when (val c = event.content) {
@@ -646,7 +747,7 @@ private fun EventLine(
             is OutputContent.Raw -> MessageRow(listOf("Copy" to c.json)) { DimLine("· ${c.json}") }
         }
         is SessionEvent.Status -> DimLine("· ${event.detail.ifBlank { event.status }}")
-        is SessionEvent.PermissionRequest -> DimLine("? ${event.tool} wants to run: ${event.input}")
+        is SessionEvent.PermissionRequest -> DimLine("? ${toolPrompt(event.tool, event.input, cwd).title}")
         is SessionEvent.Unknown -> DimLine("· unknown event")
     }
 }

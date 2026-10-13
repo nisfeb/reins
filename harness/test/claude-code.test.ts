@@ -366,3 +366,62 @@ test('every text block reaches the log: text, tool_use, text in one message, and
   ]);
   assert.deepEqual(out.filter(o => o.text).map(o => o.text), [long, 'after the tool', 'first half', 'second half']);
 });
+
+const askInput = { questions: [
+  { question: 'Which colour?', header: 'Colour', multiSelect: false,
+    options: [{ label: 'Red', description: 'warm' }, { label: 'Blue', description: 'cool' }] },
+  { question: 'Which sizes?', header: 'Size', multiSelect: true,
+    options: [{ label: 'S', description: '' }, { label: 'M', description: '' }] },
+] };
+const b64 = (x: unknown) => Buffer.from(typeof x === 'string' ? x : JSON.stringify(x)).toString('base64url');
+
+async function ask(answer: (reqId: string) => [string, 'allow' | 'deny'], tool = 'AskUserQuestion', input: any = askInput) {
+  const results: any[] = [];
+  const q = ({ prompt, options }: any) => (async function* () {
+    for await (const _m of prompt) {
+      results.push(await options.canUseTool(tool, input, { signal: new AbortController().signal }));
+      yield { type: 'result', subtype: 'success' };
+    }
+  })();
+  const s = new ClaudeCodeDriver(accounts, q as any).start(sid, 'claude-code', '/tmp', '{}');
+  const reqs: any[] = [];
+  s.events.on('permission-request', (r: any) => reqs.push(r));
+  s.send('go');
+  await sleep(30);
+  s.answerPermission(...answer(reqs[0].reqId));
+  await sleep(30);
+  s.kill();
+  return { reqId: reqs[0].reqId as string, result: results[0] };
+}
+
+test('an AskUserQuestion request offers answers, and ":answers:" allows with them in updatedInput', async () => {
+  const answers = { 'Which colour?': 'Blue', 'Which sizes?': 'S, M' };
+  const { reqId, result } = await ask(r => [`${r}:answers:${b64(answers)}`, 'allow']);
+  assert.match(reqId, /\+answers$/);
+  assert.deepEqual(result, { behavior: 'allow', updatedInput: { ...askInput, answers } });
+});
+
+test('answers for questions not asked, non-string answers, bad JSON or too much are denied', async () => {
+  for (const bad of [b64({ 'Which shape?': 'Round' }), b64({ 'Which colour?': 3 }), b64('not json'),
+    b64(['Blue']), b64({ 'Which colour?': 'x'.repeat(9000) }), '!!!']) {
+    const { result } = await ask(r => [`${r}:answers:${bad}`, 'allow']);
+    assert.equal(result.behavior, 'deny', bad.slice(0, 40));
+  }
+});
+
+test('other tools never offer answers, and a plain allow still works for AskUserQuestion', async () => {
+  const other = await ask(r => [r, 'allow'], 'Bash', { command: 'ls' });
+  assert.doesNotMatch(other.reqId, /answers/);
+  const plain = await ask(r => [r, 'allow']);
+  assert.deepEqual(plain.result, { behavior: 'allow', updatedInput: askInput });
+  const skipped = await ask(r => [r, 'deny']);
+  assert.equal(skipped.result.behavior, 'deny');
+});
+
+test('padded base64url answers (as the client sends them) are taken', async () => {
+  const answers = { 'Which colour?': 'Red' };
+  const padded = Buffer.from(JSON.stringify(answers)).toString('base64').replace(/\+/g, '-').replace(/\//g, '_');
+  assert.match(padded, /=$/);
+  const { result } = await ask(r => [`${r}:answers:${padded}`, 'allow']);
+  assert.deepEqual(result, { behavior: 'allow', updatedInput: { ...askInput, answers } });
+});

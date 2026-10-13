@@ -368,6 +368,7 @@ private fun LoggedIn(
                     store.answerPermission(s.sid, reqId, s.host, allow)
                 },
                 onSetMode = { store.setMode(s.sid, s.host, it) },
+                cwd = info?.cwd ?: "",
                 onClear = info?.let { i ->
                     {
                         // same project, machine, account, mode and model; a fresh conversation

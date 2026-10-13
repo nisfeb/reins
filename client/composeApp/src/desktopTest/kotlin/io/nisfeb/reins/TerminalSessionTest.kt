@@ -141,7 +141,8 @@ class TerminalSessionTest {
     fun inlinePermissionAllowButtonAnswers() = runComposeUiTest {
         val answers = mutableListOf<Pair<String, Boolean>>()
         screen({ SessionUiState(log = logOf(pending), pendingPermission = pending) }, onAnswer = { r, a -> answers.add(r to a) })
-        onNodeWithText("? bash wants to run: {\"cmd\":\"ls\"}").assertExists()
+        onNodeWithText("? bash").assertExists()
+        onNodeWithText("cmd: ls").assertExists()
         onNodeWithText("deny (Alt+D)").assertExists()
         onNodeWithText("allow (Alt+A)").performClick()
         assertEquals(listOf("req-1" to true), answers)

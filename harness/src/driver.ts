@@ -41,6 +41,34 @@ export function splitAlways(reqId: string): { reqId: string; always: boolean } {
     : { reqId, always: false };
 }
 
+// AskUserQuestion's answers ride the reqId the same way: such a request's
+// reqId ends ANSWERS_OFFER, and the client answers allow with
+// reqId + ANSWERS_ANSWER + base64url(JSON {question: answer}).
+export const ANSWERS_OFFER = '+answers';
+export const ANSWERS_ANSWER = ':answers:';
+export const ANSWERS_MAX_BYTES = 8192;
+export function splitAnswers(answer: string): { reqId: string; answers: string | null } {
+  const i = answer.indexOf(ANSWERS_ANSWER);
+  return i < 0 ? { reqId: answer, answers: null }
+    : { reqId: answer.slice(0, i), answers: answer.slice(i + ANSWERS_ANSWER.length) };
+}
+
+// The answers, if they are an object of question -> string over questions
+// that were asked, within ANSWERS_MAX_BYTES; else null.
+export function decodeAnswers(b64: string, input: unknown): Record<string, string> | null {
+  if (!/^[A-Za-z0-9_-]*={0,2}$/.test(b64)) return null;
+  const raw = Buffer.from(b64, 'base64url');
+  if (raw.length === 0 || raw.length > ANSWERS_MAX_BYTES) return null;
+  let parsed: unknown;
+  try { parsed = JSON.parse(raw.toString('utf8')); } catch { return null; }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  const qs = (input as any)?.questions;
+  const asked = new Set(Array.isArray(qs) ? qs.map((q: any) => q?.question).filter((q: unknown) => typeof q === 'string') : []);
+  const entries = Object.entries(parsed as Record<string, unknown>);
+  if (!entries.length || entries.some(([k, v]) => !asked.has(k) || typeof v !== 'string')) return null;
+  return parsed as Record<string, string>;
+}
+
 export const NO_MODELS = JSON.stringify({ text: 'this agent cannot switch models' });
 
 // A turn of exactly "/model <arg>" (surrounding space ignored) switches

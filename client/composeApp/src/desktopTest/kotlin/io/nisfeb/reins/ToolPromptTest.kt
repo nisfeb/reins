@@ -1,0 +1,123 @@
+package io.nisfeb.reins
+
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.runComposeUiTest
+import io.nisfeb.reins.reins.OutputContent
+import io.nisfeb.reins.reins.SessionEvent
+import io.nisfeb.reins.reins.SessionUiState
+import io.nisfeb.reins.ui.SessionScreen
+import io.nisfeb.reins.ui.ToolPrompt
+import io.nisfeb.reins.ui.promptDiff
+import io.nisfeb.reins.ui.relPath
+import io.nisfeb.reins.ui.toolPrompt
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.Timeout
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalTestApi::class)
+class ToolPromptTest {
+
+    @get:Rule
+    val timeout: Timeout = Timeout.seconds(60)
+
+    private val cwd = "/home/u/proj"
+
+    @Test
+    fun bashShowsTheCommandAndWhy() {
+        assertEquals(ToolPrompt("Run a command", code = "npm test", note = "Run the tests"),
+            toolPrompt("Bash", """{"command":"npm test","description":"Run the tests"}""", cwd))
+    }
+
+    @Test
+    fun editShowsTheRelativePathAndADiff() {
+        val p = toolPrompt("Edit", """{"file_path":"/home/u/proj/src/a.kt","old_string":"x\ny","new_string":"x\nz"}""", cwd)
+        assertEquals("Edit src/a.kt", p.title)
+        assertEquals("-x\n-y\n+x\n+z", p.diff)
+        // the harness's diff, when the log has it, wins
+        val q = toolPrompt("Edit", """{"file_path":"/elsewhere/a.kt","old_string":"a","new_string":"b"}""", cwd, diff = "@@ -1,1 +1,1 @@\n-a\n+b")
+        assertEquals("Edit /elsewhere/a.kt", q.title)
+        assertEquals("@@ -1,1 +1,1 @@\n-a\n+b", q.diff)
+    }
+
+    @Test
+    fun multiEditCountsItsEdits() {
+        val p = toolPrompt("MultiEdit", """{"file_path":"/home/u/proj/b.kt","edits":[{"old_string":"a","new_string":"b"},{"old_string":"c","new_string":"d"}]}""", cwd)
+        assertEquals("Edit b.kt (2 edits)", p.title)
+        assertEquals("-a\n+b\n-c\n+d", p.diff)
+    }
+
+    @Test
+    fun writeCountsLinesAndPreviews() {
+        val p = toolPrompt("Write", """{"file_path":"/home/u/proj/n.txt","content":"one\ntwo\nthree\n"}""", cwd)
+        assertEquals("Write n.txt (3 lines)", p.title)
+        assertEquals("one\ntwo\nthree\n", p.preview)
+    }
+
+    @Test
+    fun readersAndSearchers() {
+        assertEquals("Read src/a.kt", toolPrompt("Read", """{"file_path":"/home/u/proj/src/a.kt"}""", cwd).title)
+        assertEquals("Search for TODO in src", toolPrompt("Grep", """{"pattern":"TODO","path":"/home/u/proj/src"}""", cwd).title)
+        assertEquals("Search for **/*.kt", toolPrompt("Glob", """{"pattern":"**/*.kt"}""", cwd).title)
+        assertEquals("List /tmp", toolPrompt("LS", """{"path":"/tmp"}""", cwd).title)
+    }
+
+    @Test
+    fun webAndAgents() {
+        assertEquals(ToolPrompt("Fetch https://x.io", note = "summarize it"),
+            toolPrompt("WebFetch", """{"url":"https://x.io","prompt":"summarize it"}""", cwd))
+        assertEquals("Search the web for kotlin flows", toolPrompt("WebSearch", """{"query":"kotlin flows"}""", cwd).title)
+        val a = toolPrompt("Task", """{"description":"Find the bug","subagent_type":"Explore","prompt":"look around"}""", cwd)
+        assertEquals("Run an agent: Find the bug", a.title)
+        assertEquals("look around", a.preview)
+        assertEquals("Run an agent: Find it", toolPrompt("Agent", """{"description":"Find it"}""", cwd).title)
+    }
+
+    @Test
+    fun mcpToolsNameTheServerAndListArgs() {
+        assertEquals(ToolPrompt("ricsul · call_tool", lines = listOf("name: echo", "args: {\"a\":1}")),
+            toolPrompt("mcp__ricsul__call_tool", """{"name":"echo","args":{"a":1}}""", cwd))
+    }
+
+    @Test
+    fun anythingElseIsKeyValueLinesNeverJson() {
+        val p = toolPrompt("NotebookEdit", """{"notebook_path":"/home/u/proj/a.ipynb","new_source":"${"x".repeat(300)}","cell":3,"flag":true,"tags":["a","b"]}""", cwd)
+        assertEquals("NotebookEdit", p.title)
+        assertEquals("notebook_path: /home/u/proj/a.ipynb", p.lines[0])
+        assertTrue(p.lines[1].startsWith("new_source: xxx") && p.lines[1].endsWith("…") && p.lines[1].length <= 214)
+        assertEquals(listOf("cell: 3", "flag: true", "tags: [\"a\",\"b\"]"), p.lines.drop(2))
+        // not even an object: shown as it came, clipped
+        assertEquals(ToolPrompt("Odd", lines = listOf("oops")), toolPrompt("Odd", "oops", cwd))
+    }
+
+    @Test
+    fun pathsOutsideTheCwdStayAbsolute() {
+        assertEquals("a/b", relPath("/w/a/b", "/w"))
+        assertEquals("/w2/a", relPath("/w2/a", "/w"))
+        assertEquals("/w/a", relPath("/w/a", ""))
+    }
+
+    @Test
+    fun theHarnessDiffIsFoundForAPendingEdit() {
+        val input = """{"file_path":"/w/a.kt","old_string":"a","new_string":"b"}"""
+        val log = listOf(
+            0L to SessionEvent.Output(OutputContent.Tool("t0", "Edit", """{"file_path":"/w/other.kt"}""", "@@ other")),
+            1L to SessionEvent.Output(OutputContent.Tool("t1", "Edit", """{"file_path":"/w/a.kt"}""", "@@ -1,1 +1,1 @@\n-a\n+b")),
+        )
+        assertEquals("@@ -1,1 +1,1 @@\n-a\n+b", promptDiff(log, SessionEvent.PermissionRequest("p", "Edit", input)))
+    }
+
+    @Test
+    fun thePromptRendersReadably() = runComposeUiTest {
+        val req = SessionEvent.PermissionRequest("perm-1", "Bash", """{"command":"rm -rf build","description":"Clean"}""")
+        setContent { SessionScreen("t", SessionUiState(log = listOf(0L to req), pendingPermission = req), {}, { _, _ -> }, {}, {}) }
+        onNodeWithText("? Run a command").assertIsDisplayed()
+        onNodeWithText("rm -rf build").assertIsDisplayed()
+        onNodeWithText("Clean").assertIsDisplayed()
+        assertEquals(0, onAllNodesWithText("\"command\"", substring = true).fetchSemanticsNodes().size)
+    }
+}

@@ -3,7 +3,7 @@
 // is handled here.
 import { EventEmitter } from 'node:events';
 import { query, type SDKUserMessage, type PermissionResult } from '@anthropic-ai/claude-agent-sdk';
-import { ALWAYS_OFFER, splitAlways, type Driver, type DriverSession } from '../driver.js';
+import { ALWAYS_OFFER, ANSWERS_OFFER, decodeAnswers, splitAlways, splitAnswers, type Driver, type DriverSession } from '../driver.js';
 import { isMode, type AgentDescriptor, type Image, type Sid } from '../envelope.js';
 import type { Account } from '../config.js';
 import { unifiedDiff } from '../diff.js';
@@ -214,7 +214,7 @@ class ClaudeCodeSession implements DriverSession {
   private requestPermission(toolName: string, input: Record<string, unknown>, suggestions?: unknown[]): Promise<PermissionResult> {
     // the SDK's suggestions are what "always allow" applies
     const always = Array.isArray(suggestions) && suggestions.length > 0;
-    const reqId = `perm-${++this.permSeq}${always ? ALWAYS_OFFER : ''}`;
+    const reqId = `perm-${++this.permSeq}${always ? ALWAYS_OFFER : ''}${toolName === 'AskUserQuestion' ? ANSWERS_OFFER : ''}`;
     return new Promise<PermissionResult>((resolve) => {
       const timer = setTimeout(() => {
         this.pendingPerms.delete(reqId);
@@ -242,10 +242,18 @@ class ClaudeCodeSession implements DriverSession {
   }
 
   answerPermission(answer: string, verdict: 'allow' | 'deny'): void {
-    const { reqId, always } = splitAlways(answer);
+    const { reqId: base, answers: b64 } = splitAnswers(answer);
+    const { reqId, always } = splitAlways(base);
     const pending = this.pendingPerms.get(reqId);
     if (!pending) return;
     this.pendingPerms.delete(reqId);
+    if (b64 !== null && verdict === 'allow') {
+      const answers = decodeAnswers(b64, pending.input);
+      pending.resolve(answers
+        ? { behavior: 'allow', updatedInput: { ...pending.input, answers } }
+        : { behavior: 'deny', message: 'reins: answers were malformed or for questions not asked' });
+      return;
+    }
     pending.resolve(verdict === 'allow'
       ? { behavior: 'allow', updatedInput: pending.input,
           ...(always && pending.suggestions ? { updatedPermissions: pending.suggestions as any } : {}) }
