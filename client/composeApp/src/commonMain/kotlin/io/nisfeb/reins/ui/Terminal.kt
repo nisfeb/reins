@@ -2,39 +2,34 @@ package io.nisfeb.reins.ui
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 
 // The terminal look of the session screen (v0.1.5), shared with the Tasks
-// screen, which sets it in the brand's amber on navy.
+// screen. Its palette is the app theme's (talon's, or the talon theme the
+// user picked), mapped onto Material roles the way talon colours its own
+// surfaces: text on surfaces, muted text in onSurfaceVariant, the accent in
+// primary, additions in tertiary (talon's emerald), failures in error.
 
-internal val TermBg = Color(0xFF0D1117)
-internal val TermPanel = Color(0xFF161B22)
-internal val TermLine = Color(0xFF30363D)
-internal val TermFg = Color(0xFFC9D1D9)
-internal val TermBright = Color(0xFFF0F6FC)
-internal val TermDim = Color(0xFF8B949E)
-internal val TermAccent = Color(0xFF58A6FF)
-internal val TermWarn = Color(0xFFD29922)
-internal val TermAdd = Color(0xFF3FB950)
-internal val TermRemove = Color(0xFFF85149)
-
-/** The brand palette (branding/icon-src.svg): amber on deep navy. */
-internal val BrandNavy = Color(0xFF101541)
-internal val BrandPanel = Color(0xFF171C52)
-internal val BrandAmber = Color(0xFFF9A804)
+internal val TermBg: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.background
+internal val TermPanel: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.surfaceContainer
+internal val TermLine: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.outlineVariant
+internal val TermFg: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.onSurface
+internal val TermBright: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.onBackground
+internal val TermDim: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.onSurfaceVariant
+internal val TermAccent: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.primary
+internal val TermWarn: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.error
+internal val TermAdd: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.tertiary
+internal val TermRemove: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.error
 
 internal fun TextStyle.mono() = copy(fontFamily = FontFamily.Monospace)
 
-/** Dark, monospace, whatever the system theme; [bg], [panel] and [accent] set its colours. */
+/** The app theme's colours in monospace type. */
 @Composable
-internal fun TerminalTheme(
-    bg: Color = TermBg, panel: Color = TermPanel, accent: Color = TermAccent,
-    content: @Composable () -> Unit,
-) {
+internal fun TerminalTheme(content: @Composable () -> Unit) {
     val t = MaterialTheme.typography
     val typography = Typography(
         displayLarge = t.displayLarge.mono(), displayMedium = t.displayMedium.mono(),
@@ -46,12 +41,5 @@ internal fun TerminalTheme(
         labelLarge = t.labelLarge.mono(), labelMedium = t.labelMedium.mono(),
         labelSmall = t.labelSmall.mono(),
     )
-    val colors = darkColorScheme(
-        primary = accent, background = bg, onBackground = TermFg,
-        surface = bg, onSurface = TermFg, surfaceVariant = panel,
-        onSurfaceVariant = TermDim, outlineVariant = TermLine,
-        secondaryContainer = panel, onSecondaryContainer = TermFg,
-        errorContainer = Color(0xFF3D1418), onErrorContainer = Color(0xFFFFDCD7),
-    )
-    MaterialTheme(colorScheme = colors, typography = typography, content = content)
+    MaterialTheme(colorScheme = MaterialTheme.colorScheme, typography = typography, content = content)
 }

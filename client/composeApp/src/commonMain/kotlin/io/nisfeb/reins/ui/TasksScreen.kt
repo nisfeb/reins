@@ -77,12 +77,12 @@ fun TasksScreen(
     onSetTaskHost: (String?) -> Unit,
     onSetTick: (String?) -> Unit,
     onBack: () -> Unit,
-) = TerminalTheme(bg = BrandNavy, panel = BrandPanel, accent = BrandAmber) {
+) = TerminalTheme {
     val deviceOptions = listOf(ourPatp) + devices.map { it.ship }
     val open = tasks.values.count { it.status == "open" }
 
     Scaffold(
-        containerColor = BrandNavy,
+        containerColor = TermBg,
         topBar = {
             TopAppBar(
                 title = {
@@ -92,12 +92,12 @@ fun TasksScreen(
                     }
                 },
                 navigationIcon = { TextButton(onClick = onBack) { Text("Back") } },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = BrandNavy),
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = TermBg),
             )
         },
     ) { padding ->
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding).imeAbove(padding).background(BrandNavy),
+            modifier = Modifier.fillMaxSize().padding(padding).imeAbove(padding).background(TermBg),
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
@@ -133,7 +133,7 @@ fun TasksScreen(
                     item(key = "hdr-$project") {
                         Text(
                             project.ifBlank { "(no project)" },
-                            color = BrandAmber,
+                            color = TermAccent,
                             fontWeight = FontWeight.Bold,
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
@@ -162,7 +162,7 @@ private fun Rule() {
 
 /** A small text action in the terminal style. */
 @Composable
-private fun Act(label: String, color: androidx.compose.ui.graphics.Color = BrandAmber, onClick: () -> Unit) {
+private fun Act(label: String, color: androidx.compose.ui.graphics.Color = TermAccent, onClick: () -> Unit) {
     TextButton(
         onClick = onClick,
         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
@@ -180,7 +180,7 @@ private fun TaskRow(
     val a = task.assignee
     val live = task.status == "open"
     val glyphColor = when (task.status) {
-        "open" -> BrandAmber
+        "open" -> TermAccent
         "done" -> TermAdd
         else -> TermDim
     }
@@ -227,7 +227,7 @@ private fun AddTaskForm(
     val agentOptions = inventoryByShip[device]?.map { it.id } ?: emptyList()
 
     Column(modifier = Modifier.fillMaxWidth()) {
-        Text("› new task", color = BrandAmber, style = MaterialTheme.typography.bodyMedium)
+        Text("› new task", color = TermAccent, style = MaterialTheme.typography.bodyMedium)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             Field(project, { project = it }, "project", Modifier.weight(1f))
             Field(cwd, { cwd = it }, "working directory", Modifier.weight(1f))
@@ -303,7 +303,7 @@ private fun TaskHostControl(
         Text(
             "host ${host?.let { shortShip(it) } ?: "none"} · ${if (armed) "armed" else "disarmed"}" +
                 (taskHost?.tick?.takeIf { it.isNotBlank() }?.let { " · tick $it" } ?: ""),
-            color = if (armed) BrandAmber else TermDim,
+            color = if (armed) TermAccent else TermDim,
             style = MaterialTheme.typography.bodySmall,
         )
         Row(

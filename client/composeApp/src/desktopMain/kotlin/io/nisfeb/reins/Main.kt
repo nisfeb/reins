@@ -14,7 +14,6 @@ import io.nisfeb.reins.reins.Sid
 import kotlinx.coroutines.flow.MutableStateFlow
 import androidx.compose.ui.window.application
 import io.nisfeb.reins.ui.App
-import io.nisfeb.reins.ui.theme.ReinsTheme
 import io.nisfeb.reins.urbit.FilePrefs
 import io.nisfeb.reins.urbit.FileSessionStore
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -76,20 +75,18 @@ fun main() {
             // Regaining focus counts as a resume: dropped feeds retry at once.
             val focused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
             androidx.compose.runtime.LaunchedEffect(focused) { if (focused) resumed.tryEmit(Unit) }
-            ReinsTheme {
-                App(
-                    sessionStore = FileSessionStore(),
-                    storeDispatcher = storeDispatcher,
-                    httpClient = http,
-                    prefs = FilePrefs(),
-                    appResumed = resumed,
-                    notifier = { sid, title, body ->
-                        if (sid != null) lastNotified = sid
-                        trayState.sendNotification(Notification(title, body, Notification.Type.Info))
-                    },
-                    openRequest = openRequest,
-                )
-            }
+            App(
+                sessionStore = FileSessionStore(),
+                storeDispatcher = storeDispatcher,
+                httpClient = http,
+                prefs = FilePrefs(),
+                appResumed = resumed,
+                notifier = { sid, title, body ->
+                    if (sid != null) lastNotified = sid
+                    trayState.sendNotification(Notification(title, body, Notification.Type.Info))
+                },
+                openRequest = openRequest,
+            )
         }
     }
 

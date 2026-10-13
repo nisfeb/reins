@@ -31,7 +31,17 @@ import io.nisfeb.reins.reins.sessionSubtitle
 import io.nisfeb.reins.reins.shortShip
 import io.nisfeb.reins.reins.resumeInfo
 import io.nisfeb.reins.reins.startOpts
+import io.nisfeb.reins.ui.theme.PrefsThemePreference
+import io.nisfeb.reins.ui.theme.ReinsTheme
+import io.nisfeb.reins.ui.theme.ThemePreference
+import io.nisfeb.reins.ui.theme.accentOverride
+import io.nisfeb.reins.ui.theme.parseHexColor
+import io.nisfeb.reins.ui.theme.resolveDark
 import io.nisfeb.reins.urbit.MemoryPrefs
+import io.nisfeb.reins.urbit.TalonSettingsSync
+import io.nisfeb.reins.urbit.TalonUiPrefs
+import androidx.compose.foundation.isSystemInDarkTheme
+import kotlinx.coroutines.launch
 import io.nisfeb.reins.urbit.Prefs
 import io.nisfeb.reins.urbit.SessionStore
 import io.nisfeb.reins.urbit.UrbitSession
@@ -53,6 +63,7 @@ sealed interface Screen {
     /** [project]/[ship] preselect a project, e.g. one new-project just made. */
     data class NewSession(val project: String? = null, val ship: String? = null) : Screen
     data object NewProject : Screen
+    data object Theme : Screen
     data class Agents(val ship: String) : Screen
     /** [scaffold]: the project a new-project session is making, or with [cleanup], undoing. */
     data class Session(
@@ -95,6 +106,23 @@ fun App(
 
     val speech = rememberSpeech()
     androidx.compose.runtime.CompositionLocalProvider(LocalSpeech provides speech) {
+    // Talon's theme: the light/dark/system mode is this device's; the custom
+    // themes and accent are talon's synced %settings entries (last seen kept
+    // in prefs, refreshed from the ship once logged in).
+    val themePreference = remember { PrefsThemePreference(prefs) }
+    val uiPrefs = remember { TalonUiPrefs(prefs) }
+    val themeMode by themePreference.mode.collectAsState()
+    val themes by uiPrefs.themes.collectAsState()
+    val accent by uiPrefs.accent.collectAsState()
+    val profileColor by uiPrefs.profileColor.collectAsState()
+    val multiShip = remember(activeShip) { sessionStore.all().size >= 2 }
+    val darkTheme = resolveDark(themeMode, isSystemInDarkTheme())
+
+    ReinsTheme(
+        darkTheme = darkTheme,
+        accentOverride = accentOverride(accent, multiShip, profileColor?.let(::parseHexColor)),
+        customTheme = themes.active,
+    ) {
     Surface(modifier = Modifier.fillMaxSize()) {
         key(activeShip ?: "__loggedout__") {
                 val session = remember {
@@ -122,6 +150,9 @@ fun App(
                         onRunningChanged = onRunningChanged,
                         textSteps = textSteps,
                         onSessionShowing = onSessionShowing,
+                        themePreference = themePreference,
+                        uiPrefs = uiPrefs,
+                        multiShip = multiShip,
                         onLogout = {
                             session.logout()
                             activeShip = sessionStore.activeShip()
@@ -129,6 +160,7 @@ fun App(
                     )
                 }
         }
+    }
     }
     }
 }
@@ -146,6 +178,9 @@ private fun LoggedIn(
     onRunningChanged: (Int) -> Unit,
     textSteps: Flow<Int>,
     onSessionShowing: (Boolean) -> Unit,
+    themePreference: ThemePreference,
+    uiPrefs: TalonUiPrefs,
+    multiShip: Boolean,
     onLogout: () -> Unit,
 ) {
     // Fresh api+store for this ship; disposed when this block leaves composition
@@ -160,6 +195,10 @@ private fun LoggedIn(
             api.close()
         }
     }
+    // Follow talon's synced theme settings on the ship for this login.
+    val settingsSync = remember { TalonSettingsSync(api, uiPrefs) }
+    androidx.compose.runtime.LaunchedEffect(Unit) { settingsSync.run() }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
 
     val devices by store.devices.collectAsState()
     val selfHealth by store.selfHealth.collectAsState()
@@ -297,6 +336,7 @@ private fun LoggedIn(
             },
             sessions = summaries,
             onOpenAlerts = { showAlerts = true },
+            onOpenTheme = { push(Screen.Theme) },
             onOpenSession = {
                 store.openExisting(it.sid, it.events)
                 push(Screen.Session(it.sid, it.host, it.displayTitle()))
@@ -321,6 +361,23 @@ private fun LoggedIn(
             preselectProject = s.project,
             preselectShip = s.ship,
         )
+        is Screen.Theme -> {
+            val mode by themePreference.mode.collectAsState()
+            val themes by uiPrefs.themes.collectAsState()
+            val accent by uiPrefs.accent.collectAsState()
+            val profileColor by uiPrefs.profileColor.collectAsState()
+            ThemeScreen(
+                mode = mode,
+                onMode = { themePreference.setMode(it) },
+                themes = themes,
+                onThemes = { t -> scope.launch { runCatching { settingsSync.setThemes(t) } } },
+                accent = accent,
+                onAccent = { a -> scope.launch { runCatching { settingsSync.setAccent(a) } } },
+                multiShip = multiShip,
+                profileAccentPreview = profileColor?.let(::parseHexColor),
+                onBack = { pop() },
+            )
+        }
         is Screen.NewProject -> NewProjectScreen(
             dispatch = dispatch,
             onRefresh = { store.refreshDispatch() },

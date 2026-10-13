@@ -13,7 +13,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import io.nisfeb.reins.ui.App
-import io.nisfeb.reins.ui.theme.ReinsTheme
 import io.nisfeb.reins.urbit.AndroidPrefs
 import io.nisfeb.reins.urbit.AndroidSessionStore
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -137,21 +136,19 @@ class MainActivity : ComponentActivity() {
         createChannels(applicationContext)
         askNotifyOnce(prefs)
         setContent {
-            ReinsTheme {
-                App(
-                    sessionStore = sessions,
-                    storeDispatcher = storeDispatcher,
-                    httpClient = http,
-                    prefs = prefs,
-                    appResumed = resumed,
-                    sharedImages = shared,
-                    notifier = { sid, title, body -> notifySession(applicationContext, sid, title, body) },
-                    openRequest = openRequest,
-                    onRunningChanged = { n -> serviceUp = SessionsService.sync(applicationContext, n, serviceUp) },
-                    textSteps = textSteps,
-                    onSessionShowing = { sessionShowing = it },
-                )
-            }
+            App(
+                sessionStore = sessions,
+                storeDispatcher = storeDispatcher,
+                httpClient = http,
+                prefs = prefs,
+                appResumed = resumed,
+                sharedImages = shared,
+                notifier = { sid, title, body -> notifySession(applicationContext, sid, title, body) },
+                openRequest = openRequest,
+                onRunningChanged = { n -> serviceUp = SessionsService.sync(applicationContext, n, serviceUp) },
+                textSteps = textSteps,
+                onSessionShowing = { sessionShowing = it },
+            )
         }
     }
 }

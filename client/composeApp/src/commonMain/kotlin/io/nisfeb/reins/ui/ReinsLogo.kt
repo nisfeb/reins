@@ -2,10 +2,10 @@ package io.nisfeb.reins.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -14,11 +14,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
-private val Amber = Color(0xFFF9A804)
-
-/** The reins mark from branding/icon-src.svg (its 512 viewBox), without the navy background. */
+/**
+ * The reins mark from branding/icon-src.svg (its 512 viewBox), without the
+ * navy background, drawn in the theme's primary (talon's amber by default).
+ */
 @Composable
 fun ReinsLogo(size: Dp = 32.dp, modifier: Modifier = Modifier) {
+    val color = MaterialTheme.colorScheme.primary
     Canvas(modifier.size(size).semantics { contentDescription = "reins" }) {
         val k = this.size.minDimension / 332f // the mark spans x 106..406, y 90..422
         fun p(x: Float, y: Float) = Offset((x - 106f + 16f) * k, (y - 90f) * k)
@@ -28,10 +30,10 @@ fun ReinsLogo(size: Dp = 32.dp, modifier: Modifier = Modifier) {
             moveTo(p(256f, 380f).x, p(256f, 380f).y); lineTo(p(256f, 160f).x, p(256f, 160f).y)
             moveTo(p(256f, 380f).x, p(256f, 380f).y); quadraticTo(p(342f, 300f).x, p(342f, 300f).y, p(366f, 176f).x, p(366f, 176f).y)
         }
-        drawPath(reins, Amber, style = stroke)
-        drawCircle(Amber, 34f * k, p(140f, 142f), style = stroke)
-        drawCircle(Amber, 34f * k, p(256f, 124f), style = stroke)
-        drawCircle(Amber, 34f * k, p(372f, 142f), style = stroke)
-        drawCircle(Amber, 34f * k, p(256f, 388f))
+        drawPath(reins, color, style = stroke)
+        drawCircle(color, 34f * k, p(140f, 142f), style = stroke)
+        drawCircle(color, 34f * k, p(256f, 124f), style = stroke)
+        drawCircle(color, 34f * k, p(372f, 142f), style = stroke)
+        drawCircle(color, 34f * k, p(256f, 388f))
     }
 }

@@ -85,6 +85,8 @@ fun DevicesScreen(
     versionLine: String? = null,
     /** Version mismatches; a non-empty list shows the "update needed" banner. */
     versionWarnings: List<String> = emptyList(),
+    /** Opens the theme settings; no button when null. */
+    onOpenTheme: (() -> Unit)? = null,
 ) {
     var newShip by remember { mutableStateOf("") }
     var tab by remember { mutableStateOf(0) }
@@ -105,6 +107,7 @@ fun DevicesScreen(
                     TextButton(onClick = onNewSession) { Text("New session") }
                     TextButton(onClick = onOpenTasks) { Text("Tasks") }
                     onOpenAlerts?.let { TextButton(onClick = it) { Text("Alerts") } }
+                    onOpenTheme?.let { TextButton(onClick = it) { Text("Theme") } }
                     TextButton(onClick = { onRefresh(); onRefreshSessions() }) { Text("Refresh") }
                     TextButton(onClick = onLogout) { Text("Logout") }
                 },
@@ -249,11 +252,13 @@ private fun MachineCard(
     }
 }
 
+/** Health as theme roles: talon's emerald, amber and red, or a muted outline. */
+@Composable
 private fun healthColor(level: HealthLevel): Color = when (level) {
-    HealthLevel.Green -> Color(0xFF2E7D32)
-    HealthLevel.Amber -> Color(0xFFD29922)
-    HealthLevel.Red -> Color(0xFFD32F2F)
-    HealthLevel.Unknown -> Color(0xFF9E9E9E)
+    HealthLevel.Green -> MaterialTheme.colorScheme.tertiary
+    HealthLevel.Amber -> MaterialTheme.colorScheme.primary
+    HealthLevel.Red -> MaterialTheme.colorScheme.error
+    HealthLevel.Unknown -> MaterialTheme.colorScheme.outline
 }
 
 @Composable
