@@ -62,6 +62,31 @@ due filter (`?=(%down harness)` to `%up`) fails two agent tests.
 The client's `desktopTest` includes the Compose UI smoke tests, hence
 `xvfb-run`; the live e2e in it is gated off unless `REINS_E2E=1`.
 
+## Desk guard
+
+```sh
+python3 scripts/check-desk-guard.py            # against the merge base with origin/master
+python3 scripts/check-desk-guard.py HEAD~3     # against another base
+```
+
+A check CI runs on every push and pull request (the `desk-guard` job in
+`.github/workflows/test.yml`), with no dependencies beyond Python 3. It
+fails when:
+
+- **A mark has no default-sample test.** Every `desk/mar/reins/*.hoon`,
+  and any other file under `desk/mar/` changed since the base, needs an
+  arm named `test-<mark>-mark-default-sample-validates` in `desk/tests/`,
+  where `<mark>` is the file name without `.hoon`. The arm runs the
+  mark's `grab:noun` on its bunt (and checks garbage fails): clay builds
+  a mark's dais from its default sample, and a mark that crashes there
+  nacks every fact of that mark. A new mark gets its arm, and its file in
+  `hoon-test.conf`'s `FILES`, in the same change.
+- **The protocol numbers disagree.** `++protocol` in `desk/lib/reins.hoon`,
+  `PROTOCOL` in `harness/src/version.ts` and `CLIENT_PROTOCOL` in the
+  client's `Version.kt` must be one number; bump all three together.
+
+Changes in the working tree count, so it can run before a commit.
+
 ## Ship tests
 
 ```sh

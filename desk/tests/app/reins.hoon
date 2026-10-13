@@ -22,6 +22,9 @@
 /=  task-do-mark  /mar/reins/task-do
 /=  task-mark  /mar/reins/task
 /=  admin-mark  /mar/reins/admin
+/=  inventory-mark  /mar/reins/inventory
+/=  task-update-mark  /mar/reins/task-update
+/=  update-mark  /mar/reins/update
 |%
 ::  state-2-replica: structural copy of app/reins.hoon's state-2 (its mold is
 ::  internal), built here and fed to +on-load via the soft-cast path.
@@ -1984,4 +1987,42 @@
     (do-poke %reins-do !>(`do:sur`[~nec %start-session [~zod `@uv`0v9] ~.claude-code '/tmp' '{}']))
   ;<  res=(unit (unit cage))  bind:m  (get-peek /x/dispatch)
   (ex-equal !>(`(unit (map @t json))`~) !>((defaults-for res 'personal/reins')))
+::  every mark's default sample validates, and garbage does not
+::  (scripts/check-desk-guard.py wants one such arm per mark; see TESTING.md)
+++  test-admin-mark-default-sample-validates
+  =/  vale  noun:~(grab admin-mark *admin:sur)
+  ;:  weld
+    (expect-eq:test !>(*admin:sur) !>($:vale))
+    (expect-eq:test !>(%.n) !>(-:(mule |.((vale 42)))))
+  ==
+++  test-inventory-mark-default-sample-validates
+  =/  vale  noun:~(grab inventory-mark *inventory-update:sur)
+  ;:  weld
+    (expect-eq:test !>(*inventory-update:sur) !>($:vale))
+    (expect-eq:test !>(%.n) !>(-:(mule |.((vale 42)))))
+  ==
+++  test-task-do-mark-default-sample-validates
+  =/  vale  noun:~(grab task-do-mark *task-do:sur)
+  ;:  weld
+    (expect-eq:test !>(*task-do:sur) !>($:vale))
+    (expect-eq:test !>(%.n) !>(-:(mule |.((vale 42)))))
+  ==
+++  test-task-mark-default-sample-validates
+  =/  vale  noun:~(grab task-mark *task-do:sur)
+  ;:  weld
+    (expect-eq:test !>(*task-do:sur) !>($:vale))
+    (expect-eq:test !>(%.n) !>(-:(mule |.((vale 42)))))
+  ==
+++  test-task-update-mark-default-sample-validates
+  =/  vale  noun:~(grab task-update-mark *task-update:sur)
+  ;:  weld
+    (expect-eq:test !>(*task-update:sur) !>($:vale))
+    (expect-eq:test !>(%.n) !>(-:(mule |.((vale 42)))))
+  ==
+++  test-update-mark-default-sample-validates
+  =/  vale  noun:~(grab update-mark *update:sur)
+  ;:  weld
+    (expect-eq:test !>(*update:sur) !>($:vale))
+    (expect-eq:test !>(%.n) !>(-:(mule |.((vale 42)))))
+  ==
 --

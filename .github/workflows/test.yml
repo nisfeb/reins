@@ -12,6 +12,18 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # marks need default-sample tests, and the protocol is one number (TESTING.md)
+  desk-guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Desk protocol guard
+        env:
+          GUARD_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: python3 scripts/check-desk-guard.py
+
   harness:
     runs-on: ubuntu-latest
     defaults:
