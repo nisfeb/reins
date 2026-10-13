@@ -284,7 +284,11 @@ private fun LoggedIn(
                     }
                 }
             },
-            runningNow = { ship -> runningOn(ship, store.summaries.value, store.sessions.value.mapValues { it.value.status }) },
+            runningNow = { ship ->
+                val ss = store.sessions.value
+                io.nisfeb.reins.reins.workingOn(ship, store.summaries.value, ss.mapValues { it.value.status },
+                    ss.mapValues { io.nisfeb.reins.reins.turnWorking(it.value.log) })
+            },
         )
     }
     val fleetSteps by fleetUpdater.steps.collectAsState()
@@ -505,7 +509,8 @@ private fun LoggedIn(
                 heldShare.isNotEmpty() -> "Pick a session for this image"
                 else -> shareNote ?: problem
             },
-            sessions = summaries,
+            // what this client saw live is newer than the ship's list
+            sessions = summaries.map { s -> sessions[s.sid]?.log?.let { io.nisfeb.reins.reins.turnWorking(it) }?.let { s.copy(working = it) } ?: s },
             onOpenAlerts = { showAlerts = true },
             onOpenTheme = { push(Screen.Theme) },
             onOpenReports = errorLog?.let { { push(Screen.Reports) } },
@@ -560,6 +565,7 @@ private fun LoggedIn(
             // the plan as it stands, until a run starts; then the one it runs
             val plan = fleetPlanned ?: io.nisfeb.reins.reins.fleetPlan(
                 ourPatp, deviceInfo ?: io.nisfeb.reins.reins.DeviceInfo(devices), summaries, sessions.mapValues { it.value.status },
+                sessions.mapValues { io.nisfeb.reins.reins.turnWorking(it.value.log) },
             )
             FleetUpdateScreen(
                 plan = plan,
@@ -689,7 +695,8 @@ private fun LoggedIn(
                     push(Screen.Session(sid, s.ship, "update harness @ ${shortShip(s.ship)}"))
                 }
             } else null,
-            runningOnDevice = runningOn(s.ship, summaries, sessions.mapValues { it.value.status }),
+            runningOnDevice = io.nisfeb.reins.reins.workingOn(s.ship, summaries, sessions.mapValues { it.value.status },
+                sessions.mapValues { io.nisfeb.reins.reins.turnWorking(it.value.log) }),
         )
         is Screen.Session -> {
             val st = sessions[s.sid]

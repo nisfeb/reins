@@ -80,6 +80,8 @@ fun sessionDetails(
     val status = state?.status?.ifBlank { null } ?: summary?.status
     val detail = log.lastOrNull { it.second is SessionEvent.Status }?.let { (it.second as SessionEvent.Status).detail }
     add("Status", listOfNotNull(status, detail?.ifBlank { null }).joinToString(" · "))
+    (state?.log?.let { io.nisfeb.reins.reins.turnWorking(it) } ?: summary?.working)
+        ?.takeIf { status in setOf("running", "starting") }?.let { add("Turn", if (it) "working" else "idle") }
     add("Created", whenAt(summary?.created ?: 0, now))
     add("Last active", whenAt(summary?.active ?: 0, now))
     add("Events", (summary?.events ?: log.size.toLong()).takeIf { it > 0 }?.toString())

@@ -71,6 +71,8 @@ data class SessionSummary(
     val opts: String = "",
     val created: Long = 0,
     val active: Long = 0,
+    /** A turn in flight, as the ship last heard from the harness; null when unknown (an older harness). */
+    val working: Boolean? = null,
 )
 
 /**
@@ -111,6 +113,8 @@ sealed interface OutputContent {
     ) : OutputContent
     /** A line-mode shell's output, `{"shell":"..."}`: plain text, shown as it is. */
     data class Shell(val text: String) : OutputContent
+    /** A turn started or ended, `{"turn":"working"|"idle"}` (v0.2.15); shows no line. */
+    data class Turn(val working: Boolean) : OutputContent
     data class Raw(val json: String) : OutputContent
     /**
      * Every slash command the session has, `{"commands":[name | {name,description}]}`,

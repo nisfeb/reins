@@ -197,6 +197,10 @@ private fun parseOutputContent(content: String): OutputContent {
     o["text"].asStr()?.let { return OutputContent.Text(it) }
     o["mode"].asStr()?.let { return OutputContent.Mode(it) }
     if (o.size == 1) o["model"].asStr()?.let { return OutputContent.Model(it) }
+    if (o.size == 1) when (o["turn"].asStr()) {
+        "working" -> return OutputContent.Turn(true)
+        "idle" -> return OutputContent.Turn(false)
+    }
     if (o.size == 1 || (o.size == 2 && "action" in o)) o["note"].asStr()?.let { return OutputContent.Note(it, o["action"].asStr()) }
     if (o.size == 1) o["shell"].asStr()?.let { return OutputContent.Shell(it) }
     o["user"].asStr()?.let { return OutputContent.User(it, o["images"].asLong()?.toInt()?.coerceAtLeast(0) ?: 0) }
@@ -351,6 +355,7 @@ fun parseSessions(el: JsonElement): List<SessionSummary> {
             opts = o["opts"].asStr() ?: "",
             created = o["created"].asLong() ?: 0L,
             active = o["active"].asLong() ?: 0L,
+            working = (o["working"] as? kotlinx.serialization.json.JsonPrimitive)?.takeUnless { it is kotlinx.serialization.json.JsonNull }?.content?.toBooleanStrictOrNull(),
         )
     }
 }

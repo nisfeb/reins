@@ -63,6 +63,7 @@ fun searchText(e: SessionEvent, results: Map<String, OutputContent.ToolResult>, 
         is OutputContent.Mode -> "· mode: ${io.nisfeb.reins.reins.modeLabel(c.mode)}"
         is OutputContent.Model -> "· model: ${io.nisfeb.reins.reins.modelLabel(c.model)}"
         is OutputContent.Raw -> "· ${c.json}"
+        is OutputContent.Turn -> ""
         is OutputContent.Shell -> c.text
         is OutputContent.Subagent -> subagentLine(c)
         is OutputContent.Usage -> ""

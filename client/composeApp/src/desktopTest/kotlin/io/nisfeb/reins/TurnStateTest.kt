@@ -1,0 +1,106 @@
+package io.nisfeb.reins
+
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.runComposeUiTest
+import io.nisfeb.reins.reins.Device
+import io.nisfeb.reins.reins.DeviceInfo
+import io.nisfeb.reins.reins.HarnessVersion
+import io.nisfeb.reins.reins.OutputContent
+import io.nisfeb.reins.reins.SessionEvent
+import io.nisfeb.reins.reins.SessionSummary
+import io.nisfeb.reins.reins.SessionUiState
+import io.nisfeb.reins.reins.Sid
+import io.nisfeb.reins.reins.fleetPlan
+import io.nisfeb.reins.reins.parseEvent
+import io.nisfeb.reins.reins.parseSessions
+import io.nisfeb.reins.reins.turnWorking
+import io.nisfeb.reins.reins.workingOn
+import io.nisfeb.reins.ui.SessionScreen
+import io.nisfeb.reins.ui.SessionsList
+import io.nisfeb.reins.ui.inFlightTurn
+import io.nisfeb.reins.ui.sessionDetails
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.Timeout
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+
+@OptIn(ExperimentalTestApi::class)
+class TurnStateTest {
+    @get:Rule
+    val timeout: Timeout = Timeout.seconds(60)
+
+    private fun turn(w: Boolean) = SessionEvent.Output(OutputContent.Turn(w))
+    private fun summary(key: String, host: String, status: String = "running", working: Boolean? = null) =
+        SessionSummary(Sid("~zod", key), host, "claude-code", "/w", status, 3, title = "t-$key", working = working)
+
+    @Test
+    fun turnMarksAndTheShipsWordParse() {
+        fun out(c: String) = parseEvent(buildJsonObject { put("type", "output"); put("content", c) })
+        assertEquals(turn(true), out("""{"turn":"working"}"""))
+        assertEquals(turn(false), out("""{"turn":"idle"}"""))
+        val rows = parseSessions(Json.parseToJsonElement("""[
+            {"sid":{"controller":"~zod","key":"0v1"},"host":"~dux","working":true},
+            {"sid":{"controller":"~zod","key":"0v2"},"host":"~dux","working":false},
+            {"sid":{"controller":"~zod","key":"0v3"},"host":"~dux","working":null},
+            {"sid":{"controller":"~zod","key":"0v4"},"host":"~dux"}]"""))
+        assertEquals(listOf(true, false, null, null), rows.map { it.working })
+    }
+
+    @Test
+    fun theLastMarkSaysWhetherATurnIsInFlight() {
+        val user = SessionEvent.Output(OutputContent.User("hi", 0))
+        assertNull(turnWorking(listOf(0L to user)))
+        assertEquals(true, turnWorking(listOf(0L to user, 1L to turn(true))))
+        assertEquals(false, turnWorking(listOf(0L to user, 1L to turn(true), 2L to turn(false))))
+        // the working row's turn ends at an idle mark too
+        assertNull(inFlightTurn(listOf(0L to user, 1L to turn(true), 2L to turn(false))))
+    }
+
+    @Test
+    fun onlyWorkingSessionsBlockAnUpdate() {
+        val s = listOf(summary("0v1", "~dux", working = false), summary("0v2", "~dux", working = true),
+            summary("0v3", "~dux", working = null), summary("0v4", "~dux", "done"), summary("0v5", "~bus", working = false))
+        assertEquals(2, workingOn("~dux", s, emptyMap(), emptyMap()))   // working, and unknown taken as working
+        // what this client saw live is newer than the ship's list
+        assertEquals(1, workingOn("~dux", s, emptyMap(), mapOf(Sid("~zod", "0v2") to false)))
+        assertEquals(0, workingOn("~bus", s, emptyMap(), emptyMap()))
+        val hv = HarnessVersion("0.2.14", "aaa", 10)
+        val info = DeviceInfo(listOf(Device("~bus", true, "up", protocol = 10, harnessVersion = hv),
+            Device("~dux", true, "up", protocol = 10, harnessVersion = hv)), protocol = 10, selfHarness = hv)
+        val plan = fleetPlan("~zod", info, s, emptyMap())
+        assertEquals(0, plan.machines.first { it.ship == "~bus" }.running)
+        assertEquals(2, plan.machines.first { it.ship == "~dux" }.running)
+    }
+
+    @Test
+    fun theListAndDetailsSayIdleOrWorking() = runComposeUiTest {
+        setContent {
+            SessionsList(listOf(summary("0v1", "~dux", working = false), summary("0v2", "~dux", working = true)), {})
+        }
+        onNodeWithText("idle", substring = true).assertIsDisplayed()
+        onNodeWithText("working", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun detailsSayTheTurnState() {
+        val st = SessionUiState(status = "running", log = listOf(1L to turn(true)))
+        val rows = sessionDetails(Sid("~zod", "0v1"), summary("0v1", "~dux", working = false), null, st, emptyList(), "~zod", 0)
+        assertEquals("working", rows.first { it.label == "Turn" }.value)
+        val idle = sessionDetails(Sid("~zod", "0v1"), summary("0v1", "~dux", working = false), null, null, emptyList(), "~zod", 0)
+        assertEquals("idle", idle.first { it.label == "Turn" }.value)
+    }
+
+    @Test
+    fun aTurnMarkShowsNoLine() = runComposeUiTest {
+        val st = SessionUiState(status = "running", log = listOf(0L to SessionEvent.Output(OutputContent.Text("hello")), 1L to turn(false)))
+        setContent { SessionScreen("t", st, {}, { _, _ -> }, {}, {}) }
+        onNodeWithText("hello").assertIsDisplayed()
+        onNodeWithText("turn", substring = true).assertDoesNotExist()
+    }
+}
