@@ -8,6 +8,12 @@ import io.nisfeb.reins.ui.answerFromNotification
 import io.nisfeb.reins.ui.lastOutputLine
 import io.nisfeb.reins.ui.noticeContent
 import io.nisfeb.reins.ui.notificationAnswer
+import io.nisfeb.reins.ui.AlreadyAnswered
+import io.nisfeb.reins.ui.noticePublicText
+import io.nisfeb.reins.ui.settledPermissions
+import io.nisfeb.reins.reins.freshAnswerer
+import io.nisfeb.reins.net.FakeSessionStore
+import io.nisfeb.reins.urbit.SavedSession
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -31,18 +37,19 @@ class NotifyActionsTest {
 
     @Test
     fun aPermissionNoticeOffersAllowAndDenyAQuestionDoesNot() {
-        val c = noticeContent(Notice.Permission(sid, "Bash", "perm-3+always"), "reins · personal/reins", "ran the tests", host = "~bus")
+        val c = noticeContent(Notice.Permission(sid, "Bash", "perm-3+always"), "reins · personal/reins", "ran the tests", host = "~bus", ship = "~zod")
         assertEquals("reins · personal/reins", c.title)
         assertEquals("Wants to use Bash", c.body)
         assertEquals("ran the tests", c.detail)
         assertEquals("perm-3+always", c.ask?.reqId)
         assertEquals("~bus", c.ask?.host)
+        assertEquals("~zod", c.ask?.ship)
         // AskUserQuestion opens the app to answer
-        assertNull(noticeContent(Notice.Permission(sid, "AskUserQuestion", "perm-4+answers"), "t", null, "~bus").ask)
+        assertNull(noticeContent(Notice.Permission(sid, "AskUserQuestion", "perm-4+answers"), "t", null, "~bus", "~zod").ask)
         // no host known: nowhere to send an answer
-        assertNull(noticeContent(Notice.Permission(sid, "Bash", "perm-3"), "t", null, null).ask)
+        assertNull(noticeContent(Notice.Permission(sid, "Bash", "perm-3"), "t", null, null, "~zod").ask)
         // other notices carry the last line too, and no actions
-        val done = noticeContent(Notice.TurnDone(sid, "turn done"), "t", "all green", "~bus")
+        val done = noticeContent(Notice.TurnDone(sid, "turn done"), "t", "all green", "~bus", "~zod")
         assertEquals("Turn done", done.body)
         assertEquals("all green", done.detail)
         assertNull(done.ask)
@@ -73,5 +80,39 @@ class NotifyActionsTest {
         assertEquals(fail, answerFromNotification(sid, "perm-3", "~bus", true, { _, _, _, _ -> error("no ack") }) { fresh })
         assertEquals(fail, answerFromNotification(sid, "perm-3:always", "~bus", true, live) { fresh })
         assertEquals(2, sent.size)
+    }
+
+    @Test
+    fun anAnswerTheAppAlreadyGaveIsNotSentAgain() = runTest {
+        val gone: suspend (Sid, String, String, Boolean) -> Unit = { _, _, _, _ -> throw AlreadyAnswered() }
+        assertEquals("Already answered", answerFromNotification(sid, "perm-3", "~bus", true, gone) { null })
+    }
+
+    @Test
+    fun theLockScreenSeesNoDetail() {
+        // the public version names no tool and no output
+        assertEquals("reins" to "Permission requested",
+            noticePublicText(noticeContent(Notice.Permission(sid, "Bash", "perm-3"), "t", "secret line", "~bus", "~zod")))
+        assertEquals("reins" to "Session update",
+            noticePublicText(noticeContent(Notice.TurnDone(sid, "turn done"), "t", "secret line", "~bus", "~zod")))
+    }
+
+    @Test
+    fun theFreshPathAnswersAsTheShipTheNotificationCameFrom() {
+        val store = FakeSessionStore()
+        store.save(SavedSession("http://localhost:1", "~zod", "urbauth-~zod", "v", "localhost"))
+        val http = okhttp3.OkHttpClient()
+        // no saved login for that ship: refuse rather than answer as another
+        assertEquals(null, freshAnswerer(store, http, "~bus"))
+        assertTrue(freshAnswerer(store, http, "~zod") != null)
+    }
+
+    @Test
+    fun aRequestAnsweredOrClearedInTheAppIsSettled() {
+        val other = Sid("~zod", "0v4.bbbbb")
+        val before = mapOf(sid to "perm-1", other to "perm-2")
+        assertEquals(listOf(sid to "perm-1"), settledPermissions(before, mapOf(sid to null, other to "perm-2")))
+        assertEquals(listOf(sid to "perm-1"), settledPermissions(before, mapOf(sid to "perm-9", other to "perm-2")))
+        assertEquals(emptyList(), settledPermissions(before, before))
     }
 }

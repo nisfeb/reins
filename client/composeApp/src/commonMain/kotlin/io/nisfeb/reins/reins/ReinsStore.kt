@@ -602,6 +602,9 @@ class ReinsStore(
      * notification action; throws when the answer did not get through.
      */
     suspend fun answerPermissionNow(sid: Sid, reqId: String, host: String, allow: Boolean) {
+        // a session followed here whose prompt is gone (or another): answered already
+        val st = _sessions.value[sid]
+        if (st != null && st.pendingPermission?.reqId != reqId) throw io.nisfeb.reins.ui.AlreadyAnswered()
         feed.do_(host, answerPermission(sid, reqId, allow))
         update(sid) { st -> if (st.pendingPermission?.reqId == reqId) st.copy(pendingPermission = null) else st }
     }

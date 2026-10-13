@@ -30,6 +30,7 @@ class PermissionActionReceiver : BroadcastReceiver() {
         val host = intent.getStringExtra(EXTRA_HOST) ?: return
         val allow = intent.getBooleanExtra(EXTRA_ALLOW, false)
         val title = intent.getStringExtra(EXTRA_TITLE) ?: "reins"
+        val ship = intent.getStringExtra(EXTRA_SHIP) ?: return
         val sid = Sid(controller, key)
         val pending = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
@@ -37,7 +38,8 @@ class PermissionActionReceiver : BroadcastReceiver() {
                 // well inside the ~30 s a receiver may run for
                 val outcome = withTimeoutOrNull(ANSWER_TIMEOUT_MS) {
                     answerFromNotification(sid, reqId, host, allow, LiveAnswerer.current) {
-                        freshAnswerer(AndroidSessionStore(app), OkHttpClient())
+                        // bounded calls, so the whole answer fits the receiver's time
+                        freshAnswerer(AndroidSessionStore(app), freshHttp(), ship)
                     }
                 } ?: ANSWER_FAILED
                 notifyAnswered(app, sid, title, outcome)
@@ -49,5 +51,10 @@ class PermissionActionReceiver : BroadcastReceiver() {
 
     private companion object {
         const val ANSWER_TIMEOUT_MS = 25_000L
+
+        fun freshHttp() = OkHttpClient.Builder()
+            .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+            .callTimeout(12, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
     }
 }

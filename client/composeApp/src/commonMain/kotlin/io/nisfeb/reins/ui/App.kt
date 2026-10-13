@@ -101,6 +101,8 @@ fun App(
     /** Shows a system notification: its session (null for a machine's), title and body. */
     /** Shows a system notification: a session's (or a machine's), with Allow and Deny for a permission request. */
     notifier: (NoticeContent) -> Unit = {},
+    /** A permission request answered or cleared in the app: its notification can go. */
+    onPermissionSettled: (Sid, String) -> Unit = { _, _ -> },
     /** A session to open, e.g. from a tapped notification; the app takes and clears it. */
     openRequest: MutableStateFlow<Sid?> = MutableStateFlow(null),
     /** How many sessions are running, whenever it changes (Android's keep-alive service). */
@@ -155,6 +157,7 @@ fun App(
                         inForeground = inForeground,
                         sharedImages = sharedImages,
                         notifier = notifier,
+                        onPermissionSettled = onPermissionSettled,
                         openRequest = openRequest,
                         onRunningChanged = onRunningChanged,
                         textSteps = textSteps,
@@ -184,6 +187,7 @@ private fun LoggedIn(
     inForeground: StateFlow<Boolean>,
     sharedImages: MutableStateFlow<List<ByteArray>>,
     notifier: (NoticeContent) -> Unit,
+    onPermissionSettled: (Sid, String) -> Unit,
     openRequest: MutableStateFlow<Sid?>,
     onRunningChanged: (Int) -> Unit,
     textSteps: Flow<Int>,
@@ -353,7 +357,16 @@ private fun LoggedIn(
     androidx.compose.runtime.LaunchedEffect(Unit) {
         store.notices.collect { n ->
             val log = n.sid?.let { store.sessions.value[it]?.log }.orEmpty()
-            notifier(noticeContent(n, n.sid?.let(::titleOf) ?: "reins", lastOutputLine(log), n.sid?.let(::hostOf)))
+            notifier(noticeContent(n, n.sid?.let(::titleOf) ?: "reins", lastOutputLine(log), n.sid?.let(::hostOf), ourPatp))
+        }
+    }
+    // a request answered or cleared here takes its notification with it
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        var before = emptyMap<Sid, String?>()
+        store.sessions.collect { m ->
+            val after = m.mapValues { it.value.pendingPermission?.reqId }
+            settledPermissions(before, after).forEach { (sid, req) -> onPermissionSettled(sid, req) }
+            before = after
         }
     }
     androidx.compose.runtime.LaunchedEffect(notifyPrefs) { store.notifyPrefs = notifyPrefs }

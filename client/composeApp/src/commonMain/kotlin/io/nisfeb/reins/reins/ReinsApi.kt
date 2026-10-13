@@ -566,6 +566,12 @@ class ReinsApi(
         return id to err?.let { (it as? JsonPrimitive)?.contentOrNull ?: it.toString() }
     }
 
+    /** Ask Eyre to drop the live channel, for at most [timeoutMs], then [close]. */
+    suspend fun closeAndDelete(timeoutMs: Long) {
+        current?.let { c -> withTimeoutOrNull(timeoutMs) { runCatching { c.channel.delete() } } }
+        close()
+    }
+
     /** Cancel the scope owning the shared SSE collection. Call on client teardown. */
     fun close() {
         apiScope.cancel()
@@ -627,15 +633,28 @@ data class ChannelStatus(
 )
 
 /**
- * A permission answerer over a short-lived channel from the saved login
- * of [store]'s active ship, for a notification action when the app is not
- * running; null without a login. Each answer opens and closes its own.
+ * A permission answerer over a short-lived channel from the saved login of
+ * [ship] (the ship the notification came from), for a notification action
+ * when the app is not running; null when that ship's login is not saved.
+ * Each answer opens its own channel, asks Eyre to drop it after (bounded),
+ * and lets [http] go.
  */
-fun freshAnswerer(store: io.nisfeb.reins.urbit.SessionStore, http: okhttp3.OkHttpClient): io.nisfeb.reins.ui.PermissionAnswerer? {
+fun freshAnswerer(store: io.nisfeb.reins.urbit.SessionStore, http: okhttp3.OkHttpClient, ship: String): io.nisfeb.reins.ui.PermissionAnswerer? {
     val session = UrbitSession(http, store)
-    session.tryRestore() ?: return null
+    session.tryRestore(ship) ?: return null
     return { sid, reqId, host, allow ->
-        val api = ReinsApi(session)
-        try { api.do_(host, answerPermission(sid, reqId, allow)) } finally { api.close() }
+        val api = ReinsApi(session, ackTimeoutMs = FRESH_ACK_TIMEOUT_MS)
+        try {
+            api.do_(host, answerPermission(sid, reqId, allow))
+        } finally {
+            api.closeAndDelete(FRESH_DELETE_TIMEOUT_MS)
+            session.http.dispatcher.executorService.shutdown()
+            session.http.connectionPool.evictAll()
+        }
     }
 }
+
+/** A notification's answer waits this long for Eyre's ack... */
+const val FRESH_ACK_TIMEOUT_MS = 8_000L
+/** ...and this long for its channel to be dropped. */
+const val FRESH_DELETE_TIMEOUT_MS = 3_000L

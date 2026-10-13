@@ -10,15 +10,19 @@ import kotlinx.coroutines.CancellationException
 /** A notification's text clipped to this many characters. */
 const val NOTIFY_LINE_MAX = 120
 
-/** A permission request a notification can answer in place: where the answer goes. */
-data class PermissionAsk(val sid: Sid, val reqId: String, val host: String)
+/** A permission request a notification can answer in place: where the answer goes, and as which [ship]. */
+data class PermissionAsk(val sid: Sid, val reqId: String, val host: String, val ship: String)
 
 /**
  * What a notification shows: its [title] and [body], the session's last
  * output line as [detail], and, for a permission request it can answer
  * with Allow and Deny, the [ask].
  */
-data class NoticeContent(val sid: Sid?, val title: String, val body: String, val detail: String?, val ask: PermissionAsk?)
+data class NoticeContent(
+    val sid: Sid?, val title: String, val body: String, val detail: String?, val ask: PermissionAsk?,
+    /** A permission request (answerable here or not). */
+    val permission: Boolean = false,
+)
 
 /**
  * The session's last line of output, as plain text: the last non-blank
@@ -37,13 +41,27 @@ fun lastOutputLine(log: List<Pair<Long, SessionEvent>>): String? {
  * when its [host] is known, except an AskUserQuestion, which is answered
  * in the app.
  */
-fun noticeContent(n: Notice, title: String, lastLine: String?, host: String?): NoticeContent {
+fun noticeContent(n: Notice, title: String, lastLine: String?, host: String?, ship: String): NoticeContent {
     val (t, body) = noticeText(n, title)
     val ask = (n as? Notice.Permission)
         ?.takeIf { it.tool != "AskUserQuestion" && it.reqId.isNotBlank() && host != null }
-        ?.let { PermissionAsk(it.sid, it.reqId, host!!) }
-    return NoticeContent(n.sid, t, body, lastLine, ask)
+        ?.let { PermissionAsk(it.sid, it.reqId, host!!, ship) }
+    return NoticeContent(n.sid, t, body, lastLine, ask, permission = n is Notice.Permission)
 }
+
+/** What a locked screen shows instead: no tool, no output. */
+fun noticePublicText(n: NoticeContent): Pair<String, String> =
+    "reins" to if (n.permission) "Permission requested" else "Session update"
+
+/** The app answered or cleared this request itself, so the notification has nothing left to answer. */
+class AlreadyAnswered : Exception("already answered")
+
+/**
+ * The permission requests that [after] no longer has open, by session:
+ * answered or cleared in the app, so their notifications can go.
+ */
+fun settledPermissions(before: Map<Sid, String?>, after: Map<Sid, String?>): List<Pair<Sid, String>> =
+    before.mapNotNull { (sid, req) -> req?.takeIf { after[sid] != it }?.let { sid to it } }
 
 /**
  * The answer a notification action sends: the reqId as the harness
@@ -76,6 +94,8 @@ suspend fun answerFromNotification(
         if (verdict) "Allowed" else "Denied"
     } catch (c: CancellationException) {
         throw c
+    } catch (_: AlreadyAnswered) {
+        "Already answered"
     } catch (_: Exception) {
         ANSWER_FAILED
     }

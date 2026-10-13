@@ -154,6 +154,7 @@ class MainActivity : ComponentActivity() {
                 inForeground = foreground,
                 sharedImages = shared,
                 notifier = { n -> notifySession(applicationContext, n) },
+                onPermissionSettled = { sid, req -> cancelPermissionNotification(applicationContext, sid, req) },
                 openRequest = openRequest,
                 onRunningChanged = { n -> serviceUp = SessionsService.sync(applicationContext, n, serviceUp) },
                 textSteps = textSteps,
