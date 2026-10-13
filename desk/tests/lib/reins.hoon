@@ -144,13 +144,24 @@
   =/  sj  '{"controller":"~zod","key":"0v1"}'
   =/  p  |=(t=@t (de-queue-do:reins (need (de:json:html t))))
   ;:  weld
-    %+  expect-eq  !>(`(unit queue-do:sur)``[%send [~zod 0v1] 'hi' ~ &])
+    %+  expect-eq  !>(`(unit queue-do:sur)``[%send [~zod 0v1] 'hi' ~ & ''])
     !>((p (crip "\{\"action\":\"send\",\"sid\":{(trip sj)},\"text\":\"hi\",\"now\":true}")))
+    %+  expect-eq  !>(`(unit queue-do:sur)``[%send [~zod 0v1] 'hi' ~ | 'c-7'])
+    !>((p (crip "\{\"action\":\"send\",\"sid\":{(trip sj)},\"text\":\"hi\",\"cid\":\"c-7\"}")))
     %+  expect-eq  !>(`(unit queue-do:sur)``[%move [~zod 0v1] 0v7 2])
     !>((p (crip "\{\"action\":\"move\",\"sid\":{(trip sj)},\"id\":\"0v7\",\"to\":2}")))
     %+  expect-eq  !>(`(unit queue-do:sur)`~)
     !>((p '{"action":"nope"}'))
   ==
+::  a queue for clients: each message's id, client id, text, image count,
+::  time, and whether it is being sent
+++  test-en-queue
+  =/  q=(list queued:sur)  ~[[0v7 'hi' ~ ~1970.1.1 'c-1']]
+  =/  j  (en-queue:reins [~zod 0v1] q `0v7)
+  =/  want=json
+    %-  need  %-  de:json:html
+    '{"sid":{"controller":"~zod","key":"0v1"},"queue":[{"id":"0v7","cid":"c-1","text":"hi","images":0,"at":0,"sending":true}]}'
+  (expect-eq !>(want) !>(j))
 ++  test-en-harness-req-send
   =/  cmd=command:reins  [%send-turn [~zod 0v1] 'hello there' ~]
   =/  jon  (en-harness-req:reins cmd)

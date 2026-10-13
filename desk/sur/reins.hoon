@@ -25,11 +25,12 @@
 ::  client/dojo → own ship, mark %reins-do
 +$  do  [host=ship cmd=command]
 ::  a message waiting on the controller for its session's turn (v0.2.16)
-+$  queued  [id=@uv text=@t images=(list image) at=@da]
+::  cid: the sending client's own id for it, so it knows its own send
++$  queued  [id=@uv text=@t images=(list image) at=@da cid=@t]
 ::  client → own ship, mark %reins-queue: send (or queue while the
 ::  session works), and edit the queue; now sends into the running turn
 +$  queue-do
-  $%  [%send =sid text=@t images=(list image) now=?]
+  $%  [%send =sid text=@t images=(list image) now=? cid=@t]
       [%edit =sid id=@uv text=@t]
       [%delete =sid id=@uv]
       [%move =sid id=@uv to=@ud]

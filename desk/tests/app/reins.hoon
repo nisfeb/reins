@@ -162,8 +162,9 @@
 +$  state-9-replica
   $:  %9
       queues=(map sid:sur (list queued:sur))
-      delivering=(map sid:sur [=queued:sur worked=?])
+      delivering=(map sid:sur [=queued:sur acked=? worked=?])
       injecting=(map sid:sur (list queued:sur))
+      turns=(map sid:sur [mark=?(%working %idle %unknown) at=@da])
       designated-by=(unit ship)
       moves=(map task-id:sur task-move:sur)
       task-notes=(list [at=@da id=(unit task-id:sur) note=@t])
@@ -1973,8 +1974,11 @@
   ;<  ~  bind:m  (wait ~s10)
   ;<  ~  bind:m  (ex-fail (do-poke %reins-task-do !>(`task-do:sur`[%prompt-now `@uv`0v1])))
   ;<  ~  bind:m  (wait ~s25)
-  ;<  caz=(list card)  bind:m  (do-poke %reins-task-do !>(`task-do:sur`[%prompt-now `@uv`0v1]))
-  (ex-equal !>(&) !>((drove caz)))
+  ;<  *  bind:m  (do-poke %reins-task-do !>(`task-do:sur`[%prompt-now `@uv`0v1]))
+  ::  the session still starts, its first prompt in flight: the nudge
+  ::  waits in its queue (v0.2.16), so the two never run at once
+  ;<  sav=vase  bind:m  get-save
+  (ex-equal !>(1) !>(~(wyt by queues:(saved sav))))
 ::  a handoff helper carries a transcript in its turns: never its title
 ++  test-handoff-helpers-get-no-title
   =/  r=sid:sur  [~zod `@uv`0v9]
@@ -3042,10 +3046,19 @@
 ++  idle-settled
   =/  m  (mare ,(list card))
   ;<  *  bind:m  (mark-turn 'idle')
+  ;<  ~  bind:m  (wait ~s3)
   (do-arvo /settle/~zod/0v2 [%behn %wake ~])
 ++  q-send
   |=  [t=@t now=?]
-  (do-poke %reins-queue !>(`queue-do:sur`[%send s-sid t ~ now]))
+  (do-poke %reins-queue !>(`queue-do:sur`[%send s-sid t ~ now '']))
+::  n outputs that are not turn marks (a long turn's chatter)
+++  chatter
+  |=  n=@ud
+  =/  m  (mare ,~)
+  |-  ^-  form:m
+  ?:  =(0 n)  (pure:m ~)
+  ;<  *  bind:m  (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid '{"text":"x"}')])
+  $(n (dec n))
 ::  a send to an idle session (or one with no turn marks) goes straight through
 ++  test-a-send-to-an-idle-session-goes-through
   %-  eval-mare
@@ -3056,6 +3069,7 @@
   ;<  ~  bind:m  (ex-equal !>(`(list [@t ?])`~[['first' |]]) !>((spat-sends caz)))
   ;<  *  bind:m  (mark-turn 'working')
   ;<  *  bind:m  (mark-turn 'idle')
+  ;<  ~  bind:m  (wait ~s3)
   ;<  caz2=(list card)  bind:m  (q-send 'second' |)
   (ex-equal !>(`(list [@t ?])`~[['second' |]]) !>((spat-sends caz2)))
 ::  while the session works, sends queue; queue changes are facted on
@@ -3188,11 +3202,16 @@
   ;<  *  bind:m  (do-poke %reins-do !>(`do:sur`[~nec %start-session r ~.echo '/tmp' '{}']))
   ;<  *  bind:m  (fact 0 '{"turn":"working"}')
   ;<  ~  bind:m  (set-src ~zod)
-  ;<  *  bind:m  (do-poke %reins-queue !>(`queue-do:sur`[%send r 'a' ~ |]))
-  ;<  *  bind:m  (do-poke %reins-queue !>(`queue-do:sur`[%send r 'b' ~ |]))
+  ;<  *  bind:m  (do-poke %reins-queue !>(`queue-do:sur`[%send r 'a' ~ | '']))
+  ;<  *  bind:m  (do-poke %reins-queue !>(`queue-do:sur`[%send r 'b' ~ | '']))
+  ;<  sav0=vase  bind:m  get-save
+  =/  ids0  (turn (~(gut by queues:(saved sav0)) r ~) |=(q=queued:sur id.q))
+  ?>  ?=([@ @ ~] ids0)
   ;<  *  bind:m  (fact 1 '{"turn":"idle"}')
+  ;<  ~  bind:m  (wait ~s3)
   ;<  caz=(list card)  bind:m  (do-arvo /settle/~zod/0v9 [%behn %wake ~])
   ;<  ~  bind:m  (ex-equal !>(`(list command:sur)`~[[%send-turn r 'a' ~]]) !>((cmds caz)))
+  ;<  *  bind:m  (do-agent /qsend/~zod/0v9/(scot %uv i.ids0) [~nec %reins] %poke-ack ~)
   ;<  ~  bind:m  (set-src ~zod)
   ;<  sav=vase  bind:m  get-save
   =/  ids  (turn (~(gut by queues:(saved sav)) r ~) |=(q=queued:sur id.q))
@@ -3253,8 +3272,10 @@
   ;<  *  bind:m  (do-arvo /lick [%lick %soak /'reins.sock' %reins (status-env s-sid 'failed' 'lost')])
   ;<  caz=(list card)  bind:m  (mark-turn 'idle')
   ;<  ~  bind:m  (ex-equal !>(`(list [@t ?])`~) !>((spat-sends caz)))
-  ;<  caz2=(list card)  bind:m
+  ;<  *  bind:m
     (do-arvo /lick [%lick %soak /'reins.sock' %reins (status-env s-sid 'running' '')])
+  ;<  ~  bind:m  (wait ~s3)
+  ;<  caz2=(list card)  bind:m  (do-arvo /settle/~zod/0v2 [%behn %wake ~])
   (ex-equal !>(`(list [@t ?])`~[['a' |]]) !>((spat-sends caz2)))
 ::  an idle the session's end follows at once (a kill) delivers nothing
 ++  test-an-idle-then-a-kill-delivers-nothing
@@ -3288,4 +3309,186 @@
   ;<  *  bind:m  (do-arvo /lick [%lick %soak /'reins.sock' %reins (status-env s-sid 'killed' '')])
   ;<  res=(unit (unit cage))  bind:m  (get-peek /x/queue)
   (ex-equal !>(`(list @t)`~['a' 'b']) !>((queue-texts res s-sid)))
+::  review fixes (v0.2.16): the remote parts share this setup
+++  r-sid  ^-  sid:sur  [~zod `@uv`0v9]
+++  r-fact
+  |=  [n=@ud c=@t]
+  (do-agent /sess/~zod/0v9 [~nec %reins] %fact %reins-update !>(`update:sur`[r-sid n %output c]))
+::  a remote session working with a and b queued; returns their ids
+++  r-two-queued
+  =/  m  (mare ,(list @uv))
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m  (do-poke %reins-do !>(`do:sur`[~nec %start-session r-sid ~.echo '/tmp' '{}']))
+  ;<  *  bind:m  (r-fact 0 '{"turn":"working"}')
+  ;<  ~  bind:m  (set-src ~zod)
+  ;<  *  bind:m  (do-poke %reins-queue !>(`queue-do:sur`[%send r-sid 'a' ~ | '']))
+  ;<  *  bind:m  (do-poke %reins-queue !>(`queue-do:sur`[%send r-sid 'b' ~ | '']))
+  ;<  *  bind:m  (r-fact 1 '{"turn":"idle"}')
+  ;<  ~  bind:m  (wait ~s3)
+  ;<  *  bind:m  (do-arvo /settle/~zod/0v9 [%behn %wake ~])
+  ;<  ~  bind:m  (set-src ~zod)
+  ;<  sav=vase  bind:m  get-save
+  (pure:m (turn (~(gut by queues:(saved sav)) r-sid ~) |=(q=queued:sur id.q)))
+::  a host's nack of a delivery keeps the message at the head; an ack
+::  then takes it off. while in flight it cannot be edited
+++  test-a-remote-nack-keeps-the-message
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  ids=(list @uv)  bind:m  r-two-queued
+  ?>  ?=([@ @ ~] ids)
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/queue)
+  ;<  ~  bind:m  (ex-equal !>(`(list @t)`~['a' 'b']) !>((queue-texts res r-sid)))
+  ;<  ~  bind:m  (ex-fail (do-poke %reins-queue !>(`queue-do:sur`[%edit r-sid i.ids 'x'])))
+  ;<  *  bind:m  (do-agent /qsend/~zod/0v9/(scot %uv i.ids) [~nec %reins] %poke-ack `[leaf+"no"]~)
+  ;<  ~  bind:m  (set-src ~zod)
+  ;<  res2=(unit (unit cage))  bind:m  (get-peek /x/queue)
+  ;<  ~  bind:m  (ex-equal !>(`(list @t)`~['a' 'b']) !>((queue-texts res2 r-sid)))
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(|) !>((~(has by delivering:(saved sav)) r-sid)))
+  ;<  *  bind:m  (do-arvo /settle/~zod/0v9 [%behn %wake ~])
+  ;<  *  bind:m  (do-agent /qsend/~zod/0v9/(scot %uv i.ids) [~nec %reins] %poke-ack ~)
+  ;<  ~  bind:m  (set-src ~zod)
+  ;<  res3=(unit (unit cage))  bind:m  (get-peek /x/queue)
+  (ex-equal !>(`(list @t)`~['b']) !>((queue-texts res3 r-sid)))
+::  a delivery the host never answers keeps the message when its timer fires
+++  test-a-remote-timeout-keeps-the-message
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  ids=(list @uv)  bind:m  r-two-queued
+  ?>  ?=([@ @ ~] ids)
+  ;<  ~  bind:m  (wait ~m2)
+  ;<  *  bind:m  (do-arvo /deliver/~zod/0v9/(scot %uv i.ids) [%behn %wake ~])
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/queue)
+  ;<  ~  bind:m  (ex-equal !>(`(list @t)`~['a' 'b']) !>((queue-texts res r-sid)))
+  ;<  sav=vase  bind:m  get-save
+  (ex-equal !>(|) !>((~(has by delivering:(saved sav)) r-sid)))
+::  a turn longer than 500 log entries still counts as working
+++  test-a-long-turn-keeps-the-queue
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  *  bind:m  (mark-turn 'working')
+  ;<  ~  bind:m  (chatter 510)
+  ;<  caz=(list card)  bind:m  (q-send 'a' |)
+  ;<  ~  bind:m  (ex-equal !>(`(list [@t ?])`~) !>((spat-sends caz)))
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/queue)
+  (ex-equal !>(`(list @t)`~['a']) !>((queue-texts res s-sid)))
+::  a session that has told no turn yet is not taken for idle: a send
+::  waits, and goes once the session runs
+++  test-a-session-with-no-mark-yet-waits
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %starting ~zod)))
+  ;<  caz=(list card)  bind:m  (q-send 'a' |)
+  ;<  ~  bind:m  (ex-equal !>(`(list [@t ?])`~) !>((spat-sends caz)))
+  ;<  caz2=(list card)  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (status-env s-sid 'running' '')])
+  (ex-equal !>(`(list [@t ?])`~[['a' |]]) !>((spat-sends caz2)))
+::  a send within two seconds of an idle waits; the kill that follows wins
+++  test-a-send-just-after-an-idle-waits
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  *  bind:m  (mark-turn 'working')
+  ;<  *  bind:m  (mark-turn 'idle')
+  ;<  ~  bind:m  (wait ~s1)
+  ;<  caz=(list card)  bind:m  (q-send 'a' |)
+  ;<  ~  bind:m  (ex-equal !>(`(list [@t ?])`~) !>((spat-sends caz)))
+  ;<  *  bind:m  (do-arvo /lick [%lick %soak /'reins.sock' %reins (status-env s-sid 'killed' '')])
+  ;<  ~  bind:m  (wait ~s3)
+  ;<  caz2=(list card)  bind:m  (do-arvo /settle/~zod/0v2 [%behn %wake ~])
+  ;<  ~  bind:m  (ex-equal !>(`(list [@t ?])`~) !>((spat-sends caz2)))
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/queue)
+  (ex-equal !>(`(list @t)`~['a']) !>((queue-texts res s-sid)))
+::  an adopted queue goes only once the new session's idle has stood
+++  test-an-adopted-queue-waits-for-the-settle
+  =/  r=sid:sur  [~zod `@uv`0v9]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  *  bind:m  (mark-turn 'working')
+  ;<  *  bind:m  (q-send 'a' |)
+  ;<  *  bind:m  (do-poke %reins-do !>(`do:sur`[~zod %start-session r ~.echo '/tmp' '{}']))
+  ;<  *  bind:m  (do-arvo /lick [%lick %soak /'reins.sock' %reins (status-env r 'running' '')])
+  ;<  *  bind:m  (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env r '{"turn":"idle"}')])
+  ;<  caz=(list card)  bind:m  (do-poke %reins-queue !>(`queue-do:sur`[%adopt s-sid r]))
+  ;<  ~  bind:m  (ex-equal !>(`(list [@t ?])`~) !>((spat-sends caz)))
+  ;<  ~  bind:m  (wait ~s3)
+  ;<  caz2=(list card)  bind:m  (do-arvo /settle/~zod/0v9 [%behn %wake ~])
+  (ex-equal !>(`(list [@t ?])`~[['a' |]]) !>((spat-sends caz2)))
+::  forgetting a session facts its emptied queue
+++  test-forget-facts-the-queue
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  *  bind:m  (mark-turn 'working')
+  ;<  *  bind:m  (q-send 'a' |)
+  ;<  *  bind:m  (do-arvo /lick [%lick %soak /'reins.sock' %reins (status-env s-sid 'killed' '')])
+  ;<  caz=(list card)  bind:m  (do-poke %reins-do !>(`do:sur`[~zod %forget-session s-sid]))
+  =/  empty=json  (en-queue:lib s-sid ~ ~)
+  ;<  ~  bind:m
+    %+  ex-equal  !>(&)
+    !>  %+  lien  caz
+        |=  c=card
+        ?.  ?=([%give %fact * %json *] c)  |
+        ?&  ?=(^ (find ~[/queue] paths.p.c))
+            =(empty !<(json q.cage.p.c))
+        ==
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/queue)
+  (ex-equal !>(`(list @t)`~) !>((queue-texts res s-sid)))
+::  a queue holds 20 at most, a message 32 KB at most, and an edit must
+::  leave text or an image
+++  test-the-queue-is-bounded
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  *  bind:m  (mark-turn 'working')
+  ;<  ~  bind:m  (ex-fail (q-send (fil 3 32.769 'a') |))
+  ;<  *  bind:m  (q-send (fil 3 32.768 'a') |)
+  ;<  sav=vase  bind:m  get-save
+  =/  ids  (queue-ids sav)
+  ?>  ?=([@ ~] ids)
+  ;<  ~  bind:m  (ex-fail (do-poke %reins-queue !>(`queue-do:sur`[%edit s-sid i.ids ''])))
+  =/  fill
+    |=  n=@ud
+    =/  m  (mare ,~)
+    |-  ^-  form:m
+    ?:  =(0 n)  (pure:m ~)
+    ;<  *  bind:m  (q-send 'more' |)
+    $(n (dec n))
+  ;<  ~  bind:m  (fill 19)
+  (ex-fail (q-send 'one too many' |))
+::  a task's nudge while a turn works waits in the queue (no two in flight)
+++  test-a-nudge-waits-in-the-queue
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  *  bind:m  (mark-turn 'working')
+  ;<  caz=(list card)  bind:m  (do-arvo /tick [%behn %wake ~])
+  ;<  ~  bind:m  (ex-equal !>((drove caz)) !>(|))
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(1) !>((lent (queue-ids sav))))
+  ::  a second tick does not queue the same nudge again
+  ;<  ~  bind:m  (wait ~s10)
+  ;<  *  bind:m  (do-arvo /tick [%behn %wake ~])
+  ;<  sav2=vase  bind:m  get-save
+  (ex-equal !>(1) !>((lent (queue-ids sav2))))
+::  the client's id rides with a queued message
+++  test-a-queued-message-keeps-its-client-id
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  *  bind:m  (mark-turn 'working')
+  ;<  *  bind:m  (do-poke %reins-queue !>(`queue-do:sur`[%send s-sid 'a' ~ | 'c-1']))
+  ;<  sav=vase  bind:m  get-save
+  (ex-equal !>(`(list @t)`~['c-1']) !>((turn (~(gut by queues:(saved sav)) s-sid ~) |=(q=queued:sur cid.q))))
 --

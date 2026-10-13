@@ -176,16 +176,18 @@
       own=host-report:reins
       reports=(map ship host-report:reins)
   ==
-::  state-9: each session's queued messages (we control it) and the one
-::  being delivered, whose turn has (worked) or has not yet started
-::  (v0.2.16), right after the tag
+::  state-9 (v0.2.16), right after the tag: each session's queued
+::  messages (we control it); the one being delivered, whether its host
+::  has acked it and whether its turn has started (worked); and each
+::  session's last turn mark, with when it came
 +$  state-9
   $:  %9
       queues=(map sid:reins (list queued:reins))
-      delivering=(map sid:reins [=queued:reins worked=?])
+      delivering=(map sid:reins [=queued:reins acked=? worked=?])
       ::  send-now turns sent to a remote host, oldest first, until it
       ::  answers: an older host refuses them and they go back to the queue
       injecting=(map sid:reins (list queued:reins))
+      turns=(map sid:reins [mark=?(%working %idle %unknown) at=@da])
       designated-by=(unit ship)
       moves=(map task-id:reins task-move:reins)
       ::  the last task-host problems, newest first, each about a task or not
@@ -242,10 +244,11 @@
     %-  (slog 'reins: state migration failed, reinitializing' ~)
     on-init
   =/  spin=(list card)  [%pass /lick %arvo %l %spin /'reins.sock']~
+  =/  was-9=?  ?=(%9 -.u.old)
   =.  state
     ?:  ?=(%9 -.u.old)  u.old
     :^  %9  ~  ~
-    :-  ~
+    :+  ~  ~
     =<  +
     ^-  state-8
     ?:  ?=(%8 -.u.old)  u.old
@@ -300,6 +303,18 @@
   =/  lacks
     |=  [tag=@ta who=ship]
     !(~(has by wex.bowl) [[tag (scot %p who) ~] who %reins])
+  ::  state 9 is new: each session's turn mark, read from its log once
+  =?  turns  !was-9
+    %-  ~(gas by *(map sid:reins [mark=?(%working %idle %unknown) at=@da]))
+    %+  murn  (weld ~(val by hosted) ~(val by mirrored))
+    |=  ses=session:reins
+    ^-  (unit [sid:reins [?(%working %idle %unknown) @da]])
+    =/  k  (log-mark:lib log.ses)
+    ?^  k  `[sid.ses [u.k `@da`0]]
+    ::  none at all (an older harness, or no turn yet): a running session
+    ::  is taken as idle, as it was before the queue
+    ?.  ?=(%running status.ses)  ~
+    `[sid.ses [%idle `@da`0]]
   =/  rewatch=(list card)
     ;:  weld
       ?:(?=(?(%3 %4 %5 %6 %7 %8 %9) -.u.old) ~ (turn known watch-report:hc))
@@ -373,7 +388,7 @@
     :_  this
     %+  turn  ~(tap by queues)
     |=  [s=sid:reins q=(list queued:reins)]
-    [%give %fact ~ %json !>((en-queue:lib s q))]
+    [%give %fact ~ %json !>((en-queue:lib s q (in-flight:hc s)))]
   ::
       [%sessions ~]
     ::  forgotten sessions, as {"forgotten":[sid]} facts, for our clients
@@ -483,7 +498,7 @@
     !>  ^-  json
     :-  %a
     %+  turn  ~(tap by queues)
-    |=([s=sid:reins q=(list queued:reins)] (en-queue:lib s q))
+    |=([s=sid:reins q=(list queued:reins)] (en-queue:lib s q (in-flight:hc s)))
   ::
       [%x %tasks ~]
     :^  ~  ~  %json
@@ -701,6 +716,16 @@
     ?~  who  `this
     ?.  ?=(%poke-ack -.sign)  `this
     =^  cards  state  (moved:hc u.id u.who p.sign)
+    [cards this]
+  ::
+      [%qsend @ @ @ ~]
+    ::  a remote host's answer to a queued message's delivery
+    ?.  ?=(%poke-ack -.sign)  `this
+    =/  who  (slaw %p i.t.wire)
+    =/  key  (slaw %uv i.t.t.wire)
+    =/  id   (slaw %uv i.t.t.t.wire)
+    ?:  |(?=(~ who) ?=(~ key) ?=(~ id))  `this
+    =^  cards  state  (delivered:hc [u.who u.key] u.id p.sign)
     [cards this]
   ::
       [%inject @ @ ~]
@@ -1304,8 +1329,13 @@
   =/  gone=json  (pairs:enjs:format ~[['forgotten' [%a ~[(en-sid:lib s)]]]])
   =.  queues  (~(del by queues) s)
   =.  delivering  (~(del by delivering) s)
+  =.  injecting  (~(del by injecting) s)
+  =.  turns  (~(del by turns) s)
+  ::  its (now empty) queue to our clients, before its paths are kicked
+  =/  qf=card  (queue-fact s)
   :_  state(hosted (~(del by hosted) s), mirrored (~(del by mirrored) s), meta (~(del by meta) s))
-  :*  [%give %kick (sess-paths s) ~]
+  :*  qf
+      [%give %kick (sess-paths s) ~]
       [%give %fact ~[/sessions] %json !>(gone)]
       leave
   ==
@@ -1455,29 +1485,63 @@
 ++  queue-fact
   |=  s=sid:reins
   ^-  card
-  [%give %fact [/queue (sess-paths s)] %json !>((en-queue:lib s (~(gut by queues) s ~)))]
-::  +busy-turn: a turn is in flight (or starting, or of unknown state):
-::  a send then queues, a send now joins it
+  [%give %fact [/queue (sess-paths s)] %json !>((en-queue:lib s (~(gut by queues) s ~) (in-flight s)))]
+::  +max-queue, +max-text: a session's queue holds 20 messages at most,
+::  and a message 32 KB at most
+::
+++  max-queue  20
+++  max-text   32.768
+::  +busy-turn: a turn is in flight, of unknown state, or not told yet
+::  (no mark is never taken for idle), or a delivery is pending: a send
+::  now then joins the running turn
 ::
 ++  busy-turn
   |=  ses=session:reins
   ^-  ?
-  ?|  ?=(?(%working %unknown) (turn-mark:lib log.ses))
+  =/  t  (~(get by turns) sid.ses)
+  ?|  ?=(~ t)
+      !?=(%idle mark.u.t)
       (~(has by delivering) sid.ses)
   ==
-::  +handle-queue: a send for a session we control (queued while its turn
-::  is busy, or while others wait, so they keep their order), queue edits,
-::  and send now (into the running turn)
+::  +in-flight: the id of a session's delivery its host has not acked
+::
+++  in-flight
+  |=  s=sid:reins
+  ^-  (unit @uv)
+  =/  d  (~(get by delivering) s)
+  ?~  d  ~
+  ?:  acked.u.d  ~
+  `id.queued.u.d
+::  +drop-queued: a session's queue without message id
+::
+++  drop-queued
+  |=  [s=sid:reins id=@uv]
+  ^+  queues
+  =/  l  (skip (~(gut by queues) s ~) |=(m=queued:reins =(id.m id)))
+  ?~(l (~(del by queues) s) (~(put by queues) s l))
+::  +to-head: a message (back) at the head of its session's queue
+::
+++  to-head
+  |=  [s=sid:reins m=queued:reins]
+  ^+  queues
+  =/  l  (skip (~(gut by queues) s ~) |=(n=queued:reins =(id.n id.m)))
+  (~(put by queues) s [m l])
+::  +handle-queue: a send for a session we control (it joins the queue,
+::  which goes on at once if it can), queue edits, and send now (into the
+::  running turn). refusals start with "reins-queue:", for the client
 ::
 ++  handle-queue
   |=  q=queue-do:reins
   ^-  (quip card _state)
+  ?:  ?=(%adopt -.q)  (adopt from.q to.q)
+  =/  fly  (in-flight sid.q)
   =/  pick
     |=  [s=sid:reins id=@uv]
     ^-  [queued:reins (list queued:reins)]
+    ?:  =(fly `id)  ~|('reins-queue: that message is being sent' !!)
     =/  l  (~(gut by queues) s ~)
     =/  hit  (skim l |=(m=queued:reins =(id.m id)))
-    ?~  hit  ~|('reins: not queued (already sent?)' !!)
+    ?~  hit  ~|('reins-queue: that message is not queued (sent already?)' !!)
     [i.hit (skip l |=(m=queued:reins =(id.m id)))]
   ::  (queues passed in: a gate made here would see them as they were)
   =/  keep
@@ -1487,22 +1551,17 @@
       %send
     ?>  =(controller.sid.q our.bowl)
     =/  ses  (session-of sid.q)
-    ?~  ses  ~|('reins: no such session' !!)
-    ?:  now.q  (send-now u.ses text.q images.q)
-    =/  waiting  (~(gut by queues) sid.q ~)
-    ?.  ?&  ?=(?(%running %starting) status.u.ses)
-            |((busy-turn u.ses) ?=(^ waiting))
-        ==
-      (handle-do [host.u.ses %send-turn sid.q text.q images.q])
-    =/  m=queued:reins  [(sham [eny.bowl sid.q text.q]) text.q images.q now.bowl]
-    =.  queues  (~(put by queues) sid.q (snoc waiting m))
-    =^  dc  state  (try-deliver sid.q)
-    [[(queue-fact sid.q) dc] state]
+    ?~  ses  ~|('reins-queue: no such session' !!)
+    ?.  (lte (met 3 text.q) max-text)  ~|('reins-queue: a message is 32 KB at most' !!)
+    ?:  now.q  (send-now u.ses text.q images.q cid.q)
+    (enqueue sid.q [(sham [eny.bowl sid.q text.q]) text.q images.q now.bowl cid.q])
   ::
       %edit
+    =/  [m=queued:reins *]  (pick sid.q id.q)
+    ?:  &(=('' text.q) ?=(~ images.m))  ~|('reins-queue: a message needs text or an image' !!)
+    ?.  (lte (met 3 text.q) max-text)  ~|('reins-queue: a message is 32 KB at most' !!)
     =/  l  (~(gut by queues) sid.q ~)
-    ?.  (lien l |=(m=queued:reins =(id.m id.q)))  ~|('reins: not queued (already sent?)' !!)
-    =.  queues  (keep queues sid.q (turn l |=(m=queued:reins ?.(=(id.m id.q) m m(text text.q)))))
+    =.  queues  (keep queues sid.q (turn l |=(n=queued:reins ?.(=(id.n id.q) n n(text text.q)))))
     [~[(queue-fact sid.q)] state]
   ::
       %delete
@@ -1512,45 +1571,84 @@
   ::
       %move
     =/  [m=queued:reins rest=(list queued:reins)]  (pick sid.q id.q)
-    =/  at  (min to.q (lent rest))
+    ::  the one being sent stays first
+    =/  at  (max ?~(fly 0 1) (min to.q (lent rest)))
     =.  queues  (keep queues sid.q (weld (scag at rest) [m (slag at rest)]))
     [~[(queue-fact sid.q)] state]
   ::
       %now
     =/  [m=queued:reins rest=(list queued:reins)]  (pick sid.q id.q)
     =/  ses  (session-of sid.q)
-    ?~  ses  ~|('reins: no such session' !!)
+    ?~  ses  ~|('reins-queue: no such session' !!)
     =.  queues  (keep queues sid.q rest)
-    =^  c  state  (send-now u.ses text.m images.m)
+    =^  c  state  (send-now u.ses text.m images.m cid.m)
     [[(queue-fact sid.q) c] state]
-  ::
-      %adopt
-    ?>  =(controller.to.q our.bowl)
-    =/  l  (~(gut by queues) from.q ~)
-    =.  queues  (keep queues from.q ~)
-    =.  queues  (keep queues to.q (weld (~(gut by queues) to.q ~) l))
-    =^  dc  state  (try-deliver to.q)
-    [:(weld ~[(queue-fact from.q) (queue-fact to.q)] dc) state]
   ==
-::  +send-now: into the running turn (inject) while one is busy, else as
-::  an ordinary send. a remote host gets it on its own wire, so an older
-::  host's refusal neither fails the session nor loses the message
+::  +enqueue: a message joins the end of its session's queue, and the
+::  queue goes on if it can
+::
+++  enqueue
+  |=  [s=sid:reins m=queued:reins]
+  ^-  (quip card _state)
+  =/  l  (~(gut by queues) s ~)
+  ?:  (gte (lent l) max-queue)  ~|('reins-queue: the queue is full (20 at most)' !!)
+  =.  queues  (~(put by queues) s (snoc l m))
+  =^  dc  state  (try-deliver s)
+  [[(queue-fact s) dc] state]
+::  +nudge: a task's nudge goes through the queue like any send, so it
+::  never runs beside another turn; one already waiting is not queued
+::  again, and a full queue skips it
+::
+++  nudge
+  |=  [s=sid:reins text=@t]
+  ^-  (quip card _state)
+  =/  l  (~(gut by queues) s ~)
+  ?:  (lien l |=(m=queued:reins =(text.m text)))  `state
+  ?:  (gte (lent l) max-queue)  `state
+  (enqueue s [(sham [eny.bowl s text]) text ~ now.bowl ''])
+::  +adopt: a restarted session takes over the old one's queue
+::
+++  adopt
+  |=  [from=sid:reins to=sid:reins]
+  ^-  (quip card _state)
+  ?>  =(controller.to our.bowl)
+  =/  l  (~(gut by queues) from ~)
+  =.  queues  (~(del by queues) from)
+  =.  delivering  (~(del by delivering) from)
+  =/  all  (weld (~(gut by queues) to ~) l)
+  ?:  (gth (lent all) max-queue)  ~|('reins-queue: the queue is full (20 at most)' !!)
+  =.  queues  ?~(all (~(del by queues) to) (~(put by queues) to all))
+  =^  dc  state  (try-deliver to)
+  [:(weld ~[(queue-fact from) (queue-fact to)] dc) state]
+::  +send-now: into the running turn (inject) while one is busy, else at
+::  the head of the queue, to go as soon as the session may take it. a
+::  remote host gets it on its own wire, so an older host's refusal
+::  neither fails the session nor loses the message
 ::
 ++  send-now
-  |=  [ses=session:reins text=@t images=(list image:reins)]
+  |=  [ses=session:reins text=@t images=(list image:reins) cid=@t]
   ^-  (quip card _state)
   =/  s  sid.ses
-  ?.  (busy-turn ses)  (handle-do [host.ses %send-turn s text images])
-  ?:  =(host.ses our.bowl)  (handle-command our.bowl [%inject-turn s text images])
-  =/  m=queued:reins  [(sham [eny.bowl s text]) text images now.bowl]
+  =/  m=queued:reins  [(sham [eny.bowl s text]) text images now.bowl cid]
+  ?.  (busy-turn ses)
+    =/  l  (~(gut by queues) s ~)
+    ?:  (gte (lent l) max-queue)  ~|('reins-queue: the queue is full (20 at most)' !!)
+    =.  queues  (~(put by queues) s [m l])
+    =^  dc  state  (try-deliver s)
+    [[(queue-fact s) dc] state]
+  ?:  =(host.ses our.bowl)
+    ?.  =(%up harness)  ~|('reins-queue: the harness is down' !!)
+    (handle-command our.bowl [%inject-turn s text images])
   =.  injecting  (~(put by injecting) s (snoc (~(gut by injecting) s ~) m))
   :_  state
   :~  :*  %pass  [%inject (scot %p controller.s) (scot %uv key.s) ~]  %agent  [host.ses %reins]
           %poke  %reins-command  !>(`command:reins`[%inject-turn s text images])
   ==  ==
-::  +try-deliver: the oldest queued message goes as the next turn when the
-::  session runs, its turn is idle (or it says nothing of turns: an older
-::  harness), and none is being delivered
+::  +try-deliver: every delivery goes through here. the oldest queued
+::  message goes as the next turn when the session runs, its last turn
+::  mark is idle and has stood ~s2 (a kill sends idle, then its end, and
+::  the end must win), and no delivery is pending. no mark yet is not
+::  idle. an idle that has not stood yet sets the timer that comes back
 ::
 ++  try-deliver
   |=  s=sid:reins
@@ -1562,58 +1660,118 @@
   =/  ses  (session-of s)
   ?~  ses  `state
   ?.  ?=(?(%running %starting) status.u.ses)  `state
-  ?:  ?=(?(%working %unknown) (turn-mark:lib log.u.ses))  `state
-  =.  queues  ?~(t.q (~(del by queues) s) (~(put by queues) s t.q))
-  =.  delivering  (~(put by delivering) s [i.q |])
-  =^  c  state  (handle-do [host.u.ses %send-turn s text.i.q images.i.q])
-  ::  a turn that never starts (a /model, a cap's refusal) frees the queue
-  ::  when this fires: a minute, and ~s15 more per image, as for ames
-  =/  w=wire  /deliver/(scot %p controller.s)/(scot %uv key.s)/(scot %uv id.i.q)
-  =/  at=@da  (add now.bowl (add ~m1 (mul ~s15 (lent images.i.q))))
-  [(weld c ~[(queue-fact s) [%pass w %arvo %b %wait at]]) state]
-::  +deliver-timeout: a delivery whose turn has not begun is given up on,
-::  and the next goes; one whose turn ran (or a later one) is left be
+  =/  t  (~(get by turns) s)
+  ?~  t  `state
+  ?.  ?=(%idle mark.u.t)  `state
+  =/  ready=@da  (add at.u.t ~s2)
+  ?:  (lth now.bowl ready)
+    :_  state
+    [%pass /settle/(scot %p controller.s)/(scot %uv key.s) %arvo %b %wait ready]~
+  (deliver u.ses i.q)
+::  +deliver: hand a session's oldest queued message to its host as the
+::  next turn. a local host takes it at once, so it leaves the queue; a
+::  remote host's ack takes it off (a nack, or no answer before the
+::  timer, leaves it first in the queue). the timer also frees the queue
+::  when a turn never starts (a /model, a cap's refusal)
+::
+++  deliver
+  |=  [ses=session:reins m=queued:reins]
+  ^-  (quip card _state)
+  =/  s  sid.ses
+  =/  timer=card
+    :*  %pass  /deliver/(scot %p controller.s)/(scot %uv key.s)/(scot %uv id.m)
+        %arvo  %b  %wait  (add now.bowl (add ~m1 (mul ~s15 (lent images.m))))
+    ==
+  ?:  =(host.ses our.bowl)
+    ?.  =(%up harness)  `state                ::  it waits for the harness
+    =.  queues  (drop-queued s id.m)
+    =.  delivering  (~(put by delivering) s [m & |])
+    =^  c  state  (handle-command our.bowl [%send-turn s text.m images.m])
+    [(weld c ~[(queue-fact s) timer]) state]
+  =.  delivering  (~(put by delivering) s [m | |])
+  :_  state
+  :~  :*  %pass  /qsend/(scot %p controller.s)/(scot %uv key.s)/(scot %uv id.m)
+          %agent  [host.ses %reins]
+          %poke  %reins-command  !>(`command:reins`[%send-turn s text.m images.m])
+      ==
+      (queue-fact s)
+      timer
+  ==
+::  +delivered: a remote host's answer to a delivery. an ack takes the
+::  message off the queue (a late one too); a nack leaves it at the head
+::
+++  delivered
+  |=  [s=sid:reins id=@uv err=(unit tang)]
+  ^-  (quip card _state)
+  =/  d  (~(get by delivering) s)
+  ?~  err
+    =.  queues  (drop-queued s id)
+    ?.  ?&(?=(^ d) =(id.queued.u.d id))  [~[(queue-fact s)] state]
+    =.  delivering  (~(put by delivering) s u.d(acked &))
+    [~[(queue-fact s)] state]
+  %-  (slog leaf+"reins: the host refused a queued message; it waits at the head of the queue" u.err)
+  ?.  ?&(?=(^ d) =(id.queued.u.d id))  `state
+  =.  delivering  (~(del by delivering) s)
+  =.  queues  (to-head s queued.u.d)
+  [~[(queue-fact s)] state]
+::  +deliver-timeout: a delivery whose turn has not begun is given up on.
+::  unacked, it waits at the head again; acked (the host took it as no
+::  turn), the next goes. one whose turn ran (or a later one) is left be
 ::
 ++  deliver-timeout
   |=  [s=sid:reins id=@uv]
   ^-  (quip card _state)
   =/  d  (~(get by delivering) s)
   ?~  d  `state
-  ?.  &(=(id.queued.u.d id) !worked.u.d)  `state
+  ?.  =(id.queued.u.d id)  `state
+  ?:  worked.u.d  `state
   =.  delivering  (~(del by delivering) s)
+  ?.  acked.u.d
+    %-  (slog leaf+"reins: a queued message got no answer from its host; it waits at the head of the queue" ~)
+    =.  queues  (to-head s queued.u.d)
+    [~[(queue-fact s)] state]
   (try-deliver s)
-::  +queue-on-event: a session's turn moved. a delivered message's turn
-::  works, then its idle frees the next; a session's end keeps its queue
-::  (not delivered) and drops the delivery
+::  +queue-on-event: a session's turn moved. each mark is kept, with when
+::  it came; a session's first run counts as idle (no turn yet). a
+::  delivered message's turn works, then its idle frees the next; a
+::  session's end keeps its queue (not delivered), and a delivery whose
+::  turn never began goes back to the head
 ::
 ++  queue-on-event
   |=  [s=sid:reins e=event:reins]
   ^-  (quip card _state)
+  =/  mark=(unit ?(%working %idle %unknown))
+    ?.  ?=(%output -.e)  ~
+    ?:  =('{"turn":"working"}' content.e)  `%working
+    ?:  =('{"turn":"idle"}' content.e)  `%idle
+    ?:  =('{"turn":"unknown"}' content.e)  `%unknown
+    ~
+  =?  turns  ?=(^ mark)  (~(put by turns) s [u.mark now.bowl])
+  =?  turns  ?&(?=(%status -.e) ?=(%running status.e) !(~(has by turns) s))
+    (~(put by turns) s [%idle `@da`0])
   ?.  =(controller.s our.bowl)  `state
   ?:  ?=(%status -.e)
-    ::  a session its harness revived takes up its queue again
+    ::  a session that runs (again) takes up its queue
     ?:  ?=(?(%running %starting) status.e)  (try-deliver s)
     ?.  (finished status.e)  `state
     =/  d  (~(get by delivering) s)
     =.  delivering  (~(del by delivering) s)
-    ::  a delivery whose turn never began goes back to the head
     ?.  ?&(?=(^ d) !worked.u.d)  `state
-    =.  queues  (~(put by queues) s [queued.u.d (~(gut by queues) s ~)])
+    =.  queues  (to-head s queued.u.d)
     [~[(queue-fact s)] state]
-  ?.  ?=(%output -.e)  `state
-  ?:  =('{"turn":"working"}' content.e)
-    =/  d  (~(get by delivering) s)
+  ?~  mark  `state
+  =/  d  (~(get by delivering) s)
+  ?-    u.mark
+      %unknown  `state
+      %working
     ?~  d  `state
     `state(delivering (~(put by delivering) s u.d(worked &)))
-  ?.  =('{"turn":"idle"}' content.e)  `state
-  =/  d  (~(get by delivering) s)
-  ?:  ?&(?=(^ d) !worked.u.d)  `state       ::  its turn has not begun
-  =.  delivering  (~(del by delivering) s)
-  ::  delivered once the idle has stood a moment: a kill (or a crash)
-  ::  sends idle, then its end, and the end must win
-  ?~  (~(gut by queues) s ~)  `state
-  :_  state
-  [%pass /settle/(scot %p controller.s)/(scot %uv key.s) %arvo %b %wait (add now.bowl ~s2)]~
+  ::
+      %idle
+    ?:  ?&(?=(^ d) !worked.u.d)  `state       ::  its turn has not begun
+    =.  delivering  (~(del by delivering) s)
+    (try-deliver s)
+  ==
 ::  +fail-mirror: mark a mirrored session unreachable locally
 ::
 ++  fail-mirror
@@ -2213,7 +2371,12 @@
     [:(weld c1 c2 [(emit-task [%snapshot nt])]~) state]
   ::  bound live session: a short status-check nudge, not a cold re-issue of
   ::  the full item (which caused from-scratch re-work every tick)
-  =^  c1  state  (handle-do [host %send-turn u.bound (task-nudge:lib t) ~])
+  ::  a session we control and know takes it through its queue, so it
+  ::  never runs beside another turn
+  =^  c1  state
+    ?:  ?&(=(controller.u.bound our.bowl) ?=(^ (session-of u.bound)))
+      (nudge u.bound (task-nudge:lib t))
+    (handle-do [host %send-turn u.bound (task-nudge:lib t) ~])
   =/  nt=task:reins  t(last-prompted `now.bowl)
   =.  tasks  (~(put by tasks) id.t nt)
   [(weld c1 [(emit-task [%snapshot nt])]~) state]

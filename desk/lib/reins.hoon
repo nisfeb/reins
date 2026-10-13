@@ -1251,27 +1251,26 @@
   ?:  &(?=(%output -.e) =('{"turn":"idle"}' content.e))  `|
   ?:  &(?=(%output -.e) =('{"turn":"unknown"}' content.e))  ~
   $(log t.log, n +(n))
-::  +turn-mark: a session's last turn mark, as the queue reads it; %none
-::  when there is none among its newest 500 entries (a new session, or
-::  an older harness that sends none: delivered to at once, as before)
+::  +log-mark: the last turn mark anywhere in a session's log, or ~ when
+::  it has none (read once, when state 9 is made; marks are kept as
+::  they arrive after that)
 ::
-++  turn-mark
+++  log-mark
   |=  log=(list [seq=@ud =event:reins])
-  ^-  ?(%working %idle %unknown %none)
-  =/  n  0
+  ^-  (unit ?(%working %idle %unknown))
   |-
-  ?~  log  %none
-  ?:  (gte n 500)  %none
+  ?~  log  ~
   =/  e  event.i.log
-  ?:  &(?=(%output -.e) =('{"turn":"working"}' content.e))  %working
-  ?:  &(?=(%output -.e) =('{"turn":"idle"}' content.e))  %idle
-  ?:  &(?=(%output -.e) =('{"turn":"unknown"}' content.e))  %unknown
-  $(log t.log, n +(n))
-::  +en-queue: a session's queue for clients: {sid, queue: [{id, text,
-::  images (a count), at}]}
+  ?:  &(?=(%output -.e) =('{"turn":"working"}' content.e))  `%working
+  ?:  &(?=(%output -.e) =('{"turn":"idle"}' content.e))  `%idle
+  ?:  &(?=(%output -.e) =('{"turn":"unknown"}' content.e))  `%unknown
+  $(log t.log)
+::  +en-queue: a session's queue for clients: {sid, queue: [{id, cid,
+::  text, images (a count), at, sending}]}; sending marks the one fly,
+::  handed to its host and not yet acked
 ::
 ++  en-queue
-  |=  [s=sid:reins q=(list queued:reins)]
+  |=  [s=sid:reins q=(list queued:reins) fly=(unit @uv)]
   ^-  json
   =/  items=(list json)
     %+  turn  q
@@ -1279,9 +1278,11 @@
     ^-  json
     %-  pairs:enjs:format
     :~  ['id' [%s (scot %uv id.m)]]
+        ['cid' [%s cid.m]]
         ['text' [%s text.m]]
         ['images' (numb:enjs:format (lent images.m))]
         ['at' (numb:enjs:format (da-unix at.m))]
+        ['sending' [%b =(fly `id.m)]]
     ==
   (pairs:enjs:format ~[['sid' (en-sid s)] ['queue' [%a items]]])
 ::  +de-queue-do: a client's queue poke {action, sid, ...}
@@ -1301,7 +1302,7 @@
     =/  tx  (so-at m 'text')
     ?~  tx  ~
     =/  nw  (~(get by m) 'now')
-    `[%send u.s u.tx (de-images (~(get by m) 'images')) ?=([~ %b %.y] nw)]
+    `[%send u.s u.tx (de-images (~(get by m) 'images')) ?=([~ %b %.y] nw) (fall (so-at m 'cid') '')]
   ::
       %'edit'
     =/  tx  (so-at m 'text')
