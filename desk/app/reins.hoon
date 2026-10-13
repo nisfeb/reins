@@ -711,11 +711,12 @@
   ?~  cur  `state
   =/  seq  next-seq.u.cur
   =/  upd=update:reins  [s seq e]
+  ::  a terminal status finishes it; a running one after that (a harness
+  ::  that resumed it after a restart) revives it
   =/  fin=(unit @da)
-    ?:  ?&  ?=(%status -.e)
-            ?=(?(%done %failed %killed) status.e)
-        ==
-      `now.bowl
+    ?.  ?=(%status -.e)  finished.u.cur
+    ?:  ?=(?(%done %failed %killed) status.e)  `now.bowl
+    ?:  ?=(?(%running %starting) status.e)  ~
     finished.u.cur
   =/  new=session:reins
     %_  u.cur

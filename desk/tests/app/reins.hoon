@@ -1510,4 +1510,91 @@
   ;<  caz2=(list card)  bind:m  (do-load reins-agent `!>(st7))
   ;<  ~  bind:m  (ex-equal !>(|) !>((lien caz2 watches-hel-nec)))
   (ex-equal !>(|) !>((lien caz2 watches-ver-nec)))
+::  sessions across a harness restart (v0.2.3)
+::
+::  a hello whose live list holds the given sids
+++  hello-live-env
+  |=  live=(list sid:sur)
+  ^-  @t
+  %-  en:json:html
+  %-  pairs:enjs:format
+  :~  ['v' [%n '1']]  ['id' s+'h2']  ['kind' s+'event']
+      :-  'body'
+      %-  pairs:enjs:format
+      :~  ['type' s+'hello']  ['version' (numb:enjs:format 1)]
+          ['drivers' [%a ~]]  ['agents' [%a ~]]  ['live' [%a (turn live en-sid:lib)]]
+      ==
+  ==
+::  a harness status event for a sid
+++  status-env
+  |=  [s=sid:sur st=@t detail=@t]
+  ^-  @t
+  %-  en:json:html
+  %-  pairs:enjs:format
+  :~  ['v' [%n '1']]  ['id' s+'st']  ['kind' s+'event']
+      :-  'body'
+      %-  pairs:enjs:format
+      :~  ['type' s+'status']  ['sid' (en-sid:lib s)]  ['status' s+st]  ['detail' s+detail]
+      ==
+  ==
+++  hosted-of
+  |=  sav=vase
+  ^-  session:sur
+  (~(got by hosted:(saved sav)) s-sid)
+::  a session the restarted harness lists as live (it resumes it) stays
+::  running: re-attached, not lost
+++  test-hello-live-keeps-a-session-running
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %orphaned ~zod)))
+  ;<  *  bind:m  (do-arvo /lick [%lick %soak /'reins.sock' %reins (hello-live-env ~[s-sid])])
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(`sess-status:sur`%running) !>(status:(hosted-of sav)))
+  (ex-equal !>(`(unit @da)`~) !>(finished:(hosted-of sav)))
+::  one it does not list is lost, as before (an older harness lists none)
+++  test-hello-without-the-session-loses-it
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %orphaned ~zod)))
+  ;<  *  bind:m  (do-arvo /lick [%lick %soak /'reins.sock' %reins (hello-live-env ~)])
+  ;<  sav=vase  bind:m  get-save
+  (ex-equal !>(`sess-status:sur`%failed) !>(status:(hosted-of sav)))
+::  a running status for a session already marked failed revives it, on
+::  every subscribed path, and it is no longer finished
+++  test-running-status-revives-a-failed-session
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  *  bind:m  (do-arvo /lick [%lick %soak /'reins.sock' %reins (hello-live-env ~)])
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(`sess-status:sur`%failed) !>(status:(hosted-of sav)))
+  =/  fin  finished:(hosted-of sav)
+  ;<  ~  bind:m  (ex-equal !>(&) !>(?=(^ fin)))
+  ;<  *  bind:m  (do-watch /session/~zod/0v2/3)
+  ;<  caz=(list card)  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (status-env s-sid 'running' '')])
+  ;<  sav2=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(`sess-status:sur`%running) !>(status:(hosted-of sav2)))
+  ;<  ~  bind:m  (ex-equal !>(`(unit @da)`~) !>(finished:(hosted-of sav2)))
+  (ex-equal !>(&) !>(?=(^ (find ~[/session/~zod/0v2/3] (fact-paths caz)))))
+::  the controller's mirror follows the host back to running
+++  test-mirror-revives-after-failed
+  =/  r=sid:sur  [~zod `@uv`0v9]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m
+    (do-poke %reins-do !>(`do:sur`[~nec %start-session r ~.echo '/tmp' '{}']))
+  ;<  *  bind:m
+    (do-agent /sess/~zod/0v9 [~nec %reins] %fact %reins-update !>(`update:sur`[r 0 %status %failed 'lost on harness restart']))
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(`sess-status:sur`%failed) !>(status:(~(got by mirrored:(saved sav)) r)))
+  ;<  *  bind:m
+    (do-agent /sess/~zod/0v9 [~nec %reins] %fact %reins-update !>(`update:sur`[r 1 %status %running '']))
+  ;<  sav2=vase  bind:m  get-save
+  (ex-equal !>(`sess-status:sur`%running) !>(status:(~(got by mirrored:(saved sav2)) r)))
 --
