@@ -320,6 +320,11 @@
       ?:(?=(?(%3 %4 %5 %6 %7 %8 %9) -.u.old) ~ (turn known watch-report:hc))
       (turn (skim known |=(w=ship (lacks %hel w))) watch-health:hc)
       (turn (skim known |=(w=ship (lacks %ver w))) watch-version:hc)
+      ::  a mirror cut off by a kick may still run on its host: watch again
+      %+  murn  ~(val by mirrored)
+      |=  ses=session:reins
+      ?.  ?=(%unreachable status.ses)  ~
+      `(rewatch-mirror:hc ses)
     ==
   ::  re-arm the periodic loop across the upgrade. for %0/%2 this rests the
   ::  tracked deadline (if any) and waits afresh — exactly one timer. a %1 ship
@@ -605,13 +610,22 @@
     =/  s=sid:reins  [(need who) (need key)]
     ?-    -.sign
         %watch-ack
-      ?~  p.sign  `this
+      ?~  p.sign
+        =^  cards  state  (restore-mirror:hc s)
+        [cards this]
       =^  cards  state  (fail-mirror:hc s 'host refused subscription')
       [cards this]
     ::
         %kick
-      =^  cards  state  (fail-mirror:hc s 'subscription kicked')
-      [cards this]
+      ::  a kick is the host dropping our feed (a clogged queue, a
+      ::  restart), not the session ending: keep the mirror as it is and
+      ::  watch again after a pause, so a peer that keeps kicking cannot
+      ::  make us loop
+      =/  cur  (~(get by mirrored) s)
+      ?~  cur  `this
+      ?:  (finished:hc status.u.cur)  `this
+      :_  this
+      [%pass [%sess-retry i.t.wire i.t.t.wire ~] %arvo %b %wait (add now.bowl ~s2)]~
     ::
         %fact
       ?.  =(%reins-update p.cage.sign)  `this
@@ -916,6 +930,17 @@
     ?:  |(?=(~ who) ?=(~ key) ?=(~ id))  `this
     =^  cards  state  (deliver-timeout:hc [u.who u.key] u.id)
     [cards this]
+  ?:  ?=([%sess-retry @ @ ~] wire)
+    ?.  ?=([%behn %wake *] sign)  `this
+    =/  who  (slaw %p i.t.wire)
+    =/  key  (slaw %uv i.t.t.wire)
+    ?:  |(?=(~ who) ?=(~ key))  `this
+    =/  s=sid:reins  [u.who u.key]
+    =/  cur  (~(get by mirrored) s)
+    ?~  cur  `this
+    ?:  (finished:hc status.u.cur)  `this
+    ?:  (~(has by wex.bowl) [[%sess i.t.wire i.t.t.wire ~] host.u.cur %reins])  `this
+    [[(rewatch-mirror:hc u.cur)]~ this]
   ?:  ?=([%rep-retry @ ~] wire)
     ?.  ?=([%behn %wake *] sign)  `this
     =/  who  (slaw %p i.t.wire)
@@ -1798,6 +1823,31 @@
     =.  delivering  (~(del by delivering) s)
     (try-deliver s)
   ==
+::  +rewatch-mirror: watch a mirror's host feed from the first entry we lack
+::
+++  rewatch-mirror
+  |=  ses=session:reins
+  ^-  card
+  =/  s  sid.ses
+  =/  =path
+    ?:  =(0 next-seq.ses)  (sess-path s)
+    (weld (sess-path s) /(scot %ud next-seq.ses))
+  [%pass [%sess (scot %p controller.s) (scot %uv key.s) ~] %agent [host.ses %reins] %watch path]
+::  +restore-mirror: a feed watched again after a kick: an unreachable
+::  mirror runs again (its host's next facts say otherwise if it ended)
+::
+++  restore-mirror
+  |=  s=sid:reins
+  ^-  (quip card _state)
+  =/  cur  (~(get by mirrored) s)
+  ?~  cur  `state
+  ?.  ?=(%unreachable status.u.cur)  `state
+  =/  seq  next-seq.u.cur
+  =/  ev=event:reins  [%status %running 'feed restored']
+  =/  new=session:reins
+    u.cur(log [[seq ev] log.u.cur], next-seq +(seq), status %running)
+  :_  state(mirrored (~(put by mirrored) s new), meta (touch-meta s ev))
+  [%give %fact (sess-paths s) %reins-update !>(`update:reins`[s seq ev])]~
 ::  +fail-mirror: mark a mirrored session unreachable locally
 ::
 ++  fail-mirror
