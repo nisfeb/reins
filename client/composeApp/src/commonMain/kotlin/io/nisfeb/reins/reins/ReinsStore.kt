@@ -758,9 +758,20 @@ class ReinsStore(
         launchPoke("task delete") { feed.deleteTask(id) }
     }
 
-    /** Run an open task now, as the host's tick would. */
+    /** Run an open task now, as the host's tick would; the host refuses one within 30 s of the last. */
     fun runNow(id: String) {
-        launchPoke("task run now") { feed.promptNow(id) }
+        scope.launch {
+            try {
+                feed.promptNow(id)
+            } catch (c: CancellationException) {
+                throw c
+            } catch (e: PokeRefused) {
+                _problem.value = if ("just prompted" in e.message.orEmpty()) "Run now: just prompted; try again in a moment"
+                    else describe("Run now", e)
+            } catch (e: Exception) {
+                _problem.value = describe("Run now", e)
+            }
+        }
     }
 
     // Designate the host / arm the tick. Optimistically reflected. We deliberately

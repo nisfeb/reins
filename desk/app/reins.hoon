@@ -1304,6 +1304,12 @@
     =/  cur  (~(get by tasks) id.act)
     ?~  cur  ~|('reins: no such task' !!)
     ?.  ?=(%open status.u.cur)  ~|('reins: task is not open' !!)
+    ::  a double tap (or two clients) must not prompt twice: 30 s apart at least
+    ?:  ?&  ?=(^ last-prompted.u.cur)
+            (gte now.bowl u.last-prompted.u.cur)
+            (lth (sub now.bowl u.last-prompted.u.cur) ~s30)
+        ==
+      ~|('reins: just prompted' !!)
     (prompt-task u.cur)
   ::
       %delete

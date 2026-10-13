@@ -862,4 +862,18 @@ class ReinsStoreTest {
         assertEquals(listOf("orphaned"), store.summaries.value.map { it.status })
         store.dispose()
     }
+
+    @Test
+    fun aDebouncedRunNowSaysToWait() = runTest {
+        val feed = object : FakeFeed() {
+            override suspend fun promptNow(id: String) {
+                throw io.nisfeb.reins.reins.PokeRefused("[%leaf \"reins: just prompted\"]")
+            }
+        }
+        val store = newStore(feed)
+        store.runNow("0v1")
+        advanceUntilIdle()
+        assertEquals("Run now: just prompted; try again in a moment", store.problem.value)
+        store.dispose()
+    }
 }

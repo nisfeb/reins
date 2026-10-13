@@ -102,13 +102,13 @@ fun taskSetStatus(id: String, status: String): JsonObject = buildJsonObject {
     put("status", status)
 }
 
-/** `{"action":"delete","id":…}`. */
 /** `{"action":"prompt-now","id":…}`: run an open task now (a v0.2.8 host). */
 fun taskPromptNow(id: String): JsonObject = buildJsonObject {
     put("action", "prompt-now")
     put("id", id)
 }
 
+/** `{"action":"delete","id":…}`. */
 fun taskDelete(id: String): JsonObject = buildJsonObject {
     put("action", "delete")
     put("id", id)

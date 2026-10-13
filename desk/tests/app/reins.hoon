@@ -1902,4 +1902,16 @@
     %+  expect-eq:test  !>(`task-do:sur`[%prompt-now `@uv`0v1])
     !>((noun:~(grab task-mark *task-do:sur) [%prompt-now `@uv`0v1]))
   ==
+::  run now is debounced: a second within 30 s is refused
+++  test-prompt-now-debounce
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m  (do-poke %reins-task-do !>(`task-do:sur`[%prompt-now `@uv`0v1]))
+  ;<  ~  bind:m  (wait ~s10)
+  ;<  ~  bind:m  (ex-fail (do-poke %reins-task-do !>(`task-do:sur`[%prompt-now `@uv`0v1])))
+  ;<  ~  bind:m  (wait ~s25)
+  ;<  caz=(list card)  bind:m  (do-poke %reins-task-do !>(`task-do:sur`[%prompt-now `@uv`0v1]))
+  (ex-equal !>(&) !>((drove caz)))
 --
