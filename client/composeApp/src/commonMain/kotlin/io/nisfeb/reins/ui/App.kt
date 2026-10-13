@@ -58,6 +58,8 @@ sealed interface Screen {
     data class Session(
         val sid: Sid, val host: String, val title: String,
         val scaffold: String? = null, val cleanup: Boolean = false,
+        /** Just started from this client (New session, /clear, Resume, ...): the composer takes focus. */
+        val fresh: Boolean = false,
     ) : Screen
 }
 
@@ -297,7 +299,7 @@ private fun LoggedIn(
             onRefresh = { store.refreshDispatch() },
             onStart = { host, agentId, cwd, opts ->
                 val sid = store.startSession(host, agentId, cwd, opts)
-                pop(); push(Screen.Session(sid, host, "$agentId @ ${shortShip(host)}"))
+                pop(); push(Screen.Session(sid, host, "$agentId @ ${shortShip(host)}", fresh = true))
             },
             onBack = { pop() },
             initialMode = prefs.get(MODE_PREF) ?: "default",
@@ -316,7 +318,7 @@ private fun LoggedIn(
             onRefresh = { store.refreshDispatch() },
             onStart = { ship, name, github ->
                 val sid = store.startSession(ship, "new-project", "", newProjectOpts(name, github))
-                pop(); push(Screen.Session(sid, ship, "new project $name @ ${shortShip(ship)}", scaffold = name))
+                pop(); push(Screen.Session(sid, ship, "new project $name @ ${shortShip(ship)}", scaffold = name, fresh = true))
             },
             onBack = { pop() },
         )
@@ -348,7 +350,7 @@ private fun LoggedIn(
             onRefresh = { store.refreshInventory(if (s.ship == ourPatp) null else s.ship) },
             onStartSession = { agentId, cwd ->
                 val sid = store.startSession(s.ship, agentId, cwd)
-                push(Screen.Session(sid, s.ship, "$agentId @ ${shortShip(s.ship)}"))
+                push(Screen.Session(sid, s.ship, "$agentId @ ${shortShip(s.ship)}", fresh = true))
             },
             onBack = { pop() },
             // only a v0.2.0 harness (one that reports its version) can update itself
@@ -379,7 +381,7 @@ private fun LoggedIn(
                             startOpts(info.account, info.project, st.model ?: info.model, resumeId, st.mode ?: info.mode),
                         )
                         store.refreshSessions()
-                        push(Screen.Session(sid, info.host, "resume @ ${shortShip(info.host)}"))
+                        push(Screen.Session(sid, info.host, "resume @ ${shortShip(info.host)}", fresh = true))
                     }
                 } else null,
                 onSend = { store.sendTurn(s.sid, s.host, it) },
@@ -392,6 +394,7 @@ private fun LoggedIn(
                 },
                 onSetMode = { store.setMode(s.sid, s.host, it) },
                 cwd = info?.cwd ?: "",
+                focusComposer = focusComposerOnOpen(s.fresh, desktop = isEnterToSendSupported),
                 textScale = textScale,
                 onTextScale = { stepText(it) },
                 onClear = info?.let { i ->
@@ -403,7 +406,7 @@ private fun LoggedIn(
                             startOpts(i.account, i.project, st?.model ?: i.model, null, st?.mode ?: i.mode),
                         )
                         store.refreshSessions()
-                        pop(); push(Screen.Session(sid, i.host, "${i.project ?: agentId} @ ${shortShip(i.host)}"))
+                        pop(); push(Screen.Session(sid, i.host, "${i.project ?: agentId} @ ${shortShip(i.host)}", fresh = true))
                     }
                 },
                 onEnd = { store.endSession(s.sid, s.host); pop() },
@@ -417,7 +420,7 @@ private fun LoggedIn(
                         onStartClaude = { pop(); push(Screen.NewSession(project = name, ship = s.host)) },
                         onCleanup = {
                             val c = store.startSession(s.host, "new-project", "", cleanupOpts(name))
-                            pop(); push(Screen.Session(c, s.host, "clean up $name @ ${shortShip(s.host)}", scaffold = name, cleanup = true))
+                            pop(); push(Screen.Session(c, s.host, "clean up $name @ ${shortShip(s.host)}", scaffold = name, cleanup = true, fresh = true))
                         },
                     )
                 },

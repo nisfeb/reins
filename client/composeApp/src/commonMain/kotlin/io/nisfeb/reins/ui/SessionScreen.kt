@@ -44,6 +44,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -142,6 +145,13 @@ fun followAfter(following: Boolean, e: FollowEvent): Boolean = when (e) {
 /** Whether [e] should bring the last line back into view. */
 fun scrollsToEnd(following: Boolean, e: FollowEvent): Boolean = following && e is FollowEvent.ViewportResized
 
+/**
+ * Whether the composer takes focus when a session screen opens: on a
+ * session this client just started, and always on desktop. Re-entering a
+ * session on a phone does not raise the keyboard.
+ */
+fun focusComposerOnOpen(fresh: Boolean, desktop: Boolean): Boolean = fresh || desktop
+
 private const val TOOL_INPUT_MAX = 80
 
 /** `⏺ Name(short input)`, the input flattened to one line and truncated. */
@@ -232,6 +242,8 @@ fun SessionScreen(
     textScale: Float = 1f,
     /** Step the text size: +1, -1, or 0 to reset (Ctrl+= / Ctrl+- / Ctrl+0, or the volume keys). */
     onTextScale: (Int) -> Unit = {},
+    /** Focus the composer when the screen opens, raising the soft keyboard on Android. */
+    focusComposer: Boolean = false,
 ) = TerminalTheme {
     val echoes = remember { mutableStateListOf<Echo>() }
     val pending = pendingEchoes(state.log, echoes)
@@ -448,6 +460,7 @@ fun SessionScreen(
                 onAnswerPermission = onAnswerPermission,
                 incomingImages = incomingImages,
                 onIncomingConsumed = onIncomingConsumed,
+                focusOnOpen = focusComposer,
             )
         }
       }
@@ -478,7 +491,16 @@ private fun Composer(
     onAnswerPermission: (reqId: String, allow: Boolean) -> Unit,
     incomingImages: List<PendingImage>,
     onIncomingConsumed: () -> Unit,
+    focusOnOpen: Boolean = false,
 ) {
+    val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) {
+        if (!focusOnOpen) return@LaunchedEffect
+        androidx.compose.runtime.withFrameNanos { }   // after the first frame, once the field is placed
+        runCatching { focus.requestFocus() }
+        keyboard?.show()
+    }
     var field by remember { mutableStateOf(TextFieldValue("")) }
     var images by remember { mutableStateOf(listOf<PendingImage>()) }
     var notice by remember { mutableStateOf<String?>(null) }
@@ -647,7 +669,7 @@ private fun Composer(
             BasicTextField(
                 value = field,
                 onValueChange = { field = it },
-                modifier = Modifier.weight(1f).onPreviewKeyEvent(::onKey),
+                modifier = Modifier.weight(1f).focusRequester(focus).onPreviewKeyEvent(::onKey),
                 textStyle = MaterialTheme.typography.bodyMedium.copy(color = TermBright),
                 cursorBrush = SolidColor(TermAccent),
                 maxLines = 6,
