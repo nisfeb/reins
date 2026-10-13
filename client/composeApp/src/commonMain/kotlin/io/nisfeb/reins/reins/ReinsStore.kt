@@ -1054,8 +1054,12 @@ class ReinsStore(
 
     private fun applyTaskUpdate(u: TaskUpdate) {
         when (u) {
-            is TaskUpdate.Snapshot -> _tasks.value = _tasks.value + (u.task.id to u.task)
+            // a snapshot never carries the result: the task keeps the one it had
+            is TaskUpdate.Snapshot ->
+                _tasks.value = _tasks.value + (u.task.id to u.task.copy(result = u.task.result ?: _tasks.value[u.task.id]?.result))
             is TaskUpdate.Removed -> _tasks.value = _tasks.value - u.id
+            // the host sends results after the tasks: one for a task we do not know is stale
+            is TaskUpdate.Result -> _tasks.value[u.id]?.let { _tasks.value = _tasks.value + (u.id to it.copy(result = u.result)) }
         }
     }
 

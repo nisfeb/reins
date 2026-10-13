@@ -193,12 +193,23 @@ data class Task(
     val session: Sid?,
     /** When it last ran, unix seconds: the scry's lastRun, else [lastPrompted]; null if never. */
     val lastRun: Long? = daToUnix(lastPrompted),
+    /** How its session last ended, from the task host (v0.2.18); null when it has not, or an older desk. */
+    val result: TaskResult? = null,
 )
+
+/**
+ * How a task's session last ended: [status] done, failed or killed, its
+ * last agent [text] (cut by the host), when ([at], unix seconds) and the
+ * [session] to open.
+ */
+data class TaskResult(val status: String, val text: String, val at: Long, val session: Sid?)
 
 /** A `reins-task-update` fact: a task snapshot (upsert by id) or a removal. */
 sealed interface TaskUpdate {
     data class Snapshot(val task: Task) : TaskUpdate
     data class Removed(val id: String) : TaskUpdate
+    /** A task's result, apart from its snapshot (v0.2.18). */
+    data class Result(val id: String, val result: TaskResult) : TaskUpdate
 }
 
 /** The cluster's task host + tick interval. From `/x/task-host`; both nullable. */

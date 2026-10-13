@@ -647,6 +647,29 @@ class ReinsStoreTest {
     }
 
     @Test
+    fun aResultSticksToItsTaskThroughSnapshots() = runTest {
+        val feed = FakeFeed()
+        feed.tasksResponse = listOf(task("0v1"))
+        val store = newStore(feed)
+        store.connectTasks()
+        advanceUntilIdle()
+
+        val r = io.nisfeb.reins.reins.TaskResult("failed", "it broke", 1_800_000_000, Sid("~tyr", "0v2"))
+        feed.taskFeed.emit(TaskUpdate.Result("0v1", r))
+        feed.taskFeed.emit(TaskUpdate.Result("0v9", r)) // no such task: dropped
+        advanceUntilIdle()
+        assertEquals(r, store.tasks.value["0v1"]?.result)
+        assertEquals(setOf("0v1"), store.tasks.value.keys)
+
+        // a snapshot carries no result: the one the task had stays
+        feed.taskFeed.emit(TaskUpdate.Snapshot(task("0v1", "done")))
+        advanceUntilIdle()
+        assertEquals("done", store.tasks.value["0v1"]?.status)
+        assertEquals(r, store.tasks.value["0v1"]?.result)
+        store.dispose()
+    }
+
+    @Test
     fun addTaskCallsFeed() = runTest {
         val feed = FakeFeed()
         val store = newStore(feed)

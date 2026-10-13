@@ -210,6 +210,8 @@ fun TasksScreen(
                                     nextRunAt(task.lastRun, tickSecs, nextTick), task.status == "open"),
                                 session = task.session?.let { sessions[it] },
                                 onOpenSession = { task.session?.let { onOpenSession(it, task.assignee.device) } },
+                                resultWhen = task.result?.let { relativeTime(now, minOf(it.at, now)) },
+                                onOpenResult = { task.result?.session?.let { onOpenSession(it, task.assignee.device) } },
                                 onRunNow = { onRunNow(task.id) },
                                 onMarkDone = { onMarkDone(task.id) },
                                 onCancel = { onCancel(task.id) },
@@ -247,6 +249,9 @@ private fun TaskRow(
     clockTimes: String?,
     session: SessionSummary?,
     onOpenSession: () -> Unit,
+    /** When its result came, as "12 min ago"; null without one. */
+    resultWhen: String?,
+    onOpenResult: () -> Unit,
     onRunNow: () -> Unit,
     onMarkDone: () -> Unit,
     onCancel: () -> Unit,
@@ -303,6 +308,33 @@ private fun TaskRow(
                         style = MaterialTheme.typography.labelMedium)
                 }
             }
+        }
+        task.result?.let { r -> TaskResultBlock(r, resultWhen.orEmpty(), onOpenResult) }
+    }
+}
+
+/** How a task's session last ended: its outcome and when, its last words, and a way to its session. */
+@Composable
+private fun TaskResultBlock(r: io.nisfeb.reins.reins.TaskResult, ago: String, onOpen: () -> Unit) {
+    Column(modifier = Modifier.padding(start = 18.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OneLine(
+                "${if (r.status == "done") "✓" else "✗"} ${r.status} · $ago",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (r.status == "done") TermAdd else TermRemove,
+                modifier = Modifier.weight(1f),
+            )
+            if (r.session != null) {
+                TextButton(
+                    onClick = onOpen,
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                    modifier = Modifier.heightIn(min = 28.dp).semantics { contentDescription = "Open the result's session" },
+                ) { Text("open session", color = TermAccent, style = MaterialTheme.typography.labelMedium) }
+            }
+        }
+        taskResultText(r.text).takeIf { it.isNotEmpty() }?.let {
+            Text(it, color = TermDim, style = MaterialTheme.typography.bodySmall,
+                maxLines = RESULT_LINES, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         }
     }
 }

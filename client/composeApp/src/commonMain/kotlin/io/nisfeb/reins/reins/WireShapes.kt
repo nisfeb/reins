@@ -403,7 +403,16 @@ fun parseTask(el: JsonElement?): Task? {
     val lastPrompted = o["lastPrompted"].asStr()
     val session = parseSid(o["session"])
     return Task(id, project, item, assignee, cwd, status, created, creator, lastPrompted, session,
-        o["lastRun"].asLong() ?: daToUnix(lastPrompted))
+        o["lastRun"].asLong() ?: daToUnix(lastPrompted), parseTaskResult(o["result"]))
+}
+
+/** A task's result: `{"status","text","at","session"}`; null when absent or malformed. */
+fun parseTaskResult(el: JsonElement?): TaskResult? {
+    val o = el.obj() ?: return null
+    return TaskResult(
+        o["status"].asStr() ?: return null, o["text"].asStr() ?: return null,
+        o["at"].asLong() ?: return null, parseSid(o["session"]),
+    )
 }
 
 /** Parse `/x/tasks`: JSON array of task objects. Empty list on malformed. */
@@ -416,6 +425,7 @@ fun parseTaskUpdate(el: JsonElement): TaskUpdate? {
     return when (o["type"].asStr()) {
         "snapshot" -> parseTask(o["task"])?.let { TaskUpdate.Snapshot(it) }
         "removed" -> o["id"].asStr()?.let { TaskUpdate.Removed(it) }
+        "result" -> o["id"].asStr()?.let { id -> parseTaskResult(o["result"])?.let { TaskUpdate.Result(id, it) } }
         else -> null
     }
 }

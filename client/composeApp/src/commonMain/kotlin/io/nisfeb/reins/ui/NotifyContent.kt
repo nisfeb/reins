@@ -32,9 +32,28 @@ data class NoticeContent(
 fun lastOutputLine(log: List<Pair<Long, SessionEvent>>): String? {
     val md = log.lastOrNull { ((it.second as? SessionEvent.Output)?.content is OutputContent.Text) }
         ?.let { ((it.second as SessionEvent.Output).content as OutputContent.Text).text } ?: return null
-    val line = md.lines().asReversed().map { speechText(it) }.firstOrNull { it.isNotBlank() } ?: return null
+    val line = plainLines(md).lastOrNull() ?: return null
     return if (line.length <= NOTIFY_LINE_MAX) line else line.take(NOTIFY_LINE_MAX - 1).trimEnd() + "…"
 }
+
+/** Agent text as plain lines: markdown dropped, blank lines gone. */
+fun plainLines(md: String): List<String> = md.lines().map { speechText(it) }.filter { it.isNotBlank() }
+
+/** The lines of a task result a card shows. */
+const val RESULT_LINES = 4
+
+/**
+ * A task result's text as its card shows it: plain lines without the
+ * done token, the first [RESULT_LINES] of them, "…" when there are more.
+ */
+fun taskResultText(text: String): String {
+    val lines = plainLines(text.replace(DONE_TOKEN, ""))
+    val shown = lines.take(RESULT_LINES).joinToString("\n")
+    return if (lines.size > RESULT_LINES) shown + "…" else shown
+}
+
+/** The token an agent writes when its task is complete (lib/reins +done-token). */
+const val DONE_TOKEN = "%%reins-task-done%%"
 
 /**
  * A notice as a notification. A permission request offers Allow and Deny
