@@ -51,8 +51,8 @@ In flight before this loop: v0.2.8 task status (last run, next run, session link
   - State: RELEASED in v0.2.10 (caps off until claudeCaps is set in harness.json).
 - [x] **F4. Share out.** Export a session as markdown (copy, save as file, Android share sheet), and send a single message's text to the share sheet.
   - State: RELEASED in v0.2.9 (2026-10-13).
-- [ ] **F5. Line-mode shell.** Opt-in per machine with `"shell": true` in `harness.json`, off by default. Commands only from the machine's own management ship. A harness `shell` driver runs each line in a pseudo-terminal without native modules (`script -qfc` or Python's `pty`). The client shows a clear shell badge. Shell output is never kept in the ship log beyond a short ring buffer, so typed secrets are not stored. Full terminal emulation is out of scope.
-  - State: Queued behind F3 fixes (reins-f5).
+- [x] **F5. Line-mode shell.** Opt-in per machine with `"shell": true` in `harness.json`, off by default. Commands only from the machine's own management ship. A harness `shell` driver runs each line in a pseudo-terminal without native modules (`script -qfc` or Python's `pty`). The client shows a clear shell badge. Shell output is never kept in the ship log beyond a short ring buffer, so typed secrets are not stored. Full terminal emulation is out of scope.
+  - State: RELEASED in v0.2.12 (two security review rounds; protocol 10). Off until `shell: true` and `shellControllers` are set in harness.json.
 
 ### Reliability and ops
 
@@ -76,7 +76,7 @@ In flight before this loop: v0.2.8 task status (last run, next run, session link
 - [x] **X4. Flaky harness test.** One harness test fails about one run in seven (seen in reins-f1 and reins-f2), probably timing. Find it (loop the suite with the TAP reporter until it fails) and make it deterministic.
   - State: FIXED (4be9521): the new-project kill test's stub set its trap after the first progress line; 30 clean runs.
 - [ ] **X2. Next tick off the host.** The task host is the foundation comet, so ricsul's /x/task-host shows nextTick null and the Tasks screen reads "not scheduled". Forward the host's nextTick to controllers (a fact on /tasks or the task-host watch), with a mixed-version-safe wire change.
-  - State:
+  - State: built (03d13e0) and approved; rebasing onto v0.2.12, then rehearsal and deploy.
 
 ## Summary
 
