@@ -63,8 +63,8 @@ class QueueTest {
 
     @Test
     fun queuePokesHaveTheDesksShape() {
-        assertEquals("""{"action":"send","sid":$sidJson,"text":"hi","now":false}""", queueSend(sid, "hi", emptyList(), false).toString())
-        assertEquals("""{"action":"send","sid":$sidJson,"text":"hi","now":true}""", queueSend(sid, "hi", emptyList(), true).toString())
+        assertEquals("""{"action":"send","sid":$sidJson,"text":"hi","now":false,"cid":"c1"}""", queueSend(sid, "hi", emptyList(), false, "c1").toString())
+        assertEquals("""{"action":"send","sid":$sidJson,"text":"hi","now":true,"cid":"c1"}""", queueSend(sid, "hi", emptyList(), true, "c1").toString())
         assertEquals("""{"action":"edit","sid":$sidJson,"id":"0v7","text":"b"}""", queueEdit(sid, "0v7", "b").toString())
         assertEquals("""{"action":"delete","sid":$sidJson,"id":"0v7"}""", queueDelete(sid, "0v7").toString())
         assertEquals("""{"action":"move","sid":$sidJson,"id":"0v7","to":2}""", queueMove(sid, "0v7", 2).toString())
@@ -77,6 +77,9 @@ class QueueTest {
     fun aQueueFactParses() {
         val j = Json.parseToJsonElement("""{"sid":$sidJson,"queue":[{"id":"0v7","text":"a","images":2,"at":1700000000000}]}""")
         assertEquals(sid to listOf(QueuedMsg("0v7", "a", 2, 1700000000000)), parseQueue(j))
+        // the client's id and whether it is being sent, from v0.2.16 on
+        val k = Json.parseToJsonElement("""{"sid":$sidJson,"queue":[{"id":"0v7","cid":"c1","text":"a","images":0,"at":1,"sending":true}]}""")
+        assertEquals(sid to listOf(QueuedMsg("0v7", "a", 0, 1, cid = "c1", sending = true)), parseQueue(k))
         assertEquals(null, parseQueue(Json.parseToJsonElement("""{"nope":1}""")))
     }
 
@@ -85,6 +88,7 @@ class QueueTest {
         val doPokes = mutableListOf<JsonObject>()
         val facts = MutableSharedFlow<JsonElement>(extraBufferCapacity = 16)
         var refuseQueue = false
+        var queueError: Exception? = null
         override suspend fun openSession(sid: Sid): Flow<SessionUpdate> = emptyFlow()
         override suspend fun sessionLog(sid: Sid, from: Long): List<LogEntry> = emptyList()
         override suspend fun do_(host: String, command: JsonObject) { doPokes.add(command) }
@@ -92,6 +96,7 @@ class QueueTest {
         override suspend fun devices(): List<Device> = emptyList()
         override suspend fun queueDo(body: JsonObject) {
             if (refuseQueue) throw PokeRefused("no such mark")
+            queueError?.let { throw it }
             queuePokes.add(body)
         }
         override suspend fun openQueues(): Flow<JsonElement> = facts
@@ -103,11 +108,21 @@ class QueueTest {
         val store = ReinsStore(feed, StandardTestDispatcher(testScheduler), "~zod")
         store.connectQueues(); advanceUntilIdle()
         store.sendTurn(sid, "~nec", "a"); advanceUntilIdle()
-        assertEquals(listOf(queueSend(sid, "a", emptyList(), false)), feed.queuePokes)
+        val cid = store.turnSends.value[sid]!!.last().cid
+        assertTrue(cid.isNotEmpty())
+        assertEquals(listOf(queueSend(sid, "a", emptyList(), false, cid)), feed.queuePokes)
         assertEquals(emptyList(), feed.doPokes)
-        feed.facts.emit(Json.parseToJsonElement("""{"sid":$sidJson,"queue":[{"id":"0v7","text":"a","images":0,"at":1}]}"""))
+        // the same text from another client is not this send
+        feed.facts.emit(Json.parseToJsonElement("""{"sid":$sidJson,"queue":[{"id":"0v6","cid":"other","text":"a","images":0,"at":1}]}"""))
         advanceUntilIdle()
-        assertEquals(listOf(QueuedMsg("0v7", "a", 0, 1)), store.queues.value[sid])
+        assertEquals(SendState.Acked, store.turnSends.value[sid]?.last()?.state)
+        // being sent is not queued
+        feed.facts.emit(Json.parseToJsonElement("""{"sid":$sidJson,"queue":[{"id":"0v7","cid":"$cid","text":"a","images":0,"at":1,"sending":true}]}"""))
+        advanceUntilIdle()
+        assertEquals(SendState.Acked, store.turnSends.value[sid]?.last()?.state)
+        feed.facts.emit(Json.parseToJsonElement("""{"sid":$sidJson,"queue":[{"id":"0v7","cid":"$cid","text":"a","images":0,"at":1}]}"""))
+        advanceUntilIdle()
+        assertEquals(listOf(QueuedMsg("0v7", "a", 0, 1, cid = cid)), store.queues.value[sid])
         assertEquals(SendState.Queued, store.turnSends.value[sid]?.last()?.state)
         // edits from here: edit, move, delete, send now; and send now from the composer
         store.editQueued(sid, "0v7", "a2")
@@ -116,8 +131,9 @@ class QueueTest {
         store.sendQueuedNow(sid, "0v7")
         store.sendTurn(sid, "~nec", "now!", now = true)
         advanceUntilIdle()
+        val nowCid = store.turnSends.value[sid]!!.last().cid
         assertEquals(listOf(queueEdit(sid, "0v7", "a2"), queueMove(sid, "0v7", 1), queueDelete(sid, "0v7"),
-            queueNow(sid, "0v7"), queueSend(sid, "now!", emptyList(), true)), feed.queuePokes.drop(1))
+            queueNow(sid, "0v7"), queueSend(sid, "now!", emptyList(), true, nowCid)), feed.queuePokes.drop(1))
         // an emptied queue drops the session
         feed.facts.emit(Json.parseToJsonElement("""{"sid":$sidJson,"queue":[]}"""))
         advanceUntilIdle()
@@ -229,5 +245,46 @@ class QueueTest {
         waitForIdle()
         onNodeWithText("› later  sending…").assertDoesNotExist()
         assertTrue(true)
+    }
+
+    @Test
+    fun anUnconfirmedSendLandedOnlyIfItsOwnIdIsQueued() = runTest {
+        val feed = Feed().apply { queueError = io.nisfeb.reins.reins.PokeUnconfirmed("no ack") }
+        val store = ReinsStore(feed, StandardTestDispatcher(testScheduler), "~zod", confirmDelaysMs = listOf(10, 10))
+        store.connectQueues(); advanceUntilIdle()
+        // another client's message with the same text
+        feed.facts.emit(Json.parseToJsonElement("""{"sid":$sidJson,"queue":[{"id":"0v6","cid":"other","text":"a","images":0,"at":1}]}"""))
+        advanceUntilIdle()
+        store.sendTurn(sid, "~nec", "a"); advanceUntilIdle()
+        assertEquals(SendState.Unconfirmed, store.turnSends.value[sid]?.last()?.state)
+        store.dispose()
+    }
+
+    @Test
+    fun aQueueRefusalIsShownAndNotSentAnotherWay() = runTest {
+        val feed = Feed().apply { queueError = PokeRefused("[%leaf \"reins-queue: the queue is full (20 at most)\"]") }
+        val store = ReinsStore(feed, StandardTestDispatcher(testScheduler), "~zod")
+        store.sendTurn(sid, "~nec", "a"); advanceUntilIdle()
+        assertEquals(emptyList(), feed.doPokes)
+        assertEquals(SendState.Failed, store.turnSends.value[sid]?.last()?.state)
+        assertEquals("send refused: the queue is full (20 at most)", store.problem.value)
+        feed.queueError = PokeRefused("[%leaf \"reins-queue: a message needs text or an image\"]")
+        store.editQueued(sid, "0v7", ""); advanceUntilIdle()
+        assertEquals("edit refused: a message needs text or an image", store.problem.value)
+        store.dispose()
+    }
+
+    @Test
+    fun aMessageBeingSentShowsSoAndHasNoMenu() = runComposeUiTest {
+        setContent {
+            SessionScreen(
+                title = "t", state = SessionUiState(), onSend = {}, onAnswerPermission = { _, _ -> },
+                onEnd = {}, onBack = {},
+                queued = listOf(QueuedMsg("0v1", "first", 0, 1, sending = true), QueuedMsg("0v2", "second", 0, 2)),
+            )
+        }
+        onNodeWithText("first · sending…").assertExists()
+        onNodeWithContentDescription("Queued message 1 menu").assertDoesNotExist()
+        onNodeWithContentDescription("Queued message 2 menu").assertExists()
     }
 }

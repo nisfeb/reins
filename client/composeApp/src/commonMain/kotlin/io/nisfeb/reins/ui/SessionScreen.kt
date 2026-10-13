@@ -984,7 +984,14 @@ private fun QueueChips(
                     .background(TermPanel.copy(alpha = 0.6f)).padding(horizontal = 8.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (editing == m.id) {
+                if (m.sending) {
+                    // handed to its host: no longer changed from here
+                    Text(
+                        "${queuedLabel(m)} · sending…", color = TermDim, style = MaterialTheme.typography.bodySmall,
+                        maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).padding(vertical = 4.dp),
+                    )
+                } else if (editing == m.id) {
                     BasicTextField(
                         value = draft, onValueChange = { draft = it },
                         modifier = Modifier.weight(1f),

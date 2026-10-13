@@ -517,8 +517,13 @@ fun cleanupOpts(name: String): String = buildJsonObject {
 // The controller's message queue (v0.2.16), mark `reins-queue` on our ship
 // ---------------------------------------------------------------------------
 
-/** A message waiting on our ship for its session's turn; [images] is a count. */
-data class QueuedMsg(val id: String, val text: String, val images: Int, val at: Long)
+/**
+ * A message waiting on our ship for its session's turn; [images] is a
+ * count. [cid] is the sending client's own id for it; [sending] marks the
+ * one handed to its host and not yet acked (it can no longer be changed).
+ */
+data class QueuedMsg(val id: String, val text: String, val images: Int, val at: Long,
+                     val cid: String = "", val sending: Boolean = false)
 
 private fun queueBody(action: String, sid: Sid, rest: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit): JsonObject =
     buildJsonObject {
@@ -527,8 +532,8 @@ private fun queueBody(action: String, sid: Sid, rest: kotlinx.serialization.json
         rest()
     }
 
-/** A send: queued while the session works, else delivered. [now] joins the running turn. */
-fun queueSend(sid: Sid, text: String, images: List<PendingImage>, now: Boolean): JsonObject = queueBody("send", sid) {
+/** A send: queued while the session works, else delivered. [now] joins the running turn; [cid] is ours for it. */
+fun queueSend(sid: Sid, text: String, images: List<PendingImage>, now: Boolean, cid: String): JsonObject = queueBody("send", sid) {
     put("text", text)
     if (images.isNotEmpty()) {
         put("images", JsonArray(images.map { i ->
@@ -536,6 +541,7 @@ fun queueSend(sid: Sid, text: String, images: List<PendingImage>, now: Boolean):
         }))
     }
     put("now", now)
+    put("cid", cid)
 }
 
 fun queueEdit(sid: Sid, id: String, text: String): JsonObject = queueBody("edit", sid) { put("id", id); put("text", text) }
@@ -555,6 +561,7 @@ fun parseQueue(el: JsonElement): Pair<Sid, List<QueuedMsg>>? {
     return sid to q.mapNotNull { e ->
         val m = e.obj() ?: return@mapNotNull null
         QueuedMsg(m["id"].asStr() ?: return@mapNotNull null, m["text"].asStr() ?: return@mapNotNull null,
-            m["images"].asLong()?.toInt() ?: 0, m["at"].asLong() ?: 0)
+            m["images"].asLong()?.toInt() ?: 0, m["at"].asLong() ?: 0,
+            m["cid"].asStr() ?: "", m["sending"].asBool() ?: false)
     }
 }

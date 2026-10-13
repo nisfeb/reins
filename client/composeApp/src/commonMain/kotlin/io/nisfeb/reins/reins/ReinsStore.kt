@@ -203,7 +203,7 @@ class ReinsStore(
     private val scope = CoroutineScope(job + dispatcher + handler)
 
     private fun describe(what: String, e: Throwable): String = when (e) {
-        is PokeRefused -> "$what rejected by the host"
+        is PokeRefused -> queueRefusal(e)?.let { "$what refused: $it" } ?: "$what rejected by the host"
         is PokeUnconfirmed -> "$what unconfirmed: the ship did not answer; check before trying again"
         else -> "$what failed: ${e.message ?: e::class.simpleName}"
     }
@@ -573,13 +573,16 @@ class ReinsStore(
     /** Each turn sent from here, per session, and whether the ship has it yet. */
     val turnSends: StateFlow<Map<Sid, List<TurnSend>>> = _turnSends.asStateFlow()
     private val nextSendId = java.util.concurrent.atomic.AtomicLong(1)
+    // unique to this store, so a send's cid is unique across clients
+    private val cidBase = java.util.UUID.randomUUID().toString().take(8)
 
     /** Send a turn; [now] puts it into the running turn instead of after it ("send now"). */
     fun sendTurn(sid: Sid, host: String, text: String, images: List<PendingImage> = emptyList(), now: Boolean = false) {
         if (images.isNotEmpty()) {
             _sentTurns.update { it + (sid to (it[sid].orEmpty() + SentTurn(text, images)).takeLast(MAX_SENT_TURNS)) }
         }
-        val send = TurnSend(nextSendId.getAndIncrement(), text, images, clock(), SendState.Pending)
+        val n = nextSendId.getAndIncrement()
+        val send = TurnSend(n, text, images, clock(), SendState.Pending, cid = "$cidBase.$n")
         _turnSends.update { it + (sid to (it[sid].orEmpty() + send).takeLast(MAX_SENT_TURNS)) }
         scope.launch { deliver(sid, host, send, now) }
     }
@@ -619,12 +622,13 @@ class ReinsStore(
 
     private fun setQueue(s: Sid, q: List<QueuedMsg>) {
         _queues.update { if (q.isEmpty()) it - s else it + (s to q) }
-        // a send from here now waiting there is shown there, not as "sending"
-        val texts = q.map { it.text }.toSet()
+        // a send from here now waiting there (by its id, not its text) is
+        // shown there, not as "sending"; one being sent is still sending
+        val waiting = q.filter { !it.sending && it.cid.isNotEmpty() }.map { it.cid }.toSet()
         _turnSends.update { m ->
             val sends = m[s] ?: return@update m
             m + (s to sends.map {
-                if (it.text in texts && (it.state == SendState.Pending || it.state == SendState.Acked))
+                if (it.cid in waiting && (it.state == SendState.Pending || it.state == SendState.Acked))
                     it.copy(state = SendState.Queued) else it
             })
         }
@@ -666,10 +670,18 @@ class ReinsStore(
         val from = nextExpected[sid] ?: 0L
         val state = try {
             // through our ship's queue (it queues while the session works);
-            // an older desk refuses that, and the turn goes as before
+            // an older desk refuses that, and the turn goes as before. the
+            // queue's own refusals (full, too long) are shown, not routed around
             val queued = !queueRefused && try {
-                feed.queueDo(queueSend(sid, send.text, send.images, now)); true
-            } catch (_: PokeRefused) { false }
+                feed.queueDo(queueSend(sid, send.text, send.images, now, send.cid)); true
+            } catch (e: PokeRefused) {
+                queueRefusal(e)?.let { why ->
+                    _problem.value = "send refused: $why"
+                    update(sid) { it.copy(error = "send refused: $why") }
+                    throw e
+                }
+                false
+            }
             if (!queued) feed.do_(host, sendTurn(sid, send.text, send.images))
             SendState.Acked
         } catch (c: CancellationException) {
@@ -677,7 +689,7 @@ class ReinsStore(
         } catch (_: PokeUnconfirmed) {
             val landed = confirm {
                 lastUserTurn(feed.sessionLog(sid, from).map { it.event }) == send.text ||
-                    _queues.value[sid].orEmpty().any { it.text == send.text }
+                    _queues.value[sid].orEmpty().any { it.cid == send.cid }
             }
             if (landed) SendState.Acked else SendState.Unconfirmed
         } catch (_: Exception) {
@@ -686,7 +698,7 @@ class ReinsStore(
         // the queue's fact may come before the ack: queued stays queued
         val queued = state == SendState.Acked && (
             _turnSends.value[sid]?.firstOrNull { it.id == send.id }?.state == SendState.Queued ||
-                _queues.value[sid].orEmpty().any { it.text == send.text })
+                _queues.value[sid].orEmpty().any { it.cid == send.cid && !it.sending })
         setSend(sid, send.copy(state = if (queued) SendState.Queued else state))
     }
 
@@ -1216,7 +1228,13 @@ data class TurnSend(
     val images: List<PendingImage>,
     val startedAt: Long,
     val state: SendState,
+    /** Ours for it, carried through our ship's queue, so we know our own send there. */
+    val cid: String = "",
 )
+
+/** The reason in a refusal from our ship's queue ("reins-queue: …"), if it is one. */
+fun queueRefusal(e: PokeRefused): String? =
+    Regex("reins-queue: ([^\"\\\\]+)").find(e.message.orEmpty())?.groupValues?.get(1)?.trim()
 
 /** The text of the last user turn among [events], if any. */
 fun lastUserTurn(events: List<SessionEvent>): String? =
