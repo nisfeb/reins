@@ -126,6 +126,9 @@
     !>((turn-state:reins `(list [@ud event:sur])`~[[2 t] [1 w] [0 i]]))
     %+  expect-eq  !>(`(unit ?)``|)
     !>((turn-state:reins `(list [@ud event:sur])`~[[3 [%status %running 'turn done']] [2 i] [1 w]]))
+    ::  a turn the harness marked unknown (silent too long) is unknown
+    %+  expect-eq  !>(`(unit ?)`~)
+    !>((turn-state:reins `(list [@ud event:sur])`~[[2 [%output '{"turn":"unknown"}']] [1 w]]))
   ==
 ++  test-en-harness-req-send
   =/  cmd=command:reins  [%send-turn [~zod 0v1] 'hello there' ~]

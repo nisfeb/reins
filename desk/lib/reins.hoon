@@ -1231,7 +1231,8 @@
 ::
 ::  +turn-state: whether a session has a turn in flight, from the last
 ::  turn mark its harness logged ({"turn":"working"} or {"turn":"idle"});
-::  ~ when there is none among its newest 500 entries
+::  ~ when that mark is {"turn":"unknown"} (a turn silent too long) or
+::  there is none among its newest 500 entries
 ::
 ++  turn-state
   |=  log=(list [seq=@ud =event:reins])
@@ -1243,6 +1244,7 @@
   =/  e  event.i.log
   ?:  &(?=(%output -.e) =('{"turn":"working"}' content.e))  `&
   ?:  &(?=(%output -.e) =('{"turn":"idle"}' content.e))  `|
+  ?:  &(?=(%output -.e) =('{"turn":"unknown"}' content.e))  ~
   $(log t.log, n +(n))
 ++  en-session
   |=  [s=session:reins m=(unit sess-meta:reins)]
@@ -1266,7 +1268,10 @@
       ['created' (numb:enjs:format (da-unix created.s))]
       ['active' (numb:enjs:format (da-unix active))]
       ::  a turn in flight: true, false, or null when unknown (an older
-      ::  harness says nothing: take it as working)
-      ['working' (fall (bind (turn-state log.s) |=(w=? b+w)) ~)]
+      ::  harness says nothing, or a turn went silent: take it as working)
+      ::  or the session is not running (no scan then)
+      :-  'working'
+      ?.  ?=(?(%running %starting) status.s)  ~
+      (fall (bind (turn-state log.s) |=(w=? b+w)) ~)
   ==
 --

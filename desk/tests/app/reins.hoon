@@ -2944,4 +2944,16 @@
     (do-agent /sess/~zod/0v9 [~nec %reins] %fact %reins-update !>(`update:sur`[r 0 %output '{"turn":"working"}']))
   ;<  res4=(unit (unit cage))  bind:m  (get-peek /x/sessions)
   (ex-equal !>(`(unit json)``b+&) !>((~(get by (session-row res4 r)) 'working')))
+::  a session that is not running has no turn state to show
+++  test-a-finished-session-says-no-turn-state
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid '{"turn":"working"}')])
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (status-env s-sid 'done' '')])
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/sessions)
+  (ex-equal !>(`(unit json)``~) !>((~(get by (session-row res s-sid)) 'working')))
 --
