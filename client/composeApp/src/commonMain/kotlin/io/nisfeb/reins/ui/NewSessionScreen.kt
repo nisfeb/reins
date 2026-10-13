@@ -17,6 +17,26 @@ import androidx.compose.ui.platform.testTag
 
 private fun dollars(c: Long) = "$" + (c / 100) + "." + (c % 100).toString().padStart(2, '0')
 
+/** What New Session picks for a project: machine, account, model, mode, and whether Hermes. */
+data class Preselection(val machine: MachineRank?, val account: String?, val model: String, val mode: String, val hermes: Boolean)
+
+/**
+ * The picks for [pc]: what its last session was started with (the ship's
+ * defaults), each falling back to dispatch's suggestion when it is gone:
+ * a machine no longer offering the project, an account no longer known or
+ * at its limit, Hermes where the machine has none. [fallbackMode] is the
+ * mode last chosen here.
+ */
+fun preselect(pc: ProjectChoice, dispatch: Dispatch, fallbackMode: String): Preselection {
+    val d = dispatch.defaults[pc.name]
+    val machine = pc.machines.firstOrNull { it.ship == d?.host } ?: pc.machines.firstOrNull()
+    val account = dispatch.accounts.firstOrNull { it.account == d?.account && !it.limited }?.account
+        ?: dispatch.accounts.firstOrNull()?.account
+    val sameMachine = machine != null && machine.ship == d?.host
+    val hermes = d?.agent == "hermes" && sameMachine && dispatch.hermes.any { it.ship == machine?.ship }
+    return Preselection(machine, account, d?.model?.ifBlank { null } ?: "default", d?.mode?.ifBlank { null } ?: fallbackMode, hermes)
+}
+
 /** The Hermes confirmation text, and whether a start is allowed. */
 fun hermesPrompt(s: HermesSpend): Pair<String, Boolean> {
     val today = s.todayCents ?: return "OpenRouter spend unknown on ${s.ship}; not starting." to false
@@ -71,8 +91,9 @@ fun NewSessionScreen(
             ?: return@LaunchedEffect
         preselected = true
         project = pc
-        machine = pc.machines.firstOrNull { it.ship == preselectShip } ?: pc.machines.firstOrNull()
-        account = dispatch.accounts.firstOrNull()?.account
+        val pick = preselect(pc, dispatch, mode)
+        machine = pc.machines.firstOrNull { it.ship == preselectShip } ?: pick.machine
+        account = pick.account; model = pick.model; mode = pick.mode
         hermes = false
     }
 
@@ -99,8 +120,10 @@ fun NewSessionScreen(
                 val shown = fuzzyFilter(sortProjects(dispatch.projects, lastUsed), query)
                 LazyColumn { items(shown) { pc ->
                     Row(Modifier.fillMaxWidth().clickable {
-                        project = pc; machine = pc.machines.firstOrNull()
-                        account = dispatch.accounts.firstOrNull()?.account; hermes = false
+                        // the project's last start, so starting again is one tap
+                        val pick = preselect(pc, dispatch, mode)
+                        project = pc; machine = pick.machine
+                        account = pick.account; model = pick.model; mode = pick.mode; hermes = pick.hermes
                     }.padding(vertical = 8.dp)) {
                         Text(pc.name, Modifier.weight(1f))
                         Text(relativeAge(now, activity(pc, lastUsed)),

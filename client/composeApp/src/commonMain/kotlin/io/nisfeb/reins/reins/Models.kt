@@ -238,7 +238,12 @@ data class ScaffoldHost(val ship: String, val memFreeMb: Long?)
 data class Dispatch(
     val projects: List<ProjectChoice>, val accounts: List<AccountRank>, val hermes: List<HermesSpend>,
     val scaffold: List<ScaffoldHost> = emptyList(),
+    /** Per project, what its last session was started with (a v0.2.9 ship); empty on older ones. */
+    val defaults: Map<String, ProjectDefaults> = emptyMap(),
 )
+
+/** What a project's last session was started with: machine, agent, account, model and mode ("" when unset). */
+data class ProjectDefaults(val host: String, val agent: String, val account: String, val model: String, val mode: String)
 
 /** A slash command a session offers, by name (without the slash), and what it does when known. */
 data class SessionCommand(val name: String, val description: String = "")

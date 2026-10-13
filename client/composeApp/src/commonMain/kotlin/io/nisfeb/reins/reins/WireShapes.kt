@@ -454,7 +454,13 @@ fun parseDispatch(el: JsonElement?): Dispatch {
         val ho = h as? JsonObject ?: return@mapNotNull null
         ScaffoldHost(ho["ship"].asStr() ?: return@mapNotNull null, ho["memFreeMb"].asLong())
     } ?: emptyList()
-    return Dispatch(projects, accounts, hermes, scaffold)
+    val defaults = (o["defaults"] as? JsonObject)?.mapNotNull { (project, v) ->
+        val d = v as? JsonObject ?: return@mapNotNull null
+        val host = d["host"].asStr() ?: return@mapNotNull null
+        project to ProjectDefaults(host, d["agent"].asStr() ?: "", d["account"].asStr() ?: "",
+            d["model"].asStr() ?: "", d["mode"].asStr() ?: "")
+    }?.toMap().orEmpty()
+    return Dispatch(projects, accounts, hermes, scaffold, defaults)
 }
 
 /** Session opts for a dispatched start. Null fields are left out. */
