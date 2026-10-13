@@ -70,6 +70,8 @@ import okhttp3.OkHttpClient
 
 /** Navigation targets. A simple back stack of these lives in [App]. */
 sealed interface Screen {
+    /** The desktop home: the session workspace (rail, pane, tiled panes). */
+    data object Workspace : Screen
     data object Devices : Screen
     data object Tasks : Screen
     /** [project]/[ship] preselect a project, e.g. one new-project just made. */
@@ -315,8 +317,16 @@ private fun LoggedIn(
         shareNote = results.firstNotNullOfOrNull { it.exceptionOrNull()?.message }
     }
 
-    val backStack = remember { mutableStateListOf<Screen>(Screen.Devices) }
+    val backStack = remember { mutableStateListOf<Screen>(if (isDesktopWorkspace) Screen.Workspace else Screen.Devices) }
     val screen = backStack.last()
+    // Desktop workspace: open sessions tile into resizable panes; persisted so
+    // the layout survives a restart (debounced, so a divider drag writes once).
+    var workspace by remember { mutableStateOf(WorkspaceState.fromJson(prefs.get(WORKSPACE_PREF))) }
+    androidx.compose.runtime.LaunchedEffect(workspace) {
+        kotlinx.coroutines.delay(500)
+        prefs.put(WORKSPACE_PREF, workspace.toJson())
+    }
+    var paneOpen by remember { mutableStateOf(prefs.get(PANE_OPEN_PREF) != "false") }
 
     fun push(s: Screen) { backStack.add(s) }
     fun pop() { if (backStack.size > 1) backStack.removeAt(backStack.size - 1) }
@@ -462,8 +472,19 @@ private fun LoggedIn(
     androidx.compose.runtime.LaunchedEffect(notifyPrefs) { store.notifyPrefs = notifyPrefs }
     // Only the session on screen while the window has focus stays quiet.
     val windowFocused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
-    androidx.compose.runtime.LaunchedEffect(screen, windowFocused) {
-        store.focused.value = (screen as? Screen.Session)?.sid?.takeIf { windowFocused }
+    androidx.compose.runtime.LaunchedEffect(screen, windowFocused, workspace) {
+        store.focused.value = when {
+            !windowFocused -> null
+            screen is Screen.Session -> screen.sid
+            screen is Screen.Workspace -> workspace.focused
+            else -> null
+        }
+    }
+    // A session forgotten (or gone from the ship) closes any pane showing it.
+    androidx.compose.runtime.LaunchedEffect(sessions, summaries) {
+        val known = sessions.keys + summaries.map { it.sid }
+        val gone = workspace.openSids() - known
+        if (gone.isNotEmpty()) workspace = workspace.closeAll(gone)
     }
     val running = runningCount(summaries, sessions.mapValues { it.value.status })
     androidx.compose.runtime.LaunchedEffect(running) { onRunningChanged(running) }
@@ -471,9 +492,14 @@ private fun LoggedIn(
     androidx.compose.runtime.LaunchedEffect(wanted) {
         val sid = wanted ?: return@LaunchedEffect
         openRequest.value = null
-        if ((backStack.last() as? Screen.Session)?.sid == sid) return@LaunchedEffect
         store.openExisting(sid, store.summaries.value.firstOrNull { it.sid == sid }?.events ?: 0)
-        push(Screen.Session(sid, hostOf(sid), titleOf(sid)))
+        if (isDesktopWorkspace) {
+            while (backStack.size > 1) backStack.removeAt(backStack.size - 1)   // leave any overlay
+            workspace = workspace.open(sid)
+        } else {
+            if ((backStack.last() as? Screen.Session)?.sid == sid) return@LaunchedEffect
+            push(Screen.Session(sid, hostOf(sid), titleOf(sid)))
+        }
     }
     if (showAlerts) {
         NotifySettingsDialog(
@@ -484,6 +510,45 @@ private fun LoggedIn(
     }
 
     when (val s = screen) {
+        is Screen.Workspace -> DesktopShell(
+            workspace = workspace,
+            onWorkspace = { workspace = it },
+            paneOpen = paneOpen,
+            onTogglePane = { paneOpen = !paneOpen; prefs.put(PANE_OPEN_PREF, paneOpen.toString()) },
+            // what this client saw live is newer than the ship's list (as Devices does)
+            listSessions = summaries.map { sum -> sessions[sum.sid]?.log?.let { io.nisfeb.reins.reins.turnState(it) }?.let { sum.copy(turn = it) } ?: sum },
+            onOpenSession = { sum -> store.openExisting(sum.sid, sum.events); workspace = workspace.open(sum.sid) },
+            onClearSession = { store.forget(it.sid, it.host) },
+            onClearFinished = { store.forgetFinished() },
+            onRestartSession = { sum ->
+                val i = sum.toStartInfo()
+                restart(sum.sid, sum.agentId, sum.host, sum.cwd, i.account, i.project, i.model, i.mode, sum.opts)
+            },
+            titleOf = ::titleOf,
+            waiting = { sid -> sessions[sid]?.pendingPermission != null },
+            onOpenOverlay = { push(it) },
+            onLogout = onLogout,
+            pane = { sid ->
+                SessionPane(
+                    s = Screen.Session(sid, hostOf(sid), titleOf(sid)),
+                    store = store, ourPatp = ourPatp,
+                    sessions = sessions, summaries = summaries, startInfo = startInfo,
+                    inventoryByShip = inventoryByShip, devices = devices,
+                    sentTurns = sentTurns, turnSends = turnSends, queues = queues,
+                    heldShare = heldShare, textScale = textScale,
+                    onStepText = { stepText(it) },
+                    onHeldShareConsumed = { heldShare = emptyList(); shareNote = null },
+                    pipFor = ::pipFor,
+                    restart = ::restart,
+                    onHandoff = { handoffFor = it },
+                    // a spawned session (clear, cleanup, restart) opens as a full-window
+                    // overlay for now; onPop closes this pane. ponytail: open it into the
+                    // pane instead in the polish stage.
+                    onNavigate = { push(it) },
+                    onPop = { workspace = workspace.close(sid) },
+                )
+            },
+        )
         is Screen.Devices -> {
             // each machine's inventory, for its Claude cost caps
             androidx.compose.runtime.LaunchedEffect(devices) { devices.forEach { store.refreshInventoryIfStale(it.ship) } }
@@ -711,101 +776,151 @@ private fun LoggedIn(
                 onBack = { pop() },
             )
         }
-        is Screen.Session -> {
-            val st = sessions[s.sid]
-            // the host's cost caps and spend: on entry, after each cap note, and every minute
-            val capNotes = st?.log?.count { (_, e) -> ((e as? io.nisfeb.reins.reins.SessionEvent.Output)?.content as? io.nisfeb.reins.reins.OutputContent.Note)?.text?.contains(" cap") == true } ?: 0
-            androidx.compose.runtime.LaunchedEffect(s.host, capNotes) { store.refreshInventoryIfStale(s.host, if (capNotes > 0) 0 else 60_000) }
-            androidx.compose.runtime.LaunchedEffect(s.host) {
-                while (true) { kotlinx.coroutines.delay(60_000); store.refreshInventoryIfStale(s.host) }
-            }
-            // the options the ship stored work after a restart and from any
-            // device; what this device kept at start is the fallback
-            val info = resumeInfo(summaries.firstOrNull { it.sid == s.sid }, startInfo[s.sid])
-            val resumeId = st?.let { resumeOffer(info, it.status, it.log) }
-            val summary = summaries.firstOrNull { it.sid == s.sid }
-            SessionScreen(
-                shell = (summary?.agentId ?: startInfo[s.sid]?.agent) == "shell",
-                title = sessionProject(summary?.project, startInfo[s.sid]?.project, summary?.cwd ?: info?.cwd ?: "", s.title),
-                subtitle = sessionSubtitle(summary?.agentId, s.host, info?.account, st?.model ?: info?.model),
-                state = st ?: SessionUiState(),
-                // a finished session restarts from its footer: Claude Code resumes
-                // its conversation when its id is known, anything else starts afresh
-                restartLabel = (summary?.agentId ?: "claude-code").let { agent ->
-                    restartLabel(agent, st?.status ?: "")?.let { l ->
-                        if (agent == "claude-code" && resumeId == null && st != null && claudeSessionId(st.log) == null) "Start again" else l
-                    }
-                },
-                onRestart = info?.let { i ->
-                    {
-                        restart(s.sid, summary?.agentId ?: "claude-code", i.host, i.cwd, i.account, i.project,
-                            st?.model ?: i.model, st?.mode ?: i.mode, summary?.opts ?: "")
-                    }
-                },
-                onSend = { store.sendTurn(s.sid, s.host, it) },
-                onSendWithImages = { t, imgs -> store.sendTurn(s.sid, s.host, t, imgs) },
-                sentTurns = sentTurns[s.sid].orEmpty(),
-                turnSends = turnSends[s.sid].orEmpty(),
-                onRetry = { store.retryTurn(s.sid, s.host, it.id) },
-                queued = queues[s.sid].orEmpty(),
-                onEditQueued = { id, t -> store.editQueued(s.sid, id, t) },
-                onDeleteQueued = { store.deleteQueued(s.sid, it) },
-                onMoveQueued = { id, to -> store.moveQueued(s.sid, id, to) },
-                onSendQueuedNow = { store.sendQueuedNow(s.sid, it) },
-                onSendNow = { t, imgs -> store.sendTurn(s.sid, s.host, t, imgs, now = true) },
-                incomingImages = heldShare,
-                onIncomingConsumed = { heldShare = emptyList(); shareNote = null },
-                onAnswerPermission = { reqId, allow ->
-                    store.answerPermission(s.sid, reqId, s.host, allow)
-                },
-                onSetMode = { store.setMode(s.sid, s.host, it) },
-                onHandoff = if ((summary?.agentId ?: "claude-code") == "claude-code" && info != null) {
-                    { handoffFor = s }
-                } else null,
-                cwd = info?.cwd ?: "",
-                capsLine = io.nisfeb.reins.reins.capsLine(io.nisfeb.reins.reins.claudeCaps(inventoryByShip[s.host])),
-                focusComposer = focusComposerOnOpen(s.fresh, desktop = isEnterToSendSupported),
-                textScale = textScale,
-                onTextScale = { stepText(it) },
-                onRetryStart = if (st?.startUnconfirmed == true) { { store.retryStart(s.sid) } } else null,
-                statusPip = { ConnectionPip({ pipFor(s.sid, s.host) }) },
-                knownAt = { seq -> store.eventSeenAt(s.sid, seq) },
-                activeAt = summaries.firstOrNull { it.sid == s.sid }?.active?.takeIf { it > 0 }?.let { it * 1000 },
-                details = sessionDetails(
-                    s.sid, summaries.firstOrNull { it.sid == s.sid }, startInfo[s.sid], st,
-                    devices, ourPatp, System.currentTimeMillis() / 1000,
-                ),
-                onClear = info?.let { i ->
-                    {
-                        // same project, machine, account, mode and model; a fresh conversation
-                        val agentId = summaries.firstOrNull { it.sid == s.sid }?.agentId ?: "claude-code"
-                        val sid = store.startSession(
-                            i.host, agentId, i.cwd,
-                            startOpts(i.account, i.project, st?.model ?: i.model, null, st?.mode ?: i.mode),
-                        )
-                        store.refreshSessions()
-                        pop(); push(Screen.Session(sid, i.host, "${i.project ?: agentId} @ ${shortShip(i.host)}", fresh = true))
-                    }
-                },
-                onEnd = { store.endSession(s.sid, s.host); pop() },
-                onBack = { pop() },
-                footer = {
-                    // a cleanup run offers nothing further
-                    val name = s.scaffold
-                    if (name != null && !s.cleanup) ScaffoldActions(
-                        status = st?.status ?: "",
-                        cleanupEligible = cleanupEligible(st?.log.orEmpty(), name),
-                        onStartClaude = { pop(); push(Screen.NewSession(project = name, ship = s.host)) },
-                        onCleanup = {
-                            val c = store.startSession(s.host, "new-project", "", cleanupOpts(name))
-                            pop(); push(Screen.Session(c, s.host, "clean up $name @ ${shortShip(s.host)}", scaffold = name, cleanup = true, fresh = true))
-                        },
-                    )
-                },
-            )
-        }
+        is Screen.Session -> SessionPane(
+            s = s, store = store, ourPatp = ourPatp,
+            sessions = sessions, summaries = summaries, startInfo = startInfo,
+            inventoryByShip = inventoryByShip, devices = devices,
+            sentTurns = sentTurns, turnSends = turnSends, queues = queues,
+            heldShare = heldShare, textScale = textScale,
+            onStepText = { stepText(it) },
+            onHeldShareConsumed = { heldShare = emptyList(); shareNote = null },
+            pipFor = ::pipFor,
+            restart = ::restart,
+            onHandoff = { handoffFor = it },
+            onNavigate = { push(it) },
+            onPop = { pop() },
+        )
     }
 }
+
+/**
+ * One open session: the full session screen with its store wiring. Extracted
+ * from [LoggedIn] so the desktop workspace can render several at once; the
+ * phone's back stack renders exactly one. Navigation is handed in
+ * ([onNavigate], [onPop], [restart], [onHandoff]) so the caller decides
+ * whether an action pushes a screen or opens a workspace pane.
+ */
+@Composable
+private fun SessionPane(
+    s: Screen.Session,
+    store: io.nisfeb.reins.reins.ReinsStore,
+    ourPatp: String,
+    sessions: Map<Sid, SessionUiState>,
+    summaries: List<io.nisfeb.reins.reins.SessionSummary>,
+    startInfo: Map<Sid, io.nisfeb.reins.reins.StartInfo>,
+    inventoryByShip: Map<String, List<io.nisfeb.reins.reins.AgentDesc>>,
+    devices: List<io.nisfeb.reins.reins.Device>,
+    sentTurns: Map<Sid, List<io.nisfeb.reins.reins.SentTurn>>,
+    turnSends: Map<Sid, List<io.nisfeb.reins.reins.TurnSend>>,
+    queues: Map<Sid, List<io.nisfeb.reins.reins.QueuedMsg>>,
+    heldShare: List<PendingImage>,
+    textScale: Float,
+    onStepText: (Int) -> Unit,
+    onHeldShareConsumed: () -> Unit,
+    pipFor: (Sid?, String?) -> Pip,
+    restart: (Sid, String, String, String, String?, String?, String?, String?, String) -> Unit,
+    onHandoff: (Screen.Session) -> Unit,
+    onNavigate: (Screen) -> Unit,
+    onPop: () -> Unit,
+) {
+    val st = sessions[s.sid]
+    // the host's cost caps and spend: on entry, after each cap note, and every minute
+    val capNotes = st?.log?.count { (_, e) -> ((e as? io.nisfeb.reins.reins.SessionEvent.Output)?.content as? io.nisfeb.reins.reins.OutputContent.Note)?.text?.contains(" cap") == true } ?: 0
+    androidx.compose.runtime.LaunchedEffect(s.host, capNotes) { store.refreshInventoryIfStale(s.host, if (capNotes > 0) 0 else 60_000) }
+    androidx.compose.runtime.LaunchedEffect(s.host) {
+        while (true) { kotlinx.coroutines.delay(60_000); store.refreshInventoryIfStale(s.host) }
+    }
+    // the options the ship stored work after a restart and from any
+    // device; what this device kept at start is the fallback
+    val info = resumeInfo(summaries.firstOrNull { it.sid == s.sid }, startInfo[s.sid])
+    val resumeId = st?.let { resumeOffer(info, it.status, it.log) }
+    val summary = summaries.firstOrNull { it.sid == s.sid }
+    SessionScreen(
+        shell = (summary?.agentId ?: startInfo[s.sid]?.agent) == "shell",
+        title = sessionProject(summary?.project, startInfo[s.sid]?.project, summary?.cwd ?: info?.cwd ?: "", s.title),
+        subtitle = sessionSubtitle(summary?.agentId, s.host, info?.account, st?.model ?: info?.model),
+        state = st ?: SessionUiState(),
+        // a finished session restarts from its footer: Claude Code resumes
+        // its conversation when its id is known, anything else starts afresh
+        restartLabel = (summary?.agentId ?: "claude-code").let { agent ->
+            restartLabel(agent, st?.status ?: "")?.let { l ->
+                if (agent == "claude-code" && resumeId == null && st != null && claudeSessionId(st.log) == null) "Start again" else l
+            }
+        },
+        onRestart = info?.let { i ->
+            {
+                restart(s.sid, summary?.agentId ?: "claude-code", i.host, i.cwd, i.account, i.project,
+                    st?.model ?: i.model, st?.mode ?: i.mode, summary?.opts ?: "")
+            }
+        },
+        onSend = { store.sendTurn(s.sid, s.host, it) },
+        onSendWithImages = { t, imgs -> store.sendTurn(s.sid, s.host, t, imgs) },
+        sentTurns = sentTurns[s.sid].orEmpty(),
+        turnSends = turnSends[s.sid].orEmpty(),
+        onRetry = { store.retryTurn(s.sid, s.host, it.id) },
+        queued = queues[s.sid].orEmpty(),
+        onEditQueued = { id, t -> store.editQueued(s.sid, id, t) },
+        onDeleteQueued = { store.deleteQueued(s.sid, it) },
+        onMoveQueued = { id, to -> store.moveQueued(s.sid, id, to) },
+        onSendQueuedNow = { store.sendQueuedNow(s.sid, it) },
+        onSendNow = { t, imgs -> store.sendTurn(s.sid, s.host, t, imgs, now = true) },
+        incomingImages = heldShare,
+        onIncomingConsumed = onHeldShareConsumed,
+        onAnswerPermission = { reqId, allow ->
+            store.answerPermission(s.sid, reqId, s.host, allow)
+        },
+        onSetMode = { store.setMode(s.sid, s.host, it) },
+        onHandoff = if ((summary?.agentId ?: "claude-code") == "claude-code" && info != null) {
+            { onHandoff(s) }
+        } else null,
+        cwd = info?.cwd ?: "",
+        capsLine = io.nisfeb.reins.reins.capsLine(io.nisfeb.reins.reins.claudeCaps(inventoryByShip[s.host])),
+        focusComposer = focusComposerOnOpen(s.fresh, desktop = isEnterToSendSupported),
+        textScale = textScale,
+        onTextScale = onStepText,
+        onRetryStart = if (st?.startUnconfirmed == true) { { store.retryStart(s.sid) } } else null,
+        statusPip = { ConnectionPip({ pipFor(s.sid, s.host) }) },
+        knownAt = { seq -> store.eventSeenAt(s.sid, seq) },
+        activeAt = summaries.firstOrNull { it.sid == s.sid }?.active?.takeIf { it > 0 }?.let { it * 1000 },
+        details = sessionDetails(
+            s.sid, summaries.firstOrNull { it.sid == s.sid }, startInfo[s.sid], st,
+            devices, ourPatp, System.currentTimeMillis() / 1000,
+        ),
+        onClear = info?.let { i ->
+            {
+                // same project, machine, account, mode and model; a fresh conversation
+                val agentId = summaries.firstOrNull { it.sid == s.sid }?.agentId ?: "claude-code"
+                val sid = store.startSession(
+                    i.host, agentId, i.cwd,
+                    startOpts(i.account, i.project, st?.model ?: i.model, null, st?.mode ?: i.mode),
+                )
+                store.refreshSessions()
+                onPop(); onNavigate(Screen.Session(sid, i.host, "${i.project ?: agentId} @ ${shortShip(i.host)}", fresh = true))
+            }
+        },
+        onEnd = { store.endSession(s.sid, s.host); onPop() },
+        onBack = { onPop() },
+        footer = {
+            // a cleanup run offers nothing further
+            val name = s.scaffold
+            if (name != null && !s.cleanup) ScaffoldActions(
+                status = st?.status ?: "",
+                cleanupEligible = cleanupEligible(st?.log.orEmpty(), name),
+                onStartClaude = { onPop(); onNavigate(Screen.NewSession(project = name, ship = s.host)) },
+                onCleanup = {
+                    val c = store.startSession(s.host, "new-project", "", cleanupOpts(name))
+                    onPop(); onNavigate(Screen.Session(c, s.host, "clean up $name @ ${shortShip(s.host)}", scaffold = name, cleanup = true, fresh = true))
+                },
+            )
+        },
+    )
+}
+
+/** Prefs key for the desktop workspace layout, as [WorkspaceState] JSON. */
+private const val WORKSPACE_PREF = "desktopWorkspace"
+
+/** Prefs key for whether the desktop session pane is open (default yes). */
+private const val PANE_OPEN_PREF = "desktopPaneOpen"
 
 /** Prefs key for the last permission mode picked for a new Claude Code session. */
 private const val MODE_PREF = "permissionMode"

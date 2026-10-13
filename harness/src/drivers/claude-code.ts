@@ -4,7 +4,7 @@
 import { EventEmitter } from 'node:events';
 import { query, type SDKUserMessage, type PermissionResult } from '@anthropic-ai/claude-agent-sdk';
 import { ALWAYS_OFFER, ANSWERS_OFFER, decodeAnswers, splitAlways, splitAnswers, type Driver, type DriverSession } from '../driver.js';
-import { isMode, type AgentDescriptor, type Image, type Sid } from '../envelope.js';
+import { isEffort, isMode, type AgentDescriptor, type Image, type Sid } from '../envelope.js';
 import type { Account } from '../config.js';
 import { CapTracker, type SessionSpend } from '../caps.js';
 import { unifiedDiff } from '../diff.js';
@@ -53,7 +53,12 @@ class ClaudeCodeSession implements DriverSession {
     tool: string;
   }>();
   private permSeq = 0;
-  private subagents = new Subagents(content => this.events.emit('output', { content }));
+  // onChange re-syncs the turn: a session stays working while any subagent
+  // runs, even after the main turn goes idle, and ends when the last finishes
+  private subagents = new Subagents(
+    content => this.events.emit('output', { content }),
+    () => this.setTurn(this.turning),
+  );
   // tool calls by id, so a Write's result can diff against the old file
   private toolInputs = new Map<string, { name: string; input: any }>();
   private killed = false;
@@ -94,6 +99,8 @@ class ClaudeCodeSession implements DriverSession {
       this.pendingMode = null;
       const model = this.pendingModel ?? (typeof opts.model === 'string' ? opts.model : null);
       this.pendingModel = null;
+      // reasoning effort: start-only, the SDK's Query exposes no setter
+      const effort = isEffort(opts.effort) ? opts.effort : null;
       const response = this.queryFn({
         prompt: this.input,
         options: {
@@ -108,6 +115,7 @@ class ClaudeCodeSession implements DriverSession {
                  CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' },
           ...(typeof opts.resume === 'string' ? { resume: opts.resume } : {}),
           ...(model && model !== 'default' ? { model } : {}),
+          ...(effort ? { effort } : {}),
           canUseTool: (toolName: string, input: Record<string, unknown>, o?: { suggestions?: unknown[] }) =>
             this.requestPermission(toolName, input, o?.suggestions),
         },
@@ -116,6 +124,7 @@ class ClaudeCodeSession implements DriverSession {
       this.events.emit('status', { status: 'running', detail: '' });
       this.events.emit('output', { content: JSON.stringify({ mode }) });
       if (model) this.events.emit('output', { content: JSON.stringify({ model }) });
+      if (effort) this.events.emit('output', { content: JSON.stringify({ effort }) });
       // a note from whoever started it (a handoff: where it came from)
       if (typeof opts.note === 'string' && opts.note) this.events.emit('output', { content: JSON.stringify({ note: opts.note }) });
       for await (const message of response) {
@@ -314,10 +323,13 @@ class ClaudeCodeSession implements DriverSession {
   readonly reportsTurns = true;
   private pushed = 0;
   private inTurn = false;
+  // the session is working while the main turn is in flight OR a subagent
+  // runs: a turn that dispatched Task tools is not idle until they finish
   private setTurn(working: boolean): void {
-    if (this.inTurn === working) return;
-    this.inTurn = working;
-    this.events.emit('turn', { working });
+    const eff = working || this.subagents.anyRunning();
+    if (this.inTurn === eff) return;
+    this.inTurn = eff;
+    this.events.emit('turn', { working: eff });
   }
   private waiting: SDKUserMessage[] = [];
   // the CLI sends session_state_changed (CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS):

@@ -155,6 +155,24 @@ val MODELS: List<Pair<String, String>> = listOf(
 /** The label for a model alias; unknown models show as sent. */
 fun modelLabel(model: String): String = MODELS.firstOrNull { it.first == model }?.second ?: model
 
+/**
+ * The reasoning-effort levels a Claude Code session can start with, wire value
+ * to label, in menu order; "default" sends none (the SDK's own default, high).
+ * Effort is set at start only: the Agent SDK cannot change it mid-session, so
+ * unlike the permission mode there is no live control.
+ */
+val EFFORT_LEVELS: List<Pair<String, String>> = listOf(
+    "default" to "Default",
+    "low" to "Low",
+    "medium" to "Medium",
+    "high" to "High",
+    "xhigh" to "X-High",
+    "max" to "Max",
+)
+
+/** The label for an effort level; unknown levels show as sent. */
+fun effortLabel(effort: String): String = EFFORT_LEVELS.firstOrNull { it.first == effort }?.second ?: effort
+
 /** The label for a wire mode; unknown modes show as sent. */
 fun modeLabel(mode: String): String = PERMISSION_MODES.firstOrNull { it.first == mode }?.second ?: mode
 

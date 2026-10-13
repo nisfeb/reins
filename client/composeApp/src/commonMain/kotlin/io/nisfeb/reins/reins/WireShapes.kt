@@ -493,6 +493,8 @@ fun parseDispatch(el: JsonElement?): Dispatch {
 fun startOpts(
     account: String?, project: String?, model: String?, resume: String?,
     permissionMode: String? = null,
+    /** Reasoning effort to start in (low..max); null sends none. Start-only. */
+    effort: String? = null,
     /** A line-mode shell: the harness opens one only when asked in so many words. */
     shell: Boolean = false,
 ): String = buildJsonObject {
@@ -502,6 +504,7 @@ fun startOpts(
     model?.let { put("model", it) }
     resume?.let { put("resume", it) }
     permissionMode?.let { put("permissionMode", it) }
+    effort?.let { put("effort", it) }
 }.toString()
 
 /** The Claude session id the harness logged, if any (for Resume). */

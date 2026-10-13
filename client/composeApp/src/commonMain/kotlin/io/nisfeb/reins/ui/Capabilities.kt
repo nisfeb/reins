@@ -22,3 +22,10 @@ expect val isEnterToSendSupported: Boolean
  * them. Desktop: true. Android: false, the buttons say plain allow/deny.
  */
 expect val isAltKeyShortcutSupported: Boolean
+
+/**
+ * Whether the logged-in home is the desktop workspace (rail, toggleable
+ * session pane, tiled session panes) instead of the phone's one-screen-at-a-
+ * time navigation. Desktop: true. Android: false.
+ */
+expect val isDesktopWorkspace: Boolean

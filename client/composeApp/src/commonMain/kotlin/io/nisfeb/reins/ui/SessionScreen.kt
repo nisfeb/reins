@@ -515,13 +515,11 @@ fun SessionScreen(
                 onStep = { forward -> hitIndex = stepHit(hitIndex, hits.size, forward) },
                 onClose = ::closeSearch,
             )
-            state.error?.let {
-                Surface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(it, modifier = Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 6.dp),
-                            style = MaterialTheme.typography.bodySmall)
-                        onRetryStart?.let { retry -> TextButton(onClick = retry) { Text("Retry start") } }
-                    }
+            state.error?.let { err ->
+                // dismissable per message: a new error text shows again
+                var dismissed by remember(err) { mutableStateOf(false) }
+                if (!dismissed) ErrorBanner(err, onClose = { dismissed = true }) {
+                    onRetryStart?.let { retry -> TextButton(onClick = retry) { Text("Retry start") } }
                 }
             }
             shareOut.failure.collectAsState().value?.let { msg ->

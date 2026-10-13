@@ -9,6 +9,9 @@ val FINISHED_STATUSES = setOf("done", "failed", "killed")
 /** Not finished: starting, running, or orphaned/unreachable and maybe coming back. */
 fun SessionSummary.isLive(): Boolean = status !in FINISHED_STATUSES
 
+/** A running session with a turn in flight: the agent is actively working, not idle. */
+fun SessionSummary.isWorking(): Boolean = status in RUNNING_STATUSES && turn == TurnState.Working
+
 /** The list's title: the first user turn, else the project, else the agent and machine. */
 fun SessionSummary.displayTitle(): String =
     title.takeUnless { it.isBlank() || it.trimStart().startsWith("/") }   // a slash command is no title
@@ -26,6 +29,39 @@ fun sessionStatusLabel(s: SessionSummary): String =
                 ?.get("whenIdle")?.toString() == "true"
         }.getOrDefault(false)
     ) "update pending" else s.status
+
+/** A generated title is trimmed to this many characters. */
+const val TITLE_MAX = 60
+
+/**
+ * A short generated title for a session, from its first user turn: code
+ * fences and inline markdown dropped, whitespace collapsed, the first
+ * sentence kept, trimmed to [TITLE_MAX]. A slash command or an empty turn
+ * has no summary, so it falls back to the project then the agent and machine,
+ * exactly like [displayTitle]. Client-side for now; a real model-written
+ * summary can replace the body here without touching the call sites.
+ */
+fun SessionSummary.sessionSummaryTitle(): String {
+    val raw = title.trim()
+    if (raw.isEmpty() || raw.startsWith("/")) return displayTitle()
+    val flat = raw
+        .replace(Regex("```[\\s\\S]*?```"), " ")
+        .replace(Regex("[`*_#>]"), "")
+        .replace(Regex("\\s+"), " ")
+        .trim()
+    if (flat.isEmpty()) return displayTitle()
+    // first sentence: up to a ., ! or ? that ends a word. ponytail: a title
+    // heuristic, so "e.g. x" may clip early; good enough, no sentence parser.
+    val sentence = Regex("^.*?[.!?](?=\\s|$)").find(flat)?.value?.trim() ?: flat
+    val short = if (sentence.length <= TITLE_MAX) sentence else sentence.take(TITLE_MAX - 1).trimEnd() + "…"
+    return short.ifBlank { displayTitle() }
+}
+
+/**
+ * Whether a session is waiting on the user: it has an open permission request
+ * (a question card is one too). Its row and pane get an accent border.
+ */
+fun SessionUiState.isWaiting(): Boolean = pendingPermission != null
 
 /** Sessions to follow for notifications: starting or running, and not followed yet. */
 fun toFollow(all: List<SessionSummary>, followed: Set<Sid>): List<SessionSummary> =
@@ -64,10 +100,22 @@ val FINISHED_STATUSES_ALL = setOf("done", "failed", "killed", "orphaned", "unrea
 
 /**
  * Statuses a session can be cleared from. Orphaned and unreachable are
- * not: a restarting harness resumes the one, the other may be back with
- * its host, and the ship refuses to forget either.
+ * not: they still count as live, so they are removed instead (see
+ * [REMOVABLE_STATUSES]), which carries a warning the plain clear does not.
  */
 val CLEARABLE_STATUSES = setOf("done", "failed", "killed")
+
+/**
+ * Statuses a session can be removed from while it still counts as live.
+ * Orphaned and unreachable sit in the active list because they may come
+ * back, but a host that never returns leaves them stuck with no other way
+ * out. Removing drops this controller's view of it; the ship now allows
+ * that for a mirror (see +forget). A live session we host is never here.
+ */
+val REMOVABLE_STATUSES = setOf("orphaned", "unreachable")
+
+/** Whether a row offers Remove: a live session we can only drop, not clear. */
+fun SessionSummary.canRemove(): Boolean = status in REMOVABLE_STATUSES
 
 /**
  * What a finished session's Restart says: Claude Code resumes its
