@@ -123,21 +123,23 @@ class ClaudeCodeSession implements DriverSession {
           // ends a turn, so a count of results can never drift
           this.stateEvents = true;
           const st = (message as any).state;
-          if (st === 'idle' && this.turning) {
-            this.turning = false;
-            this.pushed = 0;
-            // an inject of the turn just ended may run as a turn of its own
-            this.ownTurn = this.injectedTurn;
-            this.injectedTurn = 0;
-            this.release();
-            if (!this.turning) this.setTurn(false);
-          } else if (st === 'running' && !this.turning && this.ownTurn > 0) {
+          if (st === 'idle') this.endTurn();
+          else if (st === 'running' && !this.turning && this.ownTurn > 0) {
             // it does: an inject that came as the CLI ended the turn
             this.ownTurn = 0;
             this.turning = true;
             this.setTurn(true);
           }
           continue;
+        }
+        // a new turn after a result: not the end yet (an inject run on its
+        // own); one the CLI starts by itself (a background task ended) is working
+        if ((message.type === 'system' && (message as any).subtype === 'init') || message.type === 'assistant') {
+          this.unsettle();
+          if (message.type === 'assistant' && this.stateEvents && !this.turning) {
+            this.turning = true;
+            this.setTurn(true);
+          }
         }
         if (this.subagents.handle(message)) continue;
         if (message.type === 'system' && (message as any).subtype === 'init') {
@@ -181,7 +183,14 @@ class ClaudeCodeSession implements DriverSession {
           this.events.emit('status', { status: 'running',
             detail: ok ? 'turn done' : `turn failed: ${message.subtype}` });
           // with the CLI's state events, its idle ends the turn (above)
-          if (this.stateEvents) { void this.reportPlanUsage(response, account.id); continue; }
+          if (this.stateEvents) {
+            // the CLI waits on a background task without saying idle: the
+            // turn ends a moment after its result unless more comes
+            this.unsettle();
+            this.settle = setTimeout(() => this.endTurn(), this.settleMs);
+            void this.reportPlanUsage(response, account.id);
+            continue;
+          }
           // the next queued turn, now that this one's spend is counted, goes
           // before the idle check, so a queue never reads idle then working
           this.turning = false;
@@ -198,6 +207,7 @@ class ClaudeCodeSession implements DriverSession {
       if (this.killed) this.events.emit('status', { status: 'killed', detail: '' });
       else this.events.emit('status', { status: 'failed', detail: String(err) });
     } finally {
+      this.unsettle();
       this.subagents.stop();
       for (const { resolve, timer } of this.pendingPerms.values()) {
         clearTimeout(timer);
@@ -319,6 +329,23 @@ class ClaudeCodeSession implements DriverSession {
   private stateEvents = false;
   private injectedTurn = 0;
   private ownTurn = 0;
+  // ends the turn this long after a result when the CLI has not said idle
+  // (it waits on a background task: checked against the real CLI)
+  settleMs = 5_000;
+  private settle: NodeJS.Timeout | null = null;
+  private unsettle(): void { if (this.settle) { clearTimeout(this.settle); this.settle = null; } }
+  // the CLI's idle, or the wait after a result: the turn is over
+  private endTurn(): void {
+    this.unsettle();
+    if (!this.turning) return;
+    this.turning = false;
+    this.pushed = 0;
+    // an inject of the turn just ended may run as a turn of its own
+    this.ownTurn = this.injectedTurn;
+    this.injectedTurn = 0;
+    this.release();
+    if (!this.turning) this.setTurn(false);
+  }
   private turning = false;
   private refuse(): boolean {
     const refused = this.caps && this.spend ? this.caps.refusal(this.spend) : null;

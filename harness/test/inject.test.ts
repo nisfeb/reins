@@ -187,3 +187,44 @@ test('without the CLI state events an inject waits as a plain send', async () =>
   assert.deepEqual(seen, [true, false]);
   s.kill();
 });
+
+// v0.2.16 review: the CLI may not say idle for a while after a result (a
+// background task it waits on; checked against the real CLI, SDK 0.3.173,
+// scratchpad r4-turn-probe-*.txt). The turn then ends a moment after the
+// result (5 s; shorter here), and a turn the CLI starts by itself (the
+// background task's end) shows as working until its own end.
+test('a result with no CLI idle ends the turn after a while', async () => {
+  const got: string[] = []; const steps: Array<() => void> = [];
+  const s: any = new ClaudeCodeDriver([{ id: 'a', configDir: '/c' }],
+    scripted(got, steps, [[result], [{ type: 'assistant', message: { content: [{ type: 'text', text: 'later' }] } }, result, state('idle')]]) as any)
+    .start(sid, 'claude-code', '/tmp', '{}');
+  s.settleMs = 50;
+  const seen: boolean[] = [];
+  s.events.on('turn', ({ working }: any) => seen.push(working));
+  s.send('one'); await sleep(20);
+  steps.shift()!(); await sleep(20);
+  assert.deepEqual(seen, [true]);
+  await sleep(80);
+  assert.deepEqual(seen, [true, false]);
+  steps.shift()!(); await sleep(30);
+  assert.deepEqual(seen, [true, false, true, false]);
+  s.kill();
+});
+
+test('a new turn after a result (an inject run on its own) keeps working past the wait', async () => {
+  const got: string[] = []; const steps: Array<() => void> = [];
+  const s: any = new ClaudeCodeDriver([{ id: 'a', configDir: '/c' }],
+    scripted(got, steps, [[result, { type: 'system', subtype: 'init', session_id: 'x' }], [result], [state('idle')]]) as any)
+    .start(sid, 'claude-code', '/tmp', '{}');
+  s.settleMs = 50;
+  const seen: boolean[] = [];
+  s.events.on('turn', ({ working }: any) => seen.push(working));
+  s.send('one'); await sleep(20);
+  s.send('also', [], { inject: true });
+  steps.shift()!(); await sleep(100);
+  assert.deepEqual(seen, [true]);        // the CLI began the inject's turn
+  steps.shift()!(); await sleep(20);
+  steps.shift()!(); await sleep(20);
+  assert.deepEqual(seen, [true, false]);
+  s.kill();
+});

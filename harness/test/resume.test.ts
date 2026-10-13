@@ -284,3 +284,28 @@ test('kept sessions are marked idle: on a graceful stop and on the start that re
   assert.deepEqual(marks(b.ship), ['idle']);
   await b.harness.stop(); await b.ship.close();
 });
+
+// v0.2.16 queue: a harness that died mid-turn (no graceful stop) still
+// says idle, on its next start, for every session it kept, so the ship's
+// queue is never held by a stale working mark
+test('a crash mid-turn: the next start says idle for each kept session', async () => {
+  const { d, started } = claudeLike();
+  const file = join(stateDir(), 'sessions.json');
+  const a = await harnessWith(d, file);
+  a.ship.sendReq('r1', { action: 'start', sid, agentId: 'claude-code', cwd: '/w', opts: '{}' });
+  await sleep(80);
+  started[0].ev.emit('output', { content: JSON.stringify({ claudeSession: 'cs-9' }) });
+  a.ship.sendReq('r2', { action: 'send', sid, text: 'go' });
+  await sleep(50);
+  // no stop: the process is gone as if killed; its state file stays
+  const b = await harnessWith(claudeLike().d, file);
+  await sleep(100);
+  const marks = events(b.ship).filter(e => e.type === 'output' && e.sid.key === '0v9')
+    .map(e => JSON.parse(e.content)).filter(o => typeof o.turn === 'string').map(o => o.turn);
+  assert.deepEqual(marks, ['idle']);
+  await b.harness.stop(); await b.ship.close();
+  await a.ship.close();
+  // the first harness is still in this process: let it go now, after the
+  // check (its own stop would mark the session idle on its own ship)
+  await a.harness.stop();
+});
