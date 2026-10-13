@@ -370,7 +370,7 @@ class ReinsApi(
 
     override suspend fun sessionLog(sid: Sid, from: Long): List<LogEntry> =
         parseLogEntries(
-            conn.channel.scry("reins", "/session/${sid.controller}/${sid.key}/log/$from"),
+            conn.channel.scry("reins", "/session/${sid.controller}/${sid.key}/log/${udText(from)}"),
         )
 
     override suspend fun dispatch(): Dispatch = parseDispatch(conn.channel.scry("reins", "/dispatch"))
@@ -461,7 +461,7 @@ class ReinsApi(
         // not pile duplicate watches onto the ship (best-effort, like openTasks).
         sessionSubIds.remove(sid)?.let { dropSub(it) }
         val c = conn
-        val path = "/session/${sid.controller}/${sid.key}" + if (from > 0) "/$from" else ""
+        val path = "/session/${sid.controller}/${sid.key}" + if (from > 0) "/${udText(from)}" else ""
         val subId = c.subscribe("reins", path)
         sessionSubIds[sid] = c to subId
         return liveFacts(c)

@@ -567,3 +567,9 @@ fun parseQueue(el: JsonElement): Pair<Sid, List<QueuedMsg>>? {
             m["cid"].asStr() ?: "", m["sending"].asBool() ?: false, m["held"].asBool() ?: false)
     }
 }
+
+/**
+ * [n] as Hoon writes a @ud (1.502), as a session path or log scry must
+ * carry it: the ship reads it with `slaw %ud`, which refuses "1502".
+ */
+fun udText(n: Long): String = n.toString().reversed().chunked(3).joinToString(".").reversed()
