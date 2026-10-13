@@ -11,6 +11,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.width
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -92,7 +93,7 @@ class SessionCopyMenuTest {
         val clip = FakeClipboard()
         show(SessionUiState(), clip)
         onNode(hasSetTextAction()).performTextInput("hi **there**")
-        onNodeWithText("Send").performClick()
+        onNodeWithContentDescription("Send").performClick()
         onNodeWithText("› hi **there**", substring = true).assertIsDisplayed()
         onAllNodesWithContentDescription("Message actions")[0].performClick()
         onNodeWithText("Copy as Markdown").performClick()

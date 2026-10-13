@@ -213,7 +213,7 @@ class TurnImagesTest {
         waitForIdle()
         assertEquals(1, onAllNodesWithContentDescription("Remove image", substring = true).fetchSemanticsNodes().size)
         onNode(hasSetTextAction()).performTextInput("see")
-        onNodeWithText("Send").performClick()
+        onNodeWithContentDescription("Send").performClick()
         waitForIdle()
         assertEquals(listOf("see" to 1), sent)
         onAllNodesWithContentDescription("Remove image", substring = true).fetchSemanticsNodes().let {

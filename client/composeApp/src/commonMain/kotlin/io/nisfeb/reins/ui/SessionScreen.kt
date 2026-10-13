@@ -45,6 +45,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -670,28 +672,45 @@ private fun Composer(
                 }
             }
         }
+        // [clip] [› text, one line tall, growing to six] [send]: sized to its content
+        val canSend = field.text.isNotBlank() || images.isNotEmpty()
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.Top,
+            modifier = Modifier.fillMaxWidth().testTag("composer").padding(horizontal = 4.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.Bottom,
         ) {
-            Text("› ", color = TermAccent, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
-            BasicTextField(
-                value = field,
-                onValueChange = { field = it },
-                modifier = Modifier.weight(1f).focusRequester(focus).onPreviewKeyEvent(::onKey),
-                textStyle = MaterialTheme.typography.bodyMedium.copy(color = TermBright),
-                cursorBrush = SolidColor(TermAccent),
-                maxLines = 6,
-                // the soft keyboard's Enter inserts a newline; Send sends
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
-            )
-            TextButton(
-                onClick = pick,
-                modifier = Modifier.semantics { contentDescription = "Attach image" },
-            ) { Text("Attach") }
-            TextButton(onClick = { submit() }, enabled = field.text.isNotBlank() || images.isNotEmpty()) { Text("Send") }
+            GlyphButton(PaperclipGlyph, "Attach", enabled = true, tint = TermDim, onClick = pick)
+            Row(modifier = Modifier.weight(1f).heightIn(min = 32.dp).padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("› ", color = TermAccent, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
+                BasicTextField(
+                    value = field,
+                    onValueChange = { field = it },
+                    modifier = Modifier.weight(1f).focusRequester(focus).onPreviewKeyEvent(::onKey),
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = TermBright),
+                    cursorBrush = SolidColor(TermAccent),
+                    maxLines = 6,
+                    // the soft keyboard's Enter inserts a newline; Send sends
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
+                )
+            }
+            GlyphButton(SendGlyph, "Send", enabled = canSend, tint = TermAccent, onClick = { submit() })
         }
       }
+    }
+}
+
+/** A compact icon button, 32dp square, sized with the text scale's body line. */
+@Composable
+private fun GlyphButton(glyph: androidx.compose.ui.graphics.vector.ImageVector, label: String, enabled: Boolean,
+                        tint: Color, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier.size(32.dp).clip(RoundedCornerShape(6.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        androidx.compose.material3.Icon(glyph, contentDescription = null,
+            tint = if (enabled) tint else TermDim.copy(alpha = 0.4f), modifier = Modifier.size(20.dp))
     }
 }
 
