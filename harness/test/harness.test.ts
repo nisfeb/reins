@@ -358,3 +358,29 @@ test('/model takes only known aliases or claude-* ids, trimmed; others get a not
   assert.equal(notes.length, 2);
   await harness.stop(); await ship.close();
 });
+
+test('"/override-cap" goes to the session, and a fresh inventory goes out on request', async () => {
+  const ship = new FakeShip();
+  await ship.listen();
+  let overrides = 0;
+  const sent: string[] = [];
+  let meta = '{"caps":1}';
+  const d: Driver = { type: 'm', discover: async () => [{ id: 'm', type: 'm', name: 'M', meta }],
+    start: () => ({ events: new EventEmitter(), send(t: string) { sent.push(t); }, answerPermission() {}, kill() {},
+      overrideCap: () => { overrides++; } }) };
+  const harness = new Harness(ship.sockPath, [d], { reconnectMs: 50 });
+  await harness.start();
+  await sleep(150);
+  ship.sendReq('a', { action: 'start', sid, agentId: 'm', cwd: '/tmp', opts: '{}' });
+  await sleep(50);
+  ship.sendReq('b', { action: 'send', sid, text: '  /override-cap ' });
+  await sleep(50);
+  assert.equal(overrides, 1);
+  assert.deepEqual(sent, []);
+  meta = '{"caps":2}';
+  await harness.refreshInventory();
+  await sleep(50);
+  const inv = events(ship).filter(e => e.type === 'inventory').at(-1);
+  assert.equal(inv.agents[0].meta, '{"caps":2}');
+  await harness.stop(); await ship.close();
+});

@@ -97,6 +97,21 @@ export class Harness {
 
   fleetSets(): Record<string, string> { return this.fleet?.sets ?? {}; }
 
+  // Discover the agents again and tell the ship: an agent's meta (Claude's
+  // caps and today's spend) has moved. Coalesced to one every few seconds.
+  private invTimer: NodeJS.Timeout | null = null;
+  async refreshInventory(): Promise<void> {
+    const agents: AgentDescriptor[] = [];
+    for (const d of this.drivers) agents.push(...await d.discover());
+    this.descriptors = agents;
+    this.client.sendEvent({ type: 'inventory', agents });
+  }
+  inventoryChanged(): void {
+    if (this.invTimer) return;
+    this.invTimer = setTimeout(() => { this.invTimer = null; void this.refreshInventory(); }, 5_000);
+    this.invTimer.unref();
+  }
+
   liveSids(): Sid[] { return [...this.sessions.values()].map(l => l.sid); }
 
   // Bring back the Claude sessions a restart interrupted: the same sid,
@@ -228,6 +243,11 @@ export class Harness {
           const live = this.sessions.get(key);
           if (!live) return this.error(id, `unknown session ${key}`);
           const model = req.images.length ? null : modelCommand(req.text);
+          // "/override-cap": this session may go past its cost caps
+          if (!req.images.length && req.text.trim() === '/override-cap') {
+            if (live.session.overrideCap) return live.session.overrideCap();
+            return this.client.sendEvent({ type: 'output', sid: req.sid, content: JSON.stringify({ text: 'this agent has no cost cap' }) });
+          }
           if (model && 'note' in model) return this.client.sendEvent({ type: 'output', sid: req.sid, content: model.note });
           if (model) {
             if (live.session.setModel) return live.session.setModel(model.model);

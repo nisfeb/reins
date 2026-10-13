@@ -18,11 +18,15 @@ if (!sockPath) { console.error('set REINS_SOCKET or REINS_PIER'); process.exit(1
 
 const wanted = (process.env.REINS_DRIVERS ?? 'echo,claude-code').split(',').map(s => s.trim());
 const drivers: Driver[] = [];
+let caps: import('./caps.js').CapTracker | null = null;
 for (const name of wanted) {
   if (name === 'echo') drivers.push(new EchoDriver());
   else if (name === 'claude-code') {
     const { ClaudeCodeDriver } = await import('./drivers/claude-code.js');
-    drivers.push(new ClaudeCodeDriver(cfg.accounts));
+    const { CapTracker } = await import('./caps.js');
+    // cost caps, with the day's spend kept beside the config
+    caps = cfg.claudeCaps ? new CapTracker(cfg.claudeCaps, join(dirname(process.env.REINS_CONFIG ?? DEFAULT_PATH), 'claude-spend.json')) : null;
+    drivers.push(new ClaudeCodeDriver(cfg.accounts, undefined, caps));
   } else console.error(`unknown driver ${name}, skipping`);
 }
 
@@ -43,6 +47,7 @@ if (cfg.hermes.enabled) {
   await refreshSpend();
   setInterval(() => void refreshSpend(), 5 * 60_000).unref();
 }
+if (caps) caps.onChange = () => harness.inventoryChanged();
 await harness.start();
 console.log(`reins harness up: socket=${sockPath} drivers=${wanted.join(',')}`);
 

@@ -1,0 +1,128 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { CapTracker } from '../src/caps.js';
+import { ClaudeCodeDriver } from '../src/drivers/claude-code.js';
+import { loadConfig } from '../src/config.js';
+
+const file = () => join(mkdtempSync(join(tmpdir(), 'reins-caps-')), 'claude-spend.json');
+let clock = new Date(2026, 9, 13, 10, 0, 0);
+const now = () => clock;
+
+test('the config takes optional Claude caps', () => {
+  const p = file().replace('claude-spend.json', 'harness.json');
+  writeFileSync(p, JSON.stringify({ claudeCaps: { perDayUsd: 5, perSessionTokens: 100000, junk: 'x' } }));
+  assert.deepEqual(loadConfig(p).claudeCaps, { perDayUsd: 5, perSessionTokens: 100000 });
+  writeFileSync(p, '{}');
+  assert.equal(loadConfig(p).claudeCaps, null);
+});
+
+test('spend adds up across turns and sessions, persists privately, and resets at local midnight', () => {
+  const f = file();
+  clock = new Date(2026, 9, 13, 10, 0, 0);
+  const t = new CapTracker({ perDayUsd: 5 }, f, now);
+  t.afterTurn(t.session(), 1.25, 1000);
+  t.afterTurn(t.session(), 0.5, 500);
+  assert.deepEqual(t.today(), { usd: 1.75, tokens: 1500 });
+  assert.equal(statSync(f).mode & 0o777, 0o600);
+  // a restart reads it back
+  assert.deepEqual(new CapTracker({ perDayUsd: 5 }, f, now).today(), { usd: 1.75, tokens: 1500 });
+  clock = new Date(2026, 9, 14, 0, 0, 1);
+  assert.deepEqual(new CapTracker({ perDayUsd: 5 }, f, now).today(), { usd: 0, tokens: 0 });
+});
+
+test('80% is noted once per cap, daily once a day, session once a session', () => {
+  clock = new Date(2026, 9, 13, 10, 0, 0);
+  const t = new CapTracker({ perDayUsd: 5, perSessionUsd: 2 }, file(), now);
+  const s = t.session();
+  assert.deepEqual(t.afterTurn(s, 1.7, 0), ['80% of the session cap ($1.70 of $2.00)']);
+  assert.deepEqual(t.afterTurn(s, 0.1, 0), []);
+  const s2 = t.session();
+  assert.deepEqual(t.afterTurn(s2, 2.2, 0), ['80% of the daily cap ($4.00 of $5.00)', '100% of the session cap ($2.20 of $2.00)']);
+  assert.deepEqual(t.afterTurn(s2, 0.01, 0), []);
+  const tok = new CapTracker({ perDayTokens: 100_000 }, file(), now);
+  assert.deepEqual(tok.afterTurn(tok.session(), 0, 85_000), ['80% of the daily token cap (85.0k of 100.0k)']);
+});
+
+test('over a cap new turns are refused until the session overrides it', () => {
+  clock = new Date(2026, 9, 13, 10, 0, 0);
+  const t = new CapTracker({ perDayUsd: 5 }, file(), now);
+  const s = t.session();
+  assert.equal(t.refusal(s), null);
+  t.afterTurn(s, 5.12, 0);
+  assert.equal(t.refusal(s), 'over the daily cap ($5.12 of $5.00); send /override-cap to go on in this session');
+  assert.match(t.refusal(t.session())!, /over the daily cap/);   // every session, it is daily
+  s.overridden = true;
+  assert.equal(t.refusal(s), null);
+  assert.equal(new CapTracker({}, file(), now).refusal(new CapTracker({}, file(), now).session()), null);
+});
+
+test('the snapshot for the machine report carries caps and spend', () => {
+  clock = new Date(2026, 9, 13, 10, 0, 0);
+  const t = new CapTracker({ perDayUsd: 5, perSessionUsd: 1 }, file(), now);
+  t.afterTurn(t.session(), 1.234567, 4200);
+  assert.deepEqual(t.snapshot(), { perDayUsd: 5, perSessionUsd: 1, todayUsd: 1.234567, todayTokens: 4200, day: '2026-10-13' });
+});
+
+// the driver: a fake query that yields a result per prompt
+function turnQuery(seen: string[], cost: () => number) {
+  return ({ prompt }: any) => (async function* () {
+    let total = 0;
+    for await (const m of prompt) {
+      seen.push(m.message.content[0].text);
+      total += cost();
+      yield { type: 'result', subtype: 'success', total_cost_usd: total, usage: { input_tokens: 10, output_tokens: 10, cache_read_input_tokens: 0 } };
+    }
+  })();
+}
+
+test('the driver notes 80%, refuses a turn over the cap without killing, and goes on after /override-cap', async () => {
+  clock = new Date(2026, 9, 13, 10, 0, 0);
+  const t = new CapTracker({ perDayUsd: 1 }, file(), now);
+  const seen: string[] = [];
+  const d = new ClaudeCodeDriver([{ id: 'a', configDir: '/c' }], turnQuery(seen, () => 0.45) as any, t);
+  const s = d.start({ controller: '~zod', key: '0v1' }, 'claude-code', '/tmp', '{}');
+  const outs: any[] = []; const st: any[] = [];
+  s.events.on('output', (e: any) => outs.push(JSON.parse(e.content)));
+  s.events.on('status', (e: any) => st.push(e));
+  s.send('one'); await sleep(20);
+  s.send('two'); await sleep(20);
+  assert.ok(outs.some(o => o.note === '80% of the daily cap ($0.90 of $1.00)'));
+  s.send('three'); await sleep(20);        // $1.35: over, and this turn ran
+  s.send('four'); await sleep(20);         // refused
+  assert.deepEqual(seen, ['one', 'two', 'three']);
+  const refused = outs.find(o => o.action === 'override-cap');
+  assert.match(refused.note, /over the daily cap \(\$1\.35 of \$1\.00\)/);
+  assert.equal(st.at(-1).detail, 'turn refused: over the daily cap');
+  assert.ok(!st.some(x => x.status === 'killed' || x.status === 'failed'));
+  s.overrideCap!();
+  await sleep(10);
+  assert.ok(outs.some(o => o.note === 'cost cap overridden for this session'));
+  s.send('five'); await sleep(20);
+  assert.deepEqual(seen, ['one', 'two', 'three', 'five']);
+  s.kill();
+});
+
+test('a session started with overrideCap is not refused', async () => {
+  clock = new Date(2026, 9, 13, 10, 0, 0);
+  const t = new CapTracker({ perDayUsd: 0.01 }, file(), now);
+  t.afterTurn(t.session(), 1, 0);
+  const seen: string[] = [];
+  const s = new ClaudeCodeDriver([{ id: 'a', configDir: '/c' }], turnQuery(seen, () => 0.1) as any, t)
+    .start({ controller: '~zod', key: '0v1' }, 'claude-code', '/tmp', JSON.stringify({ overrideCap: true }));
+  s.send('go'); await sleep(20);
+  assert.deepEqual(seen, ['go']);
+  s.kill();
+});
+
+test('the claude-code descriptor carries the caps snapshot', async () => {
+  clock = new Date(2026, 9, 13, 10, 0, 0);
+  const t = new CapTracker({ perDayUsd: 5 }, file(), now);
+  const [desc] = await new ClaudeCodeDriver([{ id: 'a', configDir: '/c' }], (() => {}) as any, t).discover();
+  assert.deepEqual(JSON.parse(desc.meta), { accounts: ['a'], caps: { perDayUsd: 5, todayUsd: 0, todayTokens: 0, day: '2026-10-13' } });
+  const [plain] = await new ClaudeCodeDriver([{ id: 'a', configDir: '/c' }]).discover();
+  assert.deepEqual(JSON.parse(plain.meta), { accounts: ['a'] });
+});

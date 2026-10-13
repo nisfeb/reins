@@ -3,6 +3,7 @@
 import { chmodSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import type { Caps } from './caps.js';
 
 export interface Account { id: string; configDir: string }
 export interface Config {
@@ -13,6 +14,8 @@ export interface Config {
   hermes: { enabled: boolean; bin: string; dailyCapUsd: number; openrouterKey: string };
   // hoon-development's new-project; null disables the new-project driver
   newProject: { bin: string; root: string } | null;
+  // optional cost guardrails for Claude sessions; null when none are set
+  claudeCaps: Caps | null;
 }
 
 export const DEFAULT_PATH = join(homedir(), '.config', 'reins', 'harness.json');
@@ -29,6 +32,11 @@ export function loadConfig(path: string = DEFAULT_PATH): Config {
         .map((a: any) => ({ id: a.id, configDir: expandHome(a.configDir) }))
     : [{ id: 'default', configDir: join(homedir(), '.claude') }];
   const h = raw.hermes ?? {};
+  const cc = raw.claudeCaps && typeof raw.claudeCaps === 'object' ? raw.claudeCaps : {};
+  const caps: Caps = {};
+  for (const k of ['perSessionUsd', 'perDayUsd', 'perSessionTokens', 'perDayTokens'] as const) {
+    if (typeof cc[k] === 'number' && cc[k] > 0) caps[k] = cc[k];
+  }
   return {
     pier: typeof raw.pier === 'string' ? expandHome(raw.pier) : undefined,
     accounts,
@@ -37,6 +45,7 @@ export function loadConfig(path: string = DEFAULT_PATH): Config {
       ? { bin: expandHome(raw.fleet.bin), sets: raw.fleet.sets ?? {} } : null,
     newProject: raw.newProject && typeof raw.newProject.bin === 'string' && typeof raw.newProject.root === 'string'
       ? { bin: expandHome(raw.newProject.bin), root: expandHome(raw.newProject.root) } : null,
+    claudeCaps: Object.keys(caps).length ? caps : null,
     hermes: {
       enabled: h.enabled === true,
       bin: typeof h.bin === 'string' ? expandHome(h.bin) : 'hermes',

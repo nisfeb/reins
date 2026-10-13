@@ -6,6 +6,7 @@ import { query, type SDKUserMessage, type PermissionResult } from '@anthropic-ai
 import { ALWAYS_OFFER, ANSWERS_OFFER, decodeAnswers, splitAlways, splitAnswers, type Driver, type DriverSession } from '../driver.js';
 import { isMode, type AgentDescriptor, type Image, type Sid } from '../envelope.js';
 import type { Account } from '../config.js';
+import { CapTracker, type SessionSpend } from '../caps.js';
 import { unifiedDiff } from '../diff.js';
 import { Subagents } from '../subagents.js';
 
@@ -64,9 +65,14 @@ class ClaudeCodeSession implements DriverSession {
   // a mode asked for before the query exists; the query starts in it
   private pendingMode: string | null = null;
 
-  constructor(cwd: string, opts: string, private accounts: Account[], private queryFn: QueryFn) {
+  private spend: SessionSpend | null;
+
+  constructor(cwd: string, opts: string, private accounts: Account[], private queryFn: QueryFn,
+              private caps: CapTracker | null = null) {
     let parsed: Record<string, unknown> = {};
     try { parsed = JSON.parse(opts); } catch { /* opts optional */ }
+    this.spend = caps?.enabled ? caps.session() : null;
+    if (this.spend && parsed.overrideCap === true) this.spend.overridden = true;
     this.preamble = typeof parsed.preamble === 'string' ? parsed.preamble : '';
     void this.run(cwd, parsed);
   }
@@ -209,6 +215,13 @@ class ClaudeCodeSession implements DriverSession {
       this.lastCost = total;
     }
     this.events.emit('output', { content: JSON.stringify({ usage }) });
+    // the caps: this turn's spend counts toward the session's and the day's
+    if (this.caps && this.spend) {
+      for (const note of this.caps.afterTurn(this.spend, usage.costUsd ?? 0,
+        usage.inputTokens + usage.outputTokens + usage.cacheRead)) {
+        this.events.emit('output', { content: JSON.stringify({ note }) });
+      }
+    }
   }
 
   private toolResult(block: any, structured: any): Record<string, unknown> {
@@ -252,6 +265,13 @@ class ClaudeCodeSession implements DriverSession {
   }
 
   send(text: string, images: Image[] = []): void {
+    // over a cap: this turn is refused (a running one goes on), with a way past it
+    const refused = this.caps && this.spend ? this.caps.refusal(this.spend) : null;
+    if (refused) {
+      this.events.emit('output', { content: JSON.stringify({ note: refused, action: 'override-cap' }) });
+      this.events.emit('status', { status: 'running', detail: `turn refused: ${refused.split(' (')[0]}` });
+      return;
+    }
     const body = !this.firstSent && this.preamble ? `${this.preamble}\n\n${text}` : text;
     this.firstSent = true;
     // a turn may be images only: no empty text block then
@@ -295,6 +315,16 @@ class ClaudeCodeSession implements DriverSession {
     this.query.setPermissionMode(mode).then(
       () => this.events.emit('output', { content: JSON.stringify({ mode }) }),
       (err) => this.events.emit('output', { content: JSON.stringify({ text: `mode change failed: ${String(err)}` }) }));
+  }
+
+  // the user lets this session go past its caps
+  overrideCap(): void {
+    if (!this.spend) {
+      this.events.emit('output', { content: JSON.stringify({ text: 'this machine has no cost cap' }) });
+      return;
+    }
+    this.spend.overridden = true;
+    this.events.emit('output', { content: JSON.stringify({ note: 'cost cap overridden for this session' }) });
   }
 
   setModel(model: string): void {
@@ -388,13 +418,15 @@ function toolDiff(name: string, input: any): { diff?: string; diffTruncated?: tr
 
 export class ClaudeCodeDriver implements Driver {
   readonly type = 'claude-code';
-  constructor(private accounts: Account[], private queryFn: QueryFn = query) {}
+  constructor(private accounts: Account[], private queryFn: QueryFn = query, private caps: CapTracker | null = null) {}
   discover(): Promise<AgentDescriptor[]> {
+    // the caps and today's spend ride the meta, so clients can show them
     return Promise.resolve([{ id: 'claude-code', type: 'claude-code', name: 'Claude Code',
-      meta: JSON.stringify({ accounts: this.accounts.map(a => a.id) }) }]);
+      meta: JSON.stringify({ accounts: this.accounts.map(a => a.id),
+        ...(this.caps?.enabled ? { caps: this.caps.snapshot() } : {}) }) }]);
   }
   start(_sid: Sid, _agentId: string, cwd: string, opts: string): DriverSession {
-    return new ClaudeCodeSession(cwd, opts, this.accounts, this.queryFn);
+    return new ClaudeCodeSession(cwd, opts, this.accounts, this.queryFn, this.caps);
   }
 }
 

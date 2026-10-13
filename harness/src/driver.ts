@@ -18,6 +18,8 @@ export interface DriverSession {
   setMode?(mode: string): void;
   // switch the model of a live session ('default' clears it); absent when the agent can't
   setModel?(model: string): void;
+  // let this session go past its cost caps; absent when the agent has none
+  overrideCap?(): void;
   readonly events: EventEmitter;
 }
 
