@@ -25,6 +25,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import io.nisfeb.reins.reins.AgentDesc
 import io.nisfeb.reins.reins.Assignee
 import io.nisfeb.reins.reins.Device
+import io.nisfeb.reins.reins.Dispatch
 import io.nisfeb.reins.reins.Task
 import io.nisfeb.reins.reins.TaskHost
 import io.nisfeb.reins.reins.shortShip
@@ -77,6 +79,10 @@ fun TasksScreen(
     onSetTaskHost: (String?) -> Unit,
     onSetTick: (String?) -> Unit,
     onBack: () -> Unit,
+    /** Projects and their checkouts per machine, for the project picker and the working directory. */
+    dispatch: Dispatch? = null,
+    /** When each project was last started here, unix seconds, for recency order. */
+    lastUsed: Map<String, Long> = emptyMap(),
 ) = TerminalTheme {
     val deviceOptions = listOf(ourPatp) + devices.map { it.ship }
     val open = tasks.values.count { it.status == "open" }
@@ -120,6 +126,8 @@ fun TasksScreen(
                 AddTaskForm(
                     deviceOptions = deviceOptions,
                     inventoryByShip = inventoryByShip,
+                    dispatch = dispatch,
+                    lastUsed = lastUsed,
                     onAdd = onAdd,
                 )
                 Rule()
@@ -215,23 +223,33 @@ private fun TaskRow(
 private fun AddTaskForm(
     deviceOptions: List<String>,
     inventoryByShip: Map<String, List<AgentDesc>>,
+    dispatch: Dispatch?,
+    lastUsed: Map<String, Long>,
     onAdd: (project: String, item: String, assignee: Assignee, cwd: String) -> Unit,
 ) {
     var project by remember { mutableStateOf("") }
     var item by remember { mutableStateOf("") }
     var device by remember { mutableStateOf(deviceOptions.firstOrNull() ?: "") }
     var agent by remember { mutableStateOf("") }
-    var model by remember { mutableStateOf("") }
-    var cwd by remember { mutableStateOf("/tmp") }
+    var model by remember { mutableStateOf("default") }
+    var override by remember { mutableStateOf("") }
+    var advanced by remember { mutableStateOf(false) }
 
     val agentOptions = inventoryByShip[device]?.map { it.id } ?: emptyList()
+    // Claude Code once the machine's agents are known, unless one was picked
+    LaunchedEffect(device, agentOptions) { if (agent !in agentOptions) agent = suggestAgent(agentOptions) }
+    val known = projectCheckedOut(project, device, dispatch)
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Text("› new task", color = TermAccent, style = MaterialTheme.typography.bodyMedium)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            Field(project, { project = it }, "project", Modifier.weight(1f))
-            Field(cwd, { cwd = it }, "working directory", Modifier.weight(1f))
-        }
+        SearchPicker(
+            "project", project, { q -> projectOptions(dispatch, lastUsed, q) }, { project = it },
+            Modifier.fillMaxWidth(),
+            onPick = { p ->
+                project = p
+                suggestDevice(p, dispatch, deviceOptions)?.let { device = it }
+            },
+        )
         Field(item, { item = it }, "item", Modifier.fillMaxWidth())
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
             Picker(
@@ -239,10 +257,7 @@ private fun AddTaskForm(
                 selected = device,
                 options = deviceOptions,
                 modifier = Modifier.weight(1f),
-                onSelected = {
-                    device = it
-                    agent = ""
-                },
+                onSelected = { device = it },
             )
             Picker(
                 label = "agent",
@@ -252,23 +267,24 @@ private fun AddTaskForm(
                 onSelected = { agent = it },
             )
         }
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            Field(model, { model = it }, "model", Modifier.weight(1f))
-            Spacer(Modifier.width(8.dp))
-            OutlinedButton(
-                onClick = {
-                    onAdd(
-                        project.trim(),
-                        item.trim(),
-                        Assignee(device.trim(), agent.trim(), model.trim()),
-                        cwd.ifBlank { "/tmp" },
-                    )
-                    project = ""; item = ""; agent = ""; model = ""; cwd = "/tmp"
-                },
-                enabled = item.isNotBlank() && device.isNotBlank() && agent.isNotBlank(),
-                modifier = Modifier.padding(top = 6.dp),
-            ) { Text("Add task") }
+        SearchPicker("model", model, ::modelOptions, { model = it }, Modifier.fillMaxWidth())
+        // the working directory comes from the project's checkout; a project
+        // dispatch does not know on this machine may set one here
+        if (!known) {
+            TextButton(onClick = { advanced = !advanced }, contentPadding = PaddingValues(horizontal = 0.dp)) {
+                Text(if (advanced) "Advanced ▾" else "Advanced ▸", color = TermDim, style = MaterialTheme.typography.labelMedium)
+            }
+            if (advanced) Field(override, { override = it }, "working directory (default /tmp)", Modifier.fillMaxWidth())
         }
+        OutlinedButton(
+            onClick = {
+                onAdd(project.trim(), item.trim(), Assignee(device.trim(), agent.trim(), modelWire(model)),
+                    taskCwd(project.trim(), device, dispatch, override))
+                project = ""; item = ""; model = "default"; override = ""; advanced = false
+            },
+            enabled = item.isNotBlank() && device.isNotBlank() && agent.isNotBlank(),
+            modifier = Modifier.padding(top = 6.dp),
+        ) { Text("Add task") }
     }
 }
 

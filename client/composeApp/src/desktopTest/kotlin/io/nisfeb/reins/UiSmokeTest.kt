@@ -164,12 +164,9 @@ class UiSmokeTest {
                 onBack = {},
             )
         }
-        // Type an item, pick the agent (device defaults to ourPatp = ~zod), submit.
-        // The agent picker button shows "—" until a choice is made; clicking it
-        // opens the dropdown of agents for the selected device.
+        // Type an item and submit: the device defaults to ourPatp = ~zod and
+        // the agent to its only one, echo.
         onNodeWithText("item").performTextInput("do the thing")
-        onNodeWithText("—").performClick() // opens the (only blank) agent picker
-        onNodeWithText("echo").performClick() // selects the only agent
         onNodeWithText("Add task").performClick()
 
         assertEquals("do the thing", addedItem)

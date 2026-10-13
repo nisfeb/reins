@@ -460,6 +460,8 @@ private fun LoggedIn(
                 store.refreshInventory(null)
                 devices.forEach { store.refreshInventory(it.ship) }
             }
+            // the project picker and the working directory come from dispatch
+            androidx.compose.runtime.LaunchedEffect(Unit) { store.refreshDispatch() }
             TasksScreen(
                 tasks = tasks,
                 devices = devices,
@@ -474,6 +476,8 @@ private fun LoggedIn(
                 onSetTaskHost = { store.setTaskHost(it) },
                 onSetTick = { store.setTick(it) },
                 onBack = { pop() },
+                dispatch = dispatch,
+                lastUsed = readLastUsed(prefs),
             )
         }
         is Screen.Agents -> AgentsScreen(
