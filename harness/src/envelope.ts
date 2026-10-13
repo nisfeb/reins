@@ -21,7 +21,8 @@ export function isMode(x: unknown): x is string {
 }
 
 export type HarnessEvent =
-  | { type: 'hello'; version: 1; drivers: string[]; agents: AgentDescriptor[]; live: Sid[] }
+  | { type: 'hello'; version: 1; drivers: string[]; agents: AgentDescriptor[]; live: Sid[];
+      harness?: { version: string; sha: string; protocol: number } }
   | { type: 'inventory'; agents: AgentDescriptor[] }
   | { type: 'output'; sid: Sid; content: string }
   | { type: 'permission-request'; sid: Sid; reqId: string; tool: string; input: string }

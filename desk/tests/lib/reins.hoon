@@ -90,7 +90,7 @@
     ==
   %+  expect-eq
     !>  ^-  (unit h-event:reins)
-        `[%hello 1 ~['claude-code'] ~[[%claude-code 'claude-code' 'Claude Code' '{}']] ~]
+        `[%hello 1 ~['claude-code'] ~[[%claude-code 'claude-code' 'Claude Code' '{}']] ~ ~]
     !>  (de-h-event:reins body)
 ::
 ++  test-en-harness-req-send
@@ -1045,4 +1045,38 @@
             ['comet' s+'active']  ['at' (numb:enjs:format 1.000)]
         ==
     !>  (en-health:reins h)
+::  version handshake (v0.2.0)
+::
+++  hello-with
+  |=  harness=(unit json)
+  ^-  json
+  %-  pairs:enjs:format
+  %+  weld
+    ^-  (list [@t json])
+    :~  ['type' s+'hello']  ['version' (numb:enjs:format 1)]
+        ['drivers' [%a ~]]  ['agents' [%a ~]]  ['live' [%a ~]]
+    ==
+  ?~(harness ~ ~[['harness' u.harness]])
+++  test-de-h-event-hello-harness-version
+  =/  hv=json
+    %-  pairs:enjs:format
+    :~  ['version' s+'0.2.0']  ['sha' s+'abc1234']  ['protocol' (numb:enjs:format 9)]
+    ==
+  ;:  weld
+    %+  expect-eq
+      !>  `(unit h-event:reins)``[%hello 1 ~ ~ ~ `['0.2.0' 'abc1234' 9]]
+      !>  (de-h-event:reins (hello-with `hv))
+    ::  a bad harness object is dropped, not fatal
+    %+  expect-eq
+      !>  `(unit h-event:reins)``[%hello 1 ~ ~ ~ ~]
+      !>  (de-h-event:reins (hello-with `(pairs:enjs:format ~[['version' s+'x']])))
+  ==
+++  test-en-harness-ver
+  %+  expect-eq
+    !>  %-  pairs:enjs:format
+        :~  ['version' s+'0.2.0']  ['sha' s+'abc1234']  ['protocol' (numb:enjs:format 9)]
+        ==
+    !>  (en-harness-ver:reins ['0.2.0' 'abc1234' 9])
+++  test-protocol-is-set
+  (expect !>((gth protocol:reins 0)))
 --

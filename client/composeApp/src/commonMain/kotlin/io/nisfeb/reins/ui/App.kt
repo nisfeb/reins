@@ -15,6 +15,9 @@ import io.nisfeb.reins.reins.ReinsApi
 import io.nisfeb.reins.reins.SessionUiState
 import io.nisfeb.reins.reins.Sid
 import io.nisfeb.reins.reins.NotifyPrefs
+import io.nisfeb.reins.reins.CLIENT_PROTOCOL
+import io.nisfeb.reins.reins.CLIENT_VERSION
+import io.nisfeb.reins.reins.versionWarnings
 import io.nisfeb.reins.reins.cleanupOpts
 import io.nisfeb.reins.reins.displayTitle
 import io.nisfeb.reins.reins.newProjectOpts
@@ -143,6 +146,7 @@ private fun LoggedIn(
 
     val devices by store.devices.collectAsState()
     val selfHealth by store.selfHealth.collectAsState()
+    val deviceInfo by store.deviceInfo.collectAsState()
     val inventoryByShip by store.inventoryByShip.collectAsState()
     val sessions by store.sessions.collectAsState()
     val dispatch by store.dispatch.collectAsState()
@@ -244,6 +248,9 @@ private fun LoggedIn(
             devices = devices,
             localAgents = inventoryByShip[ourPatp],
             selfHealth = selfHealth,
+            selfHarness = deviceInfo?.selfHarness,
+            versionLine = "client $CLIENT_VERSION · protocol $CLIENT_PROTOCOL · ship protocol ${deviceInfo?.protocol ?: "?"}",
+            versionWarnings = deviceInfo?.let { versionWarnings(ourPatp, it) }.orEmpty(),
             onRefresh = { store.refreshDevices() },
             onRefreshSessions = { store.refreshSessions() },
             onAddDevice = { store.addDevice(it) },

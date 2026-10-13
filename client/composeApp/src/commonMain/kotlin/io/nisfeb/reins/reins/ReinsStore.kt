@@ -154,6 +154,10 @@ class ReinsStore(
     /** This ship's own machine health, from its harness; null until reported. */
     val selfHealth: StateFlow<Health?> = _selfHealth.asStateFlow()
 
+    private val _deviceInfo = MutableStateFlow<DeviceInfo?>(null)
+    /** `/x/devices` whole, for the version banner; null until first read. */
+    val deviceInfo: StateFlow<DeviceInfo?> = _deviceInfo.asStateFlow()
+
     // Confined to [scope], like the other cross-call maps.
     private val healthAlerts = HealthAlerts()
 
@@ -443,6 +447,7 @@ class ReinsStore(
     private fun applyDevices(info: DeviceInfo) {
         _devices.value = info.devices
         _selfHealth.value = info.self
+        _deviceInfo.value = info
         val now = clock() / 1000
         val statuses = info.devices.associate { it.ship to healthStatus(it.online, it.harness, it.health, now) } +
             (controller to healthStatus(true, "unknown", info.self, now))

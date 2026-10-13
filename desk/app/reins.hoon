@@ -7,7 +7,7 @@
 /-  reins
 /+  lib=reins, default-agent, dbug
 |%
-+$  versioned-state  $%(state-0 state-1 state-2 state-3 state-4 state-5 state-6)
++$  versioned-state  $%(state-0 state-1 state-2 state-3 state-4 state-5 state-6 state-7)
 +$  state-0
   $:  %0
       allow=(set ship)
@@ -124,10 +124,31 @@
       own=host-report:reins
       reports=(map ship host-report:reins)
   ==
+::  state-7: each ship's desk protocol and harness version (v0.2.0), ours
+::  included, right after the tag so the rest is state-6's tail as is
++$  state-7
+  $:  %7
+      versions=(map ship version-info:reins)
+      health=(map ship health:reins)
+      meta=(map sid:reins sess-meta:reins)
+      allow=(set ship)
+      harness=?(%up %down)
+      inventory=(list agent-desc:reins)
+      hosted=(map sid:reins session:reins)
+      devices=(map ship device:reins)
+      mirrored=(map sid:reins session:reins)
+      pending=(map @uv [=ship sid=(unit sid:reins) deadline=@da])
+      task-host=(unit ship)
+      tick=(unit @dr)
+      tasks=(map task-id:reins task:reins)
+      tick-timer=(unit @da)
+      own=host-report:reins
+      reports=(map ship host-report:reins)
+  ==
 +$  card  card:agent:gall
 --
 %-  agent:dbug
-=|  state-6
+=|  state-7
 =*  state  -
 ^-  agent:gall
 =<
@@ -152,8 +173,10 @@
     on-init
   =/  spin=(list card)  [%pass /lick %arvo %l %spin /'reins.sock']~
   =.  state
-    ?:  ?=(%6 -.u.old)  u.old
-    :-  %6
+    ?:  ?=(%7 -.u.old)  u.old
+    :-  %7
+    :-  ~
+    ?:  ?=(%6 -.u.old)  +.u.old
     :-  ~
     ?:  ?=(%5 -.u.old)  +.u.old
     =/  s4=state-4
@@ -189,14 +212,15 @@
       ==
     ==
     [~ +.s4]
-  ::  older states never watched /report or /health: subscribe on every
-  ::  known device
+  ::  older states never watched /report, /health or /version: subscribe
+  ::  on every known device
+  =/  known  ~(tap in ~(key by devices))
   =/  rewatch=(list card)
-    %+  weld
-      ?:  ?=(?(%3 %4 %5 %6) -.u.old)  ~
-      (turn ~(tap in ~(key by devices)) watch-report:hc)
-    ?:  ?=(%6 -.u.old)  ~
-    (turn ~(tap in ~(key by devices)) watch-health:hc)
+    ;:  weld
+      ?:(?=(?(%3 %4 %5 %6 %7) -.u.old) ~ (turn known watch-report:hc))
+      ?:(?=(?(%6 %7) -.u.old) ~ (turn known watch-health:hc))
+      ?:(?=(%7 -.u.old) ~ (turn known watch-version:hc))
+    ==
   ::  re-arm the periodic loop across the upgrade. for %0/%2 this rests the
   ::  tracked deadline (if any) and waits afresh — exactly one timer. a %1 ship
   ::  that armed /tick without tracking its deadline (a private intermediate
@@ -292,6 +316,11 @@
     :_  this
     ?~  h  ~
     [%give %fact ~ %reins-health !>(u.h)]~
+  ::
+      [%version ~]
+    ?>  (allowed:hc src.bowl)
+    :_  this
+    [%give %fact ~ %reins-version !>(own-version:hc)]~
   ==
 ++  on-leave  on-leave:def
 ++  on-peek
@@ -308,7 +337,7 @@
           %+  turn  ~(tap by devices)
           |=  [s=ship d=device:reins]
           [s online.d harness.d]
-        health
+        [health versions]
   ::
       [%x %sessions ~]
     =/  all  (weld ~(tap by hosted) ~(tap by mirrored))
@@ -487,8 +516,11 @@
       %+  weld
         ?:  (~(has by wex.bowl) [[%rep (scot %p u.who) ~] u.who %reins])  ~
         ~[(watch-report:hc u.who)]
-      ?:  (~(has by wex.bowl) [[%hel (scot %p u.who) ~] u.who %reins])  ~
-      ~[(watch-health:hc u.who)]
+      %+  weld
+        ?:  (~(has by wex.bowl) [[%hel (scot %p u.who) ~] u.who %reins])  ~
+        ~[(watch-health:hc u.who)]
+      ?:  (~(has by wex.bowl) [[%ver (scot %p u.who) ~] u.who %reins])  ~
+      ~[(watch-version:hc u.who)]
     ::
         %kick
       `this(devices (~(put by devices) u.who [%.n %unknown]))
@@ -536,6 +568,25 @@
         %watch-ack
       ?~  p.sign  `this
       ((slog leaf+"reins: {(scow %p u.who)} has no /health (old desk?)" ~) `this)
+    ==
+  ::
+      [%ver @ ~]
+    =/  who  (slaw %p i.t.wire)
+    ?~  who  `this
+    ?+    -.sign  `this
+        %fact
+      ?.  =(%reins-version p.cage.sign)  `this
+      ?.  (~(has by devices) u.who)  `this  ::  in-flight fact after disallow
+      `this(versions (~(put by versions) u.who !<(version-info:reins q.cage.sign)))
+    ::
+        %kick
+      ?.  (~(has by devices) u.who)  `this
+      :_  this
+      [%pass [%ver-retry i.t.wire ~] %arvo %b %wait (add now.bowl ~s10)]~
+    ::
+        %watch-ack
+      ?~  p.sign  `this
+      ((slog leaf+"reins: {(scow %p u.who)} has no /version (old desk?)" ~) `this)
     ==
   ==
 ::
@@ -591,6 +642,13 @@
     ?.  (~(has by devices) u.who)  `this
     ?:  (~(has by wex.bowl) [[%hel i.t.wire ~] u.who %reins])  `this
     [[(watch-health:hc u.who)]~ this]
+  ?:  ?=([%ver-retry @ ~] wire)
+    ?.  ?=([%behn %wake *] sign)  `this
+    =/  who  (slaw %p i.t.wire)
+    ?~  who  `this
+    ?.  (~(has by devices) u.who)  `this
+    ?:  (~(has by wex.bowl) [[%ver i.t.wire ~] u.who %reins])  `this
+    [[(watch-version:hc u.who)]~ this]
   ?:  ?=([%tick ~] wire)
     ?.  ?=([%behn %wake *] sign)  `this
     ?^  error.sign
@@ -699,6 +757,19 @@
   |=  who=ship
   ^-  card
   [%pass [%hel (scot %p who) ~] %agent [who %reins] %watch /health]
+::  +watch-version: subscribe to a device's /version
+::
+++  watch-version
+  |=  who=ship
+  ^-  card
+  [%pass [%ver (scot %p who) ~] %agent [who %reins] %watch /version]
+::  +own-version: our desk protocol (always this desk's) and our harness's
+::  version as its last hello gave it
+::
+++  own-version
+  ^-  version-info:reins
+  =/  v  (~(get by versions) our.bowl)
+  [protocol:lib ?~(v ~ harness.u.v)]
 ::  +fact-inventory: push inventory to /inventory watchers
 ::
 ++  fact-inventory
@@ -735,12 +806,17 @@
       %hello
     =.  harness    %up
     =.  inventory  agents.hello.u.hev
+    =.  versions   (~(put by versions) our.bowl [protocol:lib harness.hello.u.hev])
     =/  live-set  (~(gas in *(set sid:reins)) live.hello.u.hev)
     ::  reconcile: the daemon is the source of truth for live processes
     =/  all  ~(tap by hosted)
     =|  cards=(list card)
     |-
-    ?~  all  [[fact-inventory cards] state]
+    ?~  all
+      :_  state
+      :+  fact-inventory
+        [%give %fact ~[/version] %reins-version !>(own-version)]
+      cards
     =/  s  q.i.all
     =/  was-live  ?=(?(%starting %running %orphaned) status.s)
     =/  is-live   (~(has in live-set) sid.s)
@@ -795,12 +871,14 @@
       :~  [%pass [%inv (scot %p ship.act) ~] %agent [ship.act %reins] %leave ~]
           [%pass [%rep (scot %p ship.act) ~] %agent [ship.act %reins] %leave ~]
           [%pass [%hel (scot %p ship.act) ~] %agent [ship.act %reins] %leave ~]
+          [%pass [%ver (scot %p ship.act) ~] %agent [ship.act %reins] %leave ~]
       ==
     :_  %_  state
           allow    (~(del in allow) ship.act)
           devices  (~(del by devices) ship.act)
           reports  (~(del by reports) ship.act)
           health   (~(del by health) ship.act)
+          versions  (~(del by versions) ship.act)
         ==
     %+  weld  leave
     ^-  (list card)
@@ -820,7 +898,9 @@
         ?:((~(has by wex.bowl) [[%inv who ~] ship.act %reins]) ~ ~[inv])
       %+  weld
         ?:((~(has by wex.bowl) [[%rep who ~] ship.act %reins]) ~ ~[(watch-report ship.act)])
-      ?:((~(has by wex.bowl) [[%hel who ~] ship.act %reins]) ~ ~[(watch-health ship.act)])
+      %+  weld
+        ?:((~(has by wex.bowl) [[%hel who ~] ship.act %reins]) ~ ~[(watch-health ship.act)])
+      ?:((~(has by wex.bowl) [[%ver who ~] ship.act %reins]) ~ ~[(watch-version ship.act)])
     ?:  (~(has by devices) ship.act)  [cards state]
     [cards state(devices (~(put by devices) ship.act [%.n %unknown]))]
   ::

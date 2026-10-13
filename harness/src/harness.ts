@@ -8,6 +8,7 @@ import { basename } from 'node:path';
 import { Fleet } from './fleet.js';
 import { DeferredSession } from './deferred.js';
 import type { AgentDescriptor, ShipRequest, Sid } from './envelope.js';
+import { harnessVersion, type HarnessVersion } from './version.js';
 
 interface Live { sid: Sid; session: DriverSession }
 
@@ -20,6 +21,7 @@ export class Harness {
   private fleet: Fleet | null;
 
   private cfgPath?: string;
+  private version: HarnessVersion | null = null;
 
   constructor(sockPath: string, private drivers: Driver[],
               opts: { reconnectMs?: number; cfg?: Config; cfgPath?: string; pier?: string } = {}) {
@@ -44,6 +46,7 @@ export class Harness {
         this.agentIndex.set(a.id, d);
       }
     }
+    this.version = await harnessVersion();
     this.reporter.start();
     if (this.fleet) for (const s of await this.fleet.releaseStale()) console.log(`[harness] released stale claim on ${s}`);
     await this.client.start();
@@ -75,6 +78,7 @@ export class Harness {
       drivers: this.drivers.map(d => d.type),
       agents: this.descriptors,
       live: this.liveSids(),
+      ...(this.version ? { harness: this.version } : {}),
     });
     this.reporter.sendAll();
   }

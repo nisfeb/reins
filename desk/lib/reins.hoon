@@ -10,6 +10,11 @@
 +$  admin    admin:reins
 +$  task-do      task-do:reins
 +$  task-update  task-update:reins
+::  +protocol: this desk's protocol version, bumped with any change to the
+::  ship <-> harness or ship <-> client protocol. a harness reports the one
+::  it expects; the client compares both with its own.
+::
+++  protocol  9
 ::
 ++  en-env
   |=  [id=@t kind=@t body=json]
@@ -141,7 +146,7 @@
     =/  lv  (~(get by m) 'live')
     ?.  ?=([~ %a *] lv)  ~
     =/  live  (murn p.u.lv de-sid)
-    `[%hello u.num drivers agents live]
+    `[%hello u.num drivers agents live (de-harness-ver (fall (~(get by m) 'harness') ~))]
   ::
       %'inventory'
     =/  ags  (~(get by m) 'agents')
@@ -178,6 +183,26 @@
     ?:  |(?=(~ ki) ?=(~ bo))  ~
     %+  bind  (de-report (need ki) (need bo))
     |=(r=report:reins [%report r])
+  ==
+::  +de-harness-ver: a hello's harness object; ~ when missing or bad
+::
+++  de-harness-ver
+  |=  jon=json
+  ^-  (unit harness-ver:reins)
+  ?.  ?=([%o *] jon)  ~
+  =/  ve  (so-at p.jon 'version')
+  =/  sh  (so-at p.jon 'sha')
+  =/  pr  (nu-at p.jon 'protocol')
+  ?:  |(?=(~ ve) ?=(~ sh) ?=(~ pr))  ~
+  `[(need ve) (need sh) (need pr)]
+::
+++  en-harness-ver
+  |=  h=harness-ver:reins
+  ^-  json
+  %-  pairs:enjs:format
+  :~  ['version' s+version.h]
+      ['sha' s+sha.h]
+      ['protocol' (numb:enjs:format protocol.h)]
   ==
 ::  +en-harness-req: command → req body for the harness
 ::
@@ -938,12 +963,15 @@
     ~[['type' [%s 'removed']] ['id' [%s (scot %uv id.u)]]]
   ==
 ::  +en-devices: /x/devices scry body. each device, and this ship as
-::  self, carries its latest health (null until its harness reports one)
+::  self, carries its latest health (null until its harness reports one),
+::  its harness's version and its desk protocol (null until known); the
+::  top level carries this desk's protocol.
 ::
 ++  en-devices
   |=  $:  our=ship
           devs=(list [=ship online=? harness=?(%up %down %unknown)])
           health=(map ship health:reins)
+          versions=(map ship version-info:reins)
       ==
   ^-  json
   =/  hl
@@ -951,23 +979,35 @@
     ^-  json
     =/  h  (~(get by health) s)
     ?~(h ~ (en-health u.h))
+  =/  hv
+    |=  s=ship
+    ^-  json
+    =/  v  (~(get by versions) s)
+    ?~  v  ~
+    ?~(harness.u.v ~ (en-harness-ver u.harness.u.v))
   %-  pairs:enjs:format
-  :~  :-  'devices'
+  :~  ['protocol' (numb:enjs:format protocol)]
+      :-  'devices'
       :-  %a
       %+  turn  devs
       |=  [=ship online=? harness=?(%up %down %unknown)]
       ^-  json
+      =/  v  (~(get by versions) ship)
       %-  pairs:enjs:format
       :~  ['ship' [%s (scot %p ship)]]
           ['online' [%b online]]
           ['harness' [%s `@t`harness]]
           ['health' (hl ship)]
+          ['protocol' ?~(v ~ (numb:enjs:format protocol.u.v))]
+          ['harnessVersion' (hv ship)]
       ==
     ::
       :-  'self'
       %-  pairs:enjs:format
       :~  ['ship' [%s (scot %p our)]]
           ['health' (hl our)]
+          ['protocol' (numb:enjs:format protocol)]
+          ['harnessVersion' (hv our)]
       ==
   ==
 ::  +start-meta: a session's start options from its opts JSON; any

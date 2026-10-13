@@ -55,8 +55,18 @@
 +$  update  [=sid seq=@ud =event]
 +$  device  [online=? harness=?(%up %down %unknown)]
 ::  parsed harness → ship messages (lick payload bodies)
+::  harness=~ from a harness older than v0.2.0
 +$  hello
-  [version=@ud drivers=(list @t) agents=(list agent-desc) live=(list sid)]
+  $:  version=@ud  drivers=(list @t)  agents=(list agent-desc)  live=(list sid)
+      harness=(unit harness-ver)
+  ==
+::  version handshake (v0.2.0): what a harness says of itself: its
+::  package version, its checkout's short sha, and the desk protocol it
+::  expects (lib/reins +protocol)
++$  harness-ver  [version=@t sha=@t protocol=@ud]
+::  a ship's desk protocol and its harness's version (~ until its harness
+::  says hello). fact on /version, mark %reins-version
++$  version-info  [protocol=@ud harness=(unit harness-ver)]
 +$  h-event
   $%  [%hello =hello]
       [%inventory agents=(list agent-desc)]

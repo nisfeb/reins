@@ -18,6 +18,7 @@
 /=  command-mark  /mar/reins/command
 /=  do-mark  /mar/reins/do
 /=  health-mark  /mar/reins/health
+/=  version-mark  /mar/reins/version
 |%
 ::  state-2-replica: structural copy of app/reins.hoon's state-2 (its mold is
 ::  internal), built here and fed to +on-load via the soft-cast path.
@@ -101,8 +102,28 @@
       own=host-report:sur
       reports=(map ship host-report:sur)
   ==
+::  state-7-replica: state-7 adds each ship's protocol and harness version
++$  state-7-replica
+  $:  %7
+      versions=(map ship version-info:sur)
+      health=(map ship health:sur)
+      meta=(map sid:sur sess-meta:sur)
+      allow=(set ship)
+      harness=?(%up %down)
+      inventory=(list agent-desc:sur)
+      hosted=(map sid:sur session:sur)
+      devices=(map ship device:sur)
+      mirrored=(map sid:sur session:sur)
+      pending=(map @uv [ship=ship sid=(unit sid:sur) deadline=@da])
+      task-host=(unit ship)
+      tick=(unit @dr)
+      tasks=(map task-id:sur task:sur)
+      tick-timer=(unit @da)
+      own=host-report:sur
+      reports=(map ship host-report:sur)
+  ==
 ::  the agent's current state
-+$  state-now  state-6-replica
++$  state-now  state-7-replica
 ::  state-3-replica: state-3 as it was stored, with the old project shape.
 +$  state-3-replica
   $:  %3
@@ -1239,6 +1260,151 @@
   ;:  weld
     (expect-eq:test !>(*health:sur) !>($:vale))
     (expect-eq:test !>(a-health) !>((vale a-health)))
+    (expect-eq:test !>(%.n) !>(-:(mule |.((vale 42)))))
+  ==
+::  version handshake (v0.2.0)
+::
+++  hello-env
+  |=  harness=(unit json)
+  ^-  @t
+  %-  en:json:html
+  %-  pairs:enjs:format
+  :~  ['v' [%n '1']]  ['id' s+'h1']  ['kind' s+'event']
+      :-  'body'
+      %-  pairs:enjs:format
+      %+  weld
+        ^-  (list [@t json])
+        :~  ['type' s+'hello']  ['version' (numb:enjs:format 1)]
+            ['drivers' [%a ~]]  ['agents' [%a ~]]  ['live' [%a ~]]
+        ==
+      ?~(harness ~ ~[['harness' u.harness]])
+  ==
+++  a-harness-json
+  ^-  json
+  %-  pairs:enjs:format
+  :~  ['version' s+'0.2.0']  ['sha' s+'abc1234']  ['protocol' (numb:enjs:format 9)]
+  ==
+++  watches-ver-nec
+  |=  c=card
+  ^-  ?
+  ?.  ?=([%pass * %agent [@ %reins] %watch [%version ~]] c)  |
+  &(=([%ver '~nec' ~] p.c) =(~nec ship.q.c))
+::  state-6 -> state-7: everything kept, versions empty, /version watched
+++  test-load-6-adds-versions
+  =/  st6=state-6-replica
+    :*  %6  (malt ~[[~nec a-health]])  ~  ~  %up  ~  ~  (malt ~[[~nec [& %up]]])
+        ~  ~  ~  ~  ~  ~  *host-report:sur  ~
+    ==
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  caz=(list card)  bind:m  (do-load reins-agent `!>(st6))
+  ;<  sav=vase         bind:m  get-save
+  =/  st  (saved sav)
+  ;<  ~  bind:m  (ex-equal !>(*(map ship version-info:sur)) !>(versions.st))
+  ;<  ~  bind:m  (ex-equal !>((malt ~[[~nec a-health]])) !>(health.st))
+  ;<  ~  bind:m  (ex-equal !>(|) !>((lien caz watches-hel-nec)))
+  (ex-equal !>(&) !>((lien caz watches-ver-nec)))
+::  a hello records our harness's version and facts /version
+++  test-hello-records-harness-version
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  caz=(list card)  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (hello-env `a-harness-json)])
+  =/  want=version-info:sur  [protocol:lib `['0.2.0' 'abc1234' 9]]
+  ;<  ~  bind:m
+    %+  ex-equal  !>(&)
+    !>  %+  lien  caz
+        |=  c=card
+        ?.  ?=([%give %fact [[%version ~] ~] %reins-version *] c)  |
+        =(want !<(version-info:sur q.cage.p.c))
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(`(unit version-info:sur)``want) !>((~(get by versions:(saved sav)) ~zod)))
+  ::  an older harness's hello clears it
+  ;<  *  bind:m  (do-arvo /lick [%lick %soak /'reins.sock' %reins (hello-env ~)])
+  ;<  sav2=vase  bind:m  get-save
+  (ex-equal !>(`(unit version-info:sur)``[protocol:lib ~]) !>((~(get by versions:(saved sav2)) ~zod)))
+::  an allowed ship watching /version gets our protocol at once
+++  test-version-watch-replays
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  *                bind:m  (do-poke %noun !>([%allow ~nec]))
+  ;<  caz=(list card)  bind:m  ((do-as ~nec) (do-watch /version))
+  ?>  ?=([[%give %fact ~ %reins-version *] ~] caz)
+  (ex-equal !>(`version-info:sur`[protocol:lib ~]) !>(!<(version-info:sur q.cage.p.i.caz)))
+++  test-version-watch-refuses-stranger
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  (ex-fail ((do-as ~bus) (do-watch /version)))
+::  /x/devices: our protocol on top and in self, each device's protocol
+::  and harness version once its /version facts
+++  test-devices-scry-versions
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  caz=(list card)  bind:m  (do-poke %noun !>([%watch-device ~nec]))
+  ;<  ~                bind:m  (ex-equal !>(&) !>((lien caz watches-ver-nec)))
+  ;<  *  bind:m
+    (do-agent /ver/~nec [~nec %reins] %fact %reins-version !>(`version-info:sur`[8 `['0.1.9' 'def5678' 8]]))
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (hello-env `a-harness-json)])
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/devices)
+  =/  d  (devices-json res)
+  =/  pn  (numb:enjs:format protocol:lib)
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``pn) !>((~(get by d) 'protocol')))
+  =/  ds  (~(got by d) 'devices')
+  ?>  ?=([%a [%o *] ~] ds)
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``[%n '8']) !>((~(get by p.i.p.ds) 'protocol')))
+  =/  dv  (~(got by p.i.p.ds) 'harnessVersion')
+  ?>  ?=([%o *] dv)
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``[%s 'def5678']) !>((~(get by p.dv) 'sha')))
+  =/  self  (~(got by d) 'self')
+  ?>  ?=([%o *] self)
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``pn) !>((~(get by p.self) 'protocol')))
+  =/  sv  (~(got by p.self) 'harnessVersion')
+  ?>  ?=([%o *] sv)
+  (ex-equal !>(`(unit json)``[%s '0.2.0']) !>((~(get by p.sv) 'version')))
+::  a device not yet heard from has null protocol and harness version
+++  test-devices-scry-null-versions
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/devices)
+  =/  ds  (~(got by (devices-json res)) 'devices')
+  ?>  ?=([%a [%o *] ~] ds)
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``~) !>((~(get by p.i.p.ds) 'protocol')))
+  (ex-equal !>(`(unit json)``~) !>((~(get by p.i.p.ds) 'harnessVersion')))
+::  a nacked /version (an old desk) retries on the next inventory fact; a
+::  kick retries on a timer; disallow forgets the device's versions
+++  test-version-retries-and-disallow
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
+  ;<  caz=(list card)  bind:m  (do-agent /ver/~nec [~nec %reins] %kick ~)
+  ;<  ~  bind:m  (ex-equal !>(|) !>((lien caz watches-ver-nec)))
+  ;<  caz2=(list card)  bind:m  (do-arvo /ver-retry/~nec [%behn %wake ~])
+  ;<  ~  bind:m  (ex-equal !>(&) !>((lien caz2 watches-ver-nec)))
+  ;<  *  bind:m  (do-agent /ver/~nec [~nec %reins] %watch-ack `[leaf+"no version"]~)
+  ;<  caz3=(list card)  bind:m
+    (do-agent /inv/~nec [~nec %reins] %fact %reins-inventory !>(`inventory-update:sur`[%up ~]))
+  ;<  ~  bind:m  (ex-equal !>(&) !>((lien caz3 watches-ver-nec)))
+  ;<  sav0=vase  bind:m  get-save
+  =/  st0  (saved sav0)
+  ;<  *  bind:m  (do-load reins-agent `!>(st0(versions (malt ~[[~nec [8 ~]]]))))
+  ;<  *  bind:m  (jab-bowl |=(b=bowl:gall b(src ~zod)))
+  ;<  *  bind:m  (do-poke %noun !>([%disallow ~nec]))
+  ;<  sav=vase  bind:m  get-save
+  (ex-equal !>(*(map ship version-info:sur)) !>(versions:(saved sav)))
+++  test-version-mark-default-sample-validates
+  =/  vale  noun:~(grab version-mark *version-info:sur)
+  ;:  weld
+    (expect-eq:test !>(*version-info:sur) !>($:vale))
+    (expect-eq:test !>(`version-info:sur`[9 `['a' 'b' 9]]) !>((vale [9 `['a' 'b' 9]])))
     (expect-eq:test !>(%.n) !>(-:(mule |.((vale 42)))))
   ==
 --

@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import io.nisfeb.reins.reins.AgentDesc
 import io.nisfeb.reins.reins.Device
 import io.nisfeb.reins.reins.Health
+import io.nisfeb.reins.reins.HarnessVersion
 import io.nisfeb.reins.reins.HealthLevel
 import io.nisfeb.reins.reins.HealthStatus
 import io.nisfeb.reins.reins.healthLine
@@ -78,6 +79,12 @@ fun DevicesScreen(
     onRefreshSessions: () -> Unit = {},
     /** This ship's own machine health, for the "this machine" row. */
     selfHealth: Health? = null,
+    /** This ship's harness version, for the "this machine" row. */
+    selfHarness: HarnessVersion? = null,
+    /** "client 0.2.0 · ship protocol 9", shown under the tabs. */
+    versionLine: String? = null,
+    /** Version mismatches; a non-empty list shows the "update needed" banner. */
+    versionWarnings: List<String> = emptyList(),
 ) {
     var newShip by remember { mutableStateOf("") }
     var tab by remember { mutableStateOf(0) }
@@ -110,6 +117,20 @@ fun DevicesScreen(
                     Text(it, modifier = Modifier.padding(12.dp))
                 }
             }
+            if (versionWarnings.isNotEmpty()) {
+                Card(
+                    colors = androidx.compose.material3.CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    ),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                ) {
+                    Column(Modifier.padding(12.dp)) {
+                        Text("Update needed", fontWeight = FontWeight.SemiBold)
+                        versionWarnings.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+                    }
+                }
+            }
             TabRow(selectedTabIndex = tab) {
                 Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Sessions (${sessions.size})") })
                 Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Devices (${devices.size})") })
@@ -117,6 +138,13 @@ fun DevicesScreen(
             if (tab == 0) {
                 SessionsList(sessions, onOpenSession)
                 return@Column
+            }
+            versionLine?.let {
+                Text(
+                    it, style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                )
             }
             // Add-device affordance.
             Row(
@@ -143,6 +171,7 @@ fun DevicesScreen(
                         ourPatp = ourPatp,
                         agents = localAgents,
                         health = selfHealth,
+                        version = selfHarness,
                         onClick = { onSelectDevice(ourPatp) },
                     )
                 }
@@ -155,10 +184,12 @@ fun DevicesScreen(
 }
 
 @Composable
-private fun LocalDeviceRow(ourPatp: String, agents: List<AgentDesc>?, health: Health?, onClick: () -> Unit) {
+private fun LocalDeviceRow(
+    ourPatp: String, agents: List<AgentDesc>?, health: Health?, version: HarnessVersion?, onClick: () -> Unit,
+) {
     val harness = if (agents != null) "up" else "unknown"
     MachineCard(
-        ship = ourPatp, detail = "this machine", harness = harness, health = health,
+        ship = ourPatp, detail = "this machine", harness = harness, health = health, version = version,
         status = healthStatus(true, harness, health, System.currentTimeMillis() / 1000),
         onClick = onClick,
     )
@@ -168,6 +199,7 @@ private fun LocalDeviceRow(ourPatp: String, agents: List<AgentDesc>?, health: He
 private fun DeviceRow(device: Device, onClick: () -> Unit) {
     MachineCard(
         ship = device.ship, detail = null, harness = device.harness, health = device.health,
+        version = device.harnessVersion,
         status = healthStatus(device.online, device.harness, device.health, System.currentTimeMillis() / 1000),
         onClick = onClick,
     )
@@ -177,6 +209,7 @@ private fun DeviceRow(device: Device, onClick: () -> Unit) {
 @Composable
 private fun MachineCard(
     ship: String, detail: String?, harness: String, health: Health?, status: HealthStatus, onClick: () -> Unit,
+    version: HarnessVersion? = null,
 ) {
     Card(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
@@ -194,6 +227,14 @@ private fun MachineCard(
                     healthLine(it),
                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace),
                     modifier = Modifier.padding(start = 24.dp, top = 6.dp),
+                )
+            }
+            version?.let {
+                Text(
+                    "harness ${it.version} ${it.sha} · protocol ${it.protocol}",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 24.dp, top = 2.dp),
                 )
             }
             if (status.level == HealthLevel.Red || status.level == HealthLevel.Amber) {

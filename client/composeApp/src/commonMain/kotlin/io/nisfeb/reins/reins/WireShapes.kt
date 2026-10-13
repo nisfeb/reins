@@ -233,9 +233,23 @@ fun parseDeviceInfo(el: JsonElement): DeviceInfo {
         Device(
             ship, d["online"].let { (it as? JsonPrimitive)?.content?.toBooleanStrictOrNull() } ?: false,
             d["harness"].asStr() ?: "unknown", parseHealth(d["health"]),
+            d["protocol"].asLong(), parseHarnessVersion(d["harnessVersion"]),
         )
     }
-    return DeviceInfo(devices, parseHealth(o["self"].obj()?.get("health")))
+    val self = o["self"].obj()
+    return DeviceInfo(
+        devices, parseHealth(self?.get("health")),
+        o["protocol"].asLong(), parseHarnessVersion(self?.get("harnessVersion")),
+    )
+}
+
+/** A harness version object; null when missing, null or malformed. */
+fun parseHarnessVersion(el: JsonElement?): HarnessVersion? {
+    val h = el.obj() ?: return null
+    return HarnessVersion(
+        h["version"].asStr() ?: return null, h["sha"].asStr() ?: return null,
+        h["protocol"].asLong() ?: return null,
+    )
 }
 
 /** A health object; null when missing, null or malformed. */

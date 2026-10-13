@@ -22,12 +22,24 @@ data class Health(
     val pierMb: Long, val uptimeS: Long, val comet: String, val at: Long,
 )
 
-/** A device the controller can reach. From `/x/devices`; [health] null until it reports. */
-@Serializable
-data class Device(val ship: String, val online: Boolean, val harness: String, val health: Health? = null)
+/**
+ * A device the controller can reach. From `/x/devices`; [health] null until
+ * it reports, [protocol] (its desk's) and [harnessVersion] null until known
+ * or from an older desk.
+ */
+data class Device(
+    val ship: String, val online: Boolean, val harness: String, val health: Health? = null,
+    val protocol: Long? = null, val harnessVersion: HarnessVersion? = null,
+)
 
-/** `/x/devices` whole: the devices, and this ship's own health. */
-data class DeviceInfo(val devices: List<Device>, val self: Health? = null)
+/**
+ * `/x/devices` whole: the devices, this ship's own health, its desk
+ * [protocol] and its harness's version (nulls from an older ship).
+ */
+data class DeviceInfo(
+    val devices: List<Device>, val self: Health? = null,
+    val protocol: Long? = null, val selfHarness: HarnessVersion? = null,
+)
 
 /** An agent advertised by a harness. From `/x/inventory`. */
 @Serializable
