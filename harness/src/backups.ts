@@ -76,12 +76,15 @@ export class BackupsSession implements DriverSession {
   private out(o: unknown) { this.events.emit('output', { content: JSON.stringify(o) }); }
   private end(status: 'done' | 'failed', detail: string) { this.events.emit('status', { status, detail }); }
 
-  private async list(cfg: BackupsConfig): Promise<Backup[]> {
+  // strict (for prune): a partial listing (ssh dropped, timed out) must not
+  // decide what gets deleted; only du's own exit 1 (no match, one unreadable
+  // entry) keeps what it printed
+  private async list(cfg: BackupsConfig, strict = false): Promise<Backup[]> {
     try {
       return parseBackups((await this.run('ssh', ssh(cfg, LIST_COMMAND), { timeout: 60_000 })).stdout);
     } catch (e: any) {
-      // du exits non-zero when nothing matches, or for one unreadable entry: keep what it printed
-      if (typeof e?.stdout === 'string') return parseBackups(e.stdout);
+      const duOnly = e?.code === 1 && !e?.killed && !e?.signal;
+      if (typeof e?.stdout === 'string' && (!strict || duOnly)) return parseBackups(e.stdout);
       throw e;
     }
   }
@@ -92,7 +95,7 @@ export class BackupsSession implements DriverSession {
     if (action !== 'list' && action !== 'prune') return this.end('failed', `unknown backups action ${JSON.stringify(action)}`);
     this.events.emit('status', { status: 'running', detail: `backups: ${action}` });
     try {
-      const backups = await this.list(cfg);
+      const backups = await this.list(cfg, action === 'prune');
       if (action === 'list') {
         this.out({ backups });
         return this.end('done', `${backups.length} backups`);

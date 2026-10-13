@@ -114,3 +114,21 @@ test('the backups agent is advertised only where harness.json sets it up', async
   const agents = await new BackupsDriver(cfg).discover();
   assert.deepEqual(agents.map(a => a.id), ['backups']);
 });
+
+test('a prune never acts on a listing cut short by ssh; du exit 1 still counts', async () => {
+  const fail = (code: number, extra: object = {}): Run => async (_cmd, args) => {
+    if (args.at(-1)?.startsWith('du ')) throw Object.assign(new Error('ssh'), { code, stdout: du, ...extra });
+    calls.push(['rm', ...args]);
+    return { stdout: '' };
+  };
+  const calls: string[][] = [];
+  const dropped = collect(new BackupsSession(JSON.stringify({ action: 'prune' }), cfg, fail(255)));
+  const timedOut = collect(new BackupsSession(JSON.stringify({ action: 'prune' }), cfg, fail(1, { killed: true })));
+  await sleep(20);
+  assert.equal(calls.length, 0);
+  assert.equal(dropped.status.at(-1).status, 'failed');
+  assert.equal(timedOut.status.at(-1).status, 'failed');
+  collect(new BackupsSession(JSON.stringify({ action: 'prune' }), cfg, fail(1)));
+  await sleep(20);
+  assert.equal(calls.length, 1); // du's own exit 1 keeps what it printed
+});
