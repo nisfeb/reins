@@ -37,12 +37,19 @@ fun HandoffDialog(
     progress: HandoffProgress?,
     onGo: (toHost: String, toCwd: String, toAccount: String) -> Unit,
     onDismiss: () -> Unit,
+    /** A machine's own Claude accounts (from its inventory), null when not known. */
+    accountsOf: (String) -> List<String>? = { null },
+    /** Restart the source session after a failed handoff stopped it; null hides it. */
+    onRestartSource: (() -> Unit)? = null,
 ) {
     // the session's own machine is always a choice (an account switch there)
     val targets = handoffTargets(project, dispatch).let { t -> if (t.none { it.first == host }) t + (host to "") else t }
-    val accounts = (listOfNotNull(account) + dispatch?.accounts.orEmpty().map { it.account }).distinct()
     var toHost by remember { mutableStateOf(host) }
+    // the target's own accounts when its inventory says; else every account known
+    val accounts = accountsOf(toHost)?.ifEmpty { null }
+        ?: (listOfNotNull(account) + dispatch?.accounts.orEmpty().map { it.account }).distinct()
     var toAccount by remember { mutableStateOf(account ?: accounts.firstOrNull() ?: "") }
+    if (toAccount !in accounts && accounts.isNotEmpty()) toAccount = accounts.first()
     val running = progress is HandoffProgress.Step
     val refusal = handoffRefusal(project, dispatch, host, account, toHost, toAccount)
     AlertDialog(
@@ -78,6 +85,21 @@ fun HandoffDialog(
                 onGo(toHost, cwd, toAccount)
             }) { Text("Hand off") }
         },
-        dismissButton = { TextButton(enabled = !running, onClick = onDismiss) { Text("Close") } },
+        dismissButton = {
+            Row {
+                if ((progress as? HandoffProgress.Failed)?.stopped == true && onRestartSource != null) {
+                    TextButton(onClick = onRestartSource) { Text("Restart it") }
+                }
+                TextButton(enabled = !running, onClick = onDismiss) { Text("Close") }
+            }
+        },
     )
+}
+
+/** The accounts a machine's claude-code agent advertises in its meta, `{"accounts":[...]}`; null when unknown. */
+fun claudeAccounts(agents: List<io.nisfeb.reins.reins.AgentDesc>?): List<String>? {
+    val meta = agents?.firstOrNull { it.id == "claude-code" }?.meta ?: return null
+    val o = runCatching { kotlinx.serialization.json.Json.parseToJsonElement(meta) as? kotlinx.serialization.json.JsonObject }.getOrNull()
+    return (o?.get("accounts") as? kotlinx.serialization.json.JsonArray)
+        ?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
 }

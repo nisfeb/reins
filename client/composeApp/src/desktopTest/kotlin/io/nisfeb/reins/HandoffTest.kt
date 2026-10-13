@@ -73,13 +73,17 @@ class HandoffDialogTest {
         var went: Triple<String, String, String>? = null
         setContent {
             io.nisfeb.reins.ui.HandoffDialog(project = "personal/p", host = "~bus", account = "claude1", dispatch = dispatch,
-                progress = null, onGo = { h, cwd, a -> went = Triple(h, cwd, a) }, onDismiss = {})
+                progress = null, onGo = { h, cwd, a -> went = Triple(h, cwd, a) }, onDismiss = {},
+                accountsOf = { ship -> if (ship == "~nec") listOf("nec-only") else null })
         }
         // already there: refused until something changes
         onNodeWithText("it is already there", substring = true).assertExists()
         onNodeWithText("~nec").performClick()
+        // the target's own accounts, from its inventory
+        onNodeWithText("nec-only").performClick()
+        onNodeWithText("claude2").assertDoesNotExist()
         onNodeWithText("Hand off").performClick()
-        assertEquals(Triple("~nec", "/home/n/p", "claude1"), went)
+        assertEquals(Triple("~nec", "/home/n/p", "nec-only"), went)
     }
 
     @Test
@@ -88,11 +92,22 @@ class HandoffDialogTest {
             io.nisfeb.reins.reins.HandoffProgress.Step("sending it to ~nec (2 of 5)"))
         setContent {
             io.nisfeb.reins.ui.HandoffDialog(project = "personal/p", host = "~bus", account = "claude1", dispatch = dispatch,
-                progress = progress, onGo = { _, _, _ -> }, onDismiss = {})
+                progress = progress, onGo = { _, _, _ -> }, onDismiss = {}, onRestartSource = {})
         }
         onNodeWithText("sending it to ~nec (2 of 5)").assertExists()
-        progress = io.nisfeb.reins.reins.HandoffProgress.Failed("reading the transcript on ~bus: no transcript /x")
+        progress = io.nisfeb.reins.reins.HandoffProgress.Failed("reading the transcript on ~bus: no transcript /x", stopped = true)
         waitForIdle()
         onNodeWithText("reading the transcript on ~bus: no transcript /x").assertExists()
+        onNodeWithText("Restart it").assertExists()
+    }
+}
+
+class ClaudeAccountsTest {
+    @Test
+    fun accountsComeFromTheClaudeAgentsMeta() {
+        assertEquals(listOf("claude1", "claude2"), io.nisfeb.reins.ui.claudeAccounts(listOf(
+            io.nisfeb.reins.reins.AgentDesc("claude-code", "claude-code", "Claude Code", """{"accounts":["claude1","claude2"]}"""))))
+        assertNull(io.nisfeb.reins.ui.claudeAccounts(null))
+        assertNull(io.nisfeb.reins.ui.claudeAccounts(listOf(io.nisfeb.reins.reins.AgentDesc("echo", "echo", "Echo", "{}"))))
     }
 }

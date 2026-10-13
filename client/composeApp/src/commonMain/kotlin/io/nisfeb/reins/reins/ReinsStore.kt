@@ -7,6 +7,8 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
@@ -733,6 +735,7 @@ class ReinsStore(
     fun handoff(r: HandoffRequest): Job = scope.launch {
         fun step(t: String) { _handoff.value = HandoffProgress.Step(t) }
         val helpers = mutableListOf<Pair<Sid, String>>()
+        var stopped = false
         try {
             step("finding the Claude session")
             val claude = r.claudeSession ?: claudeSessionOf(r.sid) ?: throw HandoffFailed("no Claude session id to hand off")
@@ -740,6 +743,7 @@ class ReinsStore(
             if (status in RUNNING_STATUSES) {
                 step("stopping it on ${shortShip(r.host)}")
                 feed.do_(r.host, endSession(r.sid))
+                stopped = true
                 awaitStatus(r.sid, "stopping it", STEP_MS) { it in TERMINAL }
             }
             if (r.host == r.toHost) {
@@ -768,23 +772,38 @@ class ReinsStore(
                 }.toString())
                 helpers += im to r.toHost
                 awaitStatus(im, sending, STEP_MS) { it == "running" || it == "done" }
-                // one at a time, in order: each waits for the ship's ack
-                chunks.forEachIndexed { i, c -> step("$sending (${i + 1} of ${chunks.size})"); feed.do_(r.toHost, sendTurn(im, c)) }
+                // one at a time, in order: each waits for the ship's ack, or times out
+                chunks.forEachIndexed { i, c ->
+                    step("$sending (${i + 1} of ${chunks.size})")
+                    withTimeoutOrNull(CHUNK_MS) { feed.do_(r.toHost, sendTurn(im, c)) }
+                        ?: throw HandoffFailed("$sending: chunk ${i + 1} of ${chunks.size} was not answered")
+                }
                 awaitStatus(im, sending, STEP_MS) { it == "done" }
             }
             step("starting it on ${shortShip(r.toHost)}")
             val note = "handed off from ${shortShip(r.host)}/${r.account ?: "default"}"
             val new = startSession(r.toHost, "claude-code", r.toCwd,
                 withNote(startOpts(r.toAccount, r.project, r.model, claude, r.mode), note))
-            helpers.forEach { (h, host) -> forget(h, host) }
             refreshSessions()
             _handoff.value = HandoffProgress.Done(new, r.toHost)
         } catch (c: CancellationException) {
             throw c
-        } catch (e: HandoffFailed) {
-            _handoff.value = HandoffProgress.Failed(e.message ?: "handoff failed")
         } catch (e: Exception) {
-            _handoff.value = HandoffProgress.Failed(describe("handoff", e))
+            val why = if (e is HandoffFailed) e.message ?: "handoff failed" else describe("handoff", e)
+            _handoff.value = HandoffProgress.Failed(
+                if (stopped) "$why. The session was stopped on ${shortShip(r.host)}; restart it to go on there." else why,
+                stopped = stopped)
+        } finally {
+            // the helpers' logs hold the transcript: clear them however it ended
+            withContext(NonCancellable) {
+                for ((h, host) in helpers) {
+                    if (_sessions.value[h]?.status !in TERMINAL) {
+                        runCatching { feed.do_(host, endSession(h)) }
+                        withTimeoutOrNull(10_000) { _sessions.map { it[h]?.status }.first { it in TERMINAL } }
+                    }
+                    forget(h, host)
+                }
+            }
         }
     }
 
@@ -1044,6 +1063,9 @@ class ReinsStore(
 
         // how long one handoff step may take before it counts as unanswered
         const val STEP_MS = 120_000L
+
+        // how long one transcript chunk may wait for its ack
+        const val CHUNK_MS = 60_000L
     }
 }
 

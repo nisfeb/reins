@@ -316,7 +316,21 @@ private fun LoggedIn(
                 ))
             },
             onDismiss = { handoffFor = null; store.clearHandoff() },
+            // each target's own Claude accounts, from its inventory's claude-code meta
+            accountsOf = { ship -> claudeAccounts(inventoryByShip[if (ship == ourPatp) ourPatp else ship]) },
+            onRestartSource = {
+                handoffFor = null; store.clearHandoff()
+                val st = sessions[hs.sid]
+                restart(hs.sid, "claude-code", info.host, info.cwd, info.account, info.project,
+                    st?.model ?: info.model, st?.mode ?: info.mode, sum?.opts ?: "")
+            },
         )
+        // the targets' inventories, for their accounts
+        androidx.compose.runtime.LaunchedEffect(hs.sid) {
+            io.nisfeb.reins.reins.handoffTargets(info?.project, dispatch).forEach { (ship, _) ->
+                store.refreshInventory(if (ship == ourPatp) null else ship)
+            }
+        }
     }
     // Android back walks the app's own stack; only home lets it leave the app.
     // Screens with steps of their own (New session's project pick) handle it first.

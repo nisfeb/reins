@@ -995,9 +995,42 @@ class ReinsStoreTest {
         val ex = feed.sidOf(feed.started("handoff-export")!!.second)
         feed.feed.emit(SessionUpdate(ex, 0, SessionEvent.Status("failed", "no transcript /x")))
         runCurrent()   // not advanceUntilIdle: that would run out each step's timeout
-        assertEquals(HandoffProgress.Failed("reading the transcript on ~bus: no transcript /x"), store.handoffProgress.value)
+        assertEquals(HandoffProgress.Failed("reading the transcript on ~bus: no transcript /x", stopped = false), store.handoffProgress.value)
         assertNull(feed.started("handoff-import"))
         assertNull(feed.started("claude-code"))
+        // the failed helper is cleared too: its log holds the transcript
+        assertTrue(feed.sent.any { it.second["action"]?.toString() == "\"forget-session\"" })
+        store.dispose()
+    }
+
+    @Test
+    fun aFailureAfterStoppingTheSessionSaysSoAndClearsLiveHelpers() = runTest {
+        val feed = HandoffFeed()
+        val store = newStore(feed)
+        // the session runs
+        store.openExisting(sid)
+        runCurrent()
+        feed.feed.emit(SessionUpdate(sid, 0, SessionEvent.Status("running", "")))
+        runCurrent()
+        store.handoff(HandoffRequest(sid, "~bus", "/w/a/p", "claude1", "personal/p", null, null,
+            toHost = "~nec", toCwd = "/home/n/p", toAccount = "claude1", claudeSession = "cs-1"))
+        runCurrent()
+        assertTrue(feed.sent.any { it.second["action"]?.toString() == "\"end-session\"" })
+        feed.feed.emit(SessionUpdate(sid, 1, SessionEvent.Status("killed", "")))
+        runCurrent()
+        val ex = feed.sidOf(feed.started("handoff-export")!!.second)
+        feed.feed.emit(SessionUpdate(ex, 0, SessionEvent.Output(OutputContent.Raw("""{"handoffChunk":{"i":0,"n":1,"data":"AAA"}}"""))))
+        feed.feed.emit(SessionUpdate(ex, 1, SessionEvent.Output(OutputContent.Raw("""{"handoffReady":{"n":1,"sha256":"abc","bytes":3}}"""))))
+        feed.feed.emit(SessionUpdate(ex, 2, SessionEvent.Status("done", "")))
+        runCurrent()
+        val im = feed.sidOf(feed.started("handoff-import")!!.second)
+        feed.feed.emit(SessionUpdate(im, 0, SessionEvent.Status("failed", "project missing on this machine: /home/n/p")))
+        runCurrent()
+        val p = store.handoffProgress.value as HandoffProgress.Failed
+        assertTrue(p.stopped)
+        assertTrue("stopped" in p.text, p.text)
+        // both helpers (export done, import failed) are forgotten
+        assertEquals(2, feed.sent.count { it.second["action"]?.toString() == "\"forget-session\"" })
         store.dispose()
     }
 }

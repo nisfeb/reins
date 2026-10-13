@@ -22,7 +22,8 @@ data class HandoffRequest(
 
 sealed interface HandoffProgress {
     data class Step(val text: String) : HandoffProgress
-    data class Failed(val text: String) : HandoffProgress
+    /** [stopped]: the source session was stopped for the handoff and is not running now. */
+    data class Failed(val text: String, val stopped: Boolean = false) : HandoffProgress
     data class Done(val sid: Sid, val host: String) : HandoffProgress
 }
 
