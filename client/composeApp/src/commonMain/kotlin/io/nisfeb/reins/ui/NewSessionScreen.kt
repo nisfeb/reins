@@ -89,6 +89,8 @@ fun NewSessionScreen(
     var mode by remember { mutableStateOf(initialMode) }
     var model by remember { mutableStateOf("default") }
     var modelOpen by remember { mutableStateOf(false) }
+    var effort by remember { mutableStateOf("default") }
+    var effortOpen by remember { mutableStateOf(false) }
     var project by remember { mutableStateOf<ProjectChoice?>(null) }
     var machine by remember { mutableStateOf<MachineRank?>(null) }
     var account by remember { mutableStateOf<String?>(null) }
@@ -189,6 +191,20 @@ fun NewSessionScreen(
                     }
                 }
                 Spacer(Modifier.height(12.dp))
+                // reasoning effort, start-only: the SDK can't change it mid-session
+                Text("Effort", style = MaterialTheme.typography.titleSmall)
+                Box {
+                    OutlinedButton(
+                        onClick = { effortOpen = true },
+                        modifier = Modifier.semantics { contentDescription = "Effort" },
+                    ) { Text(effortLabel(effort)) }
+                    DropdownMenu(expanded = effortOpen, onDismissRequest = { effortOpen = false }) {
+                        EFFORT_LEVELS.forEach { (value, label) ->
+                            DropdownMenuItem(text = { Text(label) }, onClick = { effort = value; effortOpen = false })
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
                 Text("Permission mode", style = MaterialTheme.typography.titleSmall)
                 // wraps rather than running off a narrow screen or large text
                 FlowRow {
@@ -203,7 +219,7 @@ fun NewSessionScreen(
                 if (m == null) return@Button
                 if (useHermes) confirm = spend
                 else if (useShell) { onProjectUsed(p.name); onStart(m.ship, "shell", m.path, startOpts(null, p.name, null, null, shell = true)) }
-                else { onProjectUsed(p.name); onStart(m.ship, "claude-code", m.path, startOpts(account, p.name, model.takeIf { it != "default" }, null, mode)) }
+                else { onProjectUsed(p.name); onStart(m.ship, "claude-code", m.path, startOpts(account, p.name, model.takeIf { it != "default" }, null, mode, effort.takeIf { it != "default" })) }
             }) { Text("Start") }
         }
     }

@@ -416,6 +416,7 @@ export class Harness {
     else if ((typeof o.text === 'string' || o.tool) && this.kept.get(key)?.attempts) this.kept.update(key, k => { delete k.attempts; });
     else if (typeof o.mode === 'string') this.kept.update(key, k => { k.opts.permissionMode = o.mode; });
     else if (typeof o.model === 'string') this.kept.update(key, k => { k.opts.model = o.model; });
+    else if (typeof o.effort === 'string') this.kept.update(key, k => { k.opts.effort = o.effort; });
   }
 
   // A graceful stop (SIGTERM, a harness update): kept Claude sessions are

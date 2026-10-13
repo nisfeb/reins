@@ -21,6 +21,12 @@ export function isMode(x: unknown): x is string {
   return typeof x === 'string' && (MODES as readonly string[]).includes(x);
 }
 
+// the reasoning-effort levels the Agent SDK accepts; set at start only
+export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+export function isEffort(x: unknown): x is (typeof EFFORTS)[number] {
+  return typeof x === 'string' && (EFFORTS as readonly string[]).includes(x);
+}
+
 export type HarnessEvent =
   | { type: 'hello'; version: 1; drivers: string[]; agents: AgentDescriptor[]; live: Sid[];
       harness?: { version: string; sha: string; protocol: number } }

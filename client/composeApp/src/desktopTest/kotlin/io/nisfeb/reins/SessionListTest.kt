@@ -3,7 +3,9 @@ package io.nisfeb.reins
 import io.nisfeb.reins.reins.SessionSummary
 import io.nisfeb.reins.reins.Sid
 import io.nisfeb.reins.reins.StartInfo
+import io.nisfeb.reins.reins.canRemove
 import io.nisfeb.reins.reins.displayTitle
+import io.nisfeb.reins.reins.sessionSummaryTitle
 import io.nisfeb.reins.reins.groupSessions
 import io.nisfeb.reins.reins.isLive
 import io.nisfeb.reins.reins.toStartInfo
@@ -29,6 +31,33 @@ class SessionListTest {
     fun liveIsAnythingNotFinished() {
         listOf("starting", "running", "orphaned", "unreachable").forEach { assertTrue(s("a", it).isLive(), it) }
         listOf("done", "failed", "killed").forEach { assertFalse(s("a", it).isLive(), it) }
+    }
+
+    @Test
+    fun onlyUnreachableAndOrphanedCanBeRemovedAndTheyStayLive() {
+        listOf("orphaned", "unreachable").forEach {
+            assertTrue(s("a", it).canRemove(), it)
+            assertTrue(s("a", it).isLive(), it) // removable but still in the active list
+        }
+        listOf("running", "starting", "done", "failed", "killed").forEach {
+            assertFalse(s("a", it).canRemove(), it)
+        }
+    }
+
+    @Test
+    fun summaryTitleStripsMarkdownKeepsFirstSentenceAndFallsBack() {
+        // markdown dropped, first sentence kept
+        assertEquals("Fix the login bug.", s("a", title = "**Fix the login bug.** It crashes on submit.").sessionSummaryTitle())
+        // whitespace collapsed, no sentence end: whole flattened line
+        assertEquals("add a dark mode toggle", s("a", title = "add a dark\n  mode toggle").sessionSummaryTitle())
+        // a long first line is trimmed with an ellipsis
+        val long = "a".repeat(80)
+        assertTrue(s("a", title = long).sessionSummaryTitle().endsWith("…"))
+        assertEquals(60, s("a", title = long).sessionSummaryTitle().length)
+        // a slash command has no summary: falls back like displayTitle
+        assertEquals("p/x", s("a", title = "/compact", project = "p/x").sessionSummaryTitle())
+        // empty turn: falls back to agent and machine
+        assertEquals("claude-code @ ~tyr", s("a", title = "").sessionSummaryTitle())
     }
 
     @Test

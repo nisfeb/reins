@@ -1886,6 +1886,30 @@
   ;<  *  bind:m  (do-poke %reins-admin !>(`admin:sur`[%forget-finished ~]))
   ;<  sav2=vase  bind:m  get-save
   (ex-equal !>(&) !>((~(has by hosted:(saved sav2)) s-sid)))
+::  but a controller drops its MIRROR of an unreachable remote session even
+::  though it is not finished (its host may never come back), and still asks
+::  the host to forget its copy and leaves the feed
+++  test-forget-removes-an-unreachable-remote-mirror
+  =/  r=sid:sur  [~zod `@uv`0v9]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m  (do-poke %reins-do !>(`do:sur`[~nec %start-session r ~.echo '/tmp' '{}']))
+  ;<  *  bind:m
+    (do-agent /sess/~zod/0v9 [~nec %reins] %fact %reins-update !>(`update:sur`[r 0 %status %unreachable 'gone']))
+  ;<  *  bind:m  (set-src ~zod)     ::  the fact left src at ~nec
+  ;<  caz=(list card)  bind:m  (do-poke %reins-do !>(`do:sur`[~nec %forget-session r]))
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(|) !>((~(has by mirrored:(saved sav)) r)))
+  ;<  ~  bind:m
+    %+  ex-equal  !>(&)
+    !>  %+  lien  caz
+        |=  c=card
+        ?.  ?=([%pass [%forget ~] %agent [%~nec %reins] %poke %reins-command *] c)  |
+        =/  cg=cage  +>+>+.c
+        =(`command:sur`[%forget-session r] !<(command:sur q.cg))
+  (ex-equal !>(&) !>((lien caz |=(c=card ?=([%pass [%sess *] %agent [%~nec %reins] %leave ~] c)))))
 ::  a session the harness says is live but we do not host is ended there
 ++  spits-kill-for
   |=  [caz=(list card) s=sid:sur]

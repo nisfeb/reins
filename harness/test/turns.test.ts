@@ -232,6 +232,33 @@ test('without the CLI state events an injected prompt waits its turn', async () 
   s.kill();
 });
 
+// a fake SDK that dispatches a subagent (Task), ends its own main turn with
+// a result, then (once let go) reports the subagent finished
+function subagentQuery(release: Array<() => void>) {
+  return ({ prompt }: any) => (async function* () {
+    for await (const _m of prompt) {
+      yield { type: 'assistant', message: { content: [{ type: 'tool_use', id: 't1', name: 'Task', input: { description: 'sub' } }] } };
+      yield { type: 'system', subtype: 'task_started', task_id: 'task1', tool_use_id: 't1', subagent_type: 'general', description: 'sub' };
+      yield { type: 'result', subtype: 'success', total_cost_usd: 0, usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0 } };
+      await new Promise<void>(r => release.push(r));
+      yield { type: 'system', subtype: 'task_updated', task_id: 'task1', patch: { status: 'completed' } };
+    }
+  })();
+}
+
+test('a session with a running subagent stays working until the subagent finishes', async () => {
+  const release: Array<() => void> = [];
+  const s = new ClaudeCodeDriver([{ id: 'a', configDir: '/c' }], subagentQuery(release) as any)
+    .start(sid('0v1'), 'claude-code', '/tmp', '{}');
+  const seen: boolean[] = [];
+  s.events.on('turn', ({ working }: any) => seen.push(working));
+  s.send('go'); await sleep(30);
+  assert.deepEqual(seen, [true]);            // main result came, subagent still running: not idle
+  release.shift()!(); await sleep(30);       // subagent finishes
+  assert.deepEqual(seen, [true, false]);
+  s.kill();
+});
+
 test('pseudo-agent sessions (update, handoff) never count as working', async () => {
   const { ship, harness } = await up();
   ship.sendReq('r1', { action: 'start', sid: sid('0v1'), agentId: 'handoff-import', cwd: '/tmp',

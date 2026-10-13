@@ -1,5 +1,11 @@
 package io.nisfeb.reins.ui
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -26,6 +32,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.nisfeb.reins.reins.SessionSummary
 import io.nisfeb.reins.reins.Sid
+import io.nisfeb.reins.reins.canRemove
 import io.nisfeb.reins.reins.restartLabel
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,6 +54,7 @@ import androidx.compose.ui.semantics.semantics
 import kotlinx.coroutines.delay
 import io.nisfeb.reins.reins.displayTitle
 import io.nisfeb.reins.reins.groupSessions
+import io.nisfeb.reins.reins.isWorking
 import io.nisfeb.reins.reins.modeLabel
 import io.nisfeb.reins.reins.shortShip
 
@@ -69,6 +77,8 @@ fun SessionsList(
     var hidden by remember { mutableStateOf(setOf<Sid>()) }
     var undoable by remember { mutableStateOf<SessionSummary?>(null) }
     var confirm by remember { mutableStateOf(false) }
+    // a live-but-unreachable session the user asked to remove, awaiting the warning
+    var confirmRemove by remember { mutableStateOf<SessionSummary?>(null) }
     LaunchedEffect(undoable) {
         val s = undoable ?: return@LaunchedEffect
         delay(UNDO_MS)
@@ -102,7 +112,9 @@ fun SessionsList(
                 // an orphaned or unreachable one counts as live (it may come
                 // back): it can be restarted, never cleared
                 SessionRow(s, now, onOpen, actions = {
-                    if (restartLabel(s.agentId, s.status) != null) RowActions(s, onRestart = { onRestart(s) }, onClear = null)
+                    if (restartLabel(s.agentId, s.status) != null)
+                        RowActions(s, onRestart = { onRestart(s) }, onClear = null,
+                            onRemove = if (s.canRemove()) ({ confirmRemove = s }) else null)
                 })
             }
             if (finished.isNotEmpty()) item {
@@ -137,6 +149,14 @@ fun SessionsList(
         }
       }
     }
+    confirmRemove?.let { s ->
+        AlertDialog(
+            onDismissRequest = { confirmRemove = null },
+            text = { Text("Remove ${s.displayTitle()}? ${shortShip(s.host)} is out of reach. If it comes back, this session won't reappear here.") },
+            confirmButton = { TextButton(onClick = { confirmRemove = null; clear(s) }) { Text("Remove") } },
+            dismissButton = { TextButton(onClick = { confirmRemove = null }) { Text("Cancel") } },
+        )
+    }
     if (confirm) {
         val clearable = finished.filter { it.status in CLEARABLE_STATUSES }
         val n = clearable.size
@@ -158,9 +178,9 @@ fun SessionsList(
 /** The undo window before a cleared session is forgotten on the ship. */
 private const val UNDO_MS = 5_000L
 
-/** A finished row's "⋯": Restart (or Start again) and Clear. */
+/** A row's "⋯": Restart (or Start again), Clear, and Remove (unreachable). */
 @Composable
-private fun RowActions(s: SessionSummary, onRestart: () -> Unit, onClear: (() -> Unit)?) {
+private fun RowActions(s: SessionSummary, onRestart: () -> Unit, onClear: (() -> Unit)?, onRemove: (() -> Unit)? = null) {
     var open by remember { mutableStateOf(false) }
     Box {
         TextButton(onClick = { open = true }, modifier = Modifier.semantics { contentDescription = "Session actions" }) {
@@ -171,6 +191,7 @@ private fun RowActions(s: SessionSummary, onRestart: () -> Unit, onClear: (() ->
                 DropdownMenuItem(text = { Text(label) }, onClick = { open = false; onRestart() })
             }
             onClear?.let { c -> DropdownMenuItem(text = { Text("Clear") }, onClick = { open = false; c() }) }
+            onRemove?.let { r -> DropdownMenuItem(text = { Text("Remove") }, onClick = { open = false; r() }) }
         }
     }
 }
@@ -206,9 +227,19 @@ fun sessionDetails(s: SessionSummary): String =
 @Composable
 private fun SessionRow(s: SessionSummary, now: Long, onOpen: (SessionSummary) -> Unit,
                        actions: @Composable () -> Unit = {}) {
+    // a working session breathes an accent border; an idle or finished one is still
+    val border = if (s.isWorking()) {
+        val pulse = rememberInfiniteTransition(label = "working")
+        val alpha by pulse.animateFloat(
+            initialValue = 0.25f, targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(1000), RepeatMode.Reverse), label = "pulse",
+        )
+        BorderStroke(2.dp, MaterialTheme.colorScheme.primary.copy(alpha = alpha))
+    } else null
     Card(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
             .clickable { onOpen(s) },
+        border = border,
     ) {
         Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {

@@ -1376,10 +1376,11 @@
     =/  opts=@t  (en:json:html (pairs:enjs:format ~[['force' b+force.act]]))
     (handle-do [ship.act %start-session [our.bowl key.act] %update-harness '' opts])
   ==
-::  +finished: a session status that can be forgotten. orphaned and
+::  +finished: a status a session we HOST can be forgotten at. orphaned and
 ::  unreachable may yet come back (a harness resuming it, a host back on
-::  the network), so they are not: forgetting one would leave its process
-::  running unseen.
+::  the network), so a host keeps them: forgetting one would leave its
+::  process running unseen. a controller may still drop its mirror of such
+::  a session (see +forget), since a mirror is only a view.
 ::
 ++  finished
   |=  st=sess-status:reins
@@ -1394,9 +1395,13 @@
   ?.  ?=(%status -.e)  cur
   ?:  &(?=(?(%running %starting) status.e) ?=(?(%done %killed) cur))  cur
   status.e
-::  +forget: drop a finished session we hold, hosted or mirrored: kick its
+::  +forget: drop a session we hold, hosted or mirrored: kick its
 ::  subscribers, fact it on /sessions, and leave a mirror's feed. refused
-::  (crash, so a poke nacks) for an unknown or live session.
+::  (crash, so a poke nacks) for an unknown session, or a live one we HOST
+::  (dropping it would leave its process running unseen). a mirror is only
+::  our view of a session another ship hosts, so we may drop it at any
+::  status: this lets a controller clear an unreachable remote session
+::  whose host may never come back. the host still keeps its own copy.
 ::
 ++  forget
   |=  s=sid:reins
@@ -1405,7 +1410,7 @@
   =/  mi  (~(get by mirrored) s)
   =/  ses  ?^(h h mi)
   ?~  ses  ~|(%no-such-session !!)
-  ?.  (finished status.u.ses)  ~|(%session-live !!)
+  ?:  &(?=(^ h) !(finished status.u.ses))  ~|(%session-live !!)
   =/  leave=(list card)
     ?~  mi  ~
     [%pass [%sess (scot %p controller.s) (scot %uv key.s) ~] %agent [host.u.mi %reins] %leave ~]~

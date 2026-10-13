@@ -1,0 +1,171 @@
+package io.nisfeb.reins.ui
+
+import io.nisfeb.reins.reins.Sid
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+/**
+ * The desktop workspace: a tmux-style arrangement of open sessions. A row of
+ * [tabs]; the active one owns a tree of panes that tile and resize. This is
+ * the pure model with its operations and JSON form; the composables in
+ * DesktopWorkspace render it. Desktop-only, but kept in commonMain so the
+ * tests (desktopTest) can reach it without a display.
+ */
+
+/** How a [Split] divides its two children. */
+@Serializable
+enum class SplitDir { Vertical, Horizontal }
+
+/** A node in a tab's layout: a single session, or a split of two subtrees. */
+@Serializable
+sealed interface PaneNode
+
+/** One open session, filling its pane. */
+@Serializable
+data class Leaf(val sid: Sid) : PaneNode
+
+/**
+ * Two subtrees side by side ([Vertical]) or stacked ([Horizontal]), [first]
+ * taking [ratio] of the space and [second] the rest. [ratio] is clamped to
+ * [MIN_RATIO]..1-[MIN_RATIO] so neither child can vanish.
+ */
+@Serializable
+data class Split(val dir: SplitDir, val ratio: Float, val first: PaneNode, val second: PaneNode) : PaneNode
+
+/** One tab: a layout [root] and which of its leaves has [focus]. */
+@Serializable
+data class Tab(val root: PaneNode, val focus: Sid)
+
+/** The whole workspace: [tabs] and the index of the active one. */
+@Serializable
+data class WorkspaceState(val tabs: List<Tab> = emptyList(), val activeTab: Int = 0) {
+
+    /** The active tab, or null when the workspace is empty. */
+    val active: Tab? get() = tabs.getOrNull(activeTab)
+
+    /** The sid focused in the active tab, or null when empty. */
+    val focused: Sid? get() = active?.focus
+
+    /** Every sid open in any tab. */
+    fun openSids(): Set<Sid> = tabs.flatMap { it.root.sids() }.toSet()
+
+    /**
+     * Show [sid]: if it is already open, make its tab active and focus it;
+     * otherwise tile it beside the active tab's focused pane, splitting in
+     * [dir], with the new pane focused. An empty workspace gets a first tab.
+     */
+    fun open(sid: Sid, dir: SplitDir = SplitDir.Vertical): WorkspaceState {
+        locate(sid)?.let { return focusAt(it, sid) }
+        val a = active ?: return copy(tabs = tabs + Tab(Leaf(sid), sid), activeTab = tabs.size)
+        val grown = a.root.splitLeaf(a.focus, dir, Leaf(sid))
+        return copy(tabs = tabs.replaceAt(activeTab, a.copy(root = grown, focus = sid)))
+    }
+
+    /** Open [sid] in a fresh tab (or focus it if already open). */
+    fun openInNewTab(sid: Sid): WorkspaceState {
+        locate(sid)?.let { return focusAt(it, sid) }
+        return copy(tabs = tabs + Tab(Leaf(sid), sid), activeTab = tabs.size)
+    }
+
+    /** Make the tab holding [sid] active and focus it; no-op if not open. */
+    fun focus(sid: Sid): WorkspaceState = locate(sid)?.let { focusAt(it, sid) } ?: this
+
+    /** Make tab [index] active, leaving its own focus. */
+    fun focusTab(index: Int): WorkspaceState =
+        if (index in tabs.indices) copy(activeTab = index) else this
+
+    /**
+     * Close [sid]'s pane: drop its leaf and collapse the parent split into
+     * the sibling. A tab emptied this way is removed. The active tab and the
+     * surviving focus are kept valid.
+     */
+    fun close(sid: Sid): WorkspaceState {
+        val tabIndex = locate(sid) ?: return this
+        val tab = tabs[tabIndex]
+        val remaining = tab.root.removeLeaf(sid)
+        val newTabs: List<Tab>
+        val newActive: Int
+        if (remaining == null) {
+            newTabs = tabs.filterIndexed { i, _ -> i != tabIndex }
+            newActive = (if (activeTab > tabIndex) activeTab - 1 else activeTab).coerceIn(0, maxOf(0, newTabs.size - 1))
+        } else {
+            val focus = if (tab.focus == sid) remaining.firstLeaf() else tab.focus
+            newTabs = tabs.replaceAt(tabIndex, tab.copy(root = remaining, focus = focus))
+            newActive = activeTab
+        }
+        return copy(tabs = newTabs, activeTab = newActive)
+    }
+
+    /** Close every pane showing a sid in [sids] (e.g. a forgotten session). */
+    fun closeAll(sids: Set<Sid>): WorkspaceState =
+        sids.filter { it in openSids() }.fold(this) { ws, s -> ws.close(s) }
+
+    /**
+     * Set the [ratio] of the split at [path] in tab [tabIndex]. [path] is the
+     * sequence of child indices (0 = first, 1 = second) from the root to the
+     * split. A path that does not land on a split is ignored.
+     */
+    fun resize(tabIndex: Int, path: List<Int>, ratio: Float): WorkspaceState {
+        val tab = tabs.getOrNull(tabIndex) ?: return this
+        return copy(tabs = tabs.replaceAt(tabIndex, tab.copy(root = tab.root.setRatio(path, ratio))))
+    }
+
+    private fun locate(sid: Sid): Int? = tabs.indexOfFirst { sid in it.root.sids() }.takeIf { it >= 0 }
+
+    private fun focusAt(tabIndex: Int, sid: Sid): WorkspaceState =
+        copy(tabs = tabs.replaceAt(tabIndex, tabs[tabIndex].copy(focus = sid)), activeTab = tabIndex)
+
+    fun toJson(): String = Json.encodeToString(serializer(), this)
+
+    companion object {
+        /** Parse a stored workspace; anything malformed falls back to empty. */
+        fun fromJson(s: String?): WorkspaceState =
+            if (s.isNullOrBlank()) WorkspaceState()
+            else runCatching { Json.decodeFromString(serializer(), s) }.getOrDefault(WorkspaceState())
+                .let { it.copy(activeTab = it.activeTab.coerceIn(0, maxOf(0, it.tabs.size - 1))) }
+    }
+}
+
+/** No pane may shrink below this fraction of its split. */
+const val MIN_RATIO = 0.1f
+
+private fun PaneNode.sids(): List<Sid> = when (this) {
+    is Leaf -> listOf(sid)
+    is Split -> first.sids() + second.sids()
+}
+
+private fun PaneNode.firstLeaf(): Sid = when (this) {
+    is Leaf -> sid
+    is Split -> first.firstLeaf()
+}
+
+/** Replace the leaf for [target] with a split of it and [added] in [dir]. */
+private fun PaneNode.splitLeaf(target: Sid, dir: SplitDir, added: PaneNode): PaneNode = when (this) {
+    is Leaf -> if (sid == target) Split(dir, 0.5f, this, added) else this
+    is Split -> copy(first = first.splitLeaf(target, dir, added), second = second.splitLeaf(target, dir, added))
+}
+
+/** Drop [target]'s leaf, collapsing its parent split into the sibling. Null if nothing is left. */
+private fun PaneNode.removeLeaf(target: Sid): PaneNode? = when (this) {
+    is Leaf -> if (sid == target) null else this
+    is Split -> {
+        val f = first.removeLeaf(target)
+        val s = second.removeLeaf(target)
+        when {
+            f == null -> s
+            s == null -> f
+            else -> copy(first = f, second = s)
+        }
+    }
+}
+
+private fun PaneNode.setRatio(path: List<Int>, ratio: Float): PaneNode = when {
+    this !is Split -> this
+    path.isEmpty() -> copy(ratio = ratio.coerceIn(MIN_RATIO, 1f - MIN_RATIO))
+    path.first() == 0 -> copy(first = first.setRatio(path.drop(1), ratio))
+    path.first() == 1 -> copy(second = second.setRatio(path.drop(1), ratio))
+    else -> this
+}
+
+private fun <T> List<T>.replaceAt(index: Int, value: T): List<T> =
+    mapIndexed { i, old -> if (i == index) value else old }

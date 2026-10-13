@@ -26,7 +26,13 @@ function toolActivity(name: string, input: any): string {
 
 export class Subagents {
   private subs = new Map<string, Sub>();
-  constructor(private emit: (content: string) => void) {}
+  constructor(private emit: (content: string) => void, private onChange: () => void = () => {}) {}
+
+  // any subagent still running: the session counts as working while so
+  anyRunning(): boolean {
+    for (const s of this.subs.values()) if (s.status === 'running') return true;
+    return false;
+  }
 
   // true when the message belonged to a subagent and is consumed
   handle(m: any): boolean {
@@ -125,5 +131,6 @@ export class Subagents {
     sub.lastSent = payload;
     sub.lastEmit = Date.now();
     this.emit(payload);
+    this.onChange();   // a start or finish may flip the session's working state
   }
 }
