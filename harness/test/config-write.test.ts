@@ -101,3 +101,12 @@ test('loadConfig says loudly what bad input it drops', () => {
   loadConfig(p, w => quiet.push(w));
   assert.deepEqual(quiet, []);
 });
+
+test('a failed directory sync after the rename is logged, never a failed write', () => {
+  const d = dir(), p = join(d, 'harness.json');
+  writeFileSync(p, '{}', { mode: 0o600 });
+  const logged: string[] = [];
+  writeConfigSections(p, raw => { raw.shell = false; }, { syncDir: () => { throw new Error('EIO'); }, log: m => logged.push(m) });
+  assert.deepEqual(JSON.parse(readFileSync(p, 'utf8')), { shell: false });
+  assert.match(logged.join('\n'), /EIO/);
+});

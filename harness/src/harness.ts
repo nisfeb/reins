@@ -155,8 +155,7 @@ export class Harness {
     const shell = this.drivers.find(d => d.type === SHELL_AGENT) as ShellDriver | undefined;
     for (const k of touched) {
       if (k === 'claudeCaps') {
-        this.caps?.setCaps(after.claudeCaps ?? {});
-        applied.push(k);
+        if (this.caps) { this.caps.setCaps(after.claudeCaps ?? {}); applied.push(k); } else restart.push(k);
       } else if (k === 'backups') {
         if (backups) { backups.setConfig(after.backups); applied.push(k); } else restart.push(k);
       } else if (k === 'shell') {

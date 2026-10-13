@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -168,7 +168,7 @@ test('warnPct moves the early note from 80%', () => {
 test('setCaps changes the caps in place and keeps the day spent so far, file and all', () => {
   clock = new Date(2026, 9, 13, 10, 0, 0);
   const f = file();
-  const t = new CapTracker({}, f, now);
+  const t = new CapTracker({ perSessionUsd: 100 }, f, now);
   t.afterTurn(t.session(), 3, 100);
   const before = readFileSync(f, 'utf8');
   t.setCaps({ perDayUsd: 2 });
@@ -195,4 +195,21 @@ test('a daily cap set while a session runs applies to it at once', async () => {
   assert.deepEqual(seen, ['a']);
   assert.ok(outs.some(o => o.action === 'override-cap' && /over the daily cap/.test(o.note)));
   s.kill();
+});
+
+test('with no cap set a turn is counted in memory only: no file write, no inventory change', () => {
+  clock = new Date(2026, 9, 13, 10, 0, 0);
+  const f = file();
+  const t = new CapTracker({}, f, now);
+  let changes = 0;
+  t.onChange = () => { changes++; };
+  t.afterTurn(t.session(), 3, 100);
+  assert.equal(existsSync(f), false);
+  assert.equal(changes, 0);
+  // a cap set later still counts the day so far, and saves from then on
+  t.setCaps({ perDayUsd: 2 });
+  assert.deepEqual(t.today(), { usd: 3, tokens: 100 });
+  t.afterTurn(t.session(), 1, 0);
+  assert.equal(JSON.parse(readFileSync(f, 'utf8')).usd, 4);
+  assert.equal(changes, 1);
 });

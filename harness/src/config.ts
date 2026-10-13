@@ -116,10 +116,17 @@ export function configSections(cfg: Config): ConfigSections {
 // Change harness.json through [mutate] on its parsed object: written to a
 // fresh temp file beside it (mode 600, synced), renamed over it, and the
 // directory synced, so a crash leaves the old file or the new one, never
-// half of one. Every key mutate leaves alone is kept as it was. A missing
-// file starts empty; one that is not a JSON object, or is a symlink, is
+// half of one (the directory sync is best effort, logged on failure).
+// Every key mutate leaves alone is kept as it was. A missing file starts
+// empty; one that is not a JSON object, or is a symlink, is
 // refused and left untouched. Fully sync: two writes never interleave.
-export function writeConfigSections(path: string, mutate: (raw: Record<string, unknown>) => void): void {
+const syncDirOf = (dir: string) => {
+  const dfd = openSync(dir, 'r');
+  try { fsyncSync(dfd); } finally { closeSync(dfd); }
+};
+
+export function writeConfigSections(path: string, mutate: (raw: Record<string, unknown>) => void,
+                                    io: { syncDir?: (dir: string) => void; log?: (msg: string) => void } = {}): void {
   const dir = dirname(path);
   let raw: Record<string, unknown> = {};
   let st: ReturnType<typeof lstatSync> | null = null;
@@ -145,8 +152,9 @@ export function writeConfigSections(path: string, mutate: (raw: Record<string, u
     rmSync(tmp, { force: true });
     throw e;
   }
-  const dfd = openSync(dir, 'r');
-  try { fsyncSync(dfd); } finally { closeSync(dfd); }
+  // the file is in place: a failed directory sync is only logged
+  try { (io.syncDir ?? syncDirOf)(dir); }
+  catch (e) { (io.log ?? console.error)(`[harness] syncing ${dir} after writing ${path}: ${e}`); }
 }
 
 // Map a project to its fleet set in the config file: a temp file renamed

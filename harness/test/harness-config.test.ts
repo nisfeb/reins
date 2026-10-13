@@ -159,6 +159,15 @@ test('set writes the file, keeps other keys, and applies caps and backups live',
   } finally { await r.done(); }
 });
 
+test('caps are not reported applied where no Claude cap tracker runs', async () => {
+  const r = await rig();
+  try {
+    const { out } = await r.run({ action: 'set', claudeCaps: { perDayUsd: 5 } });
+    assert.deepEqual(out.applied, []);
+    assert.deepEqual(out.restart, ['claudeCaps']);
+  } finally { await r.done(); }
+});
+
 test('a refused set writes nothing', async () => {
   const r = await rig();
   try {

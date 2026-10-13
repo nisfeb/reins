@@ -99,8 +99,12 @@ export class CapTracker {
         notes.push(`${pct}% of ${label} (${fmt(spent)} of ${fmt(cap)})`);
       }
     }
-    this.save();
-    this.onChange();
+    // with no cap set the tally stays in memory: no write, no inventory
+    // fact per turn; a cap set later still counts the day so far
+    if (this.enabled) {
+      this.save();
+      this.onChange();
+    }
     return notes;
   }
 
