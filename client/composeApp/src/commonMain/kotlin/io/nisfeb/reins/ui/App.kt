@@ -26,6 +26,8 @@ import io.nisfeb.reins.reins.newProjectOpts
 import io.nisfeb.reins.reins.noticeText
 import io.nisfeb.reins.reins.runningCount
 import io.nisfeb.reins.reins.resumeOffer
+import io.nisfeb.reins.reins.sessionProject
+import io.nisfeb.reins.reins.sessionSubtitle
 import io.nisfeb.reins.reins.shortShip
 import io.nisfeb.reins.reins.resumeInfo
 import io.nisfeb.reins.reins.startOpts
@@ -346,8 +348,10 @@ private fun LoggedIn(
             // device; what this device kept at start is the fallback
             val info = resumeInfo(summaries.firstOrNull { it.sid == s.sid }, startInfo[s.sid])
             val resumeId = st?.let { resumeOffer(info, it.status, it.log) }
+            val summary = summaries.firstOrNull { it.sid == s.sid }
             SessionScreen(
-                title = s.title,
+                title = sessionProject(summary?.project, startInfo[s.sid]?.project, summary?.cwd ?: info?.cwd ?: "", s.title),
+                subtitle = sessionSubtitle(summary?.agentId, s.host, info?.account, st?.model ?: info?.model),
                 state = st ?: SessionUiState(),
                 onResume = if (resumeId != null && info != null) {
                     {

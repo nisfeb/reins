@@ -201,6 +201,8 @@ fun SessionScreen(
     onClear: (() -> Unit)? = null,
     /** The session's working directory: paths inside it show relative. */
     cwd: String = "",
+    /** Under the title (the project): agent · ship · account · model. */
+    subtitle: String = "",
 ) = TerminalTheme {
     val echoes = remember { mutableStateListOf<Echo>() }
     val pending = pendingEchoes(state.log, echoes)
@@ -264,7 +266,8 @@ fun SessionScreen(
                 title = {
                     Column {
                         OneLine(title, style = MaterialTheme.typography.titleMedium)
-                        val status = statusLine(state.status, sessionUsage(state.log))
+                        val status = listOfNotNull(subtitle.ifBlank { null },
+                            statusLine(state.status, sessionUsage(state.log)).ifBlank { null }).joinToString(" · ")
                         if (status.isNotBlank()) {
                             OneLine(status, style = MaterialTheme.typography.labelSmall, color = TermDim)
                         }

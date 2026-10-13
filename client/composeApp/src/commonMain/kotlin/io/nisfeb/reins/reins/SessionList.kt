@@ -45,3 +45,14 @@ fun groupSessions(all: List<SessionSummary>, query: String): Pair<List<SessionSu
     val hits = fuzzyFilterBy(newest, query) { listOf(it.title, it.project, it.host) }
     return hits.partition { it.isLive() }
 }
+
+/** A session's project for its title: the ship's record, then this device's start, then the cwd's last two parts. */
+fun sessionProject(summaryProject: String?, startProject: String?, cwd: String, fallback: String): String =
+    summaryProject?.ifBlank { null } ?: startProject?.ifBlank { null }
+        ?: cwd.split('/').filter { it.isNotEmpty() }.takeLast(2).joinToString("/").ifEmpty { null }
+        ?: fallback
+
+/** The line under a session's title: agent · ~short-ship · account · model, whatever is known. */
+fun sessionSubtitle(agentId: String?, host: String, account: String?, model: String?): String =
+    listOfNotNull(agentId?.ifBlank { null }, shortShip(host), account?.ifBlank { null }, model?.ifBlank { null })
+        .joinToString(" · ")
