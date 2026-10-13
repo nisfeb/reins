@@ -727,17 +727,18 @@
   =/  upd=update:reins  [s seq e]
   ::  a terminal status finishes it; a running one after that (a harness
   ::  that resumed it after a restart) revives it
+  =/  next=sess-status:reins  (revived status.u.cur e)
   =/  fin=(unit @da)
-    ?.  ?=(%status -.e)  finished.u.cur
-    ?:  ?=(?(%done %failed %killed) status.e)  `now.bowl
-    ?:  ?=(?(%running %starting) status.e)  ~
+    ?:  =(next status.u.cur)  finished.u.cur
+    ?:  ?=(?(%done %failed %killed) next)  `now.bowl
+    ?:  ?=(?(%running %starting) next)  ~
     finished.u.cur
   =/  new=session:reins
     %_  u.cur
       log       [[seq e] log.u.cur]
       next-seq  +(seq)
       finished  fin
-      status    ?:(?=(%status -.e) status.e status.u.cur)
+      status    next
     ==
   :_  state(hosted (~(put by hosted) s new), meta (touch-meta s e))
   [%give %fact (sess-paths s) %reins-update !>(upd)]~
@@ -832,10 +833,15 @@
     =|  cards=(list card)
     |-
     ?~  all
+      ::  a session the harness runs that we do not host (one it resumed
+      ::  after we forgot it, say) is ended there: nothing else could
+      =/  strays=(list card)
+        %+  turn  (skip live.hello.u.hev |=(x=sid:reins (~(has by hosted) x)))
+        |=(x=sid:reins (spit-req (en-harness-req:lib [%end-session x])))
       :_  state
       :+  fact-inventory
         [%give %fact ~[/version] %reins-version !>(own-version)]
-      cards
+      (weld cards strays)
     =/  s  q.i.all
     =/  was-live  ?=(?(%starting %running %orphaned) status.s)
     =/  is-live   (~(has in live-set) sid.s)
@@ -982,11 +988,24 @@
     =/  opts=@t  (en:json:html (pairs:enjs:format ~[['force' b+force.act]]))
     (handle-do [ship.act %start-session [our.bowl key.act] %update-harness '' opts])
   ==
-::  +finished: a session status that can be forgotten
+::  +finished: a session status that can be forgotten. orphaned and
+::  unreachable may yet come back (a harness resuming it, a host back on
+::  the network), so they are not: forgetting one would leave its process
+::  running unseen.
 ::
 ++  finished
   |=  st=sess-status:reins
-  ?=(?(%done %failed %killed %orphaned %unreachable) st)
+  ?=(?(%done %failed %killed) st)
+::  +revived: the status a session takes from event e. a running or
+::  starting status brings back only a failed or orphaned session (one its
+::  harness resumed); a done or killed one stays ended.
+::
+++  revived
+  |=  [cur=sess-status:reins e=event:reins]
+  ^-  sess-status:reins
+  ?.  ?=(%status -.e)  cur
+  ?:  &(?=(?(%running %starting) status.e) ?=(?(%done %killed) cur))  cur
+  status.e
 ::  +forget: drop a finished session we hold, hosted or mirrored: kick its
 ::  subscribers, fact it on /sessions, and leave a mirror's feed. refused
 ::  (crash, so a poke nacks) for an unknown or live session.
@@ -1129,7 +1148,7 @@
     %_  u.cur
       log       [[seq.upd event.upd] log.u.cur]
       next-seq  +(seq.upd)
-      status    ?:(?=(%status -.event.upd) status.event.upd status.u.cur)
+      status    (revived status.u.cur event.upd)
     ==
   =.  mirrored  (~(put by mirrored) sid.upd new)
   =.  meta  (touch-meta sid.upd event.upd)

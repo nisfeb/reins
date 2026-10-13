@@ -19,6 +19,7 @@
 /=  do-mark  /mar/reins/do
 /=  health-mark  /mar/reins/health
 /=  version-mark  /mar/reins/version
+/=  admin-mark  /mar/reins/admin
 |%
 ::  state-2-replica: structural copy of app/reins.hoon's state-2 (its mold is
 ::  internal), built here and fed to +on-load via the soft-cast path.
@@ -1705,4 +1706,64 @@
   %+  expect-eq:test
     !>  `command:sur`[%forget-session s-sid]
     !>  (vale [%forget-session s-sid])
+::  review fixes (v0.2.4)
+::
+::  orphaned or unreachable may be coming back: never forgotten
+++  test-forget-refuses-orphaned-and-unreachable
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %orphaned ~zod)))
+  ;<  ~  bind:m  (ex-fail (do-poke %reins-do !>(`do:sur`[~zod %forget-session s-sid])))
+  ;<  *  bind:m  (do-poke %reins-admin !>(`admin:sur`[%forget-finished ~]))
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(&) !>((~(has by hosted:(saved sav)) s-sid)))
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %unreachable ~zod)))
+  ;<  ~  bind:m  (ex-fail (do-poke %reins-do !>(`do:sur`[~zod %forget-session s-sid])))
+  ;<  *  bind:m  (do-poke %reins-admin !>(`admin:sur`[%forget-finished ~]))
+  ;<  sav2=vase  bind:m  get-save
+  (ex-equal !>(&) !>((~(has by hosted:(saved sav2)) s-sid)))
+::  a session the harness says is live but we do not host is ended there
+++  spits-kill-for
+  |=  [caz=(list card) s=sid:sur]
+  ^-  ?
+  %+  lien  caz
+  |=  =card
+  ?.  ?=([%pass * %arvo %l %spit *] card)  |
+  =/  n  ;;([%pass * %arvo %l %spit * * @t] card)
+  =/  env  (de-env:lib +>+>+>+.n)
+  ?~  env  |
+  ?.  ?=([%o *] body.u.env)  |
+  ?&  =(`[%s 'kill'] (~(get by p.body.u.env) 'action'))
+      =(`(en-sid:lib s) (~(get by p.body.u.env) 'sid'))
+  ==
+++  test-hello-ends-a-live-session-we-do-not-host
+  =/  r=sid:sur  [~zod `@uv`0v77]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %orphaned ~zod)))
+  ;<  caz=(list card)  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (hello-live-env ~[s-sid r])])
+  ;<  ~  bind:m  (ex-equal !>(&) !>((spits-kill-for caz r)))
+  (ex-equal !>(|) !>((spits-kill-for caz s-sid)))
+::  a killed or done session stays finished whatever its harness says
+++  test-running-status-never-revives-killed-or-done
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %killed ~zod)))
+  ;<  *  bind:m  (do-arvo /lick [%lick %soak /'reins.sock' %reins (status-env s-sid 'running' '')])
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(`sess-status:sur`%killed) !>(status:(hosted-of sav)))
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %done ~zod)))
+  ;<  *  bind:m  (do-arvo /lick [%lick %soak /'reins.sock' %reins (status-env s-sid 'running' '')])
+  ;<  sav2=vase  bind:m  get-save
+  (ex-equal !>(`sess-status:sur`%done) !>(status:(hosted-of sav2)))
+++  test-admin-mark-takes-forget-finished
+  =/  vale  noun:~(grab admin-mark *admin:sur)
+  ;:  weld
+    (expect-eq:test !>(*admin:sur) !>((vale *admin:sur)))
+    (expect-eq:test !>(`admin:sur`[%forget-finished `~d1]) !>((vale [%forget-finished `~d1])))
+  ==
 --
