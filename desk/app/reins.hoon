@@ -1706,10 +1706,12 @@
   ::  it hosts: its designation problems are over; send it the tasks
   ::  waiting for it and the changes held for it
   =.  task-notes  (skip task-notes |=([* id=(unit task-id:reins) *] ?=(~ id)))
+  ::  (one it refused before, say while it stood down, goes again)
+  =.  moves  (~(run by moves) |=(mv=task-move:reins ?.(=(to.mv who) mv mv(why ~))))
   =/  sends=(list card)
     %+  murn  ~(val by moves)
     |=  mv=task-move:reins
-    ?.  &(=(to.mv who) ?=(~ why.mv))  ~
+    ?.  =(to.mv who)  ~
     `(move-card who task.mv)
   =/  held=(list task-do:reins)
     ?.  ?&(?=(^ waiting) =(host.u.waiting who))  ~
@@ -1743,9 +1745,12 @@
   =.  task-notes  (skip task-notes |=([* i=(unit task-id:reins) *] =(i `id)))
   ::  it is on our host now: mirror it at once, so a switch before its
   ::  fact arrives still finds it
-  =?  tasks  =(task-host `who)  (~(put by tasks) id task.u.mv)
-  ?~  from.u.mv  `state
-  [~[(drop-card u.from.u.mv id)] state]
+  ::  (only if the host has not told us of it since: its word is newer)
+  =/  show=?  ?&(=(task-host `who) !(~(has by tasks) id))
+  =?  tasks  show  (~(put by tasks) id task.u.mv)
+  =/  told=(list card)  ?.(show ~ [(emit-task [%snapshot task.u.mv])]~)
+  ?~  from.u.mv  [told state]
+  [(snoc told (drop-card u.from.u.mv id)) state]
 ::  +handle-designate: a controller makes us task host (keeping whether we
 ::  were our own host already, so it can neither undo that nor change our
 ::  tick), stands us down (only its own designation; the list goes), or
@@ -1765,12 +1770,11 @@
   ::
       %stand-down
     ?.  =(designated-by `from)  `state
-    =/  gone  (turn ~(tap in ~(key by tasks)) |=(id=task-id:reins (emit-task [%removed id])))
+    =^  c1  state  drop-list
     =.  designated-by  ~
     =.  task-host  ~
-    =.  tasks  ~
     =^  c2  state  arm-tick
-    [(weld gone c2) state]
+    [(weld c1 c2) state]
   ::
       %set-tick
     ?.  =(task-host `our.bowl)  ~|('reins: not the task host' !!)
@@ -1778,9 +1782,8 @@
     =.  tick  interval.d
     arm-tick
   ==
-::  +become-host: we host our own tasks. one not hosting starts from an
-::  empty list: a list it only mirrored stays with its host, and one left
-::  from before is not made live
+::  +become-host: we host our own tasks. a list we only mirrored stays
+::  with its host (dropped here); with no host before, the list is ours
 ::
 ++  become-host
   ^-  (quip card _state)
@@ -1791,8 +1794,32 @@
     :~  [%pass [%tasks (scot %p u.th) ~] %agent [u.th %reins] %leave ~]
         [%pass [%task-tick (scot %p u.th) ~] %agent [u.th %reins] %leave ~]
     ==
-  =/  gone  (turn ~(tap in ~(key by tasks)) |=(id=task-id:reins (emit-task [%removed id])))
-  [(weld leave gone) state(task-host `our.bowl, tasks ~)]
+  =.  task-host  `our.bowl
+  ::  no host before: the list is ours, and stays
+  ?~  th  [leave state]
+  =^  gone  state  drop-list
+  [(weld leave gone) state]
+::  +drop-list: drop our task list: each task leaves our clients, and a
+::  session bound to one that we can end is ended, so it does not run on
+::  beside the one its next host starts
+::
+++  drop-list
+  ^-  (quip card _state)
+  =/  all=(list task:reins)  ~(val by tasks)
+  =/  gone=(list card)  (turn all |=(t=task:reins (emit-task [%removed id.t])))
+  =.  tasks  ~
+  =|  ends=(list card)
+  |-
+  ?~  all  [(weld gone ends) state]
+  =/  s  session.i.all
+  ?.  ?&  ?=(^ s)
+          =(controller.u.s our.bowl)
+          ?|  !=(device.assignee.i.all our.bowl)
+              ?&(=(%up harness) (~(has by hosted) u.s))
+      ==  ==
+    $(all t.all)
+  =^  c  state  (handle-do [device.assignee.i.all %end-session u.s])
+  $(all t.all, ends (weld ends c))
 ::  +give-tick: tell our controllers our schedule (/task-tick)
 ::
 ++  give-tick
