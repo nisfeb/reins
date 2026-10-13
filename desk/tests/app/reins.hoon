@@ -19,6 +19,8 @@
 /=  do-mark  /mar/reins/do
 /=  health-mark  /mar/reins/health
 /=  version-mark  /mar/reins/version
+/=  task-do-mark  /mar/reins/task-do
+/=  task-mark  /mar/reins/task
 /=  admin-mark  /mar/reins/admin
 |%
 ::  state-2-replica: structural copy of app/reins.hoon's state-2 (its mold is
@@ -1816,4 +1818,88 @@
   ;<  res2=(unit (unit cage))  bind:m  (get-peek /x/inventory/~zod)
   ;<  ~  bind:m  (ex-equal !>(`[@t (list @t)]`['up' ~]) !>((inventory-of res)))
   (ex-equal !>((inventory-of res)) !>((inventory-of res2)))
+::  task status and run now (v0.2.8)
+::
+++  json-obj
+  |=  res=(unit (unit cage))
+  ^-  (map @t json)
+  ?>  ?=([~ ~ %json *] res)
+  =/  j  !<(json q.u.u.res)
+  ?>  ?=([%o *] j)
+  p.j
+++  first-task
+  |=  res=(unit (unit cage))
+  ^-  (map @t json)
+  ?>  ?=([~ ~ %json *] res)
+  =/  j  !<(json q.u.u.res)
+  ?>  ?=([%a [%o *] *] j)
+  p.i.p.j
+::  the host tells when its tick next fires
+++  test-task-host-shows-the-next-tick
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  =bowl  bind:m  get-bowl
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/task-host)
+  =/  o  (json-obj res)
+  (ex-equal !>(`(unit json)``(numb:enjs:format (da-unix:lib (add now.bowl ~s5)))) !>((~(get by o) 'nextTick')))
+::  a ship that is not the host has no tick: null
+++  test-task-host-next-tick-null-off-host
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~nec)))
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/task-host)
+  (ex-equal !>(`(unit json)``~) !>((~(get by (json-obj res)) 'nextTick')))
+::  each task carries its last and next run and its session's state
+++  test-tasks-scry-has-run-times-and-session
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  =bowl  bind:m  get-bowl
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/tasks)
+  =/  t  (first-task res)
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``~) !>((~(get by t) 'lastRun')))
+  ;<  ~  bind:m
+    (ex-equal !>(`(unit json)``(numb:enjs:format (da-unix:lib (add now.bowl ~s5)))) !>((~(get by t) 'nextRun')))
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``s+'running') !>((~(get by t) 'sessionStatus')))
+  (ex-equal !>(&) !>((~(has by t) 'sessionActive')))
+::  run now prompts the task at once, without moving the schedule
+++  test-prompt-now-drives-the-task
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  ~  bind:m  (wait ~s1)
+  ;<  =bowl  bind:m  get-bowl
+  ;<  caz=(list card)  bind:m  (do-poke %reins-task-do !>(`task-do:sur`[%prompt-now `@uv`0v1]))
+  ;<  ~  bind:m  (ex-equal !>(&) !>((drove caz)))
+  ;<  ~  bind:m  (ex-equal !>(|) !>((re-armed caz)))
+  ;<  sav=vase  bind:m  get-save
+  =/  st  (saved sav)
+  ;<  ~  bind:m  (ex-equal !>(`(unit @da)``now.bowl) !>(last-prompted:(~(got by tasks.st) `@uv`0v1)))
+  (ex-equal !>(`(unit @da)``(sub (add now.bowl ~s5) ~s1)) !>(tick-timer.st))
+::  only the host runs a task; an unknown or finished one is refused
+++  test-prompt-now-refusals
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~nec)))
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~nec]))
+  ;<  ~  bind:m  (ex-fail ((do-as ~nec) (do-poke %reins-task !>(`task-do:sur`[%prompt-now `@uv`0v1]))))
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  ~  bind:m  (ex-fail (do-poke %reins-task-do !>(`task-do:sur`[%prompt-now `@uv`0v9])))
+  ;<  *  bind:m  (do-poke %reins-task-do !>(`task-do:sur`[%set-status `@uv`0v1 %done]))
+  (ex-fail (do-poke %reins-task-do !>(`task-do:sur`[%prompt-now `@uv`0v1])))
+++  test-task-do-marks-take-prompt-now
+  ;:  weld
+    (expect-eq:test !>(*task-do:sur) !>((noun:~(grab task-do-mark *task-do:sur) *task-do:sur)))
+    (expect-eq:test !>(*task-do:sur) !>((noun:~(grab task-mark *task-do:sur) *task-do:sur)))
+    %+  expect-eq:test  !>(`task-do:sur`[%prompt-now `@uv`0v1])
+    !>((noun:~(grab task-do-mark *task-do:sur) [%prompt-now `@uv`0v1]))
+    %+  expect-eq:test  !>(`task-do:sur`[%prompt-now `@uv`0v1])
+    !>((noun:~(grab task-mark *task-do:sur) [%prompt-now `@uv`0v1]))
+  ==
 --

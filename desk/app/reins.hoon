@@ -375,7 +375,7 @@
     !>  ^-  json
     :-  %a
     %+  turn  ~(val by tasks)
-    |=(t=task:reins (en-task:lib t))
+    |=(t=task:reins (task-status:hc t))
   ::
       [%x %task-host ~]
     :^  ~  ~  %json
@@ -385,6 +385,8 @@
     ^-  (list [@t json])
     :~  ['host' ?~(task-host ~ [%s (scot %p u.task-host)])]
         ['tick' ?~(tick ~ [%s (scot %dr u.tick)])]
+        ::  when our tick next fires (unix s); null off the host or disarmed
+        ['nextTick' ?~(tick-timer ~ (numb:enjs:format (da-unix:lib u.tick-timer)))]
     ==
   ::
       [%x %dispatch ~]
@@ -1296,6 +1298,14 @@
       `state
     [(weld ec [(emit-task [%snapshot new])]~) state]
   ::
+      %prompt-now
+    ::  host only: the loop and its sessions live here
+    ?.  =(task-host `our.bowl)  ~|('reins: not the task host' !!)
+    =/  cur  (~(get by tasks) id.act)
+    ?~  cur  ~|('reins: no such task' !!)
+    ?.  ?=(%open status.u.cur)  ~|('reins: task is not open' !!)
+    (prompt-task u.cur)
+  ::
       %delete
     =/  cur  (~(get by tasks) id.act)
     ?~  cur  ~|('reins: no such task' !!)
@@ -1306,6 +1316,27 @@
       (handle-do [device.assignee.u.cur %end-session u.session.u.cur])
     [(weld ec [(emit-task [%removed id.act])]~) state]
   ==
+::  +task-status: a task as the tasks scry shows it: with its next run
+::  (open tasks, while our tick is armed) and its bound session's state
+::
+++  task-status
+  |=  t=task:reins
+  ^-  json
+  =/  next=(unit @da)
+    ?.  &(?=(%open status.t) ?=(^ tick))  ~
+    (next-run:lib last-prompted.t u.tick tick-timer)
+  =/  ses
+    ?~  session.t  ~
+    =/  h  (~(get by hosted) u.session.t)
+    ?^(h h (~(get by mirrored) u.session.t))
+  =/  info=(unit [@t @t @da])
+    ?~  ses  ~
+    =/  mt  (~(get by meta) sid.u.ses)
+    :-  ~
+    :+  `@t`status.u.ses
+      ?~(mt '' title.u.mt)
+    ?~(mt created.u.ses (max created.u.ses active.u.mt))
+  (en-task-status:lib t next info)
 ::  +route-task-do: controller role — apply locally if host, else forward
 ::
 ++  route-task-do

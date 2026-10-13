@@ -165,6 +165,8 @@
   $%  [%add project=@t item=@t =assignee cwd=@t]
       [%set-status id=task-id status=task-status]
       [%delete id=task-id]
+      ::  prompt it now, as a tick would, without moving the tick (v0.2.8)
+      [%prompt-now id=task-id]
   ==
 ::  fact on /tasks, mark %reins-task-update
 +$  task-update

@@ -538,6 +538,12 @@
     ?~  id  ~
     ?~  tid=(slaw %uv u.id)  ~
     `[%delete u.tid]
+  ::
+      %'prompt-now'
+    =/  id  (so-at m 'id')
+    ?~  id  ~
+    ?~  tid=(slaw %uv u.id)  ~
+    `[%prompt-now u.tid]
   ==
 ::  fleet dispatch: report parsers. each is total: a bad field gives ~.
 ::
@@ -983,6 +989,37 @@
       ['lastPrompted' ?~(last-prompted.t ~ [%s (scot %da u.last-prompted.t)])]
       ['session' ?~(session.t ~ (en-sid u.session.t))]
   ==
+::  +next-run: when a task is next prompted: the first tick, at [next] and
+::  every [iv] after, at which it is due again ([iv] after its last run).
+::  ~ when no tick is armed.
+::
+++  next-run
+  |=  [last=(unit @da) iv=@dr next=(unit @da)]
+  ^-  (unit @da)
+  ?~  next  ~
+  ?~  last  next
+  =/  due=@da  (add u.last iv)
+  ?:  (gte u.next due)  next
+  ?:  =(0 iv)  next
+  `(add u.next (mul iv (div (add (sub due u.next) (dec iv)) iv)))
+::  +en-task-status: a task with what the host knows of it right now: its
+::  last and next run (unix seconds, null when unknown) and its bound
+::  session's status, title and last activity when the session is known.
+::
+++  en-task-status
+  |=  [t=task:reins next=(unit @da) ses=(unit [status=@t title=@t active=@da])]
+  ^-  json
+  =/  base=json  (en-task t)
+  ?>  ?=([%o *] base)
+  =/  unix  |=(d=@da (numb:enjs:format (da-unix d)))
+  =/  extra=(list [@t json])
+    :~  ['lastRun' ?~(last-prompted.t ~ (unix u.last-prompted.t))]
+        ['nextRun' ?~(next ~ (unix u.next))]
+        ['sessionStatus' ?~(ses ~ [%s status.u.ses])]
+        ['sessionTitle' ?~(ses ~ [%s title.u.ses])]
+        ['sessionActive' ?~(ses ~ (unix active.u.ses))]
+    ==
+  [%o (~(gas by p.base) extra)]
 ::  +en-task-update: task-update → json fact body
 ::
 ++  en-task-update

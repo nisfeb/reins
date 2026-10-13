@@ -1130,4 +1130,26 @@
     !>  %-  de-admin:reins
         [%o (malt `(list [@t json])`~[['action' [%s 'forget-finished']] ['olderThanDays' [%s 'x']]])]
   ==
+::  run a task now (v0.2.8)
+++  test-de-task-do-prompt-now
+  ;:  weld
+    %+  expect-eq  !>(`(unit task-do:sur)``[%prompt-now 0v1])
+    !>  (de-task-do:reins [%o (malt `(list [@t json])`~[['action' [%s 'prompt-now']] ['id' [%s '0v1']]])])
+    %+  expect-eq  !>(`(unit task-do:sur)`~)
+    !>  (de-task-do:reins [%o (malt `(list [@t json])`~[['action' [%s 'prompt-now']] ['id' [%s 'x']]])])
+  ==
+::  a task's schedule: the first tick at or after it is due again
+++  test-next-run
+  ;:  weld
+    ::  never run: the next tick
+    (expect-eq !>(`(unit @da)``~2026.1.1..00.10.00) !>((next-run:reins ~ ~m10 `~2026.1.1..00.10.00)))
+    ::  run 2m before the next tick, every 10m: due 8m after it, so the tick after
+    %+  expect-eq  !>(`(unit @da)``~2026.1.1..00.20.00)
+    !>((next-run:reins `~2026.1.1..00.08.00 ~m10 `~2026.1.1..00.10.00))
+    ::  run long ago: the next tick
+    %+  expect-eq  !>(`(unit @da)``~2026.1.1..00.10.00)
+    !>((next-run:reins `~2025.1.1 ~m10 `~2026.1.1..00.10.00))
+    ::  no tick armed: none
+    (expect-eq !>(`(unit @da)`~) !>((next-run:reins ~ ~m10 ~)))
+  ==
 --
