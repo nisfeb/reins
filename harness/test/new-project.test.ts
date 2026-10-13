@@ -20,12 +20,14 @@ if [[ $1 == --cleanup ]]; then echo "cleanup args: $*"; exit 0; fi
 name=$1
 echo "TMUX=\${TMUX-unset} args: $*"
 case $name in refuse-*) echo "new-project: set $name already exists" >&2; exit 2 ;; esac
+# the trap goes in before the first progress line: the test kills on that
+# line, and a TERM that lands before the trap ends bash without the note
+case $name in slow-*) trap 'echo "stopped: run new-project --cleanup $name"; exit 143' TERM ;; esac
 echo "new-project: [1/9] scaffold the repo (0m01s elapsed)"
 echo "a warning" >&2
 case $name in
   fail-*) echo "new-project: failed; to clean up: new-project --cleanup $name"; exit 3 ;;
-  slow-*) trap 'echo "stopped: run new-project --cleanup $name"; exit 143' TERM
-          sleep 30 & wait ;;
+  slow-*) sleep 30 & wait ;;
 esac
 mkdir -p "$3/$name" && git -C "$3/$name" init -q -b master
 echo "new-project: [9/9] commit (0m02s elapsed)"
@@ -49,7 +51,9 @@ function collect(s: any) {
   for (const k of ['output', 'status']) s.events.on(k, (e: any) => ev.push([k, e]));
   return ev;
 }
-const texts = (ev: any[]) => ev.filter(([k]) => k === 'output').map(([, e]) => JSON.parse(e.content).text as string);
+// the text lines only; the cleanup-eligible block carries no text
+const texts = (ev: any[]) => ev.filter(([k]) => k === 'output').map(([, e]) => JSON.parse(e.content).text)
+  .filter((t): t is string => typeof t === 'string');
 async function until(f: () => boolean, ms = 5000) {
   const t = Date.now();
   while (!f()) { if (Date.now() - t > ms) throw new Error('timed out'); await sleep(20); }
