@@ -10,7 +10,9 @@ class ConnectionPipTest {
         streamOpen: Boolean = true, lastActivityAt: Long = 100_000, now: Long = 110_000,
         reconnecting: Boolean = false, slowSend: Boolean = false,
         host: String? = null, hostOnline: Boolean? = null, hostHarness: String? = null,
-    ) = connectionPip("~ricsul-bilwyt", streamOpen, lastActivityAt, now, reconnecting, slowSend, host, hostOnline, hostHarness)
+        everOpen: Boolean = true, replacing: Boolean = false,
+    ) = connectionPip("~ricsul-bilwyt", streamOpen, lastActivityAt, now, reconnecting, slowSend, host, hostOnline, hostHarness,
+        everOpen = everOpen, replacing = replacing)
 
     @Test
     fun greenWhenFlowing() {
@@ -42,5 +44,20 @@ class ConnectionPipTest {
         assertEquals("~talreg--daplyd is offline", off.text)
         // a dead host outranks a reconnect
         assertEquals(PipLevel.Red, pip(reconnecting = true, host = "~t", hostOnline = false).level)
+    }
+
+    @Test
+    fun amberWhileConnecting() {
+        // no channel yet, or a fresh one not yet open: connecting, not red
+        val first = pip(streamOpen = false, everOpen = false)
+        assertEquals(PipLevel.Amber, first.level)
+        assertEquals("connecting…", first.text)
+        val replacing = pip(streamOpen = false, replacing = true)
+        assertEquals(PipLevel.Amber, replacing.level)
+        assertEquals("connecting…", replacing.text)
+        // red only once a stream that was open has closed, with no replacement coming
+        assertEquals(PipLevel.Red, pip(streamOpen = false, everOpen = true, replacing = false).level)
+        // a dead host is red even while connecting
+        assertEquals(PipLevel.Red, pip(streamOpen = false, everOpen = false, host = "~t", hostOnline = false).level)
     }
 }

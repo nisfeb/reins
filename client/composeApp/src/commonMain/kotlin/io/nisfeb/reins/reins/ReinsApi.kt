@@ -229,9 +229,12 @@ class ReinsApi(
         if (resumeShouldReconnect(c.channel.streamOpen, c.channel.lastActivityAt, now)) replace(c)
     }
 
-    /** Whether the live channel's stream is open, and when its last byte came. */
-    fun channelStatus(): Pair<Boolean, Long> =
-        current?.channel?.let { it.streamOpen to it.lastActivityAt } ?: (false to 0L)
+    /** The live channel's stream, as the connection pip reads it. */
+    fun channelStatus(): ChannelStatus {
+        val c = current?.channel
+        val replacing = synchronized(connLock) { replaceScheduled || pendingInBackground != null }
+        return ChannelStatus(c?.streamOpen == true, c?.lastActivityAt ?: 0L, c?.everOpened == true, replacing)
+    }
 
     /** The subscription id of an Eyre subscribe nack, if [body] is one. */
     private fun nackedId(body: JsonElement): Long? {
@@ -615,3 +618,6 @@ fun idempotentPoke(app: String, mark: String, json: JsonElement): Boolean {
 
 /** The ship nacked a poke. */
 class PokeRefused(message: String) : IOException(message)
+
+/** A channel's stream for the pip: open now, its last byte, whether it ever opened, and a replacement coming. */
+data class ChannelStatus(val open: Boolean, val lastActivityAt: Long, val everOpened: Boolean, val replacing: Boolean)

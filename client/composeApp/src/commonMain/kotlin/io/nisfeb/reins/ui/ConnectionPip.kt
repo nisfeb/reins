@@ -36,19 +36,26 @@ const val PIP_STALE_MS = 30_000L
 /**
  * The connection pip for [ourShip]'s channel, and for a session, its
  * [host]'s harness (from `/x/devices`; null when unknown). Red when the
- * host is offline or its harness down, amber while reconnecting, while a
- * send waits past 3 s, or when the stream has gone quiet, red when the
- * stream is closed, green otherwise.
+ * host is offline or its harness down; amber while reconnecting, while a
+ * send waits past 3 s, while connecting (before the first channel opens or
+ * while a replacement is on its way), or when the stream has gone quiet;
+ * red when a stream that was open has closed with none coming; green
+ * otherwise.
  */
 fun connectionPip(
     ourShip: String,
     streamOpen: Boolean, lastActivityAt: Long, now: Long,
     reconnecting: Boolean, slowSend: Boolean,
     host: String? = null, hostOnline: Boolean? = null, hostHarness: String? = null,
+    /** Whether the current channel's stream has opened yet (false before the first channel). */
+    everOpen: Boolean = true,
+    /** Whether a replacement channel is on its way. */
+    replacing: Boolean = false,
 ): Pip = when {
     host != null && hostOnline == false -> Pip(PipLevel.Red, "$host is offline")
     host != null && hostHarness == "down" -> Pip(PipLevel.Red, "harness down on $host")
     reconnecting || slowSend -> Pip(PipLevel.Amber, "reconnecting…")
+    !streamOpen && (!everOpen || replacing) -> Pip(PipLevel.Amber, "connecting…")
     !streamOpen -> Pip(PipLevel.Red, "disconnected from $ourShip")
     now - lastActivityAt > PIP_STALE_MS ->
         Pip(PipLevel.Amber, "no word from $ourShip for ${fmtDuration(now - lastActivityAt)}")

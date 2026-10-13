@@ -211,13 +211,14 @@ private fun LoggedIn(
     androidx.compose.runtime.LaunchedEffect(api) { inForeground.collect { api.setForeground(it) } }
     // The connection pip: the channel, any slow send, and a session's host.
     fun pipFor(sid: Sid?, host: String?): Pip {
-        val (open, last) = api.channelStatus()
+        val ch = api.channelStatus()
         val now = System.currentTimeMillis()
         val sends = if (sid != null) store.turnSends.value[sid].orEmpty() else store.turnSends.value.values.flatten()
         val slow = sends.any { it.state == io.nisfeb.reins.reins.SendState.Pending && now - it.startedAt >= SEND_SLOW_MS }
         val reconnecting = if (sid != null) store.sessions.value[sid]?.reconnecting == true else store.tasksError.value != null
         val device = host?.let { h -> store.devices.value.firstOrNull { it.ship == h } }
-        return connectionPip(ourPatp, open, last, now, reconnecting, slow, host, device?.online, device?.harness)
+        return connectionPip(ourPatp, ch.open, ch.lastActivityAt, now, reconnecting, slow, host, device?.online, device?.harness,
+            everOpen = ch.everOpened, replacing = ch.replacing)
     }
     val problem by store.problem.collectAsState()
     androidx.compose.runtime.LaunchedEffect(problem) {
@@ -547,6 +548,8 @@ private fun LoggedIn(
                 onTextScale = { stepText(it) },
                 onRetryStart = if (st?.startUnconfirmed == true) { { store.retryStart(s.sid) } } else null,
                 statusPip = { ConnectionPip({ pipFor(s.sid, s.host) }) },
+                knownAt = { seq -> store.eventSeenAt(s.sid, seq) },
+                activeAt = summaries.firstOrNull { it.sid == s.sid }?.active?.takeIf { it > 0 }?.let { it * 1000 },
                 details = sessionDetails(
                     s.sid, summaries.firstOrNull { it.sid == s.sid }, startInfo[s.sid], st,
                     devices, ourPatp, System.currentTimeMillis() / 1000,

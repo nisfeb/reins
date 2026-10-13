@@ -62,6 +62,10 @@ class UrbitChannel internal constructor(
     @Volatile var created: Boolean = false
         private set
 
+    /** Whether the event stream has ever opened. */
+    @Volatile var everOpened: Boolean = false
+        private set
+
     /** Whether the event stream is open now. */
     @Volatile var streamOpen: Boolean = false
         private set
@@ -110,6 +114,7 @@ class UrbitChannel internal constructor(
         val listener = object : EventSourceListener() {
             override fun onOpen(source: EventSource, response: okhttp3.Response) {
                 streamOpen = true
+                everOpened = true
                 lastActivityAt = System.currentTimeMillis()
             }
             override fun onEvent(source: EventSource, id: String?, type: String?, data: String) {

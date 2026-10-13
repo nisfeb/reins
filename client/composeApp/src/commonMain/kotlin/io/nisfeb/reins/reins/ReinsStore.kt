@@ -878,7 +878,15 @@ class ReinsStore(
         }
     }
 
+    // When this client saw each event of a session arrive, ms; only live ones,
+    // not a replay of what was logged before it followed (see [quietBelow]).
+    private val eventSeen = java.util.concurrent.ConcurrentHashMap<Sid, java.util.concurrent.ConcurrentHashMap<Long, Long>>()
+
+    /** When this client saw [sid]'s event [seq] arrive live, if it did. */
+    fun eventSeenAt(sid: Sid, seq: Long): Long? = eventSeen[sid]?.get(seq)
+
     private fun appendEvent(sid: Sid, seq: Long, event: SessionEvent) {
+        if (seq >= (quietBelow[sid] ?: 0L)) eventSeen.getOrPut(sid) { java.util.concurrent.ConcurrentHashMap() }[seq] = clock()
         update(sid) { state ->
             var next = state.copy(log = state.log + (seq to event))
             // anything logged proves an unconfirmed start went through

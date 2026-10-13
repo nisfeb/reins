@@ -15,6 +15,7 @@ import io.nisfeb.reins.ui.fmtElapsed
 import io.nisfeb.reins.ui.inFlightTurn
 import io.nisfeb.reins.ui.showActivity
 import io.nisfeb.reins.ui.subagentStart
+import io.nisfeb.reins.ui.workingTimes
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.Timeout
@@ -96,5 +97,22 @@ class ActivityTest {
         state = state.copy(log = state.log + (3L to turnDone))
         mainClock.advanceTimeBy(1_000)
         onNodeWithText("working", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun reopeningKeepsTheTurnsStartAndLastOutput() {
+        // seen live: the turn when this client first saw it, the output when it came
+        assertEquals(1_000L to 5_000L, workingTimes(turnSeenAt = 1_000, sentAt = null, outputSeenAt = 5_000, activeAt = null, opened = 9_000).let { it.turnStartAt to it.lastOutputAt })
+        // sent from here before it was logged: the send is earlier
+        assertEquals(800L, workingTimes(turnSeenAt = 1_000, sentAt = 800, outputSeenAt = null, activeAt = null, opened = 9_000).turnStartAt)
+        // nothing seen live (a reopen after a restart): the session's last
+        // activity bounds both, never the moment the screen opened
+        val cold = workingTimes(turnSeenAt = null, sentAt = null, outputSeenAt = null, activeAt = 4_000, opened = 9_000)
+        assertEquals(4_000L, cold.turnStartAt)
+        assertEquals(4_000L, cold.lastOutputAt)
+        // the ship's last activity is newer than any output seen here
+        assertEquals(6_000L, workingTimes(turnSeenAt = 1_000, sentAt = null, outputSeenAt = 5_000, activeAt = 6_000, opened = 9_000).lastOutputAt)
+        // knowing nothing at all, the screen's opening is all there is
+        assertEquals(9_000L, workingTimes(null, null, null, null, opened = 9_000).turnStartAt)
     }
 }

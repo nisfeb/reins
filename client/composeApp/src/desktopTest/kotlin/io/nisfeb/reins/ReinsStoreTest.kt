@@ -197,6 +197,24 @@ class ReinsStoreTest {
     }
 
     @Test
+    fun liveEventsAreTimedButReplayedOnesAreNot() = runTest {
+        val feed = FakeFeed()
+        var now = 7_000L
+        val store = ReinsStore(feed, testDispatcher(), controller, clock = { now })
+        // two events were logged before we attached: their time is unknown
+        feed.logResponse = { from -> listOf(LogEntry(0, output("a")), LogEntry(1, output("b"))).filter { it.seq >= from } }
+        store.openExisting(sid, quietBelow = 2)
+        advanceUntilIdle()
+        now = 9_000L
+        feed.feed.emit(SessionUpdate(sid, 2, SessionEvent.Output(OutputContent.User("go"))))
+        advanceUntilIdle()
+        assertNull(store.eventSeenAt(sid, 0))
+        assertNull(store.eventSeenAt(sid, 1))
+        assertEquals(9_000L, store.eventSeenAt(sid, 2))
+        store.dispose()
+    }
+
+    @Test
     fun liveEventsRaiseNoticesButReplayedOnesDoNot() = runTest {
         val feed = FakeFeed()
         var now = 0L

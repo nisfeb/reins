@@ -56,6 +56,24 @@ fun activityLine(elapsedMs: Long, sinceOutputMs: Long): String =
     "working · ${fmtElapsed(elapsedMs)}" +
         if (sinceOutputMs > QUIET_MS) " · last output ${fmtDuration(sinceOutputMs)} ago" else ""
 
+/** When the working row's turn began and its last output came, in ms. */
+data class WorkingTimes(val turnStartAt: Long, val lastOutputAt: Long)
+
+/**
+ * The working row's times, kept across a reopen. The log carries no
+ * times, so they come from what this client saw: when it first saw the
+ * turn logged ([turnSeenAt]) or sent it ([sentAt]), when the newest output
+ * came ([outputSeenAt]), and the session's last activity on the ship
+ * ([activeAt]), which no turn start can be later than. Each candidate is
+ * no earlier than the truth, so the earliest wins for the start; the last
+ * output is the latest known. Only with nothing known is it [opened].
+ */
+fun workingTimes(turnSeenAt: Long?, sentAt: Long?, outputSeenAt: Long?, activeAt: Long?, opened: Long): WorkingTimes {
+    val start = listOfNotNull(turnSeenAt, sentAt, activeAt).minOrNull() ?: opened
+    val output = listOfNotNull(outputSeenAt, activeAt).maxOrNull() ?: start
+    return WorkingTimes(start, output)
+}
+
 /** No output for longer than this, and the working row says how long. */
 const val QUIET_MS = 15_000L
 

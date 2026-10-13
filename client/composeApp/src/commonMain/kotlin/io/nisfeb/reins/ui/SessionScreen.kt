@@ -267,6 +267,10 @@ fun SessionScreen(
     statusPip: @Composable () -> Unit = {},
     /** The session's details, shown when its title is tapped; null makes the title inert. */
     details: List<DetailRow>? = null,
+    /** When this client saw a logged event (by seq) arrive live, ms; for the working row. */
+    knownAt: (Long) -> Long? = { null },
+    /** When the session was last active on the ship, ms; null when unknown. */
+    activeAt: Long? = null,
     /** Milliseconds now, for the working counters; a test's virtual clock. */
     clock: () -> Long = { System.currentTimeMillis() },
 ) = TerminalTheme {
@@ -534,9 +538,18 @@ fun SessionScreen(
             val agentSeen = remember { mutableMapOf<String, Long>() }
             val agentStarts = agents.associate { a -> a.id to agentSeen.getOrPut(a.id) { subagentStart(clock(), a.durationMs) } }
             AgentsStrip(agents, agentStarts, tick, frame)
-            val turnStartAt = remember(inFlight) { clock() }
-            val lastOutputAt = remember(state.log.size) { clock() }
-            if (working) ActivityRow(turnStartAt, lastOutputAt, tick, frame)
+            // kept across a reopen: from when the turn and the newest output
+            // were seen, or the session's last activity, not from now
+            val opened = remember(inFlight) { clock() }
+            val turnSeq = inFlightTurn(state.log)
+            val outputSeq = state.log.lastOrNull { (_, e) ->
+                e is SessionEvent.Output && e.content !is OutputContent.User
+            }?.first
+            val sentAt = (turnSeq?.let { seq ->
+                (state.log.first { it.first == seq }.second as SessionEvent.Output).content.let { (it as OutputContent.User).text }
+            } ?: pending.firstOrNull()?.text)?.let { text -> sendFor(text, turnSends)?.startedAt }
+            val times = workingTimes(turnSeq?.let(knownAt), sentAt, outputSeq?.let(knownAt), activeAt, opened)
+            if (working) ActivityRow(times.turnStartAt, times.lastOutputAt, tick, frame)
             val replies = if (ask == null && pending.isEmpty()) pendingQuestion(state.log)?.let(::quickReplies).orEmpty() else emptyList()
             if (replies.isNotEmpty()) QuickReplies(replies) { send(it, emptyList()) }
             Composer(
