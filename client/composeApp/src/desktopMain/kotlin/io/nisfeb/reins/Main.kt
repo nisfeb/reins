@@ -87,12 +87,14 @@ fun main() {
                 httpClient = http,
                 prefs = FilePrefs(),
                 appResumed = resumed,
-                // Compose's tray notifications take no actions, so a permission
+                // On Linux the desktop notifier shows it; elsewhere the tray.
+                // Neither takes actions, so a permission
                 // request is answered in the app: a click opens its session.
                 notifier = { n ->
                     if (n.sid != null) lastNotified = n.sid
                     val text = listOfNotNull(n.body, n.detail).joinToString("\n")
-                    trayState.sendNotification(Notification(n.title, text, Notification.Type.Info))
+                    if (isLinux) nativeNotify(n.title, text)
+                    else trayState.sendNotification(Notification(n.title, text, Notification.Type.Info))
                 },
                 openRequest = openRequest,
             )

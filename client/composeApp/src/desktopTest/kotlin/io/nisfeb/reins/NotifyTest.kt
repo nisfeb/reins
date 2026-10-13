@@ -45,10 +45,12 @@ class NotifyTest {
     }
 
     @Test
-    fun sessionEndNotifiesForDoneFailedKilled() {
-        listOf("done", "failed", "killed").forEach { st ->
+    fun sessionEndNotifiesForDoneAndFailedButNotKilled() {
+        listOf("done", "failed").forEach { st ->
             assertEquals(Notice.Ended(a, st), noticeFor(a, SessionEvent.Status(st, ""), null, 0, null, on))
         }
+        // a kill is the user's own doing: nothing to tell them
+        assertNull(noticeFor(a, SessionEvent.Status("killed", ""), null, 0, null, on))
         assertNull(noticeFor(a, SessionEvent.Status("done", ""), null, 0, a, on))
         assertNull(noticeFor(a, SessionEvent.Status("done", ""), null, 0, null, on.copy(ended = false)))
         assertNull(noticeFor(a, SessionEvent.Status("orphaned", ""), null, 0, null, on))
