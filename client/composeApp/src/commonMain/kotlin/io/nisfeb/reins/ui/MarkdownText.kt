@@ -331,6 +331,8 @@ private fun MdBlock.isListItem() = this is MdBlock.Bullet || this is MdBlock.Ord
 fun MarkdownText(text: String, modifier: Modifier = Modifier) {
     val blocks = remember(text) { parseMarkdownBlocks(text) }
     val codeBg = MaterialTheme.colorScheme.surfaceVariant
+    val search = LocalSearchMark.current
+    fun inlineAnnotated(t: String, bg: Color) = search.mark(io.nisfeb.reins.ui.inlineAnnotated(t, bg))
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         blocks.forEach { block ->
             when (block) {
@@ -388,7 +390,7 @@ private fun CodeBlock(code: String) {
             }
             Box(modifier = Modifier.horizontalScroll(rememberScrollState())) {
                 Text(
-                    code,
+                    LocalSearchMark.current.mark(AnnotatedString(code)),
                     style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                     softWrap = false,
                 )
@@ -452,7 +454,7 @@ private fun TableRow(
         for (c in 0 until cols) {
             if (c > 0) VerticalDivider(color = outline)
             Text(
-                text = inlineAnnotated(cells.getOrElse(c) { "" }, codeBg),
+                text = LocalSearchMark.current.mark(inlineAnnotated(cells.getOrElse(c) { "" }, codeBg)),
                 style = MaterialTheme.typography.bodyMedium.let {
                     if (header) it.copy(fontWeight = FontWeight.Bold) else it
                 },

@@ -52,6 +52,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.focus.FocusRequester
@@ -363,6 +365,40 @@ fun SessionScreen(
         }
     }
 
+    // Search inside the transcript: the hits of [query] over every line's
+    // text (the whole backfilled log; a tool's result only once expanded),
+    // the current one scrolled into view. Following pauses while it is open.
+    var searching by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    var hitIndex by remember { mutableStateOf(-1) }
+    val expandedTools = remember { mutableStateListOf<String>() }
+    val expandedSet = expandedTools.toSet()
+    val hits = if (!searching || query.isBlank()) emptyList() else findHits(lines.map { line ->
+        when (line) {
+            is Line.Event -> searchText(line.event, results, expandedSet)
+            is Line.Sending -> "› ${line.text}"
+            is Line.Ask -> ""
+        }
+    }, query)
+    LaunchedEffect(query, searching) { hitIndex = if (hits.isEmpty()) -1 else 0 }
+    LaunchedEffect(hits.size) { if (hitIndex !in hits.indices) hitIndex = if (hits.isEmpty()) -1 else 0 }
+    LaunchedEffect(hitIndex, searching, hits.size) {
+        val h = hits.getOrNull(hitIndex) ?: return@LaunchedEffect
+        following = false
+        listState.scrollToItem(h.line)
+    }
+    fun openSearch() { searching = true; following = false; pill = false }
+    fun closeSearch() {
+        searching = false; query = ""; hitIndex = -1
+        following = true
+        scope.launch { listState.scrollToEnd(lines.size) }
+    }
+    PlatformBackHandler(enabled = searching) { closeSearch() }
+    val hitStyle = androidx.compose.ui.text.SpanStyle(
+        background = MaterialTheme.colorScheme.tertiaryContainer, color = MaterialTheme.colorScheme.onTertiaryContainer)
+    val currentHitStyle = androidx.compose.ui.text.SpanStyle(
+        background = MaterialTheme.colorScheme.inverseSurface, color = MaterialTheme.colorScheme.inverseOnSurface)
+
     fun send(text: String, images: List<PendingImage>) {
         val t = text.trim()
         if (t.isEmpty() && images.isEmpty()) return
@@ -428,6 +464,8 @@ fun SessionScreen(
                 },
                 navigationIcon = { TextButton(onClick = ::leave) { Text("Back") } },
                 actions = {
+                    GlyphButton(SearchGlyph, "Search", enabled = true, tint = if (searching) TermAccent else TermDim,
+                        onClick = { if (searching) closeSearch() else openSearch() })
                     state.model?.let { ModelChip(it) { m -> send("/model $m", emptyList()) } }
                     state.mode?.let { ModeChip(it, onSetMode) }
                     onResume?.let { TextButton(onClick = it) { Text("Resume") } }
@@ -438,6 +476,12 @@ fun SessionScreen(
     ) { padding ->
       MaterialTheme(typography = MaterialTheme.typography.scaled(textScale)) {
         Column(modifier = Modifier.fillMaxSize().padding(padding).imeAbove(padding).background(TermBg)) {
+            if (searching) SearchBar(
+                query = query, onQuery = { query = it },
+                count = if (hits.isEmpty()) "0 of 0" else "${hitIndex + 1} of ${hits.size}",
+                onStep = { forward -> hitIndex = stepHit(hitIndex, hits.size, forward) },
+                onClose = ::closeSearch,
+            )
             state.error?.let {
                 Surface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -465,16 +509,21 @@ fun SessionScreen(
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        items(lines) { line ->
+                        itemsIndexed(lines) { i, line ->
+                          val mark = if (searching && query.isNotBlank())
+                              SearchMark(query, if (hits.getOrNull(hitIndex)?.line == i) currentHitStyle else hitStyle) else null
+                          CompositionLocalProvider(LocalSearchMark provides mark) {
                             when (line) {
-                                is Line.Event -> EventLine(line.event, line.thumbs, results, cwd)
+                                is Line.Event -> EventLine(line.event, line.thumbs, results, cwd,
+                                    expanded = expandedSet,
+                                    onToggleTool = { id -> if (id in expandedTools) expandedTools.remove(id) else expandedTools.add(id) })
                                 is Line.Sending -> MessageRow(rawCopyItems(line.text)) {
                                     val send = sendFor(line.text, turnSends)
                                     val stuck = send?.state == io.nisfeb.reins.reins.SendState.Failed ||
                                         send?.state == io.nisfeb.reins.reins.SendState.Unconfirmed
                                     UserTurnBand {
                                         val p = terminalPalette(MaterialTheme.colorScheme)
-                                        Text(userTurnText(line.text, p, note = sendLabel(send, now), noteColor = if (stuck) TermWarn else p.userDim),
+                                        Text(LocalSearchMark.current.mark(userTurnText(line.text, p, note = sendLabel(send, now), noteColor = if (stuck) TermWarn else p.userDim)),
                                             style = MaterialTheme.typography.bodyMedium)
                                         if (stuck && send != null) {
                                             TextButton(onClick = { onRetry(send) }) { Text("Retry", color = p.userAccent) }
@@ -484,6 +533,7 @@ fun SessionScreen(
                                 }
                                 is Line.Ask -> AskLine(line.req, toolPrompt(line.req.tool, line.req.input, cwd), onAnswerPermission)
                             }
+                          }
                         }
                     }
                 }
@@ -793,6 +843,42 @@ private fun Composer(
     }
 }
 
+/**
+ * The search row under the top bar: the query field, "3 of 17", previous
+ * and next, and close. Enter is next, Shift+Enter previous, Esc closes.
+ */
+@Composable
+private fun SearchBar(query: String, onQuery: (String) -> Unit, count: String, onStep: (Boolean) -> Unit, onClose: () -> Unit) {
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    Surface(color = TermPanel, modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            BasicTextField(
+                value = query, onValueChange = onQuery, singleLine = true,
+                textStyle = MaterialTheme.typography.bodyMedium.copy(color = TermBright),
+                cursorBrush = SolidColor(TermAccent),
+                modifier = Modifier.weight(1f).focusRequester(focus)
+                    .semantics { contentDescription = "Search transcript" }
+                    .onPreviewKeyEvent { ev ->
+                        if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        when (ev.key) {
+                            Key.Enter, Key.NumPadEnter -> { onStep(!ev.isShiftPressed); true }
+                            Key.Escape -> { onClose(); true }
+                            else -> false
+                        }
+                    },
+                decorationBox = { inner ->
+                    Box { if (query.isEmpty()) Text("Search", color = TermDim, style = MaterialTheme.typography.bodyMedium); inner() }
+                },
+            )
+            Text(count, color = TermDim, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 6.dp))
+            TextButton(onClick = { onStep(false) }, modifier = Modifier.semantics { contentDescription = "Previous match" }) { Text("↑", color = TermAccent) }
+            TextButton(onClick = { onStep(true) }, modifier = Modifier.semantics { contentDescription = "Next match" }) { Text("↓", color = TermAccent) }
+            TextButton(onClick = onClose, modifier = Modifier.semantics { contentDescription = "Close search" }) { Text("✕", color = TermDim) }
+        }
+    }
+}
+
 /** A compact icon button, 32dp square, sized with the text scale's body line. */
 @Composable
 private fun GlyphButton(glyph: androidx.compose.ui.graphics.vector.ImageVector, label: String, enabled: Boolean,
@@ -970,12 +1056,14 @@ private fun EventLine(
     thumbs: List<PendingImage> = emptyList(),
     results: Map<String, OutputContent.ToolResult> = emptyMap(),
     cwd: String = "",
+    expanded: Set<String> = emptySet(),
+    onToggleTool: (String) -> Unit = {},
 ) {
     when (event) {
         is SessionEvent.Output -> when (val c = event.content) {
             is OutputContent.User -> MessageRow(rawCopyItems(c.text)) {
                 UserTurnBand {
-                    Text(userTurnText(c.text, terminalPalette(MaterialTheme.colorScheme)),
+                    Text(LocalSearchMark.current.mark(userTurnText(c.text, terminalPalette(MaterialTheme.colorScheme))),
                         style = MaterialTheme.typography.bodyMedium)
                     SentThumbs(thumbs, c.images)
                 }
@@ -990,7 +1078,7 @@ private fun EventLine(
             is OutputContent.ToolUse -> MessageRow(listOf("Copy" to "${c.name}: ${c.input}")) {
                 DimLine(toolLine(c.name, c.input))
             }
-            is OutputContent.Tool -> ToolLine(c, results[c.id])
+            is OutputContent.Tool -> ToolLine(c, results[c.id], c.id in expanded) { onToggleTool(c.id) }
             // a result whose call is not in the log
             is OutputContent.ToolResult -> MessageRow(listOf("Copy" to c.text)) {
                 DimLine("  ⎿ ${c.text.lineSequence().firstOrNull().orEmpty()}")
@@ -1014,24 +1102,30 @@ private fun EventLine(
  * shows in the warning color.
  */
 @Composable
-private fun ToolLine(tool: OutputContent.Tool, result: OutputContent.ToolResult?) {
-    var open by remember(tool.id) { mutableStateOf(false) }
+private fun ToolLine(tool: OutputContent.Tool, result: OutputContent.ToolResult?, open: Boolean, onToggle: () -> Unit) {
+    val search = LocalSearchMark.current
     val diff = result?.diff ?: tool.diff
     val diffCut = if (result?.diff != null) result.diffTruncated else tool.diffTruncated
     val copy = listOf("Copy" to "${tool.name}: ${tool.input}") +
         (result?.let { listOf("Copy result" to it.text) } ?: emptyList())
     MessageRow(copy) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            Row(modifier = Modifier.fillMaxWidth().clickable { open = !open }) {
+            Row(modifier = Modifier.fillMaxWidth().clickable(onClick = onToggle)) {
                 Text(if (open) "▾ " else "▸ ", color = TermDim, style = MaterialTheme.typography.bodySmall)
-                Text(toolHeader(tool.name, tool.input), color = if (result?.ok == false) TermWarn else TermDim,
+                Text(search.mark(AnnotatedString(toolHeader(tool.name, tool.input))), color = if (result?.ok == false) TermWarn else TermDim,
                     style = MaterialTheme.typography.bodySmall)
+            }
+            // a search's hits inside the collapsed result: counted, a tap away
+            if (!open && search != null) {
+                val inside = hitCount(toolResultText(result, tool), search.query)
+                if (inside > 0) Text("  $inside hit${if (inside == 1) "" else "s"} inside: tap to open", color = TermAccent,
+                    style = MaterialTheme.typography.labelSmall, modifier = Modifier.clickable(onClick = onToggle))
             }
             if (open) {
                 Column(modifier = Modifier.padding(start = 16.dp, top = 2.dp)) {
                     if (diff != null) DiffView(diff, diffCut)
                     if (result != null && (diff == null || !result.ok)) {
-                        Text(result.text, color = if (result.ok) TermFg else TermWarn,
+                        Text(search.mark(AnnotatedString(result.text)), color = if (result.ok) TermFg else TermWarn,
                             style = MaterialTheme.typography.bodySmall)
                         if (result.truncated) DimLine("… truncated")
                     }
@@ -1144,7 +1238,7 @@ private fun DiffView(diff: String, truncated: Boolean) {
 
 @Composable
 private fun DimLine(text: String) {
-    Text(text, color = TermDim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.fillMaxWidth())
+    Text(LocalSearchMark.current.mark(AnnotatedString(text)), color = TermDim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.fillMaxWidth())
 }
 
 /**
