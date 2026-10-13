@@ -1,0 +1,94 @@
+package io.nisfeb.reins
+
+import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.runComposeUiTest
+import io.nisfeb.reins.reins.SessionSummary
+import io.nisfeb.reins.reins.Sid
+import io.nisfeb.reins.ui.DesktopShell
+import io.nisfeb.reins.ui.WorkspaceState
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.Timeout
+import kotlin.test.assertEquals
+
+/**
+ * Smoke test for the desktop [DesktopShell]: the empty placeholder, the live
+ * preview subtext, and that clicking a session opens it into a workspace pane.
+ * The shell takes plain data + callbacks, so no store or network runs.
+ */
+@OptIn(ExperimentalTestApi::class)
+class DesktopShellTest {
+
+    @get:Rule
+    val timeout: Timeout = Timeout.seconds(60)
+
+    private val row = SessionSummary(
+        Sid("~zod", "0v1.aaaaa"), "~tyr", "claude-code", "/w", "running", 1,
+        title = "fix the build", project = "p/reins", active = 50,
+    )
+
+    @Test
+    fun opensSessionIntoAPaneWithPreview() = runComposeUiTest {
+        mainClock.autoAdvance = false
+        var opened: Sid? = null
+        var toggled = false
+        setContent {
+            var ws by remember { mutableStateOf(WorkspaceState()) }
+            DesktopShell(
+                workspace = ws, onWorkspace = { ws = it },
+                paneOpen = true, onTogglePane = { toggled = true },
+                listSessions = listOf(row),
+                onOpenSession = { opened = it.sid },
+                onClearSession = {}, onClearFinished = {}, onRestartSession = {},
+                titleOf = { "fix the build" },
+                waiting = { false },
+                preview = { "working on it" },
+                problem = null, onClearProblem = {},
+                onOpenOverlay = {}, onLogout = {},
+                pane = { Text("PANE ${it.key}") },
+            )
+        }
+        // empty workspace shows the placeholder; the row and its preview show
+        onNodeWithText("Pick a session").assertIsDisplayed()
+        onNodeWithText("fix the build").assertIsDisplayed()
+        onNodeWithText("working on it").assertIsDisplayed()
+
+        // clicking the row opens the store feed and tiles it into a pane
+        onNodeWithText("fix the build").performClick()
+        assertEquals("0v1.aaaaa", opened?.key)
+        onNodeWithText("PANE 0v1.aaaaa").assertIsDisplayed()
+
+        // the rail's collapse button toggles the pane
+        onNodeWithText("☰").performClick()
+        assertEquals(true, toggled)
+    }
+
+    @Test
+    fun showsDismissableProblemBanner() = runComposeUiTest {
+        mainClock.autoAdvance = false
+        var cleared = false
+        setContent {
+            DesktopShell(
+                workspace = WorkspaceState(), onWorkspace = {},
+                paneOpen = false, onTogglePane = {},
+                listSessions = emptyList(),
+                onOpenSession = {}, onClearSession = {}, onClearFinished = {}, onRestartSession = {},
+                titleOf = { "" }, waiting = { false }, preview = { null },
+                problem = "send refused: nope", onClearProblem = { cleared = true },
+                onOpenOverlay = {}, onLogout = {},
+                pane = {},
+            )
+        }
+        onNodeWithText("send refused: nope").assertIsDisplayed()
+        onNodeWithText("✕").performClick()
+        assertEquals(true, cleared)
+    }
+}

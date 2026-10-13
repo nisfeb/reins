@@ -71,7 +71,15 @@ fun SessionsList(
     onClear: (SessionSummary) -> Unit = {},
     onClearFinished: () -> Unit = {},
     onRestart: (SessionSummary) -> Unit = {},
+    /** A live session's last couple of output lines, for the row's subtext (desktop). */
+    preview: (Sid) -> String? = { null },
+    /** Whether a session is waiting on the user (a pending permission): a solid accent border. */
+    waiting: (Sid) -> Boolean = { false },
+    /** Desktop: the Finished group is a header that collapses, default collapsed. */
+    collapsibleFinished: Boolean = false,
 ) {
+    // desktop keeps the finished group collapsed until asked
+    var showFinished by remember { mutableStateOf(!collapsibleFinished) }
     var query by remember { mutableStateOf("") }
     // cleared here, so gone at once; the ship forgets them after the undo window
     var hidden by remember { mutableStateOf(setOf<Sid>()) }
@@ -111,7 +119,7 @@ fun SessionsList(
             items(live, key = { "l" + it.sid.key }) { s ->
                 // an orphaned or unreachable one counts as live (it may come
                 // back): it can be restarted, never cleared
-                SessionRow(s, now, onOpen, actions = {
+                SessionRow(s, now, onOpen, preview = preview(s.sid), waiting = waiting(s.sid), actions = {
                     if (restartLabel(s.agentId, s.status) != null)
                         RowActions(s, onRestart = { onRestart(s) }, onClear = null,
                             onRemove = if (s.canRemove()) ({ confirmRemove = s }) else null)
@@ -119,12 +127,18 @@ fun SessionsList(
             }
             if (finished.isNotEmpty()) item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    GroupHeader("Finished")
+                    // desktop: tap the header to show or hide the finished group
+                    if (collapsibleFinished) {
+                        TextButton(onClick = { showFinished = !showFinished }) {
+                            Text("${if (showFinished) "▾" else "▸"} Finished (${finished.size})",
+                                style = MaterialTheme.typography.labelLarge)
+                        }
+                    } else GroupHeader("Finished")
                     Spacer(Modifier.weight(1f))
                     TextButton(onClick = { confirm = true }, modifier = Modifier.padding(end = 8.dp)) { Text("Clear finished") }
                 }
             }
-            items(finished, key = { "f" + it.sid.key }) { s ->
+            if (showFinished) items(finished, key = { "f" + it.sid.key }) { s ->
                 val clearable = s.status in CLEARABLE_STATUSES
                 Swipeable(enabled = isTapToOpenMenuSupported && clearable, onSwiped = { clear(s) }) {
                     SessionRow(s, now, onOpen, actions = {
@@ -226,16 +240,21 @@ fun sessionDetails(s: SessionSummary): String =
 
 @Composable
 private fun SessionRow(s: SessionSummary, now: Long, onOpen: (SessionSummary) -> Unit,
+                       preview: String? = null, waiting: Boolean = false,
                        actions: @Composable () -> Unit = {}) {
-    // a working session breathes an accent border; an idle or finished one is still
-    val border = if (s.isWorking()) {
-        val pulse = rememberInfiniteTransition(label = "working")
-        val alpha by pulse.animateFloat(
-            initialValue = 0.25f, targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(1000), RepeatMode.Reverse), label = "pulse",
-        )
-        BorderStroke(2.dp, MaterialTheme.colorScheme.primary.copy(alpha = alpha))
-    } else null
+    // waiting on input: a solid accent border. working: a breathing one. else still.
+    val border = when {
+        waiting -> BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+        s.isWorking() -> {
+            val pulse = rememberInfiniteTransition(label = "working")
+            val alpha by pulse.animateFloat(
+                initialValue = 0.25f, targetValue = 1f,
+                animationSpec = infiniteRepeatable(tween(1000), RepeatMode.Reverse), label = "pulse",
+            )
+            BorderStroke(2.dp, MaterialTheme.colorScheme.primary.copy(alpha = alpha))
+        }
+        else -> null
+    }
     Card(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
             .clickable { onOpen(s) },
@@ -247,6 +266,12 @@ private fun SessionRow(s: SessionSummary, now: Long, onOpen: (SessionSummary) ->
                 Text(
                     sessionDetails(s), style = MaterialTheme.typography.bodySmall,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                // a live session's last couple of output lines (desktop)
+                if (preview != null) Text(
+                    preview, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
             }
             Spacer(Modifier.width(8.dp))

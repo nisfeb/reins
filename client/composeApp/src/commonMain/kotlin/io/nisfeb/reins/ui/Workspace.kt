@@ -74,6 +74,14 @@ data class WorkspaceState(val tabs: List<Tab> = emptyList(), val activeTab: Int 
     fun focusTab(index: Int): WorkspaceState =
         if (index in tabs.indices) copy(activeTab = index) else this
 
+    /** Close tab [index] whole, keeping the active tab valid. */
+    fun closeTab(index: Int): WorkspaceState {
+        if (index !in tabs.indices) return this
+        val newTabs = tabs.filterIndexed { i, _ -> i != index }
+        val newActive = (if (activeTab >= index) activeTab - 1 else activeTab).coerceIn(0, maxOf(0, newTabs.size - 1))
+        return copy(tabs = newTabs, activeTab = newActive)
+    }
+
     /**
      * Close [sid]'s pane: drop its leaf and collapse the parent split into
      * the sibling. A tab emptied this way is removed. The active tab and the
