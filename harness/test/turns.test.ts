@@ -213,7 +213,9 @@ test('prompts go to the SDK one at a time, so each result ends exactly one turn'
   s.kill();
 });
 
-test('an injected prompt joins the running turn and opens no turn of its own', async () => {
+// without the CLI's state events there is no telling when an injected
+// prompt's turn ends (test/inject.test.ts has the CLI's way): it waits
+test('without the CLI state events an injected prompt waits its turn', async () => {
   const got: string[] = []; const release: Array<() => void> = [];
   const s = new ClaudeCodeDriver([{ id: 'a', configDir: '/c' }], foldingQuery(got, release) as any)
     .start(sid('0v1'), 'claude-code', '/tmp', '{}');
@@ -222,8 +224,10 @@ test('an injected prompt joins the running turn and opens no turn of its own', a
   s.send('one'); await sleep(20);
   (s as any).send('also this', [], { inject: true });
   await sleep(30);
+  assert.deepEqual(got, ['one']);
+  release.shift()!(); await sleep(30);
   assert.deepEqual(got, ['one', 'also this']);
   release.shift()!(); await sleep(30);
-  assert.deepEqual(seen, [true, false]);     // one result: the turn is over
+  assert.deepEqual(seen, [true, false]);
   s.kill();
 });

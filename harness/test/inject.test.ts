@@ -29,15 +29,20 @@ function req(body: object) {
 
 // a scripted SDK: each step waits for the test, then yields its messages;
 // prompts read as they come
-function scripted(got: string[], steps: Array<() => void>, script: any[][], seen: any[] = []) {
+// a function in a step runs there, between the messages around it
+function scripted(got: string[], steps: Array<() => void>, script: any[][], seen: any[] = [],
+                  o: { noState?: boolean } = {}) {
   return ({ prompt, options }: any) => {
     seen.push(options);
     return (async function* () {
       void (async () => { for await (const m of prompt) got.push(m.message.content[0].text); })();
-      yield state('running');
+      if (!o.noState) yield state('running');
       for (const msgs of script) {
         await new Promise<void>(r => steps.push(r));
-        for (const m of msgs) yield m;
+        for (const m of msgs) {
+          if (typeof m === 'function') { m(); await sleep(5); continue; }
+          yield m;
+        }
       }
       await new Promise(() => {});
     })();
@@ -130,4 +135,55 @@ test('the harness hands inject from the ship to the session', async () => {
     await sleep(80);
     assert.deepEqual(calls, [['now', true], ['plain', false]]);
   } finally { await harness.stop(); await ship.close(); }
+});
+
+test('with the CLI state events every turn ends at its idle, not at its result', async () => {
+  const got: string[] = []; const steps: Array<() => void> = [];
+  const s = new ClaudeCodeDriver([{ id: 'a', configDir: '/c' }],
+    scripted(got, steps, [[result], [state('idle')]]) as any)
+    .start(sid, 'claude-code', '/tmp', '{}');
+  const seen: boolean[] = [];
+  s.events.on('turn', ({ working }: any) => seen.push(working));
+  s.send('one'); await sleep(20);
+  steps.shift()!(); await sleep(20);
+  assert.deepEqual(seen, [true]);            // a result alone ends nothing
+  steps.shift()!(); await sleep(20);
+  assert.deepEqual(seen, [true, false]);
+  s.kill();
+});
+
+test('an inject that races a turn end runs as a turn of its own', async () => {
+  const got: string[] = []; const steps: Array<() => void> = [];
+  let s: any = null;
+  // the CLI had ended the turn (its result and idle not yet read) when
+  // the inject came: the CLI then runs it as a new turn
+  const inject = () => s.send('late', [], { inject: true });
+  s = new ClaudeCodeDriver([{ id: 'a', configDir: '/c' }],
+    scripted(got, steps, [[inject, result, state('idle'), state('running'), result, state('idle')]]) as any)
+    .start(sid, 'claude-code', '/tmp', '{}');
+  const seen: boolean[] = [];
+  s.events.on('turn', ({ working }: any) => seen.push(working));
+  s.send('one'); await sleep(20);
+  steps.shift()!(); await sleep(40);
+  assert.deepEqual(got, ['one', 'late']);
+  assert.deepEqual(seen, [true, false, true, false]);
+  s.kill();
+});
+
+test('without the CLI state events an inject waits as a plain send', async () => {
+  const got: string[] = []; const steps: Array<() => void> = [];
+  const s = new ClaudeCodeDriver([{ id: 'a', configDir: '/c' }],
+    scripted(got, steps, [[result], [result]], [], { noState: true }) as any)
+    .start(sid, 'claude-code', '/tmp', '{}');
+  const seen: boolean[] = [];
+  s.events.on('turn', ({ working }: any) => seen.push(working));
+  s.send('one'); await sleep(20);
+  s.send('now', [], { inject: true }); await sleep(20);
+  assert.deepEqual(got, ['one']);
+  steps.shift()!(); await sleep(20);
+  assert.deepEqual(got, ['one', 'now']);
+  assert.deepEqual(seen, [true]);
+  steps.shift()!(); await sleep(20);
+  assert.deepEqual(seen, [true, false]);
+  s.kill();
 });

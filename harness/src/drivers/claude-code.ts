@@ -119,14 +119,23 @@ class ClaudeCodeSession implements DriverSession {
       if (typeof opts.note === 'string' && opts.note) this.events.emit('output', { content: JSON.stringify({ note: opts.note }) });
       for await (const message of response) {
         if (message.type === 'system' && (message as any).subtype === 'session_state_changed') {
+          // the CLI's own word on its turns: with it, idle (and only idle)
+          // ends a turn, so a count of results can never drift
           this.stateEvents = true;
-          // the turn an injected prompt joined (or ran after) is over
-          if ((message as any).state === 'idle' && this.injected) {
-            this.injected = false;
+          const st = (message as any).state;
+          if (st === 'idle' && this.turning) {
             this.turning = false;
             this.pushed = 0;
+            // an inject of the turn just ended may run as a turn of its own
+            this.ownTurn = this.injectedTurn;
+            this.injectedTurn = 0;
             this.release();
-            if (this.pushed === 0) this.setTurn(false);
+            if (!this.turning) this.setTurn(false);
+          } else if (st === 'running' && !this.turning && this.ownTurn > 0) {
+            // it does: an inject that came as the CLI ended the turn
+            this.ownTurn = 0;
+            this.turning = true;
+            this.setTurn(true);
           }
           continue;
         }
@@ -171,9 +180,8 @@ class ClaudeCodeSession implements DriverSession {
           this.emitUsage(message);
           this.events.emit('status', { status: 'running',
             detail: ok ? 'turn done' : `turn failed: ${message.subtype}` });
-          // an injected prompt may still run as a turn of its own: the
-          // CLI's idle ends it then (above)
-          if (this.injected) { void this.reportPlanUsage(response, account.id); continue; }
+          // with the CLI's state events, its idle ends the turn (above)
+          if (this.stateEvents) { void this.reportPlanUsage(response, account.id); continue; }
           // the next queued turn, now that this one's spend is counted, goes
           // before the idle check, so a queue never reads idle then working
           this.turning = false;
@@ -301,12 +309,16 @@ class ClaudeCodeSession implements DriverSession {
     this.events.emit('turn', { working });
   }
   private waiting: SDKUserMessage[] = [];
-  // the CLI sends session_state_changed; a prompt was injected into the
-  // running turn, which then ends only at the CLI's idle (it folds into
-  // the turn, one result, or runs after it with its own: checked against
-  // the real CLI, SDK 0.3.173)
+  // the CLI sends session_state_changed (CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS):
+  // its idle ends each turn. an injected prompt folds into the running
+  // turn (one result) or runs after it as a turn of its own (its own
+  // result), and the CLI's idle comes once after all of it (checked
+  // against the real CLI, SDK 0.3.173). injectedTurn counts the running
+  // turn's injects; ownTurn, those of the turn just ended, which the CLI
+  // may still run on their own (it then says running)
   private stateEvents = false;
-  private injected = false;
+  private injectedTurn = 0;
+  private ownTurn = 0;
   private turning = false;
   private refuse(): boolean {
     const refused = this.caps && this.spend ? this.caps.refusal(this.spend) : null;
@@ -318,6 +330,7 @@ class ClaudeCodeSession implements DriverSession {
       const next = this.waiting.shift()!;
       if (this.refuse()) continue;
       this.turning = true;
+      this.ownTurn = 0;
       this.input.push(next);
       this.pushed++;
       this.setTurn(true);
@@ -327,7 +340,8 @@ class ClaudeCodeSession implements DriverSession {
   // Every prompt goes to the SDK one at a time (+release), so each result
   // ends exactly one turn: a message sent mid-turn runs as the next turn.
   // inject pushes it into the running turn instead and opens no turn of
-  // its own ("send now"); with no turn running it queues.
+  // its own ("send now"). with no turn running, or without the CLI's
+  // state events to end the turn by, it waits as a plain send.
   send(text: string, images: Image[] = [], o: { inject?: boolean } = {}): void {
     const body = !this.firstSent && this.preamble ? `${this.preamble}\n\n${text}` : text;
     this.firstSent = true;
@@ -335,9 +349,9 @@ class ClaudeCodeSession implements DriverSession {
     const content: any[] = [...(body ? [{ type: 'text', text: body }] : []),
       ...images.map(i => ({ type: 'image', source: { type: 'base64', media_type: i.mime, data: i.data } }))];
     const msg: SDKUserMessage = { type: 'user', message: { role: 'user', content }, parent_tool_use_id: null };
-    if (o.inject && this.turning) {
+    if (o.inject && this.turning && this.stateEvents) {
       this.input.push(msg);
-      if (this.stateEvents) this.injected = true;
+      this.injectedTurn++;
       return;
     }
     this.waiting.push(msg);
