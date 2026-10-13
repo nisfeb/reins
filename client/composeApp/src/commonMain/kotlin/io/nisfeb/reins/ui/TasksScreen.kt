@@ -18,6 +18,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -58,19 +59,26 @@ fun taskGlyph(status: String): String = when (status) {
 }
 
 /**
- * A task's run times in a line: "last run 12m ago · next in 18m". Never
+ * A task's run times in a line: "last run 12 min ago · next run in 18 min". Never
  * run reads "never run"; an open task without a schedule "not scheduled";
  * a finished one shows only its last run.
  */
 fun taskTimes(now: Long, lastRun: Long?, nextRun: Long?, open: Boolean): String {
-    val last = lastRun?.let { "last run ${relativeAge(now, it).let { a -> if (a == "now") "just now" else "$a ago" }}" } ?: "never run"
+    val last = lastRun?.let { "last run ${relativeTime(now, it)}" } ?: "never run"
     if (!open) return last
     val next = when {
         nextRun == null -> "not scheduled"
         nextRun <= now + 30 -> "due now"
-        else -> "next in ${relativeAge(nextRun, now)}"
+        else -> "next run ${relativeTime(now, nextRun)}"
     }
     return "$last · $next"
+}
+
+/** The same run times as clock times, for the long press or hover: "last run 2027-01-15 08:00 · next run …". */
+fun taskClockTimes(lastRun: Long?, nextRun: Long?, open: Boolean): String {
+    val last = lastRun?.let { "last run ${clockTime(it)}" } ?: "never run"
+    if (!open || nextRun == null) return last
+    return "$last · next run ${clockTime(nextRun)}"
 }
 
 /**
@@ -192,6 +200,8 @@ fun TasksScreen(
                                 task = task,
                                 times = taskTimes(now, task.lastRun,
                                     nextRunAt(task.lastRun, tickSecs, nextTick), task.status == "open"),
+                                clockTimes = taskClockTimes(task.lastRun,
+                                    nextRunAt(task.lastRun, tickSecs, nextTick), task.status == "open"),
                                 session = task.session?.let { sessions[it] },
                                 onOpenSession = { task.session?.let { onOpenSession(it, task.assignee.device) } },
                                 onRunNow = { onRunNow(task.id) },
@@ -222,10 +232,13 @@ private fun Act(label: String, color: androidx.compose.ui.graphics.Color = TermA
     ) { Text(label, color = color, style = MaterialTheme.typography.labelMedium) }
 }
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 private fun TaskRow(
     task: Task,
     times: String,
+    /** The run times as clock times: shown on a long press, or on hover on desktop. */
+    clockTimes: String,
     session: SessionSummary?,
     onOpenSession: () -> Unit,
     onRunNow: () -> Unit,
@@ -261,7 +274,15 @@ private fun TaskRow(
             )
         }
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 18.dp)) {
-            OneLine(times, style = MaterialTheme.typography.labelSmall, color = TermDim, modifier = Modifier.weight(1f))
+            // the clock times on a long press (touch) or hover (desktop)
+            androidx.compose.material3.TooltipBox(
+                positionProvider = androidx.compose.material3.TooltipDefaults.rememberPlainTooltipPositionProvider(),
+                tooltip = { PlainTooltip { Text(clockTimes) } },
+                state = androidx.compose.material3.rememberTooltipState(),
+                modifier = Modifier.weight(1f),
+            ) {
+                OneLine(times, style = MaterialTheme.typography.labelSmall, color = TermDim)
+            }
             // the bound session, when there is one: its status; a tap opens it
             if (task.session != null) {
                 TextButton(
