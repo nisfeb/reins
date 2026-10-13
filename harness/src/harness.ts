@@ -43,7 +43,7 @@ export class Harness {
 
   constructor(sockPath: string, private drivers: Driver[],
               opts: { reconnectMs?: number; cfg?: Config; cfgPath?: string; pier?: string;
-                      update?: Partial<UpdateSessionDeps>; stateFile?: string } = {}) {
+                      update?: Partial<UpdateSessionDeps>; stateFile?: string; legacyStateFile?: string } = {}) {
     this.cfgPath = opts.cfgPath;
     this.update = opts.update ?? {};
     this.tag = holderTag(opts.pier ?? opts.cfg?.pier, sockPath);
@@ -52,7 +52,7 @@ export class Harness {
     this.reporter = new Reporter(
       (kind, body) => this.client.sendEvent({ type: 'report', kind: kind as any, body }),
       opts.cfg ?? loadConfig('/nonexistent'), () => this.sessions.size, { pier: opts.pier });
-    this.kept = new KeptSessions(opts.stateFile);
+    this.kept = new KeptSessions(opts.stateFile, opts.legacyStateFile);
     this.accounts = opts.cfg?.accounts ?? loadConfig('/nonexistent').accounts;
     this.client.on('connect', () => this.sendHello());
     // after the hello: resumed sessions start once the ship can hear them

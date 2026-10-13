@@ -230,3 +230,21 @@ test('a session that inits and then crashes the harness still gives up after thr
   assert.equal(started.length, 3);
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).sessions, []);
 });
+
+test('kept sessions live in their own file; the client logins in sessions.json survive', async () => {
+  const { KeptSessions } = await import('../src/persist.js');
+  const dir = mkdtempSync(join(tmpdir(), 'reins-kept-'));
+  const legacy = join(dir, 'sessions.json');
+  const own = join(dir, 'harness-sessions.json');
+  // the desktop client's login store, plus one entry an older harness kept there
+  const logins = { sessions: [{ ship: '~zod', shipUrl: 'http://z', cookieName: 'c', cookieValue: 'v' },
+    { sid: { controller: '~zod', key: '0v1' }, agentId: 'claude-code', cwd: '/tmp', opts: {} }] };
+  writeFileSync(legacy, JSON.stringify(logins));
+  const k = new KeptSessions(own, legacy);
+  assert.equal(k.all().length, 1); // the old harness entry is carried over
+  k.put({ sid: { controller: '~zod', key: '0v2' }, agentId: 'claude-code', cwd: '/tmp', opts: {} } as any);
+  assert.deepEqual(JSON.parse(readFileSync(legacy, 'utf8')), logins); // never written
+  assert.equal(JSON.parse(readFileSync(own, 'utf8')).sessions.length, 2);
+  // once its own file exists, the legacy file is not read again
+  assert.equal(new KeptSessions(own, legacy).all().length, 2);
+});

@@ -1,7 +1,7 @@
 // What it takes to bring a Claude session back after the harness
 // restarts: kept in a small private file beside the config, rewritten
 // whole (temp + rename) on every change, so a crash leaves it current.
-import { readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import type { Sid } from './envelope.js';
 import { sidKey } from './driver.js';
 
@@ -19,14 +19,18 @@ export interface Kept {
 export class KeptSessions {
   private kept = new Map<string, Kept>();
 
-  constructor(private file: string | undefined) {
+  // legacy: an older harness kept these in sessions.json, a name the desktop
+  // client also uses for its logins; read our entries from it once, never write it
+  constructor(private file: string | undefined, legacy?: string) {
     if (!file) return;
-    try {
-      const got = JSON.parse(readFileSync(file, 'utf8'));
-      for (const k of Array.isArray(got?.sessions) ? got.sessions : []) {
-        if (k?.sid && typeof k.agentId === 'string') this.kept.set(sidKey(k.sid), k as Kept);
-      }
-    } catch { /* none yet, or unreadable: start with nothing */ }
+    for (const f of existsSync(file) || !legacy ? [file] : [legacy]) {
+      try {
+        const got = JSON.parse(readFileSync(f, 'utf8'));
+        for (const k of Array.isArray(got?.sessions) ? got.sessions : []) {
+          if (k?.sid && typeof k.agentId === 'string') this.kept.set(sidKey(k.sid), k as Kept);
+        }
+      } catch { /* none yet, or unreadable: start with nothing */ }
+    }
   }
 
   all(): Kept[] { return [...this.kept.values()]; }
