@@ -1,5 +1,6 @@
 package io.nisfeb.reins.reins
 
+import io.nisfeb.reins.urbit.SettingsLink
 import io.nisfeb.reins.urbit.UrbitChannel
 import io.nisfeb.reins.urbit.UrbitEvent
 import io.nisfeb.reins.urbit.UrbitSession
@@ -47,7 +48,7 @@ import java.io.IOException
  * first subscriber and (per [SharingStarted.WhileSubscribed]) torn down when
  * the last one leaves. [close] cancels the scope that owns the shared flow.
  */
-class ReinsApi(private val session: UrbitSession) : SessionFeed {
+class ReinsApi(private val session: UrbitSession) : SessionFeed, SettingsLink {
 
     // One channel for the life of this client; opened on first poke/subscribe.
     private val channel: UrbitChannel by lazy { session.openChannel() }
@@ -272,6 +273,37 @@ class ReinsApi(private val session: UrbitSession) : SessionFeed {
         return liveFacts().mapNotNull { body ->
             if (isQuit(body, subId)) throw IOException("/tasks subscription kicked")
             parseTaskUpdate(factPayload(body) ?: return@mapNotNull null)
+        }
+    }
+
+    // -- Other agents (talon's %settings, %contacts) ------------------------
+
+    override suspend fun scry(app: String, path: String): JsonElement = channel.scry(app, path)
+
+    override suspend fun poke(app: String, mark: String, json: JsonElement) {
+        channel.poke(app, mark, json)
+    }
+
+    // The live subscription id per watched app+path, so a rewatch drops the old one.
+    private val watchSubIds = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /**
+     * Subscribe to [app] at [path], AWAIT the subscribe PUT, then return that
+     * subscription's fact payloads off the SHARED event stream (F1), matched
+     * by the subscription id Eyre puts on each diff. A kick, a nack or stream
+     * death throws out of the flow.
+     */
+    override suspend fun watch(app: String, path: String): Flow<JsonElement> {
+        val key = "$app$path"
+        watchSubIds.remove(key)?.let { runCatching { channel.unsubscribe(it) } }
+        val subId = channel.subscribe(app, path)
+        watchSubIds[key] = subId
+        return liveFacts().mapNotNull { body ->
+            if (isQuit(body, subId)) throw IOException("$key subscription kicked")
+            nackOf(body, subId)?.let { throw SubscribeRefused(it) }
+            val o = body as? JsonObject ?: return@mapNotNull null
+            if ((o["id"] as? JsonPrimitive)?.longOrNull != subId) return@mapNotNull null
+            factPayload(body)
         }
     }
 
