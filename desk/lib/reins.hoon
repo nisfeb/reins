@@ -1086,6 +1086,17 @@
 ::  +start-meta: a session's start options from its opts JSON; any
 ::  field missing (or opts not JSON at all) is ''
 ::
+::  +helper-agent: a pseudo-agent that is not a coding session: a handoff
+::  (whose turns carry a transcript), new-project or update-harness
+::
+++  helper-agent
+  |=  a=@ta
+  ^-  ?
+  ?|  =((end [3 8] a) 'handoff-')
+      =(a ~.new-project)
+      =(a ~.update-harness)
+  ==
+::
 ++  start-meta
   |=  [opts=@t now=@da]
   ^-  sess-meta:reins

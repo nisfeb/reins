@@ -1914,4 +1914,28 @@
   ;<  ~  bind:m  (wait ~s25)
   ;<  caz=(list card)  bind:m  (do-poke %reins-task-do !>(`task-do:sur`[%prompt-now `@uv`0v1]))
   (ex-equal !>(&) !>((drove caz)))
+::  a handoff helper carries a transcript in its turns: never its title
+++  test-handoff-helpers-get-no-title
+  =/  r=sid:sur  [~zod `@uv`0v9]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m
+    (do-poke %reins-do !>(`do:sur`[~zod %start-session s-sid ~.handoff-import '/tmp' '{}']))
+  ;<  *  bind:m  (do-poke %reins-do !>(`do:sur`[~zod %send-turn s-sid 'eyJzZWNyZXQiOiJ5ZXMifQ' ~]))
+  ;<  *  bind:m
+    (do-poke %reins-do !>(`do:sur`[~nec %start-session r ~.handoff-export '/tmp' '{}']))
+  ;<  *  bind:m
+    (do-agent /sess/~zod/0v9 [~nec %reins] %fact %reins-update !>(`update:sur`[r 0 %output (user-turn:lib 'c2VjcmV0' 0)]))
+  ;<  sav=vase  bind:m  get-save
+  =/  st  (saved sav)
+  ;<  ~  bind:m  (ex-equal !>('') !>(title:(~(got by meta.st) s-sid)))
+  (ex-equal !>('') !>(title:(~(got by meta.st) r)))
+++  test-helper-agent
+  ;:  weld
+    (expect-eq:test !>(&) !>((helper-agent:lib ~.handoff-import)))
+    (expect-eq:test !>(&) !>((helper-agent:lib ~.update-harness)))
+    (expect-eq:test !>(|) !>((helper-agent:lib ~.claude-code)))
+  ==
 --

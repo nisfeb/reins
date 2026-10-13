@@ -765,7 +765,12 @@
   |=  [s=sid:reins e=event:reins]
   ^+  meta
   =/  m=sess-meta:reins  (~(gut by meta) s [*@t *@t *@t *@t now.bowl *@t])
-  =?  title.m  ?&(=('' title.m) ?=(%output -.e))
+  ::  a helper's turns are not words to title it by (a handoff's carry a
+  ::  transcript)
+  =/  ses  (~(get by hosted) s)
+  =/  ses  ?^(ses ses (~(get by mirrored) s))
+  =/  helper=?  ?~(ses | (helper-agent:lib agent-id.u.ses))
+  =?  title.m  ?&(=('' title.m) ?=(%output -.e) !helper)
     (fall (turn-title:lib content.e) title.m)
   (~(put by meta) s m(active now.bowl))
 ::  +mode-meta: remember a requested permission mode as the session's mode
