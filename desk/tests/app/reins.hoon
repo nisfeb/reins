@@ -1597,4 +1597,112 @@
     (do-agent /sess/~zod/0v9 [~nec %reins] %fact %reins-update !>(`update:sur`[r 1 %status %running '']))
   ;<  sav2=vase  bind:m  get-save
   (ex-equal !>(`sess-status:sur`%running) !>(status:(~(got by mirrored:(saved sav2)) r)))
+::  clearing finished sessions (v0.2.4)
+::
+::  did the cards kick these session paths, and fact the forgotten sid on /sessions?
+++  kicked
+  |=  [caz=(list card) p=path]
+  ^-  ?
+  %+  lien  caz
+  |=  c=card
+  ?.  ?=([%give %kick * *] c)  |
+  ?=(^ (find ~[p] paths.p.c))
+++  forgot-fact
+  |=  [caz=(list card) s=sid:sur]
+  ^-  ?
+  %+  lien  caz
+  |=  c=card
+  ?.  ?=([%give %fact [[%sessions ~] ~] %json *] c)  |
+  =/  j  !<(json q.cage.p.c)
+  =(j (pairs:enjs:format ~[['forgotten' [%a ~[(en-sid:lib s)]]]]))
+++  test-forget-a-finished-hosted-session
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %failed ~zod)))
+  ;<  *  bind:m  (do-watch /sessions)
+  ;<  caz=(list card)  bind:m  (do-poke %reins-do !>(`do:sur`[~zod %forget-session s-sid]))
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(|) !>((~(has by hosted:(saved sav)) s-sid)))
+  ;<  ~  bind:m  (ex-equal !>(|) !>((~(has by meta:(saved sav)) s-sid)))
+  ;<  ~  bind:m  (ex-equal !>(&) !>((kicked caz /session/~zod/0v2)))
+  (ex-equal !>(&) !>((forgot-fact caz s-sid)))
+::  a live session is refused
+++  test-forget-refuses-a-running-session
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  ~  bind:m  (ex-fail (do-poke %reins-do !>(`do:sur`[~zod %forget-session s-sid])))
+  ;<  ~  bind:m  (ex-fail (do-poke %reins-do !>(`do:sur`[~zod %forget-session [~zod `@uv`0v7]])))
+  ;<  sav=vase  bind:m  get-save
+  (ex-equal !>(&) !>((~(has by hosted:(saved sav)) s-sid)))
+::  forgetting a session we control on another host drops our mirror, leaves
+::  its feed and asks the host to drop its copy
+++  test-forget-a-remote-mirror-asks-the-host
+  =/  r=sid:sur  [~zod `@uv`0v9]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m  (do-poke %reins-do !>(`do:sur`[~nec %start-session r ~.echo '/tmp' '{}']))
+  ;<  *  bind:m
+    (do-agent /sess/~zod/0v9 [~nec %reins] %fact %reins-update !>(`update:sur`[r 0 %status %done '']))
+  ;<  *  bind:m  (set-src ~zod)     ::  the fact left src at ~nec
+  ;<  caz=(list card)  bind:m  (do-poke %reins-do !>(`do:sur`[~nec %forget-session r]))
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(|) !>((~(has by mirrored:(saved sav)) r)))
+  ;<  ~  bind:m
+    %+  ex-equal  !>(&)
+    !>  %+  lien  caz
+        |=  c=card
+        ?.  ?=([%pass [%forget ~] %agent [%~nec %reins] %poke %reins-command *] c)  |
+        =/  cg=cage  +>+>+.c
+        =(`command:sur`[%forget-session r] !<(command:sur q.cg))
+  (ex-equal !>(&) !>((lien caz |=(c=card ?=([%pass [%sess *] %agent [%~nec %reins] %leave ~] c)))))
+::  the host drops its copy when the controller asks; another ship may not
+++  test-host-forgets-on-the-controllers-word
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %done ~zod)))
+  ;<  *  bind:m  (set-src ~nec)
+  ;<  ~  bind:m  (ex-fail (do-poke %reins-command !>(`command:sur`[%forget-session s-sid])))
+  ;<  *  bind:m  (set-src ~zod)
+  ;<  *  bind:m  (do-poke %reins-command !>(`command:sur`[%forget-session s-sid]))
+  ;<  sav=vase  bind:m  get-save
+  (ex-equal !>(|) !>((~(has by hosted:(saved sav)) s-sid)))
+::  clear all finished: our own finished sessions go, live ones stay
+++  test-forget-finished-clears-only-finished
+  =/  r=sid:sur  [~zod `@uv`0v9]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %killed ~zod)))
+  ;<  *  bind:m  (do-poke %reins-do !>(`do:sur`[~nec %start-session r ~.echo '/tmp' '{}']))
+  ;<  *  bind:m  (do-watch /sessions)
+  ;<  caz=(list card)  bind:m  (do-poke %reins-admin !>(`admin:sur`[%forget-finished ~]))
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(|) !>((~(has by hosted:(saved sav)) s-sid)))
+  ;<  ~  bind:m  (ex-equal !>(&) !>((~(has by mirrored:(saved sav)) r)))   ::  still starting
+  (ex-equal !>(&) !>((forgot-fact caz s-sid)))
+::  older-than spares recent ones
+++  test-forget-finished-older-than
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %done ~zod)))
+  ;<  *  bind:m  (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid '{"text":"hi"}')])
+  ;<  *  bind:m  (do-poke %reins-admin !>(`admin:sur`[%forget-finished `~d1]))
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(&) !>((~(has by hosted:(saved sav)) s-sid)))   ::  active just now
+  ;<  ~  bind:m  (wait ~d2)
+  ;<  *  bind:m  (do-poke %reins-admin !>(`admin:sur`[%forget-finished `~d1]))
+  ;<  sav2=vase  bind:m  get-save
+  (ex-equal !>(|) !>((~(has by hosted:(saved sav2)) s-sid)))
+++  test-command-mark-takes-forget-session
+  =/  vale  noun:~(grab command-mark *command:sur)
+  %+  expect-eq:test
+    !>  `command:sur`[%forget-session s-sid]
+    !>  (vale [%forget-session s-sid])
 --

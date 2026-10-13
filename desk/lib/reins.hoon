@@ -266,6 +266,9 @@
         ['sid' (en-sid sid.cmd)]
         ['mode' [%s mode.cmd]]
     ==
+  ::
+      %forget-session
+    ~|  %not-a-harness-request  !!
   ==
 ::  +en-event / +en-update / +en-inventory
 ::
@@ -376,6 +379,9 @@
       %'end-session'
     `[%end-session u.s]
   ::
+      %'forget-session'
+    `[%forget-session u.s]
+  ::
       %'set-mode'
     =/  md  (so-at m 'mode')
     ?~  md  ~
@@ -452,6 +458,11 @@
     =/  key  (biff (so-at m 'key') (cury slaw %uv))
     ?:  |(?=(~ shp) ?=(~ key))  ~
     `[%update-harness (need shp) (need key) (fall (bo-at m 'force') |)]
+  ::
+      %'forget-finished'
+    ?.  (~(has by m) 'olderThanDays')  `[%forget-finished ~]
+    ?~  d=(nu-at m 'olderThanDays')  ~
+    `[%forget-finished `(mul ~d1 u.d)]
   ::
       %'set-tick'
     =/  iv  (~(get by m) 'interval')

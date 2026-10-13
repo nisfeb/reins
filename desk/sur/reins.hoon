@@ -15,6 +15,9 @@
       [%answer-permission =sid req-id=@t =verdict]
       [%end-session =sid]
       [%set-mode =sid mode=@t]               ::  permission mode, see +modes
+      ::  drop a finished session's record (v0.2.4); refused while it runs.
+      ::  never reaches the harness: the session's process is already gone
+      [%forget-session =sid]
   ==
 ::  client/dojo → own ship, mark %reins-do
 +$  do  [host=ship cmd=command]
@@ -29,6 +32,9 @@
       ::  update-harness session [our key] on [ship]; force ends running
       ::  sessions
       [%update-harness =ship key=@uv force=?]
+      ::  forget every finished session we control, or only those idle
+      ::  longer than older (v0.2.4)
+      [%forget-finished older=(unit @dr)]
   ==
 +$  sess-status
   ?(%starting %running %done %failed %killed %orphaned %unreachable)

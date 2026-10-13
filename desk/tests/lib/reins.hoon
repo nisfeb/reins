@@ -1114,4 +1114,20 @@
     (expect-eq !>('12.00') !>((load-text:reins 1.200)))
     (expect-eq !>('0.00') !>((load-text:reins 0)))
   ==
+::  clearing finished sessions (v0.2.4)
+++  test-de-command-forget-session
+  %+  expect-eq  !>(`(unit command:sur)``[%forget-session [~zod 0v1]])
+  !>  %-  de-command:reins
+      [%o (malt `(list [@t json])`~[['action' [%s 'forget-session']] ['sid' [%o (malt sid-fields)]]])]
+++  test-de-admin-forget-finished
+  ;:  weld
+    %+  expect-eq  !>(`(unit admin:reins)``[%forget-finished ~])
+    !>  (de-admin:reins [%o (malt `(list [@t json])`~[['action' [%s 'forget-finished']]])])
+    %+  expect-eq  !>(`(unit admin:reins)``[%forget-finished `~d7])
+    !>  %-  de-admin:reins
+        [%o (malt `(list [@t json])`~[['action' [%s 'forget-finished']] ['olderThanDays' [%n '7']]])]
+    %+  expect-eq  !>(`(unit admin:reins)`~)
+    !>  %-  de-admin:reins
+        [%o (malt `(list [@t json])`~[['action' [%s 'forget-finished']] ['olderThanDays' [%s 'x']]])]
+  ==
 --

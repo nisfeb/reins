@@ -274,6 +274,11 @@
   |=  =path
   ^-  (quip card _this)
   ?+    path  (on-watch:def path)
+      [%sessions ~]
+    ::  forgotten sessions, as {"forgotten":[sid]} facts, for our clients
+    ?>  =(our.bowl src.bowl)
+    `this
+  ::
       [%inventory ~]
     ?>  (allowed:hc src.bowl)
     :_  this
@@ -495,6 +500,15 @@
         %poke-ack
       ?~  p.sign  `this                       ::  host applied it
       ((slog leaf+"reins: task-host rejected forwarded mutation" u.p.sign) `this)
+    ==
+  ::
+      [%forget ~]
+    ::  ack for asking a host to drop a session we forgot. an older host
+    ::  nacks the unknown command; our copy is gone either way.
+    ?+    -.sign  `this
+        %poke-ack
+      ?~  p.sign  `this
+      ((slog leaf+"reins: host kept a forgotten session" ~) `this)
     ==
   ::
       [%reap ~]
@@ -940,6 +954,26 @@
     =.  tick  interval.act
     arm-tick
   ::
+  ::  clear every finished session we control, or only those idle longer
+  ::  than older (by last activity, else start)
+      %forget-finished
+    =/  cut=(unit @da)  ?~(older.act ~ `(sub now.bowl u.older.act))
+    =/  all=(list session:reins)
+      %+  weld  ~(val by mirrored)
+      (skim ~(val by hosted) |=(x=session:reins =(controller.sid.x our.bowl)))
+    =/  old
+      %+  skim  all
+      |=  x=session:reins
+      ?.  (finished status.x)  |
+      ?~  cut  &
+      =/  at=@da  ?~(m=(~(get by meta) sid.x) created.x active.u.m)
+      (lth at u.cut)
+    =|  cards=(list card)
+    |-
+    ?~  old  [cards state]
+    =^  caz  state  (forget-do host.i.old sid.i.old)
+    $(old t.old, cards (weld cards caz))
+  ::
   ::  an update is an update-harness session on the machine, so it rides
   ::  the session routing and its permission checks (the host takes it
   ::  only from an allowed controller) and streams its progress like any
@@ -948,6 +982,48 @@
     =/  opts=@t  (en:json:html (pairs:enjs:format ~[['force' b+force.act]]))
     (handle-do [ship.act %start-session [our.bowl key.act] %update-harness '' opts])
   ==
+::  +finished: a session status that can be forgotten
+::
+++  finished
+  |=  st=sess-status:reins
+  ?=(?(%done %failed %killed %orphaned %unreachable) st)
+::  +forget: drop a finished session we hold, hosted or mirrored: kick its
+::  subscribers, fact it on /sessions, and leave a mirror's feed. refused
+::  (crash, so a poke nacks) for an unknown or live session.
+::
+++  forget
+  |=  s=sid:reins
+  ^-  (quip card _state)
+  =/  h  (~(get by hosted) s)
+  =/  mi  (~(get by mirrored) s)
+  =/  ses  ?^(h h mi)
+  ?~  ses  ~|(%no-such-session !!)
+  ?.  (finished status.u.ses)  ~|(%session-live !!)
+  =/  leave=(list card)
+    ?~  mi  ~
+    [%pass [%sess (scot %p controller.s) (scot %uv key.s) ~] %agent [host.u.mi %reins] %leave ~]~
+  =/  gone=json  (pairs:enjs:format ~[['forgotten' [%a ~[(en-sid:lib s)]]]])
+  :_  state(hosted (~(del by hosted) s), mirrored (~(del by mirrored) s), meta (~(del by meta) s))
+  :*  [%give %kick (sess-paths s) ~]
+      [%give %fact ~[/sessions] %json !>(gone)]
+      leave
+  ==
+::  +forget-do: a client clears a session: ours to forget only if we
+::  control it (a mirror is always ours). one we control on another host
+::  is dropped there too.
+::
+++  forget-do
+  |=  [host=ship s=sid:reins]
+  ^-  (quip card _state)
+  ?.  |(=(controller.s our.bowl) (~(has by mirrored) s))
+    ~|(%not-our-session !!)
+  =/  remote=(unit ship)  ?~(m=(~(get by mirrored) s) ~ `host.u.m)
+  =^  cards  state  (forget s)
+  ?~  remote  [cards state]
+  ?:  =(u.remote our.bowl)  [cards state]
+  :_  state
+  %+  snoc  cards
+  [%pass /forget %agent [u.remote %reins] %poke %reins-command !>(`command:reins`[%forget-session s])]
 ::  +handle-command: host role — a command for a session we host
 ::
 ++  handle-command
@@ -960,8 +1036,10 @@
       %answer-permission  sid.cmd
       %end-session        sid.cmd
       %set-mode           sid.cmd
+      %forget-session     sid.cmd
     ==
   ?>  =(controller.s from)                ::  only your own sessions
+  ?:  ?=(%forget-session -.cmd)  (forget s)
   ?-    -.cmd
       %start-session
     ?<  (~(has by hosted) sid.cmd)
@@ -998,6 +1076,7 @@
 ++  handle-do
   |=  d=do:reins
   ^-  (quip card _state)
+  ?:  ?=(%forget-session -.cmd.d)  (forget-do host.d sid.cmd.d)
   ?:  =(host.d our.bowl)
     (handle-command our.bowl cmd.d)        ::  local machine: host directly
   ::  remote: mirror bookkeeping + subscribe-then-poke + timeout
