@@ -89,6 +89,14 @@ sealed interface OutputContent {
         val id: String, val name: String, val input: String,
         val diff: String? = null, val diffTruncated: Boolean = false,
     ) : OutputContent
+    /**
+     * A subagent's state, `{"subagent":{id,type,description,status,activity,tokens?,durationMs?,summary?}}`:
+     * sent on start, as it works and on finish; [status] is running, done, failed or stopped.
+     */
+    data class Subagent(
+        val id: String, val type: String, val description: String, val status: String, val activity: String,
+        val tokens: Long? = null, val durationMs: Long? = null, val summary: String? = null,
+    ) : OutputContent
     /** The model the agent switched to (or started on), `{"model":"..."}`. */
     data class Model(val model: String) : OutputContent
     /** One turn's spend, `{"usage":{inputTokens,outputTokens,cacheRead,costUsd?}}`; summed into the status line. */

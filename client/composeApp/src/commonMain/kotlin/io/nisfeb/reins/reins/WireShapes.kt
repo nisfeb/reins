@@ -189,6 +189,13 @@ private fun parseOutputContent(content: String): OutputContent {
             t["diff"].asStr(), t["diffTruncated"].asBool() == true,
         )
     }
+    (o["subagent"] as? JsonObject)?.let { a ->
+        val id = a["id"].asStr(); val status = a["status"].asStr()
+        if (id != null && status != null) return OutputContent.Subagent(
+            id, a["type"].asStr() ?: "agent", a["description"].asStr() ?: "", status, a["activity"].asStr() ?: "",
+            a["tokens"].asLong(), a["durationMs"].asLong(), a["summary"].asStr(),
+        )
+    }
     (o["usage"] as? JsonObject)?.let { u ->
         val input = u["inputTokens"].asLong(); val out = u["outputTokens"].asLong()
         if (input != null && out != null) return OutputContent.Usage(

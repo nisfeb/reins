@@ -7,6 +7,7 @@ import { ALWAYS_OFFER, ANSWERS_OFFER, decodeAnswers, splitAlways, splitAnswers, 
 import { isMode, type AgentDescriptor, type Image, type Sid } from '../envelope.js';
 import type { Account } from '../config.js';
 import { unifiedDiff } from '../diff.js';
+import { Subagents } from '../subagents.js';
 
 type QueryFn = typeof query;
 
@@ -50,6 +51,7 @@ class ClaudeCodeSession implements DriverSession {
     suggestions?: unknown[];
   }>();
   private permSeq = 0;
+  private subagents = new Subagents(content => this.events.emit('output', { content }));
   // tool calls by id, so a Write's result can diff against the old file
   private toolInputs = new Map<string, { name: string; input: any }>();
   private killed = false;
@@ -105,6 +107,7 @@ class ClaudeCodeSession implements DriverSession {
       this.events.emit('output', { content: JSON.stringify({ mode }) });
       if (model) this.events.emit('output', { content: JSON.stringify({ model }) });
       for await (const message of response) {
+        if (this.subagents.handle(message)) continue;
         if (message.type === 'system' && (message as any).subtype === 'init') {
           this.events.emit('output', { content: JSON.stringify({ claudeSession: (message as any).session_id }) });
           continue;
@@ -146,6 +149,7 @@ class ClaudeCodeSession implements DriverSession {
       if (this.killed) this.events.emit('status', { status: 'killed', detail: '' });
       else this.events.emit('status', { status: 'failed', detail: String(err) });
     } finally {
+      this.subagents.stop();
       for (const { resolve, timer } of this.pendingPerms.values()) {
         clearTimeout(timer);
         resolve({ behavior: 'deny', message: 'session ended' });

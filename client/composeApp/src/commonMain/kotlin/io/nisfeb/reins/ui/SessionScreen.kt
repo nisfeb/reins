@@ -209,12 +209,15 @@ fun SessionScreen(
     val thumbs = thumbsForLog(state.log, sentTurns)
     val results = toolResults(state.log)
     val called = toolIds(state.log)
+    val finishedAgents = finishedSubagentSeqs(state.log)
     val lines: List<Line> = buildList {
         var asked = false
         state.log.forEach { (seq, e) ->
             val c = (e as? SessionEvent.Output)?.content
             // results fold into their call; usage sums into the status line
             if ((c as? OutputContent.ToolResult)?.id in called || c is OutputContent.Usage) return@forEach
+            // a subagent shows once, as its finished line; running ones sit in the strip
+            if (c is OutputContent.Subagent && seq !in finishedAgents) return@forEach
             if (e is SessionEvent.PermissionRequest && e.reqId == ask?.reqId) {
                 add(Line.Ask(e)); asked = true
             } else add(Line.Event(e, thumbs[seq].orEmpty()))
@@ -338,6 +341,7 @@ fun SessionScreen(
             }
 
             footer()
+            if (state.status !in setOf("done", "failed", "killed")) AgentsStrip(runningSubagents(state.log))
             val replies = if (ask == null && pending.isEmpty()) pendingQuestion(state.log)?.let(::quickReplies).orEmpty() else emptyList()
             if (replies.isNotEmpty()) QuickReplies(replies) { send(it, emptyList()) }
             Composer(
@@ -742,6 +746,7 @@ private fun EventLine(
                 DimLine("  ⎿ ${c.text.lineSequence().firstOrNull().orEmpty()}")
             }
             is OutputContent.Usage -> {}
+            is OutputContent.Subagent -> SubagentLine(c)
             is OutputContent.Mode -> DimLine("· mode: ${modeLabel(c.mode)}")
             is OutputContent.Model -> DimLine("· model: ${modelLabel(c.model)}")
             is OutputContent.Raw -> MessageRow(listOf("Copy" to c.json)) { DimLine("· ${c.json}") }
@@ -782,6 +787,34 @@ private fun ToolLine(tool: OutputContent.Tool, result: OutputContent.ToolResult?
                     if (diff == null && result == null) DimLine("(no result yet)")
                 }
             }
+        }
+    }
+}
+
+/** Running subagents, one dim line each: glyph, type, description, activity and elapsed time. */
+@Composable
+private fun AgentsStrip(agents: List<OutputContent.Subagent>) {
+    if (agents.isEmpty()) return
+    Column(modifier = Modifier.fillMaxWidth().background(TermPanel).padding(horizontal = 12.dp, vertical = 4.dp)) {
+        agents.forEach { a ->
+            val parts = listOfNotNull(a.activity.ifBlank { null }, a.durationMs?.let { fmtDuration(it) })
+            Text("◌ ${a.type}: ${a.description}" + if (parts.isEmpty()) "" else " · ${parts.joinToString(" · ")}",
+                color = TermDim, style = MaterialTheme.typography.bodySmall, maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** A finished subagent: one line; a tap shows its summary when it sent one. */
+@Composable
+private fun SubagentLine(a: OutputContent.Subagent) {
+    var open by remember(a.id) { mutableStateOf(false) }
+    MessageRow(listOfNotNull("Copy" to subagentLine(a), a.summary?.let { "Copy summary" to it })) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Text(subagentLine(a), color = if (a.status == "done") TermDim else TermWarn,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.fillMaxWidth().clickable(enabled = a.summary != null) { open = !open })
+            if (open) a.summary?.let { Box(Modifier.padding(start = 16.dp)) { MarkdownText(it) } }
         }
     }
 }

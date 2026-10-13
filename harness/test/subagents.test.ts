@@ -1,0 +1,76 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { ClaudeCodeDriver } from '../src/drivers/claude-code.js';
+
+const sid = { controller: '~zod', key: '0v1' };
+const accounts = [{ id: 'personal', configDir: '/c/p' }];
+
+// yields each step; a number is a pause in ms
+function scripted(steps: any[]) {
+  return ({ prompt }: any) => (async function* () {
+    for await (const _m of prompt) {
+      for (const s of steps) { if (typeof s === 'number') await sleep(s); else yield s; }
+      return;
+    }
+  })();
+}
+
+async function run(steps: any[], wait = 100) {
+  const s = new ClaudeCodeDriver(accounts, scripted(steps) as any).start(sid, 'claude-code', '/tmp', '{}');
+  const outs: any[] = [];
+  s.events.on('output', (e: any) => outs.push(JSON.parse(e.content)));
+  s.send('go');
+  await sleep(wait);
+  s.kill();
+  return outs;
+}
+
+const started = { type: 'system', subtype: 'task_started', task_id: 'a1', tool_use_id: 'tu1',
+  description: 'Find the bug', subagent_type: 'Explore', prompt: 'look' };
+const sub = (content: any[]) => ({ type: 'assistant', parent_tool_use_id: 'tu1', message: { content } });
+
+test('a subagent shows as start, activity and finish blocks, never its own stream', async () => {
+  const outs = await run([
+    { type: 'assistant', parent_tool_use_id: null, message: { content: [
+      { type: 'tool_use', id: 'tu1', name: 'Task', input: { description: 'Find the bug', subagent_type: 'Explore' } }] } },
+    started,
+    sub([{ type: 'text', text: 'I will look in src.\nStarting with the parser that seems likely to be at fault here because ' + 'x'.repeat(200) }]),
+    sub([{ type: 'tool_use', id: 's1', name: 'Grep', input: { pattern: 'TODO' } }]),
+    { type: 'user', parent_tool_use_id: 'tu1', message: { content: [{ type: 'tool_result', tool_use_id: 's1', content: 'lots' }] } },
+    { type: 'system', subtype: 'task_notification', task_id: 'a1', tool_use_id: 'tu1', status: 'completed',
+      output_file: '/x', summary: 'Found it in parser.ts', usage: { total_tokens: 1234, tool_uses: 3, duration_ms: 72000 } },
+  ]);
+  const subs = outs.filter(o => o.subagent).map(o => o.subagent);
+  assert.deepEqual(subs[0], { id: 'a1', type: 'Explore', description: 'Find the bug', status: 'running', activity: '' });
+  assert.deepEqual(subs.at(-1), { id: 'a1', type: 'Explore', description: 'Find the bug', status: 'done',
+    activity: 'Grep TODO', tokens: 1234, durationMs: 72000, summary: 'Found it in parser.ts' });
+  // the subagent's text, tool call and result never reach the log
+  assert.ok(!outs.some(o => o.text));
+  assert.ok(!outs.some(o => o.tool?.id === 's1' || o.toolResult?.id === 's1'));
+  assert.ok(outs.some(o => o.tool?.id === 'tu1'));   // the parent's Task call does
+});
+
+test('progress is throttled to one block per subagent per 2 s, with the latest kept', async () => {
+  const progress = (n: number) => ({ type: 'system', subtype: 'task_progress', task_id: 'a1', tool_use_id: 'tu1',
+    description: 'Find the bug', subagent_type: 'Explore', last_tool_name: `Tool${n}`,
+    usage: { total_tokens: n * 100, tool_uses: n, duration_ms: n * 1000 } });
+  const steps: any[] = [started];
+  for (let n = 1; n <= 30; n++) { steps.push(progress(n), 10); }
+  steps.push(...Array.from({ length: 50 }, () => sub([{ type: 'text', text: 'chatter' }])), 2500);
+  const outs = await run(steps, 2700);
+  const subs = outs.filter(o => o.subagent).map(o => o.subagent);
+  assert.ok(subs.length <= 3, `got ${subs.length} blocks`);
+  assert.equal(subs.at(-1).activity, 'chatter');   // the trailing block carries the newest state
+  assert.equal(subs.at(-1).tokens, 3000);
+});
+
+test('task_updated ends a subagent that never sends a notification; housekeeping tasks are hidden', async () => {
+  const outs = await run([
+    started,
+    { type: 'system', subtype: 'task_updated', task_id: 'a1', patch: { status: 'killed' } },
+    { type: 'system', subtype: 'task_started', task_id: 'h1', description: 'tidy', skip_transcript: true },
+  ]);
+  const subs = outs.filter(o => o.subagent).map(o => o.subagent);
+  assert.deepEqual(subs.map(s => [s.id, s.status]), [['a1', 'running'], ['a1', 'stopped']]);
+});
