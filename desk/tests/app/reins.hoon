@@ -162,7 +162,7 @@
 +$  state-9-replica
   $:  %9
       queues=(map sid:sur (list queued:sur))
-      delivering=(map sid:sur [=queued:sur acked=? worked=?])
+      delivering=(map sid:sur [=queued:sur acked=? worked=? lost=?])
       injecting=(map sid:sur (list queued:sur))
       turns=(map sid:sur [mark=?(%working %idle %unknown) at=@da])
       designated-by=(unit ship)
@@ -3033,6 +3033,23 @@
   ?>  ?=([%o *] e)
   =/  t  (~(got by p.e) 'text')
   ?>(?=([%s *] t) p.t)
+::  one boolean field of each queued message for a session, from /x/queue
+++  queue-flags
+  |=  [res=(unit (unit cage)) s=sid:sur f=@t]
+  ^-  (list ?)
+  ?>  ?=([~ ~ %json *] res)
+  =/  j  !<(json q.u.u.res)
+  ?>  ?=([%a *] j)
+  |-
+  ?~  p.j  ~
+  ?>  ?=([%o *] i.p.j)
+  ?.  =(`(en-sid:lib s) (~(get by p.i.p.j) 'sid'))  $(p.j t.p.j)
+  =/  q  (~(got by p.i.p.j) 'queue')
+  ?>  ?=([%a *] q)
+  %+  turn  p.q
+  |=  e=json
+  ?>  ?=([%o *] e)
+  =(`[%b &] (~(get by p.e) f))
 ::  the queued ids for a session, oldest first
 ++  queue-ids
   |=  sav=vase
@@ -3351,8 +3368,17 @@
   ;<  ~  bind:m  (set-src ~zod)
   ;<  res3=(unit (unit cage))  bind:m  (get-peek /x/queue)
   (ex-equal !>(`(list @t)`~['b']) !>((queue-texts res3 r-sid)))
-::  a delivery the host never answers keeps the message when its timer fires
+::  a delivery the host never answers keeps the message when its timer
+::  fires, back at the head and no longer being sent. it may yet have
+::  landed, so it is not sent again by itself: a late ack takes it off,
+::  and the queue goes on
 ++  test-a-remote-timeout-keeps-the-message
+  =/  sends
+    |=  caz=(list card)
+    %+  murn  caz
+    |=  c=card
+    ?.  ?=([%pass [%qsend *] %agent [%~nec %reins] %poke %reins-command *] c)  ~
+    `!<(command:sur q.cage.task.q.c)
   %-  eval-mare
   =/  m  (mare ,~)
   ;<  ids=(list @uv)  bind:m  r-two-queued
@@ -3361,8 +3387,37 @@
   ;<  *  bind:m  (do-arvo /deliver/~zod/0v9/(scot %uv i.ids) [%behn %wake ~])
   ;<  res=(unit (unit cage))  bind:m  (get-peek /x/queue)
   ;<  ~  bind:m  (ex-equal !>(`(list @t)`~['a' 'b']) !>((queue-texts res r-sid)))
-  ;<  sav=vase  bind:m  get-save
-  (ex-equal !>(|) !>((~(has by delivering:(saved sav)) r-sid)))
+  ;<  ~  bind:m
+    (ex-equal !>(`(list ?)`~[| |]) !>((queue-flags res r-sid 'sending')))
+  ;<  caz=(list card)  bind:m  (do-arvo /settle/~zod/0v9 [%behn %wake ~])
+  ;<  ~  bind:m  (ex-equal !>(`(list command:sur)`~) !>((sends caz)))
+  ;<  caz2=(list card)  bind:m  (do-agent /qsend/~zod/0v9/(scot %uv i.ids) [~nec %reins] %poke-ack ~)
+  ;<  ~  bind:m  (set-src ~zod)
+  ;<  res2=(unit (unit cage))  bind:m  (get-peek /x/queue)
+  ;<  ~  bind:m  (ex-equal !>(`(list @t)`~['b']) !>((queue-texts res2 r-sid)))
+  ::  its turn runs, and then b goes
+  ;<  *  bind:m  (r-fact 2 '{"turn":"working"}')
+  ;<  *  bind:m  (r-fact 3 '{"turn":"idle"}')
+  ;<  ~  bind:m  (set-src ~zod)
+  ;<  ~  bind:m  (wait ~s3)
+  ;<  caz3=(list card)  bind:m  (do-arvo /settle/~zod/0v9 [%behn %wake ~])
+  (ex-equal !>(`(list command:sur)`~[[%send-turn r-sid 'b' ~]]) !>((sends caz3)))
+::  deleting a message whose delivery timed out frees the queue: the next goes
+++  test-deleting-a-timed-out-message-frees-the-queue
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  ids=(list @uv)  bind:m  r-two-queued
+  ?>  ?=([@ @ ~] ids)
+  ;<  ~  bind:m  (wait ~m2)
+  ;<  *  bind:m  (do-arvo /deliver/~zod/0v9/(scot %uv i.ids) [%behn %wake ~])
+  ;<  ~  bind:m  (set-src ~zod)
+  ;<  caz=(list card)  bind:m  (do-poke %reins-queue !>(`queue-do:sur`[%delete r-sid i.ids]))
+  ::  the next goes at once
+  %+  ex-equal  !>(&)
+  !>  %+  lien  caz
+      |=  c=card
+      ?.  ?=([%pass [%qsend *] %agent [%~nec %reins] %poke %reins-command *] c)  |
+      =(`command:sur`[%send-turn r-sid 'b' ~] !<(command:sur q.cage.task.q.c))
 ::  a turn longer than 500 log entries still counts as working
 ++  test-a-long-turn-keeps-the-queue
   %-  eval-mare

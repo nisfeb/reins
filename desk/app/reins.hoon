@@ -183,7 +183,7 @@
 +$  state-9
   $:  %9
       queues=(map sid:reins (list queued:reins))
-      delivering=(map sid:reins [=queued:reins acked=? worked=?])
+      delivering=(map sid:reins [=queued:reins acked=? worked=? lost=?])
       ::  send-now turns sent to a remote host, oldest first, until it
       ::  answers: an older host refuses them and they go back to the queue
       injecting=(map sid:reins (list queued:reins))
@@ -1504,14 +1504,24 @@
       (~(has by delivering) sid.ses)
   ==
 ::  +in-flight: the id of a session's delivery its host has not acked
+::  (and not given up on: lost, it is back in the queue for clients)
 ::
 ++  in-flight
   |=  s=sid:reins
   ^-  (unit @uv)
   =/  d  (~(get by delivering) s)
   ?~  d  ~
-  ?:  acked.u.d  ~
+  ?:  |(acked.u.d lost.u.d)  ~
   `id.queued.u.d
+::  +unlose: a lost delivery's message deleted or sent now from the queue:
+::  the queue is no longer held for its answer
+::
+++  unlose
+  |=  [s=sid:reins id=@uv]
+  ^+  delivering
+  =/  d  (~(get by delivering) s)
+  ?.  ?&(?=(^ d) lost.u.d =(id.queued.u.d id))  delivering
+  (~(del by delivering) s)
 ::  +drop-queued: a session's queue without message id
 ::
 ++  drop-queued
@@ -1567,7 +1577,9 @@
       %delete
     =/  [* rest=(list queued:reins)]  (pick sid.q id.q)
     =.  queues  (keep queues sid.q rest)
-    [~[(queue-fact sid.q)] state]
+    =.  delivering  (unlose sid.q id.q)
+    =^  dc  state  (try-deliver sid.q)
+    [[(queue-fact sid.q) dc] state]
   ::
       %move
     =/  [m=queued:reins rest=(list queued:reins)]  (pick sid.q id.q)
@@ -1581,6 +1593,7 @@
     =/  ses  (session-of sid.q)
     ?~  ses  ~|('reins-queue: no such session' !!)
     =.  queues  (keep queues sid.q rest)
+    =.  delivering  (unlose sid.q id.q)
     =^  c  state  (send-now u.ses text.m images.m cid.m)
     [[(queue-fact sid.q) c] state]
   ==
@@ -1685,10 +1698,10 @@
   ?:  =(host.ses our.bowl)
     ?.  =(%up harness)  `state                ::  it waits for the harness
     =.  queues  (drop-queued s id.m)
-    =.  delivering  (~(put by delivering) s [m & |])
+    =.  delivering  (~(put by delivering) s [m & | |])
     =^  c  state  (handle-command our.bowl [%send-turn s text.m images.m])
     [(weld c ~[(queue-fact s) timer]) state]
-  =.  delivering  (~(put by delivering) s [m | |])
+  =.  delivering  (~(put by delivering) s [m | | |])
   :_  state
   :~  :*  %pass  /qsend/(scot %p controller.s)/(scot %uv key.s)/(scot %uv id.m)
           %agent  [host.ses %reins]
@@ -1707,7 +1720,7 @@
   ?~  err
     =.  queues  (drop-queued s id)
     ?.  ?&(?=(^ d) =(id.queued.u.d id))  [~[(queue-fact s)] state]
-    =.  delivering  (~(put by delivering) s u.d(acked &))
+    =.  delivering  (~(put by delivering) s u.d(acked &, lost |))
     [~[(queue-fact s)] state]
   %-  (slog leaf+"reins: the host refused a queued message; it waits at the head of the queue" u.err)
   ?.  ?&(?=(^ d) =(id.queued.u.d id))  `state
@@ -1715,8 +1728,10 @@
   =.  queues  (to-head s queued.u.d)
   [~[(queue-fact s)] state]
 ::  +deliver-timeout: a delivery whose turn has not begun is given up on.
-::  unacked, it waits at the head again; acked (the host took it as no
-::  turn), the next goes. one whose turn ran (or a later one) is left be
+::  unacked, it is back at the head (lost): it may yet have landed, so it
+::  is not sent again by itself, and the queue waits for the host's late
+::  answer (or for it to be deleted or sent now). acked (the host took it
+::  as no turn), the next goes. one whose turn ran is left be
 ::
 ++  deliver-timeout
   |=  [s=sid:reins id=@uv]
@@ -1724,12 +1739,13 @@
   =/  d  (~(get by delivering) s)
   ?~  d  `state
   ?.  =(id.queued.u.d id)  `state
-  ?:  worked.u.d  `state
-  =.  delivering  (~(del by delivering) s)
+  ?:  |(worked.u.d lost.u.d)  `state
   ?.  acked.u.d
     %-  (slog leaf+"reins: a queued message got no answer from its host; it waits at the head of the queue" ~)
+    =.  delivering  (~(put by delivering) s u.d(lost &))
     =.  queues  (to-head s queued.u.d)
     [~[(queue-fact s)] state]
+  =.  delivering  (~(del by delivering) s)
   (try-deliver s)
 ::  +queue-on-event: a session's turn moved. each mark is kept, with when
 ::  it came; a session's first run counts as idle (no turn yet). a
