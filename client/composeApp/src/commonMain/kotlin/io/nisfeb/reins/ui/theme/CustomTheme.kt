@@ -117,3 +117,10 @@ fun parseHexColor(hex: String): Color? {
     val b = trimmed.substring(4, 6).toIntOrNull(16) ?: return null
     return Color(red = r, green = g, blue = b)
 }
+
+/** WCAG 2 contrast ratio of [a] against [b], 1 to 21. */
+fun contrast(a: Color, b: Color): Float {
+    val l1 = a.luminance() + 0.05f
+    val l2 = b.luminance() + 0.05f
+    return maxOf(l1, l2) / minOf(l1, l2)
+}
