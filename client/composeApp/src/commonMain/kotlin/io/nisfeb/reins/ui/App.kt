@@ -454,7 +454,7 @@ private fun LoggedIn(
     when (val s = screen) {
         is Screen.Devices -> {
             // each machine's inventory, for its Claude cost caps
-            androidx.compose.runtime.LaunchedEffect(devices) { devices.forEach { store.refreshInventory(it.ship) } }
+            androidx.compose.runtime.LaunchedEffect(devices) { devices.forEach { store.refreshInventoryIfStale(it.ship) } }
             DevicesScreen(
             ourPatp = ourPatp,
             devices = devices,
@@ -613,6 +613,12 @@ private fun LoggedIn(
         )
         is Screen.Session -> {
             val st = sessions[s.sid]
+            // the host's cost caps and spend: on entry, after each cap note, and every minute
+            val capNotes = st?.log?.count { (_, e) -> ((e as? io.nisfeb.reins.reins.SessionEvent.Output)?.content as? io.nisfeb.reins.reins.OutputContent.Note)?.text?.contains(" cap") == true } ?: 0
+            androidx.compose.runtime.LaunchedEffect(s.host, capNotes) { store.refreshInventoryIfStale(s.host, if (capNotes > 0) 0 else 60_000) }
+            androidx.compose.runtime.LaunchedEffect(s.host) {
+                while (true) { kotlinx.coroutines.delay(60_000); store.refreshInventoryIfStale(s.host) }
+            }
             // the options the ship stored work after a restart and from any
             // device; what this device kept at start is the fallback
             val info = resumeInfo(summaries.firstOrNull { it.sid == s.sid }, startInfo[s.sid])

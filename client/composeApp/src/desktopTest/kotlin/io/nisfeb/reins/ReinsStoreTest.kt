@@ -1056,4 +1056,22 @@ class ReinsStoreTest {
             (it.second["sid"] as JsonObject)["key"].toString() == "\"${ex.key}\"" })
         store.dispose()
     }
+
+    @Test
+    fun aMachinesInventoryIsRefreshedAtMostOnceAMinute() = runTest {
+        var now = 1_000_000L
+        val asked = mutableListOf<String?>()
+        val feed = object : FakeFeed() {
+            override suspend fun inventory(ship: String?): Pair<String, List<io.nisfeb.reins.reins.AgentDesc>> { asked.add(ship); return "up" to emptyList() }
+        }
+        val store = ReinsStore(feed, testDispatcher(), controller, clock = { now })
+        store.refreshInventoryIfStale("~nec"); advanceUntilIdle()
+        store.refreshInventoryIfStale("~nec"); advanceUntilIdle()
+        store.refreshInventoryIfStale("~bus"); advanceUntilIdle()
+        assertEquals(listOf<String?>("~nec", "~bus"), asked)
+        now += 61_000
+        store.refreshInventoryIfStale("~nec"); advanceUntilIdle()
+        assertEquals(listOf<String?>("~nec", "~bus", "~nec"), asked)
+        store.dispose()
+    }
 }

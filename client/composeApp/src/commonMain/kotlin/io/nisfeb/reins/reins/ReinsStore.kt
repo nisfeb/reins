@@ -669,6 +669,17 @@ class ReinsStore(
      * [controller] when [ship] is null. Best-effort: a malformed/unreachable
      * inventory leaves the prior value untouched.
      */
+    // when each machine's inventory was last asked for, ms; confined to the UI thread
+    private val inventoryAsked = mutableMapOf<String, Long>()
+
+    /** Refresh [ship]'s inventory (its agents, Claude's cost caps) unless it was asked for in the last [maxAgeMs]. */
+    fun refreshInventoryIfStale(ship: String, maxAgeMs: Long = 60_000) {
+        val now = clock()
+        if ((inventoryAsked[ship] ?: Long.MIN_VALUE / 2) > now - maxAgeMs) return
+        inventoryAsked[ship] = now
+        refreshInventory(if (ship == controller) null else ship)
+    }
+
     fun refreshInventory(ship: String? = null) {
         scope.launch {
             runCatching { feed.inventory(ship) }.onSuccess { (_, agents) ->
