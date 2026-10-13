@@ -56,6 +56,7 @@ import io.nisfeb.reins.reins.displayTitle
 import io.nisfeb.reins.reins.groupSessions
 import io.nisfeb.reins.reins.isWorking
 import io.nisfeb.reins.reins.modeLabel
+import io.nisfeb.reins.reins.sessionSummaryTitle
 import io.nisfeb.reins.reins.shortShip
 
 /**
@@ -77,6 +78,8 @@ fun SessionsList(
     waiting: (Sid) -> Boolean = { false },
     /** Desktop: the Finished group is a header that collapses, default collapsed. */
     collapsibleFinished: Boolean = false,
+    /** Desktop: lead each row with the project (prominent), the generated title under it. */
+    prominentProject: Boolean = false,
 ) {
     // desktop keeps the finished group collapsed until asked
     var showFinished by remember { mutableStateOf(!collapsibleFinished) }
@@ -119,7 +122,7 @@ fun SessionsList(
             items(live, key = { "l" + it.sid.key }) { s ->
                 // an orphaned or unreachable one counts as live (it may come
                 // back): it can be restarted, never cleared
-                SessionRow(s, now, onOpen, preview = preview(s.sid), waiting = waiting(s.sid), actions = {
+                SessionRow(s, now, onOpen, preview = preview(s.sid), waiting = waiting(s.sid), prominentProject = prominentProject, actions = {
                     if (restartLabel(s.agentId, s.status) != null)
                         RowActions(s, onRestart = { onRestart(s) }, onClear = null,
                             onRemove = if (s.canRemove()) ({ confirmRemove = s }) else null)
@@ -141,7 +144,7 @@ fun SessionsList(
             if (showFinished) items(finished, key = { "f" + it.sid.key }) { s ->
                 val clearable = s.status in CLEARABLE_STATUSES
                 Swipeable(enabled = isTapToOpenMenuSupported && clearable, onSwiped = { clear(s) }) {
-                    SessionRow(s, now, onOpen, actions = {
+                    SessionRow(s, now, onOpen, prominentProject = prominentProject, actions = {
                         RowActions(s, onRestart = { onRestart(s) }, onClear = if (clearable) ({ clear(s) }) else null)
                     })
                 }
@@ -240,7 +243,7 @@ fun sessionDetails(s: SessionSummary): String =
 
 @Composable
 private fun SessionRow(s: SessionSummary, now: Long, onOpen: (SessionSummary) -> Unit,
-                       preview: String? = null, waiting: Boolean = false,
+                       preview: String? = null, waiting: Boolean = false, prominentProject: Boolean = false,
                        actions: @Composable () -> Unit = {}) {
     // waiting on input: a solid accent border. working: a breathing one. else still.
     val border = when {
@@ -262,11 +265,19 @@ private fun SessionRow(s: SessionSummary, now: Long, onOpen: (SessionSummary) ->
     ) {
         Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(s.displayTitle(), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    sessionDetails(s), style = MaterialTheme.typography.bodySmall,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
+                if (prominentProject) {
+                    // project is the strong element; the generated title sits under it
+                    Text(s.project.ifBlank { s.displayTitle() }, fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(s.sessionSummaryTitle(), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                } else {
+                    Text(s.displayTitle(), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        sessionDetails(s), style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 // a live session's last couple of output lines (desktop)
                 if (preview != null) Text(
                     preview, style = MaterialTheme.typography.bodySmall,

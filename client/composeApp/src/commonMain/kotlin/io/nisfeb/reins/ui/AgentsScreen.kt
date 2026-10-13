@@ -57,7 +57,7 @@ fun AgentsScreen(
         topBar = {
             TopAppBar(
                 title = { OneLine(io.nisfeb.reins.reins.shortShip(deviceShip)) },
-                navigationIcon = { TextButton(onClick = onBack) { Text("Back") } },
+                navigationIcon = { BackIcon(onClick = onBack) },
                 actions = {
                     if (onOpenSettings != null) {
                         TextButton(onClick = onOpenSettings) { Text("Harness settings") }

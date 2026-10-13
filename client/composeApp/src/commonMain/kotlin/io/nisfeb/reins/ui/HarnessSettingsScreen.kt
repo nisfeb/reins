@@ -64,7 +64,7 @@ fun HarnessSettingsScreen(
         topBar = {
             TopAppBar(
                 title = { Text("Harness settings") },
-                navigationIcon = { TextButton(onClick = onBack) { Text("Back") } },
+                navigationIcon = { BackIcon(onClick = onBack) },
                 actions = { TextButton(onClick = onReload, enabled = !view.loading) { Text("Reload") } },
             )
         },

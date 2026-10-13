@@ -149,7 +149,7 @@ fun TasksScreen(
                         OneLine("$open open · ${tasks.size} total", style = MaterialTheme.typography.labelSmall, color = TermDim)
                     }
                 },
-                navigationIcon = { TextButton(onClick = onBack) { Text("Back") } },
+                navigationIcon = { BackIcon(onClick = onBack) },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = TermBg),
             )
         },

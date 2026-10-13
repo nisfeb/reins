@@ -1,6 +1,12 @@
 package io.nisfeb.reins.ui
 
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 
 /**
  * The system back gesture or button. Android: the activity's back
@@ -9,6 +15,14 @@ import androidx.compose.runtime.Composable
  */
 @Composable
 expect fun PlatformBackHandler(enabled: Boolean, onBack: () -> Unit)
+
+/** A screen's back control as an arrow icon, for every overlay's top bar. */
+@Composable
+fun BackIcon(onClick: () -> Unit) {
+    IconButton(onClick = onClick, modifier = Modifier.semantics { contentDescription = "Back" }) {
+        Text("←", style = MaterialTheme.typography.titleLarge)
+    }
+}
 
 /** The back stack after a back, or null at the home screen: back there leaves the app. */
 fun afterBack(stack: List<Screen>): List<Screen>? = if (stack.size > 1) stack.dropLast(1) else null

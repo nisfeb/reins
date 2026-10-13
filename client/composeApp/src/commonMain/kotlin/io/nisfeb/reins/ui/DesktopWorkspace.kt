@@ -33,6 +33,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -60,6 +62,8 @@ fun DesktopShell(
     onClearFinished: () -> Unit,
     onRestartSession: (SessionSummary) -> Unit,
     titleOf: (Sid) -> String,
+    /** A session's project, shown prominent in the pane header; null when unknown. */
+    projectOf: (Sid) -> String?,
     waiting: (Sid) -> Boolean,
     /** A live session's last couple of output lines, for the pane row's subtext. */
     preview: (Sid) -> String?,
@@ -106,6 +110,7 @@ fun DesktopShell(
                         preview = preview,
                         waiting = waiting,
                         collapsibleFinished = true,
+                        prominentProject = true,
                     )
                 }
             }
@@ -127,8 +132,11 @@ fun DesktopShell(
                             path = emptyList(),
                             focused = tab.focus,
                             titleOf = titleOf,
+                            projectOf = projectOf,
                             waiting = waiting,
                             onFocus = { onWorkspace(workspace.focus(it)) },
+                            // a pane's split control focuses it and aims the next open
+                            onSplit = { sid, dir -> onWorkspace(workspace.focus(sid)); splitDir = dir },
                             onClose = { onWorkspace(workspace.close(it)) },
                             onResize = { p, r -> onWorkspace(workspace.resize(workspace.activeTab, p, r)) },
                             pane = pane,
@@ -206,18 +214,22 @@ private fun WorkspacePanes(
     path: List<Int>,
     focused: Sid,
     titleOf: (Sid) -> String,
+    projectOf: (Sid) -> String?,
     waiting: (Sid) -> Boolean,
     onFocus: (Sid) -> Unit,
+    onSplit: (Sid, SplitDir) -> Unit,
     onClose: (Sid) -> Unit,
     onResize: (List<Int>, Float) -> Unit,
     pane: @Composable (Sid) -> Unit,
 ) {
     when (node) {
         is Leaf -> PaneFrame(
+            project = projectOf(node.sid),
             title = titleOf(node.sid),
             focused = focused == node.sid,
             waiting = waiting(node.sid),
             onFocus = { onFocus(node.sid) },
+            onSplit = { onSplit(node.sid, it) },
             onClose = { onClose(node.sid) },
         ) { pane(node.sid) }
         is Split -> {
@@ -239,10 +251,10 @@ private fun WorkspacePanes(
                         )
                     }
                 val first = @Composable {
-                    WorkspacePanes(node.first, path + 0, focused, titleOf, waiting, onFocus, onClose, onResize, pane)
+                    WorkspacePanes(node.first, path + 0, focused, titleOf, projectOf, waiting, onFocus, onSplit, onClose, onResize, pane)
                 }
                 val second = @Composable {
-                    WorkspacePanes(node.second, path + 1, focused, titleOf, waiting, onFocus, onClose, onResize, pane)
+                    WorkspacePanes(node.second, path + 1, focused, titleOf, projectOf, waiting, onFocus, onSplit, onClose, onResize, pane)
                 }
                 if (sideBySide) Row(Modifier.fillMaxSize()) {
                     Box(Modifier.fillMaxHeight().weight(node.ratio)) { first() }
@@ -258,13 +270,19 @@ private fun WorkspacePanes(
     }
 }
 
-/** A single session pane: a header (title, focus, close) over its content, with a focus/waiting border. */
+/**
+ * A single session pane: a header over its content, with a focus/waiting
+ * border. The header leads with the [project] (prominent), the generated
+ * [title] under it, then split-right, split-down and close controls.
+ */
 @Composable
 private fun PaneFrame(
+    project: String?,
     title: String,
     focused: Boolean,
     waiting: Boolean,
     onFocus: () -> Unit,
+    onSplit: (SplitDir) -> Unit,
     onClose: () -> Unit,
     content: @Composable () -> Unit,
 ) {
@@ -277,14 +295,21 @@ private fun PaneFrame(
         Row(
             Modifier.fillMaxWidth().clickable(onClick = onFocus).padding(horizontal = 8.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Text(
-                title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Normal,
-                style = MaterialTheme.typography.labelLarge,
-            )
-            TextButton(onClick = onClose) { Text("✕") }
+            Column(Modifier.weight(1f)) {
+                // project prominent; the generated title is the secondary line
+                Text(project ?: title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.labelLarge)
+                if (project != null) Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
+            }
+            TextButton(onClick = { onSplit(SplitDir.Vertical) }, contentPadding = PaddingValues(horizontal = 6.dp),
+                modifier = Modifier.semantics { contentDescription = "Split right" }) { Text("⊞") }
+            TextButton(onClick = { onSplit(SplitDir.Horizontal) }, contentPadding = PaddingValues(horizontal = 6.dp),
+                modifier = Modifier.semantics { contentDescription = "Split down" }) { Text("⊟") }
+            TextButton(onClick = onClose, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("✕") }
         }
         Box(Modifier.fillMaxSize()) { content() }
     }

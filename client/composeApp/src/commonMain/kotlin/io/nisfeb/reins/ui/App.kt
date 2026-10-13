@@ -38,6 +38,7 @@ import io.nisfeb.reins.reins.claudeSessionId
 import io.nisfeb.reins.reins.restartLabel
 import io.nisfeb.reins.reins.sessionProject
 import io.nisfeb.reins.reins.sessionSubtitle
+import io.nisfeb.reins.reins.sessionSummaryTitle
 import io.nisfeb.reins.reins.shortShip
 import io.nisfeb.reins.reins.resumeInfo
 import io.nisfeb.reins.reins.startOpts
@@ -327,6 +328,8 @@ private fun LoggedIn(
         prefs.put(WORKSPACE_PREF, workspace.toJson())
     }
     var paneOpen by remember { mutableStateOf(prefs.get(PANE_OPEN_PREF) != "false") }
+    // the pane whose composer takes focus on open (a freshly spawned session)
+    var freshSid by remember { mutableStateOf<Sid?>(null) }
 
     fun push(s: Screen) { backStack.add(s) }
     fun pop() { if (backStack.size > 1) backStack.removeAt(backStack.size - 1) }
@@ -336,6 +339,7 @@ private fun LoggedIn(
     fun navigateToSession(sid: Sid, host: String, title: String, fresh: Boolean = false) {
         if (isDesktopWorkspace) {
             store.openExisting(sid, store.summaries.value.firstOrNull { it.sid == sid }?.events ?: 0)
+            if (fresh) freshSid = sid
             workspace = workspace.open(sid)
             while (backStack.size > 1) backStack.removeAt(backStack.size - 1)
         } else push(Screen.Session(sid, host, title, fresh = fresh))
@@ -535,7 +539,9 @@ private fun LoggedIn(
                 val i = sum.toStartInfo()
                 restart(sum.sid, sum.agentId, sum.host, sum.cwd, i.account, i.project, i.model, i.mode, sum.opts)
             },
-            titleOf = ::titleOf,
+            // generated short titles for panes and tabs; project shown prominent separately
+            titleOf = { sid -> summaries.firstOrNull { it.sid == sid }?.sessionSummaryTitle() ?: titleOf(sid) },
+            projectOf = { sid -> summaries.firstOrNull { it.sid == sid }?.project?.ifBlank { null } },
             waiting = { sid -> sessions[sid]?.pendingPermission != null },
             preview = { sid -> sessions[sid]?.log?.let { lastOutputLines(it) } },
             problem = problem,
@@ -544,7 +550,7 @@ private fun LoggedIn(
             onLogout = onLogout,
             pane = { sid ->
                 SessionPane(
-                    s = Screen.Session(sid, hostOf(sid), titleOf(sid)),
+                    s = Screen.Session(sid, hostOf(sid), titleOf(sid), fresh = sid == freshSid),
                     store = store, ourPatp = ourPatp,
                     sessions = sessions, summaries = summaries, startInfo = startInfo,
                     inventoryByShip = inventoryByShip, devices = devices,

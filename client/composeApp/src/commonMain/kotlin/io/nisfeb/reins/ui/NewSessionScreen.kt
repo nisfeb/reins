@@ -114,7 +114,7 @@ fun NewSessionScreen(
 
     Scaffold(topBar = {
         TopAppBar(title = { OneLine(project?.name ?: "New session") },
-            navigationIcon = { TextButton(onClick = { if (project != null) project = null else onBack() }) { Text("Back") } },
+            navigationIcon = { BackIcon(onClick = { if (project != null) project = null else onBack() }) },
             actions = {
                 onNewProject?.let { TextButton(onClick = it) { Text("New project") } }
                 TextButton(onClick = onRefresh) { Text("Refresh") }

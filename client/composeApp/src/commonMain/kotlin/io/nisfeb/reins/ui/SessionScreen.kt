@@ -495,7 +495,7 @@ fun SessionScreen(
                     }
                   }
                 },
-                navigationIcon = { TextButton(onClick = ::leave) { Text("Back") } },
+                navigationIcon = { BackIcon(onClick = ::leave) },
                 actions = {
                     GlyphButton(SearchGlyph, "Search", enabled = true, tint = if (searching) TermAccent else TermDim,
                         onClick = { if (searching) closeSearch() else openSearch() })
