@@ -213,6 +213,9 @@ class ChannelReconnectTest {
         assertFalse(idempotentPoke("reins", "reins-do", buildJsonObject { put("host", "~b"); put("command", sendTurn(sid, "x")) }))
         assertFalse(idempotentPoke("reins", "reins-do", buildJsonObject { put("host", "~b"); put("command", startSession(sid, "a", "/", "")) }))
         assertFalse(idempotentPoke("reins", "reins-task-do", taskDelete("t")))
+        // clearing a finished session (v0.2.4) twice clears it once
+        assertTrue(idempotentPoke("reins", "reins-do", buildJsonObject { put("host", "~b"); put("command", io.nisfeb.reins.reins.forgetSession(sid)) }))
+        assertTrue(idempotentPoke("reins", "reins-admin", io.nisfeb.reins.reins.adminForgetFinished(null)))
     }
 
     @Test
