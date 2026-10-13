@@ -20,6 +20,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class ErrorLogTest {
+    private fun log(f: java.io.File) = ErrorLog(f, io = kotlinx.coroutines.Dispatchers.Unconfined)
     private fun tmp() = java.io.File(Files.createTempDirectory("reins-reports").toFile(), "reports.json")
     private fun r(i: Int) = ErrorReport(at = i.toLong(), version = "0.2.8", platform = "test", kind = "error",
         action = "a$i", message = "m$i", trace = "")
@@ -27,19 +28,19 @@ class ErrorLogTest {
     @Test
     fun theLogKeepsTheLast200AndSurvivesARestart() {
         val f = tmp()
-        val log = ErrorLog(f)
+        val log = log(f)
         repeat(205) { log.add(r(it)) }
         assertEquals(200, log.reports.value.size)
         // newest first; the five oldest are gone
         assertEquals("a204", log.reports.value.first().action)
         assertEquals("a5", log.reports.value.last().action)
-        val again = ErrorLog(f)
+        val again = log(f)
         assertEquals(log.reports.value, again.reports.value)
         again.clear()
-        assertEquals(emptyList(), ErrorLog(f).reports.value)
+        assertEquals(emptyList(), log(f).reports.value)
         // a corrupt file starts an empty log rather than failing
         f.writeText("{not json")
-        assertEquals(emptyList(), ErrorLog(f).reports.value)
+        assertEquals(emptyList(), log(f).reports.value)
     }
 
     @Test
@@ -88,7 +89,7 @@ class ErrorLogTest {
     @Test
     fun theCrashHandlerWritesThenHandsOn() {
         val f = tmp()
-        val log = ErrorLog(f)
+        val log = log(f)
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         val handedOn = mutableListOf<Throwable>()
         try {
@@ -98,7 +99,7 @@ class ErrorLogTest {
             Thread.getDefaultUncaughtExceptionHandler()!!.uncaughtException(Thread.currentThread(), boom)
             assertEquals(listOf<Throwable>(boom), handedOn)
             // written before handing on, so the next launch finds it
-            assertEquals("crash", ErrorLog(f).reports.value.single().kind)
+            assertEquals("crash", log(f).reports.value.single().kind)
         } finally {
             Thread.setDefaultUncaughtExceptionHandler(previous)
         }
@@ -111,5 +112,63 @@ class ErrorLogTest {
         val item = reportsTaskItem(listOf(a, b))
         assertTrue(item.startsWith("Investigate client errors: 2 reports, newest Boom: one\n"), item)
         assertTrue("trace one" in item && "end rejected by the host" in item)
+    }
+
+    @Test
+    fun moreSecretsAreScrubbed() {
+        val s = scrubSecrets(
+            "GET /x?access_token=AAA111&api_key=BBB222&apikey=CCC333&client_secret=DDD444&q=ok\n" +
+                "{\"token\":\"EEE555\",\"key\": \"FFF666\",\"password\":\"GGG777\",\"name\":\"fine\"}\n" +
+                "img data:image/png;base64,iVBORw0KGgo AAAA\n" +
+                "blob " + "QUJD".repeat(60) + "\n" +
+                "lattice key lat_2fK9xQ7mZp4LwR8vT1nB6yH3jD5sG0aE end",
+        )
+        for (secret in listOf("AAA111", "BBB222", "CCC333", "DDD444", "EEE555", "FFF666", "GGG777", "iVBORw0KGgo",
+            "QUJDQUJD", "2fK9xQ7mZp4LwR8vT1nB6yH3jD5sG0aE")) {
+            assertFalse(secret in s, "$secret left in:\n$s")
+        }
+        assertTrue("q=ok" in s && "\"name\":\"fine\"" in s && "[data]" in s && "[secret]" in s, s)
+        // ordinary long words and stack frames stay
+        val frame = "at io.nisfeb.reins.reins.ReinsStore\$deliver\$2.invokeSuspend(ReinsStore.kt:612)"
+        assertEquals(frame, scrubSecrets(frame))
+    }
+
+    @Test
+    fun theLogNeverHoldsARawSecret() {
+        val f = tmp()
+        val log = log(f)
+        log.add(ErrorReport(1, "v", "p", "refused", "poke ?token=abc123secret", "Cookie: urbauth-~zod=0v5.zzzzz",
+            "x".repeat(20_000)))
+        val text = f.readText()
+        assertFalse("abc123secret" in text || "0v5.zzzzz" in text, text)
+        assertTrue(log.reports.value.single().trace.length <= 4_000)
+    }
+
+    @Test
+    fun sendAllIsBounded() {
+        val many = (1..30).map { ErrorReport(it.toLong(), "v", "p", "crash", "a", "Boom $it: " + "y".repeat(500), "t".repeat(3_000)) }
+        val item = reportsTaskItem(many)
+        assertTrue(item.length <= 16_500, "item is ${item.length}")
+        assertTrue("more not included" in item, item.takeLast(200))
+        assertTrue(item.startsWith("Investigate client errors: 30 reports, newest Boom 30"), item.take(80))
+    }
+
+    @Test
+    fun withNoHandlerBeforeTheCrashIsStillPrinted() {
+        val f = tmp()
+        val log = log(f)
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        val err = System.err
+        val buf = java.io.ByteArrayOutputStream()
+        try {
+            Thread.setDefaultUncaughtExceptionHandler(null)
+            System.setErr(java.io.PrintStream(buf, true))
+            installCrashHandler(log, "v", "test")
+            Thread.getDefaultUncaughtExceptionHandler()!!.uncaughtException(Thread.currentThread(), RuntimeException("loud"))
+            assertTrue("loud" in buf.toString(), buf.toString())
+        } finally {
+            System.setErr(err)
+            Thread.setDefaultUncaughtExceptionHandler(previous)
+        }
     }
 }
