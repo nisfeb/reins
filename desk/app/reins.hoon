@@ -610,8 +610,15 @@
       [cards this]
     ::
         %kick
-      =^  cards  state  (fail-mirror:hc s 'subscription kicked')
-      [cards this]
+      ::  a kick is the host dropping our feed (a clogged queue, a
+      ::  restart), not the session ending: keep the mirror as it is and
+      ::  watch again after a pause, so a peer that keeps kicking cannot
+      ::  make us loop
+      =/  cur  (~(get by mirrored) s)
+      ?~  cur  `this
+      ?:  (finished:hc status.u.cur)  `this
+      :_  this
+      [%pass [%sess-retry i.t.wire i.t.t.wire ~] %arvo %b %wait (add now.bowl ~s2)]~
     ::
         %fact
       ?.  =(%reins-update p.cage.sign)  `this
@@ -916,6 +923,22 @@
     ?:  |(?=(~ who) ?=(~ key) ?=(~ id))  `this
     =^  cards  state  (deliver-timeout:hc [u.who u.key] u.id)
     [cards this]
+  ?:  ?=([%sess-retry @ @ ~] wire)
+    ?.  ?=([%behn %wake *] sign)  `this
+    =/  who  (slaw %p i.t.wire)
+    =/  key  (slaw %uv i.t.t.wire)
+    ?:  |(?=(~ who) ?=(~ key))  `this
+    =/  s=sid:reins  [u.who u.key]
+    =/  cur  (~(get by mirrored) s)
+    ?~  cur  `this
+    ?:  (finished:hc status.u.cur)  `this
+    =/  w=(list @ta)  [%sess i.t.wire i.t.t.wire ~]
+    ?:  (~(has by wex.bowl) [w host.u.cur %reins])  `this
+    ::  resume from the first entry we do not hold
+    =/  =path
+      ?:  =(0 next-seq.u.cur)  (sess-path:hc s)
+      (weld (sess-path:hc s) /(scot %ud next-seq.u.cur))
+    [[%pass w %agent [host.u.cur %reins] %watch path]~ this]
   ?:  ?=([%rep-retry @ ~] wire)
     ?.  ?=([%behn %wake *] sign)  `this
     =/  who  (slaw %p i.t.wire)

@@ -459,6 +459,35 @@
   ;<  ~                bind:m  (ex-equal !>((reaped caz)) !>(|))
   ;<  sav=vase         bind:m  get-save
   (ex-equal !>((saved-binding sav)) !>(`s-sid))
+::  a kick on a live mirror's feed is the host dropping our subscription
+::  (a clogged queue, a restart), not the session ending: the mirror keeps
+::  its status and watches again from what it holds, after a pause
+++  test-mirror-kick-rewatches-not-unreachable
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  *                bind:m  (do-load reins-agent `!>((state-with-mirror %running)))
+  ;<  ~  bind:m
+    %-  jab-bowl
+    |=  b=bowl:gall
+    b(wex (~(put by wex.b) [/sess/~zod/0v2 ~zod %reins] [& /session/~zod/0v2]))
+  ;<  caz=(list card)  bind:m  (do-agent /sess/~zod/0v2 [~zod %reins] %kick ~)
+  ;<  sav=vase         bind:m  get-save
+  =/  st  ((soft state-now) q.sav)
+  ?~  st  !!
+  ;<  ~  bind:m
+    (ex-equal !>(`sess-status:sur`%running) !>(status:(~(got by mirrored.u.st) s-sid)))
+  ;<  ~  bind:m
+    %+  ex-equal  !>(&)
+    !>  %+  lien  caz
+        |=  c=card
+        ?.  ?=([%pass * %arvo %b %wait *] c)  |
+        =(/sess-retry/~zod/0v2 p.c)
+  ;<  caz2=(list card)  bind:m  (do-arvo /sess-retry/~zod/0v2 [%behn %wake ~])
+  %+  ex-equal  !>(&)
+  !>  %+  lien  caz2
+      |=  c=card
+      =(c [%pass /sess/~zod/0v2 %agent [~zod %reins] %watch /session/~zod/0v2])
 ::  a task bound to a LOCAL session that terminally died (harness restart →
 ::  %failed) is re-driven: the tick re-mints a fresh session instead of
 ::  nudging the corpse forever. the saved binding must change.
