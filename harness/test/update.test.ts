@@ -91,13 +91,13 @@ test('a dirty working tree is refused before fetching', async () => {
   assert.ok(!calls.some(c => c.includes('fetch')), calls.join('\n'));
 });
 
-test('running sessions refuse unless forced', async () => {
+test('working sessions refuse unless forced', async () => {
   const r = repos();
   commit(r.dev, 'harness/src.ts', 'b\n', 'three');
   git(r.dev, 'push', '-q', 'origin', 'master');
   const refused = await updateHarness(false, deps(r, { busy: () => 2 }).d);
   assert.equal(refused.ok, false);
-  assert.match(refused.detail, /2 sessions running/);
+  assert.match(refused.detail, /2 sessions working/);
   const forced = await updateHarness(true, deps(r, { busy: () => 2 }).d);
   assert.equal(forced.ok, true, forced.detail);
   assert.equal(forced.restart, true);
@@ -193,7 +193,7 @@ test('a refused update ends failed and never exits', async () => {
   s.events.on('status', st => sts.push(st));
   await sleep(500);
   assert.equal(sts.at(-1).status, 'failed');
-  assert.match(sts.at(-1).detail, /1 session running/);
+  assert.match(sts.at(-1).detail, /1 session working/);
   assert.equal(exited, 0);
 });
 
@@ -210,13 +210,34 @@ test('the harness runs update-harness without listing it as an agent, counting o
   const hello = evs().find((e: any) => e.type === 'hello');
   assert.ok(!hello.agents.some((a: any) => a.id === UPDATE_AGENT));
   ship.sendReq('r0', { action: 'start', sid: { controller: '~zod', key: '0v1' }, agentId: 'echo', cwd: '/tmp', opts: '{}' });
+  // a turn in flight (the echo agent waits on a permission)
+  ship.sendReq('r0b', { action: 'send', sid: { controller: '~zod', key: '0v1' }, text: 'permit', images: [] });
   await sleep(100);
   const usid = { controller: '~zod', key: '0v2' };
   ship.sendReq('r1', { action: 'start', sid: usid, agentId: UPDATE_AGENT, cwd: '', opts: '{}' });
   await sleep(800);
   const st = evs().filter((e: any) => e.type === 'status' && e.sid.key === '0v2').at(-1);
   assert.equal(st.status, 'failed');
-  assert.match(st.detail, /1 session running/);
+  assert.match(st.detail, /1 session working/);
   assert.equal(exited, 0);
+  await harness.stop(); await ship.close();
+});
+
+test('an update is not refused for idle sessions', async () => {
+  const r = repos();
+  const ship = new FakeShip();
+  await ship.listen();
+  const harness = new Harness(ship.sockPath, [new EchoDriver()],
+    { reconnectMs: 50, update: { checkout: r.checkout, harnessDir: r.harnessDir, exit: () => {}, exitDelayMs: 10 } });
+  await harness.start();
+  await sleep(150);
+  const evs = () => ship.received.filter((m: any) => 'event' in m).map((m: any) => m.event);
+  ship.sendReq('r0', { action: 'start', sid: { controller: '~zod', key: '0v1' }, agentId: 'echo', cwd: '/tmp', opts: '{}' });
+  ship.sendReq('r0b', { action: 'send', sid: { controller: '~zod', key: '0v1' }, text: 'hi', images: [] });
+  await sleep(100);
+  ship.sendReq('r1', { action: 'start', sid: { controller: '~zod', key: '0v2' }, agentId: UPDATE_AGENT, cwd: '', opts: '{}' });
+  await sleep(800);
+  const st = evs().filter((e: any) => e.type === 'status' && e.sid.key === '0v2').at(-1);
+  assert.equal(st.status, 'done', st.detail);
   await harness.stop(); await ship.close();
 });

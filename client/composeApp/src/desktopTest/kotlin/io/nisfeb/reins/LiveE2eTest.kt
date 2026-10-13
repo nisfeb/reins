@@ -366,6 +366,7 @@ class LiveE2eTest {
                     val text = when (val c = event.content) {
                         is OutputContent.Text -> c.text
                         is OutputContent.Raw -> c.json
+                        is OutputContent.Turn -> "turn ${c.working}"
                         is OutputContent.ToolUse -> "${c.name} ${c.input}"
                         is OutputContent.Mode -> "mode ${c.mode}"
                         is OutputContent.User -> c.text

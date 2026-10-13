@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events';
 import { NO_MODES, NO_MODELS, type DriverSession } from './driver.js';
 import type { Image } from './envelope.js';
 
-const EVENTS = ['output', 'permission-request', 'status', 'usage'] as const;
+const EVENTS = ['output', 'permission-request', 'status', 'usage', 'turn'] as const;
 
 export class DeferredSession implements DriverSession {
   readonly events = new EventEmitter();
@@ -12,7 +12,7 @@ export class DeferredSession implements DriverSession {
   private queue: Array<(s: DriverSession) => void> = [];
   private killed = false;
 
-  constructor(ready: Promise<() => DriverSession>) {
+  constructor(ready: Promise<() => DriverSession>, readonly reportsTurns = false) {
     ready.then(make => {
       const s = make();
       this.real = s;

@@ -22,7 +22,17 @@ const INTERRUPTED_NOTE = '; the last turn was interrupted; send a message to con
 // resumes that may begin without the session reporting in before it is dropped
 const MAX_RESUMES = 3;
 
-interface Live { sid: Sid; session: DriverSession }
+// An agent session's turn state, told to the ship as a {"turn": mark}
+// output on each change. A driver that reports its turns ('turn' events,
+// declared by reportsTurns) is taken at its word; for the others a send
+// opens a turn and a "turn …" status closes one, idle when none is open.
+// A turn silent for quietMs is marked unknown (still busy) until it moves
+// again; the session's end marks it idle. Pseudo-agents have no turns and
+// always count as busy.
+type Mark = 'working' | 'idle' | 'unknown';
+interface Turns { reports: boolean; open: number; busy: boolean; mark: Mark; quiet: NodeJS.Timeout | null }
+interface Live { sid: Sid; session: DriverSession; turns?: Turns }
+const TURN_QUIET_MS = 10 * 60_000;
 
 export class Harness {
   private client: LickClient;
@@ -44,7 +54,9 @@ export class Harness {
 
   constructor(sockPath: string, private drivers: Driver[],
               opts: { reconnectMs?: number; cfg?: Config; cfgPath?: string; pier?: string;
-                      update?: Partial<UpdateSessionDeps>; stateFile?: string; legacyStateFile?: string } = {}) {
+                      update?: Partial<UpdateSessionDeps>; stateFile?: string; legacyStateFile?: string;
+                      turnQuietMs?: number } = {}) {
+    this.quietMs = opts.turnQuietMs ?? TURN_QUIET_MS;
     this.cfgPath = opts.cfgPath;
     this.update = opts.update ?? {};
     this.tag = holderTag(opts.pier ?? opts.cfg?.pier, sockPath);
@@ -122,6 +134,12 @@ export class Harness {
   // the SDK resuming its session, a note in the log, no prompt sent. A
   // fleet set keeps (or re-takes) its claim and is never reset.
   private resumeKept(): void {
+    // whatever a kept session was doing, this harness has no turn of it
+    // in flight: say so first, also for one not tried again
+    const all = this.kept.all();
+    void this.connected.then(() => {
+      for (const k of all) this.client.sendEvent({ type: 'output', sid: k.sid, content: JSON.stringify({ turn: 'idle' }) });
+    });
     for (const k of this.kept.all()) {
       const key = sidKey(k.sid);
       const driver = this.agentIndex.get(k.agentId);
@@ -148,8 +166,8 @@ export class Harness {
           if (held) this.releaseOnEnd(s, held.set, held.who);
           return s;
         };
-      }));
-      this.sessions.set(key, { sid: k.sid, session });
+      }), driver.reportsTurns === true);
+      this.sessions.set(key, { sid: k.sid, session, turns: this.newTurns(session) });   // resumed with no prompt: idle
       this.attach(k.sid, key, session);
     }
   }
@@ -188,9 +206,8 @@ export class Harness {
         case 'start': {
           if (this.sessions.has(key)) return this.error(id, `duplicate session ${key}`);
           if (req.agentId === UPDATE_AGENT) {
-            const others = this.sessions.size;
             const session = new UpdateSession(req.opts, {
-              busy: () => others,
+              busy: () => this.workingSessions(key),
               // stop sessions cleanly, then exit for systemd to restart us
               exit: () => { void this.stop().then(() => process.exit(0)); },
               ...this.update,
@@ -241,12 +258,12 @@ export class Harness {
                 if (status === 'done' || status === 'failed' || status === 'killed') release();
               });
               return s;
-            }));
+            }), driver.reportsTurns === true);
           } else {
             session = driver.start(req.sid, req.agentId, req.cwd, req.opts);
           }
           // register before attach so a synchronously-emitting driver can't leave a ghost entry
-          this.sessions.set(key, { sid: req.sid, session });
+          this.sessions.set(key, { sid: req.sid, session, turns: this.newTurns(session) });
           this.attach(req.sid, key, session);
           return;
         }
@@ -268,7 +285,9 @@ export class Harness {
             return this.client.sendEvent({ type: 'output', sid: req.sid, content: NO_MODELS });
           }
           this.kept.update(key, k => { k.inFlight = true; });
-          return live.session.send(req.text, req.images);
+          live.session.send(req.text, req.images);
+          if (live.turns && !live.turns.reports) { live.turns.open++; this.turnBusy(key, true); }
+          return;
         }
         case 'permission': {
           const live = this.sessions.get(key);
@@ -294,7 +313,54 @@ export class Harness {
     }
   }
 
+  /** Sessions with a turn in flight (or of unknown state), besides [except]. */
+  workingSessions(except?: string): number {
+    return [...this.sessions].filter(([k, l]) => k !== except && l.turns?.mark !== 'idle').length;
+  }
+
+  private quietMs: number;
+  private newTurns(session: DriverSession): Turns {
+    return { reports: session.reportsTurns === true, open: 0, busy: false, mark: 'idle', quiet: null };
+  }
+
+  private mark(key: string, m: Mark): void {
+    const live = this.sessions.get(key);
+    if (!live?.turns || live.turns.mark === m) return;
+    live.turns.mark = m;
+    this.client.sendEvent({ type: 'output', sid: live.sid, content: JSON.stringify({ turn: m }) });
+  }
+
+  // a turn opens or every one has closed
+  private turnBusy(key: string, busy: boolean): void {
+    const t = this.sessions.get(key)?.turns;
+    if (!t) return;
+    t.busy = busy;
+    if (!busy) {
+      if (t.quiet) { clearTimeout(t.quiet); t.quiet = null; }
+      return this.mark(key, 'idle');
+    }
+    this.mark(key, 'working');
+    this.stir(key);
+  }
+
+  // the session moved: a busy turn is alive (again); restart its quiet clock
+  private stir(key: string): void {
+    const t = this.sessions.get(key)?.turns;
+    if (!t?.busy) return;
+    if (t.mark === 'unknown') this.mark(key, 'working');
+    if (t.quiet) clearTimeout(t.quiet);
+    t.quiet = setTimeout(() => {
+      t.quiet = null;
+      if (!t.busy) return;
+      console.error(`[harness] ${key}: a turn silent for ${Math.round(this.quietMs / 1000)} s, marked unknown`);
+      this.mark(key, 'unknown');
+    }, this.quietMs);
+    t.quiet.unref();
+  }
+
   private attach(sid: Sid, key: string, session: DriverSession): void {
+    session.events.on('turn', ({ working }: { working: boolean }) => this.turnBusy(key, working));
+    for (const e of ['output', 'permission-request', 'usage'] as const) session.events.on(e, () => this.stir(key));
     session.events.on('output', ({ content }: { content: string }) => {
       this.client.sendEvent({ type: 'output', sid, content });
       if (this.kept.get(key)) this.keepFrom(key, content);
@@ -307,14 +373,24 @@ export class Harness {
     session.events.on('status',
       ({ status, detail }: { status: 'running' | 'done' | 'failed' | 'killed'; detail: string }) => {
         const terminal = status === 'done' || status === 'failed' || status === 'killed';
+        if (!terminal) this.stir(key);
         // a graceful stop ends kept sessions quietly: they come back on start
+        // (idle: no turn of theirs is in flight any more)
         if (terminal && this.stopping && this.kept.get(key)) {
+          this.turnBusy(key, false);
           this.sessions.delete(key);
           session.events.removeAllListeners();
           return;
         }
+        const turnEnd = status === 'running' && detail.startsWith('turn ');
+        if (terminal) this.turnBusy(key, false);
         this.client.sendEvent({ type: 'status', sid, status, detail });
-        if (status === 'running' && detail.startsWith('turn ')) this.kept.update(key, k => { k.inFlight = false; });
+        const t = this.sessions.get(key)?.turns;
+        if (turnEnd && t && !t.reports) {
+          t.open = Math.max(0, t.open - 1);
+          if (t.open === 0) this.turnBusy(key, false);
+        }
+        if (turnEnd) this.kept.update(key, k => { k.inFlight = false; });
         if (terminal) {
           this.kept.remove(key);
           this.sessions.delete(key);

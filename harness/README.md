@@ -110,7 +110,7 @@ Logs: `journalctl --user -u reins-harness -f`
 The client's Devices → machine → **Update harness** starts an
 `update-harness` session on that machine (not an advertised agent). The
 harness, with no shell, a timeout and git that never prompts, refuses if
-other sessions run (unless forced, which only the host or its sole allowed
+another session has a turn in flight (unless forced, which only the host or its sole allowed
 controller may ask), if its checkout is not on master or has uncommitted
 changes, fetches `origin master`, refuses anything but a fast-forward, and
 when `harness/package-lock.json` changed refuses with "dependencies
@@ -119,6 +119,10 @@ merges, runs `npm ci` if the lock changed, reports old → new and exits so
 systemd's `Restart=always` brings it back on the new code. It never touches
 vere or the comet. Its hello carries its version, checkout sha and the desk
 protocol it expects (`src/version.ts`, equal to the desk's `++protocol`).
+
+## Turns
+
+Each agent session tells the ship its turn state, as a logged output `{"turn":"working"}`, `{"turn":"idle"}` or `{"turn":"unknown"}`, sent only on a change. A driver may report its turns itself (it declares `reportsTurns` and sends `turn` events): the Claude driver hands the SDK one prompt at a time (a message sent mid-turn runs as the next turn; an `inject` send option, unused so far, joins the running turn instead without opening one) and counts the prompts it has handed over less the results it has had, idle only at none, so queued prompts, a prompt released at a result under cost caps, and slash commands (each ends in a result; checked with SDK 0.3.173 for `/clear`, `/compact` and `/cost`) keep it right, and a prompt refused over a cap never opens a turn. For the other drivers the harness counts the same way: a send opens a turn and a `turn …` status closes one. A turn that stays silent (no output, permission request, usage or status) for 10 minutes is marked unknown and logged; any later sign of life marks it working again, and its result or the session's end marks it idle. Ending the session (kill) clears an unknown turn. A session's end marks it idle before its terminal status; a graceful stop marks each kept session idle, and on start every kept session is marked idle before it resumes (with no prompt). A remote update counts sessions working or unknown, and pseudo-agent sessions such as a handoff, as busy; idle Claude sessions resume after the restart.
 
 ## More
 

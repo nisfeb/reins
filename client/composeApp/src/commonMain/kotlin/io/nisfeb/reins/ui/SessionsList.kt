@@ -197,7 +197,9 @@ private fun GroupHeader(label: String) {
 
 /** The second line: project, machine (short), account and mode, whichever are known. */
 fun sessionDetails(s: SessionSummary): String =
-    listOf(s.project, shortShip(s.host), s.account, s.mode.takeIf { it.isNotEmpty() }?.let(::modeLabel).orEmpty())
+    listOf(s.project, shortShip(s.host), s.account, s.mode.takeIf { it.isNotEmpty() }?.let(::modeLabel).orEmpty(),
+        // a running session: whether a turn is in flight, when known
+        s.turn?.takeIf { s.status in io.nisfeb.reins.reins.RUNNING_STATUSES }?.name?.lowercase().orEmpty())
         .filter { it.isNotEmpty() }
         .joinToString(" · ")
 

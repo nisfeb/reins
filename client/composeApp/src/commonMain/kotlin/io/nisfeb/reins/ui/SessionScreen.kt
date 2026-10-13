@@ -1143,6 +1143,7 @@ private fun EventLine(
                     fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace))
             }
             is OutputContent.Commands -> {} // feeds the slash menu
+            is OutputContent.Turn -> {}     // the turn state, shown in the list and details
         }
         is SessionEvent.Status -> DimLine("· ${event.detail.ifBlank { event.status }}")
         is SessionEvent.PermissionRequest -> DimLine("? ${toolPrompt(event.tool, event.input, cwd).title}")

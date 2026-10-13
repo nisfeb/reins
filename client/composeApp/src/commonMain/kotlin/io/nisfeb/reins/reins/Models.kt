@@ -71,7 +71,12 @@ data class SessionSummary(
     val opts: String = "",
     val created: Long = 0,
     val active: Long = 0,
+    /** The turn state the ship lists; null when it does not know (an older harness, a turn gone silent). */
+    val turn: TurnState? = null,
 )
+
+/** Whether a session has a turn in flight; Unknown is a turn the harness marked so (silent too long). */
+enum class TurnState { Working, Idle, Unknown }
 
 /**
  * The parsed payload of an output event's `content` string. The ship sends
@@ -111,6 +116,8 @@ sealed interface OutputContent {
     ) : OutputContent
     /** A line-mode shell's output, `{"shell":"..."}`: plain text, shown as it is. */
     data class Shell(val text: String) : OutputContent
+    /** A turn started or ended, `{"turn":"working"|"idle"|"unknown"}` (v0.2.15); null is unknown. Shows no line. */
+    data class Turn(val working: Boolean?) : OutputContent
     data class Raw(val json: String) : OutputContent
     /**
      * Every slash command the session has, `{"commands":[name | {name,description}]}`,

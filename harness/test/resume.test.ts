@@ -262,3 +262,25 @@ test('an override of the cost cap is kept for a resume', async () => {
   assert.equal(started.length, 1);
   await harness.stop(); await ship.close();
 });
+
+test('kept sessions are marked idle: on a graceful stop and on the start that resumes them', async () => {
+  const { d, started } = claudeLike();
+  const file = join(stateDir(), 'sessions.json');
+  const a = await harnessWith(d, file);
+  a.ship.sendReq('r1', { action: 'start', sid, agentId: 'claude-code', cwd: '/w', opts: '{}' });
+  await sleep(80);
+  started[0].ev.emit('output', { content: JSON.stringify({ claudeSession: 'cs-9' }) });
+  a.ship.sendReq('r2', { action: 'send', sid, text: 'go' });   // a turn in flight
+  await sleep(50);
+  const marks = (ship: FakeShip) => events(ship).filter(e => e.type === 'output' && e.sid.key === '0v9')
+    .map(e => JSON.parse(e.content)).filter(o => typeof o.turn === 'string').map(o => o.turn);
+  assert.deepEqual(marks(a.ship), ['working']);
+  await a.harness.stop();
+  await sleep(30);
+  assert.deepEqual(marks(a.ship), ['working', 'idle']);
+  await a.ship.close();
+  const b = await harnessWith(claudeLike().d, file);
+  await sleep(100);
+  assert.deepEqual(marks(b.ship), ['idle']);
+  await b.harness.stop(); await b.ship.close();
+});

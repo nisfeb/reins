@@ -39,6 +39,7 @@ fun subagentStart(seenAt: Long, durationMs: Long?): Long = seenAt - (durationMs 
 fun inFlightTurn(log: List<Pair<Long, SessionEvent>>): Long? {
     for ((seq, e) in log.asReversed()) {
         if (isTurnEnd(e)) return null
+        if (((e as? SessionEvent.Output)?.content as? OutputContent.Turn)?.working == false) return null
         if ((e as? SessionEvent.Output)?.content is OutputContent.User) return seq
     }
     return null

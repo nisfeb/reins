@@ -31,14 +31,16 @@ data class FleetPlan(val machines: List<MachinePlan>, val shipNote: String)
  * end. Our own ship is not in it: its desk is deployed by hand after a
  * rehearsal, as [FleetPlan.shipNote] says.
  */
-fun fleetPlan(our: String, info: DeviceInfo, summaries: List<SessionSummary>, live: Map<Sid, String>): FleetPlan {
+fun fleetPlan(our: String, info: DeviceInfo, summaries: List<SessionSummary>, live: Map<Sid, String>,
+              liveTurns: Map<Sid, TurnState?> = emptyMap()): FleetPlan {
     val shas = info.devices.mapNotNull { it.harnessVersion?.sha }
     val usual = shas.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
     val machines = info.devices.filter { it.ship != our }.sortedBy { it.ship }.map { d ->
         val sha = d.harnessVersion?.sha
         MachinePlan(
             ship = d.ship, online = d.online, sha = sha, version = d.harnessVersion?.version, protocol = d.protocol,
-            running = runningOn(d.ship, summaries, live),
+            // only a turn in flight blocks: an idle session resumes after the restart
+            running = workingOn(d.ship, summaries, live, liveTurns),
             updatable = d.harnessVersion != null,
             shaDiffers = sha != null && usual != null && sha != usual,
         )

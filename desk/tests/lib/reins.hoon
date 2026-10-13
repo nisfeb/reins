@@ -114,6 +114,22 @@
     %+  expect-eq  !>(~)
     !>((de-tick:reins [%s 'x']))
   ==
+::  a session's turn state is its last turn mark; none is unknown
+++  test-turn-state
+  =/  w  [%output '{"turn":"working"}']
+  =/  i  [%output '{"turn":"idle"}']
+  =/  t  [%output '{"text":"hi"}']
+  ;:  weld
+    %+  expect-eq  !>(`(unit ?)`~)
+    !>((turn-state:reins ~[[1 t] [0 [%status %running '']]]))
+    %+  expect-eq  !>(`(unit ?)``&)
+    !>((turn-state:reins `(list [@ud event:sur])`~[[2 t] [1 w] [0 i]]))
+    %+  expect-eq  !>(`(unit ?)``|)
+    !>((turn-state:reins `(list [@ud event:sur])`~[[3 [%status %running 'turn done']] [2 i] [1 w]]))
+    ::  a turn the harness marked unknown (silent too long) is unknown
+    %+  expect-eq  !>(`(unit ?)`~)
+    !>((turn-state:reins `(list [@ud event:sur])`~[[2 [%output '{"turn":"unknown"}']] [1 w]]))
+  ==
 ++  test-en-harness-req-send
   =/  cmd=command:reins  [%send-turn [~zod 0v1] 'hello there' ~]
   =/  jon  (en-harness-req:reins cmd)

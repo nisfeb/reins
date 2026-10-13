@@ -47,7 +47,11 @@ test('echo reports the image count', async () => {
 test('claude code gets base64 image blocks after the text block', async () => {
   const msgs: any[] = [];
   const q = ({ prompt }: any) => (async function* () {
-    for await (const m of prompt) { msgs.push(m); if (msgs.length === 2) return; }
+    // a result per prompt: the driver hands the SDK one prompt at a time
+    for await (const m of prompt) {
+      msgs.push(m); if (msgs.length === 2) return;
+      yield { type: 'result', subtype: 'success', total_cost_usd: 0, usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0 } };
+    }
   })();
   const s = new ClaudeCodeDriver([{ id: 'p', configDir: '/c' }], q as any)
     .start(sid, 'claude-code', '/tmp', JSON.stringify({ preamble: 'PRE' }));

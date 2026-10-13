@@ -95,6 +95,25 @@ fun runningCount(summaries: List<SessionSummary>, live: Map<Sid, String>): Int {
 }
 
 /** Sessions hosted on [host] running now, by the same rule as [runningCount]. */
+/** The session's turn state from its last turn mark; null before any. */
+fun turnState(log: List<Pair<Long, SessionEvent>>): TurnState? {
+    val t = log.lastOrNull { (it.second as? SessionEvent.Output)?.content is OutputContent.Turn }
+        ?.let { (it.second as SessionEvent.Output).content as OutputContent.Turn } ?: return null
+    return when (t.working) { true -> TurnState.Working; false -> TurnState.Idle; null -> TurnState.Unknown }
+}
+
+/**
+ * Sessions on [host] that would block a harness update: running with a
+ * turn in flight, or running with the turn state unknown (an older
+ * harness), taken as working. [live] statuses and [liveWorking] (what this
+ * client saw arrive) are newer than the ship's list.
+ */
+fun workingOn(host: String, summaries: List<SessionSummary>, live: Map<Sid, String>, liveTurns: Map<Sid, TurnState?>): Int =
+    summaries.filter { it.host == host }.count { s ->
+        val st = live[s.sid]?.takeIf { it.isNotEmpty() } ?: s.status
+        st in RUNNING_STATUSES && (liveTurns[s.sid] ?: s.turn) != TurnState.Idle
+    }
+
 fun runningOn(host: String, summaries: List<SessionSummary>, live: Map<Sid, String>): Int {
     val status = summaries.filter { it.host == host }.associate { it.sid to it.status }.toMutableMap()
     live.forEach { (sid, st) -> if (sid in status && st.isNotEmpty()) status[sid] = st }

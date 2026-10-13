@@ -6,11 +6,16 @@ import type { AgentDescriptor, Image, Sid } from './envelope.js';
 //   'permission-request' ({ reqId, tool, input })     input is raw JSON text
 //   'status'             ({ status, detail })         running|done|failed|killed
 //   'usage'              ({ account, info })           a rate-limit event (RateLimitInfo)
+//   'turn'               ({ working })                a turn starts or ends (optional:
+//                                                     without it a send starts a turn
+//                                                     and a "turn …" status ends it)
 //   exit semantics: after a terminal status (done/failed/killed) the session
 //   emits nothing further and the harness drops it from the live map.
 //   Drivers must not emit events before start() returns — defer initial
 //   emissions with queueMicrotask.
 export interface DriverSession {
+  /** The session sends 'turn' events itself (else the harness infers turns). */
+  readonly reportsTurns?: boolean;
   send(text: string, images?: Image[]): void;
   answerPermission(reqId: string, verdict: 'allow' | 'deny'): void;
   kill(): void;
@@ -25,6 +30,8 @@ export interface DriverSession {
 
 export interface Driver {
   readonly type: string;
+  /** Its sessions send 'turn' events themselves (see DriverSession). */
+  readonly reportsTurns?: boolean;
   discover(): Promise<AgentDescriptor[]>;
   start(sid: Sid, agentId: string, cwd: string, opts: string): DriverSession;
 }
