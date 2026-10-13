@@ -60,6 +60,8 @@ class SubagentTest {
 
     @Test
     fun runningShowsInTheStripAndFinishedFoldsToOneLine() = runComposeUiTest {
+        // the strip's spinner and counter tick while a subagent runs
+        mainClock.autoAdvance = false
         val log = listOf(
             0L to SessionEvent.Output(sa("a1", "running")),
             1L to SessionEvent.Output(sa("a1", "running", "Grep TODO", 3000)),
@@ -67,12 +69,14 @@ class SubagentTest {
             3L to SessionEvent.Output(OutputContent.Subagent("b1", "Plan", "Draft it", "done", "", null, 72_000, "The plan is X")),
         )
         setContent { SessionScreen("t", SessionUiState(log = log, status = "running"), {}, { _, _ -> }, {}, {}) }
+        mainClock.advanceTimeBy(500)
         onNodeWithText("Explore", substring = true).assertIsDisplayed()
         onNodeWithText("Grep TODO", substring = true).assertIsDisplayed()
         onNodeWithText("● agent Plan: Draft it — done in 1m12s").assertIsDisplayed()
         assertEquals(1, onAllNodesWithText("Draft it", substring = true).fetchSemanticsNodes().size)
         assertEquals(0, onAllNodesWithText("The plan is X").fetchSemanticsNodes().size)
         onNodeWithText("● agent Plan: Draft it — done in 1m12s").performClick()
+        mainClock.advanceTimeBy(500)
         onNodeWithText("The plan is X").assertIsDisplayed()
     }
 

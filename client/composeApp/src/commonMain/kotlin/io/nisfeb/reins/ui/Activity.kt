@@ -1,0 +1,86 @@
+package io.nisfeb.reins.ui
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import io.nisfeb.reins.reins.OutputContent
+import io.nisfeb.reins.reins.SessionEvent
+import io.nisfeb.reins.reins.isTurnEnd
+import kotlinx.coroutines.delay
+
+// Signs of life while an agent works with nothing new to show: a spinner
+// and counters on the subagent strip and on a working row above the
+// composer. Their clocks run only while something is running, and only
+// the strip and the row read them, so the transcript never recomposes on
+// a tick.
+
+/** The spinner's frames, a quarter turn each. */
+val SPINNER = listOf("◐", "◓", "◑", "◒")
+
+/** `0:42`, `3:15`, `1:02:07`. */
+fun fmtElapsed(ms: Long): String {
+    val s = (ms / 1000).coerceAtLeast(0)
+    val h = s / 3600
+    val m = (s % 3600) / 60
+    val sec = (s % 60).toString().padStart(2, '0')
+    return if (h > 0) "$h:${m.toString().padStart(2, '0')}:$sec" else "$m:$sec"
+}
+
+/**
+ * When a running subagent started: when this client first saw it, less
+ * what it had already run by its latest block then.
+ */
+fun subagentStart(seenAt: Long, durationMs: Long?): Long = seenAt - (durationMs ?: 0L)
+
+/** The seq of the user turn still in flight (sent, its turn not yet ended), if any. */
+fun inFlightTurn(log: List<Pair<Long, SessionEvent>>): Long? {
+    for ((seq, e) in log.asReversed()) {
+        if (isTurnEnd(e)) return null
+        if ((e as? SessionEvent.Output)?.content is OutputContent.User) return seq
+    }
+    return null
+}
+
+/**
+ * The working row shows while the session runs with a turn in flight and
+ * nothing asked of the user; a pending prompt is the indicator then.
+ */
+fun showActivity(inFlight: Boolean, status: String, prompt: Boolean): Boolean =
+    inFlight && status == "running" && !prompt
+
+/** `working · 2:14`, then `· last output 45s ago` once quiet for over 15 s. */
+fun activityLine(elapsedMs: Long, sinceOutputMs: Long): String =
+    "working · ${fmtElapsed(elapsedMs)}" +
+        if (sinceOutputMs > QUIET_MS) " · last output ${fmtDuration(sinceOutputMs)} ago" else ""
+
+/** No output for longer than this, and the working row says how long. */
+const val QUIET_MS = 15_000L
+
+/** [clock] once a second while [active]; one ticker for the strip and the row. */
+@Composable
+fun rememberTicker(active: Boolean, clock: () -> Long): State<Long> {
+    val now = remember { mutableLongStateOf(clock()) }
+    LaunchedEffect(active) {
+        while (active) {
+            now.longValue = clock()
+            delay(1_000)
+        }
+    }
+    return now
+}
+
+/** The spinner's frame index, stepping at 8 fps while [active]. */
+@Composable
+fun rememberSpinnerFrame(active: Boolean): State<Int> {
+    val frame = remember { mutableIntStateOf(0) }
+    LaunchedEffect(active) {
+        while (active) {
+            delay(125)
+            frame.intValue = (frame.intValue + 1) % SPINNER.size
+        }
+    }
+    return frame
+}

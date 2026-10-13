@@ -208,6 +208,16 @@ private fun LoggedIn(
     androidx.compose.runtime.LaunchedEffect(Unit) { settingsSync.run(wake = api.reconnected) }
     // no channel is replaced while the app is away; on return a stale one is
     androidx.compose.runtime.LaunchedEffect(api) { inForeground.collect { api.setForeground(it) } }
+    // The connection pip: the channel, any slow send, and a session's host.
+    fun pipFor(sid: Sid?, host: String?): Pip {
+        val (open, last) = api.channelStatus()
+        val now = System.currentTimeMillis()
+        val sends = if (sid != null) store.turnSends.value[sid].orEmpty() else store.turnSends.value.values.flatten()
+        val slow = sends.any { it.state == io.nisfeb.reins.reins.SendState.Pending && now - it.startedAt >= SEND_SLOW_MS }
+        val reconnecting = if (sid != null) store.sessions.value[sid]?.reconnecting == true else store.tasksError.value != null
+        val device = host?.let { h -> store.devices.value.firstOrNull { it.ship == h } }
+        return connectionPip(ourPatp, open, last, now, reconnecting, slow, host, device?.online, device?.harness)
+    }
     val problem by store.problem.collectAsState()
     androidx.compose.runtime.LaunchedEffect(problem) {
         if (problem == null) return@LaunchedEffect
@@ -377,6 +387,7 @@ private fun LoggedIn(
             sessions = summaries,
             onOpenAlerts = { showAlerts = true },
             onOpenTheme = { push(Screen.Theme) },
+            statusPip = { ConnectionPip({ pipFor(null, null) }) },
             onOpenSession = {
                 store.openExisting(it.sid, it.events)
                 push(Screen.Session(it.sid, it.host, it.displayTitle()))
@@ -516,6 +527,7 @@ private fun LoggedIn(
                 textScale = textScale,
                 onTextScale = { stepText(it) },
                 onRetryStart = if (st?.startUnconfirmed == true) { { store.retryStart(s.sid) } } else null,
+                statusPip = { ConnectionPip({ pipFor(s.sid, s.host) }) },
                 onClear = info?.let { i ->
                     {
                         // same project, machine, account, mode and model; a fresh conversation

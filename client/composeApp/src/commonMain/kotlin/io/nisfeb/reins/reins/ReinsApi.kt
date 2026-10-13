@@ -229,6 +229,10 @@ class ReinsApi(
         if (resumeShouldReconnect(c.channel.streamOpen, c.channel.lastActivityAt, now)) replace(c)
     }
 
+    /** Whether the live channel's stream is open, and when its last byte came. */
+    fun channelStatus(): Pair<Boolean, Long> =
+        current?.channel?.let { it.streamOpen to it.lastActivityAt } ?: (false to 0L)
+
     /** The subscription id of an Eyre subscribe nack, if [body] is one. */
     private fun nackedId(body: JsonElement): Long? {
         val o = body as? JsonObject ?: return null

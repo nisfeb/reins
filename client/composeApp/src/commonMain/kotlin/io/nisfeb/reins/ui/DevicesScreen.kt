@@ -97,6 +97,8 @@ fun DevicesScreen(
     versionWarnings: List<String> = emptyList(),
     /** Opens the theme settings; no button when null. */
     onOpenTheme: (() -> Unit)? = null,
+    /** Shown beside the logo: the connection pip. */
+    statusPip: @Composable () -> Unit = {},
 ) {
     var newShip by remember { mutableStateOf("") }
     var tab by remember { mutableStateOf(0) }
@@ -112,7 +114,7 @@ fun DevicesScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { ReinsLogo() },
+                title = { Row(verticalAlignment = Alignment.CenterVertically) { ReinsLogo(); statusPip() } },
                 modifier = Modifier.testTag("homeTopBar"),
                 actions = {
                     BarIcon(PlusGlyph, "New session", onNewSession)

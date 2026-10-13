@@ -256,6 +256,10 @@ fun SessionScreen(
     onRetry: (io.nisfeb.reins.reins.TurnSend) -> Unit = {},
     /** Send an unconfirmed start again; null hides the button. */
     onRetryStart: (() -> Unit)? = null,
+    /** Shown before the title: the connection pip. */
+    statusPip: @Composable () -> Unit = {},
+    /** Milliseconds now, for the working counters; a test's virtual clock. */
+    clock: () -> Long = { System.currentTimeMillis() },
 ) = TerminalTheme {
     val echoes = remember { mutableStateListOf<Echo>() }
     val pending = pendingEchoes(state.log, echoes)
@@ -382,6 +386,8 @@ fun SessionScreen(
         topBar = {
             TopAppBar(
                 title = {
+                  Row(verticalAlignment = Alignment.CenterVertically) {
+                    statusPip()
                     Column {
                         OneLine(title, style = MaterialTheme.typography.titleMedium)
                         val status = listOfNotNull(subtitle.ifBlank { null },
@@ -390,6 +396,7 @@ fun SessionScreen(
                             OneLine(status, style = MaterialTheme.typography.labelSmall, color = TermDim)
                         }
                     }
+                  }
                 },
                 navigationIcon = { TextButton(onClick = onBack) { Text("Back") } },
                 actions = {
@@ -492,7 +499,20 @@ fun SessionScreen(
                     }
                 }
             }
-            if (state.status !in setOf("done", "failed", "killed")) AgentsStrip(runningSubagents(state.log))
+            // signs of life: one ticker and one spinner clock, running only
+            // while a subagent or a turn is, read only by the strip and the row
+            val agents = if (state.status !in setOf("done", "failed", "killed")) runningSubagents(state.log) else emptyList()
+            val inFlight = inFlightTurn(state.log) != null || pending.isNotEmpty()
+            val working = showActivity(inFlight, state.status, prompt = ask != null)
+            val alive = agents.isNotEmpty() || working
+            val tick = rememberTicker(alive, clock)
+            val frame = rememberSpinnerFrame(alive)
+            val agentSeen = remember { mutableMapOf<String, Long>() }
+            val agentStarts = agents.associate { a -> a.id to agentSeen.getOrPut(a.id) { subagentStart(clock(), a.durationMs) } }
+            AgentsStrip(agents, agentStarts, tick, frame)
+            val turnStartAt = remember(inFlight) { clock() }
+            val lastOutputAt = remember(state.log.size) { clock() }
+            if (working) ActivityRow(turnStartAt, lastOutputAt, tick, frame)
             val replies = if (ask == null && pending.isEmpty()) pendingQuestion(state.log)?.let(::quickReplies).orEmpty() else emptyList()
             if (replies.isNotEmpty()) QuickReplies(replies) { send(it, emptyList()) }
             Composer(
@@ -984,16 +1004,36 @@ private fun ToolLine(tool: OutputContent.Tool, result: OutputContent.ToolResult?
 
 /** Running subagents, one dim line each: glyph, type, description, activity and elapsed time. */
 @Composable
-private fun AgentsStrip(agents: List<OutputContent.Subagent>) {
+private fun AgentsStrip(
+    agents: List<OutputContent.Subagent>,
+    starts: Map<String, Long>,
+    tick: androidx.compose.runtime.State<Long>,
+    frame: androidx.compose.runtime.State<Int>,
+) {
     if (agents.isEmpty()) return
     Column(modifier = Modifier.fillMaxWidth().background(TermPanel).padding(horizontal = 12.dp, vertical = 4.dp)) {
         agents.forEach { a ->
-            val parts = listOfNotNull(a.activity.ifBlank { null }, a.durationMs?.let { fmtDuration(it) })
-            Text("◌ ${a.type}: ${a.description}" + if (parts.isEmpty()) "" else " · ${parts.joinToString(" · ")}",
+            val elapsed = fmtElapsed(tick.value - (starts[a.id] ?: tick.value))
+            val parts = listOfNotNull(a.activity.ifBlank { null }, elapsed)
+            Text("${SPINNER[frame.value]} ${a.type}: ${a.description} · ${parts.joinToString(" · ")}",
                 color = TermDim, style = MaterialTheme.typography.bodySmall, maxLines = 1,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         }
     }
+}
+
+/** The working row above the composer: a spinner, the turn's time, and how long since output. */
+@Composable
+private fun ActivityRow(
+    turnStartAt: Long,
+    lastOutputAt: Long,
+    tick: androidx.compose.runtime.State<Long>,
+    frame: androidx.compose.runtime.State<Int>,
+) {
+    val now = tick.value
+    Text("${SPINNER[frame.value]} " + activityLine(now - turnStartAt, now - lastOutputAt),
+        color = TermDim, style = MaterialTheme.typography.bodySmall, maxLines = 1,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp))
 }
 
 /** A finished subagent: one line; a tap shows its summary when it sent one. */
