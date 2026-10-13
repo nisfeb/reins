@@ -179,6 +179,9 @@ private fun LoggedIn(
 
     fun push(s: Screen) { backStack.add(s) }
     fun pop() { if (backStack.size > 1) backStack.removeAt(backStack.size - 1) }
+    // Android back walks the app's own stack; only home lets it leave the app.
+    // Screens with steps of their own (New session's project pick) handle it first.
+    PlatformBackHandler(enabled = afterBack(backStack) != null) { pop() }
 
     // Always know our own local inventory for the "this machine" row, and keep
     // the cluster task feed live for the whole logged-in session.

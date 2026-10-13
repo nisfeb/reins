@@ -62,6 +62,8 @@ fun NewSessionScreen(
     var hermes by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<HermesSpend?>(null) }
     var preselected by remember { mutableStateOf(false) }
+    // back from a picked project returns to the project list, as the Back button does
+    PlatformBackHandler(enabled = project != null) { project = null }
     LaunchedEffect(dispatch) {
         if (preselected || preselectProject == null || dispatch == null) return@LaunchedEffect
         val pc = dispatch.projects.firstOrNull { it.name.substringAfterLast('/') == preselectProject }
