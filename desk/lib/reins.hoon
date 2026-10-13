@@ -14,7 +14,7 @@
 ::  ship <-> harness or ship <-> client protocol. a harness reports the one
 ::  it expects; the client compares both with its own.
 ::
-++  protocol  9
+++  protocol  10
 ::
 ++  en-env
   |=  [id=@t kind=@t body=json]
@@ -229,6 +229,8 @@
         ['agentId' [%s `@t`agent-id.cmd]]
         ['cwd' [%s cwd.cmd]]
         ['opts' [%s opts.cmd]]
+        ::  the harness opens a shell only for a desk that trims its log
+        ['protocol' (numb:enjs:format protocol)]
     ==
   ::
       %send-turn

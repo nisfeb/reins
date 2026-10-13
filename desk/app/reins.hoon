@@ -786,7 +786,8 @@
   ::  transcript)
   =/  ses  (~(get by hosted) s)
   =/  ses  ?^(ses ses (~(get by mirrored) s))
-  =/  helper=?  ?~(ses | (helper-agent:lib agent-id.u.ses))
+  ::  nor are a shell's commands
+  =/  helper=?  ?~(ses | |((helper-agent:lib agent-id.u.ses) =(%shell agent-id.u.ses)))
   =?  title.m  ?&(=('' title.m) ?=(%output -.e) !helper)
     (fall (turn-title:lib content.e) title.m)
   (~(put by meta) s m(active now.bowl))
@@ -1287,6 +1288,8 @@
   ^-  (quip card _state)
   ?-    -.act
       %add
+    ::  a task's item and nudges are prompts: never commands for a shell
+    ?:  =(%shell agent.assignee.act)  ~|('reins: a task may not use the shell' !!)
     =/  id=task-id:reins  (sham [eny.bowl now.bowl project.act item.act])
     =/  new=task:reins
       :*  id
@@ -1326,6 +1329,7 @@
     =/  cur  (~(get by tasks) id.act)
     ?~  cur  ~|('reins: no such task' !!)
     ?.  ?=(%open status.u.cur)  ~|('reins: task is not open' !!)
+    ?:  =(%shell agent.assignee.u.cur)  ~|('reins: a task may not use the shell' !!)
     ::  a double tap (or two clients) must not prompt twice: 30 s apart at least
     ?:  ?&  ?=(^ last-prompted.u.cur)
             (gte now.bowl u.last-prompted.u.cur)
@@ -1371,6 +1375,7 @@
   |=  act=task-do:reins
   ^-  (quip card _state)
   ?~  task-host  ~|('reins: no task-host set' !!)
+  ?<  ?&(?=(%add -.act) =(%shell agent.assignee.act))   ::  see handle-task-do
   ?:  =(u.task-host our.bowl)
     (handle-task-do our.bowl act)           ::  we own the list
   :_  state                                 ::  forward to the host, allow-gated
@@ -1408,11 +1413,12 @@
   [(weld rest ~[wait]) state(tick-timer `deadline)]
 ::  +en-opts: session opts JSON for a model — {"model": <model>}
 ::
+::  and the task it is for, {"task": <id>}, so a harness can tell
 ++  en-opts
-  |=  model=@t
+  |=  [model=@t id=task-id:reins]
   ^-  @t
   %-  en:json:html
-  [%o (malt ~[['model' [%s model]]])]
+  [%o (malt ~[['model' [%s model]] ['task' [%s (scot %uv id)]]])]
 ::  +tick-wake: periodic loop body — prompt each due open task, then re-arm.
 ::
 ++  tick-wake
@@ -1437,6 +1443,7 @@
         ::  only covers the local-harness-down crash — broader per-task
         ::  failure isolation can come later if other crash sources appear.
         ?!  ?&(=(our.bowl device.assignee.t) ?=(%down harness))
+        !=(%shell agent.assignee.t)            ::  never driven (+prompt-task)
         ?|  ?=(~ last-prompted.t)
             ::  guard the sub underflow: a future last-prompted (clock skew /
             ::  a stamp minted on another ship) is treated as not-yet-due, never
@@ -1460,6 +1467,9 @@
 ++  prompt-task
   |=  t=task:reins
   ^-  (quip card _state)
+  ::  a shell task (from a desk before 0.2.11) is never driven
+  ?:  =(%shell agent.assignee.t)
+    ((slog leaf+"reins: task {<id.t>} uses the shell, skipped" ~) `state)
   =/  host=ship  device.assignee.t
   ::  a bound session that has terminally died (harness restart marks hosted
   ::  sessions %failed; a remote host facts %failed/%killed) must not be nudged
@@ -1475,7 +1485,7 @@
     session.t
   ?~  bound
     =/  s=sid:reins  [our.bowl (sham [eny.bowl now.bowl id.t])]
-    =/  opts=@t  (en-opts model.assignee.t)
+    =/  opts=@t  (en-opts model.assignee.t id.t)
     ::  ponytail: both handle-do drives mint the same req-key (same eny/now/key.s),
     ::  so the second put overwrites the first in `pending`. intentional and harmless
     ::  because start-session and send-turn share host+sid+deadline; acks are

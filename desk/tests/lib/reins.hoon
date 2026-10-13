@@ -93,6 +93,14 @@
         `[%hello 1 ~['claude-code'] ~[[%claude-code 'claude-code' 'Claude Code' '{}']] ~ ~]
     !>  (de-h-event:reins body)
 ::
+::  a start tells the harness the desk's protocol (a shell needs 10)
+++  test-en-harness-req-start-carries-protocol
+  =/  cmd=command:reins  [%start-session [~zod 0v1] %shell '/tmp' '{}']
+  =/  jon  (en-harness-req:reins cmd)
+  ?>  ?=([%o *] jon)
+  %+  expect-eq
+    !>  `(unit json)``(numb:enjs:format protocol:reins)
+  !>  (~(get by p.jon) 'protocol')
 ++  test-en-harness-req-send
   =/  cmd=command:reins  [%send-turn [~zod 0v1] 'hello there' ~]
   =/  jon  (en-harness-req:reins cmd)

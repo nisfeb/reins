@@ -2067,4 +2067,75 @@
     $(n +(n))
   ;<  sav=vase  bind:m  get-save
   (ex-equal !>(210) !>((lent log:(~(got by hosted:(saved sav)) s-sid))))
+::  the task loop never opens a shell (v0.2.11)
+::
+::  the start the loop spits to the harness, as JSON, if any
+++  start-spit
+  |=  caz=(list card)
+  ^-  (unit (map @t json))
+  =/  f
+    %+  murn  caz
+    |=  =card
+    ?.  ?=([%pass * %arvo %l %spit *] card)  ~
+    =/  n  ;;([%pass * %arvo %l %spit * * @t] card)
+    =/  env  (de-env:lib +>+>+>+.n)
+    ?~  env  ~
+    ?.  ?=([%o *] body.u.env)  ~
+    ?.  =(`[%s 'start'] (~(get by p.body.u.env) 'action'))  ~
+    `p.body.u.env
+  ?~(f ~ `i.f)
+++  test-a-task-may-not-use-the-shell
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  (ex-fail (do-poke %reins-task-do !>(`task-do:sur`[%add 'p' 'ls' [~zod ~.shell ''] '/tmp'])))
+::  a controller refuses it too, before forwarding to its host
+++  test-a-controller-refuses-a-shell-task
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~nec)))
+  (ex-fail (do-poke %reins-task-do !>(`task-do:sur`[%add 'p' 'ls' [~nec ~.shell ''] '/tmp'])))
+::  a shell task already in the list (from an older desk) is skipped
+++  test-the-loop-skips-a-shell-task
+  =/  st  (state-with %up)
+  =/  t  a-task
+  =.  tasks.st  (~(put by *(map task-id:sur task:sur)) `@uv`0v1 t(assignee [~zod ~.shell '']))
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(st))
+  ;<  caz=(list card)  bind:m  (do-arvo /tick [%behn %wake ~])
+  ;<  ~  bind:m  (ex-equal !>((drove caz)) !>(|))
+  ;<  ~  bind:m  (ex-equal !>((re-armed caz)) !>(&))
+  (ex-fail (do-poke %reins-task-do !>(`task-do:sur`[%prompt-now `@uv`0v1])))
+::  a task's start says it is one, and gives the desk's protocol
+++  test-a-task-start-is-marked
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  caz=(list card)  bind:m  (do-arvo /tick [%behn %wake ~])
+  =/  b  (start-spit caz)
+  ?~  b  !!
+  =/  o  (~(got by u.b) 'opts')
+  ?>  ?=([%s *] o)
+  =/  opts  (need (de:json:html p.o))
+  ?>  ?=([%o *] opts)
+  ;<  ~  bind:m  (ex-equal !>(&) !>((~(has by p.opts) 'task')))
+  (ex-equal !>(`(unit json)``(numb:enjs:format protocol:lib)) !>((~(get by u.b) 'protocol')))
+::  a shell session's turns never title it
+++  test-a-shell-session-gets-no-title
+  =/  turn  |=(t=@t (user-turn:lib t 0))
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m
+    (do-poke %reins-do !>(`do:sur`[~zod %start-session s-sid ~.shell '/tmp' '{"shell":true}']))
+  ;<  *  bind:m  (do-poke %reins-do !>(`do:sur`[~zod %send-turn s-sid 'cat secret' ~]))
+  ;<  sav=vase  bind:m  get-save
+  =/  st  (saved sav)
+  (ex-equal !>('') !>(title:(~(got by meta.st) s-sid)))
 --
