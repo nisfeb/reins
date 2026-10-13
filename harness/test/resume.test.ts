@@ -158,3 +158,52 @@ test('a missing or broken state file starts with nothing kept', async () => {
   }
   assert.ok(!existsSync(join(dir, 'none.json')) || JSON.parse(readFileSync(join(dir, 'none.json'), 'utf8')).sessions.length === 0);
 });
+
+test('a session that never comes up is tried three times on resume, then dropped', async () => {
+  const file = join(stateDir(), 'sessions.json');
+  writeFileSync(file, JSON.stringify({ sessions: [
+    { sid, agentId: 'claude-code', cwd: '/w', opts: {}, claudeSession: 'cs-9', inFlight: false },
+  ] }));
+  const { d, started } = claudeLike();   // starts, but never reports a session id or a turn
+  for (let life = 0; life < 5; life++) {
+    const { ship, harness } = await harnessWith(d, file);
+    await sleep(60);
+    await harness.stop(); await ship.close();
+  }
+  assert.equal(started.length, 3);
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).sessions, []);
+});
+
+test('the attempt count is saved before the start and cleared once the session reports in', async () => {
+  const file = join(stateDir(), 'sessions.json');
+  writeFileSync(file, JSON.stringify({ sessions: [
+    { sid, agentId: 'claude-code', cwd: '/w', opts: {}, claudeSession: 'cs-9', inFlight: false, attempts: 2 },
+  ] }));
+  let seen: number | undefined;
+  const { d, started } = claudeLike();
+  const wrapped: Driver = { ...d, start: (...a) => { seen = JSON.parse(readFileSync(file, 'utf8')).sessions[0].attempts; return d.start(...a); } };
+  const { ship, harness } = await harnessWith(wrapped, file);
+  await sleep(60);
+  assert.equal(seen, 3);
+  started[0].ev.emit('output', { content: JSON.stringify({ claudeSession: 'cs-10' }) });
+  await sleep(30);
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).sessions[0].attempts, undefined);
+  await harness.stop(); await ship.close();
+});
+
+test('an end from the ship forgets a kept session even if it never stops', async () => {
+  const file = join(stateDir(), 'sessions.json');
+  const d: Driver = {
+    type: 'claude-code',
+    discover: async () => [{ id: 'claude-code', type: 'claude-code', name: 'C', meta: '{}' }],
+    start: () => ({ events: new EventEmitter(), send() {}, answerPermission() {}, kill() {} }),
+  };
+  const { ship, harness } = await harnessWith(d, file);
+  ship.sendReq('r1', { action: 'start', sid, agentId: 'claude-code', cwd: '/w', opts: '{}' });
+  await sleep(50);
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).sessions.length, 1);
+  ship.sendReq('r2', { action: 'kill', sid });
+  await sleep(50);
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).sessions, []);
+  await harness.stop(); await ship.close();
+});

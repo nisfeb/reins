@@ -13,6 +13,7 @@ export interface Kept {
   claudeSession?: string;            // the latest SDK session id: what resume needs
   inFlight: boolean;                 // a turn was running
   fleet?: { set: string; who: string };   // the fleet claim it holds
+  attempts?: number;                 // resumes begun since it last reported in
 }
 
 export class KeptSessions {

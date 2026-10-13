@@ -16,6 +16,8 @@ import { KeptSessions } from './persist.js';
 const RESUMABLE = 'claude-code';
 const RESUMED_NOTE = 'resumed after harness restart';
 const INTERRUPTED_NOTE = '; the last turn was interrupted; send a message to continue';
+// resumes that may begin without the session reporting in before it is dropped
+const MAX_RESUMES = 3;
 
 interface Live { sid: Sid; session: DriverSession }
 
@@ -100,7 +102,10 @@ export class Harness {
     for (const k of this.kept.all()) {
       const key = sidKey(k.sid);
       const driver = this.agentIndex.get(k.agentId);
-      if (!driver || driver.type !== RESUMABLE || !k.claudeSession || this.sessions.has(key)) {
+      // a session that crashes the harness on resume, or never comes up, is
+      // not tried forever: the ship marks it lost as before a restart
+      if (!driver || driver.type !== RESUMABLE || !k.claudeSession || this.sessions.has(key)
+          || (k.attempts ?? 0) >= MAX_RESUMES) {
         this.kept.remove(key);
         continue;
       }
@@ -112,6 +117,8 @@ export class Harness {
         if (k.fleet && this.fleet && await this.fleet.reclaim(k.fleet.set, k.fleet.who)) held = k.fleet;
         else if (k.fleet) this.kept.update(key, kk => { delete kk.fleet; });
         return () => {
+          // counted before the start, so a crash inside it still counts
+          this.kept.update(key, kk => { kk.attempts = (kk.attempts ?? 0) + 1; });
           const s = driver.start(k.sid, k.agentId, k.cwd,
             JSON.stringify({ ...opts, resume: k.claudeSession, ...(held ? { env: { FLEET_WHO: held.who } } : {}) }));
           queueMicrotask(() => s.events.emit('output', { content: JSON.stringify({ note }) }));
@@ -226,6 +233,7 @@ export class Harness {
         case 'kill': {
           const live = this.sessions.get(key);
           if (!live) return this.error(id, `unknown session ${key}`);
+          this.kept.remove(key);   // ended on purpose: never resumed
           return live.session.kill();
         }
         case 'mode': {
@@ -276,7 +284,8 @@ export class Harness {
     let o: any;
     try { o = JSON.parse(content); } catch { return; }
     if (!o || typeof o !== 'object') return;
-    if (typeof o.claudeSession === 'string') this.kept.update(key, k => { k.claudeSession = o.claudeSession; });
+    if (typeof o.claudeSession === 'string') this.kept.update(key, k => { k.claudeSession = o.claudeSession; delete k.attempts; });
+    else if ((typeof o.text === 'string' || o.tool) && this.kept.get(key)?.attempts) this.kept.update(key, k => { delete k.attempts; });
     else if (typeof o.mode === 'string') this.kept.update(key, k => { k.opts.permissionMode = o.mode; });
     else if (typeof o.model === 'string') this.kept.update(key, k => { k.opts.model = o.model; });
   }
