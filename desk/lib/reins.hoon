@@ -1229,6 +1229,21 @@
 ::  since) the options and title are '' and the last activity is the
 ::  start time.
 ::
+::  +turn-state: whether a session has a turn in flight, from the last
+::  turn mark its harness logged ({"turn":"working"} or {"turn":"idle"});
+::  ~ when there is none among its newest 500 entries
+::
+++  turn-state
+  |=  log=(list [seq=@ud =event:reins])
+  ^-  (unit ?)
+  =/  n  0
+  |-
+  ?~  log  ~
+  ?:  (gte n 500)  ~
+  =/  e  event.i.log
+  ?:  &(?=(%output -.e) =('{"turn":"working"}' content.e))  `&
+  ?:  &(?=(%output -.e) =('{"turn":"idle"}' content.e))  `|
+  $(log t.log, n +(n))
 ++  en-session
   |=  [s=session:reins m=(unit sess-meta:reins)]
   ^-  json
@@ -1250,5 +1265,8 @@
       ['opts' [%s opts.mt]]
       ['created' (numb:enjs:format (da-unix created.s))]
       ['active' (numb:enjs:format (da-unix active))]
+      ::  a turn in flight: true, false, or null when unknown (an older
+      ::  harness says nothing: take it as working)
+      ['working' (fall (bind (turn-state log.s) |=(w=? b+w)) ~)]
   ==
 --

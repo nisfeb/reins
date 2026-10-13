@@ -2915,4 +2915,33 @@
   ;<  *  bind:m  (do-agent /designate/~nec [~nec %reins] %poke-ack ~)
   ;<  caz=(list card)  bind:m  (do-agent /designate/~nec [~nec %reins] %poke-ack ~)
   (ex-equal !>(1) !>((lent (task-pokes caz ~nec))))
+::  idle vs. working sessions (v0.2.15)
+::
+::  /x/sessions says whether a session has a turn in flight: its last
+::  turn mark from the harness, null before any (an older harness)
+++  test-sessions-scry-says-working
+  =/  r=sid:sur  [~zod `@uv`0v9]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/sessions)
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``~) !>((~(get by (session-row res s-sid)) 'working')))
+  ;<  caz=(list card)  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid '{"turn":"working"}')])
+  ::  the mark reaches the session's watchers as any output does
+  ;<  ~  bind:m  (ex-equal !>(&) !>(?=(^ caz)))
+  ;<  res2=(unit (unit cage))  bind:m  (get-peek /x/sessions)
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``b+&) !>((~(get by (session-row res2 s-sid)) 'working')))
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid '{"turn":"idle"}')])
+  ;<  res3=(unit (unit cage))  bind:m  (get-peek /x/sessions)
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``b+|) !>((~(get by (session-row res3 s-sid)) 'working')))
+  ::  and on a controller's mirror
+  ;<  *  bind:m
+    (do-poke %reins-do !>(`do:sur`[~nec %start-session r ~.echo '/tmp' '{}']))
+  ;<  *  bind:m
+    (do-agent /sess/~zod/0v9 [~nec %reins] %fact %reins-update !>(`update:sur`[r 0 %output '{"turn":"working"}']))
+  ;<  res4=(unit (unit cage))  bind:m  (get-peek /x/sessions)
+  (ex-equal !>(`(unit json)``b+&) !>((~(get by (session-row res4 r)) 'working')))
 --
