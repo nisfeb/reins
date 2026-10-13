@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events';
 import { NO_MODES, NO_MODELS, type DriverSession } from './driver.js';
 import type { Image } from './envelope.js';
 
-const EVENTS = ['output', 'permission-request', 'status', 'usage'] as const;
+const EVENTS = ['output', 'permission-request', 'status', 'usage', 'turn'] as const;
 
 export class DeferredSession implements DriverSession {
   readonly events = new EventEmitter();

@@ -22,7 +22,11 @@ const INTERRUPTED_NOTE = '; the last turn was interrupted; send a message to con
 // resumes that may begin without the session reporting in before it is dropped
 const MAX_RESUMES = 3;
 
-interface Live { sid: Sid; session: DriverSession }
+// working: whether an agent session has a turn in flight (undefined for a
+// pseudo-agent: those always count as busy); reports: the driver says so
+// itself with 'turn' events, else a send starts a turn and a "turn …"
+// status or the end of the session ends it
+interface Live { sid: Sid; session: DriverSession; working?: boolean; reports?: boolean }
 
 export class Harness {
   private client: LickClient;
@@ -149,7 +153,7 @@ export class Harness {
           return s;
         };
       }));
-      this.sessions.set(key, { sid: k.sid, session });
+      this.sessions.set(key, { sid: k.sid, session, working: false });   // resumed with no prompt: idle
       this.attach(k.sid, key, session);
     }
   }
@@ -188,9 +192,8 @@ export class Harness {
         case 'start': {
           if (this.sessions.has(key)) return this.error(id, `duplicate session ${key}`);
           if (req.agentId === UPDATE_AGENT) {
-            const others = this.sessions.size;
             const session = new UpdateSession(req.opts, {
-              busy: () => others,
+              busy: () => this.workingSessions(key),
               // stop sessions cleanly, then exit for systemd to restart us
               exit: () => { void this.stop().then(() => process.exit(0)); },
               ...this.update,
@@ -246,7 +249,7 @@ export class Harness {
             session = driver.start(req.sid, req.agentId, req.cwd, req.opts);
           }
           // register before attach so a synchronously-emitting driver can't leave a ghost entry
-          this.sessions.set(key, { sid: req.sid, session });
+          this.sessions.set(key, { sid: req.sid, session, working: false });
           this.attach(req.sid, key, session);
           return;
         }
@@ -268,7 +271,9 @@ export class Harness {
             return this.client.sendEvent({ type: 'output', sid: req.sid, content: NO_MODELS });
           }
           this.kept.update(key, k => { k.inFlight = true; });
-          return live.session.send(req.text, req.images);
+          live.session.send(req.text, req.images);
+          if (!live.reports) this.setWorking(key, true);
+          return;
         }
         case 'permission': {
           const live = this.sessions.get(key);
@@ -294,7 +299,25 @@ export class Harness {
     }
   }
 
+  /** Sessions with a turn in flight (or of unknown state), besides [except]. */
+  workingSessions(except?: string): number {
+    return [...this.sessions].filter(([k, l]) => k !== except && l.working !== false).length;
+  }
+
+  // a turn starts or ends: told to the ship as a logged {"turn": ...} output
+  private setWorking(key: string, working: boolean): void {
+    const live = this.sessions.get(key);
+    if (!live || live.working === undefined || live.working === working) return;
+    live.working = working;
+    this.client.sendEvent({ type: 'output', sid: live.sid, content: JSON.stringify({ turn: working ? 'working' : 'idle' }) });
+  }
+
   private attach(sid: Sid, key: string, session: DriverSession): void {
+    session.events.on('turn', ({ working }: { working: boolean }) => {
+      const live = this.sessions.get(key);
+      if (live) live.reports = true;
+      this.setWorking(key, working);
+    });
     session.events.on('output', ({ content }: { content: string }) => {
       this.client.sendEvent({ type: 'output', sid, content });
       if (this.kept.get(key)) this.keepFrom(key, content);
@@ -313,8 +336,11 @@ export class Harness {
           session.events.removeAllListeners();
           return;
         }
+        const turnEnd = status === 'running' && detail.startsWith('turn ');
+        if (terminal) this.setWorking(key, false);
         this.client.sendEvent({ type: 'status', sid, status, detail });
-        if (status === 'running' && detail.startsWith('turn ')) this.kept.update(key, k => { k.inFlight = false; });
+        if (turnEnd && !this.sessions.get(key)?.reports) this.setWorking(key, false);
+        if (turnEnd) this.kept.update(key, k => { k.inFlight = false; });
         if (terminal) {
           this.kept.remove(key);
           this.sessions.delete(key);

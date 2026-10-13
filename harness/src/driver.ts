@@ -6,6 +6,9 @@ import type { AgentDescriptor, Image, Sid } from './envelope.js';
 //   'permission-request' ({ reqId, tool, input })     input is raw JSON text
 //   'status'             ({ status, detail })         running|done|failed|killed
 //   'usage'              ({ account, info })           a rate-limit event (RateLimitInfo)
+//   'turn'               ({ working })                a turn starts or ends (optional:
+//                                                     without it a send starts a turn
+//                                                     and a "turn …" status ends it)
 //   exit semantics: after a terminal status (done/failed/killed) the session
 //   emits nothing further and the harness drops it from the live map.
 //   Drivers must not emit events before start() returns — defer initial

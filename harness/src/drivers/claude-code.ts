@@ -134,6 +134,8 @@ class ClaudeCodeSession implements DriverSession {
           this.events.emit('usage', { account: account.id, info: (message as any).rate_limit_info });
           continue;
         }
+        // the agent at work: a turn is in flight (a queued prompt's too)
+        if (message.type === 'assistant' || message.type === 'user') this.setTurn(true);
         if (message.type === 'assistant') {
           for (const block of message.message.content) {
             if (block.type === 'text') {
@@ -157,6 +159,7 @@ class ClaudeCodeSession implements DriverSession {
           this.emitUsage(message);
           this.events.emit('status', { status: 'running',
             detail: ok ? 'turn done' : `turn failed: ${message.subtype}` });
+          this.setTurn(false);
           // the next queued turn, now that this one's spend is counted
           this.turning = false;
           this.release();
@@ -270,6 +273,13 @@ class ClaudeCodeSession implements DriverSession {
   // With caps, turns go to the SDK one at a time, each checked against the
   // caps when its turn comes, so sends queued behind a running turn cannot
   // slip past a cap reached by it. A refusal is a note only.
+  // a turn in flight: from a prompt handed to the SDK to its result
+  private inTurn = false;
+  private setTurn(working: boolean): void {
+    if (this.inTurn === working) return;
+    this.inTurn = working;
+    this.events.emit('turn', { working });
+  }
   private waiting: SDKUserMessage[] = [];
   private turning = false;
   private refuse(): boolean {
@@ -283,6 +293,7 @@ class ClaudeCodeSession implements DriverSession {
       if (this.refuse()) continue;
       this.turning = true;
       this.input.push(next);
+      this.setTurn(true);
     }
   }
 
@@ -293,7 +304,7 @@ class ClaudeCodeSession implements DriverSession {
     const content: any[] = [...(body ? [{ type: 'text', text: body }] : []),
       ...images.map(i => ({ type: 'image', source: { type: 'base64', media_type: i.mime, data: i.data } }))];
     const msg: SDKUserMessage = { type: 'user', message: { role: 'user', content }, parent_tool_use_id: null };
-    if (!this.spend) { this.input.push(msg); return; }
+    if (!this.spend) { this.input.push(msg); this.setTurn(true); return; }
     this.waiting.push(msg);
     this.release();
   }

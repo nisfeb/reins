@@ -14,7 +14,7 @@ export const UPDATE_AGENT = 'update-harness';
 export interface UpdateDeps {
   checkout: string;          // the git checkout holding the harness
   harnessDir: string;        // harness/ inside it: package-lock.json, npm ci
-  busy: () => number;        // sessions running besides this one
+  busy: () => number;        // sessions with a turn in flight besides this one
   run?: Run;
   say?: (line: string) => void;
 }
@@ -23,7 +23,7 @@ export interface UpdateResult { ok: boolean; restart: boolean; detail: string }
 const short = (sha: string) => sha.slice(0, 7);
 // git must never wait on a prompt: no credential prompt, ssh in batch mode
 const GIT_ENV = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' };
-const plural = (n: number) => `${n} session${n === 1 ? '' : 's'} running`;
+const plural = (n: number) => `${n} session${n === 1 ? '' : 's'} working`;
 
 export async function updateHarness(force: boolean, d: UpdateDeps): Promise<UpdateResult> {
   const run = d.run ?? runFile;

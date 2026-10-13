@@ -110,7 +110,7 @@ Logs: `journalctl --user -u reins-harness -f`
 The client's Devices → machine → **Update harness** starts an
 `update-harness` session on that machine (not an advertised agent). The
 harness, with no shell, a timeout and git that never prompts, refuses if
-other sessions run (unless forced, which only the host or its sole allowed
+another session has a turn in flight (unless forced, which only the host or its sole allowed
 controller may ask), if its checkout is not on master or has uncommitted
 changes, fetches `origin master`, refuses anything but a fast-forward, and
 when `harness/package-lock.json` changed refuses with "dependencies
@@ -119,6 +119,10 @@ merges, runs `npm ci` if the lock changed, reports old → new and exits so
 systemd's `Restart=always` brings it back on the new code. It never touches
 vere or the comet. Its hello carries its version, checkout sha and the desk
 protocol it expects (`src/version.ts`, equal to the desk's `++protocol`).
+
+## Turns
+
+Each agent session tells the ship when a turn starts and ends, as a logged output `{"turn":"working"}` or `{"turn":"idle"}`, sent only on a change. A turn starts when a prompt is handed to the driver and ends at its result (the Claude driver says so itself, also for queued prompts and with a turn refused over a cost cap staying idle; for the other drivers a `turn …` status ends it), or when the session ends, where the idle mark comes before the terminal status. A new or resumed session is idle and says nothing until its first turn. A remote update counts only sessions with a turn in flight (and pseudo-agent sessions such as a handoff) as busy; idle Claude sessions resume after the restart.
 
 ## More
 
