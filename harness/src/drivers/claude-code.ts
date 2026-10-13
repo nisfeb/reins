@@ -274,6 +274,7 @@ class ClaudeCodeSession implements DriverSession {
 
   kill(): void {
     this.killed = true;
+    this.toolInputs.clear();
     this.input.close();
     this.abort.abort();
   }
@@ -284,12 +285,14 @@ const INPUT_STRING_MAX = 2048;
 
 // a tool input as shown: long strings (a Write's content) shortened
 function clip(x: unknown): unknown {
-  if (typeof x === 'string') return x.length > INPUT_STRING_MAX ? `${x.slice(0, INPUT_STRING_MAX)}…` : x;
+  if (typeof x === 'string') return x.length > INPUT_STRING_MAX ? `${cutChars(x, INPUT_STRING_MAX)}…` : x;
   if (Array.isArray(x)) return x.map(clip);
   if (x && typeof x === 'object') return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, clip(v)]));
   return x;
 }
 const DIFF_MAX_LINES = 200;
+const DIFF_LINE_MAX = 500;
+const DIFF_MAX_BYTES = 8192;
 
 // cut to at most max UTF-8 bytes, never mid-character
 function cutBytes(s: string, max: number): { text: string; truncated: boolean } {
@@ -300,9 +303,34 @@ function cutBytes(s: string, max: number): { text: string; truncated: boolean } 
   return { text: buf.subarray(0, end).toString('utf8'), truncated: true };
 }
 
+// cut to at most max UTF-16 units, never between a surrogate pair
+function cutChars(s: string, max: number): string {
+  if (s.length <= max) return s;
+  const hi = s.charCodeAt(max - 1);
+  return s.slice(0, hi >= 0xd800 && hi <= 0xdbff ? max - 1 : max);
+}
+
+// what a diff may cost on the wire: lines clipped, the whole capped in
+// bytes and cut back to a whole line
+function capDiff(diff: string, truncated: boolean): { diff: string; diffTruncated?: true } {
+  let cut = truncated;
+  let out = diff.split('\n').map(l => {
+    if (l.length <= DIFF_LINE_MAX) return l;
+    cut = true;
+    return `${cutChars(l, DIFF_LINE_MAX)}…`;
+  }).join('\n');
+  const bytes = cutBytes(out, DIFF_MAX_BYTES);
+  if (bytes.truncated) {
+    cut = true;
+    const nl = bytes.text.lastIndexOf('\n');
+    out = nl > 0 ? bytes.text.slice(0, nl) : bytes.text;
+  }
+  return cut ? { diff: out, diffTruncated: true } : { diff: out };
+}
+
 function diffFields(oldText: string, newText: string): { diff: string; diffTruncated?: true } {
   const { diff, truncated } = unifiedDiff(oldText, newText, DIFF_MAX_LINES);
-  return truncated ? { diff, diffTruncated: true } : { diff };
+  return capDiff(diff, truncated);
 }
 
 // Edit/MultiEdit/Write calls carry a diff of what they change
@@ -316,7 +344,7 @@ function toolDiff(name: string, input: any): { diff?: string; diffTruncated?: tr
       .filter((d: string) => d);
     const all = parts.join('\n').split('\n');
     const diff = all.slice(0, DIFF_MAX_LINES).join('\n');
-    return all.length > DIFF_MAX_LINES ? { diff, diffTruncated: true } : { diff };
+    return capDiff(diff, all.length > DIFF_MAX_LINES);
   }
   return {};
 }

@@ -328,3 +328,26 @@ test('without suggestions there is no always offer, and ":always" is just allow'
   assert.doesNotMatch(reqId, /always/);
   assert.deepEqual(result, { behavior: 'allow', updatedInput: { command: 'ls' } });
 });
+
+test('a 5 MB one-line Write keeps its diff under 8 KB with short lines', async () => {
+  const out = await outputsOf([
+    { type: 'assistant', message: { content: [
+      { type: 'tool_use', id: 'w', name: 'Write', input: { file_path: '/p/big', content: 'é'.repeat(2_500_000) } }] } },
+  ]);
+  const t = out.find(o => o.tool).tool;
+  assert.ok(Buffer.byteLength(t.diff) <= 8192);
+  assert.equal(t.diffTruncated, true);
+  assert.ok(t.diff.split('\n').every((l: string) => l.length <= 501));
+  assert.ok(!t.diff.includes('�'));
+});
+
+test('clipped input strings never split a surrogate pair', async () => {
+  const out = await outputsOf([
+    { type: 'assistant', message: { content: [
+      { type: 'tool_use', id: 'w', name: 'Bash', input: { command: 'a' + '😀'.repeat(3000) } }] } },
+  ]);
+  const c: string = out.find(o => o.tool).tool.input.command;
+  assert.ok(c.endsWith('…'));
+  assert.ok(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(c), 'no lone high surrogate');
+  assert.ok(c.length <= 2049);
+});

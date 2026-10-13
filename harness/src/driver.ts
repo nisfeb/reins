@@ -43,11 +43,16 @@ export function splitAlways(reqId: string): { reqId: string; always: boolean } {
 
 export const NO_MODELS = JSON.stringify({ text: 'this agent cannot switch models' });
 
-// A turn of exactly "/model <alias>" switches the model instead of
-// prompting: the ship relays it as an ordinary send, so no new command.
-export function modelCommand(text: string): string | null {
-  const m = /^\/model\s+([\w.\-\[\]]+)\s*$/.exec(text);
-  return m ? m[1] : null;
+// A turn of exactly "/model <arg>" (surrounding space ignored) switches
+// the model instead of prompting: the ship relays it as an ordinary send,
+// so no new command. Only the SDK aliases or a full claude-* id reach
+// setModel; anything else gets a note.
+const MODEL_OK = /^(default|opus|sonnet|haiku|claude-[a-z0-9][a-z0-9.\-]*(\[1m\])?)$/;
+export function modelCommand(text: string): { model: string } | { note: string } | null {
+  const m = /^\/model\s+(\S+)$/.exec(text.trim());
+  if (!m) return null;
+  return MODEL_OK.test(m[1]) ? { model: m[1] }
+    : { note: JSON.stringify({ text: `unknown model ${m[1]}: use default, opus, sonnet, haiku or a claude-* id` }) };
 }
 
 export function sidKey(sid: Sid): string { return `${sid.controller}/${sid.key}`; }

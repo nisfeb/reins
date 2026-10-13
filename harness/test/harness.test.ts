@@ -317,3 +317,42 @@ test('a "/model x" turn switches the model; without setModel it gets a note', as
     && e.content === JSON.stringify({ text: 'this agent cannot switch models' })));
   await harness.stop(); await ship.close();
 });
+
+test('a fleet session passes /model through, even before the driver session exists', async () => {
+  const models: string[] = [];
+  const d: Driver = { type: 'echo', discover: async () => [{ id: 'echo', type: 'echo', name: 'M', meta: '{}' }],
+    start: () => ({ events: new EventEmitter(), send() {}, answerPermission() {}, kill() {},
+      setModel: (m: string) => { models.push(m); } }) };
+  const f = await fleetSetup([d], { claimDelay: 0.3 });
+  f.ship.sendReq('r1', fleetStart);
+  await sleep(50);
+  f.ship.sendReq('r2', { action: 'send', sid, text: '/model haiku' });   // prepare still running
+  await sleep(600);
+  f.ship.sendReq('r3', { action: 'send', sid, text: '/model opus' });
+  await sleep(100);
+  assert.deepEqual(models, ['haiku', 'opus']);
+  await f.done();
+});
+
+test('/model takes only known aliases or claude-* ids, trimmed; others get a note', async () => {
+  const ship = new FakeShip();
+  await ship.listen();
+  const models: string[] = [];
+  const sent: string[] = [];
+  const d: Driver = { type: 'm', discover: async () => [{ id: 'm', type: 'm', name: 'M', meta: '{}' }],
+    start: () => ({ events: new EventEmitter(), send(t: string) { sent.push(t); }, answerPermission() {}, kill() {},
+      setModel: (m: string) => { models.push(m); } }) };
+  const harness = new Harness(ship.sockPath, [d], { reconnectMs: 50 });
+  await harness.start();
+  await sleep(150);
+  ship.sendReq('a', { action: 'start', sid, agentId: 'm', cwd: '/tmp', opts: '{}' });
+  await sleep(100);
+  for (const [i, t] of ['  /model sonnet ', '/model claude-opus-4-1-20250805', '/model default',
+    '/model gpt-5', '/model ../../etc'].entries()) ship.sendReq(`s${i}`, { action: 'send', sid, text: t });
+  await sleep(150);
+  assert.deepEqual(models, ['sonnet', 'claude-opus-4-1-20250805', 'default']);
+  assert.deepEqual(sent, []);
+  const notes = events(ship).filter(e => e.type === 'output' && e.content.includes('unknown model'));
+  assert.equal(notes.length, 2);
+  await harness.stop(); await ship.close();
+});

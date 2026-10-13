@@ -133,7 +133,9 @@ class HermesSession implements DriverSession {
     this.perms.delete(reqId);
     const want = verdict === 'deny' ? /^reject/ : always ? /^allow_always$/ : /^allow_once$/;
     const opt = p.options.find((o: any) => want.test(String(o.kind)))
-      ?? (verdict === 'allow' ? p.options.find((o: any) => /^allow/.test(String(o.kind))) : undefined);
+      // a plain allow falls back to another one-time allow, never allow_always
+      ?? (verdict === 'allow' && !always
+        ? p.options.find((o: any) => /^allow/.test(String(o.kind)) && o.kind !== 'allow_always') : undefined);
     this.write({ jsonrpc: '2.0', id: p.id,
       result: { outcome: opt ? { outcome: 'selected', optionId: opt.optionId } : { outcome: 'cancelled' } } });
   }

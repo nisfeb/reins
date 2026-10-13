@@ -1,7 +1,7 @@
 // A session whose real driver session arrives later (after fleet setup).
 // Calls made before then are replayed in order.
 import { EventEmitter } from 'node:events';
-import { NO_MODES, type DriverSession } from './driver.js';
+import { NO_MODES, NO_MODELS, type DriverSession } from './driver.js';
 import type { Image } from './envelope.js';
 
 const EVENTS = ['output', 'permission-request', 'status', 'usage'] as const;
@@ -28,6 +28,9 @@ export class DeferredSession implements DriverSession {
   answerPermission(reqId: string, verdict: 'allow' | 'deny'): void { this.call(s => s.answerPermission(reqId, verdict)); }
   setMode(mode: string): void {
     this.call(s => s.setMode ? s.setMode(mode) : this.events.emit('output', { content: NO_MODES }));
+  }
+  setModel(model: string): void {
+    this.call(s => s.setModel ? s.setModel(model) : this.events.emit('output', { content: NO_MODELS }));
   }
   kill(): void {
     if (this.real) this.real.kill();

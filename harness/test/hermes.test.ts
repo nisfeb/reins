@@ -112,3 +112,16 @@ test('an allow_always option is offered and picked by ":always"', async () => {
     assert.ok(ev.some(([k, e]) => k === 'output' && e.content.includes('perm ever')));
   } finally { s.kill(); }
 });
+
+test('a plain allow never picks allow_always, even when it is the only allow', async () => {
+  const s = new HermesDriver(process.execPath, ok, [fake]).start(sid, 'hermes', '/tmp', '{}');
+  const ev = collect(s);
+  try {
+    s.send('permit always only');
+    await sleep(300);
+    const req = ev.find(([k]) => k === 'permission-request')![1];
+    s.answerPermission(req.reqId, 'allow');
+    await sleep(300);
+    assert.ok(ev.some(([k, e]) => k === 'output' && e.content.includes('perm undefined')));
+  } finally { s.kill(); }
+});
