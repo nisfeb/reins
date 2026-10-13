@@ -1458,20 +1458,25 @@
   ?-    -.cmd
       %start-session
     ?<  (~(has by hosted) sid.cmd)
-    ::  a forced update ends every controller's sessions here: only this
-    ::  ship, or its only allowed ship, may force one
-    ?.  ?|  !(update-forced:lib agent-id.cmd opts.cmd)
-            =(our.bowl from)
-            =(allow (sy ~[from]))
-        ==
+    ::  the machine's owner: this ship, or its only allowed ship. from is
+    ::  src.bowl (or our.bowl locally), never anything in the opts.
+    =/  owner=?  |(=(our.bowl from) =(allow (sy ~[from])))
+    ::  a forced update ends every controller's sessions here: only the
+    ::  owner may force one
+    ?.  |(!(update-forced:lib agent-id.cmd opts.cmd) owner)
       ~|  %update-force-refused  !!
+    ::  harness settings change harness.json: only the owner, and the
+    ::  harness is told so (an older desk never says it, and is refused)
+    =/  config=?  =(%harness-config agent-id.cmd)
+    ?:  &(config !owner)
+      ~|  %owner-only  !!
     ?.  ?=(%up harness)
       ~|  %harness-down  !!                ::  nack → controller sees failure
     =/  new=session:reins
       [sid.cmd our.bowl agent-id.cmd cwd.cmd %starting now.bowl ~ ~ 0]
     =.  meta  (~(put by meta) sid.cmd (start-meta:lib opts.cmd now.bowl))
     :_  state(hosted (~(put by hosted) sid.cmd new))
-    [(spit-req (en-harness-req:lib cmd))]~
+    [(spit-req (with-owner:lib (en-harness-req:lib cmd) config))]~
   ::
       *
     ?.  (~(has by hosted) s)

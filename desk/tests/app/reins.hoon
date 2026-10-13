@@ -1657,6 +1657,77 @@
   ;<  *  bind:m  (do-poke %noun !>([%allow ~nec]))
   ;<  caz=(list card)  bind:m  ((do-as ~nec) (do-poke %reins-command !>((forced-start ~nec &))))
   (ex-equal !>(`(unit [@t @t])``['update-harness' '{"force":true}']) !>((spat-start caz)))
+::  harness settings (harness-config): only the machine's owner, its own
+::  ship or its only allowed ship, may start one, and the desk tells the
+::  harness so with "owner": true, worked out from src.bowl alone
+::
+::  the 'owner' field of a spat start request: ~ when there is none
+++  spat-owner
+  |=  caz=(list card)
+  ^-  (unit (unit ?))
+  |-
+  ?~  caz  ~
+  =/  c  i.caz
+  ?.  ?=([%pass * %arvo %l %spit * %reins @] c)  $(caz t.caz)
+  =/  env  (de-env:lib ;;(@t +>+>+>+.c))
+  ?~  env  $(caz t.caz)
+  ?.  ?=([%o *] body.u.env)  $(caz t.caz)
+  ?.  =(`'start' (so-at:lib p.body.u.env 'action'))  $(caz t.caz)
+  `(bo-at:lib p.body.u.env 'owner')
+++  config-start
+  |=  [who=ship agent=@ta]
+  ^-  command:sur
+  [%start-session [who 0v9] agent '' '{"action":"get","owner":true}']
+++  test-harness-config-from-the-only-allowed-is-the-owner
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~nec]))
+  ;<  caz=(list card)  bind:m  ((do-as ~nec) (do-poke %reins-command !>((config-start ~nec %harness-config))))
+  (ex-equal !>(`(unit (unit ?))``[~ &]) !>((spat-owner caz)))
+++  test-harness-config-from-ourselves-is-the-owner
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~nec]))
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~bus]))
+  ;<  caz=(list card)  bind:m
+    (do-poke %reins-do !>(`do:sur`[~zod (config-start ~zod %harness-config)]))
+  (ex-equal !>(`(unit (unit ?))``[~ &]) !>((spat-owner caz)))
+++  test-harness-config-refused-from-one-of-two
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~nec]))
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~bus]))
+  ;<  ~  bind:m  (ex-fail ((do-as ~nec) (do-poke %reins-command !>((config-start ~nec %harness-config)))))
+  (ex-fail ((do-as ~bus) (do-poke %reins-command !>((config-start ~bus %harness-config)))))
+++  test-harness-config-refused-from-a-non-owner-allowed-ship
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~nec]))
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~bus]))
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~wes]))
+  (ex-fail ((do-as ~wes) (do-poke %reins-command !>((config-start ~wes %harness-config)))))
+::  another agent never carries owner, even from the owner, and even when
+::  its opts ask for it
+++  test-owner-never-set-for-other-agents
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~nec]))
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~bus]))
+  ;<  caz=(list card)  bind:m  ((do-as ~nec) (do-poke %reins-command !>((config-start ~nec %echo))))
+  ;<  ~  bind:m  (ex-equal !>(`(unit (unit ?))`[~ ~]) !>((spat-owner caz)))
+  ;<  caz=(list card)  bind:m
+    (do-poke %reins-do !>(`do:sur`[~zod (config-start ~zod %echo)]))
+  (ex-equal !>(`(unit (unit ?))`[~ ~]) !>((spat-owner caz)))
 ::  any reload re-watches a device's missing /health and /version, so
 ::  health shows after an upgrade without waiting for a hello
 ++  test-load-7-rewatches-missing

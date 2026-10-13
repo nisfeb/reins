@@ -286,6 +286,15 @@
       %forget-session
     ~|  %not-a-harness-request  !!
   ==
+::  +with-owner: a start request marked as the machine owner's ("owner":
+::  true), when own; else as it was
+::
+++  with-owner
+  |=  [req=json own=?]
+  ^-  json
+  ?.  own  req
+  ?.  ?=([%o *] req)  req
+  [%o (~(put by p.req) 'owner' [%b &])]
 ::  +en-event / +en-update / +en-inventory
 ::
 ++  en-event
