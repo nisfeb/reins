@@ -147,6 +147,19 @@ test('a resumed fleet session keeps its claim: no stale release, no claim again,
   } finally { delete process.env.FLEET_HOME; }
 });
 
+test('a session started as a resume is kept before its first turn, so a restart brings it back', async () => {
+  const { d, started } = claudeLike();
+  const file = join(stateDir(), 'sessions.json');
+  const { ship, harness } = await harnessWith(d, file);
+  ship.sendReq('r1', { action: 'start', sid, agentId: 'claude-code', cwd: '/w/p',
+    opts: JSON.stringify({ account: 'work', resume: 'cs-old' }) });
+  await sleep(80);
+  assert.equal(started.length, 1);
+  const saved = JSON.parse(readFileSync(file, 'utf8'));
+  assert.equal(saved.sessions[0].claudeSession, 'cs-old');
+  await harness.stop(); await ship.close();
+});
+
 test('a missing or broken state file starts with nothing kept', async () => {
   const dir = stateDir();
   const { d, started } = claudeLike();

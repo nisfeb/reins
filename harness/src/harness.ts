@@ -292,7 +292,10 @@ export class Harness {
           } catch { /* opaque */ }
           const set = this.fleet && typeof opts.project === 'string' ? this.fleet.setFor(opts.project) : null;
           let session: DriverSession;
-          if (driver.type === RESUMABLE) this.kept.put({ sid: req.sid, agentId: req.agentId, cwd: req.cwd, opts, inFlight: false });
+          // a resume start already knows its conversation: keep it now, so a
+          // restart before its first turn brings it back instead of losing it
+          if (driver.type === RESUMABLE) this.kept.put({ sid: req.sid, agentId: req.agentId, cwd: req.cwd, opts, inFlight: false,
+            ...(typeof opts.resume === 'string' && opts.resume ? { claudeSession: opts.resume } : {}) });
           if (set && this.fleet) {
             const fleet = this.fleet;
             const who = fleet.who(req.sid.key);
