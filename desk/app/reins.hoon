@@ -759,13 +759,21 @@
     finished.u.cur
   =/  new=session:reins
     %_  u.cur
-      log       [[seq e] log.u.cur]
+      log       (keep-log agent-id.u.cur [[seq e] log.u.cur])
       next-seq  +(seq)
       finished  fin
       status    next
     ==
   :_  state(hosted (~(put by hosted) s new), meta (touch-meta s e))
   [%give %fact (sess-paths s) %reins-update !>(upd)]~
+::  +keep-log: a shell session keeps only its last 200 entries, so what
+::  was typed and printed there does not stay on the ship
+::
+++  keep-log
+  |=  [agent=@ta l=(list [@ud event:reins])]
+  ^+  l
+  ?.  =(%shell agent)  l
+  (scag 200 l)
 ::  +touch-meta: a session moved now; one without meta gains empty values.
 ::  the first logged user turn becomes its title (only parsed while the
 ::  title is still empty).
@@ -1175,7 +1183,7 @@
       (slog 'reins: seq gap on mirror' ~)
   =/  new=session:reins
     %_  u.cur
-      log       [[seq.upd event.upd] log.u.cur]
+      log       (keep-log agent-id.u.cur [[seq.upd event.upd] log.u.cur])
       next-seq  +(seq.upd)
       status    (revived status.u.cur event.upd)
     ==

@@ -2025,4 +2025,46 @@
     (expect-eq:test !>(*update:sur) !>($:vale))
     (expect-eq:test !>(%.n) !>(-:(mule |.((vale 42)))))
   ==
+::  a shell session keeps only the tail of its log (v0.2.12)
+::
+++  test-shell-log-keeps-only-its-tail
+  =/  r=sid:sur  [~zod `@uv`0v9]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m
+    (do-poke %reins-do !>(`do:sur`[~zod %start-session s-sid ~.shell '/tmp' '{}']))
+  ;<  *  bind:m
+    (do-poke %reins-do !>(`do:sur`[~nec %start-session r ~.shell '/tmp' '{}']))
+  =/  n  0
+  |-
+  ?:  (lth n 250)
+    ;<  *  bind:m
+      (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid '{"shell":"line"}')])
+    ;<  *  bind:m
+      (do-agent /sess/~zod/0v9 [~nec %reins] %fact %reins-update !>(`update:sur`[r n %output '{"shell":"x"}']))
+    $(n +(n))
+  ;<  sav=vase  bind:m  get-save
+  =/  st  (saved sav)
+  =/  h  (~(got by hosted.st) s-sid)
+  =/  mi  (~(got by mirrored.st) r)
+  ;<  ~  bind:m  (ex-equal !>(200) !>((lent log.h)))
+  ;<  ~  bind:m  (ex-equal !>(250) !>(next-seq.h))
+  ;<  ~  bind:m  (ex-equal !>(249) !>(seq:(snag 0 log.h)))
+  (ex-equal !>(200) !>((lent log.mi)))
+::  other sessions keep their whole log
+++  test-other-logs-are-kept-whole
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  =/  n  0
+  |-
+  ?:  (lth n 210)
+    ;<  *  bind:m
+      (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid '{"text":"x"}')])
+    $(n +(n))
+  ;<  sav=vase  bind:m  get-save
+  (ex-equal !>(210) !>((lent log:(~(got by hosted:(saved sav)) s-sid))))
 --
