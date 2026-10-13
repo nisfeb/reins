@@ -8,7 +8,7 @@ export interface Image { mime: string; data: string }
 export interface AgentDescriptor { id: string; type: string; name: string; meta: string }
 
 export type ShipRequest =
-  | { action: 'start'; sid: Sid; agentId: string; cwd: string; opts: string }
+  | { action: 'start'; sid: Sid; agentId: string; cwd: string; opts: string; protocol?: number }
   | { action: 'send'; sid: Sid; text: string; images: Image[] }
   | { action: 'permission'; sid: Sid; reqId: string; verdict: 'allow' | 'deny' }
   | { action: 'kill'; sid: Sid }
@@ -62,7 +62,9 @@ function parseReq(body: unknown): ShipRequest | null {
       if (typeof b.agentId !== 'string') return null;
       return { action: 'start', sid, agentId: b.agentId,
                cwd: typeof b.cwd === 'string' ? b.cwd : '',
-               opts: typeof b.opts === 'string' ? b.opts : '{}' };
+               opts: typeof b.opts === 'string' ? b.opts : '{}',
+               // the desk's protocol (0.2.11 on); an older desk sends none
+               ...(typeof b.protocol === 'number' ? { protocol: b.protocol } : {}) };
     case 'send':
       if (typeof b.text !== 'string') return null;
       return { action: 'send', sid, text: b.text, images: parseImages(b.images) };

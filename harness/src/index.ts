@@ -35,7 +35,8 @@ const cfgPath = process.env.REINS_CONFIG ?? DEFAULT_PATH;
 const harness = new Harness(sockPath, drivers, { cfg, cfgPath, pier, stateFile: join(dirname(cfgPath), 'harness-sessions.json'), legacyStateFile: join(dirname(cfgPath), 'sessions.json') });
 // the line-mode shell, only when this machine opts in
 if (cfg.shell) {
-  const { ShellDriver } = await import('./drivers/shell.js');
+  const { ShellDriver, reapOrphans } = await import('./drivers/shell.js');
+  reapOrphans();   // shells a crashed harness left behind
   drivers.push(new ShellDriver(cfg.shellControllers));
 }
 if (cfg.newProject) {

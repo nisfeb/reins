@@ -1,5 +1,6 @@
 // Core daemon: routes ship requests to driver sessions and driver events
 // back to the ship. Driver-agnostic; protocol knowledge lives in envelope.ts.
+import { SHELL_AGENT, SHELL_PROTOCOL, refusedShell } from './drivers/shell.js';
 import { LickClient } from './lick-client.js';
 import { sidKey, NO_MODES, NO_MODELS, modelCommand, type Driver, type DriverSession } from './driver.js';
 import { Reporter, type RateLimitInfo } from './reporter.js';
@@ -207,6 +208,13 @@ export class Harness {
           }
           const driver = this.agentIndex.get(req.agentId);
           if (!driver) return this.error(id, `unknown agent ${req.agentId}`);
+          // an older desk keeps a shell's whole log: no shell for it
+          if (driver.type === SHELL_AGENT && (req.protocol ?? 0) < SHELL_PROTOCOL) {
+            const session = refusedShell(`shell refused: the desk here is older than protocol ${SHELL_PROTOCOL}; update it`);
+            this.sessions.set(key, { sid: req.sid, session });
+            this.attach(req.sid, key, session);
+            return;
+          }
           let opts: Record<string, unknown> = {};
           try {
             const o = JSON.parse(req.opts);
