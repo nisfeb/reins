@@ -176,6 +176,8 @@ data class Task(
     val creator: String,
     val lastPrompted: String?,
     val session: Sid?,
+    /** When it last ran, unix seconds: the scry's lastRun, else [lastPrompted]; null if never. */
+    val lastRun: Long? = daToUnix(lastPrompted),
 )
 
 /** A `reins-task-update` fact: a task snapshot (upsert by id) or a removal. */
@@ -185,7 +187,11 @@ sealed interface TaskUpdate {
 }
 
 /** The cluster's task host + tick interval. From `/x/task-host`; both nullable. */
-data class TaskHost(val host: String?, val tick: String?)
+data class TaskHost(
+    val host: String?, val tick: String?,
+    /** When the host's tick next fires, unix seconds (a v0.2.8 host, scried on it); null when unknown. */
+    val nextTick: Long? = null,
+)
 
 /** A single entry from `/x/session/<ship>/<key>/log/<from>` (no sid — implied by path). */
 data class LogEntry(val seq: Long, val event: SessionEvent)

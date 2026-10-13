@@ -410,6 +410,11 @@ class ReinsApi(
         pokeAcked("reins", "reins-task-do", taskSetStatus(id, status))
     }
 
+    /** Poke `reins-task-do`: run an open task now. */
+    override suspend fun promptNow(id: String) {
+        pokeAcked("reins", "reins-task-do", taskPromptNow(id))
+    }
+
     /** Poke `reins-task-do`: delete a task. */
     override suspend fun deleteTask(id: String) {
         pokeAcked("reins", "reins-task-do", taskDelete(id))

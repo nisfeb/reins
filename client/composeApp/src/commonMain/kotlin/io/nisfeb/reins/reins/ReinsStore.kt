@@ -72,6 +72,7 @@ interface SessionFeed {
     suspend fun addTask(project: String, item: String, assignee: Assignee, cwd: String) {}
     suspend fun setTaskStatus(id: String, status: String) {}
     suspend fun deleteTask(id: String) {}
+    suspend fun promptNow(id: String) {}
     suspend fun setTaskHost(host: String?) {}
     suspend fun setTick(interval: String?) {}
 
@@ -755,6 +756,11 @@ class ReinsStore(
 
     fun deleteTask(id: String) {
         launchPoke("task delete") { feed.deleteTask(id) }
+    }
+
+    /** Run an open task now, as the host's tick would. */
+    fun runNow(id: String) {
+        launchPoke("task run now") { feed.promptNow(id) }
     }
 
     // Designate the host / arm the tick. Optimistically reflected. We deliberately

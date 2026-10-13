@@ -473,6 +473,13 @@ private fun LoggedIn(
                 onMarkDone = { store.markDone(it) },
                 onCancel = { store.cancel(it) },
                 onDelete = { store.deleteTask(it) },
+                sessions = summaries.associateBy { it.sid },
+                onOpenSession = { sid, host ->
+                    store.openExisting(sid)
+                    push(Screen.Session(sid, host, summaries.firstOrNull { it.sid == sid }?.displayTitle() ?: "task session"))
+                },
+                onRunNow = { store.runNow(it) },
+                liveClock = true,
                 onSetTaskHost = { store.setTaskHost(it) },
                 onSetTick = { store.setTick(it) },
                 onBack = { pop() },

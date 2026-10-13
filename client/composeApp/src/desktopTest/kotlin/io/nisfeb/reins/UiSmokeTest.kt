@@ -6,6 +6,7 @@ import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
@@ -194,7 +195,8 @@ class UiSmokeTest {
             )
         }
         assertNull(doneId)
-        onNode(hasScrollAction()).performScrollToNode(hasText("Mark done"))
+        onNode(hasScrollAction()).performScrollToNode(hasText("ship the screen"))
+        onAllNodesWithContentDescription("Task actions")[0].performClick()
         onNodeWithText("Mark done").performClick()
         assertEquals("0v1", doneId)
     }
@@ -215,14 +217,14 @@ class UiSmokeTest {
             )
         }
         onNodeWithText("host ~lodnyd--daplyd · armed · tick ~m30").assertExists()
-        onNode(hasScrollAction()).performScrollToNode(hasText("dropped it"))
-        onNodeWithText("○").assertExists()
-        onNodeWithText("✓").assertExists()
-        onNodeWithText("✗").assertExists()
+        // rows are taller now (run times, session): scroll to each
+        for (glyph in listOf("○", "✓", "✗")) {
+            onNode(hasScrollAction()).performScrollToNode(hasText(glyph))
+            onNodeWithText(glyph).assertExists()
+        }
+        onNode(hasScrollAction()).performScrollToNode(hasText("~lodnyd--daplyd · echo · opus"))
         onNodeWithText("~lodnyd--daplyd · echo · opus").assertExists()
-        // finished tasks offer delete only
-        assertEquals(1, onAllNodesWithText("Mark done").fetchSemanticsNodes().size)
-        assertEquals(3, onAllNodesWithText("Delete").fetchSemanticsNodes().size)
+        // which actions each offers: see TaskStatusTest (they sit in a row menu)
     }
 
     @Test

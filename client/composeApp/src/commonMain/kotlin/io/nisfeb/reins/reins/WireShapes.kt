@@ -103,6 +103,12 @@ fun taskSetStatus(id: String, status: String): JsonObject = buildJsonObject {
 }
 
 /** `{"action":"delete","id":…}`. */
+/** `{"action":"prompt-now","id":…}`: run an open task now (a v0.2.8 host). */
+fun taskPromptNow(id: String): JsonObject = buildJsonObject {
+    put("action", "prompt-now")
+    put("id", id)
+}
+
 fun taskDelete(id: String): JsonObject = buildJsonObject {
     put("action", "delete")
     put("id", id)
@@ -379,7 +385,8 @@ fun parseTask(el: JsonElement?): Task? {
     // null when the field is JSON null or absent.
     val lastPrompted = o["lastPrompted"].asStr()
     val session = parseSid(o["session"])
-    return Task(id, project, item, assignee, cwd, status, created, creator, lastPrompted, session)
+    return Task(id, project, item, assignee, cwd, status, created, creator, lastPrompted, session,
+        o["lastRun"].asLong() ?: daToUnix(lastPrompted))
 }
 
 /** Parse `/x/tasks`: JSON array of task objects. Empty list on malformed. */
@@ -399,7 +406,7 @@ fun parseTaskUpdate(el: JsonElement): TaskUpdate? {
 /** Parse `/x/task-host`: `{"host":…|null,"tick":…|null}`. Both null on malformed. */
 fun parseTaskHost(el: JsonElement): TaskHost {
     val o = el.obj() ?: return TaskHost(null, null)
-    return TaskHost(o["host"].asStr(), o["tick"].asStr())
+    return TaskHost(o["host"].asStr(), o["tick"].asStr(), o["nextTick"].asLong())
 }
 
 // ---------------------------------------------------------------------------

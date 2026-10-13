@@ -41,6 +41,13 @@ import io.nisfeb.reins.reins.Dispatch
 import io.nisfeb.reins.reins.Task
 import io.nisfeb.reins.reins.TaskHost
 import io.nisfeb.reins.reins.shortShip
+import io.nisfeb.reins.reins.SessionSummary
+import io.nisfeb.reins.reins.Sid
+import io.nisfeb.reins.reins.drSeconds
+import io.nisfeb.reins.reins.nextRunAt
+import io.nisfeb.reins.reins.nextTickAt
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 
 /** A task's status as a terminal glyph: open ○, done ✓, cancelled ✗. */
 fun taskGlyph(status: String): String = when (status) {
@@ -48,6 +55,22 @@ fun taskGlyph(status: String): String = when (status) {
     "done" -> "✓"
     "cancelled" -> "✗"
     else -> "?"
+}
+
+/**
+ * A task's run times in a line: "last run 12m ago · next in 18m". Never
+ * run reads "never run"; an open task without a schedule "not scheduled";
+ * a finished one shows only its last run.
+ */
+fun taskTimes(now: Long, lastRun: Long?, nextRun: Long?, open: Boolean): String {
+    val last = lastRun?.let { "last run ${relativeAge(now, it).let { a -> if (a == "now") "just now" else "$a ago" }}" } ?: "never run"
+    if (!open) return last
+    val next = when {
+        nextRun == null -> "not scheduled"
+        nextRun <= now + 30 -> "due now"
+        else -> "next in ${relativeAge(nextRun, now)}"
+    }
+    return "$last · $next"
 }
 
 /**
@@ -83,8 +106,23 @@ fun TasksScreen(
     dispatch: Dispatch? = null,
     /** When each project was last started here, unix seconds, for recency order. */
     lastUsed: Map<String, Long> = emptyMap(),
+    /** The sessions this ship knows, for each task's bound session chip. */
+    sessions: Map<Sid, SessionSummary> = emptyMap(),
+    /** Open a task's bound session on its host. */
+    onOpenSession: (Sid, String) -> Unit = { _, _ -> },
+    /** Run an open task now. */
+    onRunNow: (String) -> Unit = {},
+    /** Move the run times on every half minute (the app); off by default so tests stay idle. */
+    liveClock: Boolean = false,
 ) = TerminalTheme {
     val deviceOptions = listOf(ourPatp) + devices.map { it.ship }
+    // the clock the run times count from, moving on its own
+    var now by remember { mutableStateOf(System.currentTimeMillis() / 1000) }
+    LaunchedEffect(liveClock) {
+        while (liveClock) { kotlinx.coroutines.delay(30_000); now = System.currentTimeMillis() / 1000 }
+    }
+    val tickSecs = drSeconds(taskHost?.tick)
+    val nextTick = nextTickAt(taskHost?.nextTick, tickSecs, now)
     val open = tasks.values.count { it.status == "open" }
 
     Scaffold(
@@ -118,6 +156,7 @@ fun TasksScreen(
                 }
                 TaskHostControl(
                     taskHost = taskHost,
+                    nextTickIn = nextTick?.let { if (it <= now + 30) "now" else relativeAge(it, now) },
                     deviceOptions = deviceOptions,
                     onSetTaskHost = onSetTaskHost,
                     onSetTick = onSetTick,
@@ -151,6 +190,11 @@ fun TasksScreen(
                         item(key = task.id) {
                             TaskRow(
                                 task = task,
+                                times = taskTimes(now, task.lastRun,
+                                    nextRunAt(task.lastRun, tickSecs, nextTick), task.status == "open"),
+                                session = task.session?.let { sessions[it] },
+                                onOpenSession = { task.session?.let { onOpenSession(it, task.assignee.device) } },
+                                onRunNow = { onRunNow(task.id) },
                                 onMarkDone = { onMarkDone(task.id) },
                                 onCancel = { onCancel(task.id) },
                                 onDelete = { onDelete(task.id) },
@@ -181,6 +225,10 @@ private fun Act(label: String, color: androidx.compose.ui.graphics.Color = TermA
 @Composable
 private fun TaskRow(
     task: Task,
+    times: String,
+    session: SessionSummary?,
+    onOpenSession: () -> Unit,
+    onRunNow: () -> Unit,
     onMarkDone: () -> Unit,
     onCancel: () -> Unit,
     onDelete: () -> Unit,
@@ -202,6 +250,7 @@ private fun TaskRow(
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.weight(1f),
             )
+            TaskActions(live, onRunNow, onMarkDone, onCancel, onDelete)
         }
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 18.dp)) {
             OneLine(
@@ -210,11 +259,42 @@ private fun TaskRow(
                 color = TermDim,
                 modifier = Modifier.weight(1f),
             )
-            if (live) {
-                Act("Mark done", onClick = onMarkDone)
-                Act("Cancel", onClick = onCancel)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 18.dp)) {
+            OneLine(times, style = MaterialTheme.typography.labelSmall, color = TermDim, modifier = Modifier.weight(1f))
+            // the bound session, when there is one: its status; a tap opens it
+            if (task.session != null) {
+                TextButton(
+                    onClick = onOpenSession,
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                    modifier = Modifier.heightIn(min = 28.dp).semantics { contentDescription = "Open session" },
+                ) {
+                    Text("● ${session?.status ?: "session"}",
+                        color = if (session?.status == "running") TermAccent else TermDim,
+                        style = MaterialTheme.typography.labelMedium)
+                }
             }
-            Act("Delete", color = TermDim, onClick = onDelete)
+        }
+    }
+}
+
+/** A task's "⋯": Run now, Mark done and Cancel while it is open; Delete always. */
+@Composable
+private fun TaskActions(open: Boolean, onRunNow: () -> Unit, onMarkDone: () -> Unit, onCancel: () -> Unit, onDelete: () -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    Box {
+        TextButton(
+            onClick = { menu = true },
+            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+            modifier = Modifier.heightIn(min = 28.dp).semantics { contentDescription = "Task actions" },
+        ) { Text("⋯", color = TermDim) }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            if (open) {
+                DropdownMenuItem(text = { Text("Run now") }, onClick = { menu = false; onRunNow() })
+                DropdownMenuItem(text = { Text("Mark done") }, onClick = { menu = false; onMarkDone() })
+                DropdownMenuItem(text = { Text("Cancel") }, onClick = { menu = false; onCancel() })
+            }
+            DropdownMenuItem(text = { Text("Delete") }, onClick = { menu = false; onDelete() })
         }
     }
 }
@@ -301,6 +381,7 @@ private fun Field(value: String, onChange: (String) -> Unit, label: String, modi
 @Composable
 private fun TaskHostControl(
     taskHost: TaskHost?,
+    nextTickIn: String?,
     deviceOptions: List<String>,
     onSetTaskHost: (String?) -> Unit,
     onSetTick: (String?) -> Unit,
@@ -318,7 +399,8 @@ private fun TaskHostControl(
     Column(modifier = Modifier.fillMaxWidth()) {
         Text(
             "host ${host?.let { shortShip(it) } ?: "none"} · ${if (armed) "armed" else "disarmed"}" +
-                (taskHost?.tick?.takeIf { it.isNotBlank() }?.let { " · tick $it" } ?: ""),
+                (taskHost?.tick?.takeIf { it.isNotBlank() }?.let { " · tick $it" } ?: "") +
+                (nextTickIn?.takeIf { armed }?.let { if (it == "now") " · next tick now" else " · next tick in $it" } ?: ""),
             color = if (armed) TermAccent else TermDim,
             style = MaterialTheme.typography.bodySmall,
         )
