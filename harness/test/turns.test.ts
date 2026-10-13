@@ -168,3 +168,62 @@ test('a turn refused over a cap leaves the session idle', async () => {
   assert.deepEqual(seen, [true, false]);
   s.kill();
 });
+
+// a fake SDK that records how many prompts it has been handed, and holds
+// each turn until let go; a prompt arriving mid-turn joins that turn (one
+// result for both), as Claude Code may fold a mid-turn message
+function foldingQuery(got: string[], release: Array<() => void>) {
+  return ({ prompt }: any) => (async function* () {
+    const it = prompt[Symbol.asyncIterator]();
+    const later: any[] = [];           // read after a turn ended: the next turn's
+    let inTurn = false;
+    let reading: Promise<void> | null = null;
+    const read = () => reading ??= (async () => {
+      const m = await it.next(); reading = null;
+      if (m.done) { later.push(null); return; }
+      if (inTurn) { got.push(m.value.message.content[0].text); void read(); }   // joins the turn
+      else later.push(m.value);
+    })();
+    while (true) {
+      while (!later.length) await read();
+      const m = later.shift(); if (!m) return;
+      got.push(m.message.content[0].text);
+      inTurn = true; void read();
+      await new Promise<void>(r => release.push(r));
+      inTurn = false;
+      yield { type: 'result', subtype: 'success', total_cost_usd: 0, usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0 } };
+    }
+  })();
+}
+
+test('prompts go to the SDK one at a time, so each result ends exactly one turn', async () => {
+  const got: string[] = []; const release: Array<() => void> = [];
+  const s = new ClaudeCodeDriver([{ id: 'a', configDir: '/c' }], foldingQuery(got, release) as any)
+    .start(sid('0v1'), 'claude-code', '/tmp', '{}');
+  const seen: boolean[] = [];
+  s.events.on('turn', ({ working }: any) => seen.push(working));
+  s.send('one'); s.send('two');
+  await sleep(30);
+  assert.deepEqual(got, ['one']);            // two waits for one's result
+  release.shift()!(); await sleep(30);
+  assert.deepEqual(got, ['one', 'two']);
+  assert.deepEqual(seen, [true]);
+  release.shift()!(); await sleep(30);
+  assert.deepEqual(seen, [true, false]);
+  s.kill();
+});
+
+test('an injected prompt joins the running turn and opens no turn of its own', async () => {
+  const got: string[] = []; const release: Array<() => void> = [];
+  const s = new ClaudeCodeDriver([{ id: 'a', configDir: '/c' }], foldingQuery(got, release) as any)
+    .start(sid('0v1'), 'claude-code', '/tmp', '{}');
+  const seen: boolean[] = [];
+  s.events.on('turn', ({ working }: any) => seen.push(working));
+  s.send('one'); await sleep(20);
+  (s as any).send('also this', [], { inject: true });
+  await sleep(30);
+  assert.deepEqual(got, ['one', 'also this']);
+  release.shift()!(); await sleep(30);
+  assert.deepEqual(seen, [true, false]);     // one result: the turn is over
+  s.kill();
+});

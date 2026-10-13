@@ -270,9 +270,9 @@ class ClaudeCodeSession implements DriverSession {
     });
   }
 
-  // With caps, turns go to the SDK one at a time, each checked against the
-  // caps when its turn comes, so sends queued behind a running turn cannot
-  // slip past a cap reached by it. A refusal is a note only.
+  // Turns go to the SDK one at a time, each checked against any caps when
+  // its turn comes, so sends queued behind a running turn cannot slip past
+  // a cap reached by it. A refusal is a note only.
   // a turn in flight: prompts handed to the SDK less the results it gave;
   // idle only at none (each prompt, a slash command too, ends in a result)
   readonly reportsTurns = true;
@@ -301,14 +301,18 @@ class ClaudeCodeSession implements DriverSession {
     }
   }
 
-  send(text: string, images: Image[] = []): void {
+  // Every prompt goes to the SDK one at a time (+release), so each result
+  // ends exactly one turn: a message sent mid-turn runs as the next turn.
+  // inject pushes it into the running turn instead and opens no turn of
+  // its own (for a later "send now"); with no turn running it queues.
+  send(text: string, images: Image[] = [], o: { inject?: boolean } = {}): void {
     const body = !this.firstSent && this.preamble ? `${this.preamble}\n\n${text}` : text;
     this.firstSent = true;
     // a turn may be images only: no empty text block then
     const content: any[] = [...(body ? [{ type: 'text', text: body }] : []),
       ...images.map(i => ({ type: 'image', source: { type: 'base64', media_type: i.mime, data: i.data } }))];
     const msg: SDKUserMessage = { type: 'user', message: { role: 'user', content }, parent_tool_use_id: null };
-    if (!this.spend) { this.input.push(msg); this.pushed++; this.setTurn(true); return; }
+    if (o.inject && this.turning) { this.input.push(msg); return; }
     this.waiting.push(msg);
     this.release();
   }
