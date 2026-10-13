@@ -113,8 +113,8 @@ sealed interface OutputContent {
     ) : OutputContent
     /** A line-mode shell's output, `{"shell":"..."}`: plain text, shown as it is. */
     data class Shell(val text: String) : OutputContent
-    /** A turn started or ended, `{"turn":"working"|"idle"}` (v0.2.15); shows no line. */
-    data class Turn(val working: Boolean) : OutputContent
+    /** A turn started or ended, `{"turn":"working"|"idle"|"unknown"}` (v0.2.15); null is unknown. Shows no line. */
+    data class Turn(val working: Boolean?) : OutputContent
     data class Raw(val json: String) : OutputContent
     /**
      * Every slash command the session has, `{"commands":[name | {name,description}]}`,

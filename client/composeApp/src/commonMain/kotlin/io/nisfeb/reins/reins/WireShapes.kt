@@ -200,6 +200,7 @@ private fun parseOutputContent(content: String): OutputContent {
     if (o.size == 1) when (o["turn"].asStr()) {
         "working" -> return OutputContent.Turn(true)
         "idle" -> return OutputContent.Turn(false)
+        "unknown" -> return OutputContent.Turn(null)
     }
     if (o.size == 1 || (o.size == 2 && "action" in o)) o["note"].asStr()?.let { return OutputContent.Note(it, o["action"].asStr()) }
     if (o.size == 1) o["shell"].asStr()?.let { return OutputContent.Shell(it) }

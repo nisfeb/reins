@@ -35,7 +35,7 @@ class TurnStateTest {
     @get:Rule
     val timeout: Timeout = Timeout.seconds(60)
 
-    private fun turn(w: Boolean) = SessionEvent.Output(OutputContent.Turn(w))
+    private fun turn(w: Boolean?) = SessionEvent.Output(OutputContent.Turn(w))
     private fun summary(key: String, host: String, status: String = "running", working: Boolean? = null) =
         SessionSummary(Sid("~zod", key), host, "claude-code", "/w", status, 3, title = "t-$key", working = working)
 
@@ -44,6 +44,7 @@ class TurnStateTest {
         fun out(c: String) = parseEvent(buildJsonObject { put("type", "output"); put("content", c) })
         assertEquals(turn(true), out("""{"turn":"working"}"""))
         assertEquals(turn(false), out("""{"turn":"idle"}"""))
+        assertEquals(turn(null), out("""{"turn":"unknown"}"""))
         val rows = parseSessions(Json.parseToJsonElement("""[
             {"sid":{"controller":"~zod","key":"0v1"},"host":"~dux","working":true},
             {"sid":{"controller":"~zod","key":"0v2"},"host":"~dux","working":false},
@@ -58,6 +59,8 @@ class TurnStateTest {
         assertNull(turnWorking(listOf(0L to user)))
         assertEquals(true, turnWorking(listOf(0L to user, 1L to turn(true))))
         assertEquals(false, turnWorking(listOf(0L to user, 1L to turn(true), 2L to turn(false))))
+        // a turn the harness marked unknown (silent too long) is unknown again
+        assertNull(turnWorking(listOf(0L to user, 1L to turn(false), 2L to turn(null))))
         // the working row's turn ends at an idle mark too
         assertNull(inFlightTurn(listOf(0L to user, 1L to turn(true), 2L to turn(false))))
     }
@@ -76,6 +79,18 @@ class TurnStateTest {
         val plan = fleetPlan("~zod", info, s, emptyMap())
         assertEquals(0, plan.machines.first { it.ship == "~bus" }.running)
         assertEquals(2, plan.machines.first { it.ship == "~dux" }.running)
+    }
+
+    @Test
+    fun theListAndDetailsGateTheSame() {
+        // a starting session shows its turn state in both
+        val starting = summary("0v1", "~dux", status = "starting", working = true)
+        assertEquals(true, io.nisfeb.reins.ui.sessionDetails(starting).endsWith("working"))
+        val rows = sessionDetails(starting.sid, starting, null, null, emptyList(), "~zod", 0)
+        assertEquals("working", rows.first { it.label == "Turn" }.value)
+        val done = summary("0v2", "~dux", status = "done", working = false)
+        assertEquals(false, io.nisfeb.reins.ui.sessionDetails(done).endsWith("idle"))
+        assertEquals(null, sessionDetails(done.sid, done, null, null, emptyList(), "~zod", 0).firstOrNull { it.label == "Turn" })
     }
 
     @Test

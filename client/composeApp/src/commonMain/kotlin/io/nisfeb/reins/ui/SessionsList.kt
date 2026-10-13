@@ -199,7 +199,7 @@ private fun GroupHeader(label: String) {
 fun sessionDetails(s: SessionSummary): String =
     listOf(s.project, shortShip(s.host), s.account, s.mode.takeIf { it.isNotEmpty() }?.let(::modeLabel).orEmpty(),
         // a running session: whether a turn is in flight, when known
-        s.working?.takeIf { s.status == "running" }?.let { if (it) "working" else "idle" }.orEmpty())
+        s.working?.takeIf { s.status in io.nisfeb.reins.reins.RUNNING_STATUSES }?.let { if (it) "working" else "idle" }.orEmpty())
         .filter { it.isNotEmpty() }
         .joinToString(" · ")
 
