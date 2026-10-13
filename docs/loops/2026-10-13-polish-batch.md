@@ -60,8 +60,8 @@ In flight before this loop: v0.2.8 task status (last run, next run, session link
   - State: RELEASED in v0.2.10.
 - [x] **R3. One-tap fleet update.** "Update all" in Settings: deploy desk and harness in the right order (comets, then ricsul, then harnesses through the existing update-harness path), checking for running sessions first and asking before ending any. Shows progress per step.
   - State: RELEASED in v0.2.10.
-- [ ] **R4. Backups view.** List the ricsul desk backups (`~/reins-bak-*`) with date and size, and prune old ones (keep the newest five) after a confirm. It needs a way to reach the asimov host; if no safe path exists from the app, do it as a harness-side command on foundation over ssh and say so.
-  - State: Security review passed; d38be40 hardening added; rebasing onto master (conflicts with F3/R3).
+- [x] **R4. Backups view.** List the ricsul desk backups (`~/reins-bak-*`) with date and size, and prune old ones (keep the newest five) after a confirm. It needs a way to reach the asimov host; if no safe path exists from the app, do it as a harness-side command on foundation over ssh and say so.
+  - State: RELEASED in v0.2.11 (needs `backups` in foundation's harness.json and foundation's harness restart).
 - [x] **R5. Desk protocol guard in CI.** A test-workflow step that fails when a file under `desk/mar/` changes without a matching default-sample test in `desk/tests/`, and when `++protocol` changes without the harness and client `PROTOCOL` constants changing too.
   - State: RELEASED in v0.2.10.
 
@@ -73,8 +73,8 @@ In flight before this loop: v0.2.8 task status (last run, next run, session link
   - State:
 - [ ] **X5. Harness state vs client logins.** Fixed in ab4ace7 (harness-sessions.json). Foundation's harness still runs the old code until its idle restart (X1).
   - State: fix on master; deploy with X1.
-- [ ] **X4. Flaky harness test.** One harness test fails about one run in seven (seen in reins-f1 and reins-f2), probably timing. Find it (loop the suite with the TAP reporter until it fails) and make it deterministic.
-  - State:
+- [x] **X4. Flaky harness test.** One harness test fails about one run in seven (seen in reins-f1 and reins-f2), probably timing. Find it (loop the suite with the TAP reporter until it fails) and make it deterministic.
+  - State: FIXED (4be9521): the new-project kill test's stub set its trap after the first progress line; 30 clean runs.
 - [ ] **X2. Next tick off the host.** The task host is the foundation comet, so ricsul's /x/task-host shows nextTick null and the Tasks screen reads "not scheduled". Forward the host's nextTick to controllers (a fact on /tasks or the task-host watch), with a mixed-version-safe wire change.
   - State:
 
