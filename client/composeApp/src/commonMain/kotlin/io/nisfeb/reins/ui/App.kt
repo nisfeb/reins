@@ -269,15 +269,20 @@ private fun LoggedIn(
             start = { ship, force -> store.updateHarness(ship, force).also { store.refreshSessions() } },
             status = { sid ->
                 store.sessions.map { m ->
-                    m[sid]?.takeIf { it.status.isNotBlank() }?.let { st ->
-                        st.status to ((st.log.lastOrNull { it.second is io.nisfeb.reins.reins.SessionEvent.Status }?.second
+                    val st = m[sid] ?: return@map null
+                    // a poke the ship refused or never answered ends the step at once
+                    st.error?.takeIf { st.status.isBlank() }?.let { return@map "failed" to it }
+                    st.status.takeIf { it.isNotBlank() }?.let {
+                        it to ((st.log.lastOrNull { e -> e.second is io.nisfeb.reins.reins.SessionEvent.Status }?.second
                             as? io.nisfeb.reins.reins.SessionEvent.Status)?.detail.orEmpty())
                     }
                 }
             },
+            runningNow = { ship -> runningOn(ship, store.summaries.value, store.sessions.value.mapValues { it.value.status }) },
         )
     }
     val fleetSteps by fleetUpdater.steps.collectAsState()
+    val fleetRunning by fleetUpdater.running.collectAsState()
     var fleetPlanned by remember { mutableStateOf<io.nisfeb.reins.reins.FleetPlan?>(null) }
     var fleetConfirm by remember { mutableStateOf<kotlinx.coroutines.CompletableDeferred<Boolean>?>(null) }
     val inventoryByShip by store.inventoryByShip.collectAsState()
@@ -540,15 +545,14 @@ private fun LoggedIn(
             FleetUpdateScreen(
                 plan = plan,
                 steps = fleetSteps,
+                running = fleetRunning,
                 onStart = {
-                    fleetPlanned = plan
-                    scope.launch {
-                        fleetUpdater.run(plan) { _ ->
-                            val answer = kotlinx.coroutines.CompletableDeferred<Boolean>()
-                            fleetConfirm = answer
-                            answer.await().also { fleetConfirm = null }
-                        }
+                    val started = fleetUpdater.begin(scope, plan) { _ ->
+                        val answer = kotlinx.coroutines.CompletableDeferred<Boolean>()
+                        fleetConfirm = answer
+                        answer.await().also { fleetConfirm = null }
                     }
+                    if (started) fleetPlanned = plan
                 },
                 onConfirm = { fleetConfirm?.complete(it) },
                 onBack = { pop() },

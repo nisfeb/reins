@@ -5,6 +5,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** One host's update may take this long before it counts as failed. */
+const val UPDATE_TIMEOUT_MS = 5 * 60_000L
 
 /**
  * One host in a fleet update: its harness checkout and version, its desk
@@ -71,7 +76,28 @@ fun fleetSummary(steps: List<Pair<String, StepState>>): String {
 class FleetUpdater(
     private val start: (ship: String, force: Boolean) -> Sid,
     private val status: (Sid) -> Flow<Pair<String, String>?>,
+    /** How long one host's update may take before it counts as failed. */
+    private val timeoutMs: Long = UPDATE_TIMEOUT_MS,
+    /** The sessions running on a host now, read just before it is updated; negative to trust the plan. */
+    private val runningNow: (String) -> Int = { -1 },
 ) {
+    private val _running = MutableStateFlow(false)
+    /** Whether a run is under way; only one at a time. */
+    val running: StateFlow<Boolean> = _running.asStateFlow()
+
+    /**
+     * Start a run in [scope] unless one is under way: claimed at once, so a
+     * second tap (or a return to the screen) never starts another. Returns
+     * whether it started.
+     */
+    fun begin(scope: kotlinx.coroutines.CoroutineScope, plan: FleetPlan, confirm: suspend (MachinePlan) -> Boolean): Boolean {
+        if (!_running.compareAndSet(false, true)) return false
+        scope.launch {
+            try { runSteps(plan, confirm) } finally { _running.value = false }
+        }
+        return true
+    }
+
     private val _steps = MutableStateFlow<List<Pair<String, StepState>>>(emptyList())
     /** Each host and where its update stands, in the order they go. */
     val steps: StateFlow<List<Pair<String, StepState>>> = _steps.asStateFlow()
@@ -80,28 +106,37 @@ class FleetUpdater(
         _steps.value = _steps.value.map { if (it.first == ship) ship to s else it }
     }
 
-    suspend fun run(plan: FleetPlan, confirm: suspend (MachinePlan) -> Boolean) {
+    /** Run the whole plan here, to the end (for tests and callers that hold their own guard). */
+    suspend fun run(plan: FleetPlan, confirm: suspend (MachinePlan) -> Boolean) = runSteps(plan, confirm)
+
+    private suspend fun runSteps(plan: FleetPlan, confirm: suspend (MachinePlan) -> Boolean) {
         _steps.value = plan.machines.map { it.ship to StepState.Waiting }
         for (m in plan.machines) {
             if (!m.online) { set(m.ship, StepState.Skipped("offline")); continue }
             if (!m.updatable) { set(m.ship, StepState.Skipped("harness too old to update itself")); continue }
+            // the plan may be minutes old: count again just before
+            val running = runningNow(m.ship).takeIf { it >= 0 } ?: m.running
             var force = false
-            if (m.running > 0) {
-                set(m.ship, StepState.Confirm(m.running))
-                if (!confirm(m)) {
-                    set(m.ship, StepState.Skipped("${m.running} session${if (m.running == 1) "" else "s"} running; left alone"))
+            if (running > 0) {
+                set(m.ship, StepState.Confirm(running))
+                if (!confirm(m.copy(running = running))) {
+                    set(m.ship, StepState.Skipped("$running session${if (running == 1) "" else "s"} running; left alone"))
                     continue
                 }
                 force = true
             }
             val sid = start(m.ship, force)
             set(m.ship, StepState.Updating(sid))
-            val (st, detail) = status(sid).first { it != null && it.first in FINISHED }!!
-            set(m.ship, if (st == "done") StepState.Done else StepState.Failed(detail.ifBlank { st }))
+            val end = withTimeoutOrNull(timeoutMs) { status(sid).first { it != null && it.first in FINISHED } }
+            set(m.ship, when {
+                end == null -> StepState.Failed("timed out")
+                end.first == "done" -> StepState.Done
+                else -> StepState.Failed(end.second.ifBlank { end.first })
+            })
         }
     }
 
     private companion object {
-        val FINISHED = setOf("done", "failed", "killed", "orphaned")
+        val FINISHED = setOf("done", "failed", "killed", "orphaned", "unreachable")
     }
 }

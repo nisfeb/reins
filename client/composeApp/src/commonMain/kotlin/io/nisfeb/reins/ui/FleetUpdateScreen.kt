@@ -41,6 +41,8 @@ fun FleetUpdateScreen(
     /** The answer to "end N sessions on ~x?": true ends them and updates. */
     onConfirm: (Boolean) -> Unit,
     onBack: () -> Unit,
+    /** A run is under way: no second start. */
+    running: Boolean = false,
 ) {
     val byShip = steps.toMap()
     val started = steps.isNotEmpty()
@@ -67,7 +69,7 @@ fun FleetUpdateScreen(
                 when {
                     finished -> Text(fleetSummary(steps), style = MaterialTheme.typography.titleSmall,
                         modifier = Modifier.padding(4.dp))
-                    !started -> Button(onClick = onStart, enabled = plan.machines.isNotEmpty()) { Text("Update all") }
+                    !started -> Button(onClick = onStart, enabled = plan.machines.isNotEmpty() && !running) { Text("Update all") }
                 }
             }
         }
