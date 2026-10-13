@@ -88,7 +88,18 @@ export class Fleet {
     try { await this.fleet(['release', set]); } catch (e) { console.error(`[harness] fleet release ${set}: ${e}`); }
   }
 
-  async releaseStale(): Promise<string[]> {
+  // re-take a claim for a resumed session: no reset, and only if it is
+  // free or already ours; true when [who] holds it after
+  async reclaim(set: string, who: string): Promise<boolean> {
+    const holder = this.holder(set);
+    if (holder === who) return true;
+    if (holder) return false;
+    try { await this.fleet(['--as', who, 'claim', set, who]); return this.holder(set) === who; }
+    catch { return false; }
+  }
+
+  // [keep]: holders of sessions about to be resumed; their claims stay
+  async releaseStale(keep: Set<string> = new Set()): Promise<string[]> {
     const out: string[] = [];
     let files: string[] = [];
     try { files = readdirSync(join(this.home, 'claims')); } catch { return out; }
@@ -96,6 +107,7 @@ export class Fleet {
     for (const set of files) {
       if (!ours.has(set)) continue;
       const holder = this.holder(set);
+      if (holder && keep.has(holder)) continue;
       if (holder?.startsWith(this.prefix)) { await this.release(set, holder); out.push(set); }
       // a pre-tag holder may be another harness's live session: never ours to drop
       else if (holder && OLD_HOLDER.test(holder)) console.log(`[harness] fleet set ${set} held by ${holder} (old format); left alone`);

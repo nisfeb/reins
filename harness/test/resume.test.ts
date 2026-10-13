@@ -1,0 +1,160 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { mkdtempSync, readFileSync, statSync, writeFileSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { FakeShip } from './fake-ship.js';
+import { stub } from './fleet-stub.js';
+import { Harness } from '../src/harness.js';
+import { loadConfig } from '../src/config.js';
+import type { Driver } from '../src/driver.js';
+
+const sid = { controller: '~zod', key: '0v9' };
+
+function events(ship: FakeShip): any[] {
+  return ship.received.filter((m: any) => 'event' in m).map((m: any) => m.event);
+}
+
+// a stand-in for the Claude Code driver: records starts and sends, and
+// lets the test emit what the real one would
+function claudeLike() {
+  const started: { sid: any; cwd: string; opts: any; ev: EventEmitter; sent: string[]; killed: boolean }[] = [];
+  const d: Driver = {
+    type: 'claude-code',
+    discover: async () => [{ id: 'claude-code', type: 'claude-code', name: 'Claude', meta: '{}' }],
+    start: (s, _a, cwd, opts) => {
+      const ev = new EventEmitter();
+      const rec = { sid: s, cwd, opts: JSON.parse(opts), ev, sent: [] as string[], killed: false };
+      started.push(rec);
+      queueMicrotask(() => ev.emit('status', { status: 'running', detail: '' }));
+      return { events: ev, send(t: string) { rec.sent.push(t); }, answerPermission() {},
+        kill() { rec.killed = true; ev.emit('status', { status: 'killed', detail: '' }); } };
+    },
+  };
+  return { d, started };
+}
+
+function stateDir() { return mkdtempSync(join(tmpdir(), 'reins-state-')); }
+
+async function harnessWith(d: Driver, stateFile: string, extra: Record<string, unknown> = {}) {
+  const ship = new FakeShip();
+  await ship.listen();
+  const harness = new Harness(ship.sockPath, [d], { reconnectMs: 50, stateFile, ...extra } as any);
+  await harness.start();
+  await sleep(150);
+  return { ship, harness };
+}
+
+test('a running Claude session is kept in a private state file, current with its session, mode and model', async () => {
+  const { d, started } = claudeLike();
+  const file = join(stateDir(), 'sessions.json');
+  const { ship, harness } = await harnessWith(d, file);
+  ship.sendReq('r1', { action: 'start', sid, agentId: 'claude-code', cwd: '/w/p',
+    opts: JSON.stringify({ account: 'work', project: 'personal/p', permissionMode: 'default' }) });
+  await sleep(80);
+  const ev = started[0].ev;
+  ev.emit('output', { content: JSON.stringify({ claudeSession: 'cs-1' }) });
+  ev.emit('output', { content: JSON.stringify({ mode: 'plan' }) });
+  ev.emit('output', { content: JSON.stringify({ model: 'opus' }) });
+  ship.sendReq('r2', { action: 'send', sid, text: 'go' });
+  await sleep(50);
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  const saved = JSON.parse(readFileSync(file, 'utf8'));
+  assert.deepEqual(saved.sessions, [{ sid, agentId: 'claude-code', cwd: '/w/p',
+    opts: { account: 'work', project: 'personal/p', permissionMode: 'plan', model: 'opus' },
+    claudeSession: 'cs-1', inFlight: true }]);
+  ev.emit('status', { status: 'running', detail: 'turn done' });
+  await sleep(30);
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).sessions[0].inFlight, false);
+  ev.emit('status', { status: 'done', detail: '' });   // a terminal status forgets it
+  await sleep(30);
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).sessions, []);
+  await harness.stop(); await ship.close();
+});
+
+test('a graceful stop keeps Claude sessions and sends no terminal status for them', async () => {
+  const { d, started } = claudeLike();
+  const file = join(stateDir(), 'sessions.json');
+  const { ship, harness } = await harnessWith(d, file);
+  ship.sendReq('r1', { action: 'start', sid, agentId: 'claude-code', cwd: '/w', opts: '{}' });
+  await sleep(80);
+  started[0].ev.emit('output', { content: JSON.stringify({ claudeSession: 'cs-2' }) });
+  await sleep(30);
+  await harness.stop();
+  await sleep(30);
+  assert.ok(started[0].killed);
+  assert.ok(!events(ship).some(e => e.type === 'status' && ['done', 'failed', 'killed'].includes(e.status)));
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).sessions[0].claudeSession, 'cs-2');
+  await ship.close();
+});
+
+test('on start, kept sessions come back under the same sid, resumed, with a note and no prompt', async () => {
+  const file = join(stateDir(), 'sessions.json');
+  writeFileSync(file, JSON.stringify({ sessions: [
+    { sid, agentId: 'claude-code', cwd: '/w/p', opts: { account: 'work', permissionMode: 'plan', model: 'opus', preamble: 'old' },
+      claudeSession: 'cs-3', inFlight: true },
+    { sid: { controller: '~zod', key: '0v8' }, agentId: 'claude-code', cwd: '/w', opts: {}, inFlight: false },  // never got a session id
+  ] }));
+  const { d, started } = claudeLike();
+  const { ship, harness } = await harnessWith(d, file);
+  await sleep(100);
+  const hello = events(ship).find(e => e.type === 'hello');
+  assert.deepEqual(hello.live, [sid]);   // the ship keeps it running, not lost
+  assert.equal(started.length, 1);
+  assert.deepEqual(started[0].sid, sid);
+  assert.deepEqual(started[0].opts, { account: 'work', permissionMode: 'plan', model: 'opus', resume: 'cs-3' });
+  assert.deepEqual(started[0].sent, []);
+  const outs = events(ship).filter(e => e.type === 'output' && e.sid.key === '0v9').map(e => JSON.parse(e.content));
+  const note = outs.find(o => o.note);
+  assert.match(note.note, /^resumed after harness restart/);
+  assert.match(note.note, /interrupted; send a message to continue/);
+  assert.ok(events(ship).some(e => e.type === 'status' && e.sid.key === '0v9' && e.status === 'running'));
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).sessions.map((s: any) => s.sid.key), ['0v9']);
+  await harness.stop(); await ship.close();
+});
+
+test('a resumed fleet session keeps its claim: no stale release, no claim again, no reset', async () => {
+  const s = stub();
+  const cfg = { ...loadConfig('/nonexistent'), fleet: { bin: s.bin, sets: { 'personal/reins': 'reins' } } };
+  process.env.FLEET_HOME = s.home;
+  try {
+    const file = join(stateDir(), 'sessions.json');
+    const { d, started } = claudeLike();
+    // first life: a fleet session claims the set
+    const one = await harnessWith(d, file, { cfg });
+    one.ship.sendReq('r1', { action: 'start', sid, agentId: 'claude-code', cwd: '/w',
+      opts: JSON.stringify({ project: 'personal/reins' }) });
+    await sleep(300);
+    started[0].ev.emit('output', { content: JSON.stringify({ claudeSession: 'cs-4' }) });
+    await sleep(30);
+    const who = started[0].opts.env.FLEET_WHO;
+    assert.ok(who);
+    await one.harness.stop(); await one.ship.close();
+    assert.equal(readFileSync(join(s.home, 'claims', 'reins'), 'utf8').trim(), who);   // not released on a graceful stop
+    const before = s.log().length;
+    // second life
+    const two = await harnessWith(d, file, { cfg });
+    await sleep(200);
+    assert.equal(started.length, 2);
+    assert.equal(started[1].opts.env.FLEET_WHO, who);
+    assert.equal(started[1].opts.resume, 'cs-4');
+    assert.ok(!('preamble' in started[1].opts));
+    assert.deepEqual(s.log().slice(before).filter(l => /reset|release/.test(l)), []);
+    assert.equal(readFileSync(join(s.home, 'claims', 'reins'), 'utf8').trim(), who);
+    await two.harness.stop(); await two.ship.close();
+  } finally { delete process.env.FLEET_HOME; }
+});
+
+test('a missing or broken state file starts with nothing kept', async () => {
+  const dir = stateDir();
+  const { d, started } = claudeLike();
+  writeFileSync(join(dir, 'bad.json'), 'not json');
+  for (const f of [join(dir, 'none.json'), join(dir, 'bad.json')]) {
+    const { ship, harness } = await harnessWith(d, f);
+    assert.equal(started.length, 0);
+    await harness.stop(); await ship.close();
+  }
+  assert.ok(!existsSync(join(dir, 'none.json')) || JSON.parse(readFileSync(join(dir, 'none.json'), 'utf8')).sessions.length === 0);
+});

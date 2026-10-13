@@ -27,7 +27,8 @@ for (const name of wanted) {
 }
 
 const cfgPath = process.env.REINS_CONFIG ?? DEFAULT_PATH;
-const harness = new Harness(sockPath, drivers, { cfg, cfgPath, pier });
+// running Claude sessions are kept here across a restart (or a crash)
+const harness = new Harness(sockPath, drivers, { cfg, cfgPath, pier, stateFile: join(dirname(cfgPath), 'sessions.json') });
 if (cfg.newProject) {
   const np = { ...cfg.newProject, stateFile: join(dirname(cfgPath), 'new-project-failed.json') };
   const { NewProjectDriver } = await import('./drivers/new-project.js');

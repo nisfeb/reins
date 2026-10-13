@@ -10,6 +10,12 @@ import { DeferredSession } from './deferred.js';
 import type { AgentDescriptor, ShipRequest, Sid } from './envelope.js';
 import { harnessVersion, type HarnessVersion } from './version.js';
 import { UpdateSession, UPDATE_AGENT, type UpdateSessionDeps } from './update.js';
+import { KeptSessions } from './persist.js';
+
+// only Claude Code sessions can be resumed (the SDK's resume option)
+const RESUMABLE = 'claude-code';
+const RESUMED_NOTE = 'resumed after harness restart';
+const INTERRUPTED_NOTE = '; the last turn was interrupted; send a message to continue';
 
 interface Live { sid: Sid; session: DriverSession }
 
@@ -25,10 +31,14 @@ export class Harness {
   private tag: string;
   private version: HarnessVersion | null = null;
   private update: Partial<UpdateSessionDeps>;
+  private kept: KeptSessions;
+  // set by a graceful stop: kept sessions end quietly, to be resumed
+  private stopping = false;
+  private connected: Promise<void>;
 
   constructor(sockPath: string, private drivers: Driver[],
               opts: { reconnectMs?: number; cfg?: Config; cfgPath?: string; pier?: string;
-                      update?: Partial<UpdateSessionDeps> } = {}) {
+                      update?: Partial<UpdateSessionDeps>; stateFile?: string } = {}) {
     this.cfgPath = opts.cfgPath;
     this.update = opts.update ?? {};
     this.tag = holderTag(opts.pier ?? opts.cfg?.pier, sockPath);
@@ -37,7 +47,10 @@ export class Harness {
     this.reporter = new Reporter(
       (kind, body) => this.client.sendEvent({ type: 'report', kind: kind as any, body }),
       opts.cfg ?? loadConfig('/nonexistent'), () => this.sessions.size, { pier: opts.pier });
+    this.kept = new KeptSessions(opts.stateFile);
     this.client.on('connect', () => this.sendHello());
+    // after the hello: resumed sessions start once the ship can hear them
+    this.connected = new Promise(res => this.client.once('connect', () => res()));
     this.client.on('request', (id: string, req: ShipRequest) => this.dispatch(id, req));
     this.client.on('protocol-error', (msg: string) => console.error(`[harness] protocol error: ${msg}`));
     this.client.on('connect-error', (msg: string) => console.error(`[harness] lick socket: ${msg} (retrying)`));
@@ -54,7 +67,9 @@ export class Harness {
     }
     this.version = await harnessVersion();
     this.reporter.start();
-    if (this.fleet) for (const s of await this.fleet.releaseStale()) console.log(`[harness] released stale claim on ${s}`);
+    const keep = new Set(this.kept.all().flatMap(k => (k.fleet ? [k.fleet.who] : [])));
+    if (this.fleet) for (const s of await this.fleet.releaseStale(keep)) console.log(`[harness] released stale claim on ${s}`);
+    this.resumeKept();   // registered now, so the first hello lists them as live
     await this.client.start();
   }
 
@@ -77,6 +92,49 @@ export class Harness {
   fleetSets(): Record<string, string> { return this.fleet?.sets ?? {}; }
 
   liveSids(): Sid[] { return [...this.sessions.values()].map(l => l.sid); }
+
+  // Bring back the Claude sessions a restart interrupted: the same sid,
+  // the SDK resuming its session, a note in the log, no prompt sent. A
+  // fleet set keeps (or re-takes) its claim and is never reset.
+  private resumeKept(): void {
+    for (const k of this.kept.all()) {
+      const key = sidKey(k.sid);
+      const driver = this.agentIndex.get(k.agentId);
+      if (!driver || driver.type !== RESUMABLE || !k.claudeSession || this.sessions.has(key)) {
+        this.kept.remove(key);
+        continue;
+      }
+      const { preamble: _p, env: _e, ...opts } = k.opts;
+      const note = RESUMED_NOTE + (k.inFlight ? INTERRUPTED_NOTE : '');
+      this.kept.update(key, kk => { kk.inFlight = false; });
+      const session = new DeferredSession(this.connected.then(async () => {
+        let held: { set: string; who: string } | null = null;
+        if (k.fleet && this.fleet && await this.fleet.reclaim(k.fleet.set, k.fleet.who)) held = k.fleet;
+        else if (k.fleet) this.kept.update(key, kk => { delete kk.fleet; });
+        return () => {
+          const s = driver.start(k.sid, k.agentId, k.cwd,
+            JSON.stringify({ ...opts, resume: k.claudeSession, ...(held ? { env: { FLEET_WHO: held.who } } : {}) }));
+          queueMicrotask(() => s.events.emit('output', { content: JSON.stringify({ note }) }));
+          if (held) this.releaseOnEnd(s, held.set, held.who);
+          return s;
+        };
+      }));
+      this.sessions.set(key, { sid: k.sid, session });
+      this.attach(k.sid, key, session);
+    }
+  }
+
+  // release a fleet claim when its session ends, but not on a graceful
+  // stop: the session will be resumed holding it
+  private releaseOnEnd(s: DriverSession, set: string, who: string): void {
+    let released = false;
+    s.events.on('status', ({ status }: { status: string }) => {
+      if ((status === 'done' || status === 'failed' || status === 'killed') && !released && !this.stopping) {
+        released = true;
+        void this.fleet?.release(set, who);
+      }
+    });
+  }
 
   private sendHello(): void {
     this.client.sendEvent({
@@ -120,13 +178,15 @@ export class Harness {
           } catch { /* opaque */ }
           const set = this.fleet && typeof opts.project === 'string' ? this.fleet.setFor(opts.project) : null;
           let session: DriverSession;
+          if (driver.type === RESUMABLE) this.kept.put({ sid: req.sid, agentId: req.agentId, cwd: req.cwd, opts, inFlight: false });
           if (set && this.fleet) {
             const fleet = this.fleet;
             const who = fleet.who(req.sid.key);
             session = new DeferredSession(fleet.prepare(set, who).then(({ note, ok }) => () => {
               const env = ok ? { FLEET_WHO: who } : {};
+              if (ok) this.kept.update(key, k => { k.fleet = { set, who }; });
               let released = false;
-              const release = () => { if (ok && !released) { released = true; void fleet.release(set, who); } };
+              const release = () => { if (ok && !released && !this.stopping) { released = true; void fleet.release(set, who); } };
               let s: DriverSession;
               try {
                 s = driver.start(req.sid, req.agentId, req.cwd,
@@ -155,6 +215,7 @@ export class Harness {
             if (live.session.setModel) return live.session.setModel(model.model);
             return this.client.sendEvent({ type: 'output', sid: req.sid, content: NO_MODELS });
           }
+          this.kept.update(key, k => { k.inFlight = true; });
           return live.session.send(req.text, req.images);
         }
         case 'permission': {
@@ -181,8 +242,10 @@ export class Harness {
   }
 
   private attach(sid: Sid, key: string, session: DriverSession): void {
-    session.events.on('output', ({ content }: { content: string }) =>
-      this.client.sendEvent({ type: 'output', sid, content }));
+    session.events.on('output', ({ content }: { content: string }) => {
+      this.client.sendEvent({ type: 'output', sid, content });
+      if (this.kept.get(key)) this.keepFrom(key, content);
+    });
     session.events.on('permission-request',
       ({ reqId, tool, input }: { reqId: string; tool: string; input: string }) =>
         this.client.sendEvent({ type: 'permission-request', sid, reqId, tool, input }));
@@ -190,8 +253,17 @@ export class Harness {
       this.reporter.recordUsage(account, info));
     session.events.on('status',
       ({ status, detail }: { status: 'running' | 'done' | 'failed' | 'killed'; detail: string }) => {
+        const terminal = status === 'done' || status === 'failed' || status === 'killed';
+        // a graceful stop ends kept sessions quietly: they come back on start
+        if (terminal && this.stopping && this.kept.get(key)) {
+          this.sessions.delete(key);
+          session.events.removeAllListeners();
+          return;
+        }
         this.client.sendEvent({ type: 'status', sid, status, detail });
-        if (status === 'done' || status === 'failed' || status === 'killed') {
+        if (status === 'running' && detail.startsWith('turn ')) this.kept.update(key, k => { k.inFlight = false; });
+        if (terminal) {
+          this.kept.remove(key);
           this.sessions.delete(key);
           void this.reporter.sendProjects();
           session.events.removeAllListeners();   // terminal: drop listeners so a misbehaving session can't emit further
@@ -199,7 +271,21 @@ export class Harness {
       });
   }
 
+  // what a kept session's output changes: its SDK session id, mode, model
+  private keepFrom(key: string, content: string): void {
+    let o: any;
+    try { o = JSON.parse(content); } catch { return; }
+    if (!o || typeof o !== 'object') return;
+    if (typeof o.claudeSession === 'string') this.kept.update(key, k => { k.claudeSession = o.claudeSession; });
+    else if (typeof o.mode === 'string') this.kept.update(key, k => { k.opts.permissionMode = o.mode; });
+    else if (typeof o.model === 'string') this.kept.update(key, k => { k.opts.model = o.model; });
+  }
+
+  // A graceful stop (SIGTERM, a harness update): kept Claude sessions are
+  // ended without a terminal status and stay in the state file; others
+  // are killed as before.
   async stop(): Promise<void> {
+    this.stopping = true;
     this.reporter.stop();
     for (const { session } of this.sessions.values()) session.kill();
     await this.client.stop();
