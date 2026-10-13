@@ -905,6 +905,7 @@ private fun EventLine(
             is OutputContent.Subagent -> SubagentLine(c)
             is OutputContent.Mode -> DimLine("· mode: ${modeLabel(c.mode)}")
             is OutputContent.Model -> DimLine("· model: ${modelLabel(c.model)}")
+            is OutputContent.Note -> DimLine("· ${c.text}")
             is OutputContent.Raw -> MessageRow(listOf("Copy" to c.json)) { DimLine("· ${c.json}") }
         }
         is SessionEvent.Status -> DimLine("· ${event.detail.ifBlank { event.status }}")

@@ -671,10 +671,14 @@ class ReinsStore(
             var next = state.copy(log = state.log + (seq to event))
             when (event) {
                 is SessionEvent.PermissionRequest -> next = next.copy(pendingPermission = event)
-                is SessionEvent.Status -> next = next.copy(status = event.status)
+                // any status but running means the harness let go of the session,
+                // and with it any prompt it was waiting on (the SDK asks again)
+                is SessionEvent.Status -> next = next.copy(status = event.status,
+                    pendingPermission = if (event.status == "running") next.pendingPermission else null)
                 is SessionEvent.Output -> when (val c = event.content) {
                     is OutputContent.Mode -> next = next.copy(mode = c.mode)
                     is OutputContent.Model -> next = next.copy(model = c.model)
+                    is OutputContent.Note -> next = next.copy(pendingPermission = null)
                     else -> {}
                 }
                 else -> {}

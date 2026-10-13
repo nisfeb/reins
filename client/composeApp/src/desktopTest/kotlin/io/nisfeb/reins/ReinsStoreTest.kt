@@ -777,4 +777,54 @@ class ReinsStoreTest {
         store.startSession("~fus", "claude-code", "/p", """{"account":"work"}"""); advanceUntilIdle()
         assertEquals("""{"account":"work"}""", feed.pokes.last()["opts"]!!.jsonPrimitive.content)
     }
+
+    @Test
+    fun aFailedSessionTheHarnessResumesIsFollowedAgainWithoutDuplicates() = runTest {
+        var status = "running"
+        val feed = object : FakeFeed() {
+            override suspend fun sessions(): List<SessionSummary> =
+                listOf(SessionSummary(sid, "~tyr", "claude-code", "/w", status, 2))
+        }
+        val store = newStore(feed)
+        store.openExisting(sid)
+        advanceUntilIdle()
+        feed.feed.emit(SessionUpdate(sid, 0, output("before")))
+        feed.feed.emit(SessionUpdate(sid, 1, SessionEvent.Status("failed", "lost on harness restart")))
+        advanceUntilIdle()
+        assertEquals("failed", store.sessions.value[sid]!!.status)
+        assertEquals(0, feed.feed.subscriptionCount.value)
+        // the restarted harness resumed it: the list says running again
+        status = "running"
+        store.refreshSessions()
+        advanceUntilIdle()
+        assertEquals(1, feed.feed.subscriptionCount.value)
+        assertTrue("openSessionFrom(2)" in feed.calls)
+        feed.feed.emit(SessionUpdate(sid, 2, SessionEvent.Status("running", "")))
+        feed.feed.emit(SessionUpdate(sid, 3, SessionEvent.Output(OutputContent.Note("resumed after harness restart"))))
+        advanceUntilIdle()
+        val st = store.sessions.value[sid]!!
+        assertEquals("running", st.status)
+        assertEquals(listOf(0L, 1L, 2L, 3L), st.log.map { it.first })
+        store.dispose()
+    }
+
+    @Test
+    fun aRestartClearsTheOpenPermissionPrompt() = runTest {
+        val feed = FakeFeed()
+        val store = newStore(feed)
+        store.openExisting(sid)
+        advanceUntilIdle()
+        feed.feed.emit(SessionUpdate(sid, 0, SessionEvent.PermissionRequest("perm-1", "Bash", "{}")))
+        advanceUntilIdle()
+        assertEquals("perm-1", store.sessions.value[sid]!!.pendingPermission?.reqId)
+        feed.feed.emit(SessionUpdate(sid, 1, SessionEvent.Status("orphaned", "harness disconnected")))
+        advanceUntilIdle()
+        assertEquals(null, store.sessions.value[sid]!!.pendingPermission)
+        // and a resume note clears one that arrived in between
+        feed.feed.emit(SessionUpdate(sid, 2, SessionEvent.PermissionRequest("perm-2", "Bash", "{}")))
+        feed.feed.emit(SessionUpdate(sid, 3, SessionEvent.Output(OutputContent.Note("resumed after harness restart"))))
+        advanceUntilIdle()
+        assertEquals(null, store.sessions.value[sid]!!.pendingPermission)
+        store.dispose()
+    }
 }

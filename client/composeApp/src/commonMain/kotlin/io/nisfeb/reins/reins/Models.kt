@@ -97,6 +97,8 @@ sealed interface OutputContent {
         val id: String, val type: String, val description: String, val status: String, val activity: String,
         val tokens: Long? = null, val durationMs: Long? = null, val summary: String? = null,
     ) : OutputContent
+    /** A note from the harness about the session itself, `{"note":"..."}` (e.g. resumed after a restart). */
+    data class Note(val text: String) : OutputContent
     /** The model the agent switched to (or started on), `{"model":"..."}`. */
     data class Model(val model: String) : OutputContent
     /** One turn's spend, `{"usage":{inputTokens,outputTokens,cacheRead,costUsd?}}`; summed into the status line. */
