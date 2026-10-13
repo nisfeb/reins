@@ -488,6 +488,23 @@
   !>  %+  lien  caz2
       |=  c=card
       =(c [%pass /sess/~zod/0v2 %agent [~zod %reins] %watch /session/~zod/0v2])
+::  a reload watches an unreachable mirror again, and a granted watch
+::  brings it back to running with a logged "feed restored"
+++  test-unreachable-mirror-restored-on-reload
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  caz=(list card)  bind:m  (do-load reins-agent `!>((state-with-mirror %unreachable)))
+  ;<  ~  bind:m
+    %+  ex-equal  !>(&)
+    !>  %+  lien  caz
+        |=  c=card
+        =(c [%pass /sess/~zod/0v2 %agent [~zod %reins] %watch /session/~zod/0v2])
+  ;<  *  bind:m  (do-agent /sess/~zod/0v2 [~zod %reins] %watch-ack ~)
+  ;<  sav=vase  bind:m  get-save
+  =/  st  ((soft state-now) q.sav)
+  ?~  st  !!
+  (ex-equal !>(`sess-status:sur`%running) !>(status:(~(got by mirrored.u.st) s-sid)))
 ::  a task bound to a LOCAL session that terminally died (harness restart →
 ::  %failed) is re-driven: the tick re-mints a fresh session instead of
 ::  nudging the corpse forever. the saved binding must change.
