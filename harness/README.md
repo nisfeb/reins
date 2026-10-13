@@ -57,7 +57,9 @@ Hermes is a second agent that runs `hermes acp` on OpenRouter, so it costs money
 
 When a session's project maps to a set in `fleet.sets`, the harness uses the hoon-development `fleet` CLI for it. On start it claims the set for the session, then resets the set to its `compiled` snapshot (or the golden one if there is none). The session gets `FLEET_WHO` in its env and a first prompt that names the set, its ships and their ports.
 
-When the session ends, the harness releases the claim. On startup it releases claims held by sessions that are no longer alive (a stale release). The real `fleet claim` takes over a set whatever its holder, so the harness checks the claim file itself. A set held by anyone else is reported busy and left alone: no claim, no reset, and the session still starts with a first output that says so. The harness only releases claims it holds, and never runs `fleet --force`.
+The holder is `reins-<tag>-<session key>`, where the tag names this harness by its pier's ship (a comet cut to its first and last words), so two harnesses on one machine never share holders.
+
+When the session ends, the harness releases the claim. On startup it releases its own stale claims, those whose holder carries its tag; another harness's claims are left alone, and an old-format `reins-<key>` holder is logged, never released. The real `fleet claim` takes over a set whatever its holder, so the harness checks the claim file itself. A set held by anyone else is reported busy and left alone: no claim, no reset, and the session still starts with a first output that says so. The harness only releases claims it holds, and never runs `fleet --force`.
 
 ## Development
 

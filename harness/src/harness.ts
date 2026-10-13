@@ -5,7 +5,7 @@ import { sidKey, NO_MODES, NO_MODELS, modelCommand, type Driver, type DriverSess
 import { Reporter, type RateLimitInfo } from './reporter.js';
 import { addFleetSet, loadConfig, type Config } from './config.js';
 import { basename } from 'node:path';
-import { Fleet } from './fleet.js';
+import { Fleet, holderTag } from './fleet.js';
 import { DeferredSession } from './deferred.js';
 import type { AgentDescriptor, ShipRequest, Sid } from './envelope.js';
 import { harnessVersion, type HarnessVersion } from './version.js';
@@ -22,6 +22,7 @@ export class Harness {
   private fleet: Fleet | null;
 
   private cfgPath?: string;
+  private tag: string;
   private version: HarnessVersion | null = null;
   private update: Partial<UpdateSessionDeps>;
 
@@ -30,8 +31,9 @@ export class Harness {
                       update?: Partial<UpdateSessionDeps> } = {}) {
     this.cfgPath = opts.cfgPath;
     this.update = opts.update ?? {};
+    this.tag = holderTag(opts.pier ?? opts.cfg?.pier, sockPath);
     this.client = new LickClient(sockPath, opts);
-    this.fleet = opts.cfg?.fleet ? new Fleet(opts.cfg.fleet.bin, opts.cfg.fleet.sets) : null;
+    this.fleet = opts.cfg?.fleet ? new Fleet(opts.cfg.fleet.bin, opts.cfg.fleet.sets, undefined, this.tag) : null;
     this.reporter = new Reporter(
       (kind, body) => this.client.sendEvent({ type: 'report', kind: kind as any, body }),
       opts.cfg ?? loadConfig('/nonexistent'), () => this.sessions.size, { pier: opts.pier });
@@ -63,7 +65,7 @@ export class Harness {
       if (this.cfgPath) {
         addFleetSet(this.cfgPath, `${basename(root)}/${name}`, name);
         const fleet = loadConfig(this.cfgPath).fleet;
-        this.fleet = fleet ? new Fleet(fleet.bin, fleet.sets) : null;
+        this.fleet = fleet ? new Fleet(fleet.bin, fleet.sets, undefined, this.tag) : null;
       }
     } catch (e) {
       console.error(`[harness] mapping ${name} to its fleet set failed: ${e}`);
@@ -119,8 +121,8 @@ export class Harness {
           const set = this.fleet && typeof opts.project === 'string' ? this.fleet.setFor(opts.project) : null;
           let session: DriverSession;
           if (set && this.fleet) {
-            const who = `reins-${req.sid.key.replace(/^0v/, '').replace(/\./g, '')}`;
             const fleet = this.fleet;
+            const who = fleet.who(req.sid.key);
             session = new DeferredSession(fleet.prepare(set, who).then(({ note, ok }) => () => {
               const env = ok ? { FLEET_WHO: who } : {};
               let released = false;

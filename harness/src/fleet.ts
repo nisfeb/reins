@@ -2,16 +2,39 @@
 // session, release it after. Never passes --force.
 import { execFile } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
+import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { promisify } from 'node:util';
 
 const run = promisify(execFile);
 export interface FleetSet { set: string; ships: Array<{ ship: string; port: number }> }
 
+// A harness's name in claim holders: its pier's ship, a comet cut to its
+// first and last words (~a-b-c-d--e-f-g-h → a-h), only [a-z0-9-]; without a
+// pier, a hash of its socket path. Two harnesses on one machine get two names.
+export function holderTag(pier?: string, sock?: string): string {
+  const name = pier ? basename(pier.replace(/\/+$/, '')).replace(/^~/, '').toLowerCase() : '';
+  const short = name.includes('--') ? `${name.split('-')[0]}-${name.split('-').at(-1)}` : name;
+  const safe = short.replace(/[^a-z0-9-]/g, '').replace(/^-+|-+$/g, '');
+  return safe || `h${createHash('sha256').update(sock ?? '').digest('hex').slice(0, 8)}`;
+}
+
+// a holder in the format before holder tags: reins-<key>
+const OLD_HOLDER = /^reins-[0-9a-v]+$/;
+
 export class Fleet {
+  // every claim this harness makes is held as reins-<tag>-<key>
+  readonly prefix: string;
+
   constructor(private bin: string, readonly sets: Record<string, string>,
-              private home: string = process.env.FLEET_HOME ?? join(homedir(), 'fleet')) {}
+              private home: string = process.env.FLEET_HOME ?? join(homedir(), 'fleet'),
+              tag: string = holderTag()) {
+    this.prefix = `reins-${tag}-`;
+  }
+
+  // the holder for a session: CLI and filesystem safe
+  who(sidKey: string): string { return this.prefix + sidKey.replace(/^0v/, '').replace(/\./g, ''); }
 
   // A mapped set counts only if it has been built here: sets.conf is shared
   // between machines, but a set's snapshots live in this machine's
@@ -73,7 +96,9 @@ export class Fleet {
     for (const set of files) {
       if (!ours.has(set)) continue;
       const holder = this.holder(set);
-      if (holder?.startsWith('reins-')) { await this.release(set, holder); out.push(set); }
+      if (holder?.startsWith(this.prefix)) { await this.release(set, holder); out.push(set); }
+      // a pre-tag holder may be another harness's live session: never ours to drop
+      else if (holder && OLD_HOLDER.test(holder)) console.log(`[harness] fleet set ${set} held by ${holder} (old format); left alone`);
     }
     return out;
   }

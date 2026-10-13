@@ -43,16 +43,6 @@ test('a busy set is reported and never reset or forced', async () => {
   assert.equal(readFileSync(join(s.home, 'claims', 'reins'), 'utf8').trim(), 'orrery-3');
 });
 
-test('releases stale reins claims on startup', async () => {
-  const s = stub();
-  writeFileSync(join(s.home, 'claims', 'reins'), 'reins-old\n');
-  writeFileSync(join(s.home, 'claims', 'other'), 'orrery-3\n');
-  const f = new Fleet(s.bin, { a: 'reins', b: 'other' }, s.home);
-  assert.deepEqual(await f.releaseStale(), ['reins']);
-  assert.ok(!existsSync(join(s.home, 'claims', 'reins')));
-  assert.ok(existsSync(join(s.home, 'claims', 'other')));
-});
-
 test('a failed reset releases the claim and says reset failed', async () => {
   const s = stub({ resetFails: true });
   const r = await new Fleet(s.bin, {}, s.home).prepare('reins', 'reins-abc');
@@ -78,4 +68,33 @@ test('release leaves a claim that someone else took over', async () => {
   await f.release('reins', 'reins-abc');
   assert.ok(!s.log().some(l => l.startsWith('release')));
   assert.equal(readFileSync(join(s.home, 'claims', 'reins'), 'utf8').trim(), 'orrery-3');
+});
+
+test('holderTag names the harness by its pier, short and filesystem safe', async () => {
+  const { holderTag } = await import('../src/fleet.js');
+  assert.equal(holderTag('/home/u/piers/lodnyd-bonrev-ramhex-simsup--mintuc-malrev-nomfer-daplyd'), 'lodnyd-daplyd');
+  assert.equal(holderTag('/home/u/piers/zod/'), 'zod');
+  assert.equal(holderTag('/p/~sampel-palnet'), 'sampel-palnet');
+  assert.equal(holderTag('/p/We ird!'), 'weird');
+  const a = holderTag(undefined, '/tmp/a/reins.sock');
+  assert.match(a, /^h[0-9a-f]{8}$/);
+  assert.notEqual(a, holderTag(undefined, '/tmp/b/reins.sock'));
+});
+
+test('claims carry this harness\'s identity', () => {
+  const s = stub();
+  const f = new Fleet(s.bin, {}, s.home, 'zod');
+  assert.equal(f.who('0v1.abcde.fghij'), 'reins-zod-1abcdefghij');
+});
+
+test('startup releases only our own stale claims; another harness\'s and old-format ones survive', async () => {
+  const s = stub();
+  writeFileSync(join(s.home, 'claims', 'reins'), 'reins-zod-old\n');     // ours
+  writeFileSync(join(s.home, 'claims', 'mud'), 'reins-tyr-live\n');      // another harness on this machine
+  writeFileSync(join(s.home, 'claims', 'legacy'), 'reins-abc12\n');      // old format: logged, kept
+  writeFileSync(join(s.home, 'claims', 'other'), 'orrery-3\n');
+  const f = new Fleet(s.bin, { a: 'reins', b: 'mud', c: 'legacy', d: 'other' }, s.home, 'zod');
+  assert.deepEqual(await f.releaseStale(), ['reins']);
+  assert.ok(!existsSync(join(s.home, 'claims', 'reins')));
+  for (const set of ['mud', 'legacy', 'other']) assert.ok(existsSync(join(s.home, 'claims', set)), set);
 });

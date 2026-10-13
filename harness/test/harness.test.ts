@@ -147,7 +147,7 @@ async function fleetSetup(drivers: Driver[], o: Parameters<typeof stub>[0] = {})
   process.env.FLEET_HOME = s.home;
   const ship = new FakeShip();
   await ship.listen();
-  const harness = new Harness(ship.sockPath, drivers, { reconnectMs: 50, cfg });
+  const harness = new Harness(ship.sockPath, drivers, { reconnectMs: 50, cfg, pier: '/piers/zod' });
   await harness.start();
   await sleep(150);
   return { s, ship, harness, done: async () => { delete process.env.FLEET_HOME; await harness.stop(); await ship.close(); } };
@@ -174,7 +174,7 @@ test('driver gets FLEET_WHO and the fleet note as preamble', async () => {
   const f = await fleetSetup([r.d]);
   f.ship.sendReq('r1', fleetStart);
   await sleep(200);
-  assert.equal(r.seen[0].env.FLEET_WHO, 'reins-9');
+  assert.equal(r.seen[0].env.FLEET_WHO, 'reins-zod-9');
   assert.match(r.seen[0].preamble, /fleet set reins:/);
   await f.done();
 });
@@ -201,16 +201,18 @@ test('kill while prepare runs releases the claim afterwards', async () => {
   await f.done();
 });
 
-test('start releases stale reins claims', async () => {
+test('start releases our own stale claims, not another harness\'s', async () => {
   const s = stub();
-  writeFileSync(join(s.home, 'claims', 'reins'), 'reins-old\n');
-  const cfg = { ...loadConfig('/nonexistent'), fleet: { bin: s.bin, sets: { 'personal/reins': 'reins' } } };
+  writeFileSync(join(s.home, 'claims', 'reins'), 'reins-zod-old\n');
+  writeFileSync(join(s.home, 'claims', 'mud'), 'reins-tyr-live\n');
+  const cfg = { ...loadConfig('/nonexistent'), fleet: { bin: s.bin, sets: { 'personal/reins': 'reins', 'p/mud': 'mud' } } };
   process.env.FLEET_HOME = s.home;
   const ship = new FakeShip();
   await ship.listen();
-  const harness = new Harness(ship.sockPath, [new EchoDriver()], { reconnectMs: 50, cfg });
+  const harness = new Harness(ship.sockPath, [new EchoDriver()], { reconnectMs: 50, cfg, pier: '/piers/zod' });
   await harness.start();
   assert.ok(!existsSync(join(s.home, 'claims', 'reins')));
+  assert.ok(existsSync(join(s.home, 'claims', 'mud')));
   delete process.env.FLEET_HOME;
   await harness.stop(); await ship.close();
 });
