@@ -28,6 +28,24 @@ test('pierMb reads du -sm; 0 without a pier or on failure', async () => {
   assert.equal(await pierMb('/p', runner({}).run), 0);
 });
 
+test('pierMb measures the pier a ~/piers symlink points at, not the link', async () => {
+  const { mkdtempSync, writeFileSync, symlinkSync, rmSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+  const dir = mkdtempSync(join(tmpdir(), 'reins-pier-'));
+  try {
+    const real = join(dir, 'real-pier');
+    (await import('node:fs')).mkdirSync(real);
+    writeFileSync(join(real, 'loom'), Buffer.alloc(3 * 1024 * 1024, 1));
+    const link = join(dir, 'piers-link');
+    symlinkSync(real, link);
+    // du on the link itself reports the link, about nothing
+    assert.ok(await pierMb(link) >= 3, 'the size of what the link points at');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('cometStatus is what systemctl prints, even on a non-zero exit; empty without systemctl', async () => {
   assert.equal(await cometStatus(runner({ systemctl: { stdout: 'active\n' } }).run), 'active');
   assert.equal(await cometStatus(runner({ systemctl: { stdout: 'inactive\n', code: 3 } }).run), 'inactive');

@@ -3,6 +3,7 @@ import { cpus, loadavg, totalmem, freemem, homedir } from 'node:os';
 import { readFileSync, readdirSync, statfsSync, existsSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
 import { execFile } from 'node:child_process';
+import { realpath } from 'node:fs/promises';
 import { promisify } from 'node:util';
 
 const execFileP = promisify(execFile);
@@ -21,11 +22,14 @@ export type Run = (cmd: string, args: string[], opts?: { timeout?: number; cwd?:
 export const runFile: Run = (cmd, args, opts = {}) =>
   execFileP(cmd, args, { encoding: 'utf8', timeout: opts.timeout ?? 30_000, cwd: opts.cwd, env: opts.env });
 
-// The pier's size in MB from du; 0 without a pier or when du fails.
+// The pier's size in MB from du; 0 without a pier or when du fails. A pier
+// is often reached through a ~/piers symlink, which du would measure as
+// itself (about nothing), so the real path is measured.
 export async function pierMb(pier: string | undefined, run: Run = runFile): Promise<number> {
   if (!pier) return 0;
   try {
-    const { stdout } = await run('du', ['-sm', pier], { timeout: 60_000 });
+    const real = await realpath(pier).catch(() => pier);
+    const { stdout } = await run('du', ['-sm', real], { timeout: 60_000 });
     return Number.parseInt(stdout, 10) || 0;
   } catch { return 0; }
 }
