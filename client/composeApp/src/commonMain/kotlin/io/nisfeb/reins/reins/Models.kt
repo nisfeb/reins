@@ -27,13 +27,21 @@ data class Health(
 }
 
 /**
+ * One health-history sample the controller took (5 minutes apart, about
+ * a day kept): [at] unix seconds, free disk and memory in MB, [usage] the
+ * machine's highest five-hour Claude use in percent, null when unknown.
+ */
+data class Sample(val at: Long, val diskFreeMb: Long, val memFreeMb: Long, val usage: Long?)
+
+/**
  * A device the controller can reach. From `/x/devices`; [health] null until
  * it reports, [protocol] (its desk's) and [harnessVersion] null until known
- * or from an older desk.
+ * or from an older desk, [history] oldest first, empty from an older desk.
  */
 data class Device(
     val ship: String, val online: Boolean, val harness: String, val health: Health? = null,
     val protocol: Long? = null, val harnessVersion: HarnessVersion? = null,
+    val history: List<Sample> = emptyList(),
 )
 
 /**
@@ -43,6 +51,7 @@ data class Device(
 data class DeviceInfo(
     val devices: List<Device>, val self: Health? = null,
     val protocol: Long? = null, val selfHarness: HarnessVersion? = null,
+    val selfHistory: List<Sample> = emptyList(),
 )
 
 /** An agent advertised by a harness. From `/x/inventory`. */

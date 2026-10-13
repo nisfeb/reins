@@ -559,6 +559,7 @@ private fun LoggedIn(
             capsOf = { ship -> io.nisfeb.reins.reins.capsLine(io.nisfeb.reins.reins.claudeCaps(inventoryByShip[ship])) },
             selfHealth = selfHealth,
             selfHarness = deviceInfo?.selfHarness,
+            selfHistory = deviceInfo?.selfHistory.orEmpty(),
             versionLine = "client $CLIENT_VERSION · protocol $CLIENT_PROTOCOL · ship protocol ${deviceInfo?.protocol ?: "?"}",
             versionWarnings = deviceInfo?.let { versionWarnings(ourPatp, it) }.orEmpty(),
             onRefresh = { store.refreshDevices() },

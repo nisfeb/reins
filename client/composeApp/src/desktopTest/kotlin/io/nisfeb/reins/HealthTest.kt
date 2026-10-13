@@ -17,6 +17,9 @@ import io.nisfeb.reins.reins.healthStatus
 import io.nisfeb.reins.reins.noticeText
 import io.nisfeb.reins.reins.parseDeviceInfo
 import io.nisfeb.reins.reins.parseDevices
+import io.nisfeb.reins.reins.Sample
+import io.nisfeb.reins.reins.sparkFractions
+import io.nisfeb.reins.reins.sparkSeries
 import io.nisfeb.reins.urbit.MemoryPrefs
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -175,5 +178,43 @@ class HealthTest {
         assertEquals(1, got.size)
         job.cancel()
         store.dispose()
+    }
+
+    @Test
+    fun historyParsesFromDevicesAndSelf() {
+        val el = Json.parseToJsonElement(
+            """{"devices":[{"ship":"~nec","online":true,"harness":"up",
+               "history":[[1000,2000,900,null],[1300,1900,800,42],["bad"]]}],
+               "self":{"ship":"~zod","history":[[1000,5,6,7]]}}""",
+        )
+        val info = parseDeviceInfo(el)
+        assertEquals(
+            listOf(Sample(1000, 2000, 900, null), Sample(1300, 1900, 800, 42)),
+            info.devices.single().history,
+        )
+        assertEquals(listOf(Sample(1000, 5, 6, 7)), info.selfHistory)
+    }
+
+    @Test
+    fun anOlderShipHasNoHistory() {
+        val old = parseDeviceInfo(Json.parseToJsonElement("""{"devices":[{"ship":"~nec","online":true,"harness":"up"}]}"""))
+        assertEquals(emptyList(), old.devices.single().history)
+        assertEquals(emptyList(), old.selfHistory)
+    }
+
+    @Test
+    fun sparkFractionsSpanMinToMax() {
+        assertEquals(listOf(0f, 0.5f, 1f), sparkFractions(listOf(10, 15, 20)))
+        assertEquals(listOf(0.5f, 0.5f), sparkFractions(listOf(7, 7)))
+        assertEquals(emptyList(), sparkFractions(listOf(7)))
+    }
+
+    @Test
+    fun sparkSeriesShowsClaudeOnlyWhenKnown() {
+        val h = listOf(Sample(1, 100, 10, null), Sample(2, 90, 20, null))
+        assertEquals(listOf("disk" to listOf(100L, 90L), "mem" to listOf(10L, 20L)), sparkSeries(h))
+        val u = listOf(Sample(1, 100, 10, 30), Sample(2, 90, 20, null), Sample(3, 80, 30, 50))
+        assertEquals("claude" to listOf(30L, 50L), sparkSeries(u).last())
+        assertEquals(emptyList(), sparkSeries(h.take(1)))
     }
 }

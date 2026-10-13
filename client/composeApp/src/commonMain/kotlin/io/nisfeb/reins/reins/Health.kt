@@ -51,6 +51,24 @@ fun healthLine(h: Health): String = buildList {
     if (h.comet.isNotBlank()) add("comet ${h.comet}")
 }.joinToString(" · ")
 
+/**
+ * A machine's sparklines from its [history]: disk and memory free, and its
+ * Claude usage when any sample knows it. A series needs two points.
+ */
+fun sparkSeries(history: List<Sample>): List<Pair<String, List<Long>>> = listOf(
+    "disk" to history.map { it.diskFreeMb },
+    "mem" to history.map { it.memFreeMb },
+    "claude" to history.mapNotNull { it.usage },
+).filter { it.second.size >= 2 }
+
+/** Each value's place between the series' min (0) and max (1); a flat series sits at 0.5. */
+fun sparkFractions(values: List<Long>): List<Float> {
+    if (values.size < 2) return emptyList()
+    val lo = values.min()
+    val span = values.max() - lo
+    return values.map { if (span == 0L) 0.5f else (it - lo).toFloat() / span }
+}
+
 /** A load average with two decimals, locale-free: 2.79. */
 private fun loadText(load: Double): String {
     val hundredths = kotlin.math.round(load.coerceAtLeast(0.0) * 100).toLong()

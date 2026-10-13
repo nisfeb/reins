@@ -50,6 +50,14 @@ import io.nisfeb.reins.reins.HarnessVersion
 import io.nisfeb.reins.reins.HealthLevel
 import io.nisfeb.reins.reins.HealthStatus
 import io.nisfeb.reins.reins.healthLine
+import io.nisfeb.reins.reins.Sample
+import io.nisfeb.reins.reins.sparkFractions
+import io.nisfeb.reins.reins.sparkSeries
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import io.nisfeb.reins.reins.healthStatus
 import io.nisfeb.reins.reins.SessionSummary
 import androidx.compose.material3.Tab
@@ -89,6 +97,8 @@ fun DevicesScreen(
     onRefreshSessions: () -> Unit = {},
     /** This ship's own machine health, for the "this machine" row. */
     selfHealth: Health? = null,
+    /** This ship's own health history (about a day), for its sparklines. */
+    selfHistory: List<Sample> = emptyList(),
     /** This ship's harness version, for the "this machine" row. */
     selfHarness: HarnessVersion? = null,
     /** "client 0.2.0 · ship protocol 9", shown under the tabs. */
@@ -224,6 +234,7 @@ fun DevicesScreen(
                         ourPatp = ourPatp,
                         agents = localAgents,
                         health = selfHealth,
+                        history = selfHistory,
                         version = selfHarness,
                         caps = capsOf(ourPatp),
                         onClick = { onSelectDevice(ourPatp) },
@@ -239,11 +250,12 @@ fun DevicesScreen(
 
 @Composable
 private fun LocalDeviceRow(
-    ourPatp: String, agents: List<AgentDesc>?, health: Health?, version: HarnessVersion?, caps: String?, onClick: () -> Unit,
+    ourPatp: String, agents: List<AgentDesc>?, health: Health?, history: List<Sample>, version: HarnessVersion?, caps: String?, onClick: () -> Unit,
 ) {
     val harness = if (agents != null) "up" else "unknown"
     MachineCard(
         ship = ourPatp, detail = "this machine", harness = harness, health = health, version = version,
+        history = history,
         status = healthStatus(true, harness, health, System.currentTimeMillis() / 1000),
         onClick = onClick, caps = caps,
     )
@@ -253,7 +265,7 @@ private fun LocalDeviceRow(
 private fun DeviceRow(device: Device, caps: String? = null, onClick: () -> Unit) {
     MachineCard(
         ship = device.ship, detail = null, harness = device.harness, health = device.health,
-        version = device.harnessVersion,
+        version = device.harnessVersion, history = device.history,
         status = healthStatus(device.online, device.harness, device.health, System.currentTimeMillis() / 1000),
         onClick = onClick, caps = caps,
     )
@@ -265,6 +277,7 @@ private fun MachineCard(
     ship: String, detail: String?, harness: String, health: Health?, status: HealthStatus, onClick: () -> Unit,
     version: HarnessVersion? = null,
     caps: String? = null,
+    history: List<Sample> = emptyList(),
 ) {
     Card(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
@@ -284,6 +297,7 @@ private fun MachineCard(
                     modifier = Modifier.padding(start = 24.dp, top = 6.dp),
                 )
             }
+            HistorySparks(history)
             // the machine's Claude spend against its daily cost cap
             caps?.let {
                 Text(it, style = MaterialTheme.typography.labelSmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace),
@@ -306,6 +320,43 @@ private fun MachineCard(
                 )
             }
         }
+    }
+}
+
+/** A machine's last day of disk, memory and Claude usage as small sparklines; nothing without history. */
+@Composable
+private fun HistorySparks(history: List<Sample>) {
+    val series = sparkSeries(history)
+    if (series.isEmpty()) return
+    Row(
+        modifier = Modifier.padding(start = 24.dp, top = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        series.forEach { (label, values) ->
+            Text(
+                label, style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Sparkline(values, Modifier.width(56.dp).height(14.dp).semantics { contentDescription = "$label sparkline" })
+        }
+    }
+}
+
+/** A line through [values], lowest at the bottom, highest at the top. */
+@Composable
+private fun Sparkline(values: List<Long>, modifier: Modifier) {
+    val color = MaterialTheme.colorScheme.primary
+    val fr = sparkFractions(values)
+    Canvas(modifier) {
+        if (fr.size < 2) return@Canvas
+        val dx = size.width / (fr.size - 1)
+        val path = Path()
+        fr.forEachIndexed { i, f ->
+            val p = Offset(i * dx, size.height * (1 - f))
+            if (i == 0) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y)
+        }
+        drawPath(path, color, style = Stroke(width = 1.5.dp.toPx()))
     }
 }
 
