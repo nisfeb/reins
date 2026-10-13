@@ -21,13 +21,15 @@ export interface UpdateDeps {
 export interface UpdateResult { ok: boolean; restart: boolean; detail: string }
 
 const short = (sha: string) => sha.slice(0, 7);
+// git must never wait on a prompt: no credential prompt, ssh in batch mode
+const GIT_ENV = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' };
 const plural = (n: number) => `${n} session${n === 1 ? '' : 's'} running`;
 
 export async function updateHarness(force: boolean, d: UpdateDeps): Promise<UpdateResult> {
   const run = d.run ?? runFile;
   const say = d.say ?? (() => {});
   const git = (args: string[], timeout = 30_000) =>
-    run('git', ['-C', d.checkout, ...args], { timeout }).then(r => r.stdout.trim());
+    run('git', ['-C', d.checkout, ...args], { timeout, env: GIT_ENV }).then(r => r.stdout.trim());
   const fail = (detail: string): UpdateResult => ({ ok: false, restart: false, detail });
 
   const busy = d.busy();
@@ -35,6 +37,9 @@ export async function updateHarness(force: boolean, d: UpdateDeps): Promise<Upda
   if (busy > 0) say(`${plural(busy)}; forced, they end with the restart`);
 
   try {
+    let branch = '';
+    try { branch = await git(['symbolic-ref', '--short', 'HEAD']); } catch { branch = '(detached)'; }
+    if (branch !== 'master') return fail(`${d.checkout} is on branch ${branch}, not master; refused`);
     if (await git(['status', '--porcelain', '--untracked-files=no'])) {
       return fail(`${d.checkout} has uncommitted changes; the working tree must be clean`);
     }
@@ -51,15 +56,19 @@ export async function updateHarness(force: boolean, d: UpdateDeps): Promise<Upda
     try { await git(['diff', '--quiet', old, target, '--', lock]); }
     catch (e: any) { if (e?.code === 1) lockChanged = true; else throw e; }
 
-    say(`fast-forwarding ${short(old)} → ${short(target)}`);
-    await git(['merge', '--ff-only', 'origin/master'], 60_000);
-
+    // decide on npm before touching the checkout: no npm, no merge
     if (lockChanged) {
       try { await run('npm', ['--version'], { timeout: 30_000 }); }
       catch (e: any) {
         if (e?.code === 'ENOENT') return fail('dependencies changed; npm missing');
         throw e;
       }
+    }
+
+    say(`fast-forwarding ${short(old)} → ${short(target)}`);
+    await git(['merge', '--ff-only', 'origin/master'], 60_000);
+
+    if (lockChanged) {
       say('dependencies changed: npm ci');
       await run('npm', ['ci'], { cwd: d.harnessDir, timeout: 600_000 });
     }

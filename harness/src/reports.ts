@@ -16,10 +16,10 @@ export interface MachineReport {
 export interface HealthExtras { pierMb: number; uptimeS: number; comet: string }
 
 // Runs a program with no shell; rejects on a non-zero exit like execFile.
-export type Run = (cmd: string, args: string[], opts?: { timeout?: number; cwd?: string })
+export type Run = (cmd: string, args: string[], opts?: { timeout?: number; cwd?: string; env?: NodeJS.ProcessEnv })
   => Promise<{ stdout: string; stderr?: string }>;
 export const runFile: Run = (cmd, args, opts = {}) =>
-  execFileP(cmd, args, { encoding: 'utf8', timeout: opts.timeout ?? 30_000, cwd: opts.cwd });
+  execFileP(cmd, args, { encoding: 'utf8', timeout: opts.timeout ?? 30_000, cwd: opts.cwd, env: opts.env });
 
 // The pier's size in MB from du; 0 without a pier or when du fails.
 export async function pierMb(pier: string | undefined, run: Run = runFile): Promise<number> {

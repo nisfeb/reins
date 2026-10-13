@@ -103,10 +103,11 @@ test('running sessions refuse unless forced', async () => {
   assert.equal(forced.restart, true);
 });
 
-test('a changed package-lock with no npm merges but stops before the restart', async () => {
+test('a changed package-lock with no npm is refused before merging', async () => {
   const r = repos();
   commit(r.dev, 'harness/package-lock.json', '{"v":2}\n', 'deps');
   git(r.dev, 'push', '-q', 'origin', 'master');
+  const before = git(r.checkout, 'rev-parse', 'HEAD');
   const run: Run = async (cmd, args, o) => {
     if (cmd === 'npm') throw Object.assign(new Error('spawn npm ENOENT'), { code: 'ENOENT' });
     return runFile(cmd, args, o);
@@ -115,6 +116,30 @@ test('a changed package-lock with no npm merges but stops before the restart', a
   assert.equal(res.ok, false);
   assert.equal(res.restart, false);
   assert.equal(res.detail, 'dependencies changed; npm missing');
+  assert.equal(git(r.checkout, 'rev-parse', 'HEAD'), before);
+});
+
+test('a checkout not on master is refused', async () => {
+  const r = repos();
+  git(r.checkout, 'checkout', '-q', '-b', 'side');
+  const calls: string[] = [];
+  const run: Run = async (cmd, args, o) => { calls.push(args.join(' ')); return runFile(cmd, args, o); };
+  const res = await updateHarness(false, deps(r, { run }).d);
+  assert.equal(res.ok, false);
+  assert.match(res.detail, /on branch side, not master/);
+  assert.ok(!calls.some(c => c.includes('fetch')), calls.join('\n'));
+});
+
+test('git never prompts: no terminal prompt, ssh in batch mode', async () => {
+  const r = repos();
+  const envs: Array<NodeJS.ProcessEnv | undefined> = [];
+  const run: Run = async (cmd, args, o) => { if (cmd === 'git') envs.push(o?.env); return runFile(cmd, args, o); };
+  await updateHarness(false, deps(r, { run }).d);
+  assert.ok(envs.length > 0);
+  for (const e of envs) {
+    assert.equal(e?.GIT_TERMINAL_PROMPT, '0');
+    assert.equal(e?.GIT_SSH_COMMAND, 'ssh -o BatchMode=yes');
+  }
 });
 
 test('a changed package-lock runs npm ci in the harness directory when npm exists', async () => {
