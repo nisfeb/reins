@@ -468,7 +468,10 @@ fun parseDispatch(el: JsonElement?): Dispatch {
 fun startOpts(
     account: String?, project: String?, model: String?, resume: String?,
     permissionMode: String? = null,
+    /** A line-mode shell: the harness opens one only when asked in so many words. */
+    shell: Boolean = false,
 ): String = buildJsonObject {
+    if (shell) put("shell", true)
     account?.let { put("account", it) }
     project?.let { put("project", it) }
     model?.let { put("model", it) }

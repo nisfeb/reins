@@ -58,12 +58,15 @@ class ShellTest {
     @Test
     fun newSessionOffersTheShellOnlyOnMachinesThatAdvertiseIt() = runComposeUiTest {
         var started: Pair<String, String>? = null
-        setContent { NewSessionScreen(d, {}, { host, agent, _, _ -> started = host to agent }, {}, shellMachines = setOf("~nec")) }
+        var opts = ""
+        setContent { NewSessionScreen(d, {}, { host, agent, _, o -> started = host to agent; opts = o }, {}, shellMachines = setOf("~nec")) }
         onNodeWithText("personal/p").performClick()
         onNodeWithText("Shell (runs commands as you)").assertDoesNotExist()   // ~bus is picked first
         onNodeWithText("~nec", substring = true).performClick()
         onNodeWithText("Shell (runs commands as you)").performClick()
         onNodeWithText("Start").performClick()
         assertEquals("~nec" to "shell", started)
+        // the harness opens a shell only when asked for one in so many words
+        assertEquals("true", (kotlinx.serialization.json.Json.parseToJsonElement(opts) as kotlinx.serialization.json.JsonObject)["shell"].toString())
     }
 }

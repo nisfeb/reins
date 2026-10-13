@@ -192,7 +192,7 @@ fun NewSessionScreen(
             Button(enabled = m != null, onClick = {
                 if (m == null) return@Button
                 if (useHermes) confirm = spend
-                else if (useShell) { onProjectUsed(p.name); onStart(m.ship, "shell", m.path, startOpts(null, p.name, null, null)) }
+                else if (useShell) { onProjectUsed(p.name); onStart(m.ship, "shell", m.path, startOpts(null, p.name, null, null, shell = true)) }
                 else { onProjectUsed(p.name); onStart(m.ship, "claude-code", m.path, startOpts(account, p.name, model.takeIf { it != "default" }, null, mode)) }
             }) { Text("Start") }
         }
