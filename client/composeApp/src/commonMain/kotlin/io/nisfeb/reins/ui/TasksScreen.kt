@@ -404,6 +404,10 @@ private fun TaskHostControl(
             color = if (armed) TermAccent else TermDim,
             style = MaterialTheme.typography.bodySmall,
         )
+        // what the ship says went wrong designating the host or moving tasks
+        (taskHost?.problems.orEmpty() + taskHost?.unmoved.orEmpty().map { "not moved: $it" }).forEach {
+            Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        }
         Row(
             modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
             verticalAlignment = Alignment.CenterVertically,

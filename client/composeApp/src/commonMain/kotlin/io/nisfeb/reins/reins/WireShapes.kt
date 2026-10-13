@@ -413,7 +413,12 @@ fun parseTaskUpdate(el: JsonElement): TaskUpdate? {
 /** Parse `/x/task-host`: `{"host":…|null,"tick":…|null}`. Both null on malformed. */
 fun parseTaskHost(el: JsonElement): TaskHost {
     val o = el.obj() ?: return TaskHost(null, null)
-    return TaskHost(o["host"].asStr(), o["tick"].asStr(), o["nextTick"].asLong())
+    val problems = (o["problems"] as? JsonArray)?.mapNotNull { it.asStr() } ?: emptyList()
+    val unmoved = (o["unmoved"] as? JsonArray)?.mapNotNull { u ->
+        val m = u.obj() ?: return@mapNotNull null
+        "${m["item"].asStr() ?: m["id"].asStr() ?: "?"} → ${m["to"].asStr() ?: "?"}: ${m["why"].asStr() ?: "moving"}"
+    } ?: emptyList()
+    return TaskHost(o["host"].asStr(), o["tick"].asStr(), o["nextTick"].asLong(), problems, unmoved)
 }
 
 // ---------------------------------------------------------------------------
