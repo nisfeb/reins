@@ -282,7 +282,14 @@ private fun LoggedIn(
     }
     // Android back walks the app's own stack; only home lets it leave the app.
     // Screens with steps of their own (New session's project pick) handle it first.
-    PlatformBackHandler(enabled = afterBack(backStack) != null) { pop() }
+    // the system back, too, puts the keyboard away before the screen goes
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    PlatformBackHandler(enabled = afterBack(backStack) != null) {
+        keyboard?.hide()
+        focusManager.clearFocus(force = true)
+        pop()
+    }
     // a fresh session raises the keyboard once; popping back to it later does not
     androidx.compose.runtime.LaunchedEffect(screen) {
         val settled = screen.settled()

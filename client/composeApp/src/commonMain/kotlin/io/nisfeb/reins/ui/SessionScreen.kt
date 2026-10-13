@@ -358,6 +358,16 @@ fun SessionScreen(
         following = true
     }
 
+    // Back puts the keyboard away and lets go of the composer first, so the
+    // keyboard's inset animation never plays over the screen underneath.
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    fun leave() {
+        keyboard?.hide()
+        focusManager.clearFocus(force = true)
+        onBack()
+    }
+
     // a brief "text 120%" when the size changes
     var scaleToast by remember { mutableStateOf<String?>(null) }
     var shownScale by remember { mutableStateOf(textScale) }
@@ -398,7 +408,7 @@ fun SessionScreen(
                     }
                   }
                 },
-                navigationIcon = { TextButton(onClick = onBack) { Text("Back") } },
+                navigationIcon = { TextButton(onClick = ::leave) { Text("Back") } },
                 actions = {
                     state.model?.let { ModelChip(it) { m -> send("/model $m", emptyList()) } }
                     state.mode?.let { ModeChip(it, onSetMode) }

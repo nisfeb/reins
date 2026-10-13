@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      The window behind the Compose UI. Navigation inside the app is one
+      activity swapping screens, so no window animation belongs to it: none
+      plays, and nothing of an old frame lingers over the new one. The
+      night variant keeps a dark window behind talon's dark theme.
+    -->
+    <style name="Theme.Reins" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:windowActivityTransitions">false</item>
+        <item name="android:windowContentTransitions">false</item>
+    </style>
+</resources>
