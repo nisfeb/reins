@@ -70,6 +70,8 @@ fun NewSessionScreen(
     /** Open on this project (matched by its last path part) and machine, e.g. one just made. */
     preselectProject: String? = null,
     preselectShip: String? = null,
+    /** Machines whose harness offers the line-mode shell (opted in on that machine). */
+    shellMachines: Set<String> = emptySet(),
 ) {
     var query by remember { mutableStateOf("") }
     val searchFocus = remember { FocusRequester() }
@@ -81,6 +83,7 @@ fun NewSessionScreen(
     var machine by remember { mutableStateOf<MachineRank?>(null) }
     var account by remember { mutableStateOf<String?>(null) }
     var hermes by remember { mutableStateOf(false) }
+    var shell by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<HermesSpend?>(null) }
     var preselected by remember { mutableStateOf(false) }
     // back from a picked project returns to the project list, as the Back button does
@@ -148,13 +151,15 @@ fun NewSessionScreen(
             Spacer(Modifier.height(12.dp))
             Text("Agent", style = MaterialTheme.typography.titleSmall)
             val spend = dispatch.hermes.firstOrNull { it.ship == machine?.ship }
-            val useHermes = hermes && spend != null
-            ChoiceRow(!useHermes, "Claude Code") { hermes = false }
+            val useShell = shell && machine?.ship in shellMachines
+            val useHermes = hermes && spend != null && !useShell
+            ChoiceRow(!useHermes && !useShell, "Claude Code") { hermes = false; shell = false }
             if (spend != null) {
                 val label = spend.todayCents?.let { "Hermes (OpenRouter, ${dollars(it)} today)" } ?: "Hermes (OpenRouter, costs money)"
-                ChoiceRow(useHermes, label) { hermes = true }
+                ChoiceRow(useHermes, label) { hermes = true; shell = false }
             }
-            if (!useHermes) {
+            if (machine?.ship in shellMachines) ChoiceRow(useShell, "Shell (runs commands as you)") { shell = true; hermes = false }
+            if (!useHermes && !useShell) {
                 Spacer(Modifier.height(12.dp))
                 Text("Account", style = MaterialTheme.typography.titleSmall)
                 dispatch.accounts.forEach { a ->
@@ -187,6 +192,7 @@ fun NewSessionScreen(
             Button(enabled = m != null, onClick = {
                 if (m == null) return@Button
                 if (useHermes) confirm = spend
+                else if (useShell) { onProjectUsed(p.name); onStart(m.ship, "shell", m.path, startOpts(null, p.name, null, null)) }
                 else { onProjectUsed(p.name); onStart(m.ship, "claude-code", m.path, startOpts(account, p.name, model.takeIf { it != "default" }, null, mode)) }
             }) { Text("Start") }
         }

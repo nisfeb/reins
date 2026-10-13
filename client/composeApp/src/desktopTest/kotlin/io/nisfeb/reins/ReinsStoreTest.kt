@@ -165,9 +165,9 @@ class ReinsStoreTest {
         val store = newStore(FakeFeed())
         val sid = store.startSession("~bus", "claude-code", "/work/x", startOpts("work", "p/x", "opus", null))
         advanceUntilIdle()
-        assertEquals(StartInfo("~bus", "/work/x", "work", "p/x", model = "opus"), store.startInfo.value[sid])
+        assertEquals(StartInfo("~bus", "/work/x", "work", "p/x", model = "opus", agent = "claude-code"), store.startInfo.value[sid])
         val bare = store.startSession("~bus", "a1", "/tmp")
-        assertEquals(StartInfo("~bus", "/tmp", null, null), store.startInfo.value[bare])
+        assertEquals(StartInfo("~bus", "/tmp", null, null, agent = "a1"), store.startInfo.value[bare])
         store.dispose()
     }
 
@@ -1072,6 +1072,22 @@ class ReinsStoreTest {
         now += 61_000
         store.refreshInventoryIfStale("~nec"); advanceUntilIdle()
         assertEquals(listOf<String?>("~nec", "~bus", "~nec"), asked)
+        store.dispose()
+    }
+
+    @Test
+    fun aLogTheShipHasTrimmedStartsAtItsOldestEntry() = runTest {
+        val feed = FakeFeed()
+        // a shell session: the ship keeps only entries from seq 50 on
+        feed.logResponse = { from -> (maxOf(from, 50L)..52L).map { LogEntry(it, output("e$it")) } }
+        val store = newStore(feed)
+        store.startSession("~bus", "shell", "/tmp")
+        advanceUntilIdle()
+        feed.feed.emit(SessionUpdate(sid, 53L, output("e53")))
+        advanceUntilIdle()
+        val st = store.sessions.value[sid]!!
+        assertEquals((50L..53L).toList(), st.log.map { it.first })
+        assertNull(st.error)
         store.dispose()
     }
 }

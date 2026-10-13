@@ -522,8 +522,15 @@ private fun LoggedIn(
             },
         )
         }
-        is Screen.NewSession -> NewSessionScreen(
+        is Screen.NewSession -> run {
+            androidx.compose.runtime.LaunchedEffect(dispatch) {
+                dispatch?.projects?.flatMap { pc -> pc.machines.map { it.ship } }?.distinct()
+                    ?.forEach { store.refreshInventory(if (it == ourPatp) null else it) }
+            }
+            NewSessionScreen(
             dispatch = dispatch,
+            // the shell is offered where a machine's harness advertises it
+            shellMachines = inventoryByShip.filterValues { a -> a.any { it.type == "shell" } }.keys,
             onRefresh = { store.refreshDispatch() },
             onStart = { host, agentId, cwd, opts ->
                 val sid = store.startSession(host, agentId, cwd, opts)
@@ -540,7 +547,7 @@ private fun LoggedIn(
             onNewProject = { push(Screen.NewProject) },
             preselectProject = s.project,
             preselectShip = s.ship,
-        )
+        ) }
         is Screen.FleetUpdate -> {
             androidx.compose.runtime.LaunchedEffect(Unit) { store.refreshDevices(); store.refreshSessions() }
             // the plan as it stands, until a run starts; then the one it runs
@@ -691,6 +698,7 @@ private fun LoggedIn(
             val resumeId = st?.let { resumeOffer(info, it.status, it.log) }
             val summary = summaries.firstOrNull { it.sid == s.sid }
             SessionScreen(
+                shell = (summary?.agentId ?: startInfo[s.sid]?.agent) == "shell",
                 title = sessionProject(summary?.project, startInfo[s.sid]?.project, summary?.cwd ?: info?.cwd ?: "", s.title),
                 subtitle = sessionSubtitle(summary?.agentId, s.host, info?.account, st?.model ?: info?.model),
                 state = st ?: SessionUiState(),

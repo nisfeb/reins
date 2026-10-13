@@ -267,6 +267,8 @@ fun SessionScreen(
     onRetryStart: (() -> Unit)? = null,
     /** Shown before the title: the connection pip. */
     statusPip: @Composable () -> Unit = {},
+    /** A line-mode shell session: a red SHELL badge by the title. */
+    shell: Boolean = false,
     /** Hand the session off to another machine or account, from its details sheet; null hides it. */
     onHandoff: (() -> Unit)? = null,
     /** The session's machine's spend against its daily cost cap, e.g. "$1.23 of $5.00 today"; null without one. */
@@ -453,6 +455,10 @@ fun SessionScreen(
                 title = {
                   Row(verticalAlignment = Alignment.CenterVertically) {
                     statusPip()
+                    if (shell) Text("SHELL", Modifier.padding(horizontal = 6.dp)
+                        .background(MaterialTheme.colorScheme.error, androidx.compose.foundation.shape.RoundedCornerShape(4.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                        color = MaterialTheme.colorScheme.onError, style = MaterialTheme.typography.labelSmall)
                     var showDetails by remember { mutableStateOf(false) }
                     if (showDetails && details != null) {
                         val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
@@ -1132,6 +1138,10 @@ private fun EventLine(
                 }
             } else DimLine("· ${c.text}")
             is OutputContent.Raw -> MessageRow(listOf("Copy" to c.json)) { DimLine("· ${c.json}") }
+            is OutputContent.Shell -> MessageRow(listOf("Copy" to c.text)) {
+                Text(c.text.removeSuffix("\n"), style = MaterialTheme.typography.bodySmall.copy(
+                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace))
+            }
             is OutputContent.Commands -> {} // feeds the slash menu
         }
         is SessionEvent.Status -> DimLine("· ${event.detail.ifBlank { event.status }}")

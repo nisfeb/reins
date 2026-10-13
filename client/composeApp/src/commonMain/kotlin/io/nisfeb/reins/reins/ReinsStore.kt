@@ -135,6 +135,7 @@ data class StartInfo(
     val host: String, val cwd: String, val account: String?, val project: String?,
     val mode: String? = null,
     val model: String? = null,
+    val agent: String? = null,
 )
 
 /** The Claude session id to resume, only when the start is known and the session is dead. */
@@ -388,7 +389,7 @@ class ReinsStore(
         _startInfo.value = _startInfo.value +
             (sid to StartInfo(
                 host, cwd, o?.get("account").asStr(), o?.get("project").asStr(),
-                o?.get("permissionMode").asStr(), o?.get("model").asStr(),
+                o?.get("permissionMode").asStr(), o?.get("model").asStr(), agentId,
             ))
         _sessions.value = _sessions.value + (sid to SessionUiState())
         val command = startSession(sid, agentId, cwd, opts)
@@ -528,7 +529,9 @@ class ReinsStore(
 
     /** Apply every logged entry from [nextExpected] on that is contiguous. */
     private suspend fun catchUp(sid: Sid) {
-        for (e in feed.sessionLog(sid, nextExpected[sid] ?: 0L).sortedBy { it.seq }) {
+        val entries = feed.sessionLog(sid, nextExpected[sid] ?: 0L).sortedBy { it.seq }
+        skipTrimmed(sid, entries)
+        for (e in entries) {
             val exp = nextExpected[sid] ?: 0L
             if (e.seq < exp) continue
             if (e.seq > exp) break
@@ -982,13 +985,25 @@ class ReinsStore(
      * Capped to avoid an infinite loop if the host keeps returning a still-gapped
      * log (e.g. entries genuinely pruned); on exhaustion we log and give up.
      */
+    /**
+     * The ship answers a log read with every entry it has from the asked seq
+     * on, so one that starts later has dropped the older ones (a shell
+     * session keeps only its tail): carry on from its oldest. True on a skip.
+     */
+    private fun skipTrimmed(sid: Sid, entries: List<LogEntry>): Boolean {
+        val first = entries.firstOrNull()?.seq ?: return false
+        if (first <= (nextExpected[sid] ?: 0L)) return false
+        nextExpected[sid] = first
+        return true
+    }
+
     private suspend fun backfill(sid: Sid, from: Long, target: Long) {
         var attempts = 0
         while ((nextExpected[sid] ?: 0L) < target && attempts < MAX_BACKFILL_ATTEMPTS) {
             attempts++
             val cur = nextExpected[sid] ?: 0L
             val entries = feed.sessionLog(sid, cur).sortedBy { it.seq }
-            var progressed = false
+            var progressed = skipTrimmed(sid, entries)
             for (e in entries) {
                 val exp = nextExpected[sid] ?: 0L
                 if (e.seq < exp) continue

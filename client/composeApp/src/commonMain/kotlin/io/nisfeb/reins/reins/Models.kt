@@ -109,6 +109,8 @@ sealed interface OutputContent {
         val id: String, val ok: Boolean, val text: String, val truncated: Boolean,
         val diff: String? = null, val diffTruncated: Boolean = false,
     ) : OutputContent
+    /** A line-mode shell's output, `{"shell":"..."}`: plain text, shown as it is. */
+    data class Shell(val text: String) : OutputContent
     data class Raw(val json: String) : OutputContent
     /**
      * Every slash command the session has, `{"commands":[name | {name,description}]}`,

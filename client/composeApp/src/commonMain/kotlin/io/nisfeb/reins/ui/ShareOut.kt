@@ -38,6 +38,7 @@ fun sessionMarkdown(title: String, details: List<DetailRow>, log: List<Pair<Long
                 is OutputContent.Mode -> parts += "_mode: ${c.mode}_"
                 is OutputContent.Model -> parts += "_model: ${modelLabelText(c.model)}_"
                 is OutputContent.Note -> parts += "_${c.text}_"
+                is OutputContent.Shell -> parts += "```\n${c.text.trimEnd()}\n```"
                 is OutputContent.Subagent -> if (c.status != "running") parts += "_${subagentLine(c)}_"
                 is OutputContent.ToolResult, is OutputContent.Usage, is OutputContent.Raw, is OutputContent.Commands -> {}
             }

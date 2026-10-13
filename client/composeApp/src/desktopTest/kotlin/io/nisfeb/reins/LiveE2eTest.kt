@@ -375,6 +375,7 @@ class LiveE2eTest {
                         is OutputContent.Subagent -> "agent ${c.description}"
                         is OutputContent.Model -> "model ${c.model}"
                         is OutputContent.Note -> c.text
+                        is OutputContent.Shell -> c.text
                         is OutputContent.Commands -> "commands ${c.commands.joinToString { it.name }}"
                     }
                     if (text.contains(needle)) text else null
