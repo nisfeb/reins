@@ -9,7 +9,7 @@
 //   handoff-copy    the same on one machine, between two accounts
 import { EventEmitter } from 'node:events';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import type { DriverSession } from './driver.js';
 import type { Account } from './config.js';
@@ -19,31 +19,45 @@ export const HANDOFF_IMPORT = 'handoff-import';
 export const HANDOFF_COPY = 'handoff-copy';
 export const HANDOFF_AGENTS = new Set([HANDOFF_EXPORT, HANDOFF_IMPORT, HANDOFF_COPY]);
 export const HANDOFF_MAX_BYTES = 20 * 1024 * 1024;
-const CHUNK_CHARS = 192 * 1024;   // base64 characters per turn
+export const CHUNK_CHARS = 192 * 1024;   // base64 characters per turn
+// the bundle of a capped transcript: its files base64'd in JSON, plus room for names
+const BUNDLE_MAX = Math.ceil((HANDOFF_MAX_BYTES * 4) / 3) + 64 * 1024;
+// the most chunks such a bundle can need
+const MAX_CHUNKS = Math.ceil((BUNDLE_MAX * 4) / 3 / CHUNK_CHARS) + 1;
 
 /** Claude Code's project directory name for a cwd: every non-alphanumeric a dash. */
 export function projectSlug(cwd: string): string { return cwd.replace(/[^a-zA-Z0-9]/g, '-'); }
 
-export interface Bundle { files: { rel: string; data: string }[] }   // data: utf8 text
+// data: the file's bytes, base64 (a .jsonl is translated after decoding)
+export interface Bundle { files: { rel: string; data: string }[] }
 
-function walk(dir: string, base: string, out: { rel: string; data: string }[]) {
+const ID = /^[\w-]+$/;
+
+// every path is lstat'd: a symlink is never followed out of the account dir
+function isLink(p: string): boolean { try { return lstatSync(p).isSymbolicLink(); } catch { return false; } }
+
+function walk(dir: string, base: string, out: { rel: string; abs: string }[]) {
   for (const name of readdirSync(dir)) {
     const p = join(dir, name);
-    if (statSync(p).isDirectory()) walk(p, base, out);
-    else out.push({ rel: relative(base, p), data: readFileSync(p, 'utf8') });
+    const st = lstatSync(p);
+    if (st.isSymbolicLink()) continue;
+    if (st.isDirectory()) walk(p, base, out);
+    else if (st.isFile()) out.push({ rel: relative(base, p), abs: p });
   }
 }
 
-/** A session's transcript and its sidecar directory, from an account dir. */
+/** A session's transcript and its sidecar directory, from an account dir; sizes are checked before anything is read. */
 export function readBundle(configDir: string, cwd: string, claudeSession: string): Bundle {
-  if (!/^[\w-]+$/.test(claudeSession)) throw new Error(`bad session id ${claudeSession}`);
+  if (!ID.test(claudeSession)) throw new Error(`bad session id ${claudeSession}`);
   const proj = join(configDir, 'projects', projectSlug(cwd));
   const main = join(proj, `${claudeSession}.jsonl`);
-  if (!existsSync(main)) throw new Error(`no transcript ${main}`);
-  const files = [{ rel: `${claudeSession}.jsonl`, data: readFileSync(main, 'utf8') }];
+  if (!existsSync(main) || isLink(main) || isLink(proj)) throw new Error(`no transcript ${main}`);
+  const found = [{ rel: `${claudeSession}.jsonl`, abs: main }];
   const side = join(proj, claudeSession);
-  if (existsSync(side) && statSync(side).isDirectory()) walk(side, proj, files);
-  return { files };
+  if (existsSync(side) && !isLink(side) && lstatSync(side).isDirectory()) walk(side, proj, found);
+  const total = found.reduce((n, f) => n + lstatSync(f.abs).size, 0);
+  if (total > HANDOFF_MAX_BYTES) throw new Error(`transcript too large to hand off (${total} bytes, cap ${HANDOFF_MAX_BYTES})`);
+  return { files: found.map(f => ({ rel: f.rel, data: readFileSync(f.abs).toString('base64') })) };
 }
 
 /** Each JSON line's cwd moved from [from] to [to], where it was [from]. */
@@ -59,14 +73,48 @@ function translate(text: string, from: string, to: string): string {
   }).join('\n');
 }
 
-/** Write [b] under an account dir for project [cwd]; files count. Paths never leave the project dir. */
-export function writeBundle(b: Bundle, configDir: string, cwd: string, srcCwd: string): number {
+/** The session id an existing transcript names in its lines, if any. */
+function sessionOf(path: string): string | null {
+  for (const line of readFileSync(path, 'utf8').split('\n')) {
+    try { const o = JSON.parse(line); if (typeof o?.sessionId === 'string') return o.sessionId; } catch { /* next */ }
+  }
+  return null;
+}
+
+/**
+ * Write [b] under an account dir for project [cwd]; files count. Only the
+ * session's own transcript and its directory are written, through no
+ * symlink; an existing transcript of the same session is kept as .bak.
+ */
+export function writeBundle(b: Bundle, configDir: string, cwd: string, srcCwd: string, claudeSession: string): number {
+  if (!ID.test(claudeSession)) throw new Error(`bad session id ${claudeSession}`);
   const proj = join(configDir, 'projects', projectSlug(cwd));
   for (const f of b.files) {
+    const norm = relative(proj, join(proj, f.rel));
+    if (norm !== `${claudeSession}.jsonl` && !norm.startsWith(`${claudeSession}/`)) throw new Error(`${f.rel} is not part of session ${claudeSession}`);
+  }
+  // no symlink anywhere from the account dir down to where a file lands
+  const checkLinks = (p: string) => {
+    let cur = configDir;
+    for (const seg of relative(configDir, p).split('/')) {
+      cur = join(cur, seg);
+      if (isLink(cur)) throw new Error(`refused: ${cur} is a symlink`);
+    }
+  };
+  const main = join(proj, `${claudeSession}.jsonl`);
+  checkLinks(main);
+  if (existsSync(main)) {
+    const had = sessionOf(main);
+    if (had && had !== claudeSession) throw new Error(`refused: ${main} holds another session (${had})`);
+    copyFileSync(main, `${main}.bak`);
+  }
+  for (const f of b.files) {
     const p = join(proj, f.rel);
-    if (relative(proj, p).startsWith('..')) throw new Error(`bad path ${f.rel}`);
+    checkLinks(p);
     mkdirSync(dirname(p), { recursive: true });
-    writeFileSync(p, f.rel.endsWith('.jsonl') ? translate(f.data, srcCwd, cwd) : f.data, { mode: 0o600 });
+    checkLinks(p);
+    const bytes = Buffer.from(f.data, 'base64');
+    writeFileSync(p, f.rel.endsWith('.jsonl') ? translate(bytes.toString('utf8'), srcCwd, cwd) : bytes, { mode: 0o600 });
   }
   return b.files.length;
 }
@@ -101,7 +149,8 @@ abstract class OneShot implements DriverSession {
     this.events.emit('status', { status, detail });
   }
   protected dir(accounts: Account[], id: unknown): string {
-    const a = accounts.find(x => x.id === id);
+    // no account named means the first configured one, as a Claude session does
+    const a = (typeof id === 'string' && id) ? accounts.find(x => x.id === id) : accounts[0];
     if (!a) throw new Error(`unknown account ${String(id)}`);
     return a.configDir;
   }
@@ -119,7 +168,7 @@ export class ExportSession extends OneShot {
       this.events.emit('status', { status: 'running', detail: 'reading the transcript' });
       try {
         const data = Buffer.from(JSON.stringify(readBundle(this.dir(accounts, o.account), String(o.cwd ?? ''), String(o.claudeSession ?? ''))));
-        if (data.length > HANDOFF_MAX_BYTES) throw new Error(`transcript too large to hand off (${data.length} bytes, cap ${HANDOFF_MAX_BYTES})`);
+        if (data.length > BUNDLE_MAX) throw new Error(`transcript too large to hand off (${data.length} bytes bundled)`);
         const { pieces, sha256 } = chunk(data, size);
         pieces.forEach((data, i) => this.out({ handoffChunk: { i, n: pieces.length, data } }));
         this.out({ handoffReady: { n: pieces.length, sha256, bytes: data.length } });
@@ -138,7 +187,10 @@ export class ImportSession extends OneShot {
     this.pieces = new Array(Math.max(0, Number(this.o.n) || 0)).fill(undefined);
     const cwd = String(this.o.cwd ?? '');
     this.refusal = !cwd || !existsSync(cwd) ? `project missing on this machine: ${cwd}`
-      : !this.pieces.length ? 'no chunks expected' : null;
+      : !this.pieces.length ? 'no chunks expected'
+      : this.pieces.length > MAX_CHUNKS ? `too many chunks (${this.pieces.length}, at most ${MAX_CHUNKS})`
+      : !ID.test(String(this.o.claudeSession ?? '')) ? 'bad session id' : null;
+    if (this.refusal) this.pieces = [];
     queueMicrotask(() => {
       if (this.refusal) return this.end('failed', this.refusal);
       if (!this.over) this.events.emit('status', { status: 'running', detail: `waiting for ${this.pieces.length} chunks` });
@@ -149,13 +201,16 @@ export class ImportSession extends OneShot {
   private next = 0;
   send(text: string): void {
     if (this.over || this.refusal || this.next >= this.pieces.length) return;
-    this.pieces[this.next++] = text.trim();
+    const piece = text.trim();
+    if (piece.length > CHUNK_CHARS) return this.end('failed', `chunk too long (${piece.length} characters); nothing written`);
+    this.pieces[this.next++] = piece;
     if (this.next < this.pieces.length) return;
     const data = joinChunks(this.pieces, String(this.o.sha256 ?? ''));
     if (!data) return this.end('failed', 'the transcript failed its checksum; nothing written');
+    if (data.length > BUNDLE_MAX) return this.end('failed', 'transcript too large; nothing written');
     try {
       const files = writeBundle(JSON.parse(data.toString('utf8')), this.dir(this.accounts, this.o.account),
-        String(this.o.cwd), String(this.o.srcCwd ?? this.o.cwd));
+        String(this.o.cwd), String(this.o.srcCwd ?? this.o.cwd), String(this.o.claudeSession));
       this.out({ handoffImported: { files } });
       this.end('done', `wrote ${files} files`);
     } catch (e: any) { this.end('failed', e?.message ?? String(e)); }
@@ -171,7 +226,7 @@ export class CopySession extends OneShot {
       try {
         const cwd = String(o.cwd ?? '');
         const b = readBundle(this.dir(accounts, o.fromAccount), cwd, String(o.claudeSession ?? ''));
-        const files = writeBundle(b, this.dir(accounts, o.toAccount), cwd, cwd);
+        const files = writeBundle(b, this.dir(accounts, o.toAccount), cwd, cwd, String(o.claudeSession ?? ''));
         this.out({ handoffImported: { files } });
         this.end('done', `copied ${files} files`);
       } catch (e: any) { this.end('failed', e?.message ?? String(e)); }

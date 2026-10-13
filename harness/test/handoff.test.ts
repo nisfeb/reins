@@ -44,7 +44,7 @@ test('a bundle carries the transcript and its subagents, and lands under the tar
   assert.deepEqual(b.files.map(f => f.rel).sort(), [`${SID}.jsonl`, `${SID}/subagents/agent-a1.jsonl`]);
   const dst = tmp();
   const cwd = tmp();   // the project checkout on the target, at another path
-  const n = writeBundle(b, dst, cwd, '/w/a/reins');
+  const n = writeBundle(b, dst, cwd, '/w/a/reins', SID);
   assert.equal(n, 2);
   const lines = readFileSync(join(dst, 'projects', projectSlug(cwd), `${SID}.jsonl`), 'utf8').trim().split('\n').map(l => JSON.parse(l));
   assert.deepEqual(lines.map(l => l.cwd), [cwd, cwd]);
@@ -145,4 +145,82 @@ test('the harness routes the handoff agents, which are not in its inventory', as
   const hello = evs.find(e => e.type === 'hello');
   assert.ok(!hello.agents.some((a: any) => a.id.startsWith('handoff')));
   await harness.stop(); await ship.close();
+});
+
+// -- review fixes --
+import { symlinkSync, writeFileSync as wfs } from 'node:fs';
+import { CHUNK_CHARS } from '../src/handoff.js';
+
+test('import writes only the session transcript and its own directory', () => {
+  const dst = tmp(); const cwd = tmp();
+  for (const rel of ['other.jsonl', `${SID}-x.jsonl`, '../escape.jsonl', `x/${SID}.jsonl`]) {
+    assert.throws(() => writeBundle({ files: [{ rel, data: Buffer.from('{}').toString('base64') }] }, dst, cwd, cwd, SID), /not part of/, rel);
+  }
+  assert.throws(() => writeBundle({ files: [] }, dst, cwd, cwd, '../bad'), /bad session id/);
+});
+
+test('symlinks are refused on import and skipped on export', () => {
+  const cwd = '/w/a/reins';
+  const src = account(cwd);
+  const proj = join(src, 'projects', projectSlug(cwd));
+  const secret = join(tmp(), 'secret.txt'); wfs(secret, 'top secret');
+  symlinkSync(secret, join(proj, SID, 'subagents', 'link.jsonl'));
+  const b = readBundle(src, cwd, SID);
+  assert.ok(!b.files.some(f => f.rel.endsWith('link.jsonl')));
+  // a target whose project dir is a symlink is refused
+  const dst = tmp(); const tcwd = tmp();
+  mkdirSync(join(dst, 'projects'), { recursive: true });
+  symlinkSync(tmp(), join(dst, 'projects', projectSlug(tcwd)));
+  assert.throws(() => writeBundle(b, dst, tcwd, cwd, SID), /symlink/);
+});
+
+test('an existing transcript is only replaced when it is the same session, and is backed up first', () => {
+  const cwd = tmp();
+  const src = account(cwd, [{ type: 'user', cwd, sessionId: SID, message: 'new' }]);
+  const b = readBundle(src, cwd, SID);
+  const dst = account(cwd, [{ type: 'user', cwd, sessionId: SID, message: 'old' }]);
+  writeBundle(b, dst, cwd, cwd, SID);
+  const main = join(dst, 'projects', projectSlug(cwd), `${SID}.jsonl`);
+  assert.match(readFileSync(main, 'utf8'), /new/);
+  assert.match(readFileSync(`${main}.bak`, 'utf8'), /old/);
+  const other = account(cwd, [{ type: 'user', cwd, sessionId: 'someone-else', message: 'theirs' }]);
+  assert.throws(() => writeBundle(b, other, cwd, cwd, SID), /another session/);
+});
+
+test('export checks the size before reading, import caps chunk count, size and length', async () => {
+  const big = account('/w/b');
+  wfs(join(big, 'projects', projectSlug('/w/b'), SID, 'subagents', 'huge.jsonl'), Buffer.alloc(HANDOFF_MAX_BYTES + 1, 32));
+  const s = new ExportSession(JSON.stringify({ account: 'a', cwd: '/w/b', claudeSession: SID }), [{ id: 'a', configDir: big }]);
+  const r = collect(s); await sleep(100);
+  assert.match(r.st.at(-1).detail, /too large/);
+  assert.ok(!r.outs.some(o => o.handoffChunk));
+  const cwd = tmp();
+  const tooMany = new ImportSession(JSON.stringify({ account: 'a', cwd, claudeSession: SID, n: 10_000, sha256: 'x' }), [{ id: 'a', configDir: tmp() }]);
+  const r2 = collect(tooMany); await sleep(30);
+  assert.match(r2.st.at(-1).detail, /too many chunks/);
+  const one = new ImportSession(JSON.stringify({ account: 'a', cwd, claudeSession: SID, n: 1, sha256: 'x' }), [{ id: 'a', configDir: tmp() }]);
+  const r3 = collect(one); await sleep(10);
+  one.send('A'.repeat(CHUNK_CHARS + 1));
+  await sleep(10);
+  assert.match(r3.st.at(-1).detail, /chunk too long/);
+});
+
+test('an empty account means the first configured one', async () => {
+  const cwd = tmp();
+  const from = account(cwd); const to = tmp();
+  const s = new CopySession(JSON.stringify({ fromAccount: '', toAccount: 'claude2', cwd, claudeSession: SID }),
+    [{ id: 'claude1', configDir: from }, { id: 'claude2', configDir: to }]);
+  const r = collect(s); await sleep(30);
+  assert.equal(r.st.at(-1).status, 'done');
+});
+
+test('sidecar files travel as bytes', () => {
+  const cwd = '/w/a/reins';
+  const src = account(cwd);
+  const bin = Buffer.from([0xff, 0xfe, 0x00, 0x80]);
+  wfs(join(src, 'projects', projectSlug(cwd), SID, 'blob.bin'), bin);
+  const b = readBundle(src, cwd, SID);
+  const dst = tmp(); const tcwd = tmp();
+  writeBundle(b, dst, tcwd, cwd, SID);
+  assert.deepEqual(readFileSync(join(dst, 'projects', projectSlug(tcwd), SID, 'blob.bin')), bin);
 });
