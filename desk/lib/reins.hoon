@@ -1088,6 +1088,22 @@
 ::  +helper-agent: a pseudo-agent that is not a coding session: a handoff
 ::  (whose turns carry a transcript), new-project or update-harness
 ::
+::  +kept-event: an event as a session's log keeps it. a handoff's
+::  transcript bytes are relayed live but never kept: an export chunk
+::  keeps only its i and n, and an import's turns (all chunks) keep no text
+::
+++  kept-event
+  |=  [agent=@ta e=event:reins]
+  ^-  event:reins
+  ?.  =((end [3 8] agent) 'handoff-')  e
+  ?.  ?=(%output -.e)  e
+  ?:  (is-user-turn content.e)  [%output (user-turn 'handoff chunk (not kept)' 0)]
+  =/  j  (de:json:html content.e)
+  ?.  ?=([~ %o *] j)  e
+  =/  c  (~(get by p.u.j) 'handoffChunk')
+  ?.  ?=([~ %o *] c)  e
+  =/  ix  (skim ~(tap by p.u.c) |=([k=@t *] |(=('i' k) =('n' k))))
+  [%output (en:json:html [%o (~(put by p.u.j) 'handoffChunk' [%o (malt ix)])])]
 ++  helper-agent
   |=  a=@ta
   ^-  ?

@@ -793,7 +793,7 @@
     finished.u.cur
   =/  new=session:reins
     %_  u.cur
-      log       (keep-log agent-id.u.cur [[seq e] log.u.cur])
+      log       (keep-log agent-id.u.cur [[seq (kept-event:lib agent-id.u.cur e)] log.u.cur])
       next-seq  +(seq)
       finished  fin
       status    next
@@ -1222,7 +1222,7 @@
       (slog 'reins: seq gap on mirror' ~)
   =/  new=session:reins
     %_  u.cur
-      log       (keep-log agent-id.u.cur [[seq.upd event.upd] log.u.cur])
+      log       (keep-log agent-id.u.cur [[seq.upd (kept-event:lib agent-id.u.cur event.upd)] log.u.cur])
       next-seq  +(seq.upd)
       status    (revived status.u.cur event.upd)
     ==

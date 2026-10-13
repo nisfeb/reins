@@ -2253,4 +2253,95 @@
   ;<  sav=vase  bind:m  get-save
   ;<  caz3=(list card)  bind:m  (do-load reins-agent `sav)
   (ex-equal !>(&) !>((lien caz3 watches-tick-nec)))
+::  transcript bytes never stay in a ship's log (v0.2.13)
+::
+++  holds-secret
+  |=  t=@t
+  ^-  ?
+  ?=(^ (find "c2VjcmV0" (trip t)))
+::  does a log hold the secret in any of its outputs?
+++  log-holds-secret
+  |=  l=(list [@ud event:sur])
+  ^-  ?
+  %+  lien  l
+  |=  [* e=event:sur]
+  ?.  ?=(%output -.e)  |
+  (holds-secret content.e)
+::  did a fact carry it live?
+++  fact-holds-secret
+  |=  caz=(list card)
+  ^-  ?
+  %+  lien  caz
+  |=  c=card
+  ?.  ?=([%give %fact * %reins-update *] c)  |
+  =/  u  !<(update:sur q.cage.p.c)
+  ?.  ?=(%output -.event.u)  |
+  (holds-secret content.event.u)
+++  chunk  '{"handoffChunk":{"i":0,"n":2,"data":"c2VjcmV0"}}'
+::  the export's chunks reach subscribers live; its log keeps only i and n
+++  test-export-chunks-are-relayed-not-logged
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m
+    (do-poke %reins-do !>(`do:sur`[~zod %start-session s-sid ~.handoff-export '/tmp' '{}']))
+  ;<  caz=(list card)  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid chunk)])
+  ;<  ~  bind:m  (ex-equal !>(&) !>((fact-holds-secret caz)))
+  ;<  sav=vase  bind:m  get-save
+  =/  l  log:(~(got by hosted:(saved sav)) s-sid)
+  ;<  ~  bind:m  (ex-equal !>(|) !>((log-holds-secret l)))
+  ::  the stub keeps its place and says which chunk it was
+  ;<  ~  bind:m  (ex-equal !>(1) !>((lent l)))
+  =/  e  ;;([%output content=@t] +:(snag 0 l))
+  (ex-equal !>(`(unit json)`(de:json:html '{"handoffChunk":{"i":0,"n":2}}')) !>((de:json:html content.e)))
+::  the import's chunk turns go to the harness but are not logged as turns
+++  test-import-chunk-turns-are-not-logged
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m
+    (do-poke %reins-do !>(`do:sur`[~zod %start-session s-sid ~.handoff-import '/tmp' '{}']))
+  ;<  caz=(list card)  bind:m  (do-poke %reins-do !>(`do:sur`[~zod %send-turn s-sid 'c2VjcmV0' ~]))
+  ;<  ~  bind:m  (ex-equal !>(&) !>((fact-holds-secret caz)))
+  ::  the harness still gets the chunk
+  ;<  ~  bind:m
+    %+  ex-equal  !>(&)
+    !>  %+  lien  caz
+        |=  c=card
+        ?.  ?=([%pass * %arvo %l %spit *] c)  |
+        (holds-secret ;;(@t +>+>+>+:;;([%pass * %arvo %l %spit * * @t] c)))
+  ;<  sav=vase  bind:m  get-save
+  (ex-equal !>(|) !>((log-holds-secret log:(~(got by hosted:(saved sav)) s-sid))))
+::  a controller's mirror relays them and keeps none either
+++  test-mirrored-chunks-are-relayed-not-logged
+  =/  r=sid:sur  [~zod `@uv`0v9]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m
+    (do-poke %reins-do !>(`do:sur`[~nec %start-session r ~.handoff-export '/tmp' '{}']))
+  ;<  caz=(list card)  bind:m
+    (do-agent /sess/~zod/0v9 [~nec %reins] %fact %reins-update !>(`update:sur`[r 0 %output chunk]))
+  ;<  ~  bind:m  (ex-equal !>(&) !>((fact-holds-secret caz)))
+  ;<  caz2=(list card)  bind:m
+    (do-agent /sess/~zod/0v9 [~nec %reins] %fact %reins-update !>(`update:sur`[r 1 %output (user-turn:lib 'c2VjcmV0' 0)]))
+  ;<  ~  bind:m  (ex-equal !>(&) !>((fact-holds-secret caz2)))
+  ;<  sav=vase  bind:m  get-save
+  =/  l  log:(~(got by mirrored:(saved sav)) r)
+  ;<  ~  bind:m  (ex-equal !>(2) !>((lent l)))
+  (ex-equal !>(|) !>((log-holds-secret l)))
+::  other sessions log their outputs as they are
+++  test-other-sessions-log-chunks-as-they-are
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid chunk)])
+  ;<  sav=vase  bind:m  get-save
+  (ex-equal !>(&) !>((log-holds-secret log:(~(got by hosted:(saved sav)) s-sid))))
 --
