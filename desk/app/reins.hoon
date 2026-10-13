@@ -646,7 +646,7 @@
     ?.  ?=(%poke-ack -.sign)  `this
     ?~  p.sign  `this
     =/  txt  (nack-text:hc p.sign)
-    ?^  (find "no such task" txt)  `this
+    ?:  (lien (fall p.sign ~) |=(t=tank ?=(^ (find "no such task" ~(ram re t)))))  `this
     =/  why  (crip "a moved task ({(trip i.t.wire)}) is still on its old host: {txt}")
     %-  (slog leaf+"reins: {(trip why)}" ~)
     `this(task-notes (add-note:hc (slaw %uv i.t.wire) why))
@@ -1741,6 +1741,9 @@
     [(emit-task [%snapshot task.u.mv])]~
   =.  moves  (~(del by moves) id)
   =.  task-notes  (skip task-notes |=([* i=(unit task-id:reins) *] =(i `id)))
+  ::  it is on our host now: mirror it at once, so a switch before its
+  ::  fact arrives still finds it
+  =?  tasks  =(task-host `who)  (~(put by tasks) id task.u.mv)
   ?~  from.u.mv  `state
   [~[(drop-card u.from.u.mv id)] state]
 ::  +handle-designate: a controller makes us task host (keeping whether we

@@ -2808,4 +2808,29 @@
   =/  p  (~(get by (json-obj res)) 'problems')
   ?>  ?=([~ %a [%s *] *] p)
   (ex-equal !>(&) !>(?=(^ (find "stand down" (trip p.i.p.u.p)))))
+::  a task the new host took is in our mirror at once: switching back
+::  before its fact arrives brings it home (rehearsal, re-designate mid move)
+++  test-a-moved-task-is-mirrored-at-once
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m  (do-poke %reins-admin !>(`admin:sur`[%set-task-host `~nec]))
+  ;<  *  bind:m  (do-agent /designate/~nec [~nec %reins] %poke-ack ~)
+  ;<  *  bind:m  (do-agent /move/0v1/~nec [~nec %reins] %poke-ack ~)
+  ;<  ~  bind:m  (set-src ~zod)
+  ;<  caz=(list card)  bind:m  (do-poke %reins-admin !>(`admin:sur`[%set-task-host `~zod]))
+  ;<  ~  bind:m  (ex-equal !>(`(list task-do:sur)`~[[%delete `@uv`0v1]]) !>((task-pokes caz ~nec)))
+  ;<  sav=vase  bind:m  get-save
+  (ex-equal !>(1) !>(~(wyt by (saved-tasks sav))))
+::  "no such task" anywhere in the old host's answer counts as dropped
+++  test-a-gone-task-deep-in-the-answer-is-fine
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %reins-admin !>(`admin:sur`[%set-task-host `~zod]))
+  ;<  *  bind:m  (do-agent /move-drop/0v1 [~nec %reins] %poke-ack `~[leaf+"poke-ack" leaf+"reins: no such task"])
+  ;<  ~  bind:m  (set-src ~zod)
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/task-host)
+  (ex-equal !>(0) !>((problems-count res)))
 --
