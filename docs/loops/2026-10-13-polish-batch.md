@@ -78,9 +78,9 @@ In flight before this loop: v0.2.8 task status (last run, next run, session link
 - [x] **X2. Next tick off the host.** The task host is the foundation comet, so ricsul's /x/task-host shows nextTick null and the Tasks screen reads "not scheduled". Forward the host's nextTick to controllers (a fact on /tasks or the task-host watch), with a mixed-version-safe wire change.
   - State: DEPLOYED to all three ships (92e190e, 2026-10-13). It exposed that the foundation comet was never told it is the task host, so no ship ever ticked; awaiting the user's choice (make ricsul the host, or fix designation).
 
-- [ ] **X6. Remote task-host designation.** Setting a remote task host from a controller never configures the host itself, so the loop never runs. Either propagate host + tick to the designated ship, or restrict the host to the controller.
-  - State: waiting on the user's choice.
+- [x] **X6. Remote task-host designation.** Setting a remote task host from a controller never configures the host itself, so the loop never runs. Either propagate host + tick to the designated ship, or restrict the host to the controller.
+  - State: DONE by option 1 (2026-10-13 08:2x): ricsul is its own task host with a ~m30 tick; the one task (mud steam-scale) was re-added there. A designation fix that configures a remote host is left for later.
 
 ## Summary
 
-(Written when every box is checked.)
+Every item shipped between v0.2.8 and v0.2.12, plus desk-only X2 and X3 (untagged). Both harnesses run protocol 10. ricsul now ticks tasks every 30 minutes. Open for later: remote task-host designation (X6 option 2), and an optional v0.2.13 tag.
