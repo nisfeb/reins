@@ -18,8 +18,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -29,8 +33,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.SaveableStateHolder
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -40,6 +55,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.nisfeb.reins.reins.SessionSummary
 import io.nisfeb.reins.reins.Sid
+
+/** Ctrl/Cmd + 1..9 focuses the Nth pane of the active tab. */
+private val PANE_NUMBER_KEYS = listOf(Key.One, Key.Two, Key.Three, Key.Four, Key.Five, Key.Six, Key.Seven, Key.Eight, Key.Nine)
+
+/** One full-text search hit: the matching session, its title, and a snippet around the match. */
+data class SessionSearchHit(val sid: Sid, val title: String, val snippet: String)
 
 /**
  * The desktop home: a toolbar rail, a toggleable session pane, and the
@@ -70,6 +91,10 @@ fun DesktopShell(
     /** A refused or failed action to show, dismissable; null shows nothing. */
     problem: String?,
     onClearProblem: () -> Unit,
+    /** Full-text search across session transcripts. */
+    search: (String) -> List<SessionSearchHit>,
+    /** Open (or focus) a search hit's session. */
+    onOpenResult: (Sid) -> Unit,
     onOpenOverlay: (Screen) -> Unit,
     onLogout: () -> Unit,
     pane: @Composable (Sid) -> Unit,
@@ -77,12 +102,37 @@ fun DesktopShell(
     // how the next opened session tiles the focused pane, and whether in a new tab
     var splitDir by remember { mutableStateOf(SplitDir.Vertical) }
     var newTab by remember { mutableStateOf(false) }
+    // keeps each pane's transcript scroll (and follow state) across close/reopen
+    val paneState = rememberSaveableStateHolder()
+    var searching by remember { mutableStateOf(false) }
     fun openInto(sum: SessionSummary) {
         onOpenSession(sum)
         onWorkspace(if (newTab) workspace.openInNewTab(sum.sid) else workspace.open(sum.sid, splitDir))
         newTab = false
     }
-    Column(Modifier.fillMaxSize()) {
+    // Keyboard: Ctrl/Cmd + J jumps to the next session waiting on input, 1..9
+    // focuses that pane in the active tab, W closes the focused pane. Plain
+    // keys fall through to the focused pane's composer.
+    fun onShellKey(ev: KeyEvent): Boolean {
+        val ctrl = (ev.isCtrlPressed || ev.isMetaPressed) && !ev.isAltPressed
+        if (!ctrl || ev.type != KeyEventType.KeyDown) return false
+        when (ev.key) {
+            Key.J -> {
+                val w = workspace.allSidsOrdered().filter(waiting)
+                if (w.isEmpty()) return true
+                val i = w.indexOf(workspace.focused)
+                onWorkspace(workspace.focus(w[(i + 1) % w.size]))
+                return true
+            }
+            Key.W -> { workspace.focused?.let { onWorkspace(workspace.close(it)) }; return true }
+            else -> {
+                val n = PANE_NUMBER_KEYS.indexOf(ev.key)
+                if (n >= 0) { workspace.activeSids().getOrNull(n)?.let { onWorkspace(workspace.focus(it)) }; return true }
+            }
+        }
+        return false
+    }
+    Column(Modifier.fillMaxSize().onPreviewKeyEvent(::onShellKey)) {
         // refused/failed actions, dismissable (nothing showed them on desktop before)
         if (problem != null) ErrorBanner(problem, onClose = onClearProblem)
         Row(Modifier.fillMaxSize()) {
@@ -90,6 +140,7 @@ fun DesktopShell(
             Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
                 Column(Modifier.fillMaxHeight().width(44.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     RailButton("☰", "Toggle sessions", onTogglePane)
+                    RailButton("🔍", "Search transcripts") { searching = !searching }
                     RailButton("+", "New session") { onOpenOverlay(Screen.NewSession()) }
                     RailButton("⚙", "Devices") { onOpenOverlay(Screen.Devices) }
                     RailButton("✓", "Tasks") { onOpenOverlay(Screen.Tasks) }
@@ -99,7 +150,11 @@ fun DesktopShell(
                     RailButton("⏻", "Log out", onLogout)
                 }
             }
-            if (paneOpen) {
+            if (searching) {
+                Surface(Modifier.width(320.dp).fillMaxHeight(), color = MaterialTheme.colorScheme.surface) {
+                    SearchPanel(search = search, onOpen = { onOpenResult(it); searching = false })
+                }
+            } else if (paneOpen) {
                 Surface(Modifier.width(320.dp).fillMaxHeight(), color = MaterialTheme.colorScheme.surface) {
                     SessionsList(
                         sessions = listSessions,
@@ -131,6 +186,7 @@ fun DesktopShell(
                             node = tab.root,
                             path = emptyList(),
                             focused = tab.focus,
+                            paneState = paneState,
                             titleOf = titleOf,
                             projectOf = projectOf,
                             waiting = waiting,
@@ -197,8 +253,37 @@ private fun TabStrip(
 
 @Composable
 private fun RailButton(glyph: String, label: String, onClick: () -> Unit) {
-    TextButton(onClick = onClick, modifier = Modifier.padding(vertical = 2.dp)) {
+    TextButton(onClick = onClick, modifier = Modifier.semantics { contentDescription = label }.padding(vertical = 2.dp)) {
         Text(glyph, style = MaterialTheme.typography.titleMedium)
+    }
+}
+
+/** Full-text search across all session transcripts: a query box over a list of hits. */
+@Composable
+private fun SearchPanel(search: (String) -> List<SessionSearchHit>, onOpen: (Sid) -> Unit) {
+    var query by remember { mutableStateOf("") }
+    val hits = remember(query) { if (query.isBlank()) emptyList() else search(query) }
+    Column(Modifier.fillMaxSize()) {
+        OutlinedTextField(
+            query, { query = it }, singleLine = true,
+            label = { Text("Search transcripts") },
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+        )
+        if (query.isNotBlank()) Text(
+            "${hits.size} session${if (hits.size == 1) "" else "s"}",
+            style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 16.dp),
+        )
+        LazyColumn(Modifier.fillMaxSize()) {
+            items(hits, key = { it.sid.key }) { h ->
+                Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clickable { onOpen(h.sid) }) {
+                    Column(Modifier.padding(12.dp)) {
+                        Text(h.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(h.snippet, style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -213,6 +298,7 @@ private fun WorkspacePanes(
     node: PaneNode,
     path: List<Int>,
     focused: Sid,
+    paneState: SaveableStateHolder,
     titleOf: (Sid) -> String,
     projectOf: (Sid) -> String?,
     waiting: (Sid) -> Boolean,
@@ -231,7 +317,7 @@ private fun WorkspacePanes(
             onFocus = { onFocus(node.sid) },
             onSplit = { onSplit(node.sid, it) },
             onClose = { onClose(node.sid) },
-        ) { pane(node.sid) }
+        ) { paneState.SaveableStateProvider(node.sid.key) { pane(node.sid) } }
         is Split -> {
             val sideBySide = node.dir == SplitDir.Vertical
             val ratio by rememberUpdatedState(node.ratio)
@@ -251,10 +337,10 @@ private fun WorkspacePanes(
                         )
                     }
                 val first = @Composable {
-                    WorkspacePanes(node.first, path + 0, focused, titleOf, projectOf, waiting, onFocus, onSplit, onClose, onResize, pane)
+                    WorkspacePanes(node.first, path + 0, focused, paneState, titleOf, projectOf, waiting, onFocus, onSplit, onClose, onResize, pane)
                 }
                 val second = @Composable {
-                    WorkspacePanes(node.second, path + 1, focused, titleOf, projectOf, waiting, onFocus, onSplit, onClose, onResize, pane)
+                    WorkspacePanes(node.second, path + 1, focused, paneState, titleOf, projectOf, waiting, onFocus, onSplit, onClose, onResize, pane)
                 }
                 if (sideBySide) Row(Modifier.fillMaxSize()) {
                     Box(Modifier.fillMaxHeight().weight(node.ratio)) { first() }

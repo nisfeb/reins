@@ -51,7 +51,7 @@ class DesktopShellTest {
                 titleOf = { "fix the build" }, projectOf = { "p/reins" },
                 waiting = { false },
                 preview = { "working on it" },
-                problem = null, onClearProblem = {},
+                problem = null, onClearProblem = {}, search = { emptyList() }, onOpenResult = {},
                 onOpenOverlay = {}, onLogout = {},
                 pane = { Text("PANE ${it.key}") },
             )
@@ -82,7 +82,7 @@ class DesktopShellTest {
                 listSessions = emptyList(),
                 onOpenSession = {}, onClearSession = {}, onClearFinished = {}, onRestartSession = {},
                 titleOf = { "" }, projectOf = { null }, waiting = { false }, preview = { null },
-                problem = "send refused: nope", onClearProblem = { cleared = true },
+                problem = "send refused: nope", onClearProblem = { cleared = true }, search = { emptyList() }, onOpenResult = {},
                 onOpenOverlay = {}, onLogout = {},
                 pane = {},
             )

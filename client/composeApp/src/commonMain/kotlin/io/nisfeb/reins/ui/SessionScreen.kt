@@ -48,6 +48,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -334,7 +335,9 @@ fun SessionScreen(
 
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    var following by remember { mutableStateOf(true) }
+    // saveable so a pane reopened in the desktop workspace keeps its scroll
+    // (the list state is saveable too); a user who scrolled up stays unpinned
+    var following by rememberSaveable { mutableStateOf(true) }
     var pill by remember { mutableStateOf(false) }
     // A user scroll (drag, wheel, fling) passes through nested scrolling;
     // the view's own scrollToItem/scrollBy never does. Only a user scroll

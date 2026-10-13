@@ -49,6 +49,12 @@ data class WorkspaceState(val tabs: List<Tab> = emptyList(), val activeTab: Int 
     /** Every sid open in any tab. */
     fun openSids(): Set<Sid> = tabs.flatMap { it.root.sids() }.toSet()
 
+    /** The active tab's leaf sids, left-to-right / top-to-bottom, for keyboard focus by index. */
+    fun activeSids(): List<Sid> = active?.root?.sids() ?: emptyList()
+
+    /** Every open sid, in tab then in-tab order: the cycle order for jump-to-waiting. */
+    fun allSidsOrdered(): List<Sid> = tabs.flatMap { it.root.sids() }
+
     /**
      * Show [sid]: if it is already open, make its tab active and focus it;
      * otherwise tile it beside the active tab's focused pane, splitting in

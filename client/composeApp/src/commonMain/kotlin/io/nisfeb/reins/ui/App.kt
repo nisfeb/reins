@@ -547,6 +547,22 @@ private fun LoggedIn(
             preview = { sid -> sessions[sid]?.log?.let { lastOutputLines(it) } },
             problem = problem,
             onClearProblem = { store.clearProblem() },
+            // full-text search over each session's transcript text; first matching line is the snippet
+            search = { q ->
+                val query = q.trim()
+                sessions.entries.mapNotNull { (sid, st) ->
+                    st.log.firstNotNullOfOrNull { (_, e) ->
+                        val content = (e as? io.nisfeb.reins.reins.SessionEvent.Output)?.content
+                        val text = when (content) {
+                            is io.nisfeb.reins.reins.OutputContent.Text -> content.text
+                            is io.nisfeb.reins.reins.OutputContent.User -> content.text
+                            else -> null
+                        } ?: return@firstNotNullOfOrNull null
+                        text.lineSequence().firstOrNull { it.contains(query, ignoreCase = true) }
+                    }?.let { SessionSearchHit(sid, titleOf(sid), it.trim().take(140)) }
+                }.take(50)
+            },
+            onOpenResult = { sid -> navigateToSession(sid, hostOf(sid), titleOf(sid)) },
             onOpenOverlay = { push(it) },
             onLogout = onLogout,
             pane = { sid ->
