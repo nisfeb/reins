@@ -99,6 +99,8 @@ fun DevicesScreen(
     onOpenTheme: (() -> Unit)? = null,
     /** Opens the local error reports; no menu item when null. */
     onOpenReports: (() -> Unit)? = null,
+    /** A newer client release, offered quietly at the top of Settings; null when none. */
+    appUpdate: io.nisfeb.reins.reins.AppRelease? = null,
     /** Opens Update all (the fleet's harnesses); no menu item when null. */
     onOpenFleetUpdate: (() -> Unit)? = null,
     /** Opens the ship's desk backups; no menu item when null (the local harness does not offer them). */
@@ -132,6 +134,14 @@ fun DevicesScreen(
                     Box {
                         BarIcon(SettingsGlyph, "Settings") { menuOpen = true }
                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            appUpdate?.let { rel ->
+                                val uri = androidx.compose.ui.platform.LocalUriHandler.current
+                                DropdownMenuItem(
+                                    text = { Text("Update available: ${rel.tag}", color = MaterialTheme.colorScheme.primary) },
+                                    onClick = { menuOpen = false; runCatching { uri.openUri(rel.url) } },
+                                )
+                                HorizontalDivider()
+                            }
                             onOpenTheme?.let { open ->
                                 DropdownMenuItem(text = { Text("Theme") }, onClick = { menuOpen = false; open() })
                             }

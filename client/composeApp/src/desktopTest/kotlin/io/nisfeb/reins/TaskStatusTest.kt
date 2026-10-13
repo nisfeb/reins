@@ -77,11 +77,16 @@ class TaskStatusTest {
 
     @Test
     fun timesReadShort() {
-        assertEquals("last run 12m ago · next in 18m", taskTimes(now = 10_000, lastRun = 10_000 - 720, nextRun = 10_000 + 1_080, open = true))
-        assertEquals("never run · next in 5m", taskTimes(now = 10_000, lastRun = null, nextRun = 10_300, open = true))
-        assertEquals("last run 2h ago · not scheduled", taskTimes(now = 10_000, lastRun = 10_000 - 7_200, nextRun = null, open = true))
-        assertEquals("last run 1d ago", taskTimes(now = 100_000, lastRun = 100_000 - 86_400, nextRun = null, open = false))
+        assertEquals("last run 12 min ago · next run in 18 min", taskTimes(now = 10_000, lastRun = 10_000 - 720, nextRun = 10_000 + 1_080, open = true))
+        assertEquals("never run · next run in 5 min", taskTimes(now = 10_000, lastRun = null, nextRun = 10_300, open = true))
+        assertEquals("last run 2 h ago · not scheduled", taskTimes(now = 10_000, lastRun = 10_000 - 7_200, nextRun = null, open = true))
+        assertEquals("last run yesterday", taskTimes(now = 100_000, lastRun = 100_000 - 86_400, nextRun = null, open = false))
         assertEquals("never run · due now", taskTimes(now = 10_000, lastRun = null, nextRun = 9_990, open = true))
+        // the device's clock a little behind the ship's: a run "in the future" just happened
+        assertEquals("last run just now", taskTimes(now = 10_000, lastRun = 10_020, nextRun = null, open = false))
+        // nothing to show as clock times: no tooltip; never run says so once
+        assertNull(io.nisfeb.reins.ui.taskClockTimes(null, null, open = true))
+        assertEquals("next run ${io.nisfeb.reins.ui.clockTime(10_300)}", io.nisfeb.reins.ui.taskClockTimes(null, 10_300, open = true))
     }
 
     private val sid = Sid("~zod", "0v2")
