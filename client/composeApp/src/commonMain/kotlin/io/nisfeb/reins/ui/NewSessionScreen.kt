@@ -37,6 +37,16 @@ fun preselect(pc: ProjectChoice, dispatch: Dispatch, fallbackMode: String): Pres
     return Preselection(machine, account, d?.model?.ifBlank { null } ?: "default", d?.mode?.ifBlank { null } ?: fallbackMode, hermes)
 }
 
+/**
+ * The machines to offer the line-mode shell on: those whose harness
+ * advertises it, and none unless our own desk ([ourProtocol], from
+ * `/x/devices`) is protocol 10 or later, the first to keep only the tail
+ * of a shell session's log.
+ */
+fun shellMachines(inventory: Map<String, List<io.nisfeb.reins.reins.AgentDesc>>, ourProtocol: Long?): Set<String> =
+    if ((ourProtocol ?: 0L) < 10L) emptySet()
+    else inventory.filterValues { a -> a.any { it.type == "shell" } }.keys
+
 /** The Hermes confirmation text, and whether a start is allowed. */
 fun hermesPrompt(s: HermesSpend): Pair<String, Boolean> {
     val today = s.todayCents ?: return "OpenRouter spend unknown on ${s.ship}; not starting." to false

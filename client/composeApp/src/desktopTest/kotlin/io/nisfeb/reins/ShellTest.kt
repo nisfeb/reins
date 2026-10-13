@@ -70,3 +70,15 @@ class ShellTest {
         assertEquals("true", (kotlinx.serialization.json.Json.parseToJsonElement(opts) as kotlinx.serialization.json.JsonObject)["shell"].toString())
     }
 }
+
+class ShellOfferTest {
+    private fun agents(vararg types: String) = types.map { io.nisfeb.reins.reins.AgentDesc(it, it, it, "{}") }
+
+    @Test
+    fun theShellIsOfferedOnlyWhereAdvertisedAndWhenOurDeskTrimsItsLog() {
+        val inv = mapOf("~nec" to agents("claude-code", "shell"), "~bus" to agents("claude-code"))
+        assertEquals(setOf("~nec"), io.nisfeb.reins.ui.shellMachines(inv, 10L))
+        assertEquals(emptySet(), io.nisfeb.reins.ui.shellMachines(inv, 9L))
+        assertEquals(emptySet(), io.nisfeb.reins.ui.shellMachines(inv, null))
+    }
+}

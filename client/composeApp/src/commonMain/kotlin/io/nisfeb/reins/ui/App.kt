@@ -523,6 +523,7 @@ private fun LoggedIn(
         )
         }
         is Screen.NewSession -> run {
+            androidx.compose.runtime.LaunchedEffect(Unit) { store.refreshDevices() }   // our desk's protocol
             androidx.compose.runtime.LaunchedEffect(dispatch) {
                 dispatch?.projects?.flatMap { pc -> pc.machines.map { it.ship } }?.distinct()
                     ?.forEach { store.refreshInventory(if (it == ourPatp) null else it) }
@@ -530,7 +531,7 @@ private fun LoggedIn(
             NewSessionScreen(
             dispatch = dispatch,
             // the shell is offered where a machine's harness advertises it
-            shellMachines = inventoryByShip.filterValues { a -> a.any { it.type == "shell" } }.keys,
+            shellMachines = shellMachines(inventoryByShip, deviceInfo?.protocol),
             onRefresh = { store.refreshDispatch() },
             onStart = { host, agentId, cwd, opts ->
                 val sid = store.startSession(host, agentId, cwd, opts)
