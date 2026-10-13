@@ -51,7 +51,7 @@ test('a fast-forward updates and asks for a restart, reporting old→new', async
   git(r.dev, 'push', '-q', 'origin', 'master');
   const want = git(r.dev, 'rev-parse', '--short', 'HEAD');
   const { lines, d } = deps(r);
-  const res = await updateHarness(false, d);
+  const res = await updateHarness('plain', d);
   assert.equal(res.ok, true, res.detail);
   assert.equal(res.restart, true);
   assert.equal(git(r.checkout, 'rev-parse', '--short', 'HEAD'), want);
@@ -61,7 +61,7 @@ test('a fast-forward updates and asks for a restart, reporting old→new', async
 
 test('already up to date: nothing to do, no restart', async () => {
   const r = repos();
-  const res = await updateHarness(false, deps(r).d);
+  const res = await updateHarness('plain', deps(r).d);
   assert.equal(res.ok, true);
   assert.equal(res.restart, false);
   assert.match(res.detail, /up to date/);
@@ -73,7 +73,7 @@ test('a non-fast-forward is refused and the checkout left alone', async () => {
   git(r.dev, 'push', '-q', 'origin', 'master');
   commit(r.checkout, 'harness/other.ts', 'x\n', 'ours');
   const before = git(r.checkout, 'rev-parse', 'HEAD');
-  const res = await updateHarness(false, deps(r).d);
+  const res = await updateHarness('plain', deps(r).d);
   assert.equal(res.ok, false);
   assert.equal(res.restart, false);
   assert.match(res.detail, /fast-forward/);
@@ -85,7 +85,7 @@ test('a dirty working tree is refused before fetching', async () => {
   writeFileSync(join(r.harnessDir, 'src.ts'), 'edited\n');
   const calls: string[] = [];
   const run: Run = async (cmd, args, o) => { calls.push(`${cmd} ${args.join(' ')}`); return runFile(cmd, args, o); };
-  const res = await updateHarness(false, deps(r, { run }).d);
+  const res = await updateHarness('plain', deps(r, { run }).d);
   assert.equal(res.ok, false);
   assert.match(res.detail, /uncommitted|clean/);
   assert.ok(!calls.some(c => c.includes('fetch')), calls.join('\n'));
@@ -95,10 +95,10 @@ test('working sessions refuse unless forced', async () => {
   const r = repos();
   commit(r.dev, 'harness/src.ts', 'b\n', 'three');
   git(r.dev, 'push', '-q', 'origin', 'master');
-  const refused = await updateHarness(false, deps(r, { busy: () => 2 }).d);
+  const refused = await updateHarness('plain', deps(r, { busy: () => 2 }).d);
   assert.equal(refused.ok, false);
   assert.match(refused.detail, /2 sessions working/);
-  const forced = await updateHarness(true, deps(r, { busy: () => 2 }).d);
+  const forced = await updateHarness('force', deps(r, { busy: () => 2 }).d);
   assert.equal(forced.ok, true, forced.detail);
   assert.equal(forced.restart, true);
 });
@@ -112,7 +112,7 @@ test('a changed package-lock with no npm is refused before merging', async () =>
     if (cmd === 'npm') throw Object.assign(new Error('spawn npm ENOENT'), { code: 'ENOENT' });
     return runFile(cmd, args, o);
   };
-  const res = await updateHarness(false, deps(r, { run }).d);
+  const res = await updateHarness('plain', deps(r, { run }).d);
   assert.equal(res.ok, false);
   assert.equal(res.restart, false);
   assert.equal(res.detail, 'dependencies changed; npm missing');
@@ -124,7 +124,7 @@ test('a checkout not on master is refused', async () => {
   git(r.checkout, 'checkout', '-q', '-b', 'side');
   const calls: string[] = [];
   const run: Run = async (cmd, args, o) => { calls.push(args.join(' ')); return runFile(cmd, args, o); };
-  const res = await updateHarness(false, deps(r, { run }).d);
+  const res = await updateHarness('plain', deps(r, { run }).d);
   assert.equal(res.ok, false);
   assert.match(res.detail, /on branch side, not master/);
   assert.ok(!calls.some(c => c.includes('fetch')), calls.join('\n'));
@@ -134,7 +134,7 @@ test('git never prompts: no terminal prompt, ssh in batch mode', async () => {
   const r = repos();
   const envs: Array<NodeJS.ProcessEnv | undefined> = [];
   const run: Run = async (cmd, args, o) => { if (cmd === 'git') envs.push(o?.env); return runFile(cmd, args, o); };
-  await updateHarness(false, deps(r, { run }).d);
+  await updateHarness('plain', deps(r, { run }).d);
   assert.ok(envs.length > 0);
   for (const e of envs) {
     assert.equal(e?.GIT_TERMINAL_PROMPT, '0');
@@ -151,7 +151,7 @@ test('a changed package-lock runs npm ci in the harness directory when npm exist
     if (cmd === 'npm') { calls.push([cmd, args.join(' '), o?.cwd]); return { stdout: '10.0.0\n' }; }
     return runFile(cmd, args, o);
   };
-  const res = await updateHarness(false, deps(r, { run }).d);
+  const res = await updateHarness('plain', deps(r, { run }).d);
   assert.equal(res.ok, true, res.detail);
   assert.equal(res.restart, true);
   assert.deepEqual(calls.find(c => c[1] === 'ci'), ['npm', 'ci', r.harnessDir]);
@@ -163,7 +163,7 @@ test('an unchanged package-lock never runs npm', async () => {
   git(r.dev, 'push', '-q', 'origin', 'master');
   const calls: string[] = [];
   const run: Run = async (cmd, args, o) => { calls.push(cmd); return runFile(cmd, args, o); };
-  await updateHarness(false, deps(r, { run }).d);
+  await updateHarness('plain', deps(r, { run }).d);
   assert.ok(!calls.includes('npm'));
   assert.ok(calls.every(c => c === 'git'), calls.join(','));
 });
@@ -239,5 +239,157 @@ test('an update is not refused for idle sessions', async () => {
   await sleep(800);
   const st = evs().filter((e: any) => e.type === 'status' && e.sid.key === '0v2').at(-1);
   assert.equal(st.status, 'done', st.detail);
+  await harness.stop(); await ship.close();
+});
+
+// when idle: a fake busy count the test moves, polled fast
+function pushed(r: ReturnType<typeof repos>) {
+  commit(r.dev, 'harness/src.ts', 'b\n', 'three');
+  git(r.dev, 'push', '-q', 'origin', 'master');
+  return git(r.dev, 'rev-parse', 'HEAD');
+}
+
+test('when idle: checks and fetches first, waits without merging, updates once idle', async () => {
+  const r = repos();
+  const want = pushed(r);
+  const before = git(r.checkout, 'rev-parse', 'HEAD');
+  let working = 2;
+  const waits: string[] = [];
+  const { lines, d } = deps(r, { busy: () => working, pollMs: 10, onWait: (w: string) => waits.push(w) });
+  const p = updateHarness('idle', d);
+  await sleep(150);
+  assert.deepEqual(waits, ['update ready; waiting for 2 working sessions']);
+  assert.ok(lines.some(l => l.startsWith('fetching')), lines.join('\n'));
+  assert.equal(git(r.checkout, 'rev-parse', 'HEAD'), before, 'nothing merged while waiting');
+  working = 3;   // a turn started meanwhile: keep waiting
+  await sleep(100);
+  assert.equal(waits.at(-1), 'update ready; waiting for 3 working sessions');
+  assert.equal(git(r.checkout, 'rev-parse', 'HEAD'), before);
+  working = 0;
+  const res = await p;
+  assert.equal(res.ok, true, res.detail);
+  assert.equal(res.restart, true);
+  assert.equal(git(r.checkout, 'rev-parse', 'HEAD'), want);
+});
+
+test('when idle with nothing to update: done at once, no waiting', async () => {
+  const r = repos();
+  const waits: string[] = [];
+  const res = await updateHarness('idle', deps(r, { busy: () => 4, pollMs: 10, onWait: (w: string) => waits.push(w) }).d);
+  assert.equal(res.ok, true);
+  assert.equal(res.restart, false);
+  assert.match(res.detail, /up to date/);
+  assert.deepEqual(waits, []);
+});
+
+test('when idle: a bad update fails before any waiting', async () => {
+  const r = repos();
+  pushed(r);
+  commit(r.checkout, 'harness/other.ts', 'x\n', 'ours');
+  const waits: string[] = [];
+  const res = await updateHarness('idle', deps(r, { busy: () => 1, pollMs: 10, onWait: (w: string) => waits.push(w) }).d);
+  assert.equal(res.ok, false);
+  assert.match(res.detail, /fast-forward/);
+  assert.deepEqual(waits, []);
+});
+
+test('when idle: gives up after the limit, the checkout as a refusal leaves it', async () => {
+  const r = repos();
+  pushed(r);
+  const before = git(r.checkout, 'rev-parse', 'HEAD');
+  const res = await updateHarness('idle', deps(r, { busy: () => 1, pollMs: 10, giveUpMs: 80 }).d);
+  assert.equal(res.ok, false);
+  assert.equal(res.restart, false);
+  assert.match(res.detail, /gave up after .*1 session working/);
+  assert.equal(git(r.checkout, 'rev-parse', 'HEAD'), before);
+  assert.equal(git(r.checkout, 'status', '--porcelain'), '');
+});
+
+test('when idle: an abort cancels the wait and merges nothing', async () => {
+  const r = repos();
+  pushed(r);
+  const before = git(r.checkout, 'rev-parse', 'HEAD');
+  const ac = new AbortController();
+  const p = updateHarness('idle', deps(r, { busy: () => 1, pollMs: 10, signal: ac.signal }).d);
+  await sleep(150);
+  ac.abort();
+  const res = await p;
+  assert.equal(res.ok, false);
+  assert.equal(res.restart, false);
+  assert.match(res.detail, /cancelled/);
+  assert.equal(git(r.checkout, 'rev-parse', 'HEAD'), before);
+});
+
+test('when idle: the checkout moved while waiting is refused, not merged', async () => {
+  const r = repos();
+  pushed(r);
+  let working = 1;
+  const p = updateHarness('idle', deps(r, { busy: () => working, pollMs: 10 }).d);
+  await sleep(150);
+  writeFileSync(join(r.harnessDir, 'src.ts'), 'edited\n');
+  working = 0;
+  const res = await p;
+  assert.equal(res.ok, false);
+  assert.match(res.detail, /uncommitted|clean/);
+  assert.equal(res.restart, false);
+});
+
+test('a when-idle session reports pending, and a kill ends it without exiting', async () => {
+  const r = repos();
+  pushed(r);
+  let exited = 0;
+  const s = new UpdateSession('{"whenIdle":true}',
+    { checkout: r.checkout, harnessDir: r.harnessDir, busy: () => 1, exit: () => { exited++; }, exitDelayMs: 10, pollMs: 10 });
+  const sts: any[] = [];
+  s.events.on('status', st => sts.push(st));
+  await sleep(500);
+  assert.deepEqual(sts.at(-1), { status: 'running', detail: 'update ready; waiting for 1 working session' });
+  s.kill();
+  await sleep(100);
+  assert.equal(sts.at(-1).status, 'killed');
+  assert.match(sts.at(-1).detail, /cancelled/);
+  assert.equal(exited, 0);
+});
+
+test('a when-idle session updates and exits once the host is idle', async () => {
+  const r = repos();
+  pushed(r);
+  let exited = 0; let working = 1;
+  const s = new UpdateSession('{"whenIdle":true}',
+    { checkout: r.checkout, harnessDir: r.harnessDir, busy: () => working, exit: () => { exited++; }, exitDelayMs: 10, pollMs: 10 });
+  const sts: any[] = [];
+  s.events.on('status', st => sts.push(st));
+  await sleep(500);
+  assert.equal(exited, 0);
+  working = 0;
+  await sleep(200);
+  assert.equal(sts.at(-1).status, 'done', JSON.stringify(sts));
+  assert.equal(exited, 1);
+});
+
+test('the harness keeps a when-idle update pending while a turn runs, and kills it on request', async () => {
+  const r = repos();
+  pushed(r);
+  const ship = new FakeShip();
+  await ship.listen();
+  let exited = 0;
+  const harness = new Harness(ship.sockPath, [new EchoDriver()],
+    { reconnectMs: 50, update: { checkout: r.checkout, harnessDir: r.harnessDir, exit: () => { exited++; }, exitDelayMs: 10, pollMs: 10 } });
+  await harness.start();
+  await sleep(150);
+  const evs = () => ship.received.filter((m: any) => 'event' in m).map((m: any) => m.event);
+  ship.sendReq('r0', { action: 'start', sid: { controller: '~zod', key: '0v1' }, agentId: 'echo', cwd: '/tmp', opts: '{}' });
+  ship.sendReq('r0b', { action: 'send', sid: { controller: '~zod', key: '0v1' }, text: 'permit', images: [] });
+  await sleep(100);
+  const usid = { controller: '~zod', key: '0v2' };
+  ship.sendReq('r1', { action: 'start', sid: usid, agentId: UPDATE_AGENT, cwd: '', opts: '{"whenIdle":true}' });
+  await sleep(800);
+  const last = () => evs().filter((e: any) => e.type === 'status' && e.sid.key === '0v2').at(-1);
+  assert.equal(last().status, 'running');
+  assert.equal(last().detail, 'update ready; waiting for 1 working session');
+  ship.sendReq('r2', { action: 'kill', sid: usid });
+  await sleep(200);
+  assert.equal(last().status, 'killed');
+  assert.equal(exited, 0);
   await harness.stop(); await ship.close();
 });

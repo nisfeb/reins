@@ -4,6 +4,7 @@
 // new code. Programs run with no shell and a timeout; it never touches vere
 // or the comet.
 import { EventEmitter } from 'node:events';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { relative } from 'node:path';
 import type { DriverSession } from './driver.js';
 import { runFile, type Run } from './reports.js';
@@ -17,15 +18,24 @@ export interface UpdateDeps {
   busy: () => number;        // sessions with a turn in flight besides this one
   run?: Run;
   say?: (line: string) => void;
+  onWait?: (detail: string) => void;   // when idle: waiting, and for how many
+  pollMs?: number;           // when idle: how often busy() is asked again
+  giveUpMs?: number;         // when idle: how long to wait at most
+  signal?: AbortSignal;      // when idle: cancels the wait
 }
+// plain refuses while sessions work; force ends them with the restart;
+// idle gets the update ready, then restarts once none works
+export type UpdateMode = 'plain' | 'force' | 'idle';
 export interface UpdateResult { ok: boolean; restart: boolean; detail: string }
 
 const short = (sha: string) => sha.slice(0, 7);
 // git must never wait on a prompt: no credential prompt, ssh in batch mode
 const GIT_ENV = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' };
 const plural = (n: number) => `${n} session${n === 1 ? '' : 's'} working`;
+const POLL_MS = 5_000;
+const GIVE_UP_MS = 2 * 60 * 60_000;
 
-export async function updateHarness(force: boolean, d: UpdateDeps): Promise<UpdateResult> {
+export async function updateHarness(mode: UpdateMode, d: UpdateDeps): Promise<UpdateResult> {
   const run = d.run ?? runFile;
   const say = d.say ?? (() => {});
   const git = (args: string[], timeout = 30_000) =>
@@ -33,16 +43,23 @@ export async function updateHarness(force: boolean, d: UpdateDeps): Promise<Upda
   const fail = (detail: string): UpdateResult => ({ ok: false, restart: false, detail });
 
   const busy = d.busy();
-  if (busy > 0 && !force) return fail(`${plural(busy)}; update with force to stop them`);
-  if (busy > 0) say(`${plural(busy)}; forced, they end with the restart`);
+  if (busy > 0 && mode === 'plain') return fail(`${plural(busy)}; update with force to stop them`);
+  if (busy > 0 && mode === 'force') say(`${plural(busy)}; forced, they end with the restart`);
 
-  try {
+  // the checkout as it must be to merge: checked first, and again after a wait
+  const unfit = async (): Promise<string | null> => {
     let branch = '';
     try { branch = await git(['symbolic-ref', '--short', 'HEAD']); } catch { branch = '(detached)'; }
-    if (branch !== 'master') return fail(`${d.checkout} is on branch ${branch}, not master; refused`);
+    if (branch !== 'master') return `${d.checkout} is on branch ${branch}, not master; refused`;
     if (await git(['status', '--porcelain', '--untracked-files=no'])) {
-      return fail(`${d.checkout} has uncommitted changes; the working tree must be clean`);
+      return `${d.checkout} has uncommitted changes; the working tree must be clean`;
     }
+    return null;
+  };
+
+  try {
+    const bad = await unfit();
+    if (bad) return fail(bad);
     const old = await git(['rev-parse', 'HEAD']);
     say(`fetching origin master in ${d.checkout}`);
     await git(['fetch', 'origin', 'master'], 120_000);
@@ -65,8 +82,19 @@ export async function updateHarness(force: boolean, d: UpdateDeps): Promise<Upda
       }
     }
 
+    // when idle: everything that can fail early has; HEAD and the tree
+    // stay as they are until no session works, so giving up (or a kill)
+    // leaves the checkout as a refusal does (only origin/master moved)
+    if (mode === 'idle' && d.busy() > 0) {
+      const waited = await waitIdle(d);
+      if (waited) return fail(waited);
+      const moved = await unfit()
+        ?? (await git(['rev-parse', 'HEAD']) !== old ? `${d.checkout} moved while waiting; refused` : null);
+      if (moved) return fail(moved);
+    }
+
     say(`fast-forwarding ${short(old)} → ${short(target)}`);
-    await git(['merge', '--ff-only', 'origin/master'], 60_000);
+    await git(['merge', '--ff-only', target], 60_000);
 
     if (lockChanged) {
       say('dependencies changed: npm ci');
@@ -78,6 +106,30 @@ export async function updateHarness(force: boolean, d: UpdateDeps): Promise<Upda
   }
 }
 
+// Poll busy() until it is 0: null then, else why the wait ended (given up
+// after giveUpMs, or cancelled through the signal). Each new count is
+// reported, so a turn started meanwhile shows and is waited for too.
+async function waitIdle(d: UpdateDeps): Promise<string | null> {
+  const pollMs = d.pollMs ?? POLL_MS;
+  const giveUpMs = d.giveUpMs ?? GIVE_UP_MS;
+  const start = Date.now();
+  let last = -1;
+  for (;;) {
+    if (d.signal?.aborted) return 'update cancelled while waiting; nothing merged';
+    const n = d.busy();
+    if (n === 0) return null;
+    if (Date.now() - start >= giveUpMs) {
+      const mins = Math.round(giveUpMs / 60_000);
+      return `gave up after ${mins >= 60 ? `${mins / 60} h` : `${mins} min`}: ${plural(n)}; nothing merged`;
+    }
+    if (n !== last) {
+      last = n;
+      d.onWait?.(`update ready; waiting for ${n} working session${n === 1 ? '' : 's'}`);
+    }
+    try { await sleep(pollMs, undefined, { signal: d.signal }); } catch { /* aborted: checked above */ }
+  }
+}
+
 export interface UpdateSessionDeps {
   checkout?: string;
   harnessDir?: string;
@@ -85,22 +137,31 @@ export interface UpdateSessionDeps {
   exit: () => void;          // after a successful update: hand over to systemd
   exitDelayMs?: number;      // lets the final status reach the ship first
   run?: Run;
+  pollMs?: number;
+  giveUpMs?: number;
 }
 
-// Not an agent: send/permission are ignored, kill only stops a pending exit.
+// Not an agent: send/permission are ignored. Kill cancels a when-idle
+// wait (ending the session killed) or stops a pending exit. Opts
+// {"force":true} or {"whenIdle":true}; an older harness ignores whenIdle
+// and refuses while sessions work, as plain does.
 export class UpdateSession implements DriverSession {
   readonly events = new EventEmitter();
   private exitTimer: NodeJS.Timeout | null = null;
+  private abort = new AbortController();
 
   constructor(opts: string, private d: UpdateSessionDeps) {
-    let force = false;
-    try { force = JSON.parse(opts)?.force === true; } catch { /* not forced */ }
-    queueMicrotask(() => void this.go(force));
+    let mode: UpdateMode = 'plain';
+    try {
+      const o = JSON.parse(opts);
+      mode = o?.force === true ? 'force' : o?.whenIdle === true ? 'idle' : 'plain';
+    } catch { /* plain */ }
+    queueMicrotask(() => void this.go(mode));
   }
 
   private out(text: string) { this.events.emit('output', { content: JSON.stringify({ text }) }); }
 
-  private async go(force: boolean) {
+  private async go(mode: UpdateMode) {
     this.events.emit('status', { status: 'running', detail: 'updating harness' });
     const run = this.d.run ?? runFile;
     const harnessDir = this.d.harnessDir ?? HARNESS_DIR;
@@ -114,17 +175,21 @@ export class UpdateSession implements DriverSession {
       this.events.emit('status', { status: 'failed', detail: 'not a git checkout' });
       return;
     }
-    const res = await updateHarness(force, {
+    const res = await updateHarness(mode, {
       checkout, harnessDir, busy: this.d.busy, run: this.d.run, say: l => this.out(l),
+      onWait: w => { this.out(w); this.events.emit('status', { status: 'running', detail: w }); },
+      pollMs: this.d.pollMs, giveUpMs: this.d.giveUpMs, signal: this.abort.signal,
     });
     this.out(res.detail);
-    this.events.emit('status', { status: res.ok ? 'done' : 'failed', detail: res.detail });
+    const status = this.abort.signal.aborted && !res.ok ? 'killed' : res.ok ? 'done' : 'failed';
+    this.events.emit('status', { status, detail: res.detail });
     if (res.restart) this.exitTimer = setTimeout(() => this.d.exit(), this.d.exitDelayMs ?? 1_000);
   }
 
   send(): void {}
   answerPermission(): void {}
   kill(): void {
+    this.abort.abort();
     if (this.exitTimer) { clearTimeout(this.exitTimer); this.exitTimer = null; }
   }
 }
