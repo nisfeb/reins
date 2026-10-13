@@ -35,7 +35,7 @@ private class AndroidSpeech(private val context: Context) : Speech {
         tts ?: TextToSpeech(context) { status -> onInit(status) }.also { t ->
             t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(id: String) {}
-                override fun onDone(id: String) { if (id == synchronized(lock) { lastId }) _speaking.value = false }
+                override fun onDone(id: String) { if (synchronized(lock) { current(id) && id == lastId }) _speaking.value = false }
                 @Deprecated("Deprecated in Java")
                 override fun onError(id: String) { if (current(id)) _speaking.value = false }
                 override fun onStop(id: String, interrupted: Boolean) { if (current(id)) _speaking.value = false }
