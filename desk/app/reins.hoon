@@ -397,7 +397,16 @@
       ?.  ?&(?=(^ d) online.u.d ?=(%up harness.u.d))  ~
       `[s hr]
     =/  hosts  ?.(?=(%up harness) remote [[our.bowl own-report:hc] remote])
-    ``json+!>((en-dispatch:lib now.bowl hosts))
+    =/  base=json  (en-dispatch:lib now.bowl hosts)
+    ?>  ?=([%o *] base)
+    ::  per project, what its last session we started was started with
+    =/  ours=(list [session:reins sess-meta:reins])
+      %+  murn  (weld ~(val by mirrored) ~(val by hosted))
+      |=  s=session:reins
+      ?.  =(controller.sid.s our.bowl)  ~
+      =/  m  (~(get by meta) sid.s)
+      ?~(m ~ `[s u.m])
+    ``json+!>(`json`[%o (~(put by p.base) 'defaults' (en-defaults:lib ours))])
   ::
       [%x %session who=@ key=@ %log from=@ ~]
     =/  who  (slaw %p who.pole)

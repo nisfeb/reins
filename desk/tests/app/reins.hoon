@@ -1938,4 +1938,50 @@
     (expect-eq:test !>(&) !>((helper-agent:lib ~.update-harness)))
     (expect-eq:test !>(|) !>((helper-agent:lib ~.claude-code)))
   ==
+::  per-project defaults (v0.2.9)
+::
+::  /x/dispatch's defaults for a project, as a json object map (~ if none)
+++  defaults-for
+  |=  [res=(unit (unit cage)) project=@t]
+  ^-  (unit (map @t json))
+  ?>  ?=([~ ~ %json *] res)
+  =/  j  !<(json q.u.u.res)
+  ?>  ?=([%o *] j)
+  =/  d  (~(get by p.j) 'defaults')
+  ?.  ?=([~ %o *] d)  ~
+  =/  e  (~(get by p.u.d) project)
+  ?.  ?=([~ %o *] e)  ~
+  `p.u.e
+::  the last start for a project wins: its host, agent, account, model, mode
+++  test-dispatch-defaults-follow-the-last-start
+  =/  r=sid:sur  [~zod `@uv`0v9]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m
+    (do-poke %reins-do !>(`do:sur`[~zod %start-session s-sid ~.claude-code '/tmp' opts-a]))
+  ;<  ~  bind:m  (wait ~m1)
+  =/  later  '{"project":"personal/reins","account":"home","model":"opus","permissionMode":"auto"}'
+  ;<  *  bind:m  (do-poke %reins-do !>(`do:sur`[~nec %start-session r ~.claude-code '/w' later]))
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/dispatch)
+  =/  d  (defaults-for res 'personal/reins')
+  ?>  ?=(^ d)
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``s+'~nec') !>((~(get by u.d) 'host')))
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``s+'claude-code') !>((~(get by u.d) 'agent')))
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``s+'home') !>((~(get by u.d) 'account')))
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``s+'opus') !>((~(get by u.d) 'model')))
+  (ex-equal !>(`(unit json)``s+'auto') !>((~(get by u.d) 'mode')))
+::  helpers and sessions without a project leave no defaults
+++  test-dispatch-defaults-skip-helpers-and-projectless
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m
+    (do-poke %reins-do !>(`do:sur`[~zod %start-session s-sid ~.handoff-copy '/tmp' opts-a]))
+  ;<  *  bind:m
+    (do-poke %reins-do !>(`do:sur`[~nec %start-session [~zod `@uv`0v9] ~.claude-code '/tmp' '{}']))
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/dispatch)
+  (ex-equal !>(`(unit (map @t json))`~) !>((defaults-for res 'personal/reins')))
 --

@@ -1083,9 +1083,6 @@
           ['harnessVersion' (hv our)]
       ==
   ==
-::  +start-meta: a session's start options from its opts JSON; any
-::  field missing (or opts not JSON at all) is ''
-::
 ::  +helper-agent: a pseudo-agent that is not a coding session: a handoff
 ::  (whose turns carry a transcript), new-project or update-harness
 ::
@@ -1096,6 +1093,36 @@
       =(a ~.new-project)
       =(a ~.update-harness)
   ==
+::  +en-defaults: per project, what its latest session (by start) was
+::  started with: host, agent, account, model, mode and when. derived from
+::  the sessions and their meta, so it needs no state of its own; helper
+::  agents and sessions without a project leave none.
+::
+++  en-defaults
+  |=  rows=(list [s=session:reins m=sess-meta:reins])
+  ^-  json
+  =/  best=(map @t [s=session:reins m=sess-meta:reins])
+    %+  roll  rows
+    |=  [r=[s=session:reins m=sess-meta:reins] acc=(map @t [s=session:reins m=sess-meta:reins])]
+    ?:  |(=('' project.m.r) (helper-agent agent-id.s.r))  acc
+    =/  cur  (~(get by acc) project.m.r)
+    ?:  &(?=(^ cur) (gth created.s.u.cur created.s.r))  acc
+    (~(put by acc) project.m.r r)
+  :-  %o
+  %-  ~(run by best)
+  |=  [s=session:reins m=sess-meta:reins]
+  =/  j  (de:json:html opts.m)
+  =/  o=(map @t json)  ?.(?=([~ %o *] j) ~ p.u.j)
+  %-  pairs:enjs:format
+  :~  ['host' s+(scot %p host.s)]
+      ['agent' s+`@t`agent-id.s]
+      ['account' s+account.m]
+      ['model' s+(fall (so-at o 'model') '')]
+      ['mode' s+mode.m]
+      ['at' (numb:enjs:format (da-unix created.s))]
+  ==
+::  +start-meta: a session's start options from its opts JSON; any
+::  field missing (or opts not JSON at all) is ''
 ::
 ++  start-meta
   |=  [opts=@t now=@da]
