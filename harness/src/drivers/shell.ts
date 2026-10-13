@@ -67,12 +67,25 @@ function tagged(key: string, want: (v: string) => boolean): number[] {
   return out;
 }
 
-const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+// a pid that is surely gone: a well-formed one no process has (not a junk value)
+const dead = (v: string) => {
+  if (!/^[1-9]\d{0,9}$/.test(v) || Number(v) === process.pid) return false;
+  try { process.kill(Number(v), 0); return false; } catch (e: any) { return e?.code === 'ESRCH'; }
+};
+const ID = /^[0-9a-f]{16}$/;
 
-/** Kill the shells (and all under them) a harness that is gone left behind. */
+/** Kill the shells (and all under them) a harness that is gone left behind, and drop their turn files. */
 export function reapOrphans(): void {
-  for (const p of tagged('REINS_SHELL_OWNER', v => !alive(Number(v)) && Number(v) !== process.pid)) {
+  const shells = new Set(tagged('REINS_SHELL', v => ID.test(v)));
+  for (const p of tagged('REINS_SHELL_OWNER', dead)) {
+    if (!shells.has(p)) continue;
     try { process.kill(p, 'SIGKILL'); } catch { /* gone */ }
+  }
+  let names: string[] = [];
+  try { names = readdirSync(tmpdir()); } catch { /* none */ }
+  for (const n of names) {
+    const m = /^reins-shell-(\d+)-/.exec(n);
+    if (m && dead(m[1])) { try { rmSync(join(tmpdir(), n), { recursive: true, force: true }); } catch { /* not ours */ } }
   }
 }
 
@@ -109,7 +122,7 @@ class ShellSession implements DriverSession {
   private token = randomBytes(8).toString('hex');   // the end-of-turn marker's; never in the shell's env
   private id = randomBytes(8).toString('hex');      // tags every process of this shell
   private unit: string | null;
-  private dir = mkdtempSync(join(tmpdir(), 'reins-shell-'));   // mode 700
+  private dir = mkdtempSync(join(tmpdir(), `reins-shell-${process.pid}-`));   // mode 700; named for its harness, for the reaper
   private ready = false;
   private buf = '';
   private pending = '';
@@ -258,6 +271,7 @@ export class ShellDriver implements Driver {
     if ('task' in o) return refusedShell('shell refused: a task may not open a shell');
     if (!cwd || !existsSync(cwd)) return refusedShell(`shell refused: no such directory ${cwd}`);
     const t = Number(o.timeoutS);
-    return new ShellSession(cwd, Number.isFinite(t) && t > 0 ? t : 60);
+    // at most a day: past 2^31 ms a timer fires at once
+    return new ShellSession(cwd, Number.isFinite(t) && t > 0 ? Math.min(t, 86_400) : 60);
   }
 }

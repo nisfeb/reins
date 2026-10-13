@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -178,20 +178,38 @@ test('kill also ends a child that left the process group', async () => {
   for (const p of pids) assert.throws(() => process.kill(p, 0), `${p} still alive`);
 });
 
-test('shells a dead harness left behind are reaped on start', async () => {
+test('shells a dead harness left behind are reaped on start, and only those', async () => {
   const dead = spawn('true'); await new Promise(res => dead.on('exit', res));
-  const orphan = spawn('sleep', ['302'], { detached: true, stdio: 'ignore',
-    env: { PATH: process.env.PATH, REINS_SHELL: 'x', REINS_SHELL_OWNER: String(dead.pid) } });
-  const live = spawn('sleep', ['303'], { detached: true, stdio: 'ignore',
-    env: { PATH: process.env.PATH, REINS_SHELL: 'y', REINS_SHELL_OWNER: String(process.pid) } });
-  await sleep(100);
-  reapOrphans();
-  await sleep(200);
-  assert.throws(() => process.kill(orphan.pid!, 0));
-  assert.doesNotThrow(() => process.kill(live.pid!, 0));
-  live.kill('SIGKILL');
+  const tagged = (shell: string, owner: string) => spawn('sleep', ['302'], { detached: true, stdio: 'ignore',
+    env: { PATH: process.env.PATH, REINS_SHELL: shell, REINS_SHELL_OWNER: owner } });
+  const orphan = tagged('0123456789abcdef', String(dead.pid));
+  const live = tagged('0123456789abcdef', String(process.pid));
+  const junkOwner = tagged('0123456789abcdef', 'nope');
+  const junkId = tagged('x', String(dead.pid));
+  const stale = mkdtempSync(join(tmpdir(), `reins-shell-${dead.pid}-`));
+  const mine = mkdtempSync(join(tmpdir(), `reins-shell-${process.pid}-`));
+  try {
+    await sleep(100);
+    reapOrphans();
+    await sleep(200);
+    assert.throws(() => process.kill(orphan.pid!, 0));
+    for (const p of [live, junkOwner, junkId]) assert.doesNotThrow(() => process.kill(p.pid!, 0));
+    assert.ok(!existsSync(stale));
+    assert.ok(existsSync(mine));
+  } finally {
+    for (const p of [orphan, live, junkOwner, junkId]) p.kill('SIGKILL');
+    rmSync(mine, { recursive: true, force: true }); rmSync(stale, { recursive: true, force: true });
+  }
 });
 
+test('a huge timeout is clamped, not overflowed into an instant notice', async () => {
+  const s = new ShellDriver(['~zod']).start(me, 'shell', tmp(), JSON.stringify({ shell: true, timeoutS: 1e12 }));
+  const r = collect(s);
+  s.send('sleep 0.3; echo done-here');
+  await until(() => r.text().includes('done-here'));
+  assert.ok(!r.outs.some(o => /not finished/.test(o.note ?? '')));
+  s.kill();
+});
 test('the harness refuses a shell start from a desk older than protocol 10', async () => {
   for (const [protocol, ok] of [[undefined, false], [9, false], [10, true]] as const) {
     const ship = new FakeShip(); await ship.listen();
