@@ -79,6 +79,7 @@ sealed interface Screen {
     data object Reports : Screen
     data object FleetUpdate : Screen
     data object Backups : Screen
+    data class HarnessSettings(val ship: String) : Screen
     data class Agents(val ship: String) : Screen
     /** [scaffold]: the project a new-project session is making, or with [cleanup], undoing. */
     data class Session(
@@ -688,7 +689,28 @@ private fun LoggedIn(
             } else null,
             runningOnDevice = io.nisfeb.reins.reins.workingOn(s.ship, summaries, sessions.mapValues { it.value.status },
                 sessions.mapValues { io.nisfeb.reins.reins.turnState(it.value.log) }),
+            onOpenSettings = { push(Screen.HarnessSettings(s.ship)) },
         )
+        is Screen.HarnessSettings -> {
+            // each look and each save is a short harness-config session on the machine
+            val available = io.nisfeb.reins.reins.settingsAvailability(inventoryByShip[s.ship])
+            var settingsSid by remember(s.ship) { mutableStateOf<Sid?>(null) }
+            fun settings(opts: String) {
+                settingsSid = store.startSession(s.ship, io.nisfeb.reins.reins.HARNESS_CONFIG_AGENT, "", opts)
+            }
+            androidx.compose.runtime.LaunchedEffect(s.ship, available) {
+                if (available == io.nisfeb.reins.reins.SettingsAvailability.Unknown) store.refreshInventory(if (s.ship == ourPatp) null else s.ship)
+                if (available == io.nisfeb.reins.reins.SettingsAvailability.Available && settingsSid == null) settings(io.nisfeb.reins.reins.GET_SETTINGS_OPTS)
+            }
+            HarnessSettingsScreen(
+                ship = s.ship,
+                view = if (available == io.nisfeb.reins.reins.SettingsAvailability.UpdateFirst) io.nisfeb.reins.reins.HarnessSettingsView(false, updateFirst = true)
+                    else io.nisfeb.reins.reins.harnessSettingsView(settingsSid?.let { sessions[it] }),
+                onSave = { settings(it) },
+                onReload = { settings(io.nisfeb.reins.reins.GET_SETTINGS_OPTS) },
+                onBack = { pop() },
+            )
+        }
         is Screen.Session -> {
             val st = sessions[s.sid]
             // the host's cost caps and spend: on entry, after each cap note, and every minute

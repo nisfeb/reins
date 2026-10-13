@@ -45,6 +45,8 @@ fun AgentsScreen(
     onUpdateHarness: ((io.nisfeb.reins.reins.UpdateMode) -> Unit)? = null,
     /** Sessions working on this machine, which a forced update would end. */
     runningOnDevice: Int = 0,
+    /** Opens this machine's harness settings; null hides the button. */
+    onOpenSettings: (() -> Unit)? = null,
 ) {
     var pendingAgent by remember { mutableStateOf<AgentDesc?>(null) }
     var confirmUpdate by remember { mutableStateOf(false) }
@@ -57,6 +59,9 @@ fun AgentsScreen(
                 title = { OneLine(io.nisfeb.reins.reins.shortShip(deviceShip)) },
                 navigationIcon = { TextButton(onClick = onBack) { Text("Back") } },
                 actions = {
+                    if (onOpenSettings != null) {
+                        TextButton(onClick = onOpenSettings) { Text("Harness settings") }
+                    }
                     if (onUpdateHarness != null) {
                         TextButton(onClick = { confirmUpdate = true }) { Text("Update harness") }
                     }
@@ -81,7 +86,8 @@ fun AgentsScreen(
                 )
             } else {
                 LazyColumn(modifier = Modifier.fillMaxSize()) {
-                    items(agents, key = { it.id }) { a ->
+                    // harness settings have their own screen, not a session to start
+                    items(agents.filter { it.id != io.nisfeb.reins.reins.HARNESS_CONFIG_AGENT }, key = { it.id }) { a ->
                         AgentRow(a, onClick = { pendingAgent = a })
                     }
                 }
