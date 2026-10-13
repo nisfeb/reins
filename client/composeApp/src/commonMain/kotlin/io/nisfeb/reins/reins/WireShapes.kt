@@ -197,7 +197,7 @@ private fun parseOutputContent(content: String): OutputContent {
     o["text"].asStr()?.let { return OutputContent.Text(it) }
     o["mode"].asStr()?.let { return OutputContent.Mode(it) }
     if (o.size == 1) o["model"].asStr()?.let { return OutputContent.Model(it) }
-    if (o.size == 1) o["note"].asStr()?.let { return OutputContent.Note(it) }
+    if (o.size == 1 || (o.size == 2 && "action" in o)) o["note"].asStr()?.let { return OutputContent.Note(it, o["action"].asStr()) }
     o["user"].asStr()?.let { return OutputContent.User(it, o["images"].asLong()?.toInt()?.coerceAtLeast(0) ?: 0) }
     val tool = o["toolUse"] as? JsonObject
     if (tool != null) {

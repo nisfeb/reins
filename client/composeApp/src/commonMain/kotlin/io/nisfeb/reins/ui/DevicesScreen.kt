@@ -101,6 +101,8 @@ fun DevicesScreen(
     onOpenReports: (() -> Unit)? = null,
     /** Shown beside the logo: the connection pip. */
     statusPip: @Composable () -> Unit = {},
+    /** A machine's Claude spend against its daily cost cap ("$1.23 of $5.00 today"); null without one. */
+    capsOf: (String) -> String? = { null },
 ) {
     var newShip by remember { mutableStateOf("") }
     var tab by remember { mutableStateOf(0) }
@@ -203,11 +205,12 @@ fun DevicesScreen(
                         agents = localAgents,
                         health = selfHealth,
                         version = selfHarness,
+                        caps = capsOf(ourPatp),
                         onClick = { onSelectDevice(ourPatp) },
                     )
                 }
                 items(devices, key = { it.ship }) { d ->
-                    DeviceRow(d, onClick = { onSelectDevice(d.ship) })
+                    DeviceRow(d, caps = capsOf(d.ship), onClick = { onSelectDevice(d.ship) })
                 }
             }
         }
@@ -216,23 +219,23 @@ fun DevicesScreen(
 
 @Composable
 private fun LocalDeviceRow(
-    ourPatp: String, agents: List<AgentDesc>?, health: Health?, version: HarnessVersion?, onClick: () -> Unit,
+    ourPatp: String, agents: List<AgentDesc>?, health: Health?, version: HarnessVersion?, caps: String?, onClick: () -> Unit,
 ) {
     val harness = if (agents != null) "up" else "unknown"
     MachineCard(
         ship = ourPatp, detail = "this machine", harness = harness, health = health, version = version,
         status = healthStatus(true, harness, health, System.currentTimeMillis() / 1000),
-        onClick = onClick,
+        onClick = onClick, caps = caps,
     )
 }
 
 @Composable
-private fun DeviceRow(device: Device, onClick: () -> Unit) {
+private fun DeviceRow(device: Device, caps: String? = null, onClick: () -> Unit) {
     MachineCard(
         ship = device.ship, detail = null, harness = device.harness, health = device.health,
         version = device.harnessVersion,
         status = healthStatus(device.online, device.harness, device.health, System.currentTimeMillis() / 1000),
-        onClick = onClick,
+        onClick = onClick, caps = caps,
     )
 }
 
@@ -241,6 +244,7 @@ private fun DeviceRow(device: Device, onClick: () -> Unit) {
 private fun MachineCard(
     ship: String, detail: String?, harness: String, health: Health?, status: HealthStatus, onClick: () -> Unit,
     version: HarnessVersion? = null,
+    caps: String? = null,
 ) {
     Card(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
@@ -259,6 +263,11 @@ private fun MachineCard(
                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace),
                     modifier = Modifier.padding(start = 24.dp, top = 6.dp),
                 )
+            }
+            // the machine's Claude spend against its daily cost cap
+            caps?.let {
+                Text(it, style = MaterialTheme.typography.labelSmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace),
+                    modifier = Modifier.padding(start = 24.dp, top = 2.dp))
             }
             version?.let {
                 Text(

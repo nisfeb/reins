@@ -269,6 +269,8 @@ fun SessionScreen(
     statusPip: @Composable () -> Unit = {},
     /** Hand the session off to another machine or account, from its details sheet; null hides it. */
     onHandoff: (() -> Unit)? = null,
+    /** The session's machine's spend against its daily cost cap, e.g. "$1.23 of $5.00 today"; null without one. */
+    capsLine: String? = null,
     /** The session's details, shown when its title is tapped; null makes the title inert. */
     details: List<DetailRow>? = null,
     /** When this client saw a logged event (by seq) arrive live, ms; for the working row. */
@@ -467,7 +469,7 @@ fun SessionScreen(
                     ) {
                         OneLine(title, style = MaterialTheme.typography.titleMedium)
                         val status = listOfNotNull(subtitle.ifBlank { null },
-                            statusLine(state.status, sessionUsage(state.log)).ifBlank { null }).joinToString(" · ")
+                            statusLine(state.status, sessionUsage(state.log)).ifBlank { null }, capsLine).joinToString(" · ")
                         if (status.isNotBlank()) {
                             OneLine(status, style = MaterialTheme.typography.labelSmall, color = TermDim)
                         }
@@ -521,6 +523,7 @@ fun SessionScreen(
             // long-press selects across lines and Ctrl+C copies on desktop.
             // The Box holds the weight: SelectionContainer does not pass it on.
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+              CompositionLocalProvider(LocalSendTurn provides { t: String -> send(t, emptyList()) }) {
                 SelectionContainer {
                     LazyColumn(
                         state = listState,
@@ -556,6 +559,7 @@ fun SessionScreen(
                         }
                     }
                 }
+              }
                 scaleToast?.let {
                     Surface(color = TermPanel, shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.align(Alignment.TopCenter).padding(8.dp)) {
@@ -905,6 +909,9 @@ private fun SearchBar(query: String, onQuery: (String) -> Unit, count: String, o
     }
 }
 
+/** Sends a turn from inside the transcript (a note's action); null outside a session screen. */
+val LocalSendTurn = androidx.compose.runtime.staticCompositionLocalOf<((String) -> Unit)?> { null }
+
 /** A compact icon button, 32dp square, sized with the text scale's body line. */
 @Composable
 private fun GlyphButton(glyph: androidx.compose.ui.graphics.vector.ImageVector, label: String, enabled: Boolean,
@@ -1117,7 +1124,13 @@ private fun EventLine(
             is OutputContent.Subagent -> SubagentLine(c)
             is OutputContent.Mode -> DimLine("· mode: ${modeLabel(c.mode)}")
             is OutputContent.Model -> DimLine("· model: ${modelLabel(c.model)}")
-            is OutputContent.Note -> DimLine("· ${c.text}")
+            is OutputContent.Note -> if (c.action == "override-cap") {
+                val sendTurn = LocalSendTurn.current
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) { DimLine("· ${c.text}") }
+                    TextButton(onClick = { sendTurn?.invoke("/override-cap") }) { Text("Override cap", color = TermAccent) }
+                }
+            } else DimLine("· ${c.text}")
             is OutputContent.Raw -> MessageRow(listOf("Copy" to c.json)) { DimLine("· ${c.json}") }
             is OutputContent.Commands -> {} // feeds the slash menu
         }

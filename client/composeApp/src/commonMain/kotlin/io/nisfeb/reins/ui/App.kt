@@ -452,10 +452,14 @@ private fun LoggedIn(
     }
 
     when (val s = screen) {
-        is Screen.Devices -> DevicesScreen(
+        is Screen.Devices -> {
+            // each machine's inventory, for its Claude cost caps
+            androidx.compose.runtime.LaunchedEffect(devices) { devices.forEach { store.refreshInventory(it.ship) } }
+            DevicesScreen(
             ourPatp = ourPatp,
             devices = devices,
             localAgents = inventoryByShip[ourPatp],
+            capsOf = { ship -> io.nisfeb.reins.reins.capsLine(io.nisfeb.reins.reins.claudeCaps(inventoryByShip[ship])) },
             selfHealth = selfHealth,
             selfHarness = deviceInfo?.selfHarness,
             versionLine = "client $CLIENT_VERSION · protocol $CLIENT_PROTOCOL · ship protocol ${deviceInfo?.protocol ?: "?"}",
@@ -487,6 +491,7 @@ private fun LoggedIn(
                 restart(sum.sid, sum.agentId, sum.host, sum.cwd, i.account, i.project, i.model, i.mode, sum.opts)
             },
         )
+        }
         is Screen.NewSession -> NewSessionScreen(
             dispatch = dispatch,
             onRefresh = { store.refreshDispatch() },
@@ -645,6 +650,7 @@ private fun LoggedIn(
                     { handoffFor = s }
                 } else null,
                 cwd = info?.cwd ?: "",
+                capsLine = io.nisfeb.reins.reins.capsLine(io.nisfeb.reins.reins.claudeCaps(inventoryByShip[s.host])),
                 focusComposer = focusComposerOnOpen(s.fresh, desktop = isEnterToSendSupported),
                 textScale = textScale,
                 onTextScale = { stepText(it) },
