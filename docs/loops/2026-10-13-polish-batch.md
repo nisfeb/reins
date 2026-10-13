@@ -47,8 +47,8 @@ In flight before this loop: v0.2.8 task status (last run, next run, session link
   - State: RELEASED in v0.2.9 (2026-10-13); beast harness restarted, foundation's waits for idle.
 - [x] **F2. Per-project defaults.** Remember the last machine, account, model and mode per project, on the ship so every device shares them. New Session preselects them, so a start is one tap.
   - State: RELEASED in v0.2.9 (2026-10-13).
-- [ ] **F3. Cost guardrails.** A per-session and a per-day token and cost cap for Claude, set in the harness config and visible in the app. Warn at 80 percent and refuse new turns at 100 percent unless the user overrides for that session. Mirror how Hermes enforces `dailyCapUsd`.
-  - State: Review fixes in progress (dequeue cap check, cache tokens, refresh throttling, override persisted).
+- [x] **F3. Cost guardrails.** A per-session and a per-day token and cost cap for Claude, set in the harness config and visible in the app. Warn at 80 percent and refuse new turns at 100 percent unless the user overrides for that session. Mirror how Hermes enforces `dailyCapUsd`.
+  - State: RELEASED in v0.2.10 (caps off until claudeCaps is set in harness.json).
 - [x] **F4. Share out.** Export a session as markdown (copy, save as file, Android share sheet), and send a single message's text to the share sheet.
   - State: RELEASED in v0.2.9 (2026-10-13).
 - [ ] **F5. Line-mode shell.** Opt-in per machine with `"shell": true` in `harness.json`, off by default. Commands only from the machine's own management ship. A harness `shell` driver runs each line in a pseudo-terminal without native modules (`script -qfc` or Python's `pty`). The client shows a clear shell badge. Shell output is never kept in the ship log beyond a short ring buffer, so typed secrets are not stored. Full terminal emulation is out of scope.
@@ -57,18 +57,18 @@ In flight before this loop: v0.2.8 task status (last run, next run, session link
 ### Reliability and ops
 
 - [x] **R2. Local crash and error reports.** The client keeps uncaught exceptions and refused actions in a local log, with a "Send to Claude" action that files the report as a reins task on the reins project.
-  - State: On master after v0.2.9 (ships in the next release).
-- [ ] **R3. One-tap fleet update.** "Update all" in Settings: deploy desk and harness in the right order (comets, then ricsul, then harnesses through the existing update-harness path), checking for running sessions first and asking before ending any. Shows progress per step.
-  - State: Built (b2ae15c); review running.
+  - State: RELEASED in v0.2.10.
+- [x] **R3. One-tap fleet update.** "Update all" in Settings: deploy desk and harness in the right order (comets, then ricsul, then harnesses through the existing update-harness path), checking for running sessions first and asking before ending any. Shows progress per step.
+  - State: RELEASED in v0.2.10.
 - [ ] **R4. Backups view.** List the ricsul desk backups (`~/reins-bak-*`) with date and size, and prune old ones (keep the newest five) after a confirm. It needs a way to reach the asimov host; if no safe path exists from the app, do it as a harness-side command on foundation over ssh and say so.
-  - State: IN PROGRESS in reins-r4 (harness-side, foundation only).
+  - State: Security review passed; d38be40 hardening added; rebasing onto master (conflicts with F3/R3).
 - [x] **R5. Desk protocol guard in CI.** A test-workflow step that fails when a file under `desk/mar/` changes without a matching default-sample test in `desk/tests/`, and when `++protocol` changes without the harness and client `PROTOCOL` constants changing too.
-  - State: On master (80bc924); guard passes: 11 marks tested, protocol 9.
+  - State: RELEASED in v0.2.10.
 
 ### Follow-ups found while running
 
 - [ ] **X1. Harness restart for v0.2.8.** P1's pier size and P2's command list need both harnesses restarted. Do it only when ricsul shows no running or starting sessions on that machine.
-  - State:
+  - State: beast harness on v0.2.10 (restarted idle). foundation still waiting: two live sessions as of 2026-10-13 03:2x.
 - [ ] **X3. Log-exempt handoff transfer.** F1 moves transcripts as chunks that land in ship session logs (helpers are forgotten afterwards). Add a log-exempt event kind or a direct harness-to-harness path so transcript bytes are never written to a ship log.
   - State:
 - [ ] **X5. Harness state vs client logins.** Fixed in ab4ace7 (harness-sessions.json). Foundation's harness still runs the old code until its idle restart (X1).
