@@ -1,0 +1,115 @@
+package io.nisfeb.reins.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import io.nisfeb.reins.reins.FleetPlan
+import io.nisfeb.reins.reins.MachinePlan
+import io.nisfeb.reins.reins.StepState
+import io.nisfeb.reins.reins.fleetSummary
+import io.nisfeb.reins.reins.shortShip
+
+/**
+ * Update all: first what will change (each host's harness checkout, its
+ * desk protocol and the sessions an update would end), then on Update
+ * all, each host in turn with its progress, a confirm before ending a
+ * host's sessions, and a summary at the end. Our own ship's desk is
+ * deployed by hand, as the plan says.
+ */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+fun FleetUpdateScreen(
+    plan: FleetPlan,
+    steps: List<Pair<String, StepState>>,
+    onStart: () -> Unit,
+    /** The answer to "end N sessions on ~x?": true ends them and updates. */
+    onConfirm: (Boolean) -> Unit,
+    onBack: () -> Unit,
+) {
+    val byShip = steps.toMap()
+    val started = steps.isNotEmpty()
+    val finished = started && steps.none { (_, s) -> s is StepState.Waiting || s is StepState.Confirm || s is StepState.Updating }
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Fleet update") },
+                navigationIcon = { TextButton(onClick = onBack) { Text("Back") } },
+            )
+        },
+    ) { padding ->
+        LazyColumn(
+            Modifier.fillMaxSize().padding(padding),
+            contentPadding = PaddingValues(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(plan.machines, key = { it.ship }) { m -> MachineCard(m, byShip[m.ship]) }
+            item {
+                Text(plan.shipNote, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(4.dp))
+            }
+            item {
+                when {
+                    finished -> Text(fleetSummary(steps), style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.padding(4.dp))
+                    !started -> Button(onClick = onStart, enabled = plan.machines.isNotEmpty()) { Text("Update all") }
+                }
+            }
+        }
+    }
+    steps.firstOrNull { it.second is StepState.Confirm }?.let { (ship, s) ->
+        val n = (s as StepState.Confirm).running
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("End $n session${if (n == 1) "" else "s"} on ${shortShip(ship)}?") },
+            text = { Text("Updating restarts the harness on ${shortShip(ship)} and ends what runs there.") },
+            confirmButton = { TextButton(onClick = { onConfirm(true) }) { Text("End and update") } },
+            dismissButton = { TextButton(onClick = { onConfirm(false) }) { Text("Skip it") } },
+        )
+    }
+}
+
+@Composable
+private fun MachineCard(m: MachinePlan, step: StepState?) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(shortShip(m.ship), style = MaterialTheme.typography.bodyMedium)
+            val harness = when {
+                !m.online -> "offline"
+                m.sha == null -> "harness too old to update itself"
+                else -> "harness ${m.version} (${m.sha})" + if (m.shaDiffers) " · differs from the fleet" else ""
+            }
+            Text("$harness · desk protocol ${m.protocol ?: "?"}", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(if (m.running == 0) "no sessions running" else "${m.running} session${if (m.running == 1) "" else "s"} running",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            step?.let {
+                val (text, bad) = when (it) {
+                    StepState.Waiting -> "waiting" to false
+                    is StepState.Confirm -> "asking" to false
+                    is StepState.Updating -> "updating…" to false
+                    StepState.Done -> "updated" to false
+                    is StepState.Failed -> "failed: ${it.why}" to true
+                    is StepState.Skipped -> "skipped: ${it.why}" to false
+                }
+                Text(text, style = MaterialTheme.typography.labelMedium,
+                    color = if (bad) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+            }
+        }
+    }
+}

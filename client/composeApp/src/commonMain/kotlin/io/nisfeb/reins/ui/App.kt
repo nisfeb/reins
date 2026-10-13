@@ -59,6 +59,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.emptyFlow
@@ -76,6 +77,7 @@ sealed interface Screen {
     data object NewProject : Screen
     data object Theme : Screen
     data object Reports : Screen
+    data object FleetUpdate : Screen
     data class Agents(val ship: String) : Screen
     /** [scaffold]: the project a new-project session is making, or with [cleanup], undoing. */
     data class Session(
@@ -261,6 +263,23 @@ private fun LoggedIn(
     val devices by store.devices.collectAsState()
     val selfHealth by store.selfHealth.collectAsState()
     val deviceInfo by store.deviceInfo.collectAsState()
+    // Update all: one host's harness after another, through update-harness sessions
+    val fleetUpdater = remember {
+        io.nisfeb.reins.reins.FleetUpdater(
+            start = { ship, force -> store.updateHarness(ship, force).also { store.refreshSessions() } },
+            status = { sid ->
+                store.sessions.map { m ->
+                    m[sid]?.takeIf { it.status.isNotBlank() }?.let { st ->
+                        st.status to ((st.log.lastOrNull { it.second is io.nisfeb.reins.reins.SessionEvent.Status }?.second
+                            as? io.nisfeb.reins.reins.SessionEvent.Status)?.detail.orEmpty())
+                    }
+                }
+            },
+        )
+    }
+    val fleetSteps by fleetUpdater.steps.collectAsState()
+    var fleetPlanned by remember { mutableStateOf<io.nisfeb.reins.reins.FleetPlan?>(null) }
+    var fleetConfirm by remember { mutableStateOf<kotlinx.coroutines.CompletableDeferred<Boolean>?>(null) }
     val inventoryByShip by store.inventoryByShip.collectAsState()
     val sessions by store.sessions.collectAsState()
     val dispatch by store.dispatch.collectAsState()
@@ -479,6 +498,7 @@ private fun LoggedIn(
             onOpenAlerts = { showAlerts = true },
             onOpenTheme = { push(Screen.Theme) },
             onOpenReports = errorLog?.let { { push(Screen.Reports) } },
+            onOpenFleetUpdate = { push(Screen.FleetUpdate) },
             statusPip = { ConnectionPip({ pipFor(null, null) }) },
             onOpenSession = {
                 store.openExisting(it.sid, it.events)
@@ -511,6 +531,29 @@ private fun LoggedIn(
             preselectProject = s.project,
             preselectShip = s.ship,
         )
+        is Screen.FleetUpdate -> {
+            androidx.compose.runtime.LaunchedEffect(Unit) { store.refreshDevices(); store.refreshSessions() }
+            // the plan as it stands, until a run starts; then the one it runs
+            val plan = fleetPlanned ?: io.nisfeb.reins.reins.fleetPlan(
+                ourPatp, deviceInfo ?: io.nisfeb.reins.reins.DeviceInfo(devices), summaries, sessions.mapValues { it.value.status },
+            )
+            FleetUpdateScreen(
+                plan = plan,
+                steps = fleetSteps,
+                onStart = {
+                    fleetPlanned = plan
+                    scope.launch {
+                        fleetUpdater.run(plan) { _ ->
+                            val answer = kotlinx.coroutines.CompletableDeferred<Boolean>()
+                            fleetConfirm = answer
+                            answer.await().also { fleetConfirm = null }
+                        }
+                    }
+                },
+                onConfirm = { fleetConfirm?.complete(it) },
+                onBack = { pop() },
+            )
+        }
         is Screen.Reports -> {
             val log = errorLog
             if (log != null) {

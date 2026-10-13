@@ -99,6 +99,8 @@ fun DevicesScreen(
     onOpenTheme: (() -> Unit)? = null,
     /** Opens the local error reports; no menu item when null. */
     onOpenReports: (() -> Unit)? = null,
+    /** Opens Update all (the fleet's harnesses); no menu item when null. */
+    onOpenFleetUpdate: (() -> Unit)? = null,
     /** Shown beside the logo: the connection pip. */
     statusPip: @Composable () -> Unit = {},
     /** A machine's Claude spend against its daily cost cap ("$1.23 of $5.00 today"); null without one. */
@@ -133,6 +135,9 @@ fun DevicesScreen(
                             }
                             onOpenAlerts?.let { open ->
                                 DropdownMenuItem(text = { Text("Alerts") }, onClick = { menuOpen = false; open() })
+                            }
+                            onOpenFleetUpdate?.let { open ->
+                                DropdownMenuItem(text = { Text("Update all") }, onClick = { menuOpen = false; open() })
                             }
                             onOpenReports?.let { open ->
                                 DropdownMenuItem(text = { Text("Reports") }, onClick = { menuOpen = false; open() })
