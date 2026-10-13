@@ -69,8 +69,8 @@ In flight before this loop: v0.2.8 task status (last run, next run, session link
 
 - [ ] **X1. Harness restart for v0.2.8.** P1's pier size and P2's command list need both harnesses restarted. Do it only when ricsul shows no running or starting sessions on that machine.
   - State: beast harness on v0.2.10 (restarted idle). foundation still waiting: two live sessions as of 2026-10-13 03:2x.
-- [ ] **X3. Log-exempt handoff transfer.** F1 moves transcripts as chunks that land in ship session logs (helpers are forgotten afterwards). Add a log-exempt event kind or a direct harness-to-harness path so transcript bytes are never written to a ship log.
-  - State:
+- [x] **X3. Log-exempt handoff transfer.** F1 moves transcripts as chunks that land in ship session logs (helpers are forgotten afterwards). Add a log-exempt event kind or a direct harness-to-harness path so transcript bytes are never written to a ship log.
+  - State: DEPLOYED to all three ships (4beec35, 2026-10-13); rehearsal proved live chunks arrive and logs hold only placeholders.
 - [ ] **X5. Harness state vs client logins.** Fixed in ab4ace7 (harness-sessions.json). Foundation's harness still runs the old code until its idle restart (X1).
   - State: fix on master; deploy with X1.
 - [x] **X4. Flaky harness test.** One harness test fails about one run in seven (seen in reins-f1 and reins-f2), probably timing. Find it (loop the suite with the TAP reporter until it fails) and make it deterministic.
