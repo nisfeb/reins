@@ -19,6 +19,9 @@ export interface Config {
   claudeCaps: Caps | null;
   // the controller's desk backups over ssh (foundation only); null disables
   backups: BackupsConfig | null;
+  // the line-mode shell agent: off unless true, and only for these controllers
+  shell: boolean;
+  shellControllers: string[];
 }
 
 export const DEFAULT_PATH = join(homedir(), '.config', 'reins', 'harness.json');
@@ -50,6 +53,9 @@ export function loadConfig(path: string = DEFAULT_PATH): Config {
     newProject: raw.newProject && typeof raw.newProject.bin === 'string' && typeof raw.newProject.root === 'string'
       ? { bin: expandHome(raw.newProject.bin), root: expandHome(raw.newProject.root) } : null,
     claudeCaps: Object.keys(caps).length ? caps : null,
+    shell: raw.shell === true,
+    shellControllers: Array.isArray(raw.shellControllers)
+      ? raw.shellControllers.filter((x: unknown) => typeof x === 'string' && /^~[a-z-]+$/.test(x)) : [],
     hermes: {
       enabled: h.enabled === true,
       bin: typeof h.bin === 'string' ? expandHome(h.bin) : 'hermes',

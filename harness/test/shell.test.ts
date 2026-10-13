@@ -1,0 +1,103 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { ShellDriver, stripAnsi } from '../src/drivers/shell.js';
+import { loadConfig } from '../src/config.js';
+import { FakeShip } from './fake-ship.js';
+import { Harness } from '../src/harness.js';
+
+const tmp = () => mkdtempSync(join(tmpdir(), 'reins-shell-'));
+const me = { controller: '~zod', key: '0v1' };
+
+function collect(s: any) {
+  const outs: any[] = []; const st: any[] = [];
+  s.events.on('output', (e: any) => outs.push(JSON.parse(e.content)));
+  s.events.on('status', (e: any) => st.push(e));
+  const text = () => outs.filter(o => typeof o.shell === 'string').map(o => o.shell).join('');
+  return { outs, st, text };
+}
+
+async function until(f: () => boolean, ms = 5000) {
+  const end = Date.now() + ms;
+  while (!f() && Date.now() < end) await sleep(25);
+}
+
+test('the shell is off unless harness.json says shell: true, and takes an allow-list', () => {
+  const p = join(tmp(), 'harness.json');
+  writeFileSync(p, '{}');
+  assert.equal(loadConfig(p).shell, false);
+  assert.deepEqual(loadConfig(p).shellControllers, []);
+  writeFileSync(p, JSON.stringify({ shell: true, shellControllers: ['~zod', 'nope', 5] }));
+  assert.equal(loadConfig(p).shell, true);
+  assert.deepEqual(loadConfig(p).shellControllers, ['~zod']);
+});
+
+test('ANSI escapes and carriage returns go for line mode', () => {
+  assert.equal(stripAnsi('\u001b[1;31mred\u001b[0m line\r\n\u001b]0;title\u0007ok'), 'red line\nok');
+});
+
+test('a controller not on the allow-list is refused with a clear message', async () => {
+  const s = new ShellDriver(['~nec']).start(me, 'shell', tmp(), '{}');
+  const { st } = collect(s);
+  await sleep(20);
+  assert.equal(st.at(-1).status, 'failed');
+  assert.match(st.at(-1).detail, /~zod may not open a shell here/);
+  const none = new ShellDriver([]).start(me, 'shell', tmp(), '{}');
+  const r = collect(none); await sleep(20);
+  assert.match(r.st.at(-1).detail, /shellControllers/);
+});
+
+test('each line runs in one persistent bash in the project dir, output plain', async () => {
+  const cwd = tmp();
+  const s = new ShellDriver(['~zod']).start(me, 'shell', cwd, '{}');
+  const r = collect(s);
+  s.send('X=hello; printf "\\033[32m%s\\033[0m\\n" "$X"');
+  s.send('pwd; echo "$X again"');
+  await until(() => r.text().includes('again'));
+  assert.match(r.text(), /hello\n/);
+  assert.ok(r.text().includes(cwd));
+  assert.ok(r.text().includes('hello again'));
+  assert.ok(!/\u001b/.test(r.text()));
+  assert.ok(!/__REINS_/.test(r.text()));
+  assert.ok(r.st.some(x => x.detail === 'turn done'));
+  s.kill();
+  await until(() => r.st.some(x => x.status === 'killed'));
+});
+
+test('a slow command gets a notice, not a kill', async () => {
+  const s = new ShellDriver(['~zod']).start(me, 'shell', tmp(), JSON.stringify({ timeoutS: 1 }));
+  const r = collect(s);
+  s.send('sleep 2; echo finished');
+  await until(() => r.text().includes('finished'), 6000);
+  assert.ok(r.outs.some(o => /still running after 1 s/.test(o.note ?? '')));
+  assert.ok(r.text().includes('finished'));
+  s.kill();
+});
+
+test('kill ends the whole process group', async () => {
+  const s = new ShellDriver(['~zod']).start(me, 'shell', tmp(), '{}');
+  const r = collect(s);
+  s.send('sleep 300 & echo "child $!"');
+  await until(() => /child \d+/.test(r.text()));
+  const child = Number(/child (\d+)/.exec(r.text())![1]);
+  s.kill();
+  await until(() => r.st.some(x => x.status === 'killed'));
+  await sleep(300);
+  assert.throws(() => process.kill(child, 0));
+});
+
+test('the harness only advertises the shell when it is on', async () => {
+  for (const on of [false, true]) {
+    const ship = new FakeShip(); await ship.listen();
+    const cfg = { ...loadConfig('/nonexistent'), shell: on, shellControllers: ['~zod'] };
+    const drivers = on ? [new ShellDriver(cfg.shellControllers)] : [];
+    const harness = new Harness(ship.sockPath, drivers, { reconnectMs: 50, cfg });
+    await harness.start(); await sleep(120);
+    const hello = ship.received.filter((m: any) => 'event' in m).map((m: any) => m.event).find((e: any) => e.type === 'hello');
+    assert.equal(hello.agents.some((a: any) => a.id === 'shell'), on);
+    await harness.stop(); await ship.close();
+  }
+});
