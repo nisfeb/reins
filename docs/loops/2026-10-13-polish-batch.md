@@ -39,31 +39,31 @@ In flight before this loop: v0.2.8 task status (last run, next run, session link
 - [x] **P4. Search inside a transcript.** A search field in the session top bar or menu that highlights matches in the transcript and jumps between them (next and previous, match count). It works on the full backfilled log and ignores collapsed tool blocks unless expanded.
   - State: RELEASED in v0.2.8 (2026-10-13).
 - [ ] **P5. Better notifications.** Notifications include the last line of output, clipped. Permission notifications get Allow and Deny actions that answer without opening the app (Android notification actions; desktop tray where supported). AskUserQuestion still opens the app.
-  - State:
+  - State: MERGED to master (security fixes done), ships in v0.2.9.
 
 ### Features
 
 - [ ] **F1. Session handoff.** Move a finished or running Claude session to another machine or account: end it where it is, then resume it from its Claude session id on the target. The transcript file must exist on the target machine, so copy the session's `.jsonl` from the source account's projects folder to the target's (over the harness, not by hand). Running sessions are stopped cleanly first. Offered from the session details sheet. Refuse when the project is missing on the target.
-  - State:
+  - State: MERGED to master (two security review rounds), ships in v0.2.9 after rehearsal; needs a harness restart.
 - [ ] **F2. Per-project defaults.** Remember the last machine, account, model and mode per project, on the ship so every device shares them. New Session preselects them, so a start is one tap.
-  - State:
+  - State: approved; rebasing onto F1, then rehearsal with F1.
 - [ ] **F3. Cost guardrails.** A per-session and a per-day token and cost cap for Claude, set in the harness config and visible in the app. Warn at 80 percent and refuse new turns at 100 percent unless the user overrides for that session. Mirror how Hermes enforces `dailyCapUsd`.
-  - State:
+  - State: IN PROGRESS in reins-f3.
 - [ ] **F4. Share out.** Export a session as markdown (copy, save as file, Android share sheet), and send a single message's text to the share sheet.
-  - State:
+  - State: MERGED to master, ships in v0.2.9.
 - [ ] **F5. Line-mode shell.** Opt-in per machine with `"shell": true` in `harness.json`, off by default. Commands only from the machine's own management ship. A harness `shell` driver runs each line in a pseudo-terminal without native modules (`script -qfc` or Python's `pty`). The client shows a clear shell badge. Shell output is never kept in the ship log beyond a short ring buffer, so typed secrets are not stored. Full terminal emulation is out of scope.
   - State:
 
 ### Reliability and ops
 
 - [ ] **R2. Local crash and error reports.** The client keeps uncaught exceptions and refused actions in a local log, with a "Send to Claude" action that files the report as a reins task on the reins project.
-  - State:
+  - State: review fixes in progress (scrubbing, I/O off the UI thread, send-all caps).
 - [ ] **R3. One-tap fleet update.** "Update all" in Settings: deploy desk and harness in the right order (comets, then ricsul, then harnesses through the existing update-harness path), checking for running sessions first and asking before ending any. Shows progress per step.
   - State:
 - [ ] **R4. Backups view.** List the ricsul desk backups (`~/reins-bak-*`) with date and size, and prune old ones (keep the newest five) after a confirm. It needs a way to reach the asimov host; if no safe path exists from the app, do it as a harness-side command on foundation over ssh and say so.
   - State:
 - [ ] **R5. Desk protocol guard in CI.** A test-workflow step that fails when a file under `desk/mar/` changes without a matching default-sample test in `desk/tests/`, and when `++protocol` changes without the harness and client `PROTOCOL` constants changing too.
-  - State:
+  - State: IN PROGRESS in reins-r5.
 
 ### Follow-ups found while running
 
