@@ -187,8 +187,38 @@
       own=host-report:sur
       reports=(map ship host-report:sur)
   ==
+::  state-10-replica: state-10 adds each task's result (v0.2.18)
++$  state-10-replica
+  $:  %10
+      results=(map task-id:sur task-result:sur)
+      queues=(map sid:sur (list queued:sur))
+      delivering=(map sid:sur [=queued:sur acked=? worked=? lost=?])
+      injecting=(map sid:sur (list queued:sur))
+      turns=(map sid:sur [mark=?(%working %idle %unknown) at=@da])
+      designated-by=(unit ship)
+      moves=(map task-id:sur task-move:sur)
+      task-notes=(list [at=@da id=(unit task-id:sur) note=@t])
+      outbox=(map ship (list @ta))
+      waiting=(unit [host=ship dos=(list task-do:sur)])
+      versions=(map ship version-info:sur)
+      health=(map ship health:sur)
+      meta=(map sid:sur sess-meta:sur)
+      allow=(set ship)
+      harness=?(%up %down)
+      inventory=(list agent-desc:sur)
+      hosted=(map sid:sur session:sur)
+      devices=(map ship device:sur)
+      mirrored=(map sid:sur session:sur)
+      pending=(map @uv [ship=ship sid=(unit sid:sur) deadline=@da])
+      task-host=(unit ship)
+      tick=(unit @dr)
+      tasks=(map task-id:sur task:sur)
+      tick-timer=(unit @da)
+      own=host-report:sur
+      reports=(map ship host-report:sur)
+  ==
 ::  the agent's current state
-+$  state-now  state-9-replica
++$  state-now  state-10-replica
 ::  state-3-replica: state-3 as it was stored, with the old project shape.
 +$  state-3-replica
   $:  %3
@@ -3633,4 +3663,127 @@
   ;<  ~  bind:m  (wait ~s3)
   ;<  caz2=(list card)  bind:m  (do-arvo /settle/~zod/0v2 [%behn %wake ~])
   (ex-equal !>(`(list [@t ?])`~[['a' |]]) !>((spat-sends caz2)))
+::  task results (v0.2.18)
+::
+::  the result the tasks scry shows for its first task: status and text
+++  scry-result
+  |=  res=(unit (unit cage))
+  ^-  (unit [@t @t])
+  =/  r  (~(got by (first-task res)) 'result')
+  ?~  r  ~
+  ?>  ?=([%o *] r)
+  =/  st  (~(got by p.r) 'status')
+  =/  tx  (~(got by p.r) 'text')
+  ?>  &(?=([%s *] st) ?=([%s *] tx))
+  `[p.st p.tx]
+::  the task results a list of cards facts
+++  result-facts
+  |=  caz=(list card)
+  ^-  (list [task-id:sur task-result:sur])
+  %+  murn  caz
+  |=  c=card
+  ?.  ?=([%give %fact * %json *] c)  ~
+  (de-result-fact:lib !<(json q.cage.p.c))
+::  the lick envelope for a line of agent text from s-sid
+++  text-env
+  |=  t=@t
+  (output-env s-sid (en:json:html (pairs:enjs:format ~[['text' s+t]])))
+++  soak
+  |=  env=@t
+  (do-arvo /lick [%lick %soak /'reins.sock' %reins env])
+::  a bound session that ends leaves its task its outcome and last words
+++  test-a-finished-session-leaves-its-task-a-result
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  *  bind:m  (soak (text-env 'I fixed the bug.'))
+  ;<  *  bind:m  (soak (output-env s-sid '{"turn":"idle"}'))
+  ;<  caz=(list card)  bind:m  (soak (status-env s-sid 'failed' 'exit 1'))
+  ;<  ~  bind:m  (ex-equal !>(1) !>((lent (result-facts caz))))
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/tasks)
+  (ex-equal !>(`(unit [@t @t])``['failed' 'I fixed the bug.']) !>((scry-result res)))
+::  the done token makes the result done; the kill that follows is not it
+++  test-a-done-token-leaves-a-done-result
+  =/  said  (cat 3 'shipped it ' done-token:lib)
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  caz=(list card)  bind:m  (soak (text-env said))
+  ;<  ~  bind:m  (ex-equal !>(1) !>((lent (result-facts caz))))
+  ;<  caz2=(list card)  bind:m  (soak (status-env s-sid 'killed' 'ended'))
+  ;<  ~  bind:m  (ex-equal !>(0) !>((lent (result-facts caz2))))
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/tasks)
+  (ex-equal !>(`(unit [@t @t])``['done' said]) !>((scry-result res)))
+::  a task whose session has not ended shows no result
+++  test-a-task-without-a-result-shows-none
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  *  bind:m  (soak (text-env 'still going'))
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/tasks)
+  (ex-equal !>(`(unit [@t @t])`~) !>((scry-result res)))
+::  only the task host keeps results
+++  test-a-result-is-kept-only-on-the-host
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~tyr)))
+  ;<  caz=(list card)  bind:m  (soak (status-env s-sid 'done' 'exit 0'))
+  ;<  ~  bind:m  (ex-equal !>(0) !>((lent (result-facts caz))))
+  ;<  sav=vase  bind:m  get-save
+  (ex-equal !>(0) !>(~(wyt by results:(saved sav))))
+::  a watcher of /tasks is told every result after the tasks
+++  test-a-watch-replays-results
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  *  bind:m  (soak (status-env s-sid 'done' 'exit 0'))
+  ;<  caz=(list card)  bind:m  (do-watch /tasks)
+  ;<  ~  bind:m  (ex-equal !>(`(list task-id:sur)`~[`@uv`0v1]) !>((snapshot-ids caz)))
+  (ex-equal !>(`(list task-id:sur)`~[`@uv`0v1]) !>((turn (result-facts caz) head)))
+::  a controller keeps its host's results and tells its clients
+++  test-a-controller-mirrors-its-hosts-results
+  =/  r=task-result:sur  [s-sid %done 'all good' ~2026.1.1]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m  (do-poke %reins-admin !>(`admin:sur`[%set-task-host `~nec]))
+  ;<  *  bind:m  (do-agent /designate/~nec [~nec %reins] %poke-ack ~)
+  ;<  *  bind:m
+    (do-agent /tasks/~nec [~nec %reins] %fact %reins-task-update !>(`task-update:sur`[%snapshot a-task]))
+  ;<  caz=(list card)  bind:m
+    (do-agent /tasks/~nec [~nec %reins] %fact %json !>((en-result-fact:lib `@uv`0v1 r)))
+  ;<  ~  bind:m  (ex-equal !>(1) !>((lent (result-facts caz))))
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/tasks)
+  (ex-equal !>(`(unit [@t @t])``['done' 'all good']) !>((scry-result res)))
+::  deleting a task drops its result
+++  test-deleting-a-task-drops-its-result
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  *  bind:m  (soak (status-env s-sid 'done' 'exit 0'))
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(1) !>(~(wyt by results:(saved sav))))
+  ;<  *  bind:m  (do-poke %reins-task-do !>(`task-do:sur`[%delete `@uv`0v1]))
+  ;<  sav2=vase  bind:m  get-save
+  (ex-equal !>(0) !>(~(wyt by results:(saved sav2))))
+::  state 9 loads as state 10 with no results, the rest as it was
+++  test-load-9-becomes-10
+  =/  s9  *state-9-replica
+  =/  s9  s9(task-host `~zod, tasks (~(put by *(map task-id:sur task:sur)) `@uv`0v1 a-task))
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(s9))
+  ;<  sav=vase  bind:m  get-save
+  =/  st  (saved sav)
+  ;<  ~  bind:m  (ex-equal !>(0) !>(~(wyt by results.st)))
+  ;<  ~  bind:m  (ex-equal !>(`(unit ship)``~zod) !>(task-host.st))
+  (ex-equal !>(1) !>(~(wyt by tasks.st)))
 --

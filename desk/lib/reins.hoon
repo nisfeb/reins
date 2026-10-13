@@ -1023,7 +1023,10 @@
 ::  session's status, title and last activity when the session is known.
 ::
 ++  en-task-status
-  |=  [t=task:reins next=(unit @da) ses=(unit [status=@t title=@t active=@da])]
+  |=  $:  t=task:reins  next=(unit @da)
+          ses=(unit [status=@t title=@t active=@da])
+          res=(unit task-result:reins)
+      ==
   ^-  json
   =/  base=json  (en-task t)
   ?>  ?=([%o *] base)
@@ -1034,8 +1037,69 @@
         ['sessionStatus' ?~(ses ~ [%s status.u.ses])]
         ['sessionTitle' ?~(ses ~ [%s title.u.ses])]
         ['sessionActive' ?~(ses ~ (unix active.u.ses))]
+        ['result' ?~(res ~ (en-task-result u.res))]
     ==
   [%o (~(gas by p.base) extra)]
+::  +en-task-result: {"status", "text", "at" (unix s), "session" (a sid)}
+::
+++  en-task-result
+  |=  r=task-result:reins
+  ^-  json
+  %-  pairs:enjs:format
+  :~  ['status' s+`@t`status.r]
+      ['text' s+text.r]
+      ['at' (numb:enjs:format (da-unix at.r))]
+      ['session' (en-sid sid.r)]
+  ==
+::  +en-result-fact: a task's result as the /tasks %json fact
+::
+++  en-result-fact
+  |=  [id=task-id:reins r=task-result:reins]
+  ^-  json
+  %-  pairs:enjs:format
+  :~  ['type' s+'result']
+      ['id' s+(scot %uv id)]
+      ['result' (en-task-result r)]
+  ==
+::  +de-result-fact: the same back; ~ for any other json
+::
+++  de-result-fact
+  |=  j=json
+  ^-  (unit [task-id:reins task-result:reins])
+  ?.  ?=([%o *] j)  ~
+  ?.  =(`'result' (so-at p.j 'type'))  ~
+  =/  id  (biff (so-at p.j 'id') (cury slaw %uv))
+  =/  r  (~(get by p.j) 'result')
+  ?.  &(?=(^ id) ?=([~ %o *] r))  ~
+  =/  m  p.u.r
+  =/  st  (so-at m 'status')
+  =/  tx  (so-at m 'text')
+  =/  at  (nu-at m 'at')
+  =/  sd  (biff (~(get by m) 'session') de-sid)
+  ?.  &(?=(^ tx) ?=(^ at) ?=(^ sd))  ~
+  ?+  st  ~
+    [~ %'done']    `[u.id [u.sd %done u.tx (unix-da u.at)]]
+    [~ %'failed']  `[u.id [u.sd %failed u.tx (unix-da u.at)]]
+    [~ %'killed']  `[u.id [u.sd %killed u.tx (unix-da u.at)]]
+  ==
+::  +last-text: a session's newest agent text among its newest 500
+::  entries, cut to 600 characters; ~ when it has none
+::
+++  last-text
+  |=  log=(list [seq=@ud =event:reins])
+  ^-  (unit @t)
+  =/  n  0
+  |-
+  ?~  log  ~
+  ?:  (gte n 500)  ~
+  =/  e  event.i.log
+  =/  t=(unit @t)
+    ?.  ?=(%output -.e)  ~
+    =/  j  (de:json:html content.e)
+    ?.  ?=([~ %o *] j)  ~
+    (so-at p.u.j 'text')
+  ?^  t  `(cut-chars u.t 600)
+  $(log t.log, n +(n))
 ::  +en-task-update: task-update → json fact body
 ::
 ++  en-task-update

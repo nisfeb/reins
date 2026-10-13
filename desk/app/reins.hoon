@@ -7,7 +7,7 @@
 /-  reins
 /+  lib=reins, default-agent, dbug
 |%
-+$  versioned-state  $%(state-0 state-1 state-2 state-3 state-4 state-5 state-6 state-7 state-8 state-9)
++$  versioned-state  $%(state-0 state-1 state-2 state-3 state-4 state-5 state-6 state-7 state-8 state-9 state-10)
 +$  state-0
   $:  %0
       allow=(set ship)
@@ -214,13 +214,50 @@
       own=host-report:reins
       reports=(map ship host-report:reins)
   ==
+::  state-10 (v0.2.18), right after the tag: how each task's session
+::  last ended, on the task host and on its controllers' mirrors
++$  state-10
+  $:  %10
+      results=(map task-id:reins task-result:reins)
+      queues=(map sid:reins (list queued:reins))
+      delivering=(map sid:reins [=queued:reins acked=? worked=? lost=?])
+      ::  send-now turns sent to a remote host, oldest first, until it
+      ::  answers: an older host refuses them and they go back to the queue
+      injecting=(map sid:reins (list queued:reins))
+      turns=(map sid:reins [mark=?(%working %idle %unknown) at=@da])
+      designated-by=(unit ship)
+      moves=(map task-id:reins task-move:reins)
+      ::  the last task-host problems, newest first, each about a task or not
+      task-notes=(list [at=@da id=(unit task-id:reins) note=@t])
+      ::  designate pokes awaiting their answer, oldest first, per ship
+      ::  (one wire per ship, so they arrive and are answered in order)
+      outbox=(map ship (list @ta))
+      ::  task changes made before the new host agreed to host, held for it
+      waiting=(unit [host=ship dos=(list task-do:reins)])
+      versions=(map ship version-info:reins)
+      health=(map ship health:reins)
+      meta=(map sid:reins sess-meta:reins)
+      allow=(set ship)
+      harness=?(%up %down)
+      inventory=(list agent-desc:reins)
+      hosted=(map sid:reins session:reins)
+      devices=(map ship device:reins)
+      mirrored=(map sid:reins session:reins)
+      pending=(map @uv [=ship sid=(unit sid:reins) deadline=@da])
+      task-host=(unit ship)
+      tick=(unit @dr)
+      tasks=(map task-id:reins task:reins)
+      tick-timer=(unit @da)
+      own=host-report:reins
+      reports=(map ship host-report:reins)
+  ==
 +$  card  card:agent:gall
 --
 %-  agent:dbug
 ::  each task host's schedule as it last told us (/task-tick). not saved:
 ::  a reload re-watches, and the host re-sends it on watch
 =|  host-ticks=(map ship [tick=(unit @dr) next=(unit @da)])
-=|  state-9
+=|  state-10
 =*  state  -
 ^-  agent:gall
 =<
@@ -244,8 +281,12 @@
     %-  (slog 'reins: state migration failed, reinitializing' ~)
     on-init
   =/  spin=(list card)  [%pass /lick %arvo %l %spin /'reins.sock']~
-  =/  was-9=?  ?=(%9 -.u.old)
+  =/  was-9=?  ?=(?(%9 %10) -.u.old)
   =.  state
+    ?:  ?=(%10 -.u.old)  u.old
+    :+  %10  ~
+    =<  +
+    ^-  state-9
     ?:  ?=(%9 -.u.old)  u.old
     :^  %9  ~  ~
     :+  ~  ~
@@ -317,7 +358,7 @@
     `[sid.ses [%idle `@da`0]]
   =/  rewatch=(list card)
     ;:  weld
-      ?:(?=(?(%3 %4 %5 %6 %7 %8 %9) -.u.old) ~ (turn known watch-report:hc))
+      ?:(?=(?(%3 %4 %5 %6 %7 %8 %9 %10) -.u.old) ~ (turn known watch-report:hc))
       (turn (skim known |=(w=ship (lacks %hel w))) watch-health:hc)
       (turn (skim known |=(w=ship (lacks %ver w))) watch-version:hc)
       ::  a mirror cut off by a kick may still run on its host: watch again
@@ -430,10 +471,16 @@
       [%tasks ~]
     ?>  (allowed:hc src.bowl)
     :_  this                        ::  replay every task as a snapshot
-    %+  turn  ~(val by tasks)
-    |=  t=task:reins
+    %+  weld
+      %+  turn  ~(val by tasks)
+      |=  t=task:reins
+      ^-  card
+      [%give %fact ~ %reins-task-update !>(`task-update:reins`[%snapshot t])]
+    ::  then each task's result
+    %+  turn  ~(tap by results)
+    |=  [id=task-id:reins r=task-result:reins]
     ^-  card
-    [%give %fact ~ %reins-task-update !>(`task-update:reins`[%snapshot t])]
+    [%give %fact ~ %json !>((en-result-fact:lib id r))]
   ::
       [%task-tick ~]
     ::  our tick schedule, now and at each re-arm (+arm-tick)
@@ -657,7 +704,8 @@
       ::  that follows this ack repopulates ship AND client with the real list.
       ::  (a task of ours that failed to move to it stays ours, in the list)
       =/  keep  stuck:hc
-      :_  this(tasks keep)
+      =/  kept  (skim ~(tap by results) |=([id=task-id:reins *] (~(has by keep) id)))
+      :_  this(tasks keep, results (malt kept))
       %+  turn  (skip ~(tap in ~(key by tasks)) |=(id=task-id:reins (~(has by keep) id)))
       |=  id=task-id:reins
       (emit-task:hc [%removed id])
@@ -671,6 +719,12 @@
       [%pass [%tasks (scot %p u.th) ~] %agent [u.th %reins] %watch /tasks]~
     ::
         %fact
+      ?:  =(%json p.cage.sign)
+        ::  a task's result (a host older than v0.2.18 sends none)
+        =/  r  (de-result-fact:lib !<(json q.cage.sign))
+        ?~  r  `this
+        :_  this(results (~(put by results) u.r))
+        [%give %fact ~[/tasks] %json !>((en-result-fact:lib u.r))]~
       ?.  =(%reins-task-update p.cage.sign)  `this
       =^  cards  state  (mirror-task:hc !<(task-update:reins q.cage.sign))
       [cards this]
@@ -1037,8 +1091,9 @@
     ==
   =.  state  state(hosted (~(put by hosted) s new), meta (touch-meta s e))
   =^  qc  state  (queue-on-event s e)
+  =^  rc  state  (result-on-event s e)
   :_  state
-  [[%give %fact (sess-paths s) %reins-update !>(upd)] qc]
+  [[%give %fact (sess-paths s) %reins-update !>(upd)] (weld qc rc)]
 ::  +keep-log: a shell session keeps only its last 200 entries, so what
 ::  was typed and printed there does not stay on the ship
 ::
@@ -1495,9 +1550,10 @@
   ::  task-host here, as a fact on its mirror.
   =^  dc  state  (check-task-done sid.upd event.upd)
   =^  qc  state  (queue-on-event sid.upd event.upd)
+  =^  rc  state  (result-on-event sid.upd event.upd)
   :_  state
   :-  [%give %fact (sess-paths sid.upd) %reins-update !>(upd)]
-  (weld dc qc)
+  :(weld dc qc rc)
 ::  +session-of: a session we host or mirror
 ::
 ++  session-of
@@ -1926,7 +1982,32 @@
     ?:  ?&(?=(%open status.i.all) =(`s session.i.all))  `i.all
     $(all t.all)
   ?~  hit  `state
-  (handle-task-do our.bowl [%set-status id.u.hit %done])
+  =^  rc  state  (put-result id.u.hit s %done)
+  =^  cards  state  (handle-task-do our.bowl [%set-status id.u.hit %done])
+  [(weld rc cards) state]
+::  +result-on-event: on the task host, a session bound to a task that
+::  ends leaves the task its result. a done token unbinds the task first
+::  (+check-task-done), so the kill that ends its session leaves none.
+::
+++  result-on-event
+  |=  [s=sid:reins e=event:reins]
+  ^-  (quip card _state)
+  ?.  =(task-host `our.bowl)  `state
+  ?.  ?=([%status ?(%done %failed %killed) *] e)  `state
+  =/  hit  (skim ~(val by tasks) |=(t=task:reins =(`s session.t)))
+  ?~  hit  `state
+  (put-result id.i.hit s status.e)
+::  +put-result: keep a task's result, with its session's last agent
+::  text, and tell /tasks
+::
+++  put-result
+  |=  [id=task-id:reins s=sid:reins st=?(%done %failed %killed)]
+  ^-  (quip card _state)
+  =/  ses  (session-of s)
+  =/  r=task-result:reins
+    [s st ?~(ses '' (fall (last-text:lib log.u.ses) '')) now.bowl]
+  :_  state(results (~(put by results) id r))
+  [%give %fact ~[/tasks] %json !>((en-result-fact:lib id r))]~
 ::  +emit-task: fact a task-update to /tasks subscribers
 ::
 ++  emit-task
@@ -2003,6 +2084,7 @@
     =/  cur  (~(get by tasks) id.act)
     ?~  cur  ~|('reins: no such task' !!)
     =.  tasks  (~(del by tasks) id.act)
+    =.  results  (~(del by results) id.act)
     ::  deleting a task with a live session → tear the session down
     =^  ec  state
       ?~  session.u.cur  `state
@@ -2030,7 +2112,7 @@
     :+  `@t`status.u.ses
       ?~(mt '' title.u.mt)
     ?~(mt created.u.ses (max created.u.ses active.u.mt))
-  (en-task-status:lib t next info)
+  (en-task-status:lib t next info (~(get by results) id.t))
 ::  +route-task-do: controller role — apply locally if host, else forward
 ::
 ++  route-task-do
@@ -2059,6 +2141,7 @@
       %snapshot  (~(put by tasks) id.task.upd task.upd)
       %removed   (~(del by tasks) id.upd)
     ==
+  =?  results  ?=(%removed -.upd)  (~(del by results) id.upd)
   :_  state(tasks new-tasks)
   [(emit-task upd)]~                         ::  re-fact to local /tasks watchers
 ::  +arm-tick: (re)arm the single periodic /tick behn timer.
@@ -2316,6 +2399,7 @@
   =/  all=(list task:reins)  ~(val by tasks)
   =/  gone=(list card)  (turn all |=(t=task:reins (emit-task [%removed id.t])))
   =.  tasks  ~
+  =.  results  ~
   =|  ends=(list card)
   |-
   ?~  all  [(weld gone ends) state]

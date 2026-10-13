@@ -1237,4 +1237,28 @@
     ::  no tick armed: none
     (expect-eq !>(`(unit @da)`~) !>((next-run:reins ~ ~m10 ~)))
   ==
+::  a task's result text: its session's newest agent text, cut
+++  test-last-text
+  =/  log=(list [@ud event:sur])
+    :~  [3 [%status %done '']]
+        [2 [%output '{"turn":"idle"}']]
+        [1 [%output '{"text":"all done"}']]
+        [0 [%output '{"text":"first"}']]
+    ==
+  =/  long  (crip (reap 700 'a'))
+  ;:  weld
+    (expect-eq !>(`(unit @t)``'all done') !>((last-text:reins log)))
+    (expect-eq !>(`(unit @t)`~) !>((last-text:reins ~[[0 [%output '{"user":"go","images":0}']]])))
+    %+  expect-eq  !>(`(unit @ud)``600)
+    !>((bind (last-text:reins ~[[0 [%output (en:json:html (pairs:enjs:format ~[['text' s+long]]))]]]) (cury met 3)))
+  ==
+::  a task's result survives the trip to a controller; other facts do not parse
+++  test-task-result-round-trips
+  =/  r=task-result:sur  [[~zod 0v2] %failed 'it broke' (unix-da:reins 1.800.000.000)]
+  ;:  weld
+    %+  expect-eq  !>(`(unit [task-id:sur task-result:sur])``[0v1 r])
+    !>((de-result-fact:reins (en-result-fact:reins 0v1 r)))
+    %+  expect-eq  !>(`(unit [task-id:sur task-result:sur])`~)
+    !>((de-result-fact:reins (pairs:enjs:format ~[['type' s+'snapshot']])))
+  ==
 --
