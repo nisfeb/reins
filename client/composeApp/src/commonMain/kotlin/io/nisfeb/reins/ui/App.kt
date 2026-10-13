@@ -12,6 +12,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import io.nisfeb.reins.reins.ReinsApi
+import io.nisfeb.reins.reins.DEFAULT_PERMISSION_MODE
 import io.nisfeb.reins.reins.SessionUiState
 import io.nisfeb.reins.reins.Sid
 import io.nisfeb.reins.reins.NotifyPrefs
@@ -414,7 +415,7 @@ private fun LoggedIn(
                 pop(); push(Screen.Session(sid, host, "$agentId @ ${shortShip(host)}", fresh = true))
             },
             onBack = { pop() },
-            initialMode = prefs.get(MODE_PREF) ?: "default",
+            initialMode = prefs.get(MODE_PREF) ?: DEFAULT_PERMISSION_MODE,
             onModeChosen = { prefs.put(MODE_PREF, it) },
             lastUsed = readLastUsed(prefs),
             onProjectUsed = { name ->

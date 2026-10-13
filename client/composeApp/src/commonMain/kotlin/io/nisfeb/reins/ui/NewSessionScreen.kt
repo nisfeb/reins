@@ -13,6 +13,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.testTag
 
 private fun dollars(c: Long) = "$" + (c / 100) + "." + (c % 100).toString().padStart(2, '0')
 
@@ -29,7 +30,7 @@ fun hermesPrompt(s: HermesSpend): Pair<String, Boolean> {
  * machine and account from `/x/dispatch`. Either can be changed. Hermes asks
  * for confirmation and is refused over the cap.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun NewSessionScreen(
     dispatch: Dispatch?,
@@ -37,7 +38,7 @@ fun NewSessionScreen(
     onStart: (host: String, agentId: String, cwd: String, opts: String) -> Unit,
     onBack: () -> Unit,
     /** The permission mode to preselect: the last one the user picked. */
-    initialMode: String = "default",
+    initialMode: String = DEFAULT_PERMISSION_MODE,
     /** Called when the user picks a mode, so it can be remembered. */
     onModeChosen: (String) -> Unit = {},
     /** When each project was last started from this device, unix seconds. */
@@ -111,10 +112,7 @@ fun NewSessionScreen(
             }
             Text("Machine", style = MaterialTheme.typography.titleSmall)
             p.machines.forEach { m ->
-                Row(Modifier.fillMaxWidth().clickable { machine = m }.padding(vertical = 4.dp)) {
-                    RadioButton(selected = machine == m, onClick = { machine = m })
-                    OneLine("${shortShip(m.ship)}: ${m.reasons.joinToString(", ")}")
-                }
+                ChoiceRow(machine == m, "${shortShip(m.ship)}: ${m.reasons.joinToString(", ")}") { machine = m }
             }
             p.machines.filter { it != machine && (it.dirty || it.ahead > 0 || it.behind > 0) }.forEach {
                 val what = listOfNotNull(
@@ -128,19 +126,16 @@ fun NewSessionScreen(
             Text("Agent", style = MaterialTheme.typography.titleSmall)
             val spend = dispatch.hermes.firstOrNull { it.ship == machine?.ship }
             val useHermes = hermes && spend != null
-            Row(Modifier.clickable { hermes = false }) { RadioButton(selected = !useHermes, onClick = { hermes = false }); Text("Claude Code") }
+            ChoiceRow(!useHermes, "Claude Code") { hermes = false }
             if (spend != null) {
                 val label = spend.todayCents?.let { "Hermes (OpenRouter, ${dollars(it)} today)" } ?: "Hermes (OpenRouter, costs money)"
-                Row(Modifier.clickable { hermes = true }) { RadioButton(selected = useHermes, onClick = { hermes = true }); Text(label) }
+                ChoiceRow(useHermes, label) { hermes = true }
             }
             if (!useHermes) {
                 Spacer(Modifier.height(12.dp))
                 Text("Account", style = MaterialTheme.typography.titleSmall)
                 dispatch.accounts.forEach { a ->
-                    Row(Modifier.fillMaxWidth().clickable { account = a.account }.padding(vertical = 4.dp)) {
-                        RadioButton(selected = account == a.account, onClick = { account = a.account })
-                        Text("${a.account}: ${a.reasons.joinToString(", ")}")
-                    }
+                    ChoiceRow(account == a.account, "${a.account}: ${a.reasons.joinToString(", ")}") { account = a.account }
                 }
                 Spacer(Modifier.height(12.dp))
                 Text("Model", style = MaterialTheme.typography.titleSmall)
@@ -157,13 +152,10 @@ fun NewSessionScreen(
                 }
                 Spacer(Modifier.height(12.dp))
                 Text("Permission mode", style = MaterialTheme.typography.titleSmall)
-                Row {
+                // wraps rather than running off a narrow screen or large text
+                FlowRow {
                     PERMISSION_MODES.forEach { (value, label) ->
-                        val pick = { mode = value; onModeChosen(value) }
-                        Row(Modifier.clickable(onClick = pick).padding(end = 12.dp)) {
-                            RadioButton(selected = mode == value, onClick = pick)
-                            Text(label, Modifier.align(androidx.compose.ui.Alignment.CenterVertically))
-                        }
+                        ChoiceRow(mode == value, label, fill = false) { mode = value; onModeChosen(value) }
                     }
                 }
             }
@@ -187,5 +179,22 @@ fun NewSessionScreen(
                 }
             }) { Text("Start Hermes") } },
             dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel") } })
+    }
+}
+
+/**
+ * One choice: its pip and its label, centred on each other at any text
+ * size, the label on one line (ellipsized), the whole row the tap target.
+ */
+@Composable
+private fun ChoiceRow(selected: Boolean, label: String, fill: Boolean = true, onClick: () -> Unit) {
+    Row(
+        (if (fill) Modifier.fillMaxWidth() else Modifier.padding(end = 12.dp))
+            .heightIn(min = 48.dp).clickable(onClick = onClick),
+        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = onClick,
+            modifier = Modifier.testTag("pip:$label"))
+        OneLine(label, Modifier.testTag("label:$label").let { if (fill) it.weight(1f, fill = false) else it })
     }
 }

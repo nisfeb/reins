@@ -126,6 +126,9 @@ val PERMISSION_MODES: List<Pair<String, String>> = listOf(
     "plan" to "Plan",
 )
 
+/** The permission mode a new session starts in until the user picks another. */
+const val DEFAULT_PERMISSION_MODE = "auto"
+
 /** The models a Claude Code session can pick, SDK alias to label; "default" sends none. */
 val MODELS: List<Pair<String, String>> = listOf(
     "default" to "Default",
