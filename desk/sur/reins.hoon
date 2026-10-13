@@ -109,6 +109,14 @@
       spend=(unit spend)
       at=@da
   ==
+::  fleet health (v0.2.0): what a harness reports of its machine beside
+::  the machine report. sizes MB, load1 x100, uptime the harness's in
+::  seconds, comet what `systemctl --user is-active reins-comet` printed
+::  ('' when that is unavailable). fact on /health, mark %reins-health
++$  health
+  $:  disk-free=@ud  load1=@ud  mem-free=@ud  mem-total=@ud
+      pier=@ud  uptime=@ud  comet=@t  at=@da
+  ==
 ::  scoring results, best first
 +$  machine-rank
   [=ship path=@t branch=@t dirty=? ahead=@ud behind=@ud reasons=(list @t)]

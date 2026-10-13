@@ -84,7 +84,7 @@ fun main() {
                     prefs = FilePrefs(),
                     appResumed = resumed,
                     notifier = { sid, title, body ->
-                        lastNotified = sid
+                        if (sid != null) lastNotified = sid
                         trayState.sendNotification(Notification(title, body, Notification.Type.Info))
                     },
                     openRequest = openRequest,

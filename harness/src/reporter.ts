@@ -1,7 +1,7 @@
 // Sends report events: machine every 60 s, projects every 5 min, usage as
 // sessions see rate-limit events, spend when the spend tracker says so.
 import type { Config } from './config.js';
-import { machineReport, scanProjects } from './reports.js';
+import { machineReport, scanProjects, pierMb, cometStatus, runFile, type Run } from './reports.js';
 
 export interface RateLimitInfo { status: string; resetsAt?: number; rateLimitType?: string; utilization?: number }
 export interface UsageWindow { window: string; utilization: number; resetsAt: number; status: string }
@@ -14,20 +14,47 @@ export class Reporter {
   private at = new Map<string, number>();
   private spend: unknown | null = null;
   private timers: NodeJS.Timeout[] = [];
+  private started: number;
+  private pier = 0;
+  private pierAt: number | null = null;
+  private comet = '';
 
   constructor(private send: (kind: string, body: unknown) => void, private cfg: Config,
               private live: () => number,
-              private opts: { machineMs?: number; projectsMs?: number } = {}) {}
+              private opts: { machineMs?: number; projectsMs?: number; pier?: string; run?: Run;
+                              now?: () => number } = {}) {
+    this.started = this.now();
+  }
+
+  private now(): number { return this.opts.now ? this.opts.now() : Date.now(); }
+
+  // Re-read the comet's status, and the pier's size when it is five
+  // minutes old (du walks the whole pier).
+  async refreshHealth(): Promise<void> {
+    const run = this.opts.run ?? runFile;
+    if (this.pierAt === null || this.now() - this.pierAt >= 300_000) {
+      this.pierAt = this.now();
+      this.pier = await pierMb(this.opts.pier ?? this.cfg.pier, run);
+    }
+    this.comet = await cometStatus(run);
+  }
 
   start(): void {
-    this.timers.push(setInterval(() => this.sendMachine(), this.opts.machineMs ?? 60_000));
+    void this.refreshHealth().then(() => this.sendMachine());
+    this.timers.push(setInterval(() => void this.refreshHealth().then(() => this.sendMachine()),
+      this.opts.machineMs ?? 60_000));
     this.timers.push(setInterval(() => this.sendProjects(), this.opts.projectsMs ?? 300_000));
     for (const t of this.timers) t.unref();
   }
   stop(): void { for (const t of this.timers) clearInterval(t); this.timers = []; }
 
   sendMachine(): void {
-    this.send('machine', machineReport(this.cfg.accounts.map(a => a.id), this.live()));
+    this.send('machine', {
+      ...machineReport(this.cfg.accounts.map(a => a.id), this.live()),
+      pierMb: this.pier,
+      uptimeS: Math.max(0, Math.floor((this.now() - this.started) / 1000)),
+      comet: this.comet,
+    });
   }
   async sendProjects(): Promise<void> {
     try { this.send('projects', await scanProjects(this.cfg.projectRoots)); }

@@ -63,15 +63,25 @@ fun sessionOf(intent: Intent?): Sid? {
     return Sid(c, k)
 }
 
-/** One notification per session (a newer one replaces it); tapping opens the session. */
-fun notifySession(ctx: Context, sid: Sid, title: String, body: String) {
+/**
+ * One notification per session (a newer one replaces it); tapping opens the
+ * session. Without a [sid] (a machine's health) it is one per title and
+ * tapping opens the app.
+ */
+fun notifySession(ctx: Context, sid: Sid?, title: String, body: String) {
     if (!canNotify(ctx)) return
-    val n = NotificationCompat.Builder(ctx, CHANNEL_SESSIONS)
+    val b = NotificationCompat.Builder(ctx, CHANNEL_SESSIONS)
         .setSmallIcon(R.drawable.ic_launcher_foreground)
         .setContentTitle(title)
         .setContentText(body)
         .setAutoCancel(true)
-        .setContentIntent(openSessionIntent(ctx, sid))
-        .build()
-    runCatching { NotificationManagerCompat.from(ctx).notify(sid.hashCode(), n) }
+    if (sid != null) b.setContentIntent(openSessionIntent(ctx, sid))
+    else b.setContentIntent(
+        PendingIntent.getActivity(
+            ctx, title.hashCode(),
+            Intent(ctx, MainActivity::class.java).apply { flags = Intent.FLAG_ACTIVITY_SINGLE_TOP },
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        ),
+    )
+    runCatching { NotificationManagerCompat.from(ctx).notify(sid?.hashCode() ?: title.hashCode(), b.build()) }
 }

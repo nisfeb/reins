@@ -21,13 +21,14 @@ export class Harness {
 
   private cfgPath?: string;
 
-  constructor(sockPath: string, private drivers: Driver[], opts: { reconnectMs?: number; cfg?: Config; cfgPath?: string } = {}) {
+  constructor(sockPath: string, private drivers: Driver[],
+              opts: { reconnectMs?: number; cfg?: Config; cfgPath?: string; pier?: string } = {}) {
     this.cfgPath = opts.cfgPath;
     this.client = new LickClient(sockPath, opts);
     this.fleet = opts.cfg?.fleet ? new Fleet(opts.cfg.fleet.bin, opts.cfg.fleet.sets) : null;
     this.reporter = new Reporter(
       (kind, body) => this.client.sendEvent({ type: 'report', kind: kind as any, body }),
-      opts.cfg ?? loadConfig('/nonexistent'), () => this.sessions.size);
+      opts.cfg ?? loadConfig('/nonexistent'), () => this.sessions.size, { pier: opts.pier });
     this.client.on('connect', () => this.sendHello());
     this.client.on('request', (id: string, req: ShipRequest) => this.dispatch(id, req));
     this.client.on('protocol-error', (msg: string) => console.error(`[harness] protocol error: ${msg}`));

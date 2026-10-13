@@ -591,6 +591,47 @@
       %'spend'
     (bind (de-spend body) |=(s=spend:reins [%spend s]))
   ==
+::  +de-health: a machine report body's health fields; ~ from a harness
+::  older than v0.2.0, which sends none of them
+::
+++  de-health
+  |=  [jon=json now=@da]
+  ^-  (unit health:reins)
+  ?.  ?=([%o *] jon)  ~
+  =/  m  p.jon
+  =/  df  (nu-at m 'diskFreeMb')
+  =/  lo  (nu-at m 'load1')
+  =/  mf  (nu-at m 'memFreeMb')
+  =/  mt  (nu-at m 'memTotalMb')
+  =/  pi  (nu-at m 'pierMb')
+  =/  up  (nu-at m 'uptimeS')
+  =/  co  (so-at m 'comet')
+  ?:  |(?=(~ df) ?=(~ lo) ?=(~ mf) ?=(~ mt) ?=(~ pi) ?=(~ up) ?=(~ co))  ~
+  `[(need df) (need lo) (need mf) (need mt) (need pi) (need up) (need co) now]
+::  +health-of: the health a harness event body carries, if it is a
+::  machine report that has it
+::
+++  health-of
+  |=  [jon=json now=@da]
+  ^-  (unit health:reins)
+  ?.  ?=([%o *] jon)  ~
+  ?.  =(`'report' (so-at p.jon 'type'))  ~
+  ?.  =(`'machine' (so-at p.jon 'kind'))  ~
+  (de-health (fall (~(get by p.jon) 'body') ~) now)
+::
+++  en-health
+  |=  h=health:reins
+  ^-  json
+  %-  pairs:enjs:format
+  :~  ['diskFreeMb' (numb:enjs:format disk-free.h)]
+      ['load1' (numb:enjs:format load1.h)]
+      ['memFreeMb' (numb:enjs:format mem-free.h)]
+      ['memTotalMb' (numb:enjs:format mem-total.h)]
+      ['pierMb' (numb:enjs:format pier.h)]
+      ['uptimeS' (numb:enjs:format uptime.h)]
+      ['comet' s+comet.h]
+      ['at' (numb:enjs:format (da-unix at.h))]
+  ==
 ::  +apply-report: fold one report into a host's latest
 ::
 ++  apply-report
@@ -896,26 +937,38 @@
       %removed
     ~[['type' [%s 'removed']] ['id' [%s (scot %uv id.u)]]]
   ==
-::  +en-devices: /x/devices scry body
+::  +en-devices: /x/devices scry body. each device, and this ship as
+::  self, carries its latest health (null until its harness reports one)
 ::
 ++  en-devices
-  |=  devs=(list [=ship online=? harness=?(%up %down %unknown)])
+  |=  $:  our=ship
+          devs=(list [=ship online=? harness=?(%up %down %unknown)])
+          health=(map ship health:reins)
+      ==
   ^-  json
-  :-  %o
-  %-  malt
-  ^-  (list [@t json])
-  :_  ~
-  :-  'devices'
-  :-  %a
-  %+  turn  devs
-  |=  [=ship online=? harness=?(%up %down %unknown)]
-  ^-  json
-  :-  %o
-  %-  malt
-  ^-  (list [@t json])
-  :~  ['ship' [%s (scot %p ship)]]
-      ['online' [%b online]]
-      ['harness' [%s `@t`harness]]
+  =/  hl
+    |=  s=ship
+    ^-  json
+    =/  h  (~(get by health) s)
+    ?~(h ~ (en-health u.h))
+  %-  pairs:enjs:format
+  :~  :-  'devices'
+      :-  %a
+      %+  turn  devs
+      |=  [=ship online=? harness=?(%up %down %unknown)]
+      ^-  json
+      %-  pairs:enjs:format
+      :~  ['ship' [%s (scot %p ship)]]
+          ['online' [%b online]]
+          ['harness' [%s `@t`harness]]
+          ['health' (hl ship)]
+      ==
+    ::
+      :-  'self'
+      %-  pairs:enjs:format
+      :~  ['ship' [%s (scot %p our)]]
+          ['health' (hl our)]
+      ==
   ==
 ::  +start-meta: a session's start options from its opts JSON; any
 ::  field missing (or opts not JSON at all) is ''

@@ -135,8 +135,10 @@ class ReinsApi(private val session: UrbitSession) : SessionFeed {
     // session.openChannel().scry(app, path) builds /~/scry/<app><path>.json,
     // so paths here begin with "/" and omit the .json suffix.
 
-    override suspend fun devices(): List<Device> =
-        parseDevices(channel.scry("reins", "/devices"))
+    override suspend fun devices(): List<Device> = deviceInfo().devices
+
+    override suspend fun deviceInfo(): DeviceInfo =
+        parseDeviceInfo(channel.scry("reins", "/devices"))
 
     /** Harness status + its advertised agents. [ship] scopes to a remote harness. */
     override suspend fun inventory(ship: String?): Pair<String, List<AgentDesc>> {

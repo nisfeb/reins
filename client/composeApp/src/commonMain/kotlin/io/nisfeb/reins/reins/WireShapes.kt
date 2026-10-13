@@ -219,13 +219,35 @@ fun parseEvent(el: JsonElement): SessionEvent {
 }
 
 /** Parse `/x/devices`: `{"devices":[…]}`. Empty list on malformed. */
-fun parseDevices(el: JsonElement): List<Device> {
-    val arr = el.obj()?.get("devices").arr() ?: return emptyList()
-    return arr.mapNotNull { item ->
-        val o = item.obj() ?: return@mapNotNull null
-        val ship = o["ship"].asStr() ?: return@mapNotNull null
-        Device(ship, o["online"].let { (it as? JsonPrimitive)?.content?.toBooleanStrictOrNull() } ?: false, o["harness"].asStr() ?: "unknown")
+fun parseDevices(el: JsonElement): List<Device> = parseDeviceInfo(el).devices
+
+/**
+ * Parse `/x/devices` whole: each device with its health, and `self`, this
+ * ship's own health. An older ship sends neither: nulls.
+ */
+fun parseDeviceInfo(el: JsonElement): DeviceInfo {
+    val o = el.obj() ?: return DeviceInfo(emptyList())
+    val devices = o["devices"].arr().orEmpty().mapNotNull { item ->
+        val d = item.obj() ?: return@mapNotNull null
+        val ship = d["ship"].asStr() ?: return@mapNotNull null
+        Device(
+            ship, d["online"].let { (it as? JsonPrimitive)?.content?.toBooleanStrictOrNull() } ?: false,
+            d["harness"].asStr() ?: "unknown", parseHealth(d["health"]),
+        )
     }
+    return DeviceInfo(devices, parseHealth(o["self"].obj()?.get("health")))
+}
+
+/** A health object; null when missing, null or malformed. */
+fun parseHealth(el: JsonElement?): Health? {
+    val h = el.obj() ?: return null
+    fun n(k: String) = h[k].asLong()
+    return Health(
+        diskFreeMb = n("diskFreeMb") ?: return null, load1 = n("load1") ?: return null,
+        memFreeMb = n("memFreeMb") ?: return null, memTotalMb = n("memTotalMb") ?: return null,
+        pierMb = n("pierMb") ?: return null, uptimeS = n("uptimeS") ?: return null,
+        comet = h["comet"].asStr() ?: return null, at = n("at") ?: return null,
+    )
 }
 
 /** Parse `/x/inventory`: `{"harness":…,"agents":[…]}`. Null on malformed. */

@@ -2,32 +2,43 @@ package io.nisfeb.reins.reins
 
 import io.nisfeb.reins.urbit.Prefs
 
-/** Something worth a system notification, for one session. */
+/** Something worth a system notification: for one session, or a machine (no sid). */
 sealed interface Notice {
-    val sid: Sid
+    val sid: Sid?
     data class Permission(override val sid: Sid, val tool: String) : Notice
     /** A turn ended; [detail] is the harness's "turn done" / "turn failed: …". */
     data class TurnDone(override val sid: Sid, val detail: String) : Notice
     data class Ended(override val sid: Sid, val status: String) : Notice
+    /** A machine turned red; [reasons] say why. */
+    data class MachineHealth(val ship: String, val reasons: List<String>) : Notice {
+        override val sid: Sid? get() = null
+    }
 }
 
 /** Which notifications to raise; all on by default, kept in [Prefs]. */
-data class NotifyPrefs(val permission: Boolean = true, val turnDone: Boolean = true, val ended: Boolean = true) {
+data class NotifyPrefs(
+    val permission: Boolean = true, val turnDone: Boolean = true, val ended: Boolean = true,
+    /** A machine turning red (offline, harness down, disk nearly full). */
+    val health: Boolean = true,
+) {
     fun save(prefs: Prefs) {
         prefs.put(KEY_PERMISSION, permission.toString())
         prefs.put(KEY_TURN_DONE, turnDone.toString())
         prefs.put(KEY_ENDED, ended.toString())
+        prefs.put(KEY_HEALTH, health.toString())
     }
 
     companion object {
         private const val KEY_PERMISSION = "notifyPermission"
         private const val KEY_TURN_DONE = "notifyTurnDone"
         private const val KEY_ENDED = "notifyEnded"
+        private const val KEY_HEALTH = "notifyHealth"
 
         fun load(prefs: Prefs) = NotifyPrefs(
             permission = prefs.get(KEY_PERMISSION) != "false",
             turnDone = prefs.get(KEY_TURN_DONE) != "false",
             ended = prefs.get(KEY_ENDED) != "false",
+            health = prefs.get(KEY_HEALTH) != "false",
         )
     }
 }
@@ -61,11 +72,12 @@ fun noticeFor(
     }
 }
 
-/** The notification's title and body; [title] names the session. */
-fun noticeText(n: Notice, title: String): Pair<String, String> = title to when (n) {
-    is Notice.Permission -> "Wants to use ${n.tool}"
-    is Notice.TurnDone -> n.detail.replaceFirstChar { it.uppercase() }
-    is Notice.Ended -> "Session ${n.status}"
+/** The notification's title and body; [title] names the session (a machine's notice names the machine). */
+fun noticeText(n: Notice, title: String): Pair<String, String> = when (n) {
+    is Notice.Permission -> title to "Wants to use ${n.tool}"
+    is Notice.TurnDone -> title to n.detail.replaceFirstChar { it.uppercase() }
+    is Notice.Ended -> title to "Session ${n.status}"
+    is Notice.MachineHealth -> "${shortShip(n.ship)} is unhealthy" to n.reasons.joinToString(", ")
 }
 
 /** Statuses that count as running for the Android foreground service. */

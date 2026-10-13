@@ -1000,4 +1000,49 @@
     ::  no log walk: without meta there is no title, user turn or not
     (expect-eq !>(`[%s '']) !>((~(get by p.bare) 'title')))
   ==
+::  fleet health (v0.2.0)
+::
+++  health-json
+  ^-  json
+  =/  mj  machine-json
+  ?>  ?=([%o *] mj)
+  :-  %o
+  %-  ~(gas by p.mj)
+  :~  ['pierMb' (numb:enjs:format 1.500)]  ['uptimeS' (numb:enjs:format 90)]
+      ['comet' s+'inactive']
+  ==
+++  test-de-health
+  %+  expect-eq
+    !>  `(unit health:sur)``[100.000 210 16.000 32.000 1.500 90 'inactive' ~2026.1.1]
+    !>  (de-health:reins health-json ~2026.1.1)
+::  a harness older than v0.2.0 sends no health fields
+++  test-de-health-old-harness
+  %+  expect-eq
+    !>  `(unit health:sur)`~
+    !>  (de-health:reins machine-json ~2026.1.1)
+::  only a machine report event carries health
+++  test-health-of
+  =/  ev
+    |=  kind=@t
+    %-  pairs:enjs:format
+    :~  ['type' s+'report']  ['kind' s+kind]  ['body' health-json]
+    ==
+  ;:  weld
+    %+  expect-eq
+      !>  `(unit health:sur)``[100.000 210 16.000 32.000 1.500 90 'inactive' ~2026.1.1]
+      !>  (health-of:reins (ev 'machine') ~2026.1.1)
+    %+  expect-eq
+      !>  `(unit health:sur)`~
+      !>  (health-of:reins (ev 'projects') ~2026.1.1)
+  ==
+++  test-en-health
+  =/  h=health:sur  [100 20 30 40 50 60 'active' (add ~1970.1.1 (mul 1.000 ~s1))]
+  %+  expect-eq
+    !>  %-  pairs:enjs:format
+        :~  ['diskFreeMb' (numb:enjs:format 100)]  ['load1' (numb:enjs:format 20)]
+            ['memFreeMb' (numb:enjs:format 30)]  ['memTotalMb' (numb:enjs:format 40)]
+            ['pierMb' (numb:enjs:format 50)]  ['uptimeS' (numb:enjs:format 60)]
+            ['comet' s+'active']  ['at' (numb:enjs:format 1.000)]
+        ==
+    !>  (en-health:reins h)
 --

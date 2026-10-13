@@ -17,6 +17,7 @@
 /=  report-mark  /mar/reins/report
 /=  command-mark  /mar/reins/command
 /=  do-mark  /mar/reins/do
+/=  health-mark  /mar/reins/health
 |%
 ::  state-2-replica: structural copy of app/reins.hoon's state-2 (its mold is
 ::  internal), built here and fed to +on-load via the soft-cast path.
@@ -80,6 +81,28 @@
       own=host-report:sur
       reports=(map ship host-report:sur)
   ==
+::  state-6-replica: state-6 adds each machine's health (v0.2.0), right
+::  after the tag (the rest is state-5's tail).
++$  state-6-replica
+  $:  %6
+      health=(map ship health:sur)
+      meta=(map sid:sur sess-meta:sur)
+      allow=(set ship)
+      harness=?(%up %down)
+      inventory=(list agent-desc:sur)
+      hosted=(map sid:sur session:sur)
+      devices=(map ship device:sur)
+      mirrored=(map sid:sur session:sur)
+      pending=(map @uv [ship=ship sid=(unit sid:sur) deadline=@da])
+      task-host=(unit ship)
+      tick=(unit @dr)
+      tasks=(map task-id:sur task:sur)
+      tick-timer=(unit @da)
+      own=host-report:sur
+      reports=(map ship host-report:sur)
+  ==
+::  the agent's current state
++$  state-now  state-6-replica
 ::  state-3-replica: state-3 as it was stored, with the old project shape.
 +$  state-3-replica
   $:  %3
@@ -236,7 +259,7 @@
 ++  saved-status
   |=  sav=vase
   ^-  task-status:sur
-  =/  st  ((soft state-5-replica) q.sav)
+  =/  st  ((soft state-now) q.sav)
   ?~  st  !!
   status:(~(got by tasks.u.st) `@uv`0v1)
 ::  did a card fact a task-update? fail-mirror facts the unbound task only when
@@ -270,7 +293,7 @@
 ++  saved-binding
   |=  sav=vase
   ^-  (unit sid:sur)
-  =/  st  ((soft state-5-replica) q.sav)
+  =/  st  ((soft state-now) q.sav)
   ?~  st  !!
   session:(~(got by tasks.u.st) `@uv`0v1)
 ::  did the wake drive the task? a drive emits a lick %spit (start-session).
@@ -492,7 +515,7 @@
     !>  %+  lien  caz
         |=(c=card ?=([%give %fact [[%report ~] ~] %reins-report *] c))
   ;<  sav=vase  bind:m  get-save
-  =/  st  !<(state-5-replica sav)
+  =/  st  !<(state-now sav)
   (ex-equal !>(1) !>((lent projects.own.st)))
 ::  an allowed ship watching /report gets the current report at once
 ++  test-report-watch-replays
@@ -522,12 +545,12 @@
   ;<  *          bind:m  (do-init %reins reins-agent)
   ;<  *          bind:m  (do-poke %noun !>([%watch-device ~nec]))
   ;<  sav0=vase  bind:m  get-save
-  =/  st0  !<(state-5-replica sav0)
+  =/  st0  !<(state-now sav0)
   ;<  *          bind:m  (do-load reins-agent `!>(st0(devices ~)))
   ;<  *          bind:m
     (do-agent /rep/~nec [~nec %reins] %fact %reins-report !>(a-host-report))
   ;<  sav=vase   bind:m  get-save
-  (ex-equal !>(*(map ship host-report:sur)) !>(reports:!<(state-5-replica sav)))
+  (ex-equal !>(*(map ship host-report:sur)) !>(reports:!<(state-now sav)))
 ::  watch-device subscribes to the device's /report too
 ++  test-watch-device-watches-report
   %-  eval-mare
@@ -679,7 +702,7 @@
   ;<  *          bind:m  (do-init %reins reins-agent)
   ;<  *          bind:m  (do-load reins-agent `!>(st3))
   ;<  sav=vase   bind:m  get-save
-  =/  st  !<(state-5-replica sav)
+  =/  st  !<(state-now sav)
   =/  want=(list project-info:sur)  ~[['personal/reins' '/p' 'master' | 1 0 *@da]]
   ;<  ~  bind:m  (ex-equal !>(want) !>(projects.own.st))
   (ex-equal !>(want) !>(projects:(~(got by reports.st) ~nec)))
@@ -838,11 +861,11 @@
 ::  session list (v018 part 1)
 ::
 ++  opts-a  '{"project":"personal/reins","account":"work","permissionMode":"plan"}'
-::  the saved state as state-5; crashes (= failure) if it no longer casts
-++  saved-5
+::  the saved state as the current state; crashes (= failure) if it no longer casts
+++  saved
   |=  sav=vase
-  ^-  state-5-replica
-  =/  st  ((soft state-5-replica) q.sav)
+  ^-  state-now
+  =/  st  ((soft state-now) q.sav)
   ?~  st  !!
   u.st
 ::  the /x/sessions row for a sid, as a json object map
@@ -869,7 +892,7 @@
   ;<  *         bind:m  (do-init %reins reins-agent)
   ;<  *         bind:m  (do-load reins-agent `!>(st4))
   ;<  sav=vase  bind:m  get-save
-  =/  st  (saved-5 sav)
+  =/  st  (saved sav)
   ;<  ~  bind:m  (ex-equal !>(*(map sid:sur sess-meta:sur)) !>(meta.st))
   (ex-equal !>(`(unit session:sur)``ses) !>((~(get by hosted.st) s-sid)))
 ::  a local start (we host it) stores the start options
@@ -884,7 +907,7 @@
   ;<  sav=vase  bind:m  get-save
   %+  ex-equal
     !>  `(unit sess-meta:sur)``['personal/reins' 'work' 'plan' opts-a now.bowl *@t]
-  !>  (~(get by meta:(saved-5 sav)) s-sid)
+  !>  (~(get by meta:(saved sav)) s-sid)
 ::  a remote start (mirrored here) stores them on the controller too
 ++  test-start-remote-stores-meta
   %-  eval-mare
@@ -896,7 +919,7 @@
   ;<  sav=vase  bind:m  get-save
   %+  ex-equal
     !>  `(unit sess-meta:sur)``['personal/reins' 'work' 'plan' opts-a now.bowl *@t]
-  !>  (~(get by meta:(saved-5 sav)) s-sid)
+  !>  (~(get by meta:(saved sav)) s-sid)
 ::  an event moves last activity, on the host and on a mirror
 ++  test-events-touch-active
   %-  eval-mare
@@ -915,7 +938,7 @@
   ;<  *         bind:m
     (do-agent /sess/~zod/0v9 [~nec %reins] %fact %reins-update !>(`update:sur`[r 0 %output '{"text":"yo"}']))
   ;<  sav=vase  bind:m  get-save
-  =/  st  (saved-5 sav)
+  =/  st  (saved sav)
   ;<  ~  bind:m  (ex-equal !>(now.bowl) !>(active:(~(got by meta.st) s-sid)))
   (ex-equal !>(now.bowl) !>(active:(~(got by meta.st) r)))
 ::  a mode change is remembered as the session's mode
@@ -928,7 +951,7 @@
     (do-poke %reins-do !>(`do:sur`[~zod %start-session s-sid ~.echo '/tmp' opts-a]))
   ;<  *         bind:m  (do-poke %reins-do !>(`do:sur`[~zod %set-mode s-sid 'auto']))
   ;<  sav=vase  bind:m  get-save
-  (ex-equal !>('auto') !>(mode:(~(got by meta:(saved-5 sav)) s-sid)))
+  (ex-equal !>('auto') !>(mode:(~(got by meta:(saved sav)) s-sid)))
 ::  /x/sessions rows carry the options and the first user turn as title
 ++  test-sessions-scry-has-meta-and-title
   %-  eval-mare
@@ -965,7 +988,7 @@
   ;<  *  bind:m
     (do-agent /sess/~zod/0v9 [~nec %reins] %fact %reins-update !>(`update:sur`[r 1 %output (turn 'remote')]))
   ;<  sav=vase  bind:m  get-save
-  =/  st  (saved-5 sav)
+  =/  st  (saved sav)
   ;<  ~  bind:m  (ex-equal !>('first') !>(title:(~(got by meta.st) s-sid)))
   (ex-equal !>('remote') !>(title:(~(got by meta.st) r)))
 ::  /x/sessions never walks the log: a session with a logged user turn
@@ -1035,4 +1058,187 @@
   ;<  caz2=(list card)  bind:m
     (do-agent /sess/~zod/0v9 [~nec %reins] %fact %reins-update !>(`update:sur`[r 0 %output '{"text":"yo"}']))
   (ex-equal !>(&) !>(?=(^ (find ~[/session/~zod/0v9/0] (fact-paths caz2)))))
+::  fleet health (v0.2.0)
+::
+::  a machine report body from a v0.2.0 harness: health fields beside it
+++  health-body
+  ^-  json
+  %-  pairs:enjs:format
+  :~  ['cores' (numb:enjs:format 4)]  ['load1' (numb:enjs:format 50)]
+      ['memTotalMb' (numb:enjs:format 8.000)]  ['memFreeMb' (numb:enjs:format 900)]
+      ['diskFreeMb' (numb:enjs:format 2.000)]  ['liveSessions' (numb:enjs:format 0)]
+      ['accounts' [%a ~]]  ['pierMb' (numb:enjs:format 1.200)]
+      ['uptimeS' (numb:enjs:format 60)]  ['comet' s+'active']
+  ==
+++  a-health
+  ^-  health:sur
+  [2.000 50 900 8.000 1.200 60 'active' ~2026.1.1]
+::  the /x/devices body
+++  devices-json
+  |=  res=(unit (unit cage))
+  ^-  (map @t json)
+  ?>  ?=([~ ~ %json *] res)
+  =/  j  !<(json q.u.u.res)
+  ?>  ?=([%o *] j)
+  p.j
+::  is a card the /hel/~nec watch of ~nec's /health?
+++  watches-hel-nec
+  |=  c=card
+  ^-  ?
+  ?.  ?=([%pass * %agent [@ %reins] %watch [%health ~]] c)  |
+  &(=([%hel '~nec' ~] p.c) =(~nec ship.q.c))
+::  state-5 -> state-6: everything kept, health empty, /health watched
+++  test-load-5-adds-health
+  =/  ses=session:sur  [s-sid ~zod ~.echo '/tmp' %running `@da`~2024.1.1 ~ ~ 0]
+  =/  st5=state-5-replica
+    :*  %5  ~  ~  %up  ~  (malt ~[[s-sid ses]])  (malt ~[[~nec [& %up]]])
+        ~  ~  ~  ~  ~  ~  *host-report:sur  ~
+    ==
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  caz=(list card)  bind:m  (do-load reins-agent `!>(st5))
+  ;<  sav=vase         bind:m  get-save
+  =/  st  (saved sav)
+  ;<  ~  bind:m  (ex-equal !>(*(map ship health:sur)) !>(health.st))
+  ;<  ~  bind:m  (ex-equal !>(`(unit session:sur)``ses) !>((~(get by hosted.st) s-sid)))
+  ;<  ~  bind:m  (ex-equal !>(|) !>((lien caz watches-rep-nec)))
+  (ex-equal !>(&) !>((lien caz watches-hel-nec)))
+::  our harness's machine report stores our health and facts /health
+++  test-harness-machine-report-stores-health
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  caz=(list card)  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (report-env 'machine' health-body)])
+  ;<  ~  bind:m
+    %+  ex-equal  !>(&)
+    !>  %+  lien  caz
+        |=(c=card ?=([%give %fact [[%health ~] ~] %reins-health *] c))
+  ;<  sav=vase  bind:m  get-save
+  =/  h  (~(get by health:(saved sav)) ~zod)
+  ?>  ?=(^ h)
+  ;<  ~  bind:m  (ex-equal !>(2.000) !>(disk-free.u.h))
+  (ex-equal !>('active') !>(comet.u.h))
+::  an older harness's machine report has no health: none stored or facted
+++  test-old-machine-report-no-health
+  =/  old=json
+    %-  pairs:enjs:format
+    :~  ['cores' (numb:enjs:format 4)]  ['load1' (numb:enjs:format 50)]
+        ['memTotalMb' (numb:enjs:format 8.000)]  ['memFreeMb' (numb:enjs:format 900)]
+        ['diskFreeMb' (numb:enjs:format 2.000)]  ['liveSessions' (numb:enjs:format 0)]
+        ['accounts' [%a ~]]
+    ==
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  caz=(list card)  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (report-env 'machine' old)])
+  ;<  ~  bind:m
+    %+  ex-equal  !>(|)
+    !>  %+  lien  caz
+        |=(c=card ?=([%give %fact * %reins-health *] c))
+  ;<  sav=vase  bind:m  get-save
+  (ex-equal !>(*(map ship health:sur)) !>(health:(saved sav)))
+::  an allowed ship watching /health gets ours once known, nothing before
+++  test-health-watch-replays-when-known
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                 bind:m  (do-init %reins reins-agent)
+  ;<  *                 bind:m  (do-poke %noun !>([%allow ~nec]))
+  ;<  caz0=(list card)  bind:m  ((do-as ~nec) (do-watch /health))
+  ;<  ~                 bind:m  (ex-equal !>(`(list card)`~) !>(caz0))
+  ;<  *                 bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (report-env 'machine' health-body)])
+  ;<  caz=(list card)   bind:m  (do-watch /health)
+  (ex-equal !>(&) !>(?=([[%give %fact ~ %reins-health *] ~] caz)))
+::  a stranger may not watch /health
+++  test-health-watch-refuses-stranger
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  (ex-fail ((do-as ~bus) (do-watch /health)))
+::  watch-device subscribes to the device's /health; its facts show in
+::  /x/devices, and our own health is self
+++  test-device-health-in-devices-scry
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  caz=(list card)  bind:m  (do-poke %noun !>([%watch-device ~nec]))
+  ;<  ~                bind:m  (ex-equal !>(&) !>((lien caz watches-hel-nec)))
+  ;<  *  bind:m
+    (do-agent /hel/~nec [~nec %reins] %fact %reins-health !>(a-health))
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (report-env 'machine' health-body)])
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/devices)
+  =/  d  (devices-json res)
+  =/  ds  (~(got by d) 'devices')
+  ?>  ?=([%a [%o *] ~] ds)
+  =/  dh  (~(got by p.i.p.ds) 'health')
+  ?>  ?=([%o *] dh)
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``[%s 'active']) !>((~(get by p.dh) 'comet')))
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``[%n '1200']) !>((~(get by p.dh) 'pierMb')))
+  =/  self  (~(got by d) 'self')
+  ?>  ?=([%o *] self)
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``[%s '~zod']) !>((~(get by p.self) 'ship')))
+  =/  sh  (~(got by p.self) 'health')
+  (ex-equal !>(&) !>(?=([%o *] sh)))
+::  a device without health shows null
+++  test-devices-scry-null-health
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/devices)
+  =/  ds  (~(got by (devices-json res)) 'devices')
+  ?>  ?=([%a [%o *] ~] ds)
+  (ex-equal !>(`(unit json)``~) !>((~(get by p.i.p.ds) 'health')))
+::  disallow forgets a device's health
+++  test-disallow-forgets-health
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
+  ;<  sav0=vase  bind:m  get-save
+  =/  st0  (saved sav0)
+  ;<  *  bind:m  (do-load reins-agent `!>(st0(health (malt ~[[~nec a-health]]))))
+  ;<  *  bind:m  (do-poke %noun !>([%disallow ~nec]))
+  ;<  sav=vase  bind:m  get-save
+  (ex-equal !>(*(map ship health:sur)) !>(health:(saved sav)))
+::  a health fact in flight from a device no longer known is dropped
+++  test-health-fact-unknown-device-ignored
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *          bind:m  (do-init %reins reins-agent)
+  ;<  *          bind:m  (do-poke %noun !>([%watch-device ~nec]))
+  ;<  sav0=vase  bind:m  get-save
+  =/  st0  (saved sav0)
+  ;<  *          bind:m  (do-load reins-agent `!>(st0(devices ~)))
+  ;<  *          bind:m
+    (do-agent /hel/~nec [~nec %reins] %fact %reins-health !>(a-health))
+  ;<  sav=vase   bind:m  get-save
+  (ex-equal !>(*(map ship health:sur)) !>(health:(saved sav)))
+::  a kicked /health watch retries on a timer; a nacked one (an old desk)
+::  is retried on the next inventory fact
+++  test-health-kick-and-nack-retry
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
+  ;<  caz=(list card)  bind:m  (do-agent /hel/~nec [~nec %reins] %kick ~)
+  ;<  ~  bind:m  (ex-equal !>(|) !>((lien caz watches-hel-nec)))
+  ;<  caz2=(list card)  bind:m  (do-arvo /hel-retry/~nec [%behn %wake ~])
+  ;<  ~  bind:m  (ex-equal !>(&) !>((lien caz2 watches-hel-nec)))
+  ;<  *  bind:m  (do-agent /hel/~nec [~nec %reins] %watch-ack `[leaf+"no health"]~)
+  ;<  caz3=(list card)  bind:m
+    (do-agent /inv/~nec [~nec %reins] %fact %reins-inventory !>(`inventory-update:sur`[%up ~]))
+  (ex-equal !>(&) !>((lien caz3 watches-hel-nec)))
+::  the health mark's default sample validates, and garbage does not
+++  test-health-mark-default-sample-validates
+  =/  vale  noun:~(grab health-mark *health:sur)
+  ;:  weld
+    (expect-eq:test !>(*health:sur) !>($:vale))
+    (expect-eq:test !>(a-health) !>((vale a-health)))
+    (expect-eq:test !>(%.n) !>(-:(mule |.((vale 42)))))
+  ==
 --

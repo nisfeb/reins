@@ -71,8 +71,8 @@ fun App(
     appResumed: Flow<Unit> = emptyFlow(),
     /** Raw images shared into the app (Android Share sheet); the app takes and clears them. */
     sharedImages: MutableStateFlow<List<ByteArray>> = MutableStateFlow(emptyList()),
-    /** Shows a system notification for a session: its sid, title and body. */
-    notifier: (Sid, String, String) -> Unit = { _, _, _ -> },
+    /** Shows a system notification: its session (null for a machine's), title and body. */
+    notifier: (Sid?, String, String) -> Unit = { _, _, _ -> },
     /** A session to open, e.g. from a tapped notification; the app takes and clears it. */
     openRequest: MutableStateFlow<Sid?> = MutableStateFlow(null),
     /** How many sessions are running, whenever it changes (Android's keep-alive service). */
@@ -123,7 +123,7 @@ private fun LoggedIn(
     prefs: Prefs,
     appResumed: Flow<Unit>,
     sharedImages: MutableStateFlow<List<ByteArray>>,
-    notifier: (Sid, String, String) -> Unit,
+    notifier: (Sid?, String, String) -> Unit,
     openRequest: MutableStateFlow<Sid?>,
     onRunningChanged: (Int) -> Unit,
     onLogout: () -> Unit,
@@ -142,6 +142,7 @@ private fun LoggedIn(
     }
 
     val devices by store.devices.collectAsState()
+    val selfHealth by store.selfHealth.collectAsState()
     val inventoryByShip by store.inventoryByShip.collectAsState()
     val sessions by store.sessions.collectAsState()
     val dispatch by store.dispatch.collectAsState()
@@ -177,6 +178,14 @@ private fun LoggedIn(
         store.refreshInventory(null)
         store.connectTasks()
     }
+    // Device health, for its alerts, whatever screen is up (the Devices
+    // tab polls faster while shown).
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        while (true) {
+            store.refreshDevices()
+            kotlinx.coroutines.delay(30_000)
+        }
+    }
     androidx.compose.runtime.LaunchedEffect(appResumed) {
         appResumed.collect { store.reconnectNow() }
     }
@@ -201,7 +210,7 @@ private fun LoggedIn(
     var showAlerts by remember { mutableStateOf(false) }
     androidx.compose.runtime.LaunchedEffect(Unit) {
         store.notices.collect { n ->
-            val (title, body) = noticeText(n, titleOf(n.sid))
+            val (title, body) = noticeText(n, n.sid?.let(::titleOf) ?: "reins")
             notifier(n.sid, title, body)
         }
     }
@@ -234,6 +243,7 @@ private fun LoggedIn(
             ourPatp = ourPatp,
             devices = devices,
             localAgents = inventoryByShip[ourPatp],
+            selfHealth = selfHealth,
             onRefresh = { store.refreshDevices() },
             onRefreshSessions = { store.refreshSessions() },
             onAddDevice = { store.addDevice(it) },

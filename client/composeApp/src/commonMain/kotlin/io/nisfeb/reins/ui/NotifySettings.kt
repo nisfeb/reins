@@ -25,6 +25,7 @@ fun NotifySettingsDialog(prefs: NotifyPrefs, onChange: (NotifyPrefs) -> Unit, on
                 Toggle("Permission requests", prefs.permission) { onChange(prefs.copy(permission = it)) }
                 Toggle("Turn done (after 30 s)", prefs.turnDone) { onChange(prefs.copy(turnDone = it)) }
                 Toggle("Session ended", prefs.ended) { onChange(prefs.copy(ended = it)) }
+                Toggle("Machine health", prefs.health) { onChange(prefs.copy(health = it)) }
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },

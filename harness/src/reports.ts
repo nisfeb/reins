@@ -11,6 +11,36 @@ export interface MachineReport {
   cores: number; load1: number; memTotalMb: number; memFreeMb: number;
   diskFreeMb: number; liveSessions: number; accounts: string[];
 }
+// Health fields the machine report carries beside it (v0.2.0); an older
+// desk ignores them.
+export interface HealthExtras { pierMb: number; uptimeS: number; comet: string }
+
+// Runs a program with no shell; rejects on a non-zero exit like execFile.
+export type Run = (cmd: string, args: string[], opts?: { timeout?: number; cwd?: string })
+  => Promise<{ stdout: string; stderr?: string }>;
+export const runFile: Run = (cmd, args, opts = {}) =>
+  execFileP(cmd, args, { encoding: 'utf8', timeout: opts.timeout ?? 30_000, cwd: opts.cwd });
+
+// The pier's size in MB from du; 0 without a pier or when du fails.
+export async function pierMb(pier: string | undefined, run: Run = runFile): Promise<number> {
+  if (!pier) return 0;
+  try {
+    const { stdout } = await run('du', ['-sm', pier], { timeout: 60_000 });
+    return Number.parseInt(stdout, 10) || 0;
+  } catch { return 0; }
+}
+
+// What `systemctl --user is-active reins-comet` prints ("active",
+// "inactive", "failed", ...), which it also prints on a non-zero exit;
+// '' when systemctl is missing or prints nothing.
+export async function cometStatus(run: Run = runFile): Promise<string> {
+  try {
+    const { stdout } = await run('systemctl', ['--user', 'is-active', 'reins-comet'], { timeout: 5_000 });
+    return stdout.trim();
+  } catch (e: any) {
+    return typeof e?.stdout === 'string' ? e.stdout.trim() : '';
+  }
+}
 export interface ProjectInfo {
   name: string; path: string; branch: string; dirty: boolean; ahead: number; behind: number;
   lastCommit: number;   // unix seconds of the HEAD commit, 0 if none

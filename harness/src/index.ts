@@ -27,7 +27,7 @@ for (const name of wanted) {
 }
 
 const cfgPath = process.env.REINS_CONFIG ?? DEFAULT_PATH;
-const harness = new Harness(sockPath, drivers, { cfg, cfgPath });
+const harness = new Harness(sockPath, drivers, { cfg, cfgPath, pier });
 if (cfg.newProject) {
   const np = { ...cfg.newProject, stateFile: join(dirname(cfgPath), 'new-project-failed.json') };
   const { NewProjectDriver } = await import('./drivers/new-project.js');

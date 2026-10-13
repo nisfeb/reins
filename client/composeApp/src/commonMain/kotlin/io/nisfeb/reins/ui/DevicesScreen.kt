@@ -34,9 +34,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.nisfeb.reins.reins.AgentDesc
 import io.nisfeb.reins.reins.Device
+import io.nisfeb.reins.reins.Health
+import io.nisfeb.reins.reins.HealthLevel
+import io.nisfeb.reins.reins.HealthStatus
+import io.nisfeb.reins.reins.healthLine
+import io.nisfeb.reins.reins.healthStatus
 import io.nisfeb.reins.reins.SessionSummary
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
@@ -69,6 +76,8 @@ fun DevicesScreen(
     onOpenAlerts: (() -> Unit)? = null,
     /** Refreshes the session list; only the Refresh button, not the 10 s poll. */
     onRefreshSessions: () -> Unit = {},
+    /** This ship's own machine health, for the "this machine" row. */
+    selfHealth: Health? = null,
 ) {
     var newShip by remember { mutableStateOf("") }
     var tab by remember { mutableStateOf(0) }
@@ -133,6 +142,7 @@ fun DevicesScreen(
                     LocalDeviceRow(
                         ourPatp = ourPatp,
                         agents = localAgents,
+                        health = selfHealth,
                         onClick = { onSelectDevice(ourPatp) },
                     )
                 }
@@ -145,47 +155,71 @@ fun DevicesScreen(
 }
 
 @Composable
-private fun LocalDeviceRow(ourPatp: String, agents: List<AgentDesc>?, onClick: () -> Unit) {
-    Card(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
-            .clickable(onClick = onClick),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            OnlineDot(online = true)
-            Spacer(Modifier.width(12.dp))
-            ShipLabel(ourPatp, Modifier.weight(1f), detail = "this machine")
-            val harness = if (agents != null) "up" else "unknown"
-            HarnessBadge(harness)
-        }
-    }
+private fun LocalDeviceRow(ourPatp: String, agents: List<AgentDesc>?, health: Health?, onClick: () -> Unit) {
+    val harness = if (agents != null) "up" else "unknown"
+    MachineCard(
+        ship = ourPatp, detail = "this machine", harness = harness, health = health,
+        status = healthStatus(true, harness, health, System.currentTimeMillis() / 1000),
+        onClick = onClick,
+    )
 }
 
 @Composable
 private fun DeviceRow(device: Device, onClick: () -> Unit) {
+    MachineCard(
+        ship = device.ship, detail = null, harness = device.harness, health = device.health,
+        status = healthStatus(device.online, device.harness, device.health, System.currentTimeMillis() / 1000),
+        onClick = onClick,
+    )
+}
+
+/** A machine: its health dot, name and harness badge, then its health line and any reasons. */
+@Composable
+private fun MachineCard(
+    ship: String, detail: String?, harness: String, health: Health?, status: HealthStatus, onClick: () -> Unit,
+) {
     Card(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
             .clickable(onClick = onClick),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            OnlineDot(online = device.online)
-            Spacer(Modifier.width(12.dp))
-            ShipLabel(device.ship, Modifier.weight(1f))
-            HarnessBadge(device.harness)
+        Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                HealthDot(status.level)
+                Spacer(Modifier.width(12.dp))
+                ShipLabel(ship, Modifier.weight(1f), detail = detail)
+                HarnessBadge(harness)
+            }
+            health?.let {
+                Text(
+                    healthLine(it),
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace),
+                    modifier = Modifier.padding(start = 24.dp, top = 6.dp),
+                )
+            }
+            if (status.level == HealthLevel.Red || status.level == HealthLevel.Amber) {
+                Text(
+                    status.reasons.joinToString(" · "),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = healthColor(status.level),
+                    modifier = Modifier.padding(start = 24.dp, top = 2.dp),
+                )
+            }
         }
     }
 }
 
+private fun healthColor(level: HealthLevel): Color = when (level) {
+    HealthLevel.Green -> Color(0xFF2E7D32)
+    HealthLevel.Amber -> Color(0xFFD29922)
+    HealthLevel.Red -> Color(0xFFD32F2F)
+    HealthLevel.Unknown -> Color(0xFF9E9E9E)
+}
+
 @Composable
-private fun OnlineDot(online: Boolean) {
+private fun HealthDot(level: HealthLevel) {
     Box(
-        modifier = Modifier.size(12.dp).clip(CircleShape)
-            .background(if (online) Color(0xFF2E7D32) else Color(0xFF9E9E9E)),
+        modifier = Modifier.size(12.dp).clip(CircleShape).background(healthColor(level))
+            .semantics { contentDescription = "health ${level.name.lowercase()}" },
     )
 }
 

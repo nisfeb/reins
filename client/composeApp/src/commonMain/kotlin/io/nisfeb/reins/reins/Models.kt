@@ -10,9 +10,24 @@ import kotlin.random.Random
 @Serializable
 data class Sid(val controller: String, val key: String)
 
-/** A device the controller can reach. From `/x/devices`. */
+/**
+ * A machine's health as its harness last reported it (a v0.2.0 harness and
+ * ship): sizes in MB, [load1] the 1-minute load x100, [uptimeS] the
+ * harness's, [comet] what systemd says of reins-comet ("" if unknown),
+ * [at] unix seconds of the report.
+ */
 @Serializable
-data class Device(val ship: String, val online: Boolean, val harness: String)
+data class Health(
+    val diskFreeMb: Long, val load1: Long, val memFreeMb: Long, val memTotalMb: Long,
+    val pierMb: Long, val uptimeS: Long, val comet: String, val at: Long,
+)
+
+/** A device the controller can reach. From `/x/devices`; [health] null until it reports. */
+@Serializable
+data class Device(val ship: String, val online: Boolean, val harness: String, val health: Health? = null)
+
+/** `/x/devices` whole: the devices, and this ship's own health. */
+data class DeviceInfo(val devices: List<Device>, val self: Health? = null)
 
 /** An agent advertised by a harness. From `/x/inventory`. */
 @Serializable

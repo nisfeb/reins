@@ -41,6 +41,9 @@ interface SessionFeed {
     suspend fun admin(action: String, ship: String)
     suspend fun devices(): List<Device>
 
+    /** `/x/devices` whole, with this ship's own health; defaulted for fakes. */
+    suspend fun deviceInfo(): DeviceInfo = DeviceInfo(devices())
+
     /**
      * Harness status + advertised agents. [ship] scopes to a remote harness;
      * null reads our own local inventory. Used by the UI to populate the agent
@@ -146,6 +149,13 @@ class ReinsStore(
 
     private val _devices = MutableStateFlow<List<Device>>(emptyList())
     val devices: StateFlow<List<Device>> = _devices.asStateFlow()
+
+    private val _selfHealth = MutableStateFlow<Health?>(null)
+    /** This ship's own machine health, from its harness; null until reported. */
+    val selfHealth: StateFlow<Health?> = _selfHealth.asStateFlow()
+
+    // Confined to [scope], like the other cross-call maps.
+    private val healthAlerts = HealthAlerts()
 
     private val _dispatch = MutableStateFlow<Dispatch?>(null)
     val dispatch: StateFlow<Dispatch?> = _dispatch.asStateFlow()
@@ -426,7 +436,18 @@ class ReinsStore(
     }
 
     fun refreshDevices() {
-        scope.launch { _devices.value = feed.devices() }
+        scope.launch { runCatching { feed.deviceInfo() }.onSuccess { applyDevices(it) } }
+    }
+
+    /** Take a device list; a machine turning red raises a health notice. */
+    private fun applyDevices(info: DeviceInfo) {
+        _devices.value = info.devices
+        _selfHealth.value = info.self
+        val now = clock() / 1000
+        val statuses = info.devices.associate { it.ship to healthStatus(it.online, it.harness, it.health, now) } +
+            (controller to healthStatus(true, "unknown", info.self, now))
+        val raised = healthAlerts.update(statuses)
+        if (notifyPrefs.health) raised.forEach { _notices.tryEmit(it) }
     }
 
     /**
@@ -438,7 +459,7 @@ class ReinsStore(
         scope.launch {
             feed.admin("allow", ship)
             feed.admin("watch-device", ship)
-            _devices.value = feed.devices()
+            runCatching { feed.deviceInfo() }.onSuccess { applyDevices(it) }
         }
     }
 
