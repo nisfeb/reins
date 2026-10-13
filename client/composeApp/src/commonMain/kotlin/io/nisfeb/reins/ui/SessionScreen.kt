@@ -267,6 +267,8 @@ fun SessionScreen(
     onRetryStart: (() -> Unit)? = null,
     /** Shown before the title: the connection pip. */
     statusPip: @Composable () -> Unit = {},
+    /** Hand the session off to another machine or account, from its details sheet; null hides it. */
+    onHandoff: (() -> Unit)? = null,
     /** The session's details, shown when its title is tapped; null makes the title inert. */
     details: List<DetailRow>? = null,
     /** When this client saw a logged event (by seq) arrive live, ms; for the working row. */
@@ -457,7 +459,7 @@ fun SessionScreen(
                             "Copy as markdown" to { clipboard.setText(androidx.compose.ui.text.AnnotatedString(markdown())) },
                             "Save as file" to { shareOut.save(exportFileName(title), markdown()) },
                             "Share session" to { shareOut.share(title, markdown()) },
-                        ))
+                        ), onHandoff = onHandoff)
                     }
                     Column(
                         if (details == null) Modifier

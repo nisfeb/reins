@@ -113,6 +113,7 @@ fun SessionDetailsSheet(
     onDismiss: () -> Unit,
     /** Things to do with the whole session, e.g. export it, as buttons under the details. */
     actions: List<Pair<String, () -> Unit>> = emptyList(),
+    onHandoff: (() -> Unit)? = null,
 ) {
     val clipboard = LocalClipboardManager.current
     ModalBottomSheet(onDismissRequest = onDismiss) {
@@ -121,6 +122,8 @@ fun SessionDetailsSheet(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text("Session details", style = MaterialTheme.typography.titleMedium)
+            // move it to another machine or account (Claude Code only)
+            onHandoff?.let { TextButton(onClick = { onDismiss(); it() }) { Text("Hand off…") } }
             rows.forEach { r ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {

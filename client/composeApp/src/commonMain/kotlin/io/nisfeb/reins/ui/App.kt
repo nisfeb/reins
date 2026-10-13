@@ -293,6 +293,31 @@ private fun LoggedIn(
             push(Screen.Session(sid, host, "${project ?: agentId} @ ${shortShip(host)}", fresh = true))
         }
     }
+    // A session handoff: the dialog for the session it is asked on, and its progress.
+    var handoffFor by remember { mutableStateOf<Screen.Session?>(null) }
+    val handoffProgress by store.handoffProgress.collectAsState()
+    androidx.compose.runtime.LaunchedEffect(handoffProgress) {
+        val done = handoffProgress as? io.nisfeb.reins.reins.HandoffProgress.Done ?: return@LaunchedEffect
+        handoffFor = null
+        store.clearHandoff()
+        pop(); push(Screen.Session(done.sid, done.host, "handed off @ ${shortShip(done.host)}", fresh = true))
+    }
+    handoffFor?.let { hs ->
+        val sum = summaries.firstOrNull { it.sid == hs.sid }
+        val info = resumeInfo(sum, startInfo[hs.sid])
+        if (info != null) HandoffDialog(
+            project = info.project, host = info.host, account = info.account, dispatch = dispatch,
+            progress = handoffProgress,
+            onGo = { toHost, toCwd, toAccount ->
+                val st = sessions[hs.sid]
+                store.handoff(io.nisfeb.reins.reins.HandoffRequest(
+                    hs.sid, info.host, info.cwd, info.account, info.project, st?.model ?: info.model, st?.mode ?: info.mode,
+                    toHost = toHost, toCwd = if (toHost == info.host) info.cwd else toCwd, toAccount = toAccount,
+                ))
+            },
+            onDismiss = { handoffFor = null; store.clearHandoff() },
+        )
+    }
     // Android back walks the app's own stack; only home lets it leave the app.
     // Screens with steps of their own (New session's project pick) handle it first.
     // the system back, too, puts the keyboard away before the screen goes
@@ -562,6 +587,9 @@ private fun LoggedIn(
                     store.answerPermission(s.sid, reqId, s.host, allow)
                 },
                 onSetMode = { store.setMode(s.sid, s.host, it) },
+                onHandoff = if ((summary?.agentId ?: "claude-code") == "claude-code" && info != null) {
+                    { handoffFor = s }
+                } else null,
                 cwd = info?.cwd ?: "",
                 focusComposer = focusComposerOnOpen(s.fresh, desktop = isEnterToSendSupported),
                 textScale = textScale,

@@ -17,6 +17,9 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -703,6 +706,88 @@ class ReinsStore(
         sids.forEach { collectJobs.remove(it)?.cancel() }
     }
 
+    private val _handoff = MutableStateFlow<HandoffProgress?>(null)
+    /** The handoff in progress, or its outcome; null when none was asked for. */
+    val handoffProgress: StateFlow<HandoffProgress?> = _handoff.asStateFlow()
+    fun clearHandoff() { _handoff.value = null }
+
+    private class HandoffFailed(message: String) : Exception(message)
+
+    /** Wait until [sid]'s status meets [ok]; a status in TERMINAL that does not fails the step with its detail. */
+    private suspend fun awaitStatus(sid: Sid, step: String, timeoutMs: Long, ok: (String) -> Boolean): String {
+        val st = withTimeoutOrNull(timeoutMs) {
+            _sessions.map { it[sid] }.first { s -> s != null && (ok(s.status) || s.status in TERMINAL) }
+        } ?: throw HandoffFailed("$step: no answer (its harness may need an update)")
+        if (!ok(st.status)) {
+            val detail = st.log.lastOrNull { it.second is SessionEvent.Status }?.let { (it.second as SessionEvent.Status).detail }
+            throw HandoffFailed("$step: ${detail?.ifBlank { null } ?: st.status}")
+        }
+        return st.status
+    }
+
+    /**
+     * Move a Claude session to another machine and/or account (see [HandoffRequest]).
+     * Progress and the outcome land in [handoffProgress]; the helper sessions are
+     * cleared once it is done (a failed one is left to look at).
+     */
+    fun handoff(r: HandoffRequest): Job = scope.launch {
+        fun step(t: String) { _handoff.value = HandoffProgress.Step(t) }
+        val helpers = mutableListOf<Pair<Sid, String>>()
+        try {
+            step("finding the Claude session")
+            val claude = r.claudeSession ?: claudeSessionOf(r.sid) ?: throw HandoffFailed("no Claude session id to hand off")
+            val status = _sessions.value[r.sid]?.status ?: _summaries.value.firstOrNull { it.sid == r.sid }?.status
+            if (status in RUNNING_STATUSES) {
+                step("stopping it on ${shortShip(r.host)}")
+                feed.do_(r.host, endSession(r.sid))
+                awaitStatus(r.sid, "stopping it", STEP_MS) { it in TERMINAL }
+            }
+            if (r.host == r.toHost) {
+                val what = "copying the transcript to ${r.toAccount}"
+                step(what)
+                val c = startSession(r.host, "handoff-copy", r.cwd, buildJsonObject {
+                    put("fromAccount", r.account ?: ""); put("toAccount", r.toAccount); put("cwd", r.cwd); put("claudeSession", claude)
+                }.toString())
+                helpers += c to r.host
+                awaitStatus(c, what, STEP_MS) { it == "done" }
+            } else {
+                val reading = "reading the transcript on ${shortShip(r.host)}"
+                step(reading)
+                val ex = startSession(r.host, "handoff-export", r.cwd, buildJsonObject {
+                    put("account", r.account ?: ""); put("cwd", r.cwd); put("claudeSession", claude)
+                }.toString())
+                helpers += ex to r.host
+                awaitStatus(ex, reading, STEP_MS) { it == "done" }
+                val (chunks, sha, _) = handoffChunks(_sessions.value[ex]?.log.orEmpty())
+                    ?: throw HandoffFailed("$reading: the transcript came incomplete")
+                val sending = "sending it to ${shortShip(r.toHost)}"
+                step(sending)
+                val im = startSession(r.toHost, "handoff-import", r.toCwd, buildJsonObject {
+                    put("account", r.toAccount); put("cwd", r.toCwd); put("srcCwd", r.cwd); put("claudeSession", claude)
+                    put("n", chunks.size); put("sha256", sha)
+                }.toString())
+                helpers += im to r.toHost
+                awaitStatus(im, sending, STEP_MS) { it == "running" || it == "done" }
+                // one at a time, in order: each waits for the ship's ack
+                chunks.forEachIndexed { i, c -> step("$sending (${i + 1} of ${chunks.size})"); feed.do_(r.toHost, sendTurn(im, c)) }
+                awaitStatus(im, sending, STEP_MS) { it == "done" }
+            }
+            step("starting it on ${shortShip(r.toHost)}")
+            val note = "handed off from ${shortShip(r.host)}/${r.account ?: "default"}"
+            val new = startSession(r.toHost, "claude-code", r.toCwd,
+                withNote(startOpts(r.toAccount, r.project, r.model, claude, r.mode), note))
+            helpers.forEach { (h, host) -> forget(h, host) }
+            refreshSessions()
+            _handoff.value = HandoffProgress.Done(new, r.toHost)
+        } catch (c: CancellationException) {
+            throw c
+        } catch (e: HandoffFailed) {
+            _handoff.value = HandoffProgress.Failed(e.message ?: "handoff failed")
+        } catch (e: Exception) {
+            _handoff.value = HandoffProgress.Failed(describe("handoff", e))
+        }
+    }
+
     /** Clear a finished session: gone here at once, then the ship forgets it. */
     fun forget(sid: Sid, host: String) {
         drop(setOf(sid))
@@ -956,6 +1041,9 @@ class ReinsStore(
 
         // Session statuses after which the host sends nothing more.
         val TERMINAL = setOf("done", "failed", "killed")
+
+        // how long one handoff step may take before it counts as unanswered
+        const val STEP_MS = 120_000L
     }
 }
 

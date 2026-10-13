@@ -35,6 +35,9 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Test
+import kotlinx.serialization.json.Json
+import io.nisfeb.reins.reins.HandoffProgress
+import io.nisfeb.reins.reins.HandoffRequest
 import io.nisfeb.reins.reins.forgetSession
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.test.assertEquals
@@ -907,6 +910,94 @@ class ReinsStoreTest {
         store.runNow("0v1")
         advanceUntilIdle()
         assertEquals("Run now: just prompted; try again in a moment", store.problem.value)
+        store.dispose()
+    }
+
+    // -- session handoff (F1) --
+
+    private class HandoffFeed : FakeFeed() {
+        val sent = mutableListOf<Pair<String, JsonObject>>()
+        override suspend fun do_(host: String, command: JsonObject) { super.do_(host, command); sent.add(host to command) }
+        fun started(agent: String): Pair<String, JsonObject>? =
+            sent.lastOrNull { it.second["action"]?.toString() == "\"start-session\"" && it.second["agentId"]?.toString() == "\"$agent\"" }
+        fun sidOf(cmd: JsonObject): Sid {
+            val o = cmd["sid"] as JsonObject
+            return Sid(o["controller"].toString().trim('"'), o["key"].toString().trim('"'))
+        }
+    }
+
+    private fun opts(cmd: JsonObject): JsonObject = Json.parseToJsonElement(cmd["opts"].toString().let { Json.decodeFromString<String>(it) }) as JsonObject
+
+    @Test
+    fun aHandoffBetweenAccountsOnOneMachineCopiesThenResumes() = runTest {
+        val feed = HandoffFeed()
+        val store = newStore(feed)
+        store.handoff(HandoffRequest(sid, "~bus", "/w/p", "claude1", "personal/p", "opus", "plan",
+            toHost = "~bus", toCwd = "/w/p", toAccount = "claude2", claudeSession = "cs-1"))
+        runCurrent()   // not advanceUntilIdle: that would run out each step's timeout
+        val (host, copy) = feed.started("handoff-copy")!!
+        assertEquals("~bus", host)
+        assertEquals("""{"fromAccount":"claude1","toAccount":"claude2","cwd":"/w/p","claudeSession":"cs-1"}""", opts(copy).toString())
+        assertNull(feed.started("handoff-export"))
+        feed.feed.emit(SessionUpdate(feed.sidOf(copy), 0, SessionEvent.Status("done", "copied 2 files")))
+        runCurrent()   // not advanceUntilIdle: that would run out each step's timeout
+        val (h2, start) = feed.started("claude-code")!!
+        assertEquals("~bus", h2)
+        val o = opts(start)
+        assertEquals("\"cs-1\"", o["resume"].toString())
+        assertEquals("\"claude2\"", o["account"].toString())
+        assertEquals("\"handed off from ~bus/claude1\"", o["note"].toString())
+        assertTrue(store.handoffProgress.value is HandoffProgress.Done)
+        // the helper session is cleared
+        assertTrue(feed.sent.any { it.second["action"]?.toString() == "\"forget-session\"" })
+        store.dispose()
+    }
+
+    @Test
+    fun aHandoffToAnotherMachineSendsTheTranscriptInOrder() = runTest {
+        val feed = HandoffFeed()
+        val store = newStore(feed)
+        store.handoff(HandoffRequest(sid, "~bus", "/w/a/p", "claude1", "personal/p", null, null,
+            toHost = "~nec", toCwd = "/home/n/p", toAccount = "claude1", claudeSession = "cs-1"))
+        runCurrent()   // not advanceUntilIdle: that would run out each step's timeout
+        val (h1, export) = feed.started("handoff-export")!!
+        assertEquals("~bus", h1)
+        val ex = feed.sidOf(export)
+        feed.feed.emit(SessionUpdate(ex, 0, SessionEvent.Output(OutputContent.Raw("""{"handoffChunk":{"i":0,"n":2,"data":"AAA"}}"""))))
+        feed.feed.emit(SessionUpdate(ex, 1, SessionEvent.Output(OutputContent.Raw("""{"handoffChunk":{"i":1,"n":2,"data":"BBB"}}"""))))
+        feed.feed.emit(SessionUpdate(ex, 2, SessionEvent.Output(OutputContent.Raw("""{"handoffReady":{"n":2,"sha256":"abc","bytes":6}}"""))))
+        feed.feed.emit(SessionUpdate(ex, 3, SessionEvent.Status("done", "")))
+        runCurrent()   // not advanceUntilIdle: that would run out each step's timeout
+        val (h2, import) = feed.started("handoff-import")!!
+        assertEquals("~nec", h2)
+        assertEquals("""{"account":"claude1","cwd":"/home/n/p","srcCwd":"/w/a/p","claudeSession":"cs-1","n":2,"sha256":"abc"}""", opts(import).toString())
+        val im = feed.sidOf(import)
+        feed.feed.emit(SessionUpdate(im, 0, SessionEvent.Status("running", "waiting for 2 chunks")))
+        runCurrent()   // not advanceUntilIdle: that would run out each step's timeout
+        val turns = feed.sent.filter { it.second["action"]?.toString() == "\"send-turn\"" }
+        assertEquals(listOf("~nec" to "\"AAA\"", "~nec" to "\"BBB\""), turns.map { it.first to it.second["text"].toString() })
+        feed.feed.emit(SessionUpdate(im, 1, SessionEvent.Status("done", "wrote 2 files")))
+        runCurrent()   // not advanceUntilIdle: that would run out each step's timeout
+        val (h3, start) = feed.started("claude-code")!!
+        assertEquals("~nec", h3)
+        assertEquals("\"/home/n/p\"", start["cwd"].toString())
+        assertEquals("\"handed off from ~bus/claude1\"", opts(start)["note"].toString())
+        store.dispose()
+    }
+
+    @Test
+    fun aFailedStepStopsTheHandoffAndSaysWhy() = runTest {
+        val feed = HandoffFeed()
+        val store = newStore(feed)
+        store.handoff(HandoffRequest(sid, "~bus", "/w/a/p", "claude1", null, null, null,
+            toHost = "~nec", toCwd = "/home/n/p", toAccount = "claude1", claudeSession = "cs-1"))
+        runCurrent()   // not advanceUntilIdle: that would run out each step's timeout
+        val ex = feed.sidOf(feed.started("handoff-export")!!.second)
+        feed.feed.emit(SessionUpdate(ex, 0, SessionEvent.Status("failed", "no transcript /x")))
+        runCurrent()   // not advanceUntilIdle: that would run out each step's timeout
+        assertEquals(HandoffProgress.Failed("reading the transcript on ~bus: no transcript /x"), store.handoffProgress.value)
+        assertNull(feed.started("handoff-import"))
+        assertNull(feed.started("claude-code"))
         store.dispose()
     }
 }
