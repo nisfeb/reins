@@ -82,6 +82,15 @@ interface SessionFeed {
     /** Every session this ship hosts or mirrors, from `/x/sessions`. */
     suspend fun sessions(): List<SessionSummary> = emptyList()
 
+    /** Ask our ship to forget a finished session (and its host, if we control it). */
+    suspend fun forgetSession(host: String, sid: Sid) = do_(host, forgetSession(sid))
+
+    /** Ask our ship to forget every finished session we control, or those idle longer than [olderThanDays]. */
+    suspend fun forgetFinished(olderThanDays: Int?) {}
+
+    /** The sessions our ship forgets, as it forgets them (`/sessions`). */
+    suspend fun openForgotten(): Flow<List<Sid>> = emptyFlow()
+
     /** Fleet dispatch ranking from `/x/dispatch`. */
     suspend fun dispatch(): Dispatch = Dispatch(emptyList(), emptyList(), emptyList())
 }
@@ -512,6 +521,52 @@ class ReinsStore(
      * between seeding and collecting. Idempotent: a second call is a no-op while
      * a collect is live. Mutations stay confined to the single-threaded [scope].
      */
+    private var forgottenJob: Job? = null
+
+    /** Follow the ship's forgotten sessions, so a clear from any client drops them here. */
+    fun connectForgotten() {
+        if (forgottenJob != null) return
+        forgottenJob = scope.launch {
+            var attempt = 0
+            while (isActive) {
+                try {
+                    feed.openForgotten().collect { sids -> attempt = 0; drop(sids.toSet()) }
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (_: SubscribeRefused) {
+                    return@launch   // an older ship: no such path
+                } catch (_: Throwable) {}
+                backoff(attempt++)
+            }
+        }
+    }
+
+    private fun drop(sids: Set<Sid>) {
+        if (sids.isEmpty()) return
+        _summaries.value = _summaries.value.filter { it.sid !in sids }
+        _sessions.value = _sessions.value - sids
+        sids.forEach { collectJobs.remove(it)?.cancel() }
+    }
+
+    /** Clear a finished session: gone here at once, then the ship forgets it. */
+    fun forget(sid: Sid, host: String) {
+        drop(setOf(sid))
+        scope.launch { runCatching { feed.forgetSession(host, sid) } }
+    }
+
+    /** Clear every finished session (idle longer than [olderThanDays], if given). */
+    fun forgetFinished(olderThanDays: Int? = null) {
+        val cut = olderThanDays?.let { clock() / 1000 - it * 86_400L }
+        drop(_summaries.value.filter { it.status in FINISHED_STATUSES_ALL && (cut == null || it.active < cut) }
+            .map { it.sid }.toSet())
+        scope.launch { runCatching { feed.forgetFinished(olderThanDays) } }
+    }
+
+    /** The Claude session id a session logged, for Restart; fetched when not held. */
+    suspend fun claudeSessionOf(sid: Sid): String? =
+        _sessions.value[sid]?.log?.let { claudeSessionId(it) }
+            ?: runCatching { claudeSessionId(feed.sessionLog(sid, 0L).map { it.seq to it.event }) }.getOrNull()
+
     fun connectTasks() {
         if (taskCollectJob != null) return
         taskCollectJob = scope.launch {

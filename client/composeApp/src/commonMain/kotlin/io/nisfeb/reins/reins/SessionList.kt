@@ -46,6 +46,20 @@ fun groupSessions(all: List<SessionSummary>, query: String): Pair<List<SessionSu
     return hits.partition { it.isLive() }
 }
 
+/** Statuses a session can be cleared or restarted from. */
+val FINISHED_STATUSES_ALL = setOf("done", "failed", "killed", "orphaned", "unreachable")
+
+/**
+ * What a finished session's Restart says: Claude Code resumes its
+ * conversation ("Restart"); another agent starts afresh ("Start again").
+ * Null while it runs.
+ */
+fun restartLabel(agentId: String, status: String): String? = when {
+    status !in FINISHED_STATUSES_ALL -> null
+    agentId == "claude-code" -> "Restart"
+    else -> "Start again"
+}
+
 /** A session's project for its title: the ship's record, then this device's start, then the cwd's last two parts. */
 fun sessionProject(summaryProject: String?, startProject: String?, cwd: String, fallback: String): String =
     summaryProject?.ifBlank { null } ?: startProject?.ifBlank { null }

@@ -79,6 +79,10 @@ fun DevicesScreen(
     /** The ship's session list (`/x/sessions`), shown on the Sessions tab. */
     sessions: List<SessionSummary> = emptyList(),
     onOpenSession: (SessionSummary) -> Unit = {},
+    /** A finished session cleared (after its undo window), all finished cleared, a finished one restarted. */
+    onClearSession: (SessionSummary) -> Unit = {},
+    onClearFinished: () -> Unit = {},
+    onRestartSession: (SessionSummary) -> Unit = {},
     /** Opens the notification settings; no button when null. */
     onOpenAlerts: (() -> Unit)? = null,
     /** Refreshes the session list; only the Refresh button, not the 10 s poll. */
@@ -156,7 +160,7 @@ fun DevicesScreen(
                 Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Devices (${devices.size})") })
             }
             if (tab == 0) {
-                SessionsList(sessions, onOpenSession)
+                SessionsList(sessions, onOpenSession, onClearSession, onClearFinished, onRestartSession)
                 return@Column
             }
             versionLine?.let {

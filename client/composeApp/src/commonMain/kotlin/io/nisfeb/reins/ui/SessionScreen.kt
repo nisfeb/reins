@@ -225,6 +225,9 @@ fun SessionScreen(
     onEnd: () -> Unit,
     onBack: () -> Unit,
     onResume: (() -> Unit)? = null,
+    /** A finished session's Restart ("Restart" resumes Claude's conversation, "Start again" starts afresh). */
+    restartLabel: String? = null,
+    onRestart: (() -> Unit)? = null,
     onSetMode: (String) -> Unit = {},
     /** Sends a turn with its images; defaults to [onSend] for text-only callers. */
     onSendWithImages: (String, List<PendingImage>) -> Unit = { t, _ -> onSend(t) },
@@ -450,6 +453,11 @@ fun SessionScreen(
             }
 
             footer()
+            if (restartLabel != null && onRestart != null) {
+                TextButton(onClick = onRestart, modifier = Modifier.padding(horizontal = 4.dp)) {
+                    Text(restartLabel, color = TermAccent)
+                }
+            }
             LocalSpeech.current?.let { speech ->
                 val speaking by speech.speaking.collectAsState()
                 if (speaking) {

@@ -139,6 +139,22 @@ fun adminUpdateHarness(ship: String, key: String, force: Boolean): JsonObject = 
     put("force", force)
 }
 
+/** `{"action":"forget-session","sid":{…}}`: clear a finished session (a v0.2.4 ship). */
+fun forgetSession(sid: Sid): JsonObject = buildJsonObject {
+    put("action", "forget-session")
+    put("sid", sidObject(sid))
+}
+
+/** `{"action":"forget-finished"[,"olderThanDays":N]}`: clear every finished session we control. */
+fun adminForgetFinished(olderThanDays: Int?): JsonObject = buildJsonObject {
+    put("action", "forget-finished")
+    olderThanDays?.let { put("olderThanDays", it) }
+}
+
+/** A `/sessions` fact, `{"forgotten":[sid…]}`: the sessions the ship forgot. */
+fun parseForgotten(el: JsonElement): List<Sid> =
+    ((el as? JsonObject)?.get("forgotten") as? JsonArray).orEmpty().mapNotNull { parseSid(it) }
+
 /** `{"action":"set-tick","interval":…|null}`. Explicit null clears the tick. */
 fun adminSetTick(interval: String?): JsonObject = buildJsonObject {
     put("action", "set-tick")

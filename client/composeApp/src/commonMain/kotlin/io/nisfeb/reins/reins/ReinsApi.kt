@@ -177,6 +177,12 @@ class ReinsApi(private val session: UrbitSession) : SessionFeed, SettingsLink {
         channel.poke("reins", "reins-admin", adminAction(action, ship))
     }
 
+    override suspend fun forgetFinished(olderThanDays: Int?) {
+        channel.poke("reins", "reins-admin", adminForgetFinished(olderThanDays))
+    }
+
+    override suspend fun openForgotten(): Flow<List<Sid>> = watch("reins", "/sessions").map { parseForgotten(it) }
+
     override suspend fun updateHarness(ship: String, key: String, force: Boolean) {
         channel.poke("reins", "reins-admin", adminUpdateHarness(ship, key, force))
     }

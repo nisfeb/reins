@@ -35,6 +35,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Test
+import io.nisfeb.reins.reins.forgetSession
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -825,6 +826,37 @@ class ReinsStoreTest {
         feed.feed.emit(SessionUpdate(sid, 3, SessionEvent.Output(OutputContent.Note("resumed after harness restart"))))
         advanceUntilIdle()
         assertEquals(null, store.sessions.value[sid]!!.pendingPermission)
+        store.dispose()
+    }
+
+    @Test
+    fun forgettingASessionDropsItHereAndAsksItsShip() = runTest {
+        val other = Sid(controller, "0v8.yyyyy")
+        val forgotten = MutableSharedFlow<List<Sid>>(extraBufferCapacity = 4)
+        var finishedAsked: Int? = -1
+        val feed = object : FakeFeed() {
+            override suspend fun sessions(): List<SessionSummary> = listOf(
+                SessionSummary(sid, "~tyr", "claude-code", "/w", "done", 2),
+                SessionSummary(other, "~tyr", "claude-code", "/w", "failed", 2),
+            )
+            override suspend fun openForgotten(): Flow<List<Sid>> = forgotten
+            override suspend fun forgetFinished(olderThanDays: Int?) { finishedAsked = olderThanDays }
+        }
+        val store = newStore(feed)
+        store.refreshSessions()
+        store.connectForgotten()
+        advanceUntilIdle()
+        store.forget(sid, "~tyr")
+        advanceUntilIdle()
+        assertEquals(listOf(other), store.summaries.value.map { it.sid })
+        assertEquals(forgetSession(sid), feed.pokes.last())
+        // another client cleared one: its fact drops it here too
+        forgotten.emit(listOf(other))
+        advanceUntilIdle()
+        assertEquals(emptyList(), store.summaries.value)
+        store.forgetFinished()
+        advanceUntilIdle()
+        assertEquals(null, finishedAsked)
         store.dispose()
     }
 }

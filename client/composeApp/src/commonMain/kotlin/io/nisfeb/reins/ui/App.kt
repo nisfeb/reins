@@ -26,6 +26,9 @@ import io.nisfeb.reins.reins.newProjectOpts
 import io.nisfeb.reins.reins.noticeText
 import io.nisfeb.reins.reins.runningCount
 import io.nisfeb.reins.reins.resumeOffer
+import io.nisfeb.reins.reins.toStartInfo
+import io.nisfeb.reins.reins.claudeSessionId
+import io.nisfeb.reins.reins.restartLabel
 import io.nisfeb.reins.reins.sessionProject
 import io.nisfeb.reins.reins.sessionSubtitle
 import io.nisfeb.reins.reins.shortShip
@@ -239,6 +242,20 @@ private fun LoggedIn(
     androidx.compose.runtime.LaunchedEffect(onSession) { onSessionShowing(onSession) }
     // logging out leaves no session showing: the volume keys go back to volume
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { onSessionShowing(false) } }
+    // Restart a finished session in the same place: Claude Code resumes its
+    // conversation (its logged session id, fetched if not held), else a fresh start.
+    val restartScope = androidx.compose.runtime.rememberCoroutineScope()
+    fun restart(old: Sid, agentId: String, host: String, cwd: String, account: String?, project: String?,
+                model: String?, mode: String?, rawOpts: String) {
+        restartScope.launch {
+            val claude = agentId == "claude-code"
+            val resume = if (claude) store.claudeSessionOf(old) else null
+            val opts = if (claude) startOpts(account, project, model, resume, mode) else rawOpts.ifBlank { "{}" }
+            val sid = store.startSession(host, agentId, cwd, opts)
+            store.refreshSessions()
+            push(Screen.Session(sid, host, "${project ?: agentId} @ ${shortShip(host)}", fresh = true))
+        }
+    }
     // Android back walks the app's own stack; only home lets it leave the app.
     // Screens with steps of their own (New session's project pick) handle it first.
     PlatformBackHandler(enabled = afterBack(backStack) != null) { pop() }
@@ -253,6 +270,7 @@ private fun LoggedIn(
     androidx.compose.runtime.LaunchedEffect(Unit) {
         store.refreshInventory(null)
         store.connectTasks()
+        store.connectForgotten()
     }
     // Device health, for its alerts, whatever screen is up (the Devices
     // tab polls faster while shown).
@@ -340,6 +358,12 @@ private fun LoggedIn(
             onOpenSession = {
                 store.openExisting(it.sid, it.events)
                 push(Screen.Session(it.sid, it.host, it.displayTitle()))
+            },
+            onClearSession = { store.forget(it.sid, it.host) },
+            onClearFinished = { store.forgetFinished() },
+            onRestartSession = { sum ->
+                val i = sum.toStartInfo()
+                restart(sum.sid, sum.agentId, sum.host, sum.cwd, i.account, i.project, i.model, i.mode, sum.opts)
             },
         )
         is Screen.NewSession -> NewSessionScreen(
@@ -441,16 +465,19 @@ private fun LoggedIn(
                 title = sessionProject(summary?.project, startInfo[s.sid]?.project, summary?.cwd ?: info?.cwd ?: "", s.title),
                 subtitle = sessionSubtitle(summary?.agentId, s.host, info?.account, st?.model ?: info?.model),
                 state = st ?: SessionUiState(),
-                onResume = if (resumeId != null && info != null) {
-                    {
-                        val sid = store.startSession(
-                            info.host, "claude-code", info.cwd,
-                            startOpts(info.account, info.project, st.model ?: info.model, resumeId, st.mode ?: info.mode),
-                        )
-                        store.refreshSessions()
-                        push(Screen.Session(sid, info.host, "resume @ ${shortShip(info.host)}", fresh = true))
+                // a finished session restarts from its footer: Claude Code resumes
+                // its conversation when its id is known, anything else starts afresh
+                restartLabel = (summary?.agentId ?: "claude-code").let { agent ->
+                    restartLabel(agent, st?.status ?: "")?.let { l ->
+                        if (agent == "claude-code" && resumeId == null && st != null && claudeSessionId(st.log) == null) "Start again" else l
                     }
-                } else null,
+                },
+                onRestart = info?.let { i ->
+                    {
+                        restart(s.sid, summary?.agentId ?: "claude-code", i.host, i.cwd, i.account, i.project,
+                            st?.model ?: i.model, st?.mode ?: i.mode, summary?.opts ?: "")
+                    }
+                },
                 onSend = { store.sendTurn(s.sid, s.host, it) },
                 onSendWithImages = { t, imgs -> store.sendTurn(s.sid, s.host, t, imgs) },
                 sentTurns = sentTurns[s.sid].orEmpty(),

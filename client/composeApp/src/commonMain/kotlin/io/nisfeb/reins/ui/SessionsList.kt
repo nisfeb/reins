@@ -25,18 +25,62 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.nisfeb.reins.reins.SessionSummary
+import io.nisfeb.reins.reins.Sid
+import io.nisfeb.reins.reins.restartLabel
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberSwipeToDismissBoxState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import kotlinx.coroutines.delay
 import io.nisfeb.reins.reins.displayTitle
 import io.nisfeb.reins.reins.groupSessions
 import io.nisfeb.reins.reins.modeLabel
 import io.nisfeb.reins.reins.shortShip
 
-/** Every session the ship knows, live then finished, newest activity first, with a search box. */
+/**
+ * Every session the ship knows, live then finished, newest activity first,
+ * with a search box. A finished row's actions (its "⋯", or a swipe on
+ * Android) clear it, with five seconds to undo before [onClear], or
+ * restart it ([onRestart]); "Clear finished" asks, then [onClearFinished].
+ */
 @Composable
-fun SessionsList(sessions: List<SessionSummary>, onOpen: (SessionSummary) -> Unit) {
+fun SessionsList(
+    sessions: List<SessionSummary>,
+    onOpen: (SessionSummary) -> Unit,
+    onClear: (SessionSummary) -> Unit = {},
+    onClearFinished: () -> Unit = {},
+    onRestart: (SessionSummary) -> Unit = {},
+) {
     var query by remember { mutableStateOf("") }
-    val (live, finished) = groupSessions(sessions, query)
+    // cleared here, so gone at once; the ship forgets them after the undo window
+    var hidden by remember { mutableStateOf(setOf<Sid>()) }
+    var undoable by remember { mutableStateOf<SessionSummary?>(null) }
+    var confirm by remember { mutableStateOf(false) }
+    LaunchedEffect(undoable) {
+        val s = undoable ?: return@LaunchedEffect
+        delay(UNDO_MS)
+        onClear(s)
+        undoable = null
+    }
+    fun clear(s: SessionSummary) {
+        undoable?.let { onClear(it) }   // a second clear lets the first go at once
+        hidden = hidden + s.sid
+        undoable = s
+    }
+    val (live, finished) = groupSessions(sessions.filter { it.sid !in hidden }, query)
     val now = System.currentTimeMillis() / 1000
-    Column(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize()) {
+      Column(Modifier.fillMaxSize()) {
         OutlinedTextField(
             query, { query = it },
             label = { Text("Search title, project, machine") }, singleLine = true,
@@ -48,10 +92,84 @@ fun SessionsList(sessions: List<SessionSummary>, onOpen: (SessionSummary) -> Uni
             }
             if (live.isNotEmpty()) item { GroupHeader("Live") }
             items(live, key = { "l" + it.sid.key }) { SessionRow(it, now, onOpen) }
-            if (finished.isNotEmpty()) item { GroupHeader("Finished") }
-            items(finished, key = { "f" + it.sid.key }) { SessionRow(it, now, onOpen) }
+            if (finished.isNotEmpty()) item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    GroupHeader("Finished")
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = { confirm = true }, modifier = Modifier.padding(end = 8.dp)) { Text("Clear finished") }
+                }
+            }
+            items(finished, key = { "f" + it.sid.key }) { s ->
+                Swipeable(enabled = isTapToOpenMenuSupported, onSwiped = { clear(s) }) {
+                    SessionRow(s, now, onOpen, actions = {
+                        RowActions(s, onRestart = { onRestart(s) }, onClear = { clear(s) })
+                    })
+                }
+            }
+        }
+      }
+      undoable?.let { s ->
+        Surface(
+            color = MaterialTheme.colorScheme.inverseSurface, shape = RoundedCornerShape(8.dp),
+            modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp),
+        ) {
+            Row(Modifier.padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Cleared ${s.displayTitle()}", color = MaterialTheme.colorScheme.inverseOnSurface,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                TextButton(onClick = { hidden = hidden - s.sid; undoable = null }) {
+                    Text("Undo", color = MaterialTheme.colorScheme.inversePrimary)
+                }
+            }
+        }
+      }
+    }
+    if (confirm) {
+        val n = finished.size
+        AlertDialog(
+            onDismissRequest = { confirm = false },
+            text = { Text("Clear $n finished session${if (n == 1) "" else "s"}? Their logs are deleted.") },
+            confirmButton = { TextButton(onClick = {
+                confirm = false
+                undoable?.let { onClear(it) }
+                undoable = null
+                hidden = hidden + finished.map { it.sid }
+                onClearFinished()
+            }) { Text("Clear all") } },
+            dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } },
+        )
+    }
+}
+
+/** The undo window before a cleared session is forgotten on the ship. */
+private const val UNDO_MS = 5_000L
+
+/** A finished row's "⋯": Restart (or Start again) and Clear. */
+@Composable
+private fun RowActions(s: SessionSummary, onRestart: () -> Unit, onClear: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        TextButton(onClick = { open = true }, modifier = Modifier.semantics { contentDescription = "Session actions" }) {
+            Text("⋯")
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            restartLabel(s.agentId, s.status)?.let { label ->
+                DropdownMenuItem(text = { Text(label) }, onClick = { open = false; onRestart() })
+            }
+            DropdownMenuItem(text = { Text("Clear") }, onClick = { open = false; onClear() })
         }
     }
+}
+
+/** Android: swipe a finished row away to clear it. Desktop: as it is. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun Swipeable(enabled: Boolean, onSwiped: () -> Unit, content: @Composable () -> Unit) {
+    if (!enabled) return content()
+    val state = rememberSwipeToDismissBoxState(confirmValueChange = { v ->
+        if (v != SwipeToDismissBoxValue.Settled) onSwiped()
+        v != SwipeToDismissBoxValue.Settled
+    })
+    SwipeToDismissBox(state, backgroundContent = {}) { content() }
 }
 
 @Composable
@@ -69,7 +187,8 @@ fun sessionDetails(s: SessionSummary): String =
         .joinToString(" · ")
 
 @Composable
-private fun SessionRow(s: SessionSummary, now: Long, onOpen: (SessionSummary) -> Unit) {
+private fun SessionRow(s: SessionSummary, now: Long, onOpen: (SessionSummary) -> Unit,
+                       actions: @Composable () -> Unit = {}) {
     Card(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
             .clickable { onOpen(s) },
@@ -87,6 +206,7 @@ private fun SessionRow(s: SessionSummary, now: Long, onOpen: (SessionSummary) ->
                 Text(s.status, style = MaterialTheme.typography.labelSmall)
                 Text(relativeAge(now, s.active), style = MaterialTheme.typography.labelSmall)
             }
+            actions()
         }
     }
 }
