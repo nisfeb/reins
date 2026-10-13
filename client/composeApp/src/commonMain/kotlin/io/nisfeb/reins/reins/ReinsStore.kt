@@ -4,6 +4,7 @@ import io.nisfeb.reins.ui.PendingImage
 import io.nisfeb.reins.urbit.asStr
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -37,14 +38,11 @@ interface SessionFeed {
      */
     suspend fun openSession(sid: Sid): Flow<SessionUpdate>
     suspend fun sessionLog(sid: Sid, from: Long): List<LogEntry>
-    suspend fun do_(host: String, command: JsonObject)
-
     /**
-     * [do_], awaiting the ship's ack. When none comes the channel is
-     * replaced and the poke resent once, unless [landed] says the first one
-     * arrived after all; throws when it still cannot be delivered.
+     * Poke `reins-do`. Throws [PokeRefused] when the ship nacks it and
+     * [PokeUnconfirmed] when no ack came, so whether it landed is unknown.
      */
-    suspend fun doChecked(host: String, command: JsonObject, landed: suspend () -> Boolean) = do_(host, command)
+    suspend fun do_(host: String, command: JsonObject)
     suspend fun admin(action: String, ship: String)
     suspend fun devices(): List<Device>
 
@@ -119,6 +117,8 @@ data class SessionUiState(
     val mode: String? = null,
     /** The feed dropped and is being retried; non-fatal, cleared on recovery. */
     val reconnecting: Boolean = false,
+    /** The start went unacked and the ship does not list the session: offer a retry. */
+    val startUnconfirmed: Boolean = false,
 )
 
 /** The ship refused a subscription (a nacked watch), e.g. an older desk without the path. */
@@ -162,9 +162,44 @@ class ReinsStore(
     private val controller: String,
     /** Milliseconds now; injected so tests can drive the turn-length rule. */
     private val clock: () -> Long = { System.currentTimeMillis() },
+    /**
+     * After an unacked turn or start, the waits between looks at the ship
+     * for it (the mirror can take a while to catch up): about 10 s in all.
+     */
+    private val confirmDelaysMs: List<Long> = listOf(1_000, 2_000, 3_000, 4_000),
 ) {
     private val job = SupervisorJob()
-    private val scope = CoroutineScope(job + dispatcher)
+
+    private val _problem = MutableStateFlow<String?>(null)
+    /** The last poke the ship rejected or left unconfirmed, to show; null when none. */
+    val problem: StateFlow<String?> = _problem.asStateFlow()
+    fun clearProblem() { _problem.value = null }
+
+    // Nothing a poke throws may take the app down: whatever slips past the
+    // call sites' own handling is shown instead.
+    private val handler = CoroutineExceptionHandler { _, e -> _problem.value = describe("command", e) }
+    private val scope = CoroutineScope(job + dispatcher + handler)
+
+    private fun describe(what: String, e: Throwable): String = when (e) {
+        is PokeRefused -> "$what rejected by the host"
+        is PokeUnconfirmed -> "$what unconfirmed: the ship did not answer; check before trying again"
+        else -> "$what failed: ${e.message ?: e::class.simpleName}"
+    }
+
+    /** Run a poke, showing a rejection or a lost ack (on [sid]'s screen too) rather than throwing it. */
+    private fun launchPoke(what: String, sid: Sid? = null, block: suspend () -> Unit) {
+        scope.launch {
+            try {
+                block()
+            } catch (c: CancellationException) {
+                throw c
+            } catch (e: Exception) {
+                val msg = describe(what, e)
+                _problem.value = msg
+                if (sid != null) update(sid) { it.copy(error = msg) }
+            }
+        }
+    }
 
     private val _devices = MutableStateFlow<List<Device>>(emptyList())
     val devices: StateFlow<List<Device>> = _devices.asStateFlow()
@@ -344,12 +379,61 @@ class ReinsStore(
                 o?.get("permissionMode").asStr(), o?.get("model").asStr(),
             ))
         _sessions.value = _sessions.value + (sid to SessionUiState())
+        val command = startSession(sid, agentId, cwd, opts)
+        startCommands[sid] = host to command
         collectJobs[sid] = scope.launch {
-            val flow = feed.openSession(sid) // suspends until subscribed (F2)
-            feed.do_(host, startSession(sid, agentId, cwd, opts)) // poke only after
+            val flow = runCatching { feed.openSession(sid) }.getOrNull() // suspends until subscribed (F2)
+            pokeStart(sid, host, command) // poke only after
             follow(sid, flow)
         }
         return sid
+    }
+
+    // Each session started here: its host and start command, for a retry.
+    private val startCommands = java.util.concurrent.ConcurrentHashMap<Sid, Pair<String, JsonObject>>()
+
+    /**
+     * Poke a start. Never resent by itself: a second start resets the
+     * ship's mirror and gets the live session reaped. Unacked, the ship's
+     * session list says whether it started; if it never lists it, the
+     * screen offers [retryStart].
+     */
+    private suspend fun pokeStart(sid: Sid, host: String, command: JsonObject) {
+        try {
+            feed.do_(host, command)
+        } catch (c: CancellationException) {
+            throw c
+        } catch (e: PokeUnconfirmed) {
+            scope.launch {
+                val listed = confirm { feed.sessions().any { it.sid == sid } }
+                if (!listed && _sessions.value[sid]?.log.isNullOrEmpty()) {
+                    update(sid) {
+                        it.copy(startUnconfirmed = true,
+                            error = "start unconfirmed: the ship did not answer and does not list the session")
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            val msg = describe("start", e)
+            _problem.value = msg
+            update(sid) { it.copy(error = msg) }
+        }
+    }
+
+    /** Send an unconfirmed start again, at the user's word. */
+    fun retryStart(sid: Sid) {
+        val (host, command) = startCommands[sid] ?: return
+        update(sid) { it.copy(startUnconfirmed = false, error = null) }
+        scope.launch { pokeStart(sid, host, command) }
+    }
+
+    /** Look for something on the ship after each of [confirmDelaysMs]; true once found. */
+    private suspend fun confirm(found: suspend () -> Boolean): Boolean {
+        for (d in confirmDelaysMs) {
+            kotlinx.coroutines.delay(d)
+            if (runCatching { found() }.getOrDefault(false)) return true
+        }
+        return false
     }
 
     /**
@@ -363,8 +447,16 @@ class ReinsStore(
         _startInfo.value = _startInfo.value + (sid to StartInfo(ship, "", null, null))
         _sessions.value = _sessions.value + (sid to SessionUiState())
         collectJobs[sid] = scope.launch {
-            val flow = feed.openSession(sid)
-            feed.updateHarness(ship, sid.key, force)
+            val flow = runCatching { feed.openSession(sid) }.getOrNull()
+            try {
+                feed.updateHarness(ship, sid.key, force)
+            } catch (c: CancellationException) {
+                throw c
+            } catch (e: Exception) {
+                val msg = describe("harness update", e)
+                _problem.value = msg
+                update(sid) { it.copy(error = msg) }
+            }
             follow(sid, flow)
         }
         return sid
@@ -465,9 +557,11 @@ class ReinsStore(
         scope.launch { deliver(sid, host, send) }
     }
 
-    /** Send a turn that was not delivered again, with the same text and images. */
+    /** Send a turn that was not delivered (or not confirmed) again, at the user's word. */
     fun retryTurn(sid: Sid, host: String, id: Long) {
-        val send = _turnSends.value[sid]?.firstOrNull { it.id == id && it.state == SendState.Failed } ?: return
+        val send = _turnSends.value[sid]?.firstOrNull {
+            it.id == id && (it.state == SendState.Failed || it.state == SendState.Unconfirmed)
+        } ?: return
         val again = send.copy(startedAt = clock(), state = SendState.Pending)
         setSend(sid, again)
         scope.launch { deliver(sid, host, again) }
@@ -478,39 +572,41 @@ class ReinsStore(
     }
 
     /**
-     * Poke the turn and await its ack. If the channel has to be replaced
-     * first, the resend is skipped when the session's log, from where it
-     * stood at send time, already ends with this turn.
+     * Poke the turn and await its ack. Never resent by itself: unacked, it
+     * most likely landed (Eyre applies a PUT on a clogged channel), so the
+     * session's log, from where it stood at send time, is watched for it
+     * for a while; if it never shows, it is "unconfirmed", with a Retry.
      */
     private suspend fun deliver(sid: Sid, host: String, send: TurnSend) {
         turnStart[sid] = clock()
         val from = nextExpected[sid] ?: 0L
-        val ok = try {
-            feed.doChecked(host, sendTurn(sid, send.text, send.images)) {
-                lastUserTurn(feed.sessionLog(sid, from).map { it.event }) == send.text
-            }
-            true
+        val state = try {
+            feed.do_(host, sendTurn(sid, send.text, send.images))
+            SendState.Acked
         } catch (c: CancellationException) {
             throw c
+        } catch (_: PokeUnconfirmed) {
+            val landed = confirm { lastUserTurn(feed.sessionLog(sid, from).map { it.event }) == send.text }
+            if (landed) SendState.Acked else SendState.Unconfirmed
         } catch (_: Exception) {
-            false
+            SendState.Failed
         }
-        setSend(sid, send.copy(state = if (ok) SendState.Acked else SendState.Failed))
+        setSend(sid, send.copy(state = state))
     }
 
     fun answerPermission(sid: Sid, reqId: String, host: String, allow: Boolean) {
         // Optimistically clear the prompt; the verdict travels to the host.
         update(sid) { it.copy(pendingPermission = null) }
-        scope.launch { feed.do_(host, answerPermission(sid, reqId, allow)) }
+        launchPoke("answer", sid) { feed.do_(host, answerPermission(sid, reqId, allow)) }
     }
 
     /** Ask the host to switch [sid]'s permission mode; the agent reports it back. */
     fun setMode(sid: Sid, host: String, mode: String) {
-        scope.launch { feed.do_(host, setMode(sid, mode)) }
+        launchPoke("mode change", sid) { feed.do_(host, setMode(sid, mode)) }
     }
 
     fun endSession(sid: Sid, host: String) {
-        scope.launch { feed.do_(host, endSession(sid)) }
+        launchPoke("end", sid) { feed.do_(host, endSession(sid)) }
     }
 
     fun refreshDevices() {
@@ -535,7 +631,7 @@ class ReinsStore(
      * Refreshes the device list after so the UI reflects the new row.
      */
     fun addDevice(ship: String) {
-        scope.launch {
+        launchPoke("adding $ship") {
             feed.admin("allow", ship)
             feed.admin("watch-device", ship)
             runCatching { feed.deviceInfo() }.onSuccess { applyDevices(it) }
@@ -646,19 +742,19 @@ class ReinsStore(
     }
 
     fun addTask(project: String, item: String, assignee: Assignee, cwd: String) {
-        scope.launch { feed.addTask(project, item, assignee, cwd) }
+        launchPoke("new task") { feed.addTask(project, item, assignee, cwd) }
     }
 
     fun markDone(id: String) {
-        scope.launch { feed.setTaskStatus(id, "done") }
+        launchPoke("task update") { feed.setTaskStatus(id, "done") }
     }
 
     fun cancel(id: String) {
-        scope.launch { feed.setTaskStatus(id, "cancelled") }
+        launchPoke("task update") { feed.setTaskStatus(id, "cancelled") }
     }
 
     fun deleteTask(id: String) {
-        scope.launch { feed.deleteTask(id) }
+        launchPoke("task delete") { feed.deleteTask(id) }
     }
 
     // Designate the host / arm the tick. Optimistically reflected. We deliberately
@@ -679,13 +775,13 @@ class ReinsStore(
     /** Designate (or, with null, clear) the cluster task host. */
     fun setTaskHost(host: String?) {
         _taskHost.update { (it ?: TaskHost(null, null)).copy(host = host) }
-        scope.launch { feed.setTaskHost(host) }
+        launchPoke("task host") { feed.setTaskHost(host) }
     }
 
     /** Set (or, with null, clear) the dispatch tick interval. */
     fun setTick(interval: String?) {
         _taskHost.update { (it ?: TaskHost(null, null)).copy(tick = interval) }
-        scope.launch { feed.setTick(interval) }
+        launchPoke("dispatch tick") { feed.setTick(interval) }
     }
 
     private fun applyTaskUpdate(u: TaskUpdate) {
@@ -768,6 +864,8 @@ class ReinsStore(
     private fun appendEvent(sid: Sid, seq: Long, event: SessionEvent) {
         update(sid) { state ->
             var next = state.copy(log = state.log + (seq to event))
+            // anything logged proves an unconfirmed start went through
+            if (next.startUnconfirmed) next = next.copy(startUnconfirmed = false, error = null)
             when (event) {
                 is SessionEvent.PermissionRequest -> next = next.copy(pendingPermission = event)
                 // any status but running means the harness let go of the session,
@@ -807,8 +905,11 @@ class ReinsStore(
 /** Image turns kept per session for thumbnails; older ones show as "[N images]". */
 const val MAX_SENT_TURNS = 50
 
-/** Where a turn sent from here stands. */
-enum class SendState { Pending, Acked, Failed }
+/**
+ * Where a turn sent from here stands: awaiting its ack, acked (or found in
+ * the log), refused or failed, or unacked and never seen in the log.
+ */
+enum class SendState { Pending, Acked, Failed, Unconfirmed }
 
 /** A turn sent from here: its text and images, when it was (last) sent, and its [state]. */
 data class TurnSend(

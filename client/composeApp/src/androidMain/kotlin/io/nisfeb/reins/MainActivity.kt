@@ -35,6 +35,7 @@ class MainActivity : ComponentActivity() {
 
     // Each ON_RESUME, so the store retries dropped feeds without waiting.
     private val resumed = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private val foreground = kotlinx.coroutines.flow.MutableStateFlow(true)
 
     // Images from the system Share sheet; App attaches them to a session.
     private val shared = MutableStateFlow<List<ByteArray>>(emptyList())
@@ -119,7 +120,13 @@ class MainActivity : ComponentActivity() {
     // may have gone stale (Eyre clogs a stream nobody reads) while away.
     override fun onStart() {
         super.onStart()
+        foreground.value = true
         resumed.tryEmit(Unit)
+    }
+
+    override fun onStop() {
+        foreground.value = false
+        super.onStop()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -144,6 +151,7 @@ class MainActivity : ComponentActivity() {
                 httpClient = http,
                 prefs = prefs,
                 appResumed = resumed,
+                inForeground = foreground,
                 sharedImages = shared,
                 notifier = { sid, title, body -> notifySession(applicationContext, sid, title, body) },
                 openRequest = openRequest,

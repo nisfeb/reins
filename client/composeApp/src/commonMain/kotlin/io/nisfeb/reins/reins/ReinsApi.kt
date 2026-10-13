@@ -63,6 +63,7 @@ class ReinsApi(
     private val session: UrbitSession,
     /** How long a poke waits for Eyre's ack before the channel is presumed dead. */
     private val ackTimeoutMs: Long = POKE_ACK_TIMEOUT_MS,
+    private val clock: () -> Long = { System.currentTimeMillis() },
 ) : SessionFeed, SettingsLink {
 
     // Owns the shared upstream SSE collection (F1). close() cancels it.
@@ -92,8 +93,9 @@ class ReinsApi(
     private inner class Conn {
         val channel: UrbitChannel = session.openChannel()
 
-        // Live subscription ids on this channel; a quit for the last one kills it.
+        // Live subscription ids on this channel, and how many were kicked.
         val subs: MutableSet<Long> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+        val kicked = java.util.concurrent.atomic.AtomicInteger()
 
         // Sent to when this channel is replaced: its stream ends in a Dead.
         val kill = kotlinx.coroutines.channels.Channel<Unit>(1)
@@ -119,8 +121,13 @@ class ReinsApi(
             .onEach { ev ->
                 when (ev) {
                     is StreamEvent.Dead -> replace(this)
-                    is StreamEvent.Fact -> quitId(ev.body)?.let { id ->
-                        if (subs.remove(id) && subs.isEmpty()) replace(this)
+                    is StreamEvent.Fact -> {
+                        // a lone kicked subscription resubscribes by itself;
+                        // every one of several kicked means the channel went
+                        quitId(ev.body)?.let { id ->
+                            if (subs.remove(id) && kicked.incrementAndGet() >= 2 && subs.isEmpty()) replace(this)
+                        }
+                        nackedId(ev.body)?.let { subs.remove(it) }
                     }
                 }
             }
@@ -155,14 +162,41 @@ class ReinsApi(
     /** Fires when a dead channel has been replaced: dropped feeds may retry at once. */
     val reconnected: SharedFlow<Unit> = _reconnected.asSharedFlow()
 
+    // Replacement pacing: at most one per [gapMs], the gap doubling (to a
+    // cap) while replacements keep coming; none in the background.
+    @Volatile private var foreground = true
+    private var pendingInBackground: Conn? = null
+    private var lastReplaceAt = 0L
+    private var gapMs = REPLACE_MIN_GAP_MS
+    private var replaceScheduled = false
+
     /**
-     * Replace [dead] with a fresh channel, if it is still the live one: its
-     * stream ends with a Dead (so every feed on it resubscribes on the new
-     * one), and Eyre is asked to drop it.
+     * Replace [dead] with a fresh channel, if it is still the live one and
+     * the pacing allows; otherwise once it does (or, in the background, once
+     * the app is back). Its stream ends with a Dead, so every feed on it
+     * resubscribes on the new one, and Eyre is asked to drop it.
      */
     private fun replace(dead: Conn) {
         synchronized(connLock) {
             if (current !== dead) return
+            if (!foreground) { pendingInBackground = dead; return }
+            val now = clock()
+            val wait = lastReplaceAt + gapMs - now
+            if (lastReplaceAt != 0L && wait > 0) {
+                if (!replaceScheduled) {
+                    replaceScheduled = true
+                    apiScope.launch {
+                        kotlinx.coroutines.delay(wait)
+                        synchronized(connLock) { replaceScheduled = false }
+                        replace(dead)
+                    }
+                }
+                return
+            }
+            gapMs = if (lastReplaceAt != 0L && now - lastReplaceAt < 2 * gapMs) {
+                (gapMs * 2).coerceAtMost(REPLACE_MAX_GAP_MS)
+            } else REPLACE_MIN_GAP_MS
+            lastReplaceAt = now
             current = Conn()
         }
         dead.kill.trySend(Unit)
@@ -171,12 +205,35 @@ class ReinsApi(
     }
 
     /**
-     * On returning to the foreground: replace the channel if its stream went
-     * quiet (no byte, not even Eyre's heartbeat) while the app was away.
+     * Whether the app is in the foreground. In the background nothing is
+     * replaced (the OS may have frozen us; the stream will look dead); on
+     * return a replacement asked for meanwhile goes ahead, and so does one
+     * for a stream gone quiet while away.
      */
-    fun checkStale(now: Long = System.currentTimeMillis()) {
+    fun setForeground(on: Boolean) {
+        val pending = synchronized(connLock) {
+            foreground = on
+            if (on) pendingInBackground.also { pendingInBackground = null } else null
+        }
+        if (!on) return
+        pending?.let { replace(it) }
+        checkStale()
+    }
+
+    /**
+     * Replace the channel if its stream went quiet (no byte, not even Eyre's
+     * heartbeat) for too long, as after the app was away.
+     */
+    fun checkStale(now: Long = clock()) {
         val c = current ?: return
         if (resumeShouldReconnect(c.channel.streamOpen, c.channel.lastActivityAt, now)) replace(c)
+    }
+
+    /** The subscription id of an Eyre subscribe nack, if [body] is one. */
+    private fun nackedId(body: JsonElement): Long? {
+        val o = body as? JsonObject ?: return null
+        if ((o["response"] as? JsonPrimitive)?.contentOrNull != "subscribe" || o["err"] == null) return null
+        return (o["id"] as? JsonPrimitive)?.longOrNull
     }
 
     /** The subscription id of an Eyre quit frame, if [body] is one. */
@@ -201,15 +258,15 @@ class ReinsApi(
 
     /**
      * Poke once on [c] and wait for Eyre's ack: true when acked, false when
-     * none came within [ackTimeoutMs] (or the stream died first). A nack
-     * throws [PokeRefused]: the ship got it and said no.
+     * none came within [ackTimeoutMs] of the PUT finishing (or the stream
+     * died first, or the PUT failed). A nack throws [PokeRefused]: the ship
+     * got it and said no.
      */
     private suspend fun pokeOnce(c: Conn, app: String, mark: String, json: JsonElement): Boolean =
         withContext(Dispatchers.IO) {
             coroutineScope {
                 val acks = kotlinx.coroutines.channels.Channel<Pair<Long, String?>>(kotlinx.coroutines.channels.Channel.UNLIMITED)
-                // listening before the poke goes out, so a fast ack is not missed
-                val listener = launch(start = CoroutineStart.UNDISPATCHED) {
+                fun listen() = launch(start = CoroutineStart.UNDISPATCHED) {
                     c.events.collect { ev ->
                         when (ev) {
                             is StreamEvent.Fact -> pokeAckOf(ev.body)?.let { acks.trySend(it) }
@@ -217,10 +274,22 @@ class ReinsApi(
                         }
                     }
                 }
+                // On a channel the ship has, listen before the poke goes out so a
+                // fast ack is not missed. A fresh one does not exist until this
+                // PUT creates it (a GET first would 404), so the stream opens
+                // after; Eyre holds the ack until it does.
+                var listener = if (c.channel.created) listen() else null
                 try {
+                    val id = try {
+                        c.channel.poke(app, mark, json)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        return@coroutineScope false
+                    }
+                    if (listener == null) listener = listen()
+                    // the clock starts once the PUT (an image turn's, too) is up
                     withTimeoutOrNull(ackTimeoutMs) {
-                        val id = try { c.channel.poke(app, mark, json) } catch (e: IOException) { return@withTimeoutOrNull false }
-                        catch (e: IllegalStateException) { return@withTimeoutOrNull false }
                         for ((ackId, err) in acks) {
                             if (ackId != id) continue
                             if (err != null) throw PokeRefused(err)
@@ -229,34 +298,26 @@ class ReinsApi(
                         false
                     } ?: false
                 } finally {
-                    listener.cancel()
+                    listener?.cancel()
                 }
             }
         }
 
     /**
-     * Poke and await the ack. Unacked, the channel is presumed clogged: it is
-     * replaced, and the poke sent once more on the new one, unless [landed]
-     * says the first one arrived after all. Throws [PokeUnacked] when the
-     * retry goes unacked too, or when [landed] cannot tell.
+     * Poke and await the ack. Unacked, the channel is presumed dead and is
+     * replaced (paced; see [replace]). Eyre applies a PUT even on a clogged
+     * channel and drops only the facts, so no ack mostly means it landed:
+     * only an [idempotentPoke] is sent again, on the new channel. Anything
+     * else throws [PokeUnconfirmed] for the caller to check or offer a retry.
      */
-    private suspend fun pokeAcked(
-        app: String, mark: String, json: JsonElement,
-        landed: (suspend () -> Boolean)? = null,
-    ) {
+    private suspend fun pokeAcked(app: String, mark: String, json: JsonElement) {
         val first = conn
         if (pokeOnce(first, app, mark, json)) return
         replace(first)
-        if (landed != null) {
-            val arrived = try { landed() } catch (e: CancellationException) { throw e } catch (e: Exception) {
-                throw PokeUnacked("$mark: no ack, and the log could not say whether it landed")
-            }
-            if (arrived) return
-        }
+        if (!idempotentPoke(app, mark, json)) throw PokeUnconfirmed("$mark: no ack")
         val second = conn
-        if (pokeOnce(second, app, mark, json)) return
-        replace(second)
-        throw PokeUnacked("$mark: no ack after a reconnect")
+        if (second !== first && pokeOnce(second, app, mark, json)) return
+        throw PokeUnconfirmed("$mark: no ack after a reconnect")
     }
 
     /**
@@ -450,10 +511,6 @@ class ReinsApi(
         pokeAcked(app, mark, json)
     }
 
-    override suspend fun doChecked(host: String, command: JsonObject, landed: suspend () -> Boolean) {
-        pokeAcked("reins", "reins-do", reinsDo(host, command), landed)
-    }
-
     // The live subscription per watched app+path, so a rewatch drops the old one.
     private val watchSubIds = java.util.concurrent.ConcurrentHashMap<String, Pair<Conn, Long>>()
 
@@ -517,8 +574,35 @@ fun resumeShouldReconnect(
     sseOpen: Boolean, lastActivityAt: Long, now: Long, staleAfterMs: Long = STREAM_STALE_MS,
 ): Boolean = sseOpen && now - lastActivityAt > staleAfterMs
 
-/** A poke went unacked, even after the channel was replaced. */
-class PokeUnacked(message: String) : IOException(message)
+/**
+ * A poke went unacked, so whether the ship has it is unknown; most likely it
+ * does (Eyre applies a PUT on a clogged channel) and only the ack was lost.
+ */
+class PokeUnconfirmed(message: String) : IOException(message)
+
+/** Replacing channels: at least this long between two... */
+const val REPLACE_MIN_GAP_MS = 5_000L
+/** ...growing while they keep coming, to at most this. */
+const val REPLACE_MAX_GAP_MS = 60_000L
+
+/**
+ * Whether sending this poke twice does no harm, so it may be resent after
+ * a reconnect: setting a mode, a task's status, a device's standing, the
+ * task host or tick, or a %settings entry. Sending a turn or starting a
+ * session twice does harm (a second start makes the ship reset the mirror,
+ * the host nacks the duplicate, and the live session is reaped).
+ */
+fun idempotentPoke(app: String, mark: String, json: JsonElement): Boolean {
+    val o = json as? JsonObject ?: return false
+    fun action(x: JsonElement?) = ((x as? JsonObject)?.get("action") as? JsonPrimitive)?.contentOrNull
+    return when (mark) {
+        "reins-do" -> action(o["command"]) == "set-mode"
+        "reins-task-do" -> action(o) == "set-status"
+        "reins-admin" -> action(o) in setOf("allow", "disallow", "watch-device", "set-task-host", "set-tick")
+        "settings-event" -> app == "settings" && "put-entry" in o
+        else -> false
+    }
+}
 
 /** The ship nacked a poke. */
 class PokeRefused(message: String) : IOException(message)

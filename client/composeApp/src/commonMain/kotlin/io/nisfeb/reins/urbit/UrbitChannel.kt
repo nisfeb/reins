@@ -54,6 +54,14 @@ class UrbitChannel internal constructor(
     @Volatile var lastActivityAt: Long = System.currentTimeMillis()
         private set
 
+    /**
+     * Whether a PUT has created this channel on the ship. Eyre answers a GET
+     * for a channel it does not have yet with a 404, so the stream must not
+     * open before this.
+     */
+    @Volatile var created: Boolean = false
+        private set
+
     /** Whether the event stream is open now. */
     @Volatile var streamOpen: Boolean = false
         private set
@@ -268,6 +276,7 @@ class UrbitChannel internal constructor(
             .build()
         http.newCall(request).withRpcTimeout().execute().use { resp ->
             if (!resp.isSuccessful) error("channel PUT: HTTP ${resp.code}")
+            created = true
         }
     }
 

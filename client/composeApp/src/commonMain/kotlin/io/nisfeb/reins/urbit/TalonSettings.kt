@@ -5,11 +5,11 @@ import io.nisfeb.reins.ui.theme.AccentSettings
 import io.nisfeb.reins.ui.theme.CustomTheme
 import io.nisfeb.reins.ui.theme.ThemeSettings
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -292,7 +292,7 @@ class TalonSettingsSync(private val link: SettingsLink, private val state: Talon
      * after [retryMs]. Subscribing first means no change falls between the
      * read and the watch. Runs until cancelled.
      */
-    suspend fun run(retryMs: Long = 5_000) {
+    suspend fun run(retryMs: Long = 5_000, wake: Flow<Unit> = kotlinx.coroutines.flow.emptyFlow()) {
         while (true) {
             disconnected()
             try {
@@ -305,7 +305,8 @@ class TalonSettingsSync(private val link: SettingsLink, private val state: Talon
                 // dropped or refused; retry below
             }
             disconnected()
-            delay(retryMs)
+            // a fresh channel (see ReinsApi.reconnected) cuts the wait short
+            kotlinx.coroutines.withTimeoutOrNull(retryMs) { wake.first() }
         }
     }
 }

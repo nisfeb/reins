@@ -254,6 +254,8 @@ fun SessionScreen(
     turnSends: List<io.nisfeb.reins.reins.TurnSend> = emptyList(),
     /** Send a turn that was not delivered again; its text stays put meanwhile. */
     onRetry: (io.nisfeb.reins.reins.TurnSend) -> Unit = {},
+    /** Send an unconfirmed start again; null hides the button. */
+    onRetryStart: (() -> Unit)? = null,
 ) = TerminalTheme {
     val echoes = remember { mutableStateListOf<Echo>() }
     val pending = pendingEchoes(state.log, echoes)
@@ -403,8 +405,11 @@ fun SessionScreen(
         Column(modifier = Modifier.fillMaxSize().padding(padding).imeAbove(padding).background(TermBg)) {
             state.error?.let {
                 Surface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
-                    Text(it, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        style = MaterialTheme.typography.bodySmall)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(it, modifier = Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 6.dp),
+                            style = MaterialTheme.typography.bodySmall)
+                        onRetryStart?.let { retry -> TextButton(onClick = retry) { Text("Retry start") } }
+                    }
                 }
             }
             if (state.reconnecting) {
@@ -430,11 +435,13 @@ fun SessionScreen(
                                 is Line.Event -> EventLine(line.event, line.thumbs, results, cwd)
                                 is Line.Sending -> MessageRow(rawCopyItems(line.text)) {
                                     val send = sendFor(line.text, turnSends)
+                                    val stuck = send?.state == io.nisfeb.reins.reins.SendState.Failed ||
+                                        send?.state == io.nisfeb.reins.reins.SendState.Unconfirmed
                                     Column {
                                         Text("› ${line.text}  ${sendLabel(send, now)}",
-                                            color = if (send?.state == io.nisfeb.reins.reins.SendState.Failed) TermWarn else TermDim,
+                                            color = if (stuck) TermWarn else TermDim,
                                             style = MaterialTheme.typography.bodyMedium)
-                                        if (send?.state == io.nisfeb.reins.reins.SendState.Failed) {
+                                        if (stuck && send != null) {
                                             TextButton(onClick = { onRetry(send) }) { Text("Retry", color = TermAccent) }
                                         }
                                         SentThumbs(line.images, line.images.size)

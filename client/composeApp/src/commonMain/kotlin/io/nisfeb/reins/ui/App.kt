@@ -52,6 +52,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.serialization.json.Json
@@ -92,6 +93,8 @@ fun App(
     prefs: Prefs = MemoryPrefs(),
     /** Fires when the app comes back to the foreground; dropped feeds retry at once. */
     appResumed: Flow<Unit> = emptyFlow(),
+    /** Whether the app is in the foreground (Android: between ON_START and ON_STOP). */
+    inForeground: StateFlow<Boolean> = MutableStateFlow(true),
     /** Raw images shared into the app (Android Share sheet); the app takes and clears them. */
     sharedImages: MutableStateFlow<List<ByteArray>> = MutableStateFlow(emptyList()),
     /** Shows a system notification: its session (null for a machine's), title and body. */
@@ -147,6 +150,7 @@ fun App(
                         storeDispatcher = storeDispatcher,
                         prefs = prefs,
                         appResumed = appResumed,
+                        inForeground = inForeground,
                         sharedImages = sharedImages,
                         notifier = notifier,
                         openRequest = openRequest,
@@ -175,6 +179,7 @@ private fun LoggedIn(
     storeDispatcher: CoroutineDispatcher,
     prefs: Prefs,
     appResumed: Flow<Unit>,
+    inForeground: StateFlow<Boolean>,
     sharedImages: MutableStateFlow<List<ByteArray>>,
     notifier: (Sid?, String, String) -> Unit,
     openRequest: MutableStateFlow<Sid?>,
@@ -200,7 +205,15 @@ private fun LoggedIn(
     }
     // Follow talon's synced theme settings on the ship for this login.
     val settingsSync = remember { TalonSettingsSync(api, uiPrefs) }
-    androidx.compose.runtime.LaunchedEffect(Unit) { settingsSync.run() }
+    androidx.compose.runtime.LaunchedEffect(Unit) { settingsSync.run(wake = api.reconnected) }
+    // no channel is replaced while the app is away; on return a stale one is
+    androidx.compose.runtime.LaunchedEffect(api) { inForeground.collect { api.setForeground(it) } }
+    val problem by store.problem.collectAsState()
+    androidx.compose.runtime.LaunchedEffect(problem) {
+        if (problem == null) return@LaunchedEffect
+        kotlinx.coroutines.delay(10_000)
+        store.clearProblem()
+    }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
 
     val devices by store.devices.collectAsState()
@@ -359,7 +372,7 @@ private fun LoggedIn(
             onLogout = onLogout,
             banner = when {
                 heldShare.isNotEmpty() -> "Pick a session for this image"
-                else -> shareNote
+                else -> shareNote ?: problem
             },
             sessions = summaries,
             onOpenAlerts = { showAlerts = true },
@@ -502,6 +515,7 @@ private fun LoggedIn(
                 focusComposer = focusComposerOnOpen(s.fresh, desktop = isEnterToSendSupported),
                 textScale = textScale,
                 onTextScale = { stepText(it) },
+                onRetryStart = if (st?.startUnconfirmed == true) { { store.retryStart(s.sid) } } else null,
                 onClear = info?.let { i ->
                     {
                         // same project, machine, account, mode and model; a fresh conversation

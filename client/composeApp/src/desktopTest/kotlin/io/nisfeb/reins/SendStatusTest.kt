@@ -35,6 +35,7 @@ class SendStatusTest {
         assertEquals("reconnecting…", sendLabel(send(SendState.Pending, 6_000), 10_000))
         assertEquals("sending…", sendLabel(send(SendState.Acked, 0), 10_000))
         assertEquals("not sent", sendLabel(send(SendState.Failed), 10_000))
+        assertEquals("unconfirmed", sendLabel(send(SendState.Unconfirmed), 10_000))
         val a = send(SendState.Failed).copy(id = 1)
         val b = send(SendState.Pending).copy(id = 2)
         assertEquals(b, sendFor("hi", listOf(a, b)))
