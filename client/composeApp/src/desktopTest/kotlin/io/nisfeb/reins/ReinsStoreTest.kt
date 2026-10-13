@@ -838,6 +838,7 @@ class ReinsStoreTest {
             override suspend fun sessions(): List<SessionSummary> = listOf(
                 SessionSummary(sid, "~tyr", "claude-code", "/w", "done", 2),
                 SessionSummary(other, "~tyr", "claude-code", "/w", "failed", 2),
+                SessionSummary(Sid(controller, "0v7.xxxxx"), "~tyr", "claude-code", "/w", "orphaned", 2),
             )
             override suspend fun openForgotten(): Flow<List<Sid>> = forgotten
             override suspend fun forgetFinished(olderThanDays: Int?) { finishedAsked = olderThanDays }
@@ -848,15 +849,17 @@ class ReinsStoreTest {
         advanceUntilIdle()
         store.forget(sid, "~tyr")
         advanceUntilIdle()
-        assertEquals(listOf(other), store.summaries.value.map { it.sid })
+        assertEquals(listOf(other, Sid(controller, "0v7.xxxxx")), store.summaries.value.map { it.sid })
         assertEquals(forgetSession(sid), feed.pokes.last())
         // another client cleared one: its fact drops it here too
         forgotten.emit(listOf(other))
         advanceUntilIdle()
-        assertEquals(emptyList(), store.summaries.value)
+        assertEquals(listOf(Sid(controller, "0v7.xxxxx")), store.summaries.value.map { it.sid })
         store.forgetFinished()
         advanceUntilIdle()
         assertEquals(null, finishedAsked)
+        // an orphaned session may come back: it stays
+        assertEquals(listOf("orphaned"), store.summaries.value.map { it.status })
         store.dispose()
     }
 }

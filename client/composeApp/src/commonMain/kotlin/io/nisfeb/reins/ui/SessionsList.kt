@@ -39,6 +39,9 @@ import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberUpdatedState
+import io.nisfeb.reins.reins.CLEARABLE_STATUSES
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import kotlinx.coroutines.delay
@@ -72,6 +75,10 @@ fun SessionsList(
         onClear(s)
         undoable = null
     }
+    // leaving during the undo window clears at once, rather than dropping it
+    val pendingClear by rememberUpdatedState(undoable)
+    val clearNow by rememberUpdatedState(onClear)
+    DisposableEffect(Unit) { onDispose { pendingClear?.let(clearNow) } }
     fun clear(s: SessionSummary) {
         undoable?.let { onClear(it) }   // a second clear lets the first go at once
         hidden = hidden + s.sid
@@ -91,7 +98,13 @@ fun SessionsList(
                 item { Text("No sessions yet", Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium) }
             }
             if (live.isNotEmpty()) item { GroupHeader("Live") }
-            items(live, key = { "l" + it.sid.key }) { SessionRow(it, now, onOpen) }
+            items(live, key = { "l" + it.sid.key }) { s ->
+                // an orphaned or unreachable one counts as live (it may come
+                // back): it can be restarted, never cleared
+                SessionRow(s, now, onOpen, actions = {
+                    if (restartLabel(s.agentId, s.status) != null) RowActions(s, onRestart = { onRestart(s) }, onClear = null)
+                })
+            }
             if (finished.isNotEmpty()) item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     GroupHeader("Finished")
@@ -100,9 +113,10 @@ fun SessionsList(
                 }
             }
             items(finished, key = { "f" + it.sid.key }) { s ->
-                Swipeable(enabled = isTapToOpenMenuSupported, onSwiped = { clear(s) }) {
+                val clearable = s.status in CLEARABLE_STATUSES
+                Swipeable(enabled = isTapToOpenMenuSupported && clearable, onSwiped = { clear(s) }) {
                     SessionRow(s, now, onOpen, actions = {
-                        RowActions(s, onRestart = { onRestart(s) }, onClear = { clear(s) })
+                        RowActions(s, onRestart = { onRestart(s) }, onClear = if (clearable) ({ clear(s) }) else null)
                     })
                 }
             }
@@ -124,7 +138,8 @@ fun SessionsList(
       }
     }
     if (confirm) {
-        val n = finished.size
+        val clearable = finished.filter { it.status in CLEARABLE_STATUSES }
+        val n = clearable.size
         AlertDialog(
             onDismissRequest = { confirm = false },
             text = { Text("Clear $n finished session${if (n == 1) "" else "s"}? Their logs are deleted.") },
@@ -132,7 +147,7 @@ fun SessionsList(
                 confirm = false
                 undoable?.let { onClear(it) }
                 undoable = null
-                hidden = hidden + finished.map { it.sid }
+                hidden = hidden + clearable.map { it.sid }
                 onClearFinished()
             }) { Text("Clear all") } },
             dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } },
@@ -145,7 +160,7 @@ private const val UNDO_MS = 5_000L
 
 /** A finished row's "⋯": Restart (or Start again) and Clear. */
 @Composable
-private fun RowActions(s: SessionSummary, onRestart: () -> Unit, onClear: () -> Unit) {
+private fun RowActions(s: SessionSummary, onRestart: () -> Unit, onClear: (() -> Unit)?) {
     var open by remember { mutableStateOf(false) }
     Box {
         TextButton(onClick = { open = true }, modifier = Modifier.semantics { contentDescription = "Session actions" }) {
@@ -155,7 +170,7 @@ private fun RowActions(s: SessionSummary, onRestart: () -> Unit, onClear: () -> 
             restartLabel(s.agentId, s.status)?.let { label ->
                 DropdownMenuItem(text = { Text(label) }, onClick = { open = false; onRestart() })
             }
-            DropdownMenuItem(text = { Text("Clear") }, onClick = { open = false; onClear() })
+            onClear?.let { c -> DropdownMenuItem(text = { Text("Clear") }, onClick = { open = false; c() }) }
         }
     }
 }

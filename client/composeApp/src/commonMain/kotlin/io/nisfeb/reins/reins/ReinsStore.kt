@@ -557,7 +557,7 @@ class ReinsStore(
     /** Clear every finished session (idle longer than [olderThanDays], if given). */
     fun forgetFinished(olderThanDays: Int? = null) {
         val cut = olderThanDays?.let { clock() / 1000 - it * 86_400L }
-        drop(_summaries.value.filter { it.status in FINISHED_STATUSES_ALL && (cut == null || it.active < cut) }
+        drop(_summaries.value.filter { it.status in CLEARABLE_STATUSES && (cut == null || it.active < cut) }
             .map { it.sid }.toSet())
         scope.launch { runCatching { feed.forgetFinished(olderThanDays) } }
     }

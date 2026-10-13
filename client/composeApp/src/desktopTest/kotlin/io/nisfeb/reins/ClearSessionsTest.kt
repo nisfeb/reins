@@ -1,6 +1,8 @@
 package io.nisfeb.reins
 
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -121,5 +123,40 @@ class ClearSessionsTest {
         }
         onNodeWithText("Restart").performClick()
         assertEquals(1, restarted)
+    }
+
+    @Test
+    fun anOrphanedOrUnreachableRowCanRestartButNotClear() = runComposeUiTest {
+        setContent { SessionsList(listOf(row("0v4", "orphaned"), row("0v5", "unreachable")), {}) }
+        onAllNodesWithContentDescription("Session actions")[0].performClick()
+        onNodeWithText("Restart").assertIsDisplayed()
+        onNodeWithText("Clear").assertDoesNotExist()
+    }
+
+    @Test
+    fun clearFinishedCountsOnlyWhatItClears() = runComposeUiTest {
+        setContent { SessionsList(listOf(row("0v2", "done"), row("0v4", "orphaned")), {}) }
+        onNodeWithText("Clear finished").performClick()
+        onNodeWithText("Clear 1 finished session?", substring = true).assertIsDisplayed()
+        onNodeWithText("Clear all").performClick()
+        onNodeWithText("t-0v4").assertIsDisplayed()   // may come back: left listed
+        onNodeWithText("t-0v2").assertDoesNotExist()
+    }
+
+    @Test
+    fun leavingDuringTheUndoWindowClearsAtOnce() = runComposeUiTest {
+        val cleared = mutableListOf<String>()
+        var showing by androidx.compose.runtime.mutableStateOf(true)
+        setContent {
+            if (showing) SessionsList(listOf(row("0v2", "done")), {}, onClear = { cleared.add(it.sid.key) })
+        }
+        mainClock.autoAdvance = false
+        onAllNodesWithContentDescription("Session actions")[0].performClick()
+        mainClock.advanceTimeByFrame()
+        onNodeWithText("Clear").performClick()
+        mainClock.advanceTimeBy(100)
+        showing = false
+        mainClock.advanceTimeBy(100)
+        assertEquals(listOf("0v2"), cleared)
     }
 }

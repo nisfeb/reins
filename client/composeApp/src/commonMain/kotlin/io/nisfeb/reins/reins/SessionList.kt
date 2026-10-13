@@ -46,8 +46,15 @@ fun groupSessions(all: List<SessionSummary>, query: String): Pair<List<SessionSu
     return hits.partition { it.isLive() }
 }
 
-/** Statuses a session can be cleared or restarted from. */
+/** Statuses a session can be restarted from. */
 val FINISHED_STATUSES_ALL = setOf("done", "failed", "killed", "orphaned", "unreachable")
+
+/**
+ * Statuses a session can be cleared from. Orphaned and unreachable are
+ * not: a restarting harness resumes the one, the other may be back with
+ * its host, and the ship refuses to forget either.
+ */
+val CLEARABLE_STATUSES = setOf("done", "failed", "killed")
 
 /**
  * What a finished session's Restart says: Claude Code resumes its
