@@ -212,14 +212,18 @@
       ==
     ==
     [~ +.s4]
-  ::  older states never watched /report, /health or /version: subscribe
-  ::  on every known device
+  ::  older states never watched /report: subscribe on every known device.
+  ::  /health and /version are re-watched on any reload wherever they are
+  ::  not held, so health shows after an upgrade without waiting for a hello
   =/  known  ~(tap in ~(key by devices))
+  =/  lacks
+    |=  [tag=@ta who=ship]
+    !(~(has by wex.bowl) [[tag (scot %p who) ~] who %reins])
   =/  rewatch=(list card)
     ;:  weld
       ?:(?=(?(%3 %4 %5 %6 %7) -.u.old) ~ (turn known watch-report:hc))
-      ?:(?=(?(%6 %7) -.u.old) ~ (turn known watch-health:hc))
-      ?:(?=(%7 -.u.old) ~ (turn known watch-version:hc))
+      (turn (skim known |=(w=ship (lacks %hel w))) watch-health:hc)
+      (turn (skim known |=(w=ship (lacks %ver w))) watch-version:hc)
     ==
   ::  re-arm the periodic loop across the upgrade. for %0/%2 this rests the
   ::  tracked deadline (if any) and waits afresh — exactly one timer. a %1 ship
@@ -960,6 +964,13 @@
   ?-    -.cmd
       %start-session
     ?<  (~(has by hosted) sid.cmd)
+    ::  a forced update ends every controller's sessions here: only this
+    ::  ship, or its only allowed ship, may force one
+    ?.  ?|  !(update-forced:lib agent-id.cmd opts.cmd)
+            =(our.bowl from)
+            =(allow (sy ~[from]))
+        ==
+      ~|  %update-force-refused  !!
     ?.  ?=(%up harness)
       ~|  %harness-down  !!                ::  nack → controller sees failure
     =/  new=session:reins

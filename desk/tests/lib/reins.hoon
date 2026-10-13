@@ -1097,4 +1097,12 @@
       !>  `(unit admin:sur)`~
       !>  (de-admin:reins (pairs:enjs:format ~[['action' s+'update-harness'] ['ship' s+'~nec'] ['key' s+'bad']]))
   ==
+++  test-update-forced
+  ;:  weld
+    (expect !>((update-forced:reins %update-harness '{"force":true}')))
+    (expect !>(!(update-forced:reins %update-harness '{"force":false}')))
+    (expect !>(!(update-forced:reins %update-harness '{}')))
+    (expect !>(!(update-forced:reins %update-harness 'not json')))
+    (expect !>(!(update-forced:reins %claude-code '{"force":true}')))
+  ==
 --

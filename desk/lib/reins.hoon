@@ -184,6 +184,16 @@
     %+  bind  (de-report (need ki) (need bo))
     |=(r=report:reins [%report r])
   ==
+::  +update-forced: is this start an update-harness forced to end the
+::  host's running sessions? ({"force":true} in its opts)
+::
+++  update-forced
+  |=  [agent=@ta opts=@t]
+  ^-  ?
+  ?.  =(%update-harness agent)  |
+  =/  j  (de:json:html opts)
+  ?.  ?=([~ %o *] j)  |
+  =(`& (bo-at p.u.j 'force'))
 ::  +de-harness-ver: a hello's harness object; ~ when missing or bad
 ::
 ++  de-harness-ver

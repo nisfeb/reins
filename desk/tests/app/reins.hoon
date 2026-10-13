@@ -1303,7 +1303,6 @@
   =/  st  (saved sav)
   ;<  ~  bind:m  (ex-equal !>(*(map ship version-info:sur)) !>(versions.st))
   ;<  ~  bind:m  (ex-equal !>((malt ~[[~nec a-health]])) !>(health.st))
-  ;<  ~  bind:m  (ex-equal !>(|) !>((lien caz watches-hel-nec)))
   (ex-equal !>(&) !>((lien caz watches-ver-nec)))
 ::  a hello records our harness's version and facts /version
 ++  test-hello-records-harness-version
@@ -1462,4 +1461,53 @@
   ;<  *  bind:m  (do-init %reins reins-agent)
   ;<  *  bind:m  (do-poke %noun !>([%allow ~nec]))
   (ex-fail ((do-as ~nec) (do-poke %reins-admin !>(`admin:sur`[%update-harness ~zod 0v7 &]))))
+::  a forced update ends every controller's sessions on the host: only the
+::  host itself, or the host's only allowed ship, may force one
+++  forced-start
+  |=  [who=ship force=?]
+  ^-  command:sur
+  =/  opts=@t  ?:(force '{"force":true}' '{"force":false}')
+  [%start-session [who 0v7] %update-harness '' opts]
+++  test-update-force-refused-from-one-of-many
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~nec]))
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~bus]))
+  (ex-fail ((do-as ~nec) (do-poke %reins-command !>((forced-start ~nec &)))))
+++  test-update-unforced-from-any-allowed
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~nec]))
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~bus]))
+  ;<  caz=(list card)  bind:m  ((do-as ~nec) (do-poke %reins-command !>((forced-start ~nec |))))
+  (ex-equal !>(`(unit [@t @t])``['update-harness' '{"force":false}']) !>((spat-start caz)))
+++  test-update-force-from-the-only-allowed
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~nec]))
+  ;<  caz=(list card)  bind:m  ((do-as ~nec) (do-poke %reins-command !>((forced-start ~nec &))))
+  (ex-equal !>(`(unit [@t @t])``['update-harness' '{"force":true}']) !>((spat-start caz)))
+::  any reload re-watches a device's missing /health and /version, so
+::  health shows after an upgrade without waiting for a hello
+++  test-load-7-rewatches-missing
+  =/  st7=state-7-replica
+    :*  %7  ~  ~  ~  ~  %up  ~  ~  (malt ~[[~nec [& %up]]])
+        ~  ~  ~  ~  ~  ~  *host-report:sur  ~
+    ==
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  caz=(list card)  bind:m  (do-load reins-agent `!>(st7))
+  ;<  ~  bind:m  (ex-equal !>(&) !>((lien caz watches-hel-nec)))
+  ;<  ~  bind:m  (ex-equal !>(&) !>((lien caz watches-ver-nec)))
+  ::  held watches are not doubled
+  ;<  caz2=(list card)  bind:m  (do-load reins-agent `!>(st7))
+  ;<  ~  bind:m  (ex-equal !>(|) !>((lien caz2 watches-hel-nec)))
+  (ex-equal !>(|) !>((lien caz2 watches-ver-nec)))
 --
