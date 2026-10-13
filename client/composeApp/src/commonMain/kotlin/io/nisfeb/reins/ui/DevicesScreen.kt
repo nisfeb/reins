@@ -101,6 +101,8 @@ fun DevicesScreen(
     onOpenReports: (() -> Unit)? = null,
     /** Opens Update all (the fleet's harnesses); no menu item when null. */
     onOpenFleetUpdate: (() -> Unit)? = null,
+    /** Opens the ship's desk backups; no menu item when null (the local harness does not offer them). */
+    onOpenBackups: (() -> Unit)? = null,
     /** Shown beside the logo: the connection pip. */
     statusPip: @Composable () -> Unit = {},
     /** A machine's Claude spend against its daily cost cap ("$1.23 of $5.00 today"); null without one. */
@@ -138,6 +140,9 @@ fun DevicesScreen(
                             }
                             onOpenFleetUpdate?.let { open ->
                                 DropdownMenuItem(text = { Text("Update all") }, onClick = { menuOpen = false; open() })
+                            }
+                            onOpenBackups?.let { open ->
+                                DropdownMenuItem(text = { Text("Backups") }, onClick = { menuOpen = false; open() })
                             }
                             onOpenReports?.let { open ->
                                 DropdownMenuItem(text = { Text("Reports") }, onClick = { menuOpen = false; open() })

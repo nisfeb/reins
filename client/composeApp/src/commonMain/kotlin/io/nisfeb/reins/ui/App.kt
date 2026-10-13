@@ -78,6 +78,7 @@ sealed interface Screen {
     data object Theme : Screen
     data object Reports : Screen
     data object FleetUpdate : Screen
+    data object Backups : Screen
     data class Agents(val ship: String) : Screen
     /** [scaffold]: the project a new-project session is making, or with [cleanup], undoing. */
     data class Session(
@@ -504,6 +505,10 @@ private fun LoggedIn(
             onOpenTheme = { push(Screen.Theme) },
             onOpenReports = errorLog?.let { { push(Screen.Reports) } },
             onOpenFleetUpdate = { push(Screen.FleetUpdate) },
+            // only where this machine's harness offers the backups agent (foundation)
+            onOpenBackups = if (inventoryByShip[ourPatp].orEmpty().any { it.id == BACKUPS_AGENT }) {
+                { push(Screen.Backups) }
+            } else null,
             statusPip = { ConnectionPip({ pipFor(null, null) }) },
             onOpenSession = {
                 store.openExisting(it.sid, it.events)
@@ -555,6 +560,20 @@ private fun LoggedIn(
                     if (started) fleetPlanned = plan
                 },
                 onConfirm = { fleetConfirm?.complete(it) },
+                onBack = { pop() },
+            )
+        }
+        is Screen.Backups -> {
+            // each look (and a prune) is a short session with the backups agent here
+            var backupsSid by remember { mutableStateOf<Sid?>(null) }
+            fun backups(action: String) {
+                backupsSid = store.startSession(ourPatp, BACKUPS_AGENT, "", "{\"action\":\"$action\"}")
+            }
+            androidx.compose.runtime.LaunchedEffect(Unit) { backups("list") }
+            BackupsScreen(
+                view = backupsView(backupsSid?.let { sessions[it] }),
+                onRefresh = { backups("list") },
+                onPrune = { backups("prune") },
                 onBack = { pop() },
             )
         }
