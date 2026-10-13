@@ -226,6 +226,12 @@ private fun parseOutputContent(content: String): OutputContent {
             (u["costUsd"] as? JsonPrimitive)?.takeIf { !it.isString }?.content?.toDoubleOrNull(),
         )
     }
+    if (o.size == 1) (o["commands"] as? JsonArray)?.let { arr ->
+        return OutputContent.Commands(arr.mapNotNull { c ->
+            c.asStr()?.let { SessionCommand(it) }
+                ?: (c as? JsonObject)?.let { obj -> obj["name"].asStr()?.let { SessionCommand(it, obj["description"].asStr() ?: "") } }
+        }.filter { it.name.isNotBlank() })
+    }
     (o["toolResult"] as? JsonObject)?.let { r ->
         val id = r["id"].asStr(); val ok = r["ok"].asBool()
         if (id != null && ok != null) return OutputContent.ToolResult(

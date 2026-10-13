@@ -109,6 +109,11 @@ sealed interface OutputContent {
         val diff: String? = null, val diffTruncated: Boolean = false,
     ) : OutputContent
     data class Raw(val json: String) : OutputContent
+    /**
+     * Every slash command the session has, `{"commands":[name | {name,description}]}`,
+     * sent by the harness at start; feeds the composer's menu, not shown in the transcript.
+     */
+    data class Commands(val commands: List<SessionCommand>) : OutputContent
     /** The agent's current permission mode, reported as `{"mode":"..."}`. */
     data class Mode(val mode: String) : OutputContent
     /** A user's turn as the host logged it, `{"user":"...","images":N}` (a count; the ship keeps no image data). */
@@ -234,3 +239,6 @@ data class Dispatch(
     val projects: List<ProjectChoice>, val accounts: List<AccountRank>, val hermes: List<HermesSpend>,
     val scaffold: List<ScaffoldHost> = emptyList(),
 )
+
+/** A slash command a session offers, by name (without the slash), and what it does when known. */
+data class SessionCommand(val name: String, val description: String = "")

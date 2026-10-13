@@ -26,6 +26,10 @@ import io.nisfeb.reins.ui.SlashAction
 import io.nisfeb.reins.ui.parseSlash
 import io.nisfeb.reins.ui.slashCommands
 import io.nisfeb.reins.ui.slashMenu
+import io.nisfeb.reins.ui.slashItems
+import io.nisfeb.reins.ui.sessionCommands
+import io.nisfeb.reins.reins.SessionCommand
+import androidx.compose.ui.test.assertTextEquals
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -42,17 +46,66 @@ class SlashTest {
     @get:Rule
     val timeout: Timeout = Timeout.seconds(60)
 
-    private val all = Slash.entries.toList()
+    private val all = slashItems(Slash.entries.toList(), emptyList())
+    private fun cmds(text: String, items: List<io.nisfeb.reins.ui.SlashItem> = all) = slashMenu(text, items).map { it.command }
 
     @Test
     fun menuFiltersByPrefixWhileTheFirstWordIsTyped() {
-        assertEquals(all, slashMenu("/", all))
-        assertEquals(listOf(Slash.Model, Slash.Mode), slashMenu("/mo", all))
-        assertEquals(listOf(Slash.Clear, Slash.Compact), slashMenu("/c", all))
-        assertEquals(emptyList(), slashMenu("hello", all))
-        assertEquals(emptyList(), slashMenu("/model x", all))
-        assertEquals(emptyList(), slashMenu("", all))
-        assertEquals(listOf(Slash.Clear, Slash.Compact), slashMenu("  /c", all))   // leading space, as the harness trims
+        assertEquals(listOf("/model", "/mode", "/clear", "/compact"), cmds("/"))
+        assertEquals(listOf("/model", "/mode"), cmds("/mo"))
+        assertEquals(listOf("/clear", "/compact"), cmds("/c"))
+        assertEquals(emptyList(), cmds("hello"))
+        assertEquals(emptyList(), cmds("/model x"))
+        assertEquals(emptyList(), cmds(""))
+        assertEquals(listOf("/clear", "/compact"), cmds("  /c"))   // leading space, as the harness trims
+    }
+
+    private val session = listOf(
+        SessionCommand("compact", ""), SessionCommand("loop", "Run a prompt on a recurring interval"),
+        SessionCommand("schedule", ""), SessionCommand("lattice:recall", "What lattice memory holds"),
+    )
+
+    @Test
+    fun ourCommandsComeFirstThenTheSessionsFilteredFuzzily() {
+        val items = slashItems(Slash.entries.toList(), session)
+        // ours first; the session's own /compact is not listed twice
+        assertEquals(listOf("/model", "/mode", "/clear", "/compact", "/loop", "/schedule", "/lattice:recall"), cmds("/", items))
+        assertEquals(listOf("/lattice:recall"), cmds("/lat", items))
+        assertEquals(listOf("/lattice:recall"), cmds("/recall", items))   // a word inside the name
+        assertEquals(listOf("/loop"), cmds("/lo", items))
+        assertEquals("Run a prompt on a recurring interval", slashMenu("/loop", items).single().help)
+        // a session without the block: ours only
+        assertEquals(cmds("/"), cmds("/", slashItems(Slash.entries.toList(), emptyList())))
+    }
+
+    @Test
+    fun theCommandsBlockParsesAndTheLatestWins() {
+        fun out(c: String) = parseEvent(buildJsonObject { put("type", "output"); put("content", c) })
+        assertEquals(SessionEvent.Output(OutputContent.Commands(listOf(SessionCommand("loop", ""), SessionCommand("lattice:recall", "")))),
+            out("""{"commands":["loop","lattice:recall"]}"""))
+        assertEquals(SessionEvent.Output(OutputContent.Commands(listOf(SessionCommand("loop", "Run it")))),
+            out("""{"commands":[{"name":"loop","description":"Run it"}]}"""))
+        val log = listOf(
+            0L to out("""{"commands":["loop","schedule"]}"""),
+            1L to out("""{"commands":[{"name":"loop","description":"Run it"}]}"""),
+            2L to out("""{"commands":["loop","schedule","lattice:recall"]}"""),
+        )
+        // the newest list, keeping any description the session gave
+        assertEquals(listOf(SessionCommand("loop", "Run it"), SessionCommand("schedule", ""), SessionCommand("lattice:recall", "")),
+            sessionCommands(log))
+        assertEquals(emptyList(), sessionCommands(emptyList()))
+    }
+
+    @Test
+    fun aSessionCommandIsPutInTheComposerAndTheBlockIsNotShown() = runComposeUiTest {
+        val log = claudeState.log + (1L to SessionEvent.Output(OutputContent.Commands(session)))
+        val sent = mutableListOf<String>()
+        setContent { SessionScreen("t", claudeState.copy(log = log), { sent.add(it) }, { _, _ -> }, {}, {}) }
+        onNodeWithText("commands", substring = true).assertDoesNotExist()
+        onNode(hasSetTextAction()).performTextInput("/lat")
+        onNodeWithText("/lattice:recall", substring = true).performClick()
+        onNode(hasSetTextAction()).assertTextEquals("/lattice:recall ")
+        assertEquals(emptyList(), sent)
     }
 
     @Test

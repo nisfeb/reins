@@ -289,7 +289,7 @@ fun SessionScreen(
         state.log.forEach { (seq, e) ->
             val c = (e as? SessionEvent.Output)?.content
             // results fold into their call; usage sums into the status line
-            if ((c as? OutputContent.ToolResult)?.id in called || c is OutputContent.Usage) return@forEach
+            if ((c as? OutputContent.ToolResult)?.id in called || c is OutputContent.Usage || c is OutputContent.Commands) return@forEach
             // a subagent shows once, as its finished line; running ones sit in the strip
             if (c is OutputContent.Subagent && seq !in finishedAgents) return@forEach
             if (e is SessionEvent.PermissionRequest && e.reqId == ask?.reqId) {
@@ -608,7 +608,10 @@ fun SessionScreen(
             Composer(
                 history = history,
                 ask = ask,
-                commands = slashCommands(claude = state.mode != null, canClear = onClear != null),
+                commands = slashItems(
+                    slashCommands(claude = state.mode != null, canClear = onClear != null),
+                    remember(state.log.size) { sessionCommands(state.log) },
+                ),
                 onSetMode = onSetMode,
                 onClear = onClear ?: {},
                 onSend = ::send,
@@ -639,7 +642,7 @@ private suspend fun LazyListState.scrollToEnd(count: Int) {
 private fun Composer(
     history: List<String>,
     ask: SessionEvent.PermissionRequest?,
-    commands: List<Slash>,
+    commands: List<SlashItem>,
     onSetMode: (String) -> Unit,
     onClear: () -> Unit,
     onSend: (String, List<PendingImage>) -> Unit,
@@ -687,7 +690,9 @@ private fun Composer(
     var picker by remember { mutableStateOf<Slash?>(null) }
 
     fun set(text: String) { field = TextFieldValue(text, TextRange(text.length)) }
-    fun runSlash(cmd: Slash) {
+    fun runSlash(item: SlashItem) {
+        // a session command goes in the composer, to send with any arguments
+        val cmd = item.own ?: run { set("${item.command} "); return }
         set("")
         when (cmd) {
             Slash.Model, Slash.Mode -> picker = cmd
@@ -699,10 +704,10 @@ private fun Composer(
         if (field.text.isBlank() && images.isEmpty()) return
         val action = if (images.isEmpty()) parseSlash(field.text) else null
         val handled = when (action) {
-            SlashAction.PickModel -> Slash.Model in commands && run { picker = Slash.Model; true }
-            SlashAction.PickMode -> Slash.Mode in commands && run { picker = Slash.Mode; true }
-            is SlashAction.SetMode -> Slash.Mode in commands && run { onSetMode(action.mode); true }
-            SlashAction.Clear -> Slash.Clear in commands && run { onClear(); true }
+            SlashAction.PickModel -> commands.any { it.own == Slash.Model } && run { picker = Slash.Model; true }
+            SlashAction.PickMode -> commands.any { it.own == Slash.Mode } && run { picker = Slash.Mode; true }
+            is SlashAction.SetMode -> commands.any { it.own == Slash.Mode } && run { onSetMode(action.mode); true }
+            SlashAction.Clear -> commands.any { it.own == Slash.Clear } && run { onClear(); true }
             null -> false
         }
         if (handled) { set(""); histIndex = null; return }
@@ -769,7 +774,9 @@ private fun Composer(
       Column {
         slashMenu(field.text, commands).forEach { cmd ->
             Text(
-                "${cmd.command}  ${cmd.help}", color = TermFg, style = MaterialTheme.typography.bodySmall,
+                if (cmd.help.isBlank()) cmd.command else "${cmd.command}  ${cmd.help}",
+                color = TermFg, style = MaterialTheme.typography.bodySmall, maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 modifier = Modifier.fillMaxWidth().clickable { runSlash(cmd) }
                     .padding(horizontal = 12.dp, vertical = 6.dp),
             )
@@ -1089,6 +1096,7 @@ private fun EventLine(
             is OutputContent.Model -> DimLine("· model: ${modelLabel(c.model)}")
             is OutputContent.Note -> DimLine("· ${c.text}")
             is OutputContent.Raw -> MessageRow(listOf("Copy" to c.json)) { DimLine("· ${c.json}") }
+            is OutputContent.Commands -> {} // feeds the slash menu
         }
         is SessionEvent.Status -> DimLine("· ${event.detail.ifBlank { event.status }}")
         is SessionEvent.PermissionRequest -> DimLine("? ${toolPrompt(event.tool, event.input, cwd).title}")
