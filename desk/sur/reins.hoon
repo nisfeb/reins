@@ -18,9 +18,24 @@
       ::  drop a finished session's record (v0.2.4); refused while it runs.
       ::  never reaches the harness: the session's process is already gone
       [%forget-session =sid]
+      ::  a turn pushed into the running one, not queued behind it (v0.2.16,
+      ::  "send now"); an older desk nacks it
+      [%inject-turn =sid text=@t images=(list image)]
   ==
 ::  client/dojo → own ship, mark %reins-do
 +$  do  [host=ship cmd=command]
+::  a message waiting on the controller for its session's turn (v0.2.16)
++$  queued  [id=@uv text=@t images=(list image) at=@da]
+::  client → own ship, mark %reins-queue: send (or queue while the
+::  session works), and edit the queue; now sends into the running turn
++$  queue-do
+  $%  [%send =sid text=@t images=(list image) now=?]
+      [%edit =sid id=@uv text=@t]
+      [%delete =sid id=@uv]
+      [%move =sid id=@uv to=@ud]
+      [%now =sid id=@uv]
+      [%adopt from=sid to=sid]              ::  a restarted session takes the old one's
+  ==
 ::  local admin, mark %noun
 +$  admin
   $%  [%allow =ship]

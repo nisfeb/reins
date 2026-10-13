@@ -251,6 +251,11 @@
     ^-  json
     [%o (malt `(list [@t json])`~[['mime' [%s mime.i]] ['data' [%s data.i]]])]
   ::
+      %inject-turn
+    =/  sent  (en-harness-req [%send-turn sid.cmd text.cmd images.cmd])
+    ?>  ?=([%o *] sent)
+    (snoc ~(tap by p.sent) ['inject' [%b &]])
+  ::
       %answer-permission
     :~  ['action' [%s 'permission']]
         ['sid' (en-sid sid.cmd)]
@@ -1246,6 +1251,83 @@
   ?:  &(?=(%output -.e) =('{"turn":"idle"}' content.e))  `|
   ?:  &(?=(%output -.e) =('{"turn":"unknown"}' content.e))  ~
   $(log t.log, n +(n))
+::  +turn-mark: a session's last turn mark, as the queue reads it; %none
+::  when there is none among its newest 500 entries (a new session, or
+::  an older harness that sends none: delivered to at once, as before)
+::
+++  turn-mark
+  |=  log=(list [seq=@ud =event:reins])
+  ^-  ?(%working %idle %unknown %none)
+  =/  n  0
+  |-
+  ?~  log  %none
+  ?:  (gte n 500)  %none
+  =/  e  event.i.log
+  ?:  &(?=(%output -.e) =('{"turn":"working"}' content.e))  %working
+  ?:  &(?=(%output -.e) =('{"turn":"idle"}' content.e))  %idle
+  ?:  &(?=(%output -.e) =('{"turn":"unknown"}' content.e))  %unknown
+  $(log t.log, n +(n))
+::  +en-queue: a session's queue for clients: {sid, queue: [{id, text,
+::  images (a count), at}]}
+::
+++  en-queue
+  |=  [s=sid:reins q=(list queued:reins)]
+  ^-  json
+  =/  items=(list json)
+    %+  turn  q
+    |=  m=queued:reins
+    ^-  json
+    %-  pairs:enjs:format
+    :~  ['id' [%s (scot %uv id.m)]]
+        ['text' [%s text.m]]
+        ['images' (numb:enjs:format (lent images.m))]
+        ['at' (numb:enjs:format (da-unix at.m))]
+    ==
+  (pairs:enjs:format ~[['sid' (en-sid s)] ['queue' [%a items]]])
+::  +de-queue-do: a client's queue poke {action, sid, ...}
+::
+++  de-queue-do
+  |=  jon=json
+  ^-  (unit queue-do:reins)
+  ?.  ?=([%o *] jon)  ~
+  =/  m  p.jon
+  =/  act  (so-at m 'action')
+  ?~  act  ~
+  =/  s  (de-sid (fall (~(get by m) 'sid') ~))
+  ?~  s  ~
+  =/  id=(unit @uv)  (biff (so-at m 'id') (cury slaw %uv))
+  ?+    u.act  ~
+      %'send'
+    =/  tx  (so-at m 'text')
+    ?~  tx  ~
+    =/  nw  (~(get by m) 'now')
+    `[%send u.s u.tx (de-images (~(get by m) 'images')) ?=([~ %b %.y] nw)]
+  ::
+      %'edit'
+    =/  tx  (so-at m 'text')
+    ?:  |(?=(~ tx) ?=(~ id))  ~
+    `[%edit u.s u.id u.tx]
+  ::
+      %'delete'
+    ?~  id  ~
+    `[%delete u.s u.id]
+  ::
+      %'move'
+    =/  to  (~(get by m) 'to')
+    ?~  id  ~
+    ?.  ?=([~ %n *] to)  ~
+    ?~  n=(rush p.u.to dem)  ~
+    `[%move u.s u.id u.n]
+  ::
+      %'now'
+    ?~  id  ~
+    `[%now u.s u.id]
+  ::
+      %'adopt'
+    =/  to  (de-sid (fall (~(get by m) 'to') ~))
+    ?~  to  ~
+    `[%adopt u.s u.to]
+  ==
 ++  en-session
   |=  [s=session:reins m=(unit sess-meta:reins)]
   ^-  json

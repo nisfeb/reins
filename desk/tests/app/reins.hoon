@@ -26,6 +26,7 @@
 /=  task-update-mark  /mar/reins/task-update
 /=  update-mark  /mar/reins/update
 /=  designate-mark  /mar/reins/designate
+/=  queue-mark  /mar/reins/queue
 |%
 ::  state-2-replica: structural copy of app/reins.hoon's state-2 (its mold is
 ::  internal), built here and fed to +on-load via the soft-cast path.
@@ -156,7 +157,37 @@
       reports=(map ship host-report:sur)
   ==
 ::  the agent's current state
-+$  state-now  state-8-replica
+::  state-9-replica: state-9 adds each session's queued messages and the
+::  one being delivered (v0.2.16)
++$  state-9-replica
+  $:  %9
+      queues=(map sid:sur (list queued:sur))
+      delivering=(map sid:sur [id=@uv worked=?])
+      injecting=(map sid:sur (list queued:sur))
+      designated-by=(unit ship)
+      moves=(map task-id:sur task-move:sur)
+      task-notes=(list [at=@da id=(unit task-id:sur) note=@t])
+      outbox=(map ship (list @ta))
+      waiting=(unit [host=ship dos=(list task-do:sur)])
+      versions=(map ship version-info:sur)
+      health=(map ship health:sur)
+      meta=(map sid:sur sess-meta:sur)
+      allow=(set ship)
+      harness=?(%up %down)
+      inventory=(list agent-desc:sur)
+      hosted=(map sid:sur session:sur)
+      devices=(map ship device:sur)
+      mirrored=(map sid:sur session:sur)
+      pending=(map @uv [ship=ship sid=(unit sid:sur) deadline=@da])
+      task-host=(unit ship)
+      tick=(unit @dr)
+      tasks=(map task-id:sur task:sur)
+      tick-timer=(unit @da)
+      own=host-report:sur
+      reports=(map ship host-report:sur)
+  ==
+::  the agent's current state
++$  state-now  state-9-replica
 ::  state-3-replica: state-3 as it was stored, with the old project shape.
 +$  state-3-replica
   $:  %3
@@ -2956,4 +2987,266 @@
     (do-arvo /lick [%lick %soak /'reins.sock' %reins (status-env s-sid 'done' '')])
   ;<  res=(unit (unit cage))  bind:m  (get-peek /x/sessions)
   (ex-equal !>(`(unit json)``~) !>((~(get by (session-row res s-sid)) 'working')))
+::  queued and editable messages (v0.2.16)
+::
+++  test-queue-mark-default-sample-validates
+  =/  vale  noun:~(grab queue-mark *queue-do:sur)
+  ;:  weld
+    (expect-eq:test !>(*queue-do:sur) !>($:vale))
+    (expect-eq:test !>(%.n) !>(-:(mule |.((vale 42)))))
+  ==
+::  the harness sends among cards: [text inject]
+++  spat-sends
+  |=  caz=(list card)
+  ^-  (list [@t ?])
+  %+  murn  caz
+  |=  =card
+  ?.  ?=([%pass * %arvo %l %spit *] card)  ~
+  =/  n  ;;([%pass * %arvo %l %spit * * @t] card)
+  =/  env  (de-env:lib +>+>+>+.n)
+  ?~  env  ~
+  ?.  ?=([%o *] body.u.env)  ~
+  =/  b  p.body.u.env
+  ?.  =(`[%s 'send'] (~(get by b) 'action'))  ~
+  =/  t  (~(get by b) 'text')
+  ?.  ?=([~ %s *] t)  ~
+  `[p.u.t =(`[%b &] (~(get by b) 'inject'))]
+::  the texts queued for a session, from /x/queue
+++  queue-texts
+  |=  [res=(unit (unit cage)) s=sid:sur]
+  ^-  (list @t)
+  ?>  ?=([~ ~ %json *] res)
+  =/  j  !<(json q.u.u.res)
+  ?>  ?=([%a *] j)
+  |-
+  ?~  p.j  ~
+  ?>  ?=([%o *] i.p.j)
+  ?.  =(`(en-sid:lib s) (~(get by p.i.p.j) 'sid'))  $(p.j t.p.j)
+  =/  q  (~(got by p.i.p.j) 'queue')
+  ?>  ?=([%a *] q)
+  %+  turn  p.q
+  |=  e=json
+  ?>  ?=([%o *] e)
+  =/  t  (~(got by p.e) 'text')
+  ?>(?=([%s *] t) p.t)
+::  the queued ids for a session, oldest first
+++  queue-ids
+  |=  sav=vase
+  ^-  (list @uv)
+  (turn (~(gut by queues:(saved sav)) s-sid ~) |=(q=queued:sur id.q))
+++  mark-turn
+  |=  m=@t
+  (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid (crip "\{\"turn\":\"{(trip m)}\"}"))])
+++  q-send
+  |=  [t=@t now=?]
+  (do-poke %reins-queue !>(`queue-do:sur`[%send s-sid t ~ now]))
+::  a send to an idle session (or one with no turn marks) goes straight through
+++  test-a-send-to-an-idle-session-goes-through
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  caz=(list card)  bind:m  (q-send 'first' |)
+  ;<  ~  bind:m  (ex-equal !>(`(list [@t ?])`~[['first' |]]) !>((spat-sends caz)))
+  ;<  *  bind:m  (mark-turn 'working')
+  ;<  *  bind:m  (mark-turn 'idle')
+  ;<  caz2=(list card)  bind:m  (q-send 'second' |)
+  (ex-equal !>(`(list [@t ?])`~[['second' |]]) !>((spat-sends caz2)))
+::  while the session works, sends queue; queue changes are facted on
+::  /queue and the session's paths
+++  test-sends-queue-while-working
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  *  bind:m  (mark-turn 'working')
+  ;<  caz=(list card)  bind:m  (q-send 'a' |)
+  ;<  ~  bind:m  (ex-equal !>(`(list [@t ?])`~) !>((spat-sends caz)))
+  ;<  ~  bind:m
+    %+  ex-equal  !>(&)
+    !>  %+  lien  caz
+        |=  c=card
+        ?&(?=([%give %fact * %json *] c) ?=(^ (find ~[/queue] paths.p.c)) ?=(^ (find ~[/session/~zod/0v2] paths.p.c)))
+  ;<  *  bind:m  (q-send 'b' |)
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/queue)
+  (ex-equal !>(`(list @t)`~['a' 'b']) !>((queue-texts res s-sid)))
+::  queued messages are edited, reordered and deleted; a gone one refuses
+++  test-the-queue-is-edited
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  *  bind:m  (mark-turn 'working')
+  ;<  *  bind:m  (q-send 'a' |)
+  ;<  *  bind:m  (q-send 'b' |)
+  ;<  sav=vase  bind:m  get-save
+  =/  ids  (queue-ids sav)
+  ?>  ?=([@ @ ~] ids)
+  ;<  *  bind:m  (do-poke %reins-queue !>(`queue-do:sur`[%edit s-sid i.ids 'a2']))
+  ;<  *  bind:m  (do-poke %reins-queue !>(`queue-do:sur`[%move s-sid i.t.ids 0]))
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/queue)
+  ;<  ~  bind:m  (ex-equal !>(`(list @t)`~['b' 'a2']) !>((queue-texts res s-sid)))
+  ;<  *  bind:m  (do-poke %reins-queue !>(`queue-do:sur`[%delete s-sid i.t.ids]))
+  ;<  res2=(unit (unit cage))  bind:m  (get-peek /x/queue)
+  ;<  ~  bind:m  (ex-equal !>(`(list @t)`~['a2']) !>((queue-texts res2 s-sid)))
+  (ex-fail (do-poke %reins-queue !>(`queue-do:sur`[%edit s-sid i.t.ids 'gone'])))
+::  at idle the oldest goes, one per turn: the next waits for that turn's
+::  working and idle; unknown never delivers
+++  test-the-queue-is-delivered-one-per-turn
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  *  bind:m  (mark-turn 'working')
+  ;<  *  bind:m  (q-send 'a' |)
+  ;<  *  bind:m  (q-send 'b' |)
+  ;<  caz=(list card)  bind:m  (mark-turn 'idle')
+  ;<  ~  bind:m  (ex-equal !>(`(list [@t ?])`~[['a' |]]) !>((spat-sends caz)))
+  ::  a send now while a delivery is in flight still queues behind it
+  ;<  caz2=(list card)  bind:m  (mark-turn 'idle')
+  ;<  ~  bind:m  (ex-equal !>(`(list [@t ?])`~) !>((spat-sends caz2)))
+  ;<  *  bind:m  (mark-turn 'working')
+  ;<  caz3=(list card)  bind:m  (mark-turn 'unknown')
+  ;<  ~  bind:m  (ex-equal !>(`(list [@t ?])`~) !>((spat-sends caz3)))
+  ;<  *  bind:m  (mark-turn 'working')
+  ;<  caz4=(list card)  bind:m  (mark-turn 'idle')
+  ;<  ~  bind:m  (ex-equal !>(`(list [@t ?])`~[['b' |]]) !>((spat-sends caz4)))
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/queue)
+  (ex-equal !>(`(list @t)`~) !>((queue-texts res s-sid)))
+::  send now pushes into the running turn, from the queue or the composer
+++  test-send-now-injects
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  *  bind:m  (mark-turn 'working')
+  ;<  *  bind:m  (q-send 'a' |)
+  ;<  sav=vase  bind:m  get-save
+  =/  ids  (queue-ids sav)
+  ?>  ?=([@ ~] ids)
+  ;<  caz=(list card)  bind:m  (do-poke %reins-queue !>(`queue-do:sur`[%now s-sid i.ids]))
+  ;<  ~  bind:m  (ex-equal !>(`(list [@t ?])`~[['a' &]]) !>((spat-sends caz)))
+  ;<  caz2=(list card)  bind:m  (q-send 'right now' &)
+  ;<  ~  bind:m  (ex-equal !>(`(list [@t ?])`~[['right now' &]]) !>((spat-sends caz2)))
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/queue)
+  (ex-equal !>(`(list @t)`~) !>((queue-texts res s-sid)))
+::  a queue outlives its session's end: kept, not delivered, still edited
+++  test-a-queue-outlives-a-kill
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  *  bind:m  (mark-turn 'working')
+  ;<  *  bind:m  (q-send 'a' |)
+  ;<  *  bind:m  (q-send 'b' |)
+  ;<  *  bind:m  (do-arvo /lick [%lick %soak /'reins.sock' %reins (status-env s-sid 'killed' '')])
+  ;<  caz=(list card)  bind:m  (mark-turn 'idle')
+  ;<  ~  bind:m  (ex-equal !>(`(list [@t ?])`~) !>((spat-sends caz)))
+  ;<  sav=vase  bind:m  get-save
+  =/  ids  (queue-ids sav)
+  ?>  ?=([@ @ ~] ids)
+  ;<  *  bind:m  (do-poke %reins-queue !>(`queue-do:sur`[%delete s-sid i.ids]))
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/queue)
+  (ex-equal !>(`(list @t)`~['b']) !>((queue-texts res s-sid)))
+::  a restarted session takes over the old one's queue
+++  test-a-restart-adopts-the-queue
+  =/  r=sid:sur  [~zod `@uv`0v9]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  *  bind:m  (mark-turn 'working')
+  ;<  *  bind:m  (q-send 'a' |)
+  ;<  *  bind:m  (do-poke %reins-queue !>(`queue-do:sur`[%adopt s-sid r]))
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/queue)
+  ;<  ~  bind:m  (ex-equal !>(`(list @t)`~['a']) !>((queue-texts res r)))
+  (ex-equal !>(`(list @t)`~) !>((queue-texts res s-sid)))
+::  on a remote host, delivery is a send-turn command to it, and send
+::  now an inject-turn on its own wire (an older host's nack puts it back)
+++  test-a-remote-hosts-queue
+  =/  r=sid:sur  [~zod `@uv`0v9]
+  =/  fact
+    |=  [n=@ud c=@t]
+    (do-agent /sess/~zod/0v9 [~nec %reins] %fact %reins-update !>(`update:sur`[r n %output c]))
+  =/  cmds
+    |=  caz=(list card)
+    ^-  (list command:sur)
+    %+  murn  caz
+    |=  c=card
+    ?.  ?=([%pass * %agent [%~nec %reins] %poke %reins-command *] c)  ~
+    `!<(command:sur q.cage.task.q.c)
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m  (do-poke %reins-do !>(`do:sur`[~nec %start-session r ~.echo '/tmp' '{}']))
+  ;<  *  bind:m  (fact 0 '{"turn":"working"}')
+  ;<  ~  bind:m  (set-src ~zod)
+  ;<  *  bind:m  (do-poke %reins-queue !>(`queue-do:sur`[%send r 'a' ~ |]))
+  ;<  *  bind:m  (do-poke %reins-queue !>(`queue-do:sur`[%send r 'b' ~ |]))
+  ;<  caz=(list card)  bind:m  (fact 1 '{"turn":"idle"}')
+  ;<  ~  bind:m  (ex-equal !>(`(list command:sur)`~[[%send-turn r 'a' ~]]) !>((cmds caz)))
+  ;<  ~  bind:m  (set-src ~zod)
+  ;<  sav=vase  bind:m  get-save
+  =/  ids  (turn (~(gut by queues:(saved sav)) r ~) |=(q=queued:sur id.q))
+  ?>  ?=([@ ~] ids)
+  ;<  caz2=(list card)  bind:m  (do-poke %reins-queue !>(`queue-do:sur`[%now r i.ids]))
+  ;<  ~  bind:m  (ex-equal !>(`(list command:sur)`~[[%inject-turn r 'b' ~]]) !>((cmds caz2)))
+  ;<  *  bind:m
+    (do-agent /inject/~zod/0v9 [~nec %reins] %poke-ack `[leaf+"bad command"]~)
+  ;<  ~  bind:m  (set-src ~zod)
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/queue)
+  (ex-equal !>(`(list @t)`~['b']) !>((queue-texts res r)))
+::  state 8 loads as state 9 with no queues
+++  test-load-8-becomes-9
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  sav=vase  bind:m  get-save
+  =/  st  (saved sav)
+  ;<  ~  bind:m  (ex-equal !>(0) !>(~(wyt by queues.st)))
+  (ex-equal !>(1) !>(~(wyt by hosted.st)))
+::  a delivered message whose turn never starts (the harness took it as a
+::  /model, or a cap refused it) frees the queue when its timer fires
+++  test-a-delivery-that-never-starts-frees-the-queue
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  *  bind:m  (mark-turn 'working')
+  ;<  *  bind:m  (q-send 'a' |)
+  ;<  *  bind:m  (q-send 'b' |)
+  ;<  sav=vase  bind:m  get-save
+  =/  ids  (queue-ids sav)
+  ?>  ?=([@ @ ~] ids)
+  =/  w=wire  /deliver/~zod/0v2/(scot %uv i.ids)
+  ;<  caz=(list card)  bind:m  (mark-turn 'idle')
+  ;<  ~  bind:m
+    %+  ex-equal  !>(&)
+    !>((lien caz |=(c=card ?=([%pass * %arvo %b %wait *] c))))
+  ;<  ~  bind:m
+    (ex-equal !>(&) !>((lien caz |=(c=card ?&(?=([%pass * *] c) =(w p.c))))))
+  ;<  caz2=(list card)  bind:m  (do-arvo w [%behn %wake ~])
+  ;<  ~  bind:m  (ex-equal !>(`(list [@t ?])`~[['b' |]]) !>((spat-sends caz2)))
+  ::  a stale timer (its delivery's turn ran) does nothing
+  ;<  *  bind:m  (mark-turn 'working')
+  ;<  caz3=(list card)  bind:m  (do-arvo /deliver/~zod/0v2/(scot %uv i.t.ids) [%behn %wake ~])
+  ;<  ~  bind:m  (ex-equal !>(`(list [@t ?])`~) !>((spat-sends caz3)))
+  ;<  sav2=vase  bind:m  get-save
+  (ex-equal !>(&) !>((~(has by delivering:(saved sav2)) s-sid)))
+::  a session its harness revives (failed, then running) gets its queue
+++  test-a-revived-session-delivers-its-queue
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  *  bind:m  (mark-turn 'working')
+  ;<  *  bind:m  (q-send 'a' |)
+  ;<  *  bind:m  (do-arvo /lick [%lick %soak /'reins.sock' %reins (status-env s-sid 'failed' 'lost')])
+  ;<  caz=(list card)  bind:m  (mark-turn 'idle')
+  ;<  ~  bind:m  (ex-equal !>(`(list [@t ?])`~) !>((spat-sends caz)))
+  ;<  caz2=(list card)  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (status-env s-sid 'running' '')])
+  (ex-equal !>(`(list [@t ?])`~[['a' |]]) !>((spat-sends caz2)))
 --

@@ -130,6 +130,27 @@
     %+  expect-eq  !>(`(unit ?)`~)
     !>((turn-state:reins `(list [@ud event:sur])`~[[2 [%output '{"turn":"unknown"}']] [1 w]]))
   ==
+::  an injected turn goes to the harness as a send with inject set
+++  test-en-harness-req-inject
+  =/  jon  (en-harness-req:reins [%inject-turn [~zod 0v1] 'now' ~])
+  ?>  ?=([%o *] jon)
+  ;:  weld
+    (expect-eq !>(`(unit json)``s+'send') !>((~(get by p.jon) 'action')))
+    (expect-eq !>(`(unit json)``s+'now') !>((~(get by p.jon) 'text')))
+    (expect-eq !>(`(unit json)``b+&) !>((~(get by p.jon) 'inject')))
+  ==
+::  a client's queue pokes parse
+++  test-de-queue-do
+  =/  sj  '{"controller":"~zod","key":"0v1"}'
+  =/  p  |=(t=@t (de-queue-do:reins (need (de:json:html t))))
+  ;:  weld
+    %+  expect-eq  !>(`(unit queue-do:sur)``[%send [~zod 0v1] 'hi' ~ &])
+    !>((p (crip "\{\"action\":\"send\",\"sid\":{(trip sj)},\"text\":\"hi\",\"now\":true}")))
+    %+  expect-eq  !>(`(unit queue-do:sur)``[%move [~zod 0v1] 0v7 2])
+    !>((p (crip "\{\"action\":\"move\",\"sid\":{(trip sj)},\"id\":\"0v7\",\"to\":2}")))
+    %+  expect-eq  !>(`(unit queue-do:sur)`~)
+    !>((p '{"action":"nope"}'))
+  ==
 ++  test-en-harness-req-send
   =/  cmd=command:reins  [%send-turn [~zod 0v1] 'hello there' ~]
   =/  jon  (en-harness-req:reins cmd)
