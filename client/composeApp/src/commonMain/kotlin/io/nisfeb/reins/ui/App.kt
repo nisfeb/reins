@@ -215,6 +215,7 @@ private fun LoggedIn(
     val taskHost by store.taskHost.collectAsState()
     val tasksError by store.tasksError.collectAsState()
     val sentTurns by store.sentTurns.collectAsState()
+    val turnSends by store.turnSends.collectAsState()
 
     // Shared images wait here until a session screen takes them.
     val shared by sharedImages.collectAsState()
@@ -281,7 +282,15 @@ private fun LoggedIn(
         }
     }
     androidx.compose.runtime.LaunchedEffect(appResumed) {
-        appResumed.collect { store.reconnectNow() }
+        appResumed.collect {
+            // a channel that went quiet while away is replaced first
+            api.checkStale()
+            store.reconnectNow()
+        }
+    }
+    // A replaced channel: every dropped feed resubscribes now, not after its backoff.
+    androidx.compose.runtime.LaunchedEffect(api) {
+        api.reconnected.collect { store.reconnectNow() }
     }
 
     // The session list, and with it a feed on every live session so their
@@ -481,6 +490,8 @@ private fun LoggedIn(
                 onSend = { store.sendTurn(s.sid, s.host, it) },
                 onSendWithImages = { t, imgs -> store.sendTurn(s.sid, s.host, t, imgs) },
                 sentTurns = sentTurns[s.sid].orEmpty(),
+                turnSends = turnSends[s.sid].orEmpty(),
+                onRetry = { store.retryTurn(s.sid, s.host, it.id) },
                 incomingImages = heldShare,
                 onIncomingConsumed = { heldShare = emptyList(); shareNote = null },
                 onAnswerPermission = { reqId, allow ->

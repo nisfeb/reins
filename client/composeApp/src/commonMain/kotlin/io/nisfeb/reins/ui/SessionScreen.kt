@@ -250,6 +250,10 @@ fun SessionScreen(
     onTextScale: (Int) -> Unit = {},
     /** Focus the composer when the screen opens, raising the soft keyboard on Android. */
     focusComposer: Boolean = false,
+    /** This session's turns sent from here and whether each was delivered. */
+    turnSends: List<io.nisfeb.reins.reins.TurnSend> = emptyList(),
+    /** Send a turn that was not delivered again; its text stays put meanwhile. */
+    onRetry: (io.nisfeb.reins.reins.TurnSend) -> Unit = {},
 ) = TerminalTheme {
     val echoes = remember { mutableStateListOf<Echo>() }
     val pending = pendingEchoes(state.log, echoes)
@@ -273,6 +277,16 @@ fun SessionScreen(
         }
         pending.forEach { add(Line.Sending(it.text, it.images)) }
         if (ask != null && !asked) add(Line.Ask(ask))
+    }
+    // A clock for the in-flight turns' labels: it ticks once when the next
+    // unacked send passes 3 s and its "sending…" turns to "reconnecting…".
+    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(turnSends, now) {
+        val t = System.currentTimeMillis()
+        val next = turnSends.filter { it.state == io.nisfeb.reins.reins.SendState.Pending }
+            .map { it.startedAt + SEND_SLOW_MS - t }.filter { it > 0 }.minOrNull() ?: return@LaunchedEffect
+        kotlinx.coroutines.delay(next)
+        now = System.currentTimeMillis()
     }
     // Shell-like history: this session's logged turns, then any still in flight.
     val history = userTurns(state.log) + pending.map { it.text }
@@ -415,9 +429,14 @@ fun SessionScreen(
                             when (line) {
                                 is Line.Event -> EventLine(line.event, line.thumbs, results, cwd)
                                 is Line.Sending -> MessageRow(rawCopyItems(line.text)) {
+                                    val send = sendFor(line.text, turnSends)
                                     Column {
-                                        Text("› ${line.text}  sending…", color = TermDim,
+                                        Text("› ${line.text}  ${sendLabel(send, now)}",
+                                            color = if (send?.state == io.nisfeb.reins.reins.SendState.Failed) TermWarn else TermDim,
                                             style = MaterialTheme.typography.bodyMedium)
+                                        if (send?.state == io.nisfeb.reins.reins.SendState.Failed) {
+                                            TextButton(onClick = { onRetry(send) }) { Text("Retry", color = TermAccent) }
+                                        }
                                         SentThumbs(line.images, line.images.size)
                                     }
                                 }

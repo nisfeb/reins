@@ -38,6 +38,13 @@ interface SessionFeed {
     suspend fun openSession(sid: Sid): Flow<SessionUpdate>
     suspend fun sessionLog(sid: Sid, from: Long): List<LogEntry>
     suspend fun do_(host: String, command: JsonObject)
+
+    /**
+     * [do_], awaiting the ship's ack. When none comes the channel is
+     * replaced and the poke resent once, unless [landed] says the first one
+     * arrived after all; throws when it still cannot be delivered.
+     */
+    suspend fun doChecked(host: String, command: JsonObject, landed: suspend () -> Boolean) = do_(host, command)
     suspend fun admin(action: String, ship: String)
     suspend fun devices(): List<Device>
 
@@ -444,14 +451,51 @@ class ReinsStore(
     /** Turns sent from here with images, per session, so the log can show their thumbnails. */
     val sentTurns: StateFlow<Map<Sid, List<SentTurn>>> = _sentTurns.asStateFlow()
 
+    private val _turnSends = MutableStateFlow<Map<Sid, List<TurnSend>>>(emptyMap())
+    /** Each turn sent from here, per session, and whether the ship has it yet. */
+    val turnSends: StateFlow<Map<Sid, List<TurnSend>>> = _turnSends.asStateFlow()
+    private val nextSendId = java.util.concurrent.atomic.AtomicLong(1)
+
     fun sendTurn(sid: Sid, host: String, text: String, images: List<PendingImage> = emptyList()) {
         if (images.isNotEmpty()) {
             _sentTurns.update { it + (sid to (it[sid].orEmpty() + SentTurn(text, images)).takeLast(MAX_SENT_TURNS)) }
         }
-        scope.launch {
-            turnStart[sid] = clock()
-            feed.do_(host, sendTurn(sid, text, images))
+        val send = TurnSend(nextSendId.getAndIncrement(), text, images, clock(), SendState.Pending)
+        _turnSends.update { it + (sid to (it[sid].orEmpty() + send).takeLast(MAX_SENT_TURNS)) }
+        scope.launch { deliver(sid, host, send) }
+    }
+
+    /** Send a turn that was not delivered again, with the same text and images. */
+    fun retryTurn(sid: Sid, host: String, id: Long) {
+        val send = _turnSends.value[sid]?.firstOrNull { it.id == id && it.state == SendState.Failed } ?: return
+        val again = send.copy(startedAt = clock(), state = SendState.Pending)
+        setSend(sid, again)
+        scope.launch { deliver(sid, host, again) }
+    }
+
+    private fun setSend(sid: Sid, send: TurnSend) {
+        _turnSends.update { m -> m + (sid to m[sid].orEmpty().map { if (it.id == send.id) send else it }) }
+    }
+
+    /**
+     * Poke the turn and await its ack. If the channel has to be replaced
+     * first, the resend is skipped when the session's log, from where it
+     * stood at send time, already ends with this turn.
+     */
+    private suspend fun deliver(sid: Sid, host: String, send: TurnSend) {
+        turnStart[sid] = clock()
+        val from = nextExpected[sid] ?: 0L
+        val ok = try {
+            feed.doChecked(host, sendTurn(sid, send.text, send.images)) {
+                lastUserTurn(feed.sessionLog(sid, from).map { it.event }) == send.text
+            }
+            true
+        } catch (c: CancellationException) {
+            throw c
+        } catch (_: Exception) {
+            false
         }
+        setSend(sid, send.copy(state = if (ok) SendState.Acked else SendState.Failed))
     }
 
     fun answerPermission(sid: Sid, reqId: String, host: String, allow: Boolean) {
@@ -762,3 +806,24 @@ class ReinsStore(
 
 /** Image turns kept per session for thumbnails; older ones show as "[N images]". */
 const val MAX_SENT_TURNS = 50
+
+/** Where a turn sent from here stands. */
+enum class SendState { Pending, Acked, Failed }
+
+/** A turn sent from here: its text and images, when it was (last) sent, and its [state]. */
+data class TurnSend(
+    val id: Long,
+    val text: String,
+    val images: List<PendingImage>,
+    val startedAt: Long,
+    val state: SendState,
+)
+
+/** The text of the last user turn among [events], if any. */
+fun lastUserTurn(events: List<SessionEvent>): String? =
+    events.lastNotNullOfOrNull { ((it as? SessionEvent.Output)?.content as? OutputContent.User)?.text }
+
+private inline fun <T, R : Any> List<T>.lastNotNullOfOrNull(f: (T) -> R?): R? {
+    for (i in indices.reversed()) f(this[i])?.let { return it }
+    return null
+}

@@ -145,11 +145,11 @@ class ReinsApiTest {
     @Test
     fun doPutsReinsDoEnvelope() = runTest {
         // Channel PUTs return 204 from Eyre.
-        server.enqueue(MockResponse().setResponseCode(204))
+        ackPokes()
         val sid = Sid("~zod", "0v3.abcde.fghij")
         api.do_("~bus", sendTurn(sid, "hello"))
 
-        val req = server.takeRequest()
+        val req = takePoke()
         assertEquals("PUT", req.method)
         assertTrue(req.path!!.startsWith("/~/channel/"), req.path)
         val msg = soleMessage(req.body.readUtf8())
@@ -381,8 +381,9 @@ class ReinsApiTest {
             assertEquals(5L, got.seq)
             assertEquals(2, gets.get(), "a fresh SSE GET after the death")
             assertEquals(2, puts.count { "\"action\":\"subscribe\"" in it })
-            assertTrue(puts.any { "\"action\":\"unsubscribe\"" in it && "\"subscription\":1" in it },
-                "the dead subscription is dropped; puts=$puts")
+            // the dead channel is replaced, and Eyre asked to drop it with
+            // every subscription on it
+            withTimeout(2_000) { while (puts.none { "\"action\":\"delete\"" in it }) delay(10) }
         } finally {
             api.close()
         }
@@ -390,10 +391,10 @@ class ReinsApiTest {
 
     @Test
     fun adminPutsReinsAdminEnvelope() = runTest {
-        server.enqueue(MockResponse().setResponseCode(204))
+        ackPokes()
         api.admin("allow", "~bus")
 
-        val req = server.takeRequest()
+        val req = takePoke()
         assertEquals("PUT", req.method)
         val msg = soleMessage(req.body.readUtf8())
         assertEquals("poke", msg["action"]!!.jsonPrimitive.content)
@@ -440,10 +441,10 @@ class ReinsApiTest {
 
     @Test
     fun addTaskPutsReinsTaskDoEnvelope() = runTest {
-        server.enqueue(MockResponse().setResponseCode(204))
+        ackPokes()
         api.addTask("reins", "ship it", Assignee("~tyr", "echo", "opus"), "/tmp")
 
-        val req = server.takeRequest()
+        val req = takePoke()
         assertEquals("PUT", req.method)
         val msg = soleMessage(req.body.readUtf8())
         assertEquals("poke", msg["action"]!!.jsonPrimitive.content)
@@ -462,10 +463,10 @@ class ReinsApiTest {
 
     @Test
     fun setTaskStatusPutsReinsTaskDoEnvelope() = runTest {
-        server.enqueue(MockResponse().setResponseCode(204))
+        ackPokes()
         api.setTaskStatus("0v4.cr3v0", "done")
 
-        val req = server.takeRequest()
+        val req = takePoke()
         val msg = soleMessage(req.body.readUtf8())
         assertEquals("reins-task-do", msg["mark"]!!.jsonPrimitive.content)
         val json = msg["json"] as JsonObject
@@ -476,10 +477,10 @@ class ReinsApiTest {
 
     @Test
     fun deleteTaskPutsReinsTaskDoEnvelope() = runTest {
-        server.enqueue(MockResponse().setResponseCode(204))
+        ackPokes()
         api.deleteTask("0v4.cr3v0")
 
-        val req = server.takeRequest()
+        val req = takePoke()
         val msg = soleMessage(req.body.readUtf8())
         assertEquals("reins-task-do", msg["mark"]!!.jsonPrimitive.content)
         val json = msg["json"] as JsonObject
@@ -489,10 +490,10 @@ class ReinsApiTest {
 
     @Test
     fun setTaskHostPutsReinsAdminEnvelope() = runTest {
-        server.enqueue(MockResponse().setResponseCode(204))
+        ackPokes()
         api.setTaskHost("~tyr")
 
-        val req = server.takeRequest()
+        val req = takePoke()
         val msg = soleMessage(req.body.readUtf8())
         assertEquals("reins-admin", msg["mark"]!!.jsonPrimitive.content)
         val json = msg["json"] as JsonObject
@@ -502,10 +503,10 @@ class ReinsApiTest {
 
     @Test
     fun setTaskHostNullPutsJsonNull() = runTest {
-        server.enqueue(MockResponse().setResponseCode(204))
+        ackPokes()
         api.setTaskHost(null)
 
-        val req = server.takeRequest()
+        val req = takePoke()
         val msg = soleMessage(req.body.readUtf8())
         val json = msg["json"] as JsonObject
         assertEquals("set-task-host", json["action"]!!.jsonPrimitive.content)
@@ -516,10 +517,10 @@ class ReinsApiTest {
 
     @Test
     fun setTickPutsReinsAdminEnvelope() = runTest {
-        server.enqueue(MockResponse().setResponseCode(204))
+        ackPokes()
         api.setTick("~m30")
 
-        val req = server.takeRequest()
+        val req = takePoke()
         val msg = soleMessage(req.body.readUtf8())
         assertEquals("reins-admin", msg["mark"]!!.jsonPrimitive.content)
         val json = msg["json"] as JsonObject
@@ -552,6 +553,31 @@ class ReinsApiTest {
             assertEquals("0v4.cr3v0", snap.task.id)
         } finally {
             api.close()
+        }
+    }
+
+    /**
+     * Serve a channel that acks pokes: its event stream carries Eyre's poke
+     * ack for each of the first ten message ids, and every PUT gets a 204.
+     */
+    private fun ackPokes() {
+        val acks = (1..10).joinToString("") { "data: {\"id\":$it,\"response\":\"poke\",\"ok\":\"ok\"}\n\n" }
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                if (request.method == "GET") {
+                    MockResponse().setHeader("Content-Type", "text/event-stream").setBody(acks + ":\n".repeat(2000))
+                        .throttleBody(256, 100, java.util.concurrent.TimeUnit.MILLISECONDS)
+                } else {
+                    MockResponse().setResponseCode(204)
+                }
+        }
+    }
+
+    /** The next poke PUT, skipping the event stream's GET and any other channel PUTs. */
+    private fun takePoke(): RecordedRequest {
+        while (true) {
+            val r = server.takeRequest(5, java.util.concurrent.TimeUnit.SECONDS) ?: fail("no poke PUT")
+            if (r.method == "PUT" && "\"action\":\"poke\"" in r.body.clone().readUtf8()) return r
         }
     }
 

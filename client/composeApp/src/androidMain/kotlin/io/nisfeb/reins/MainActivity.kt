@@ -115,8 +115,10 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    override fun onResume() {
-        super.onResume()
+    // ON_START: back in the foreground. The app checks its channel, which
+    // may have gone stale (Eyre clogs a stream nobody reads) while away.
+    override fun onStart() {
+        super.onStart()
         resumed.tryEmit(Unit)
     }
 

@@ -16,6 +16,7 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import okhttp3.HttpUrl
+import okio.buffer
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -45,6 +46,38 @@ class UrbitChannel internal constructor(
         .build()
 
     private val nextId = AtomicLong(1)
+
+    /**
+     * When any byte last arrived on the event stream, Eyre's heartbeat
+     * comments included (they never surface as events), in epoch ms.
+     */
+    @Volatile var lastActivityAt: Long = System.currentTimeMillis()
+        private set
+
+    /** Whether the event stream is open now. */
+    @Volatile var streamOpen: Boolean = false
+        private set
+
+    // The event stream's client: a read that sees no byte, not even Eyre's
+    // heartbeat (every ~20 s), for SSE_READ_TIMEOUT_SECS fails, so a dead
+    // or clogged stream ends instead of hanging; every byte read marks
+    // activity.
+    private val sseHttp: OkHttpClient = http.newBuilder()
+        .readTimeout(SSE_READ_TIMEOUT_SECS, java.util.concurrent.TimeUnit.SECONDS)
+        .addNetworkInterceptor { chain ->
+            val resp = chain.proceed(chain.request())
+            val body = resp.body ?: return@addNetworkInterceptor resp
+            val counted = object : okio.ForwardingSource(body.source()) {
+                override fun read(sink: okio.Buffer, byteCount: Long): Long =
+                    super.read(sink, byteCount).also { if (it > 0) lastActivityAt = System.currentTimeMillis() }
+            }.buffer()
+            resp.newBuilder().body(object : okhttp3.ResponseBody() {
+                override fun contentType() = body.contentType()
+                override fun contentLength() = body.contentLength()
+                override fun source() = counted
+            }).build()
+        }
+        .build()
     private val json = Json { ignoreUnknownKeys = true }
 
     /** Unique message id generator. Urbit requires monotonically-increasing ids. */
@@ -67,6 +100,10 @@ class UrbitChannel internal constructor(
             .header("Accept", "text/event-stream")
             .build()
         val listener = object : EventSourceListener() {
+            override fun onOpen(source: EventSource, response: okhttp3.Response) {
+                streamOpen = true
+                lastActivityAt = System.currentTimeMillis()
+            }
             override fun onEvent(source: EventSource, id: String?, type: String?, data: String) {
                 val element = runCatching { json.parseToJsonElement(data) }.getOrNull() ?: return
                 // inbox is UNLIMITED so trySend only fails after close,
@@ -74,11 +111,12 @@ class UrbitChannel internal constructor(
                 inbox.trySend(UrbitEvent(id?.toLongOrNull(), element))
             }
             override fun onFailure(source: EventSource, t: Throwable?, response: okhttp3.Response?) {
+                streamOpen = false
                 inbox.close(t ?: RuntimeException("SSE closed: ${response?.code}"))
             }
-            override fun onClosed(source: EventSource) { inbox.close() }
+            override fun onClosed(source: EventSource) { streamOpen = false; inbox.close() }
         }
-        val es = EventSources.createFactory(http).newEventSource(request, listener)
+        val es = EventSources.createFactory(sseHttp).newEventSource(request, listener)
         // Drain the inbox into the channelFlow's send slot. Suspends when
         // the collector is slow, but inbox is unlimited so the SSE callback
         // never has to block on OkHttp's dispatcher thread.
@@ -99,6 +137,7 @@ class UrbitChannel internal constructor(
             // ingest is idempotent (upserts on primary key),
             // so harmless in practice.
             es.cancel()
+            streamOpen = false
             inbox.close()
             forwarder.cancel()
         }
@@ -144,6 +183,15 @@ class UrbitChannel internal constructor(
         }
         put(buildJsonArray { add(msg) })
         return id
+    }
+
+    /** Ask Eyre to drop this channel and every subscription on it. */
+    suspend fun delete() {
+        val msg = buildJsonObject {
+            put("id", nextRequestId())
+            put("action", "delete")
+        }
+        put(buildJsonArray { add(msg) })
     }
 
     suspend fun ack(eventId: Long) {
@@ -238,6 +286,7 @@ class UrbitChannel internal constructor(
     companion object {
         private val JSON_MEDIA_TYPE = "application/json".toMediaType()
         private const val RPC_TIMEOUT_SECS = 30L
+        private const val SSE_READ_TIMEOUT_SECS = 60L
     }
 }
 

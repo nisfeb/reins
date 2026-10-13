@@ -4,7 +4,18 @@ import io.nisfeb.reins.urbit.SettingsLink
 import io.nisfeb.reins.urbit.UrbitChannel
 import io.nisfeb.reins.urbit.UrbitEvent
 import io.nisfeb.reins.urbit.UrbitSession
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.transformWhile
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -43,15 +54,16 @@ import java.io.IOException
  *
  * Shared SSE (F1): all [openSession] flows fan out from ONE upstream
  * collection of [UrbitChannel.events]. That single collection acks each event
- * exactly once (in [sharedEvents]'s `onEach`), so N concurrent sessions do not
+ * exactly once (in [Conn.events]'s `onEach`), so N concurrent sessions do not
  * produce N firehoses or N-fold acks. The upstream is started lazily by the
  * first subscriber and (per [SharingStarted.WhileSubscribed]) torn down when
  * the last one leaves. [close] cancels the scope that owns the shared flow.
  */
-class ReinsApi(private val session: UrbitSession) : SessionFeed, SettingsLink {
-
-    // One channel for the life of this client; opened on first poke/subscribe.
-    private val channel: UrbitChannel by lazy { session.openChannel() }
+class ReinsApi(
+    private val session: UrbitSession,
+    /** How long a poke waits for Eyre's ack before the channel is presumed dead. */
+    private val ackTimeoutMs: Long = POKE_ACK_TIMEOUT_MS,
+) : SessionFeed, SettingsLink {
 
     // Owns the shared upstream SSE collection (F1). close() cancels it.
     private val apiScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -71,19 +83,48 @@ class ReinsApi(private val session: UrbitSession) : SessionFeed, SettingsLink {
     }
 
     /**
-     * The single, shared event stream. Created once and multicast to every
-     * [openSession]/[openTasks] collector via [shareIn]. The lone upstream
-     * collector acks each event exactly once (in [onEach], before fan-out) —
-     * acking must NOT happen per-session or each event would be acked once per
-     * subscriber. SSE failure or a clean server close is emitted as [StreamEvent.Dead]
-     * (never on cancellation — that's our own teardown).
+     * One Eyre channel and its shared event stream. A channel that dies
+     * (its stream ends or fails, every subscription on it is kicked, or a
+     * poke goes unacked: Eyre clogs a channel whose stream is not read, as
+     * on a backgrounded phone, and drops its subscriptions) is replaced by
+     * a fresh one under a new id; see [replace].
      */
-    private val sharedEvents: SharedFlow<StreamEvent> =
-        channel.events()
-            .onEach { event -> event.id?.let { channel.ack(it) } }
-            .map<UrbitEvent, StreamEvent> { StreamEvent.Fact(it.body) }
-            .onCompletion { cause -> if (cause == null) emit(StreamEvent.Dead(null)) }
-            .catch { emit(StreamEvent.Dead(it)) }
+    private inner class Conn {
+        val channel: UrbitChannel = session.openChannel()
+
+        // Live subscription ids on this channel; a quit for the last one kills it.
+        val subs: MutableSet<Long> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+        // Sent to when this channel is replaced: its stream ends in a Dead.
+        val kill = kotlinx.coroutines.channels.Channel<Unit>(1)
+
+        /**
+         * The single, shared event stream, multicast to every collector via
+         * [shareIn]. The lone upstream collector acks each event exactly
+         * once (in [onEach], before fan-out) — acking must NOT happen
+         * per-session or each event would be acked once per subscriber. SSE
+         * failure, a clean server close, or this channel's replacement is
+         * emitted as [StreamEvent.Dead], after which the stream stops.
+         */
+        val events: SharedFlow<StreamEvent> = merge(
+            channel.events()
+                .onEach { event -> event.id?.let { channel.ack(it) } }
+                .map<UrbitEvent, StreamEvent> { StreamEvent.Fact(it.body) }
+                .onCompletion { cause -> if (cause == null) emit(StreamEvent.Dead(null)) }
+                .catch { emit(StreamEvent.Dead(it)) },
+            kill.receiveAsFlow().map { StreamEvent.Dead(IOException("channel replaced")) },
+        )
+            // decided before the frame goes out, so collectors see a kick
+            // before the Dead its replacement brings
+            .onEach { ev ->
+                when (ev) {
+                    is StreamEvent.Dead -> replace(this)
+                    is StreamEvent.Fact -> quitId(ev.body)?.let { id ->
+                        if (subs.remove(id) && subs.isEmpty()) replace(this)
+                    }
+                }
+            }
+            .transformWhile { emit(it); it !is StreamEvent.Dead }
             // replay > 0: a session's collector attaches to this shared stream
             // only when ReinsStore starts collecting openSession's flow, which
             // happens just after the start-session poke. A fast first fact (the
@@ -91,25 +132,132 @@ class ReinsApi(private val session: UrbitSession) : SessionFeed, SettingsLink {
             // opening and that collector attaching; with replay=0 it would be
             // dropped and the store would wait forever. A small replay buffer
             // re-delivers those just-missed facts. The store's seq bookkeeping
-            // dedups any fact a collector thus sees twice. replayExpiration=0
-            // also clears a buffered Dead the instant sharing stops, so a
-            // reconnecting collector restarts the upstream (fresh SSE GET; a
-            // channel PUT recreates the channel server-side if the ship rebooted)
-            // instead of replaying the stale corpse.
+            // dedups any fact a collector thus sees twice.
             .shareIn(apiScope, SharingStarted.WhileSubscribed(replayExpirationMillis = 0), replay = 64)
 
+        suspend fun subscribe(app: String, path: String): Long =
+            channel.subscribe(app, path).also { subs.add(it) }
+
+        suspend fun unsubscribe(id: Long) {
+            subs.remove(id)
+            channel.unsubscribe(id)
+        }
+    }
+
+    private val connLock = Any()
+    @Volatile private var current: Conn? = null
+
+    /** The live channel, opened on first use. */
+    private val conn: Conn
+        get() = current ?: synchronized(connLock) { current ?: Conn().also { current = it } }
+
+    private val _reconnected = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    /** Fires when a dead channel has been replaced: dropped feeds may retry at once. */
+    val reconnected: SharedFlow<Unit> = _reconnected.asSharedFlow()
+
     /**
-     * The shared stream as live fact bodies; throws when the stream dies so
+     * Replace [dead] with a fresh channel, if it is still the live one: its
+     * stream ends with a Dead (so every feed on it resubscribes on the new
+     * one), and Eyre is asked to drop it.
+     */
+    private fun replace(dead: Conn) {
+        synchronized(connLock) {
+            if (current !== dead) return
+            current = Conn()
+        }
+        dead.kill.trySend(Unit)
+        apiScope.launch { runCatching { dead.channel.delete() } }
+        _reconnected.tryEmit(Unit)
+    }
+
+    /**
+     * On returning to the foreground: replace the channel if its stream went
+     * quiet (no byte, not even Eyre's heartbeat) while the app was away.
+     */
+    fun checkStale(now: Long = System.currentTimeMillis()) {
+        val c = current ?: return
+        if (resumeShouldReconnect(c.channel.streamOpen, c.channel.lastActivityAt, now)) replace(c)
+    }
+
+    /** The subscription id of an Eyre quit frame, if [body] is one. */
+    private fun quitId(body: JsonElement): Long? {
+        val o = body as? JsonObject ?: return null
+        if ((o["response"] as? JsonPrimitive)?.contentOrNull != "quit") return null
+        return (o["id"] as? JsonPrimitive)?.longOrNull
+    }
+
+    /**
+     * [c]'s stream as live fact bodies; throws when the stream dies so
      * downstream collectors (ReinsStore's reconnect loop / session error
      * markers) actually observe the breakage.
      */
-    private fun liveFacts(): Flow<JsonElement> =
-        sharedEvents.map { ev ->
+    private fun liveFacts(c: Conn): Flow<JsonElement> =
+        c.events.map { ev ->
             when (ev) {
                 is StreamEvent.Dead -> throw IOException("event stream closed", ev.cause)
                 is StreamEvent.Fact -> ev.body
             }
         }
+
+    /**
+     * Poke once on [c] and wait for Eyre's ack: true when acked, false when
+     * none came within [ackTimeoutMs] (or the stream died first). A nack
+     * throws [PokeRefused]: the ship got it and said no.
+     */
+    private suspend fun pokeOnce(c: Conn, app: String, mark: String, json: JsonElement): Boolean =
+        withContext(Dispatchers.IO) {
+            coroutineScope {
+                val acks = kotlinx.coroutines.channels.Channel<Pair<Long, String?>>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+                // listening before the poke goes out, so a fast ack is not missed
+                val listener = launch(start = CoroutineStart.UNDISPATCHED) {
+                    c.events.collect { ev ->
+                        when (ev) {
+                            is StreamEvent.Fact -> pokeAckOf(ev.body)?.let { acks.trySend(it) }
+                            is StreamEvent.Dead -> acks.close()
+                        }
+                    }
+                }
+                try {
+                    withTimeoutOrNull(ackTimeoutMs) {
+                        val id = try { c.channel.poke(app, mark, json) } catch (e: IOException) { return@withTimeoutOrNull false }
+                        catch (e: IllegalStateException) { return@withTimeoutOrNull false }
+                        for ((ackId, err) in acks) {
+                            if (ackId != id) continue
+                            if (err != null) throw PokeRefused(err)
+                            return@withTimeoutOrNull true
+                        }
+                        false
+                    } ?: false
+                } finally {
+                    listener.cancel()
+                }
+            }
+        }
+
+    /**
+     * Poke and await the ack. Unacked, the channel is presumed clogged: it is
+     * replaced, and the poke sent once more on the new one, unless [landed]
+     * says the first one arrived after all. Throws [PokeUnacked] when the
+     * retry goes unacked too, or when [landed] cannot tell.
+     */
+    private suspend fun pokeAcked(
+        app: String, mark: String, json: JsonElement,
+        landed: (suspend () -> Boolean)? = null,
+    ) {
+        val first = conn
+        if (pokeOnce(first, app, mark, json)) return
+        replace(first)
+        if (landed != null) {
+            val arrived = try { landed() } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                throw PokeUnacked("$mark: no ack, and the log could not say whether it landed")
+            }
+            if (arrived) return
+        }
+        val second = conn
+        if (pokeOnce(second, app, mark, json)) return
+        replace(second)
+        throw PokeUnacked("$mark: no ack after a reconnect")
+    }
 
     /**
      * Is [body] Eyre's `{"id":N,"response":"quit"}` frame for subscription
@@ -139,42 +287,42 @@ class ReinsApi(private val session: UrbitSession) : SessionFeed, SettingsLink {
     override suspend fun devices(): List<Device> = deviceInfo().devices
 
     override suspend fun deviceInfo(): DeviceInfo =
-        parseDeviceInfo(channel.scry("reins", "/devices"))
+        parseDeviceInfo(conn.channel.scry("reins", "/devices"))
 
     /** Harness status + its advertised agents. [ship] scopes to a remote harness. */
     override suspend fun inventory(ship: String?): Pair<String, List<AgentDesc>> {
         val path = if (ship != null) "/inventory/$ship" else "/inventory"
-        val inv = parseInventory(channel.scry("reins", path))
+        val inv = parseInventory(conn.channel.scry("reins", path))
             ?: error("inventory$path: malformed response")
         return inv.harness to inv.agents
     }
 
     override suspend fun sessions(): List<SessionSummary> =
-        parseSessions(channel.scry("reins", "/sessions"))
+        parseSessions(conn.channel.scry("reins", "/sessions"))
 
     override suspend fun sessionLog(sid: Sid, from: Long): List<LogEntry> =
         parseLogEntries(
-            channel.scry("reins", "/session/${sid.controller}/${sid.key}/log/$from"),
+            conn.channel.scry("reins", "/session/${sid.controller}/${sid.key}/log/$from"),
         )
 
-    override suspend fun dispatch(): Dispatch = parseDispatch(channel.scry("reins", "/dispatch"))
+    override suspend fun dispatch(): Dispatch = parseDispatch(conn.channel.scry("reins", "/dispatch"))
 
     override suspend fun tasks(): List<Task> =
-        parseTasks(channel.scry("reins", "/tasks"))
+        parseTasks(conn.channel.scry("reins", "/tasks"))
 
     override suspend fun taskHost(): TaskHost =
-        parseTaskHost(channel.scry("reins", "/task-host"))
+        parseTaskHost(conn.channel.scry("reins", "/task-host"))
 
     // -- Pokes --------------------------------------------------------------
 
     /** Poke `reins-do`: wraps [command] for [host] in the reins-do envelope. */
     override suspend fun do_(host: String, command: JsonObject) {
-        channel.poke("reins", "reins-do", reinsDo(host, command))
+        pokeAcked("reins", "reins-do", reinsDo(host, command))
     }
 
     /** Poke `reins-admin`: `{action, ship}`. */
     override suspend fun admin(action: String, ship: String) {
-        channel.poke("reins", "reins-admin", adminAction(action, ship))
+        pokeAcked("reins", "reins-admin", adminAction(action, ship))
     }
 
     override suspend fun forgetFinished(olderThanDays: Int?) {
@@ -184,32 +332,32 @@ class ReinsApi(private val session: UrbitSession) : SessionFeed, SettingsLink {
     override suspend fun openForgotten(): Flow<List<Sid>> = watch("reins", "/sessions").map { parseForgotten(it) }
 
     override suspend fun updateHarness(ship: String, key: String, force: Boolean) {
-        channel.poke("reins", "reins-admin", adminUpdateHarness(ship, key, force))
+        pokeAcked("reins", "reins-admin", adminUpdateHarness(ship, key, force))
     }
 
     /** Poke `reins-task-do`: add a new task. */
     override suspend fun addTask(project: String, item: String, assignee: Assignee, cwd: String) {
-        channel.poke("reins", "reins-task-do", taskAdd(project, item, assignee, cwd))
+        pokeAcked("reins", "reins-task-do", taskAdd(project, item, assignee, cwd))
     }
 
     /** Poke `reins-task-do`: set a task's status (`open`/`done`/`cancelled`). */
     override suspend fun setTaskStatus(id: String, status: String) {
-        channel.poke("reins", "reins-task-do", taskSetStatus(id, status))
+        pokeAcked("reins", "reins-task-do", taskSetStatus(id, status))
     }
 
     /** Poke `reins-task-do`: delete a task. */
     override suspend fun deleteTask(id: String) {
-        channel.poke("reins", "reins-task-do", taskDelete(id))
+        pokeAcked("reins", "reins-task-do", taskDelete(id))
     }
 
     /** Poke `reins-admin`: designate (or, with null, clear) the task host. */
     override suspend fun setTaskHost(host: String?) {
-        channel.poke("reins", "reins-admin", adminSetTaskHost(host))
+        pokeAcked("reins", "reins-admin", adminSetTaskHost(host))
     }
 
     /** Poke `reins-admin`: set (or, with null, clear) the dispatch tick interval. */
     override suspend fun setTick(interval: String?) {
-        channel.poke("reins", "reins-admin", adminSetTick(interval))
+        pokeAcked("reins", "reins-admin", adminSetTick(interval))
     }
 
     // -- Subscription -------------------------------------------------------
@@ -232,11 +380,12 @@ class ReinsApi(private val session: UrbitSession) : SessionFeed, SettingsLink {
     override suspend fun openSessionFrom(sid: Sid, from: Long): Flow<SessionUpdate> {
         // A reopen after a drop: drop the old subscription first so retries do
         // not pile duplicate watches onto the ship (best-effort, like openTasks).
-        sessionSubIds.remove(sid)?.let { runCatching { channel.unsubscribe(it) } }
+        sessionSubIds.remove(sid)?.let { dropSub(it) }
+        val c = conn
         val path = "/session/${sid.controller}/${sid.key}" + if (from > 0) "/$from" else ""
-        val subId = channel.subscribe("reins", path)
-        sessionSubIds[sid] = subId
-        return liveFacts()
+        val subId = c.subscribe("reins", path)
+        sessionSubIds[sid] = c to subId
+        return liveFacts(c)
             .mapNotNull { body ->
                 // a kick of THIS subscription surfaces as a throw so the store's
                 // session error marker fires instead of the view freezing.
@@ -248,15 +397,25 @@ class ReinsApi(private val session: UrbitSession) : SessionFeed, SettingsLink {
     }
 
     override suspend fun closeSession(sid: Sid) {
-        sessionSubIds.remove(sid)?.let { runCatching { channel.unsubscribe(it) } }
+        sessionSubIds.remove(sid)?.let { dropSub(it) }
     }
 
-    // The live subscription id per session, so a reopen can drop the old one.
-    private val sessionSubIds = java.util.concurrent.ConcurrentHashMap<Sid, Long>()
+    /**
+     * Unsubscribe [sub], best-effort, if its channel is still the live one;
+     * a replaced channel took its subscriptions with it (and its ids mean
+     * nothing on the new one).
+     */
+    private suspend fun dropSub(sub: Pair<Conn, Long>) {
+        val (c, id) = sub
+        if (c === current) runCatching { c.unsubscribe(id) }
+    }
 
-    // The live /tasks subscription id. Only touched from openTasks, whose sole
+    // The live subscription per session, so a reopen can drop the old one.
+    private val sessionSubIds = java.util.concurrent.ConcurrentHashMap<Sid, Pair<Conn, Long>>()
+
+    // The live /tasks subscription. Only touched from openTasks, whose sole
     // caller is ReinsStore's single-threaded reconnect loop.
-    private var taskSubId: Long? = null
+    private var taskSubId: Pair<Conn, Long>? = null
 
     /**
      * Subscribe to `/tasks`, AWAIT the subscribe PUT, then return a flow of its
@@ -272,11 +431,12 @@ class ReinsApi(private val session: UrbitSession) : SessionFeed, SettingsLink {
      * no longer knows (or a dead channel) is harmless.
      */
     override suspend fun openTasks(): Flow<TaskUpdate> {
-        taskSubId?.let { runCatching { channel.unsubscribe(it) } }
+        taskSubId?.let { dropSub(it) }
         taskSubId = null
-        val subId = channel.subscribe("reins", "/tasks")
-        taskSubId = subId
-        return liveFacts().mapNotNull { body ->
+        val c = conn
+        val subId = c.subscribe("reins", "/tasks")
+        taskSubId = c to subId
+        return liveFacts(c).mapNotNull { body ->
             if (isQuit(body, subId)) throw IOException("/tasks subscription kicked")
             parseTaskUpdate(factPayload(body) ?: return@mapNotNull null)
         }
@@ -284,14 +444,18 @@ class ReinsApi(private val session: UrbitSession) : SessionFeed, SettingsLink {
 
     // -- Other agents (talon's %settings, %contacts) ------------------------
 
-    override suspend fun scry(app: String, path: String): JsonElement = channel.scry(app, path)
+    override suspend fun scry(app: String, path: String): JsonElement = conn.channel.scry(app, path)
 
     override suspend fun poke(app: String, mark: String, json: JsonElement) {
-        channel.poke(app, mark, json)
+        pokeAcked(app, mark, json)
     }
 
-    // The live subscription id per watched app+path, so a rewatch drops the old one.
-    private val watchSubIds = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    override suspend fun doChecked(host: String, command: JsonObject, landed: suspend () -> Boolean) {
+        pokeAcked("reins", "reins-do", reinsDo(host, command), landed)
+    }
+
+    // The live subscription per watched app+path, so a rewatch drops the old one.
+    private val watchSubIds = java.util.concurrent.ConcurrentHashMap<String, Pair<Conn, Long>>()
 
     /**
      * Subscribe to [app] at [path], AWAIT the subscribe PUT, then return that
@@ -301,10 +465,11 @@ class ReinsApi(private val session: UrbitSession) : SessionFeed, SettingsLink {
      */
     override suspend fun watch(app: String, path: String): Flow<JsonElement> {
         val key = "$app$path"
-        watchSubIds.remove(key)?.let { runCatching { channel.unsubscribe(it) } }
-        val subId = channel.subscribe(app, path)
-        watchSubIds[key] = subId
-        return liveFacts().mapNotNull { body ->
+        watchSubIds.remove(key)?.let { dropSub(it) }
+        val c = conn
+        val subId = c.subscribe(app, path)
+        watchSubIds[key] = c to subId
+        return liveFacts(c).mapNotNull { body ->
             if (isQuit(body, subId)) throw IOException("$key subscription kicked")
             nackOf(body, subId)?.let { throw SubscribeRefused(it) }
             val o = body as? JsonObject ?: return@mapNotNull null
@@ -323,8 +488,37 @@ class ReinsApi(private val session: UrbitSession) : SessionFeed, SettingsLink {
     private fun factPayload(body: JsonElement): JsonElement? =
         (body as? JsonObject)?.get("json")
 
+    /** The (id, error or null) of an Eyre poke ack frame, if [body] is one. */
+    private fun pokeAckOf(body: JsonElement): Pair<Long, String?>? {
+        val o = body as? JsonObject ?: return null
+        if ((o["response"] as? JsonPrimitive)?.contentOrNull != "poke") return null
+        val id = (o["id"] as? JsonPrimitive)?.longOrNull ?: return null
+        val err = o["err"]
+        return id to err?.let { (it as? JsonPrimitive)?.contentOrNull ?: it.toString() }
+    }
+
     /** Cancel the scope owning the shared SSE collection. Call on client teardown. */
     fun close() {
         apiScope.cancel()
     }
 }
+
+/** How long a poke waits for Eyre's ack before its channel is presumed dead. */
+const val POKE_ACK_TIMEOUT_MS = 15_000L
+
+/** A stream with no byte, not even Eyre's ~20 s heartbeat, for this long has gone stale. */
+const val STREAM_STALE_MS = 45_000L
+
+/**
+ * On returning to the foreground: whether the channel needs replacing. Only
+ * an open stream can have gone quiet; with none open, the next use opens one.
+ */
+fun resumeShouldReconnect(
+    sseOpen: Boolean, lastActivityAt: Long, now: Long, staleAfterMs: Long = STREAM_STALE_MS,
+): Boolean = sseOpen && now - lastActivityAt > staleAfterMs
+
+/** A poke went unacked, even after the channel was replaced. */
+class PokeUnacked(message: String) : IOException(message)
+
+/** The ship nacked a poke. */
+class PokeRefused(message: String) : IOException(message)
