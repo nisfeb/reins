@@ -224,3 +224,23 @@ test('sidecar files travel as bytes', () => {
   writeBundle(b, dst, tcwd, cwd, SID);
   assert.deepEqual(readFileSync(join(dst, 'projects', projectSlug(tcwd), SID, 'blob.bin')), bin);
 });
+
+test('a symlinked .bak is refused rather than written through', () => {
+  const cwd = tmp();
+  const src = account(cwd, [{ type: 'user', cwd, sessionId: SID }]);
+  const b = readBundle(src, cwd, SID);
+  const dst = account(cwd, [{ type: 'user', cwd, sessionId: SID }]);
+  const main = join(dst, 'projects', projectSlug(cwd), `${SID}.jsonl`);
+  const victim = join(tmp(), 'victim.txt'); wfs(victim, 'keep me');
+  symlinkSync(victim, `${main}.bak`);
+  assert.throws(() => writeBundle(b, dst, cwd, cwd, SID), /symlink/);
+  assert.equal(readFileSync(victim, 'utf8'), 'keep me');
+});
+
+test('bundle entries must be strings before anything is decoded', () => {
+  const dst = tmp(); const cwd = tmp();
+  for (const f of [{ rel: `${SID}.jsonl`, data: { length: 2e9 } }, { rel: 5, data: 'AA==' }, { rel: `${SID}.jsonl` }]) {
+    assert.throws(() => writeBundle({ files: [f as any] }, dst, cwd, cwd, SID), /malformed/);
+  }
+  assert.throws(() => writeBundle({ files: 'nope' } as any, dst, cwd, cwd, SID), /malformed/);
+});

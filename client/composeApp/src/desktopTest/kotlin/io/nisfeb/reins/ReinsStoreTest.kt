@@ -35,6 +35,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Test
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.serialization.json.Json
 import io.nisfeb.reins.reins.HandoffProgress
 import io.nisfeb.reins.reins.HandoffRequest
@@ -915,7 +916,7 @@ class ReinsStoreTest {
 
     // -- session handoff (F1) --
 
-    private class HandoffFeed : FakeFeed() {
+    private open class HandoffFeedBase : FakeFeed() {
         val sent = mutableListOf<Pair<String, JsonObject>>()
         override suspend fun do_(host: String, command: JsonObject) { super.do_(host, command); sent.add(host to command) }
         fun started(agent: String): Pair<String, JsonObject>? =
@@ -925,6 +926,7 @@ class ReinsStoreTest {
             return Sid(o["controller"].toString().trim('"'), o["key"].toString().trim('"'))
         }
     }
+    private class HandoffFeed : HandoffFeedBase()
 
     private fun opts(cmd: JsonObject): JsonObject = Json.parseToJsonElement(cmd["opts"].toString().let { Json.decodeFromString<String>(it) }) as JsonObject
 
@@ -1031,6 +1033,27 @@ class ReinsStoreTest {
         assertTrue("stopped" in p.text, p.text)
         // both helpers (export done, import failed) are forgotten
         assertEquals(2, feed.sent.count { it.second["action"]?.toString() == "\"forget-session\"" })
+        store.dispose()
+    }
+
+    @Test
+    fun aHelperWhoseStartIsRefusedIsStillCleared() = runTest {
+        val feed = object : HandoffFeedBase() {
+            override suspend fun do_(host: String, command: JsonObject) {
+                super.do_(host, command)
+                if (command["agentId"]?.toString() == "\"handoff-export\"") throw io.nisfeb.reins.reins.PokeRefused("no such agent")
+            }
+        }
+        val store = newStore(feed)
+        store.handoff(HandoffRequest(sid, "~bus", "/w/a/p", "claude1", null, null, null,
+            toHost = "~nec", toCwd = "/home/n/p", toAccount = "claude1", claudeSession = "cs-1"))
+        runCurrent()
+        val ex = feed.sidOf(feed.started("handoff-export")!!.second)
+        advanceTimeBy(131_000)   // past the step timeout and the clean-up wait
+        runCurrent()
+        assertTrue(store.handoffProgress.value is HandoffProgress.Failed)
+        assertTrue(feed.sent.any { it.second["action"]?.toString() == "\"forget-session\"" &&
+            (it.second["sid"] as JsonObject)["key"].toString() == "\"${ex.key}\"" })
         store.dispose()
     }
 }

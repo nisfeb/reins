@@ -376,8 +376,8 @@ class ReinsStore(
      * poke PUT cannot beat the subscribe PUT onto the wire — [openSession]
      * suspends until the subscribe is registered.
      */
-    fun startSession(host: String, agentId: String, cwd: String, opts: String = ""): Sid {
-        val sid = Sid(controller, UvKey.random())
+    fun startSession(host: String, agentId: String, cwd: String, opts: String = "",
+                     sid: Sid = Sid(controller, UvKey.random())): Sid {
         nextExpected[sid] = 0L
         val o = runCatching { Json.parseToJsonElement(opts) as? JsonObject }.getOrNull()
         _startInfo.value = _startInfo.value +
@@ -749,28 +749,29 @@ class ReinsStore(
             if (r.host == r.toHost) {
                 val what = "copying the transcript to ${r.toAccount}"
                 step(what)
-                val c = startSession(r.host, "handoff-copy", r.cwd, buildJsonObject {
+                val c = Sid(controller, UvKey.random()).also { helpers += it to r.host }
+                startSession(r.host, "handoff-copy", r.cwd, sid = c, opts = buildJsonObject {
                     put("fromAccount", r.account ?: ""); put("toAccount", r.toAccount); put("cwd", r.cwd); put("claudeSession", claude)
                 }.toString())
-                helpers += c to r.host
                 awaitStatus(c, what, STEP_MS) { it == "done" }
             } else {
                 val reading = "reading the transcript on ${shortShip(r.host)}"
                 step(reading)
-                val ex = startSession(r.host, "handoff-export", r.cwd, buildJsonObject {
+                // recorded before the start, so a start that fails is still cleared
+                val ex = Sid(controller, UvKey.random()).also { helpers += it to r.host }
+                startSession(r.host, "handoff-export", r.cwd, sid = ex, opts = buildJsonObject {
                     put("account", r.account ?: ""); put("cwd", r.cwd); put("claudeSession", claude)
                 }.toString())
-                helpers += ex to r.host
                 awaitStatus(ex, reading, STEP_MS) { it == "done" }
                 val (chunks, sha, _) = handoffChunks(_sessions.value[ex]?.log.orEmpty())
                     ?: throw HandoffFailed("$reading: the transcript came incomplete")
                 val sending = "sending it to ${shortShip(r.toHost)}"
                 step(sending)
-                val im = startSession(r.toHost, "handoff-import", r.toCwd, buildJsonObject {
+                val im = Sid(controller, UvKey.random()).also { helpers += it to r.toHost }
+                startSession(r.toHost, "handoff-import", r.toCwd, sid = im, opts = buildJsonObject {
                     put("account", r.toAccount); put("cwd", r.toCwd); put("srcCwd", r.cwd); put("claudeSession", claude)
                     put("n", chunks.size); put("sha256", sha)
                 }.toString())
-                helpers += im to r.toHost
                 awaitStatus(im, sending, STEP_MS) { it == "running" || it == "done" }
                 // one at a time, in order: each waits for the ship's ack, or times out
                 chunks.forEachIndexed { i, c ->

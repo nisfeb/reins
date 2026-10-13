@@ -88,6 +88,10 @@ function sessionOf(path: string): string | null {
  */
 export function writeBundle(b: Bundle, configDir: string, cwd: string, srcCwd: string, claudeSession: string): number {
   if (!ID.test(claudeSession)) throw new Error(`bad session id ${claudeSession}`);
+  // checked before anything is decoded: a crafted entry must not reach Buffer.from
+  if (!Array.isArray(b?.files) || b.files.some(f => typeof f?.rel !== 'string' || typeof f?.data !== 'string')) {
+    throw new Error('malformed bundle: every entry needs a string rel and data');
+  }
   const proj = join(configDir, 'projects', projectSlug(cwd));
   for (const f of b.files) {
     const norm = relative(proj, join(proj, f.rel));
@@ -106,6 +110,7 @@ export function writeBundle(b: Bundle, configDir: string, cwd: string, srcCwd: s
   if (existsSync(main)) {
     const had = sessionOf(main);
     if (had && had !== claudeSession) throw new Error(`refused: ${main} holds another session (${had})`);
+    if (isLink(`${main}.bak`)) throw new Error(`refused: ${main}.bak is a symlink`);
     copyFileSync(main, `${main}.bak`);
   }
   for (const f of b.files) {
