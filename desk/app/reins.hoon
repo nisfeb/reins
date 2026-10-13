@@ -388,7 +388,7 @@
     :_  this
     %+  turn  ~(tap by queues)
     |=  [s=sid:reins q=(list queued:reins)]
-    [%give %fact ~ %json !>((en-queue:lib s q (in-flight:hc s)))]
+    [%give %fact ~ %json !>((en-queue:lib s q (in-flight:hc s) (held:hc s)))]
   ::
       [%sessions ~]
     ::  forgotten sessions, as {"forgotten":[sid]} facts, for our clients
@@ -498,7 +498,7 @@
     !>  ^-  json
     :-  %a
     %+  turn  ~(tap by queues)
-    |=([s=sid:reins q=(list queued:reins)] (en-queue:lib s q (in-flight:hc s)))
+    |=([s=sid:reins q=(list queued:reins)] (en-queue:lib s q (in-flight:hc s) (held:hc s)))
   ::
       [%x %tasks ~]
     :^  ~  ~  %json
@@ -1485,7 +1485,7 @@
 ++  queue-fact
   |=  s=sid:reins
   ^-  card
-  [%give %fact [/queue (sess-paths s)] %json !>((en-queue:lib s (~(gut by queues) s ~) (in-flight s)))]
+  [%give %fact [/queue (sess-paths s)] %json !>((en-queue:lib s (~(gut by queues) s ~) (in-flight s) (held s)))]
 ::  +max-queue, +max-text: a session's queue holds 20 messages at most,
 ::  and a message 32 KB at most
 ::
@@ -1512,6 +1512,15 @@
   =/  d  (~(get by delivering) s)
   ?~  d  ~
   ?:  |(acked.u.d lost.u.d)  ~
+  `id.queued.u.d
+::  +held: the id of a session's delivery that got no answer (lost)
+::
+++  held
+  |=  s=sid:reins
+  ^-  (unit @uv)
+  =/  d  (~(get by delivering) s)
+  ?~  d  ~
+  ?.  lost.u.d  ~
   `id.queued.u.d
 ::  +unlose: a lost delivery's message deleted or sent now from the queue:
 ::  the queue is no longer held for its answer
@@ -1659,7 +1668,7 @@
   ==  ==
 ::  +try-deliver: every delivery goes through here. the oldest queued
 ::  message goes as the next turn when the session runs, its last turn
-::  mark is idle and has stood ~s2 (a kill sends idle, then its end, and
+::  mark is idle (or unknown) and has stood ~s2 (a kill sends idle, then its end, and
 ::  the end must win), and no delivery is pending. no mark yet is not
 ::  idle. an idle that has not stood yet sets the timer that comes back
 ::
@@ -1675,7 +1684,9 @@
   ?.  ?=(?(%running %starting) status.u.ses)  `state
   =/  t  (~(get by turns) s)
   ?~  t  `state
-  ?.  ?=(%idle mark.u.t)  `state
+  ::  unknown too: the harness runs one prompt at a time, so one handed
+  ::  over in an unknown turn waits there, and a stale mark holds nothing
+  ?:  ?=(%working mark.u.t)  `state
   =/  ready=@da  (add at.u.t ~s2)
   ?:  (lth now.bowl ready)
     :_  state
@@ -1778,12 +1789,11 @@
   ?~  mark  `state
   =/  d  (~(get by delivering) s)
   ?-    u.mark
-      %unknown  `state
       %working
     ?~  d  `state
     `state(delivering (~(put by delivering) s u.d(worked &)))
   ::
-      %idle
+      ?(%idle %unknown)
     ?:  ?&(?=(^ d) !worked.u.d)  `state       ::  its turn has not begun
     =.  delivering  (~(del by delivering) s)
     (try-deliver s)

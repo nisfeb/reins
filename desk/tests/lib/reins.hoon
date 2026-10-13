@@ -157,11 +157,19 @@
 ::  time, and whether it is being sent
 ++  test-en-queue
   =/  q=(list queued:sur)  ~[[0v7 'hi' ~ ~1970.1.1 'c-1']]
-  =/  j  (en-queue:reins [~zod 0v1] q `0v7)
+  =/  j  (en-queue:reins [~zod 0v1] q `0v7 ~)
   =/  want=json
     %-  need  %-  de:json:html
-    '{"sid":{"controller":"~zod","key":"0v1"},"queue":[{"id":"0v7","cid":"c-1","text":"hi","images":0,"at":0,"sending":true}]}'
-  (expect-eq !>(want) !>(j))
+    '{"sid":{"controller":"~zod","key":"0v1"},"queue":[{"id":"0v7","cid":"c-1","text":"hi","images":0,"at":0,"sending":true,"held":false}]}'
+  ;:  weld
+    (expect-eq !>(want) !>(j))
+    ::  held: its host gave no answer, it may have landed
+    =/  k  (en-queue:reins [~zod 0v1] q ~ `0v7)
+    %+  expect-eq
+      !>  %-  need  %-  de:json:html
+          '{"sid":{"controller":"~zod","key":"0v1"},"queue":[{"id":"0v7","cid":"c-1","text":"hi","images":0,"at":0,"sending":false,"held":true}]}'
+    !>(k)
+  ==
 ++  test-en-harness-req-send
   =/  cmd=command:reins  [%send-turn [~zod 0v1] 'hello there' ~]
   =/  jon  (en-harness-req:reins cmd)

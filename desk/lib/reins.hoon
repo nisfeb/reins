@@ -1266,11 +1266,12 @@
   ?:  &(?=(%output -.e) =('{"turn":"unknown"}' content.e))  `%unknown
   $(log t.log)
 ::  +en-queue: a session's queue for clients: {sid, queue: [{id, cid,
-::  text, images (a count), at, sending}]}; sending marks the one fly,
-::  handed to its host and not yet acked
+::  text, images (a count), at, sending, held}]}; sending marks the one
+::  fly, handed to its host and not yet acked; held, one its host gave no
+::  answer for (it may have landed), waiting for that answer or the user
 ::
 ++  en-queue
-  |=  [s=sid:reins q=(list queued:reins) fly=(unit @uv)]
+  |=  [s=sid:reins q=(list queued:reins) fly=(unit @uv) held=(unit @uv)]
   ^-  json
   =/  items=(list json)
     %+  turn  q
@@ -1283,6 +1284,7 @@
         ['images' (numb:enjs:format (lent images.m))]
         ['at' (numb:enjs:format (da-unix at.m))]
         ['sending' [%b =(fly `id.m)]]
+        ['held' [%b =(held `id.m)]]
     ==
   (pairs:enjs:format ~[['sid' (en-sid s)] ['queue' [%a items]]])
 ::  +de-queue-do: a client's queue poke {action, sid, ...}

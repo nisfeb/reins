@@ -3128,7 +3128,7 @@
   ;<  ~  bind:m  (ex-equal !>(`(list @t)`~['a2']) !>((queue-texts res2 s-sid)))
   (ex-fail (do-poke %reins-queue !>(`queue-do:sur`[%edit s-sid i.t.ids 'gone'])))
 ::  at idle the oldest goes, one per turn: the next waits for that turn's
-::  working and idle; unknown never delivers
+::  working and idle (an unknown that has not stood ~s2 does not deliver)
 ++  test-the-queue-is-delivered-one-per-turn
   %-  eval-mare
   =/  m  (mare ,~)
@@ -3389,6 +3389,9 @@
   ;<  ~  bind:m  (ex-equal !>(`(list @t)`~['a' 'b']) !>((queue-texts res r-sid)))
   ;<  ~  bind:m
     (ex-equal !>(`(list ?)`~[| |]) !>((queue-flags res r-sid 'sending')))
+  ::  and marked held, so a client can say so
+  ;<  ~  bind:m
+    (ex-equal !>(`(list ?)`~[& |]) !>((queue-flags res r-sid 'held')))
   ;<  caz=(list card)  bind:m  (do-arvo /settle/~zod/0v9 [%behn %wake ~])
   ;<  ~  bind:m  (ex-equal !>(`(list command:sur)`~) !>((sends caz)))
   ;<  caz2=(list card)  bind:m  (do-agent /qsend/~zod/0v9/(scot %uv i.ids) [~nec %reins] %poke-ack ~)
@@ -3486,7 +3489,7 @@
   ;<  *  bind:m  (q-send 'a' |)
   ;<  *  bind:m  (do-arvo /lick [%lick %soak /'reins.sock' %reins (status-env s-sid 'killed' '')])
   ;<  caz=(list card)  bind:m  (do-poke %reins-do !>(`do:sur`[~zod %forget-session s-sid]))
-  =/  empty=json  (en-queue:lib s-sid ~ ~)
+  =/  empty=json  (en-queue:lib s-sid ~ ~ ~)
   ;<  ~  bind:m
     %+  ex-equal  !>(&)
     !>  %+  lien  caz
@@ -3546,4 +3549,19 @@
   ;<  *  bind:m  (do-poke %reins-queue !>(`queue-do:sur`[%send s-sid 'a' ~ | 'c-1']))
   ;<  sav=vase  bind:m  get-save
   (ex-equal !>(`(list @t)`~['c-1']) !>((turn (~(gut by queues:(saved sav)) s-sid ~) |=(q=queued:sur cid.q))))
+::  an unknown turn (silent a long while, or a stale mark) does not hold
+::  the queue: the harness runs one prompt at a time, so a message handed
+::  over then waits there and never runs mid-turn
+++  test-the-queue-delivers-on-unknown
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  *  bind:m  (mark-turn 'working')
+  ;<  *  bind:m  (q-send 'a' |)
+  ;<  caz=(list card)  bind:m  (mark-turn 'unknown')
+  ;<  ~  bind:m  (ex-equal !>(`(list [@t ?])`~) !>((spat-sends caz)))
+  ;<  ~  bind:m  (wait ~s3)
+  ;<  caz2=(list card)  bind:m  (do-arvo /settle/~zod/0v2 [%behn %wake ~])
+  (ex-equal !>(`(list [@t ?])`~[['a' |]]) !>((spat-sends caz2)))
 --
