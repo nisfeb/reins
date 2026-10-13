@@ -22,6 +22,8 @@ internal data class TerminalPalette(
     val bg: Color, val panel: Color, val line: Color,
     val fg: Color, val bright: Color, val dim: Color,
     val accent: Color, val warn: Color, val add: Color, val remove: Color,
+    /** A user turn's band, and its text, `›` prompt and dim notes, each AA on the band. */
+    val userBand: Color = bg, val userText: Color = fg, val userAccent: Color = accent, val userDim: Color = dim,
 )
 
 /**
@@ -38,18 +40,18 @@ internal data class TerminalPalette(
 internal fun terminalPalette(s: ColorScheme): TerminalPalette {
     val bg = s.background
     val dark = bg.luminance() < 0.5f
-    fun readable(c: Color): Color {
+    fun readable(c: Color, on: Color = bg): Color {
         var t = 0f
         var out = c
-        while (contrast(out, bg) < 4.5f && t < 1f) { t += 0.1f; out = lerp(c, s.onSurface, t) }
+        while (contrast(out, on) < 4.5f && t < 1f) { t += 0.1f; out = lerp(c, s.onSurface, t) }
         return out
     }
     // light: the accent (a profile or custom colour) darkened just enough to
     // read, so it keeps its own hue; dark: as it is, or text if unreadable
-    fun darkened(c: Color): Color {
+    fun darkened(c: Color, on: Color = bg): Color {
         var t = 0f
         var out = c
-        while (contrast(out, bg) < 4.5f && t < 1f) { t += 0.02f; out = lerp(c, Color.Black, t) }
+        while (contrast(out, on) < 4.5f && t < 1f) { t += 0.02f; out = lerp(c, Color.Black, t) }
         return out
     }
     val accent = if (dark) s.primary.let { if (contrast(it, bg) < 3f) s.onSurface else readable(it) }
@@ -62,6 +64,10 @@ internal fun terminalPalette(s: ColorScheme): TerminalPalette {
         warn = readable(warnBase),
         add = readable(if (dark) s.tertiary else s.onTertiaryContainer),
         remove = readable(s.error),
+        userBand = s.surfaceContainerHigh,
+        userText = readable(s.onSurface, s.surfaceContainerHigh),
+        userAccent = if (dark) readable(accent, s.surfaceContainerHigh) else darkened(accent, s.surfaceContainerHigh),
+        userDim = readable(s.onSurfaceVariant, s.surfaceContainerHigh),
     )
 }
 

@@ -1,5 +1,12 @@
 package io.nisfeb.reins.ui
 
+import androidx.compose.ui.text.withStyle
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.scrollBy
@@ -454,12 +461,12 @@ fun SessionScreen(
                                     val send = sendFor(line.text, turnSends)
                                     val stuck = send?.state == io.nisfeb.reins.reins.SendState.Failed ||
                                         send?.state == io.nisfeb.reins.reins.SendState.Unconfirmed
-                                    Column {
-                                        Text("› ${line.text}  ${sendLabel(send, now)}",
-                                            color = if (stuck) TermWarn else TermDim,
+                                    UserTurnBand {
+                                        val p = terminalPalette(MaterialTheme.colorScheme)
+                                        Text(userTurnText(line.text, p, note = sendLabel(send, now), noteColor = if (stuck) TermWarn else p.userDim),
                                             style = MaterialTheme.typography.bodyMedium)
                                         if (stuck && send != null) {
-                                            TextButton(onClick = { onRetry(send) }) { Text("Retry", color = TermAccent) }
+                                            TextButton(onClick = { onRetry(send) }) { Text("Retry", color = p.userAccent) }
                                         }
                                         SentThumbs(line.images, line.images.size)
                                     }
@@ -944,8 +951,8 @@ private fun EventLine(
     when (event) {
         is SessionEvent.Output -> when (val c = event.content) {
             is OutputContent.User -> MessageRow(rawCopyItems(c.text)) {
-                Column {
-                    Text("› ${c.text}", color = TermBright, fontWeight = FontWeight.Bold,
+                UserTurnBand {
+                    Text(userTurnText(c.text, terminalPalette(MaterialTheme.colorScheme)),
                         style = MaterialTheme.typography.bodyMedium)
                     SentThumbs(thumbs, c.images)
                 }
@@ -1045,6 +1052,43 @@ private fun ActivityRow(
         color = TermDim, style = MaterialTheme.typography.bodySmall, maxLines = 1,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp))
 }
+
+/**
+ * A user turn, set apart from the agent's output: a full-width band in
+ * surfaceContainerHigh with a 3 dp accent bar on its left, 12 dp clear
+ * above and 8 dp below. Every turn is one, from this device or another.
+ */
+@Composable
+private fun UserTurnBand(content: @Composable ColumnScope.() -> Unit) {
+    val p = terminalPalette(MaterialTheme.colorScheme)
+    Row(
+        Modifier
+            .padding(top = 12.dp, bottom = 8.dp)
+            // past the transcript's side padding, edge to edge
+            .layout { m, c ->
+                val extra = 12.dp.roundToPx()
+                val wide = c.copy(minWidth = c.maxWidth + 2 * extra, maxWidth = c.maxWidth + 2 * extra)
+                val placeable = m.measure(if (c.hasBoundedWidth) wide else c)
+                layout(c.maxWidth.takeIf { c.hasBoundedWidth } ?: placeable.width, placeable.height) {
+                    placeable.place(if (c.hasBoundedWidth) -extra else 0, 0)
+                }
+            }
+            .testTag("userTurn")
+            .height(IntrinsicSize.Min)
+            .background(p.userBand),
+    ) {
+        Box(Modifier.width(3.dp).fillMaxHeight().background(p.userAccent))
+        Column(Modifier.padding(start = 9.dp, end = 12.dp, top = 6.dp, bottom = 6.dp), content = content)
+    }
+}
+
+/** `› text`: the prompt in the accent, the text in onSurface, semi-bold; [note] after, dim. */
+private fun userTurnText(text: String, p: TerminalPalette, note: String? = null, noteColor: Color = p.userDim) =
+    androidx.compose.ui.text.buildAnnotatedString {
+        withStyle(androidx.compose.ui.text.SpanStyle(color = p.userAccent, fontWeight = FontWeight.Bold)) { append("› ") }
+        withStyle(androidx.compose.ui.text.SpanStyle(color = p.userText, fontWeight = FontWeight.SemiBold)) { append(text) }
+        note?.let { withStyle(androidx.compose.ui.text.SpanStyle(color = noteColor)) { append("  $it") } }
+    }
 
 /** A finished subagent: one line; a tap shows its summary when it sent one. */
 @Composable
