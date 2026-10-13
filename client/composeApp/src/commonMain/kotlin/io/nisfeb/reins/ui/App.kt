@@ -93,6 +93,8 @@ fun App(
 ) {
     var activeShip by remember { mutableStateOf(sessionStore.active()?.ship) }
 
+    val speech = rememberSpeech()
+    androidx.compose.runtime.CompositionLocalProvider(LocalSpeech provides speech) {
     Surface(modifier = Modifier.fillMaxSize()) {
         key(activeShip ?: "__loggedout__") {
                 val session = remember {
@@ -127,6 +129,7 @@ fun App(
                     )
                 }
         }
+    }
     }
 }
 

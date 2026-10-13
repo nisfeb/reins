@@ -292,7 +292,7 @@ private fun balancedClose(text: String, from: Int, open: Char, close: Char): Int
 }
 
 /** The text of one block's inline markup, with the markers gone. */
-private fun inlinePlain(text: String): String = inlineAnnotated(text, Color.Unspecified).text
+internal fun inlinePlain(text: String): String = inlineAnnotated(text, Color.Unspecified).text
 
 /**
  * Markdown flattened to plain text, for "Copy text". Emphasis markers,

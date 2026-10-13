@@ -36,6 +36,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -447,6 +448,14 @@ fun SessionScreen(
             }
 
             footer()
+            LocalSpeech.current?.let { speech ->
+                val speaking by speech.speaking.collectAsState()
+                if (speaking) {
+                    TextButton(onClick = { speech.stop() }, modifier = Modifier.padding(horizontal = 4.dp)) {
+                        Text("■ stop reading", color = TermAccent, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
             if (state.status !in setOf("done", "failed", "killed")) AgentsStrip(runningSubagents(state.log))
             val replies = if (ask == null && pending.isEmpty()) pendingQuestion(state.log)?.let(::quickReplies).orEmpty() else emptyList()
             if (replies.isNotEmpty()) QuickReplies(replies) { send(it, emptyList()) }
@@ -858,7 +867,13 @@ private fun EventLine(
                     SentThumbs(thumbs, c.images)
                 }
             }
-            is OutputContent.Text -> MessageRow(markdownCopyItems(c.text)) { MarkdownText(c.text) }
+            is OutputContent.Text -> {
+                val speech = LocalSpeech.current?.takeIf { it.available }
+                MessageRow(markdownCopyItems(c.text),
+                    actions = listOfNotNull(speech?.let { s -> "Read aloud" to { s.speak(speechText(c.text)) } })) {
+                    MarkdownText(c.text)
+                }
+            }
             is OutputContent.ToolUse -> MessageRow(listOf("Copy" to "${c.name}: ${c.input}")) {
                 DimLine(toolLine(c.name, c.input))
             }
@@ -1018,7 +1033,12 @@ private fun markdownCopyItems(md: String): List<Pair<String, String>> =
  * left-drag to the transcript's SelectionContainer.
  */
 @Composable
-private fun MessageRow(items: List<Pair<String, String>>, content: @Composable () -> Unit) {
+private fun MessageRow(
+    items: List<Pair<String, String>>,
+    /** Menu items that do something other than copy, e.g. "Read aloud". */
+    actions: List<Pair<String, () -> Unit>> = emptyList(),
+    content: @Composable () -> Unit,
+) {
     val clipboard = LocalClipboardManager.current
     var menuOpen by remember { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
@@ -1055,6 +1075,9 @@ private fun MessageRow(items: List<Pair<String, String>>, content: @Composable (
                                 menuOpen = false
                             },
                         )
+                    }
+                    actions.forEach { (label, act) ->
+                        DropdownMenuItem(text = { Text(label) }, onClick = { menuOpen = false; act() })
                     }
                 }
             }
