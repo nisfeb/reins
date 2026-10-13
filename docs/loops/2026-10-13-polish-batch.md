@@ -28,16 +28,16 @@ In flight before this loop: v0.2.8 task status (last run, next run, session link
 
 ### Polish
 
-- [ ] **P1. Leftovers from 2026-10-12.**
+- [x] **P1. Leftovers from 2026-10-12.**
   - Health pier size reads 1 MB: `du` measures the `~/piers` symlink. Resolve the real path (`du -sL` or `realpath`).
   - The connection pip shows red before the first channel exists and briefly after a replacement. Show amber ("connecting") in both cases.
   - The working-row timer resets when a session is reopened. Derive the turn start and last output time from the log instead.
   - Release the stale old-format fleet claim on `lattice-dev` (holder `reins-m7hrbas6318`) with `fleet release lattice-dev`, after confirming no live session holds it.
-  - State: IN PROGRESS. Claim released 2026-10-13. Built in reins-p1 (69a44cf, 11bd823); review found 4 issues (unbounded eventSeen, pip stuck amber when unreachable, whole-log scans per recomposition, unsafe maps); fixes in progress. Ships with v0.2.8 (task status, in rehearsal).
-- [ ] **P2. Complete slash menu.** List every command the session really has (the SDK init message's `slash_commands`, which include `/loop`, `/schedule` and skills such as `/lattice:recall`), with our own `/model`, `/mode`, `/clear`, `/compact` on top. The harness forwards the list as an output block when the session starts; the client filters it as you type. Unknown commands are still sent as text.
-  - State: IN PROGRESS. Building in reins-p2 after the P1 fixes.
-- [ ] **P4. Search inside a transcript.** A search field in the session top bar or menu that highlights matches in the transcript and jumps between them (next and previous, match count). It works on the full backfilled log and ignores collapsed tool blocks unless expanded.
-  - State: IN PROGRESS. Building in reins-p4.
+  - State: RELEASED in v0.2.8 (2026-10-13). Harness half (pier size) live at the next harness restart.
+- [x] **P2. Complete slash menu.** List every command the session really has (the SDK init message's `slash_commands`, which include `/loop`, `/schedule` and skills such as `/lattice:recall`), with our own `/model`, `/mode`, `/clear`, `/compact` on top. The harness forwards the list as an output block when the session starts; the client filters it as you type. Unknown commands are still sent as text.
+  - State: RELEASED in v0.2.8 (2026-10-13). The command list needs the new harness, live at the next harness restart.
+- [x] **P4. Search inside a transcript.** A search field in the session top bar or menu that highlights matches in the transcript and jumps between them (next and previous, match count). It works on the full backfilled log and ignores collapsed tool blocks unless expanded.
+  - State: RELEASED in v0.2.8 (2026-10-13).
 - [ ] **P5. Better notifications.** Notifications include the last line of output, clipped. Permission notifications get Allow and Deny actions that answer without opening the app (Android notification actions; desktop tray where supported). AskUserQuestion still opens the app.
   - State:
 
@@ -63,6 +63,13 @@ In flight before this loop: v0.2.8 task status (last run, next run, session link
 - [ ] **R4. Backups view.** List the ricsul desk backups (`~/reins-bak-*`) with date and size, and prune old ones (keep the newest five) after a confirm. It needs a way to reach the asimov host; if no safe path exists from the app, do it as a harness-side command on foundation over ssh and say so.
   - State:
 - [ ] **R5. Desk protocol guard in CI.** A test-workflow step that fails when a file under `desk/mar/` changes without a matching default-sample test in `desk/tests/`, and when `++protocol` changes without the harness and client `PROTOCOL` constants changing too.
+  - State:
+
+### Follow-ups found while running
+
+- [ ] **X1. Harness restart for v0.2.8.** P1's pier size and P2's command list need both harnesses restarted. Do it only when ricsul shows no running or starting sessions on that machine.
+  - State:
+- [ ] **X2. Next tick off the host.** The task host is the foundation comet, so ricsul's /x/task-host shows nextTick null and the Tasks screen reads "not scheduled". Forward the host's nextTick to controllers (a fact on /tasks or the task-host watch), with a mixed-version-safe wire change.
   - State:
 
 ## Summary
