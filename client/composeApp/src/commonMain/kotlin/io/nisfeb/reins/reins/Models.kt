@@ -199,6 +199,10 @@ data class TaskHost(
     val host: String?, val tick: String?,
     /** When the host's tick next fires, unix seconds (a v0.2.8 host, scried on it); null when unknown. */
     val nextTick: Long? = null,
+    /** The ship's last task-host problems (a refused designation or move), newest first (v0.2.14). */
+    val problems: List<String> = emptyList(),
+    /** Tasks not yet on the new host, as "item → ~ship: why" lines (v0.2.14). */
+    val unmoved: List<String> = emptyList(),
 )
 
 /** A single entry from `/x/session/<ship>/<key>/log/<from>` (no sid — implied by path). */

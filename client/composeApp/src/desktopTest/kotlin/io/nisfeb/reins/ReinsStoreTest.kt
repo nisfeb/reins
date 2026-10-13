@@ -1090,4 +1090,20 @@ class ReinsStoreTest {
         assertNull(st.error)
         store.dispose()
     }
+
+    @Test
+    fun aRefusedRemoteDesignationIsShownAfterTheSet() = runTest {
+        val feed = FakeFeed()
+        val store = newStore(feed)
+        store.setTaskHost("~dux")
+        runCurrent()
+        // the remote's answer comes later; the ship then reports it
+        feed.taskHostResponse = TaskHost("~dux", "~m30", problems = listOf("~dux refused to be the task host (an older desk?): no mark"),
+            unmoved = listOf("ship it → ~dux: the new host refused to host"))
+        advanceTimeBy(6_000); runCurrent()
+        assertEquals("~dux", store.taskHost.value?.host)          // the set stands
+        assertEquals(1, store.taskHost.value?.unmoved?.size)
+        assertTrue(store.problem.value.orEmpty().contains("refused to be the task host"), store.problem.value)
+        store.dispose()
+    }
 }

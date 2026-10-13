@@ -24,6 +24,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -930,13 +931,31 @@ class ReinsStore(
     /** Designate (or, with null, clear) the cluster task host. */
     fun setTaskHost(host: String?) {
         _taskHost.update { (it ?: TaskHost(null, null)).copy(host = host) }
-        launchPoke("task host") { feed.setTaskHost(host) }
+        launchPoke("task host") { feed.setTaskHost(host); recheckTaskHost() }
+    }
+
+    /**
+     * A remote host answers a designation (or a moved task) seconds after
+     * our own ship took the set: read its report of problems and unmoved
+     * tasks a little later, and say so when something was refused. Only
+     * those fields are taken, so the optimistic host and tick stand.
+     */
+    private fun recheckTaskHost() {
+        scope.launch {
+            for (wait in listOf(5_000L, 15_000L)) {
+                delay(wait)
+                val h = runCatching { feed.taskHost() }.getOrNull() ?: continue
+                val before = _taskHost.value?.problems.orEmpty()
+                _taskHost.update { (it ?: h).copy(problems = h.problems, unmoved = h.unmoved) }
+                h.problems.firstOrNull()?.takeIf { it !in before }?.let { _problem.value = "Task host: $it" }
+            }
+        }
     }
 
     /** Set (or, with null, clear) the dispatch tick interval. */
     fun setTick(interval: String?) {
         _taskHost.update { (it ?: TaskHost(null, null)).copy(tick = interval) }
-        launchPoke("dispatch tick") { feed.setTick(interval) }
+        launchPoke("dispatch tick") { feed.setTick(interval); recheckTaskHost() }
     }
 
     private fun applyTaskUpdate(u: TaskUpdate) {
