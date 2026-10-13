@@ -11,6 +11,8 @@ import type { AgentDescriptor, ShipRequest, Sid } from './envelope.js';
 import { harnessVersion, type HarnessVersion } from './version.js';
 import { UpdateSession, UPDATE_AGENT, type UpdateSessionDeps } from './update.js';
 import { KeptSessions } from './persist.js';
+import { HANDOFF_AGENTS, handoffSession } from './handoff.js';
+import type { Account } from './config.js';
 
 // only Claude Code sessions can be resumed (the SDK's resume option)
 const RESUMABLE = 'claude-code';
@@ -34,6 +36,7 @@ export class Harness {
   private version: HarnessVersion | null = null;
   private update: Partial<UpdateSessionDeps>;
   private kept: KeptSessions;
+  private accounts: Account[];
   // set by a graceful stop: kept sessions end quietly, to be resumed
   private stopping = false;
   private connected: Promise<void>;
@@ -50,6 +53,7 @@ export class Harness {
       (kind, body) => this.client.sendEvent({ type: 'report', kind: kind as any, body }),
       opts.cfg ?? loadConfig('/nonexistent'), () => this.sessions.size, { pier: opts.pier });
     this.kept = new KeptSessions(opts.stateFile);
+    this.accounts = opts.cfg?.accounts ?? loadConfig('/nonexistent').accounts;
     this.client.on('connect', () => this.sendHello());
     // after the hello: resumed sessions start once the ship can hear them
     this.connected = new Promise(res => this.client.once('connect', () => res()));
@@ -172,6 +176,13 @@ export class Harness {
               exit: () => { void this.stop().then(() => process.exit(0)); },
               ...this.update,
             });
+            this.sessions.set(key, { sid: req.sid, session });
+            this.attach(req.sid, key, session);
+            return;
+          }
+          // a handoff moves a Claude transcript; it rides the session routing
+          if (HANDOFF_AGENTS.has(req.agentId)) {
+            const session = handoffSession(req.agentId, req.opts, this.accounts);
             this.sessions.set(key, { sid: req.sid, session });
             this.attach(req.sid, key, session);
             return;

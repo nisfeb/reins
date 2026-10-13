@@ -506,3 +506,14 @@ test('the session\'s slash commands go out as one commands block, deduped', asyn
   ] });
   s.kill?.();
 });
+
+test('a note in the start opts is logged once the session runs', async () => {
+  const seen: any[] = [];
+  const s = new ClaudeCodeDriver(accounts, fakeQuery(seen) as any).start(sid, 'claude-code', '/tmp',
+    JSON.stringify({ resume: 'cs-1', note: 'handed off from ~nec/claude1' }));
+  const ev = collect(s);
+  await sleep(30);
+  assert.ok(ev.some(([k, e]) => k === 'output' && e.content === JSON.stringify({ note: 'handed off from ~nec/claude1' })));
+  assert.ok(!('note' in seen[0]));
+  s.kill();
+});

@@ -107,6 +107,8 @@ class ClaudeCodeSession implements DriverSession {
       this.events.emit('status', { status: 'running', detail: '' });
       this.events.emit('output', { content: JSON.stringify({ mode }) });
       if (model) this.events.emit('output', { content: JSON.stringify({ model }) });
+      // a note from whoever started it (a handoff: where it came from)
+      if (typeof opts.note === 'string' && opts.note) this.events.emit('output', { content: JSON.stringify({ note: opts.note }) });
       for await (const message of response) {
         if (this.subagents.handle(message)) continue;
         if (message.type === 'system' && (message as any).subtype === 'init') {
