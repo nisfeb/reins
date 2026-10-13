@@ -33,6 +33,14 @@
     (expect !>(!=(first nudge)))
   ==
 ::
+::  a seq in a path, dotted as Hoon writes it or plain as older clients do
+++  test-de-seq
+  ;:  weld
+    (expect-eq !>(`(unit @ud)``1.502) !>((de-seq:reins ~.1.502)))
+    (expect-eq !>(`(unit @ud)``1.502) !>((de-seq:reins ~.1502)))
+    (expect-eq !>(`(unit @ud)``7) !>((de-seq:reins ~.7)))
+    (expect-eq !>(`(unit @ud)`~) !>((de-seq:reins ~.x2)))
+  ==
 ++  test-env-roundtrip
   =/  body=json  [%o (malt ~[['action' [%s 'kill']]])]
   =/  txt  (en-env:reins 'req-1' 'req' body)

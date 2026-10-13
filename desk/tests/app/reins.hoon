@@ -1112,6 +1112,29 @@
     !>  (turn caz |=(c=card ?>(?=([%give %fact * *] c) seq:;;(update:sur q.q.cage.p.c))))
   ;<  caz2=(list card)  bind:m  (do-watch /session/~zod/0v2)
   (ex-equal !>(3) !>((lent caz2)))
+::  a seq without Hoon's dots, as a client up to v0.2.16 writes one past
+::  999 ("1001"), is read too, by the watch and by the log scry
+++  test-an-undotted-seq-is-read
+  =/  ses=session:sur
+    :*  s-sid  ~zod  ~.echo  '/tmp'  %running  `@da`~2024.1.1  ~
+        ~[[1.002 %output 'c'] [1.001 %output 'b'] [1.000 %output 'a']]  1.003
+    ==
+  =/  st4=state-4-replica
+    :*  %4  ~  %up  ~  (malt ~[[s-sid ses]])  ~  ~  ~  ~  ~  ~  ~
+        *host-report:sur  ~
+    ==
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(st4))
+  ;<  caz=(list card)  bind:m  (do-watch `path`~[%session ~.~zod ~.0v2 ~.1001])
+  ;<  ~  bind:m
+    %+  ex-equal  !>(`(list @ud)`~[1.001 1.002])
+    !>  (turn caz |=(c=card ?>(?=([%give %fact * *] c) seq:;;(update:sur q.q.cage.p.c))))
+  ;<  res=(unit (unit cage))  bind:m  (get-peek `path`~[%x %session ~.~zod ~.0v2 %log ~.1001])
+  ?>  ?=([~ ~ *] res)
+  =/  j  !<(json q.u.u.res)
+  (ex-equal !>(2) !>(?>(?=([%a *] j) (lent p.j))))
 ::  live facts reach a /from subscriber too, on the host and on a mirror
 ::  (gall delivers a fact only to the exact paths it names)
 ++  fact-paths

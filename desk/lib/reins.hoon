@@ -66,6 +66,15 @@
   =/  pk  (slaw %uv p.u.k)
   ?:  |(?=(~ pc) ?=(~ pk))  ~
   `[(need pc) (need pk)]
+::  +de-seq: a seq in a path: Hoon's @ud (1.502), or plain digits
+::  (1502), as a client up to v0.2.16 writes one
+::
+++  de-seq
+  |=  t=@ta
+  ^-  (unit @ud)
+  =/  d  (slaw %ud t)
+  ?^  d  d
+  (rush t dem)
 ::  +so-at: fetch a string field from an object
 ::
 ++  so-at

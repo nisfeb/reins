@@ -406,7 +406,7 @@
     ::  following a live session for notifications needs only new events)
     =/  who  (slaw %p i.t.path)
     =/  key  (slaw %uv i.t.t.path)
-    =/  fro=(unit @ud)  ?~(t.t.t.path `0 (slaw %ud i.t.t.t.path))
+    =/  fro=(unit @ud)  ?~(t.t.t.path `0 (de-seq:lib i.t.t.t.path))
     ?>  &(?=(^ who) ?=(^ key) ?=(^ fro))
     ?>  |((allowed:hc src.bowl) =(our.bowl src.bowl))
     ?>  |(=(src.bowl u.who) =(src.bowl our.bowl))
@@ -559,7 +559,7 @@
       [%x %session who=@ key=@ %log from=@ ~]
     =/  who  (slaw %p who.pole)
     =/  key  (slaw %uv key.pole)
-    =/  fro  (slaw %ud from.pole)
+    =/  fro  (de-seq:lib from.pole)
     ?:  |(?=(~ who) ?=(~ key) ?=(~ fro))  [~ ~]
     =/  s=sid:reins  [(need who) (need key)]
     =/  ses  (~(get by hosted) s)
