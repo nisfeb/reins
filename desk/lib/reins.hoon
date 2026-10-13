@@ -717,6 +717,54 @@
       ['at' (numb:enjs:format (da-unix at.h))]
       ['load' [%n (load-text load1.h)]]
   ==
+::  +add-sample: a machine's history (newest first) with sample [s], if
+::  5 minutes have passed since the newest; samples a day old or more
+::  are dropped, and it never holds more than a day's 288
+::
+++  add-sample
+  |=  [hist=(list sample:reins) s=sample:reins]
+  ^-  (list sample:reins)
+  =/  last=(unit @da)  ?~(hist ~ `at.i.hist)
+  ?:  &(?=(^ last) (lth at.s (add u.last ~m5)))  hist
+  =/  all=(list sample:reins)  [s hist]
+  %+  scag  288
+  %+  skim  all
+  |=(o=sample:reins (gth (add at.o ~h24) at.s))
+::  +usage-peak: the highest five-hour use among a machine's accounts (0
+::  for a window that has reset), ~ when none has a five-hour window
+::
+++  usage-peak
+  |=  [us=(map @t account-usage:reins) now=@da]
+  ^-  (unit @ud)
+  =/  ws=(list usage-window:reins)
+    (zing (turn ~(val by us) |=(u=account-usage:reins windows.u)))
+  =|  m=(unit @ud)
+  |-  ^-  (unit @ud)
+  ?~  ws  m
+  =?  m  ?=(%five-hour window.i.ws)
+    `(max (fall m 0) ?:((gth resets.i.ws now) util.i.ws 0))
+  $(ws t.ws)
+::  +sample-of: a history sample from a health and its machine's usage
+::
+++  sample-of
+  |=  [h=health:reins us=(map @t account-usage:reins) now=@da]
+  ^-  sample:reins
+  [now disk-free.h mem-free.h (usage-peak us now)]
+::  +en-history: a history on the wire, oldest first, each sample as
+::  [at (unix s), disk free MB, mem free MB, usage percent or null]
+::
+++  en-history
+  |=  hist=(list sample:reins)
+  ^-  json
+  :-  %a
+  %+  turn  (flop hist)
+  |=  s=sample:reins
+  :-  %a
+  :~  (numb:enjs:format (da-unix at.s))
+      (numb:enjs:format disk-free.s)
+      (numb:enjs:format mem-free.s)
+      ?~(usage.s ~ (numb:enjs:format u.usage.s))
+  ==
 ::  +load-text: a load x100 as the real number, two decimals ('2.79')
 ::
 ++  load-text
@@ -1127,16 +1175,20 @@
   ==
 ::  +en-devices: /x/devices scry body. each device, and this ship as
 ::  self, carries its latest health (null until its harness reports one),
-::  its harness's version and its desk protocol (null until known); the
-::  top level carries this desk's protocol.
+::  its harness's version and its desk protocol (null until known), and
+::  its health history (+en-history, [] without one); the top level
+::  carries this desk's protocol.
 ::
 ++  en-devices
   |=  $:  our=ship
           devs=(list [=ship online=? harness=?(%up %down %unknown)])
           health=(map ship health:reins)
           versions=(map ship version-info:reins)
+          history=(map ship (list sample:reins))
       ==
   ^-  json
+  =/  hh
+    |=(s=ship (en-history (~(gut by history) s ~)))
   =/  hl
     |=  s=ship
     ^-  json
@@ -1163,6 +1215,7 @@
           ['health' (hl ship)]
           ['protocol' ?~(v ~ (numb:enjs:format protocol.u.v))]
           ['harnessVersion' (hv ship)]
+          ['history' (hh ship)]
       ==
     ::
       :-  'self'
@@ -1171,6 +1224,7 @@
           ['health' (hl our)]
           ['protocol' (numb:enjs:format protocol)]
           ['harnessVersion' (hv our)]
+          ['history' (hh our)]
       ==
   ==
 ::  +helper-agent: a pseudo-agent that is not a coding session: a handoff

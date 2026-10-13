@@ -7,7 +7,7 @@
 /-  reins
 /+  lib=reins, default-agent, dbug
 |%
-+$  versioned-state  $%(state-0 state-1 state-2 state-3 state-4 state-5 state-6 state-7 state-8 state-9 state-10)
++$  versioned-state  $%(state-0 state-1 state-2 state-3 state-4 state-5 state-6 state-7 state-8 state-9 state-10 state-11)
 +$  state-0
   $:  %0
       allow=(set ship)
@@ -251,13 +251,51 @@
       own=host-report:reins
       reports=(map ship host-report:reins)
   ==
+::  state-11 (c2), right after the tag: each machine's health history,
+::  newest first, 5 minutes apart and at most a day (+add-sample:lib)
++$  state-11
+  $:  %11
+      history=(map ship (list sample:reins))
+      results=(map task-id:reins task-result:reins)
+      queues=(map sid:reins (list queued:reins))
+      delivering=(map sid:reins [=queued:reins acked=? worked=? lost=?])
+      ::  send-now turns sent to a remote host, oldest first, until it
+      ::  answers: an older host refuses them and they go back to the queue
+      injecting=(map sid:reins (list queued:reins))
+      turns=(map sid:reins [mark=?(%working %idle %unknown) at=@da])
+      designated-by=(unit ship)
+      moves=(map task-id:reins task-move:reins)
+      ::  the last task-host problems, newest first, each about a task or not
+      task-notes=(list [at=@da id=(unit task-id:reins) note=@t])
+      ::  designate pokes awaiting their answer, oldest first, per ship
+      ::  (one wire per ship, so they arrive and are answered in order)
+      outbox=(map ship (list @ta))
+      ::  task changes made before the new host agreed to host, held for it
+      waiting=(unit [host=ship dos=(list task-do:reins)])
+      versions=(map ship version-info:reins)
+      health=(map ship health:reins)
+      meta=(map sid:reins sess-meta:reins)
+      allow=(set ship)
+      harness=?(%up %down)
+      inventory=(list agent-desc:reins)
+      hosted=(map sid:reins session:reins)
+      devices=(map ship device:reins)
+      mirrored=(map sid:reins session:reins)
+      pending=(map @uv [=ship sid=(unit sid:reins) deadline=@da])
+      task-host=(unit ship)
+      tick=(unit @dr)
+      tasks=(map task-id:reins task:reins)
+      tick-timer=(unit @da)
+      own=host-report:reins
+      reports=(map ship host-report:reins)
+  ==
 +$  card  card:agent:gall
 --
 %-  agent:dbug
 ::  each task host's schedule as it last told us (/task-tick). not saved:
 ::  a reload re-watches, and the host re-sends it on watch
 =|  host-ticks=(map ship [tick=(unit @dr) next=(unit @da)])
-=|  state-10
+=|  state-11
 =*  state  -
 ^-  agent:gall
 =<
@@ -281,8 +319,12 @@
     %-  (slog 'reins: state migration failed, reinitializing' ~)
     on-init
   =/  spin=(list card)  [%pass /lick %arvo %l %spin /'reins.sock']~
-  =/  was-9=?  ?=(?(%9 %10) -.u.old)
+  =/  was-9=?  ?=(?(%9 %10 %11) -.u.old)
   =.  state
+    ?:  ?=(%11 -.u.old)  u.old
+    :+  %11  ~
+    =<  +
+    ^-  state-10
     ?:  ?=(%10 -.u.old)  u.old
     :+  %10  ~
     =<  +
@@ -358,7 +400,7 @@
     `[sid.ses [%idle `@da`0]]
   =/  rewatch=(list card)
     ;:  weld
-      ?:(?=(?(%3 %4 %5 %6 %7 %8 %9 %10) -.u.old) ~ (turn known watch-report:hc))
+      ?:(?=(?(%3 %4 %5 %6 %7 %8 %9 %10 %11) -.u.old) ~ (turn known watch-report:hc))
       (turn (skim known |=(w=ship (lacks %hel w))) watch-health:hc)
       (turn (skim known |=(w=ship (lacks %ver w))) watch-version:hc)
       ::  a mirror cut off by a kick may still run on its host: watch again
@@ -533,7 +575,7 @@
           %+  turn  ~(tap by devices)
           |=  [s=ship d=device:reins]
           [s online.d harness.d]
-        [health versions]
+        [health versions history]
   ::
       [%x %sessions ~]
     =/  all  (weld ~(tap by hosted) ~(tap by mirrored))
@@ -900,7 +942,13 @@
         %fact
       ?.  =(%reins-health p.cage.sign)  `this
       ?.  (~(has by devices) u.who)  `this  ::  in-flight fact after disallow
-      `this(health (~(put by health) u.who !<(health:reins q.cage.sign)))
+      =/  h  !<(health:reins q.cage.sign)
+      =/  us  usage:(~(gut by reports) u.who *host-report:reins)
+      :-  ~
+      %_  this
+        health   (~(put by health) u.who h)
+        history  (sample-into:hc u.who (sample-of:lib h us now.bowl))
+      ==
     ::
         %kick
       ?.  (~(has by devices) u.who)  `this
@@ -1140,6 +1188,12 @@
   |=  who=ship
   ^-  card
   [%pass [%rep (scot %p who) ~] %agent [who %reins] %watch /report]
+::  +sample-into: the history with a machine's sample added (+add-sample)
+::
+++  sample-into
+  |=  [who=ship s=sample:reins]
+  ^+  history
+  (~(put by history) who (add-sample:lib (~(gut by history) who ~) s))
 ::  +watch-health: subscribe to a device's /health
 ::
 ++  watch-health
@@ -1245,6 +1299,8 @@
     =.  own  (apply-report:lib own report.u.hev now.bowl)
     =/  hl  (health-of:lib body.u.env now.bowl)
     =?  health  ?=(^ hl)  (~(put by health) our.bowl u.hl)
+    =?  history  ?=(^ hl)
+      (sample-into our.bowl (sample-of:lib u.hl usage.own now.bowl))
     :_  state
     :-  [%give %fact ~[/report] %reins-report !>(own-report)]
     ?~  hl  ~
@@ -1272,6 +1328,7 @@
           devices  (~(del by devices) ship.act)
           reports  (~(del by reports) ship.act)
           health   (~(del by health) ship.act)
+          history  (~(del by history) ship.act)
           versions  (~(del by versions) ship.act)
         ==
     %+  weld  leave

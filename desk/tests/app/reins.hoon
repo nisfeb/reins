@@ -217,8 +217,39 @@
       own=host-report:sur
       reports=(map ship host-report:sur)
   ==
+::  state-11-replica: state-11 adds each machine's health history (c2)
++$  state-11-replica
+  $:  %11
+      history=(map ship (list sample:sur))
+      results=(map task-id:sur task-result:sur)
+      queues=(map sid:sur (list queued:sur))
+      delivering=(map sid:sur [=queued:sur acked=? worked=? lost=?])
+      injecting=(map sid:sur (list queued:sur))
+      turns=(map sid:sur [mark=?(%working %idle %unknown) at=@da])
+      designated-by=(unit ship)
+      moves=(map task-id:sur task-move:sur)
+      task-notes=(list [at=@da id=(unit task-id:sur) note=@t])
+      outbox=(map ship (list @ta))
+      waiting=(unit [host=ship dos=(list task-do:sur)])
+      versions=(map ship version-info:sur)
+      health=(map ship health:sur)
+      meta=(map sid:sur sess-meta:sur)
+      allow=(set ship)
+      harness=?(%up %down)
+      inventory=(list agent-desc:sur)
+      hosted=(map sid:sur session:sur)
+      devices=(map ship device:sur)
+      mirrored=(map sid:sur session:sur)
+      pending=(map @uv [ship=ship sid=(unit sid:sur) deadline=@da])
+      task-host=(unit ship)
+      tick=(unit @dr)
+      tasks=(map task-id:sur task:sur)
+      tick-timer=(unit @da)
+      own=host-report:sur
+      reports=(map ship host-report:sur)
+  ==
 ::  the agent's current state
-+$  state-now  state-10-replica
++$  state-now  state-11-replica
 ::  state-3-replica: state-3 as it was stored, with the old project shape.
 +$  state-3-replica
   $:  %3
@@ -3928,4 +3959,106 @@
   ;<  *  bind:m  (do-agent /tasks/~nec [~nec %reins] %watch-ack `~[leaf+"no"])
   ;<  sav2=vase  bind:m  get-save
   (ex-equal !>(|) !>((~(has by results:(saved sav2)) `@uv`0v5)))
+::  health history (c2)
+::
+::  a ship's history as saved
+++  hist-of
+  |=  [sav=vase who=ship]
+  ^-  (list sample:sur)
+  (~(gut by history:(saved sav)) who ~)
+::  state 10 loads as state 11 with no history, the rest as it was
+++  test-load-10-becomes-11
+  =/  s10  *state-10-replica
+  =/  s10  s10(task-host `~zod, health (malt ~[[~nec a-health]]))
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(s10))
+  ;<  sav=vase  bind:m  get-save
+  =/  st  (saved sav)
+  ;<  ~  bind:m  (ex-equal !>(0) !>(~(wyt by history.st)))
+  ;<  ~  bind:m  (ex-equal !>(`(unit ship)``~zod) !>(task-host.st))
+  (ex-equal !>(`(unit health:sur)``a-health) !>((~(get by health.st) ~nec)))
+::  a device's health facts sample its history, 5 minutes apart, with
+::  its Claude usage from its report
+++  test-device-health-samples-history
+  =/  w=usage-window:sur  [%five-hour 42 ~2999.1.1 %allowed]
+  =/  hr=host-report:sur  *host-report:sur
+  =.  usage.hr  (my ~[['a' ['a' ~[w] ~2026.1.1]]])
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
+  ;<  *  bind:m
+    (do-agent /rep/~nec [~nec %reins] %fact %reins-report !>(hr))
+  ;<  *  bind:m
+    (do-agent /hel/~nec [~nec %reins] %fact %reins-health !>(a-health))
+  ;<  sav=vase  bind:m  get-save
+  ;<  bol=bowl:gall  bind:m  get-bowl
+  ;<  ~  bind:m
+    %+  ex-equal  !>(`(list sample:sur)`~[[now.bol 2.000 900 `42]])
+    !>((hist-of sav ~nec))
+  ;<  ~  bind:m  (wait ~m4)
+  ;<  *  bind:m
+    (do-agent /hel/~nec [~nec %reins] %fact %reins-health !>(a-health))
+  ;<  sav2=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(1) !>((lent (hist-of sav2 ~nec))))
+  ;<  ~  bind:m  (wait ~m1)
+  ;<  *  bind:m
+    (do-agent /hel/~nec [~nec %reins] %fact %reins-health !>(a-health))
+  ;<  sav3=vase  bind:m  get-save
+  (ex-equal !>(2) !>((lent (hist-of sav3 ~nec))))
+::  our harness's machine report samples our own history, no usage known
+++  test-own-health-samples-history
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (report-env 'machine' health-body)])
+  ;<  sav=vase  bind:m  get-save
+  ;<  bol=bowl:gall  bind:m  get-bowl
+  %+  ex-equal  !>(`(list sample:sur)`~[[now.bol 2.000 900 ~]])
+  !>((hist-of sav ~zod))
+::  /x/devices carries each machine's history, [] without one
+++  test-devices-scry-history
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
+  ;<  res0=(unit (unit cage))  bind:m  (get-peek /x/devices)
+  =/  ds0  (~(got by (devices-json res0)) 'devices')
+  ?>  ?=([%a [%o *] ~] ds0)
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``[%a ~]) !>((~(get by p.i.p.ds0) 'history')))
+  ;<  *  bind:m
+    (do-agent /hel/~nec [~nec %reins] %fact %reins-health !>(a-health))
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (report-env 'machine' health-body)])
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/devices)
+  ;<  bol=bowl:gall  bind:m  get-bowl
+  =/  one=json
+    :-  %a
+    :~  :-  %a
+        :~  (numb:enjs:format (da-unix:lib now.bol))
+            (numb:enjs:format 2.000)  (numb:enjs:format 900)  ~
+    ==  ==
+  =/  d  (devices-json res)
+  =/  ds  (~(got by d) 'devices')
+  ?>  ?=([%a [%o *] ~] ds)
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``one) !>((~(get by p.i.p.ds) 'history')))
+  =/  self  (~(got by d) 'self')
+  ?>  ?=([%o *] self)
+  (ex-equal !>(`(unit json)``one) !>((~(get by p.self) 'history')))
+::  disallow forgets a device's history
+++  test-disallow-forgets-history
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
+  ;<  sav0=vase  bind:m  get-save
+  =/  st0  (saved sav0)
+  =/  h=(list sample:sur)  ~[[~2026.1.1 1 2 ~]]
+  ;<  *  bind:m  (do-load reins-agent `!>(st0(history (malt ~[[~nec h]]))))
+  ;<  *  bind:m  (do-poke %noun !>([%disallow ~nec]))
+  ;<  sav=vase  bind:m  get-save
+  (ex-equal !>(|) !>((~(has by history:(saved sav)) ~nec)))
 --

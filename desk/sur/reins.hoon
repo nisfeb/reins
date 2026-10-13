@@ -153,6 +153,10 @@
   $:  disk-free=@ud  load1=@ud  mem-free=@ud  mem-total=@ud
       pier=@ud  uptime=@ud  comet=@t  at=@da
   ==
+::  health history (c2): a machine's disk and memory free (MB) and its
+::  Claude usage (its accounts' highest five-hour percent, ~ if none),
+::  sampled on the controller from health facts, 5 minutes apart, 24 h
++$  sample  [at=@da disk-free=@ud mem-free=@ud usage=(unit @ud)]
 ::  scoring results, best first
 +$  machine-rank
   [=ship path=@t branch=@t dirty=? ahead=@ud behind=@ud reasons=(list @t)]

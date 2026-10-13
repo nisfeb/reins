@@ -1131,6 +1131,79 @@
             ['load' [%n '0.20']]
         ==
     !>  (en-health:reins h)
+::  health history (c2): one sample per 5 minutes per machine, 24 h
+::
+++  hs
+  |=  [at=@da d=@ud]
+  ^-  sample:sur
+  [at d 1 ~]
+++  test-add-sample-first
+  %+  expect-eq
+    !>  `(list sample:sur)`~[(hs ~2026.1.1 1)]
+    !>  (add-sample:reins ~ (hs ~2026.1.1 1))
+::  under 5 minutes after the newest: skipped; at 5 minutes: kept, newest first
+++  test-add-sample-spacing
+  =/  h0=(list sample:sur)  ~[(hs ~2026.1.1 1)]
+  ;:  weld
+    %+  expect-eq  !>(h0)
+      !>  (add-sample:reins h0 (hs (add ~2026.1.1 ~m4.s59) 2))
+    %+  expect-eq
+      !>  `(list sample:sur)`~[(hs (add ~2026.1.1 ~m5) 2) (hs ~2026.1.1 1)]
+      !>  (add-sample:reins h0 (hs (add ~2026.1.1 ~m5) 2))
+  ==
+::  a sample 24 h old or more is dropped
+++  test-add-sample-drops-a-day-old
+  =/  h0=(list sample:sur)  ~[(hs (add ~2026.1.1 ~h1) 2) (hs ~2026.1.1 1)]
+  %+  expect-eq
+    !>  `(list sample:sur)`~[(hs (add ~2026.1.1 ~h24) 3) (hs (add ~2026.1.1 ~h1) 2)]
+    !>  (add-sample:reins h0 (hs (add ~2026.1.1 ~h24) 3))
+::  a day of 5-minute samples holds at most 288
+++  test-add-sample-bounded
+  =/  h=(list sample:sur)
+    %+  roll  (gulf 0 299)
+    |=  [i=@ud h=(list sample:sur)]
+    (add-sample:reins h (hs (add ~2026.1.1 (mul i ~m5)) i))
+  ;:  weld
+    (expect-eq !>(288) !>((lent h)))
+    (expect-eq !>(299) !>(disk-free:(snag 0 h)))
+  ==
+::  a machine's Claude usage: its accounts' highest five-hour use, 0 for
+::  a window that has reset, ~ with no five-hour window at all
+++  test-usage-peak
+  =/  wk=usage-window:sur  [%seven-day 90 (add now ~h1) %allowed]
+  =/  one
+    |=  ws=(list usage-window:sur)
+    ^-  (map @t account-usage:sur)
+    (my ~[['a' ['a' ws now]]])
+  =/  us=(map @t account-usage:sur)
+    %-  my
+    :~  ['a' ['a' ~[(win 30 %allowed (add now ~h1)) wk] now]]
+        ['b' ['b' ~[(win 70 %allowed (add now ~h1))] now]]
+    ==
+  ;:  weld
+    (expect-eq !>(`(unit @ud)``70) !>((usage-peak:reins us now)))
+    (expect-eq !>(`(unit @ud)`~) !>((usage-peak:reins ~ now)))
+    (expect-eq !>(`(unit @ud)`~) !>((usage-peak:reins (one ~[wk]) now)))
+    %+  expect-eq  !>(`(unit @ud)``0)
+      !>  (usage-peak:reins (one ~[(win 70 %allowed (sub now ~s1))]) now)
+  ==
+::  a sample from a health and a machine's usage
+++  test-sample-of
+  =/  h=health:sur  [100 20 30 40 50 60 'active' ~2026.1.1]
+  %+  expect-eq
+    !>  `sample:sur`[now 100 30 ~]
+    !>  (sample-of:reins h ~ now)
+::  history on the wire: oldest first, [at disk mem usage|null]
+++  test-en-history
+  =/  t0  (add ~1970.1.1 (mul 1.000 ~s1))
+  =/  t1  (add t0 ~m5)
+  %+  expect-eq
+    !>  ^-  json
+        :-  %a
+        :~  [%a ~[(numb:enjs:format 1.000) (numb:enjs:format 10) (numb:enjs:format 20) ~]]
+            [%a ~[(numb:enjs:format 1.300) (numb:enjs:format 11) (numb:enjs:format 21) (numb:enjs:format 40)]]
+        ==
+    !>  (en-history:reins ~[[t1 11 21 `40] [t0 10 20 ~]])
 ::  version handshake (v0.2.0)
 ::
 ++  hello-with
