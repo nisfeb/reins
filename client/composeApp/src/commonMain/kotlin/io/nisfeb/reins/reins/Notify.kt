@@ -64,7 +64,8 @@ fun noticeFor(
     return when {
         event is SessionEvent.PermissionRequest ->
             if (prefs.permission) Notice.Permission(sid, event.tool, event.reqId) else null
-        event is SessionEvent.Status && event.status in FINISHED_STATUSES ->
+        // a kill is the user's own doing, so it never notifies
+        event is SessionEvent.Status && event.status in FINISHED_STATUSES && event.status != "killed" ->
             if (prefs.ended) Notice.Ended(sid, event.status) else null
         isTurnEnd(event) && prefs.turnDone && turnStartedAt != null &&
             now - turnStartedAt > TURN_NOTIFY_AFTER_MS ->
