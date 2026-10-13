@@ -53,6 +53,9 @@ class HandoffTest {
         assertEquals(Triple(listOf("AAA", "BBB"), "abc", 6L), handoffChunks(log))
         assertNull(handoffChunks(log.take(3)))         // no checksum yet
         assertNull(handoffChunks(log.filter { it.first != 2L }))   // a chunk missing
+        // what a ship's log keeps of a chunk (no data) never counts as one
+        val kept = log.map { (s, e) -> s to if (s == 2L) raw("""{"handoffChunk":{"i":0,"n":2}}""") else e }
+        assertNull(handoffChunks(kept))
     }
 }
 
