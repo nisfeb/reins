@@ -71,6 +71,8 @@ In flight before this loop: v0.2.8 task status (last run, next run, session link
   - State:
 - [ ] **X3. Log-exempt handoff transfer.** F1 moves transcripts as chunks that land in ship session logs (helpers are forgotten afterwards). Add a log-exempt event kind or a direct harness-to-harness path so transcript bytes are never written to a ship log.
   - State:
+- [ ] **X4. Flaky harness test.** One harness test fails about one run in seven (seen in reins-f1 and reins-f2), probably timing. Find it (loop the suite with the TAP reporter until it fails) and make it deterministic.
+  - State:
 - [ ] **X2. Next tick off the host.** The task host is the foundation comet, so ricsul's /x/task-host shows nextTick null and the Tasks screen reads "not scheduled". Forward the host's nextTick to controllers (a fact on /tasks or the task-host watch), with a mixed-version-safe wire change.
   - State:
 
