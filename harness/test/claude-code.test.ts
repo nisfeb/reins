@@ -482,3 +482,27 @@ test('a model-supplied __reins_ key never reaches the shown input', async () => 
     if (tool !== 'Edit') assert.ok(!Object.keys(shown).some(k => k.startsWith('__reins_')), tool);
   }
 });
+
+test('the session\'s slash commands go out as one commands block, deduped', async () => {
+  const q = ({ prompt }: any) => (async function* () {
+    yield { type: 'system', subtype: 'init', session_id: 's1',
+      slash_commands: ['compact', 'loop', 'schedule', 'lattice:recall', 'loop'] };
+    yield { type: 'system', subtype: 'commands_changed', session_id: 's1', uuid: 'u',
+      commands: [{ name: 'loop', description: 'Run a prompt on a recurring interval', argumentHint: '' },
+        { name: 'lattice:recall', description: 'What lattice memory holds', argumentHint: '<topic>' }] };
+    for await (const _ of prompt) return;
+  })();
+  const d = new ClaudeCodeDriver(accounts, q as any);
+  const s = d.start(sid, 'claude-code', '/tmp', '');
+  const ev = collect(s);
+  await sleep(30);
+  const blocks = ev.filter(([k, e]) => k === 'output' && e.content.startsWith('{"commands"')).map(([, e]) => JSON.parse(e.content));
+  // names from init (and on a resume, which inits again)
+  assert.deepEqual(blocks[0], { commands: ['compact', 'loop', 'schedule', 'lattice:recall'] });
+  // descriptions when the SDK sends them
+  assert.deepEqual(blocks[1], { commands: [
+    { name: 'loop', description: 'Run a prompt on a recurring interval' },
+    { name: 'lattice:recall', description: 'What lattice memory holds' },
+  ] });
+  s.kill?.();
+});

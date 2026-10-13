@@ -111,6 +111,15 @@ class ClaudeCodeSession implements DriverSession {
         if (this.subagents.handle(message)) continue;
         if (message.type === 'system' && (message as any).subtype === 'init') {
           this.events.emit('output', { content: JSON.stringify({ claudeSession: (message as any).session_id }) });
+          // every command the session has (built-ins, skills, plugins), for
+          // the client's slash menu; a resume inits again and sends them anew
+          const names = commandNames((message as any).slash_commands);
+          if (names.length) this.events.emit('output', { content: JSON.stringify({ commands: names }) });
+          continue;
+        }
+        if (message.type === 'system' && (message as any).subtype === 'commands_changed') {
+          const cmds = commandList((message as any).commands);
+          if (cmds.length) this.events.emit('output', { content: JSON.stringify({ commands: cmds }) });
           continue;
         }
         if ((message as any).type === 'rate_limit_event') {
@@ -385,4 +394,24 @@ export class ClaudeCodeDriver implements Driver {
   start(_sid: Sid, _agentId: string, cwd: string, opts: string): DriverSession {
     return new ClaudeCodeSession(cwd, opts, this.accounts, this.queryFn);
   }
+}
+
+// The init message's slash_commands: names, deduped, in the SDK's order.
+export function commandNames(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return [...new Set(raw.filter((x): x is string => typeof x === 'string' && x.length > 0))];
+}
+
+// A commands_changed message's commands, each its name and description.
+export function commandList(raw: unknown): { name: string; description: string }[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: { name: string; description: string }[] = [];
+  for (const c of raw) {
+    const name = typeof c?.name === 'string' ? c.name : '';
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    out.push({ name, description: typeof c?.description === 'string' ? c.description : '' });
+  }
+  return out;
 }
