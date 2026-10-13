@@ -197,12 +197,13 @@
 ::  a task on its way from the old host to the new one (state-8): from ~
 ::  is us; why is set once it failed
 +$  task-move  [to=ship from=(unit ship) =task why=(unit @t)]
-::  how a task's session last ended (state-10): its outcome and its last
+::  how a task's session last ended (state-10): its outcome (done or
+::  cancelled when the task was finished while it ran) and its last
 ::  agent text, cut. kept on the task host beside the task, whose shape
 ::  stays as is; it reaches controllers and clients as a %json fact on
 ::  /tasks, {"type":"result","id":..,"result":..}, which an older desk
 ::  or client ignores
-+$  task-result  [=sid status=?(%done %failed %killed) text=@t at=@da]
++$  task-result  [=sid status=?(%done %failed %killed %cancelled) text=@t at=@da]
 ::  fact on /tasks, mark %reins-task-update
 +$  task-update
   $%  [%snapshot =task]

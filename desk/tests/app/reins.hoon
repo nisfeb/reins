@@ -3786,4 +3786,51 @@
   ;<  ~  bind:m  (ex-equal !>(0) !>(~(wyt by results.st)))
   ;<  ~  bind:m  (ex-equal !>(`(unit ship)``~zod) !>(task-host.st))
   (ex-equal !>(1) !>(~(wyt by tasks.st)))
+::  finishing a task by hand leaves the result of the session it ends
+++  test-cancelling-a-task-by-hand-leaves-a-result
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  *  bind:m  (soak (status-env s-sid 'failed' 'exit 1'))
+  ;<  *  bind:m  (soak (status-env s-sid 'running' 'resumed'))
+  ;<  *  bind:m  (soak (text-env 'halfway there'))
+  ;<  caz=(list card)  bind:m
+    (do-poke %reins-task-do !>(`task-do:sur`[%set-status `@uv`0v1 %cancelled]))
+  ;<  ~  bind:m  (ex-equal !>(1) !>((lent (result-facts caz))))
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/tasks)
+  (ex-equal !>(`(unit [@t @t])``['cancelled' 'halfway there']) !>((scry-result res)))
+::  a controller drops a result for a task it does not know
+++  test-a-result-for-an-unknown-task-is-dropped
+  =/  r=task-result:sur  [s-sid %done 'all good' ~2026.1.1]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m  (do-poke %reins-admin !>(`admin:sur`[%set-task-host `~nec]))
+  ;<  *  bind:m  (do-agent /designate/~nec [~nec %reins] %poke-ack ~)
+  ;<  caz=(list card)  bind:m
+    (do-agent /tasks/~nec [~nec %reins] %fact %json !>((en-result-fact:lib `@uv`0v9 r)))
+  ;<  ~  bind:m  (ex-equal !>(0) !>((lent (result-facts caz))))
+  ;<  sav=vase  bind:m  get-save
+  (ex-equal !>(|) !>((~(has by results:(saved sav)) `@uv`0v9)))
+::  a host that refuses our watch takes its results with its tasks
+++  test-a-refused-watch-drops-the-hosts-results
+  =/  r=task-result:sur  [s-sid %done 'all good' ~2026.1.1]
+  =/  t  a-task
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m  (do-poke %reins-admin !>(`admin:sur`[%set-task-host `~nec]))
+  ;<  *  bind:m  (do-agent /designate/~nec [~nec %reins] %poke-ack ~)
+  ;<  *  bind:m
+    (do-agent /tasks/~nec [~nec %reins] %fact %reins-task-update !>(`task-update:sur`[%snapshot t(id `@uv`0v5)]))
+  ;<  *  bind:m
+    (do-agent /tasks/~nec [~nec %reins] %fact %json !>((en-result-fact:lib `@uv`0v5 r)))
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(&) !>((~(has by results:(saved sav)) `@uv`0v5)))
+  ;<  *  bind:m  (do-agent /tasks/~nec [~nec %reins] %watch-ack `~[leaf+"no"])
+  ;<  sav2=vase  bind:m  get-save
+  (ex-equal !>(|) !>((~(has by results:(saved sav2)) `@uv`0v5)))
 --

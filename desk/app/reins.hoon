@@ -696,7 +696,9 @@
       ?^  p.sign
         ::  task-host genuinely refused: clear the mirror
         %-  (slog 'reins: task-host refused subscription' ~)
-        `this(tasks stuck:hc)
+        =/  keep  stuck:hc
+        =/  kept  (skim ~(tap by results) |=([id=task-id:reins *] (~(has by keep) id)))
+        `this(tasks keep, results (malt kept))
       ::  accepted: the host's on-watch replay re-facts every LIVE task as a
       ::  snapshot, but a %delete we missed while kicked is never replayed —
       ::  snapshots only upsert, so a stale mirror would keep ghost tasks
@@ -722,7 +724,8 @@
       ?:  =(%json p.cage.sign)
         ::  a task's result (a host older than v0.2.18 sends none)
         =/  r  (de-result-fact:lib !<(json q.cage.sign))
-        ?~  r  `this
+        ::  results follow the tasks: one for a task we do not hold is stale
+        ?.  ?&(?=(^ r) (~(has by tasks) -.u.r))  `this
         :_  this(results (~(put by results) u.r))
         [%give %fact ~[/tasks] %json !>((en-result-fact:lib u.r))]~
       ?.  =(%reins-task-update p.cage.sign)  `this
@@ -1982,12 +1985,12 @@
     ?:  ?&(?=(%open status.i.all) =(`s session.i.all))  `i.all
     $(all t.all)
   ?~  hit  `state
-  =^  rc  state  (put-result id.u.hit s %done)
-  =^  cards  state  (handle-task-do our.bowl [%set-status id.u.hit %done])
-  [(weld rc cards) state]
+  ::  finishing it records the result (+handle-task-do)
+  (handle-task-do our.bowl [%set-status id.u.hit %done])
 ::  +result-on-event: on the task host, a session bound to a task that
-::  ends leaves the task its result. a done token unbinds the task first
-::  (+check-task-done), so the kill that ends its session leaves none.
+::  ends leaves the task its result. finishing a task (a done token or by
+::  hand) records it and unbinds the task first, so the kill that ends
+::  its session leaves none.
 ::
 ++  result-on-event
   |=  [s=sid:reins e=event:reins]
@@ -2001,7 +2004,7 @@
 ::  text, and tell /tasks
 ::
 ++  put-result
-  |=  [id=task-id:reins s=sid:reins st=?(%done %failed %killed)]
+  |=  [id=task-id:reins s=sid:reins st=?(%done %failed %killed %cancelled)]
   ^-  (quip card _state)
   =/  ses  (session-of s)
   =/  r=task-result:reins
@@ -2050,11 +2053,15 @@
       ?:  &(done ?=(^ session.u.cur))  u.cur(status status.act, session ~)
       u.cur(status status.act)
     =.  tasks  (~(put by tasks) id.act new)
+    ::  the session it ends is its result, not the run before it
+    =^  rc  state
+      ?.  ?&(?=(?(%done %cancelled) status.act) ?=(^ session.u.cur))  `state
+      (put-result id.act u.session.u.cur status.act)
     =^  ec  state
       ?:  ?&(done ?=(^ session.u.cur))
         (handle-do [device.assignee.u.cur %end-session u.session.u.cur])
       `state
-    [(weld ec [(emit-task [%snapshot new])]~) state]
+    [:(weld rc ec [(emit-task [%snapshot new])]~) state]
   ::
       %move
     ::  a task moving here on a host change: only to a host, never a shell

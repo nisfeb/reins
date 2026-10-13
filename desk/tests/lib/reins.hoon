@@ -1256,6 +1256,8 @@
 ++  test-task-result-round-trips
   =/  r=task-result:sur  [[~zod 0v2] %failed 'it broke' (unix-da:reins 1.800.000.000)]
   ;:  weld
+    %+  expect-eq  !>(`(unit [task-id:sur task-result:sur])``[0v1 r(status %cancelled)])
+    !>((de-result-fact:reins (en-result-fact:reins 0v1 r(status %cancelled))))
     %+  expect-eq  !>(`(unit [task-id:sur task-result:sur])``[0v1 r])
     !>((de-result-fact:reins (en-result-fact:reins 0v1 r)))
     %+  expect-eq  !>(`(unit [task-id:sur task-result:sur])`~)

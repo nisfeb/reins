@@ -1081,6 +1081,7 @@
     [~ %'done']    `[u.id [u.sd %done u.tx (unix-da u.at)]]
     [~ %'failed']  `[u.id [u.sd %failed u.tx (unix-da u.at)]]
     [~ %'killed']  `[u.id [u.sd %killed u.tx (unix-da u.at)]]
+    [~ %'cancelled']  `[u.id [u.sd %cancelled u.tx (unix-da u.at)]]
   ==
 ::  +last-text: a session's newest agent text among its newest 500
 ::  entries, cut to 600 characters; ~ when it has none
