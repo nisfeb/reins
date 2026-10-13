@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Reporter } from '../src/reporter.js';
 import { loadConfig } from '../src/config.js';
-import { pierMb, cometStatus, type Run } from '../src/reports.js';
+import { pierMb, cometStatus, machineReport, type Run } from '../src/reports.js';
+import { loadavg } from 'node:os';
 
 const cfg = { ...loadConfig('/nonexistent'), projectRoots: [] };
 
@@ -75,4 +76,12 @@ test('the pier is measured at most every five minutes', async () => {
   await r.refreshHealth();
   assert.equal(calls.filter(c => c.startsWith('du')).length, 2);
   assert.equal(calls.filter(c => c.startsWith('systemctl')).length, 3);
+});
+
+test('load1 is the 1-minute load x100, an integer', () => {
+  const before = loadavg()[0];
+  const r = machineReport([], 0, () => '');
+  const after = loadavg()[0];
+  assert.ok(Number.isInteger(r.load1));
+  assert.ok(r.load1 >= Math.floor(Math.min(before, after) * 100) - 1 && r.load1 <= Math.ceil(Math.max(before, after) * 100) + 1);
 });

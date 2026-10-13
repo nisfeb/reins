@@ -1043,6 +1043,7 @@
             ['memFreeMb' (numb:enjs:format 30)]  ['memTotalMb' (numb:enjs:format 40)]
             ['pierMb' (numb:enjs:format 50)]  ['uptimeS' (numb:enjs:format 60)]
             ['comet' s+'active']  ['at' (numb:enjs:format 1.000)]
+            ['load' [%n '0.20']]
         ==
     !>  (en-health:reins h)
 ::  version handshake (v0.2.0)
@@ -1104,5 +1105,13 @@
     (expect !>(!(update-forced:reins %update-harness '{}')))
     (expect !>(!(update-forced:reins %update-harness 'not json')))
     (expect !>(!(update-forced:reins %claude-code '{"force":true}')))
+  ==
+::  load1 is x100 on the wire as in the report; load is the real number
+++  test-load-text
+  ;:  weld
+    (expect-eq !>('2.79') !>((load-text:reins 279)))
+    (expect-eq !>('0.05') !>((load-text:reins 5)))
+    (expect-eq !>('12.00') !>((load-text:reins 1.200)))
+    (expect-eq !>('0.00') !>((load-text:reins 0)))
   ==
 --

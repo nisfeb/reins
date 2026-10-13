@@ -87,6 +87,16 @@ class HealthTest {
     }
 
     @Test
+    fun loadIsTheRealNumberNotTheWireHundredths() {
+        // the harness reports the 1-minute load x100: 279 is a load of 2.79
+        val h = good.copy(load1 = 279)
+        assertEquals(2.79, h.load, 1e-9)
+        assertTrue(healthLine(h).contains("load 2.79"), healthLine(h))
+        assertTrue(healthLine(good.copy(load1 = 5)).contains("load 0.05"))
+        assertEquals(HealthLevel.Green, healthStatus(true, "up", h, now).level)
+    }
+
+    @Test
     fun alertsOnlyOnATransitionIntoRed() {
         val a = HealthAlerts()
         val red = healthStatus(false, "up", null, now)

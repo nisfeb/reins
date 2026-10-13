@@ -12,7 +12,8 @@ data class Sid(val controller: String, val key: String)
 
 /**
  * A machine's health as its harness last reported it (a v0.2.0 harness and
- * ship): sizes in MB, [load1] the 1-minute load x100, [uptimeS] the
+ * ship): sizes in MB, [load1] the 1-minute load x100 as on the wire (279
+ * is a load of 2.79; use [load]), [uptimeS] the
  * harness's, [comet] what systemd says of reins-comet ("" if unknown),
  * [at] unix seconds of the report.
  */
@@ -20,7 +21,10 @@ data class Sid(val controller: String, val key: String)
 data class Health(
     val diskFreeMb: Long, val load1: Long, val memFreeMb: Long, val memTotalMb: Long,
     val pierMb: Long, val uptimeS: Long, val comet: String, val at: Long,
-)
+) {
+    /** The real 1-minute load average, e.g. 2.79. */
+    val load: Double get() = load1 / 100.0
+}
 
 /**
  * A device the controller can reach. From `/x/devices`; [health] null until

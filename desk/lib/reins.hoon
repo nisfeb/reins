@@ -632,7 +632,8 @@
       %'spend'
     (bind (de-spend body) |=(s=spend:reins [%spend s]))
   ==
-::  +de-health: a machine report body's health fields; ~ from a harness
+::  +de-health: a machine report body's health fields (load1 is the
+::  1-minute load x100, as the report sends it); ~ from a harness
 ::  older than v0.2.0, which sends none of them
 ::
 ++  de-health
@@ -672,7 +673,15 @@
       ['uptimeS' (numb:enjs:format uptime.h)]
       ['comet' s+comet.h]
       ['at' (numb:enjs:format (da-unix at.h))]
+      ['load' [%n (load-text load1.h)]]
   ==
+::  +load-text: a load x100 as the real number, two decimals ('2.79')
+::
+++  load-text
+  |=  l=@ud
+  ^-  @t
+  =/  f  (a-co:co (mod l 100))
+  (crip "{(a-co:co (div l 100))}.{?:((lth (mod l 100) 10) "0" "")}{f}")
 ::  +apply-report: fold one report into a host's latest
 ::
 ++  apply-report

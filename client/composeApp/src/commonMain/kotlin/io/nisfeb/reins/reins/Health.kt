@@ -45,11 +45,17 @@ fun healthStatus(online: Boolean, harness: String, h: Health?, now: Long): Healt
 fun healthLine(h: Health): String = buildList {
     add("disk ${gb(h.diskFreeMb)}")
     add("mem ${gb(h.memFreeMb)}")
-    add("load ${h.load1 / 100}.${(h.load1 % 100).toString().padStart(2, '0')}")
+    add("load ${loadText(h.load)}")
     add("pier ${gb(h.pierMb)}")
     add("up ${duration(h.uptimeS)}")
     if (h.comet.isNotBlank()) add("comet ${h.comet}")
 }.joinToString(" · ")
+
+/** A load average with two decimals, locale-free: 2.79. */
+private fun loadText(load: Double): String {
+    val hundredths = kotlin.math.round(load.coerceAtLeast(0.0) * 100).toLong()
+    return "${hundredths / 100}.${(hundredths % 100).toString().padStart(2, '0')}"
+}
 
 /** MB as GB with one decimal, rounded down. */
 private fun gb(mb: Long): String {
