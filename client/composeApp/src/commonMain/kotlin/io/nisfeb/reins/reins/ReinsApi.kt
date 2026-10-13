@@ -625,3 +625,17 @@ data class ChannelStatus(
     /** When the live channel was made, ms; null before the first. */
     val createdAt: Long? = null,
 )
+
+/**
+ * A permission answerer over a short-lived channel from the saved login
+ * of [store]'s active ship, for a notification action when the app is not
+ * running; null without a login. Each answer opens and closes its own.
+ */
+fun freshAnswerer(store: io.nisfeb.reins.urbit.SessionStore, http: okhttp3.OkHttpClient): io.nisfeb.reins.ui.PermissionAnswerer? {
+    val session = UrbitSession(http, store)
+    session.tryRestore() ?: return null
+    return { sid, reqId, host, allow ->
+        val api = ReinsApi(session)
+        try { api.do_(host, answerPermission(sid, reqId, allow)) } finally { api.close() }
+    }
+}

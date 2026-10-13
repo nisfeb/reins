@@ -99,7 +99,8 @@ fun App(
     /** Raw images shared into the app (Android Share sheet); the app takes and clears them. */
     sharedImages: MutableStateFlow<List<ByteArray>> = MutableStateFlow(emptyList()),
     /** Shows a system notification: its session (null for a machine's), title and body. */
-    notifier: (Sid?, String, String) -> Unit = { _, _, _ -> },
+    /** Shows a system notification: a session's (or a machine's), with Allow and Deny for a permission request. */
+    notifier: (NoticeContent) -> Unit = {},
     /** A session to open, e.g. from a tapped notification; the app takes and clears it. */
     openRequest: MutableStateFlow<Sid?> = MutableStateFlow(null),
     /** How many sessions are running, whenever it changes (Android's keep-alive service). */
@@ -182,7 +183,7 @@ private fun LoggedIn(
     appResumed: Flow<Unit>,
     inForeground: StateFlow<Boolean>,
     sharedImages: MutableStateFlow<List<ByteArray>>,
-    notifier: (Sid?, String, String) -> Unit,
+    notifier: (NoticeContent) -> Unit,
     openRequest: MutableStateFlow<Sid?>,
     onRunningChanged: (Int) -> Unit,
     textSteps: Flow<Int>,
@@ -197,6 +198,12 @@ private fun LoggedIn(
     val api = remember { ReinsApi(session) }
     val store = remember {
         io.nisfeb.reins.reins.ReinsStore(api, storeDispatcher, ourPatp)
+    }
+    // a notification's Allow or Deny answers over this login's channel
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        val answerer: PermissionAnswerer = { sid, reqId, host, allow -> store.answerPermissionNow(sid, reqId, host, allow) }
+        LiveAnswerer.current = answerer
+        onDispose { if (LiveAnswerer.current === answerer) LiveAnswerer.current = null }
     }
     androidx.compose.runtime.DisposableEffect(Unit) {
         onDispose {
@@ -345,8 +352,8 @@ private fun LoggedIn(
     var showAlerts by remember { mutableStateOf(false) }
     androidx.compose.runtime.LaunchedEffect(Unit) {
         store.notices.collect { n ->
-            val (title, body) = noticeText(n, n.sid?.let(::titleOf) ?: "reins")
-            notifier(n.sid, title, body)
+            val log = n.sid?.let { store.sessions.value[it]?.log }.orEmpty()
+            notifier(noticeContent(n, n.sid?.let(::titleOf) ?: "reins", lastOutputLine(log), n.sid?.let(::hostOf)))
         }
     }
     androidx.compose.runtime.LaunchedEffect(notifyPrefs) { store.notifyPrefs = notifyPrefs }

@@ -1,0 +1,90 @@
+package io.nisfeb.reins.ui
+
+import io.nisfeb.reins.reins.Notice
+import io.nisfeb.reins.reins.OutputContent
+import io.nisfeb.reins.reins.SessionEvent
+import io.nisfeb.reins.reins.Sid
+import io.nisfeb.reins.reins.noticeText
+import kotlinx.coroutines.CancellationException
+
+/** A notification's text clipped to this many characters. */
+const val NOTIFY_LINE_MAX = 120
+
+/** A permission request a notification can answer in place: where the answer goes. */
+data class PermissionAsk(val sid: Sid, val reqId: String, val host: String)
+
+/**
+ * What a notification shows: its [title] and [body], the session's last
+ * output line as [detail], and, for a permission request it can answer
+ * with Allow and Deny, the [ask].
+ */
+data class NoticeContent(val sid: Sid?, val title: String, val body: String, val detail: String?, val ask: PermissionAsk?)
+
+/**
+ * The session's last line of output, as plain text: the last non-blank
+ * line of its newest agent text with markdown dropped, clipped to
+ * [NOTIFY_LINE_MAX] characters.
+ */
+fun lastOutputLine(log: List<Pair<Long, SessionEvent>>): String? {
+    val md = log.lastOrNull { ((it.second as? SessionEvent.Output)?.content is OutputContent.Text) }
+        ?.let { ((it.second as SessionEvent.Output).content as OutputContent.Text).text } ?: return null
+    val line = md.lines().asReversed().map { speechText(it) }.firstOrNull { it.isNotBlank() } ?: return null
+    return if (line.length <= NOTIFY_LINE_MAX) line else line.take(NOTIFY_LINE_MAX - 1).trimEnd() + "…"
+}
+
+/**
+ * A notice as a notification. A permission request offers Allow and Deny
+ * when its [host] is known, except an AskUserQuestion, which is answered
+ * in the app.
+ */
+fun noticeContent(n: Notice, title: String, lastLine: String?, host: String?): NoticeContent {
+    val (t, body) = noticeText(n, title)
+    val ask = (n as? Notice.Permission)
+        ?.takeIf { it.tool != "AskUserQuestion" && it.reqId.isNotBlank() && host != null }
+        ?.let { PermissionAsk(it.sid, it.reqId, host!!) }
+    return NoticeContent(n.sid, t, body, lastLine, ask)
+}
+
+/**
+ * The answer a notification action sends: the reqId as the harness
+ * offered it, with a plain allow or deny. Never allow-always, never
+ * answers: an id already carrying an answer (a ':' suffix) is refused.
+ */
+fun notificationAnswer(reqId: String, allow: Boolean): Pair<String, Boolean>? =
+    if (':' in reqId) null else reqId to allow
+
+/** Sends a permission answer: (session, reqId, host, allow); throws when it could not. */
+typealias PermissionAnswerer = suspend (Sid, String, String, Boolean) -> Unit
+
+/** What an answered notification says instead of its question. */
+const val ANSWER_FAILED = "couldn't answer — open reins"
+
+/**
+ * Answer a permission request from its notification: through the running
+ * app's channel when there is one ([live]), else a short-lived one made
+ * from the saved login ([fresh], null without one). Returns what the
+ * notification should say now.
+ */
+suspend fun answerFromNotification(
+    sid: Sid, reqId: String, host: String, allow: Boolean,
+    live: PermissionAnswerer?, fresh: suspend () -> PermissionAnswerer?,
+): String {
+    val (id, verdict) = notificationAnswer(reqId, allow) ?: return ANSWER_FAILED
+    return try {
+        val answer = live ?: fresh() ?: return ANSWER_FAILED
+        answer(sid, id, host, verdict)
+        if (verdict) "Allowed" else "Denied"
+    } catch (c: CancellationException) {
+        throw c
+    } catch (_: Exception) {
+        ANSWER_FAILED
+    }
+}
+
+/**
+ * The running app's way to answer, set while a ship is logged in, so a
+ * notification action answers over the live channel rather than a new one.
+ */
+object LiveAnswerer {
+    @Volatile var current: PermissionAnswerer? = null
+}

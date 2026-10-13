@@ -81,9 +81,12 @@ fun main() {
                 httpClient = http,
                 prefs = FilePrefs(),
                 appResumed = resumed,
-                notifier = { sid, title, body ->
-                    if (sid != null) lastNotified = sid
-                    trayState.sendNotification(Notification(title, body, Notification.Type.Info))
+                // Compose's tray notifications take no actions, so a permission
+                // request is answered in the app: a click opens its session.
+                notifier = { n ->
+                    if (n.sid != null) lastNotified = n.sid
+                    val text = listOfNotNull(n.body, n.detail).joinToString("\n")
+                    trayState.sendNotification(Notification(n.title, text, Notification.Type.Info))
                 },
                 openRequest = openRequest,
             )

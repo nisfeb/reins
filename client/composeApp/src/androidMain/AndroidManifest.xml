@@ -37,6 +37,10 @@
                 <data android:mimeType="image/*" />
             </intent-filter>
         </activity>
+        <!-- a permission notification's Allow and Deny -->
+        <receiver
+            android:name=".PermissionActionReceiver"
+            android:exported="false" />
         <service
             android:name=".SessionsService"
             android:exported="false"

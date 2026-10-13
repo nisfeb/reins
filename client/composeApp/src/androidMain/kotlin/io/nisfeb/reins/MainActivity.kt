@@ -153,7 +153,7 @@ class MainActivity : ComponentActivity() {
                 appResumed = resumed,
                 inForeground = foreground,
                 sharedImages = shared,
-                notifier = { sid, title, body -> notifySession(applicationContext, sid, title, body) },
+                notifier = { n -> notifySession(applicationContext, n) },
                 openRequest = openRequest,
                 onRunningChanged = { n -> serviceUp = SessionsService.sync(applicationContext, n, serviceUp) },
                 textSteps = textSteps,

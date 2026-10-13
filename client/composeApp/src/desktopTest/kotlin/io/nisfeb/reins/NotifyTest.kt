@@ -25,8 +25,8 @@ class NotifyTest {
 
     @Test
     fun permissionRequestNotifiesUnlessFocusedOrOff() {
-        assertEquals(Notice.Permission(a, "Bash"), noticeFor(a, perm, null, 0, null, on))
-        assertEquals(Notice.Permission(a, "Bash"), noticeFor(a, perm, null, 0, b, on))
+        assertEquals(Notice.Permission(a, "Bash", "r1"), noticeFor(a, perm, null, 0, null, on))
+        assertEquals(Notice.Permission(a, "Bash", "r1"), noticeFor(a, perm, null, 0, b, on))
         assertNull(noticeFor(a, perm, null, 0, a, on))
         assertNull(noticeFor(a, perm, null, 0, null, on.copy(permission = false)))
     }

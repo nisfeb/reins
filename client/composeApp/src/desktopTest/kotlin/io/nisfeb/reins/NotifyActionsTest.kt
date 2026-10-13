@@ -1,0 +1,77 @@
+package io.nisfeb.reins
+
+import io.nisfeb.reins.reins.Notice
+import io.nisfeb.reins.reins.OutputContent
+import io.nisfeb.reins.reins.SessionEvent
+import io.nisfeb.reins.reins.Sid
+import io.nisfeb.reins.ui.answerFromNotification
+import io.nisfeb.reins.ui.lastOutputLine
+import io.nisfeb.reins.ui.noticeContent
+import io.nisfeb.reins.ui.notificationAnswer
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class NotifyActionsTest {
+    private val sid = Sid("~zod", "0v3.abcde.fghij")
+    private fun text(t: String) = SessionEvent.Output(OutputContent.Text(t))
+
+    @Test
+    fun theLastOutputLinePlainAndClipped() {
+        assertNull(lastOutputLine(emptyList()))
+        val log = listOf(0L to text("first"), 1L to SessionEvent.Output(OutputContent.User("go")),
+            2L to text("## Done\n\nI changed **three** files and ran `npm test`."))
+        assertEquals("I changed three files and ran npm test.", lastOutputLine(log))
+        val long = "word ".repeat(60)
+        val clipped = lastOutputLine(listOf(0L to text(long)))!!
+        assertTrue(clipped.length <= 120 && clipped.endsWith("…"), clipped)
+    }
+
+    @Test
+    fun aPermissionNoticeOffersAllowAndDenyAQuestionDoesNot() {
+        val c = noticeContent(Notice.Permission(sid, "Bash", "perm-3+always"), "reins · personal/reins", "ran the tests", host = "~bus")
+        assertEquals("reins · personal/reins", c.title)
+        assertEquals("Wants to use Bash", c.body)
+        assertEquals("ran the tests", c.detail)
+        assertEquals("perm-3+always", c.ask?.reqId)
+        assertEquals("~bus", c.ask?.host)
+        // AskUserQuestion opens the app to answer
+        assertNull(noticeContent(Notice.Permission(sid, "AskUserQuestion", "perm-4+answers"), "t", null, "~bus").ask)
+        // no host known: nowhere to send an answer
+        assertNull(noticeContent(Notice.Permission(sid, "Bash", "perm-3"), "t", null, null).ask)
+        // other notices carry the last line too, and no actions
+        val done = noticeContent(Notice.TurnDone(sid, "turn done"), "t", "all green", "~bus")
+        assertEquals("Turn done", done.body)
+        assertEquals("all green", done.detail)
+        assertNull(done.ask)
+    }
+
+    @Test
+    fun aNotificationAnswerIsAPlainAllowOrDenyNeverAlways() {
+        // the reqId goes back as offered, with no :always or :answers: suffix
+        assertEquals("perm-3+always" to true, notificationAnswer("perm-3+always", allow = true))
+        assertEquals("perm-3+always" to false, notificationAnswer("perm-3+always", allow = false))
+        assertEquals("perm-5" to true, notificationAnswer("perm-5", allow = true))
+        // an id already carrying an answer is never sent from a notification
+        assertNull(notificationAnswer("perm-3+always:always", allow = true))
+        assertNull(notificationAnswer("perm-4+answers:answers:e30", allow = true))
+    }
+
+    @Test
+    fun answeringUsesTheLiveAppElseAFreshLoginAndSaysWhenItCannot() = runTest {
+        val sent = mutableListOf<String>()
+        val live: suspend (Sid, String, String, Boolean) -> Unit = { _, r, h, a -> sent += "live $r $h $a" }
+        val fresh: suspend (Sid, String, String, Boolean) -> Unit = { _, r, h, a -> sent += "fresh $r $h $a" }
+        assertEquals("Allowed", answerFromNotification(sid, "perm-3+always", "~bus", true, live) { fresh })
+        assertEquals("Denied", answerFromNotification(sid, "perm-3", "~bus", false, null) { fresh })
+        assertEquals(listOf("live perm-3+always ~bus true", "fresh perm-3 ~bus false"), sent)
+        // no login, a poke that fails, or an id carrying an answer: open the app
+        val fail = "couldn't answer — open reins"
+        assertEquals(fail, answerFromNotification(sid, "perm-3", "~bus", true, null) { null })
+        assertEquals(fail, answerFromNotification(sid, "perm-3", "~bus", true, { _, _, _, _ -> error("no ack") }) { fresh })
+        assertEquals(fail, answerFromNotification(sid, "perm-3:always", "~bus", true, live) { fresh })
+        assertEquals(2, sent.size)
+    }
+}

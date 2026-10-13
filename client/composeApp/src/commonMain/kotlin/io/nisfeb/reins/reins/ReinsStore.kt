@@ -597,6 +597,15 @@ class ReinsStore(
         setSend(sid, send.copy(state = state))
     }
 
+    /**
+     * Answer a permission request and wait for the ship's ack, for a
+     * notification action; throws when the answer did not get through.
+     */
+    suspend fun answerPermissionNow(sid: Sid, reqId: String, host: String, allow: Boolean) {
+        feed.do_(host, answerPermission(sid, reqId, allow))
+        update(sid) { st -> if (st.pendingPermission?.reqId == reqId) st.copy(pendingPermission = null) else st }
+    }
+
     fun answerPermission(sid: Sid, reqId: String, host: String, allow: Boolean) {
         // Optimistically clear the prompt; the verdict travels to the host.
         update(sid) { it.copy(pendingPermission = null) }

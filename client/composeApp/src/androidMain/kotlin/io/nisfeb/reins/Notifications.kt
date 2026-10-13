@@ -12,6 +12,8 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import io.nisfeb.reins.reins.Sid
+import io.nisfeb.reins.ui.NoticeContent
+import io.nisfeb.reins.ui.PermissionAsk
 
 /** Channel for per-session notifications: permission requests, turns, endings. */
 const val CHANNEL_SESSIONS = "sessions"
@@ -65,23 +67,63 @@ fun sessionOf(intent: Intent?): Sid? {
 
 /**
  * One notification per session (a newer one replaces it); tapping opens the
- * session. Without a [sid] (a machine's health) it is one per title and
- * tapping opens the app.
+ * session. A permission request it can answer gets Allow and Deny, which
+ * answer without opening the app (see [PermissionActionReceiver]). Without
+ * a sid (a machine's health) it is one per title and tapping opens the app.
  */
-fun notifySession(ctx: Context, sid: Sid?, title: String, body: String) {
+fun notifySession(ctx: Context, n: NoticeContent) {
     if (!canNotify(ctx)) return
+    val sid = n.sid
+    val text = listOfNotNull(n.body, n.detail).joinToString("\n")
     val b = NotificationCompat.Builder(ctx, CHANNEL_SESSIONS)
         .setSmallIcon(R.drawable.ic_launcher_foreground)
-        .setContentTitle(title)
-        .setContentText(body)
+        .setContentTitle(n.title)
+        .setContentText(n.detail?.let { "${n.body} · $it" } ?: n.body)
+        .setStyle(NotificationCompat.BigTextStyle().bigText(text))
         .setAutoCancel(true)
     if (sid != null) b.setContentIntent(openSessionIntent(ctx, sid))
     else b.setContentIntent(
         PendingIntent.getActivity(
-            ctx, title.hashCode(),
+            ctx, n.title.hashCode(),
             Intent(ctx, MainActivity::class.java).apply { flags = Intent.FLAG_ACTIVITY_SINGLE_TOP },
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         ),
     )
-    runCatching { NotificationManagerCompat.from(ctx).notify(sid?.hashCode() ?: title.hashCode(), b.build()) }
+    n.ask?.let { ask ->
+        b.addAction(0, "Allow", answerIntent(ctx, ask, n.title, allow = true))
+        b.addAction(0, "Deny", answerIntent(ctx, ask, n.title, allow = false))
+    }
+    runCatching { NotificationManagerCompat.from(ctx).notify(sid?.hashCode() ?: n.title.hashCode(), b.build()) }
+}
+
+/** Replaces [sid]'s notification with what answering it came to. */
+fun notifyAnswered(ctx: Context, sid: Sid, title: String, outcome: String) {
+    if (!canNotify(ctx)) return
+    val b = NotificationCompat.Builder(ctx, CHANNEL_SESSIONS)
+        .setSmallIcon(R.drawable.ic_launcher_foreground)
+        .setContentTitle(title)
+        .setContentText(outcome)
+        .setContentIntent(openSessionIntent(ctx, sid))
+        .setOnlyAlertOnce(true)
+        .setAutoCancel(true)
+    runCatching { NotificationManagerCompat.from(ctx).notify(sid.hashCode(), b.build()) }
+}
+
+const val EXTRA_REQ_ID = "reqId"
+const val EXTRA_HOST = "host"
+const val EXTRA_ALLOW = "allow"
+const val EXTRA_TITLE = "title"
+
+/** The broadcast an Allow or Deny sends: immutable, its own request code per request and verdict. */
+private fun answerIntent(ctx: Context, ask: PermissionAsk, title: String, allow: Boolean): PendingIntent {
+    val i = Intent(ctx, PermissionActionReceiver::class.java).apply {
+        putExtra(EXTRA_CONTROLLER, ask.sid.controller)
+        putExtra(EXTRA_KEY, ask.sid.key)
+        putExtra(EXTRA_REQ_ID, ask.reqId)
+        putExtra(EXTRA_HOST, ask.host)
+        putExtra(EXTRA_ALLOW, allow)
+        putExtra(EXTRA_TITLE, title)
+    }
+    val code = "${ask.sid.controller}/${ask.sid.key}/${ask.reqId}/$allow".hashCode()
+    return PendingIntent.getBroadcast(ctx, code, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 }
