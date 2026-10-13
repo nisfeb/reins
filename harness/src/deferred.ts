@@ -24,7 +24,9 @@ export class DeferredSession implements DriverSession {
     });
   }
   private call(f: (s: DriverSession) => void) { if (this.real) f(this.real); else this.queue.push(f); }
-  send(text: string, images?: Image[]): void { this.call(s => s.send(text, images)); }
+  send(text: string, images?: Image[], o?: { inject?: boolean }): void {
+    this.call(s => o ? s.send(text, images, o) : s.send(text, images));
+  }
   answerPermission(reqId: string, verdict: 'allow' | 'deny'): void { this.call(s => s.answerPermission(reqId, verdict)); }
   setMode(mode: string): void {
     this.call(s => s.setMode ? s.setMode(mode) : this.events.emit('output', { content: NO_MODES }));

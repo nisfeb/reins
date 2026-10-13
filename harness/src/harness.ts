@@ -285,7 +285,8 @@ export class Harness {
             return this.client.sendEvent({ type: 'output', sid: req.sid, content: NO_MODELS });
           }
           this.kept.update(key, k => { k.inFlight = true; });
-          live.session.send(req.text, req.images);
+          if (req.inject) live.session.send(req.text, req.images, { inject: true });
+          else live.session.send(req.text, req.images);
           if (live.turns && !live.turns.reports) { live.turns.open++; this.turnBusy(key, true); }
           return;
         }

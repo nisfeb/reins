@@ -16,7 +16,8 @@ import type { AgentDescriptor, Image, Sid } from './envelope.js';
 export interface DriverSession {
   /** The session sends 'turn' events itself (else the harness infers turns). */
   readonly reportsTurns?: boolean;
-  send(text: string, images?: Image[]): void;
+  // inject: into the running turn, not after it (a driver may ignore it)
+  send(text: string, images?: Image[], o?: { inject?: boolean }): void;
   answerPermission(reqId: string, verdict: 'allow' | 'deny'): void;
   kill(): void;
   // switch the permission mode of a live session; absent when the agent has none

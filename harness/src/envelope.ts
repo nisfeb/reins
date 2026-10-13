@@ -9,7 +9,8 @@ export interface AgentDescriptor { id: string; type: string; name: string; meta:
 
 export type ShipRequest =
   | { action: 'start'; sid: Sid; agentId: string; cwd: string; opts: string; protocol?: number }
-  | { action: 'send'; sid: Sid; text: string; images: Image[] }
+  // inject: into the running turn ("send now", v0.2.16)
+  | { action: 'send'; sid: Sid; text: string; images: Image[]; inject?: true }
   | { action: 'permission'; sid: Sid; reqId: string; verdict: 'allow' | 'deny' }
   | { action: 'kill'; sid: Sid }
   | { action: 'mode'; sid: Sid; mode: string };
@@ -67,7 +68,8 @@ function parseReq(body: unknown): ShipRequest | null {
                ...(typeof b.protocol === 'number' ? { protocol: b.protocol } : {}) };
     case 'send':
       if (typeof b.text !== 'string') return null;
-      return { action: 'send', sid, text: b.text, images: parseImages(b.images) };
+      return { action: 'send', sid, text: b.text, images: parseImages(b.images),
+               ...(b.inject === true ? { inject: true as const } : {}) };
     case 'permission':
       if (typeof b.reqId !== 'string' || (b.verdict !== 'allow' && b.verdict !== 'deny')) return null;
       return { action: 'permission', sid, reqId: b.reqId, verdict: b.verdict };

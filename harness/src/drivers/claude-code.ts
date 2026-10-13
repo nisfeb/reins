@@ -102,7 +102,9 @@ class ClaudeCodeSession implements DriverSession {
           settingSources: ['user', 'project', 'local'],
           abortController: this.abort,
           permissionMode: mode as 'default',
-          env: { ...process.env, ...extraEnv, CLAUDE_CONFIG_DIR: account.configDir },
+          // session_state_changed: the CLI's own word that all its turns are over
+          env: { ...process.env, ...extraEnv, CLAUDE_CONFIG_DIR: account.configDir,
+                 CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' },
           ...(typeof opts.resume === 'string' ? { resume: opts.resume } : {}),
           ...(model && model !== 'default' ? { model } : {}),
           canUseTool: (toolName: string, input: Record<string, unknown>, o?: { suggestions?: unknown[] }) =>
@@ -116,6 +118,18 @@ class ClaudeCodeSession implements DriverSession {
       // a note from whoever started it (a handoff: where it came from)
       if (typeof opts.note === 'string' && opts.note) this.events.emit('output', { content: JSON.stringify({ note: opts.note }) });
       for await (const message of response) {
+        if (message.type === 'system' && (message as any).subtype === 'session_state_changed') {
+          this.stateEvents = true;
+          // the turn an injected prompt joined (or ran after) is over
+          if ((message as any).state === 'idle' && this.injected) {
+            this.injected = false;
+            this.turning = false;
+            this.pushed = 0;
+            this.release();
+            if (this.pushed === 0) this.setTurn(false);
+          }
+          continue;
+        }
         if (this.subagents.handle(message)) continue;
         if (message.type === 'system' && (message as any).subtype === 'init') {
           this.events.emit('output', { content: JSON.stringify({ claudeSession: (message as any).session_id }) });
@@ -157,6 +171,9 @@ class ClaudeCodeSession implements DriverSession {
           this.emitUsage(message);
           this.events.emit('status', { status: 'running',
             detail: ok ? 'turn done' : `turn failed: ${message.subtype}` });
+          // an injected prompt may still run as a turn of its own: the
+          // CLI's idle ends it then (above)
+          if (this.injected) { void this.reportPlanUsage(response, account.id); continue; }
           // the next queued turn, now that this one's spend is counted, goes
           // before the idle check, so a queue never reads idle then working
           this.turning = false;
@@ -284,6 +301,12 @@ class ClaudeCodeSession implements DriverSession {
     this.events.emit('turn', { working });
   }
   private waiting: SDKUserMessage[] = [];
+  // the CLI sends session_state_changed; a prompt was injected into the
+  // running turn, which then ends only at the CLI's idle (it folds into
+  // the turn, one result, or runs after it with its own: checked against
+  // the real CLI, SDK 0.3.173)
+  private stateEvents = false;
+  private injected = false;
   private turning = false;
   private refuse(): boolean {
     const refused = this.caps && this.spend ? this.caps.refusal(this.spend) : null;
@@ -304,7 +327,7 @@ class ClaudeCodeSession implements DriverSession {
   // Every prompt goes to the SDK one at a time (+release), so each result
   // ends exactly one turn: a message sent mid-turn runs as the next turn.
   // inject pushes it into the running turn instead and opens no turn of
-  // its own (for a later "send now"); with no turn running it queues.
+  // its own ("send now"); with no turn running it queues.
   send(text: string, images: Image[] = [], o: { inject?: boolean } = {}): void {
     const body = !this.firstSent && this.preamble ? `${this.preamble}\n\n${text}` : text;
     this.firstSent = true;
@@ -312,7 +335,11 @@ class ClaudeCodeSession implements DriverSession {
     const content: any[] = [...(body ? [{ type: 'text', text: body }] : []),
       ...images.map(i => ({ type: 'image', source: { type: 'base64', media_type: i.mime, data: i.data } }))];
     const msg: SDKUserMessage = { type: 'user', message: { role: 'user', content }, parent_tool_use_id: null };
-    if (o.inject && this.turning) { this.input.push(msg); return; }
+    if (o.inject && this.turning) {
+      this.input.push(msg);
+      if (this.stateEvents) this.injected = true;
+      return;
+    }
     this.waiting.push(msg);
     this.release();
   }

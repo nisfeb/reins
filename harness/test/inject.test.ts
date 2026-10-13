@@ -1,0 +1,133 @@
+// "send now" (v0.2.16): a send with inject joins the running turn. The SDK,
+// checked against the real CLI (2026-10-13, SDK 0.3.173): an injected
+// prompt folds into the running turn (one result) when that turn makes
+// another model call (after a tool); when the turn ends first, it runs as
+// a turn of its own with its own result. Either way the CLI's
+// session_state_changed "idle" (CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS)
+// comes once, after all of it.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { decodeMessage } from '../src/envelope.js';
+import { frame, stringToCord } from '../src/jamcue.js';
+import { ClaudeCodeDriver } from '../src/drivers/claude-code.js';
+import { DeferredSession } from '../src/deferred.js';
+import { FakeShip } from './fake-ship.js';
+import { Harness } from '../src/harness.js';
+import type { Driver, DriverSession } from '../src/driver.js';
+
+const sid = { controller: '~zod', key: '0v1' };
+const result = { type: 'result', subtype: 'success', total_cost_usd: 0,
+  usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0 } };
+const state = (s: string) => ({ type: 'system', subtype: 'session_state_changed', state: s });
+
+function req(body: object) {
+  return decodeMessage(frame([stringToCord('reins'),
+    stringToCord(JSON.stringify({ v: 1, id: 'r', kind: 'req', body }))]));
+}
+
+// a scripted SDK: each step waits for the test, then yields its messages;
+// prompts read as they come
+function scripted(got: string[], steps: Array<() => void>, script: any[][], seen: any[] = []) {
+  return ({ prompt, options }: any) => {
+    seen.push(options);
+    return (async function* () {
+      void (async () => { for await (const m of prompt) got.push(m.message.content[0].text); })();
+      yield state('running');
+      for (const msgs of script) {
+        await new Promise<void>(r => steps.push(r));
+        for (const m of msgs) yield m;
+      }
+      await new Promise(() => {});
+    })();
+  };
+}
+
+test('a send parses inject; none means a plain send', () => {
+  assert.deepEqual(req({ action: 'send', sid, text: 'hi', images: [], inject: true }),
+    { id: 'r', req: { action: 'send', sid, text: 'hi', images: [], inject: true } });
+  assert.deepEqual(req({ action: 'send', sid, text: 'hi', images: [] }),
+    { id: 'r', req: { action: 'send', sid, text: 'hi', images: [] } });
+});
+
+test('the driver asks the CLI for its session state events', async () => {
+  const seen: any[] = [];
+  const s = new ClaudeCodeDriver([{ id: 'a', configDir: '/c' }], scripted([], [], [], seen) as any)
+    .start(sid, 'claude-code', '/tmp', '{}');
+  await sleep(20);
+  assert.equal(seen[0].env.CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS, '1');
+  s.kill();
+});
+
+test('an injected prompt that runs as its own turn keeps the session working until idle', async () => {
+  const got: string[] = []; const steps: Array<() => void> = [];
+  const s = new ClaudeCodeDriver([{ id: 'a', configDir: '/c' }],
+    scripted(got, steps, [[result], [result], [state('idle')]]) as any)
+    .start(sid, 'claude-code', '/tmp', '{}');
+  const seen: boolean[] = [];
+  s.events.on('turn', ({ working }: any) => seen.push(working));
+  s.send('one'); await sleep(20);
+  s.send('also this', [], { inject: true });
+  s.send('later'); await sleep(20);
+  assert.deepEqual(got, ['one', 'also this']);
+  steps.shift()!(); await sleep(20);        // one's result: also this runs on
+  assert.deepEqual(seen, [true]);
+  assert.deepEqual(got, ['one', 'also this']);
+  steps.shift()!(); await sleep(20);        // also this's result
+  assert.deepEqual(seen, [true]);
+  steps.shift()!(); await sleep(20);        // the CLI is idle: later goes
+  assert.deepEqual(got, ['one', 'also this', 'later']);
+  assert.deepEqual(seen, [true]);
+  s.kill();
+});
+
+test('an injected prompt folded into the turn ends with its one result and idle', async () => {
+  const got: string[] = []; const steps: Array<() => void> = [];
+  const s = new ClaudeCodeDriver([{ id: 'a', configDir: '/c' }],
+    scripted(got, steps, [[result, state('idle')]]) as any)
+    .start(sid, 'claude-code', '/tmp', '{}');
+  const seen: boolean[] = [];
+  s.events.on('turn', ({ working }: any) => seen.push(working));
+  s.send('one'); await sleep(20);
+  s.send('also this', [], { inject: true }); await sleep(20);
+  steps.shift()!(); await sleep(20);
+  assert.deepEqual(seen, [true, false]);
+  s.kill();
+});
+
+test('DeferredSession replays a send with inject', async () => {
+  const calls: any[] = [];
+  const real = { events: new EventEmitter(), send: (t: string, i?: any, o?: any) => calls.push([t, i, o]),
+    answerPermission() {}, kill() {} };
+  let resolve!: (f: any) => void;
+  const d = new DeferredSession(new Promise(r => { resolve = r; }));
+  d.send('a', [], { inject: true });
+  resolve(() => real);
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual(calls, [['a', [], { inject: true }]]);
+});
+
+test('the harness hands inject from the ship to the session', async () => {
+  const calls: any[] = [];
+  const driver: Driver = {
+    type: 'rec', reportsTurns: true,
+    discover: async () => [{ id: 'rec', type: 'rec', name: 'rec', meta: '' }],
+    start(): DriverSession {
+      return { events: new EventEmitter(), reportsTurns: true,
+        send: (t: string, _i?: any, o?: any) => { calls.push([t, o?.inject === true]); },
+        answerPermission() {}, kill() {} } as any;
+    },
+  };
+  const ship = new FakeShip(); await ship.listen();
+  const harness = new Harness(ship.sockPath, [driver], { reconnectMs: 50 });
+  try {
+    await harness.start(); await sleep(150);
+    ship.sendReq('r1', { action: 'start', sid, agentId: 'rec', cwd: '/tmp', opts: '{}' });
+    await sleep(80);
+    ship.sendReq('r2', { action: 'send', sid, text: 'now', images: [], inject: true });
+    ship.sendReq('r3', { action: 'send', sid, text: 'plain', images: [] });
+    await sleep(80);
+    assert.deepEqual(calls, [['now', true], ['plain', false]]);
+  } finally { await harness.stop(); await ship.close(); }
+});
