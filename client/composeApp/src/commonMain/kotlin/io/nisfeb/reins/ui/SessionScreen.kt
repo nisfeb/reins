@@ -227,6 +227,10 @@ fun SessionScreen(
     cwd: String = "",
     /** Under the title (the project): agent · ship · account · model. */
     subtitle: String = "",
+    /** The transcript and composer's text size, 0.8–1.8. */
+    textScale: Float = 1f,
+    /** Step the text size: +1, -1, or 0 to reset (Ctrl+= / Ctrl+- / Ctrl+0, or the volume keys). */
+    onTextScale: (Int) -> Unit = {},
 ) = TerminalTheme {
     val echoes = remember { mutableStateListOf<Echo>() }
     val pending = pendingEchoes(state.log, echoes)
@@ -307,7 +311,30 @@ fun SessionScreen(
         following = true
     }
 
+    // a brief "text 120%" when the size changes
+    var scaleToast by remember { mutableStateOf<String?>(null) }
+    var shownScale by remember { mutableStateOf(textScale) }
+    LaunchedEffect(textScale) {
+        if (textScale == shownScale) return@LaunchedEffect
+        shownScale = textScale
+        scaleToast = TextScale.label(textScale)
+        kotlinx.coroutines.delay(1500)
+        scaleToast = null
+    }
+
     Scaffold(
+        modifier = Modifier.onPreviewKeyEvent { ev ->
+            val ctrl = (ev.isCtrlPressed || ev.isMetaPressed) && !ev.isAltPressed
+            val dir = when (ev.key) {
+                Key.Equals, Key.Plus, Key.NumPadAdd -> 1
+                Key.Minus, Key.NumPadSubtract -> -1
+                Key.Zero, Key.NumPad0 -> 0
+                else -> null
+            }
+            if (!ctrl || dir == null) return@onPreviewKeyEvent false
+            if (ev.type == KeyEventType.KeyDown) onTextScale(dir)
+            true
+        },
         containerColor = TermBg,
         topBar = {
             TopAppBar(
@@ -331,6 +358,7 @@ fun SessionScreen(
             )
         },
     ) { padding ->
+      MaterialTheme(typography = MaterialTheme.typography.scaled(textScale)) {
         Column(modifier = Modifier.fillMaxSize().padding(padding).imeAbove(padding).background(TermBg)) {
             state.error?.let {
                 Surface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
@@ -371,6 +399,13 @@ fun SessionScreen(
                         }
                     }
                 }
+                scaleToast?.let {
+                    Surface(color = TermPanel, shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.align(Alignment.TopCenter).padding(8.dp)) {
+                        Text(it, color = TermBright, style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+                    }
+                }
                 if (pill) {
                     Surface(
                         color = TermPanel,
@@ -406,6 +441,7 @@ fun SessionScreen(
                 onIncomingConsumed = onIncomingConsumed,
             )
         }
+      }
     }
 }
 

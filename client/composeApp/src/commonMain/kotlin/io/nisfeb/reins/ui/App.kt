@@ -84,6 +84,10 @@ fun App(
     openRequest: MutableStateFlow<Sid?> = MutableStateFlow(null),
     /** How many sessions are running, whenever it changes (Android's keep-alive service). */
     onRunningChanged: (Int) -> Unit = {},
+    /** Text size steps from outside (Android's volume keys while a session shows): +1 or -1. */
+    textSteps: Flow<Int> = emptyFlow(),
+    /** Whether a session screen is showing, whenever it changes (Android takes the volume keys then). */
+    onSessionShowing: (Boolean) -> Unit = {},
 ) {
     var activeShip by remember { mutableStateOf(sessionStore.active()?.ship) }
 
@@ -112,6 +116,8 @@ fun App(
                         notifier = notifier,
                         openRequest = openRequest,
                         onRunningChanged = onRunningChanged,
+                        textSteps = textSteps,
+                        onSessionShowing = onSessionShowing,
                         onLogout = {
                             session.logout()
                             activeShip = sessionStore.activeShip()
@@ -133,6 +139,8 @@ private fun LoggedIn(
     notifier: (Sid?, String, String) -> Unit,
     openRequest: MutableStateFlow<Sid?>,
     onRunningChanged: (Int) -> Unit,
+    textSteps: Flow<Int>,
+    onSessionShowing: (Boolean) -> Unit,
     onLogout: () -> Unit,
 ) {
     // Fresh api+store for this ship; disposed when this block leaves composition
@@ -179,6 +187,12 @@ private fun LoggedIn(
 
     fun push(s: Screen) { backStack.add(s) }
     fun pop() { if (backStack.size > 1) backStack.removeAt(backStack.size - 1) }
+    // The session text size, stepped by Ctrl+=/-/0 or Android's volume keys.
+    var textScale by remember { mutableStateOf(TextScale.load(prefs)) }
+    fun stepText(dir: Int) { textScale = TextScale.step(textScale, dir); TextScale.save(prefs, textScale) }
+    androidx.compose.runtime.LaunchedEffect(textSteps) { textSteps.collect { stepText(it) } }
+    val onSession = screen is Screen.Session
+    androidx.compose.runtime.LaunchedEffect(onSession) { onSessionShowing(onSession) }
     // Android back walks the app's own stack; only home lets it leave the app.
     // Screens with steps of their own (New session's project pick) handle it first.
     PlatformBackHandler(enabled = afterBack(backStack) != null) { pop() }
@@ -376,6 +390,8 @@ private fun LoggedIn(
                 },
                 onSetMode = { store.setMode(s.sid, s.host, it) },
                 cwd = info?.cwd ?: "",
+                textScale = textScale,
+                onTextScale = { stepText(it) },
                 onClear = info?.let { i ->
                     {
                         // same project, machine, account, mode and model; a fresh conversation

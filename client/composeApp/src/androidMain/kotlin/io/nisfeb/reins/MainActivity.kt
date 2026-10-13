@@ -43,6 +43,23 @@ class MainActivity : ComponentActivity() {
     // A tapped session notification; App opens it and clears this.
     private val openRequest = MutableStateFlow<Sid?>(null)
 
+    // Volume keys step the session text size while a session shows; elsewhere
+    // they keep their normal job.
+    private val textSteps = MutableSharedFlow<Int>(extraBufferCapacity = 8)
+    @Volatile private var sessionShowing = false
+
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        val dir = when (event.keyCode) {
+            android.view.KeyEvent.KEYCODE_VOLUME_UP -> 1
+            android.view.KeyEvent.KEYCODE_VOLUME_DOWN -> -1
+            else -> 0
+        }
+        if (dir == 0 || !sessionShowing) return super.dispatchKeyEvent(event)
+        // take both down and up, so the volume panel never shows
+        if (event.action == android.view.KeyEvent.ACTION_DOWN) textSteps.tryEmit(dir)
+        return true
+    }
+
     // Whether SessionsService is up, as far as we have told it.
     private var serviceUp = false
 
@@ -131,6 +148,8 @@ class MainActivity : ComponentActivity() {
                     notifier = { sid, title, body -> notifySession(applicationContext, sid, title, body) },
                     openRequest = openRequest,
                     onRunningChanged = { n -> serviceUp = SessionsService.sync(applicationContext, n, serviceUp) },
+                    textSteps = textSteps,
+                    onSessionShowing = { sessionShowing = it },
                 )
             }
         }
