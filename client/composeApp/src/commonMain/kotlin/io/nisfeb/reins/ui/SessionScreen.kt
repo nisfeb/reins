@@ -265,6 +265,8 @@ fun SessionScreen(
     onRetryStart: (() -> Unit)? = null,
     /** Shown before the title: the connection pip. */
     statusPip: @Composable () -> Unit = {},
+    /** The session's details, shown when its title is tapped; null makes the title inert. */
+    details: List<DetailRow>? = null,
     /** Milliseconds now, for the working counters; a test's virtual clock. */
     clock: () -> Long = { System.currentTimeMillis() },
 ) = TerminalTheme {
@@ -405,7 +407,12 @@ fun SessionScreen(
                 title = {
                   Row(verticalAlignment = Alignment.CenterVertically) {
                     statusPip()
-                    Column {
+                    var showDetails by remember { mutableStateOf(false) }
+                    if (showDetails && details != null) SessionDetailsSheet(details) { showDetails = false }
+                    Column(
+                        if (details == null) Modifier
+                        else Modifier.clickable { showDetails = true }.semantics { contentDescription = "Session details" },
+                    ) {
                         OneLine(title, style = MaterialTheme.typography.titleMedium)
                         val status = listOfNotNull(subtitle.ifBlank { null },
                             statusLine(state.status, sessionUsage(state.log)).ifBlank { null }).joinToString(" · ")

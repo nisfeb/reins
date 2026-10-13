@@ -340,6 +340,19 @@
     =/  inv=inventory-update:reins  [harness inventory]
     ``json+!>((en-inventory:lib inv))
   ::
+  ::  a device's harness and agents: its status as we last saw it, its
+  ::  agents from its latest /report. never crashes: an unknown ship (or
+  ::  not a ship) is down with none; ourselves is our own inventory.
+      [%x %inventory who=@ ~]
+    =/  who  (slaw %p who.pole)
+    =/  inv=inventory-update:reins
+      ?~  who  [%down ~]
+      ?:  =(u.who our.bowl)  [harness inventory]
+      =/  d  (~(get by devices) u.who)
+      :-  ?:(&(?=(^ d) =(%up harness.u.d)) %up %down)
+      agents:(~(gut by reports) u.who *host-report:reins)
+    ``json+!>((en-inventory:lib inv))
+  ::
       [%x %devices ~]
     :^  ~  ~  %json
     !>  %^  en-devices:lib  our.bowl

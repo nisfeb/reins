@@ -89,6 +89,20 @@ class ReinsApiTest {
         assertEquals("/~/scry/reins/inventory.json", req.path)
     }
 
+    // the ship's /x/inventory/<ship> body (v0.2.7): the device's harness as
+    // the controller last saw it and the agents from its latest report
+    @Test
+    fun aDevicesInventoryParses() = runTest {
+        server.enqueue(MockResponse().setBody(
+            """{"harness":"up","agents":[{"id":"claude-code","type":"claude-code","name":"Claude Code","meta":"{\"accounts\":[\"work\"]}"}]}"""))
+        val (harness, agents) = api.inventory("~nec")
+        assertEquals("up", harness)
+        assertEquals(listOf("claude-code"), agents.map { it.id })
+        assertEquals("Claude Code", agents[0].name)
+        server.enqueue(MockResponse().setBody("""{"harness":"down","agents":[]}"""))
+        assertEquals("down" to emptyList(), api.inventory("~bus"))
+    }
+
     @Test
     fun inventoryForShipUsesShipScopedPath() = runTest {
         server.enqueue(

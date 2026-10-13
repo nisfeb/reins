@@ -1766,4 +1766,54 @@
     (expect-eq:test !>(*admin:sur) !>((vale *admin:sur)))
     (expect-eq:test !>(`admin:sur`[%forget-finished `~d1]) !>((vale [%forget-finished `~d1])))
   ==
+::  a device's agents (v0.2.7)
+::
+::  the /x/inventory body: harness status and agent ids
+++  inventory-of
+  |=  res=(unit (unit cage))
+  ^-  [@t (list @t)]
+  ?>  ?=([~ ~ %json *] res)
+  =/  j  !<(json q.u.u.res)
+  ?>  ?=([%o *] j)
+  =/  h  (~(got by p.j) 'harness')
+  =/  as  (~(got by p.j) 'agents')
+  ?>  &(?=([%s *] h) ?=([%a *] as))
+  :-  p.h
+  %+  turn  p.as
+  |=  a=json
+  ?>  ?=([%o *] a)
+  =/  i  (~(got by p.a) 'id')
+  ?>(?=([%s *] i) p.i)
+++  test-inventory-of-a-device-comes-from-its-report
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~nec]))
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
+  ;<  *  bind:m
+    (do-agent /inv/~nec [~nec %reins] %fact %reins-inventory !>(`inventory-update:sur`[%up ~]))
+  =/  rep=host-report:sur  a-host-report
+  =.  agents.rep  ~[[~.claude-code 'claude-code' 'Claude Code' '{}']]
+  ;<  *  bind:m  (do-agent /rep/~nec [~nec %reins] %fact %reins-report !>(rep))
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/inventory/~nec)
+  (ex-equal !>(`[@t (list @t)]`['up' ~['claude-code']]) !>((inventory-of res)))
+::  an unknown ship: harness down, no agents, no crash
+++  test-inventory-of-an-unknown-ship
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/inventory/~bus)
+  ;<  ~  bind:m  (ex-equal !>(`[@t (list @t)]`['down' ~]) !>((inventory-of res)))
+  ;<  res2=(unit (unit cage))  bind:m  (get-peek /x/inventory/not-a-ship)
+  (ex-equal !>(`[@t (list @t)]`['down' ~]) !>((inventory-of res2)))
+::  our own path is unchanged, and naming ourselves gives the same
+++  test-inventory-of-ourselves
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/inventory)
+  ;<  res2=(unit (unit cage))  bind:m  (get-peek /x/inventory/~zod)
+  ;<  ~  bind:m  (ex-equal !>(`[@t (list @t)]`['up' ~]) !>((inventory-of res)))
+  (ex-equal !>((inventory-of res)) !>((inventory-of res2)))
 --

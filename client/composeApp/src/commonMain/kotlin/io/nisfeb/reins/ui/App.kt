@@ -536,6 +536,10 @@ private fun LoggedIn(
                 onTextScale = { stepText(it) },
                 onRetryStart = if (st?.startUnconfirmed == true) { { store.retryStart(s.sid) } } else null,
                 statusPip = { ConnectionPip({ pipFor(s.sid, s.host) }) },
+                details = sessionDetails(
+                    s.sid, summaries.firstOrNull { it.sid == s.sid }, startInfo[s.sid], st,
+                    devices, ourPatp, System.currentTimeMillis() / 1000,
+                ),
                 onClear = info?.let { i ->
                     {
                         // same project, machine, account, mode and model; a fresh conversation
