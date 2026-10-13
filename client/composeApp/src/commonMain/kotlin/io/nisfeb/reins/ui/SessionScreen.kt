@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -283,9 +284,20 @@ fun SessionScreen(
     clock: () -> Long = { System.currentTimeMillis() },
     /** Where Share and Save send the session or a message: the platform's by default. */
     shareOut: ShareOut = rememberShareOut(),
+    /** This session's messages queued on our ship, oldest first, shown above the composer. */
+    queued: List<io.nisfeb.reins.reins.QueuedMsg> = emptyList(),
+    onEditQueued: (id: String, text: String) -> Unit = { _, _ -> },
+    onDeleteQueued: (id: String) -> Unit = {},
+    /** Move a queued message to place `to` among the others. */
+    onMoveQueued: (id: String, to: Int) -> Unit = { _, _ -> },
+    onSendQueuedNow: (id: String) -> Unit = {},
+    /** A long press on Send: into the running turn ("send now"); null makes it a plain send. */
+    onSendNow: ((String, List<PendingImage>) -> Unit)? = null,
 ) = TerminalTheme {
     val echoes = remember { mutableStateListOf<Echo>() }
+    // a send our ship queued shows in the queue, not as "sending"
     val pending = pendingEchoes(state.log, echoes)
+        .filter { sendFor(it.text, turnSends)?.state != io.nisfeb.reins.reins.SendState.Queued }
     val ask = state.pendingPermission
 
     val thumbs = thumbsForLog(state.log, sentTurns)
@@ -407,11 +419,12 @@ fun SessionScreen(
     val currentHitStyle = androidx.compose.ui.text.SpanStyle(
         background = MaterialTheme.colorScheme.inverseSurface, color = MaterialTheme.colorScheme.inverseOnSurface)
 
-    fun send(text: String, images: List<PendingImage>) {
+    fun send(text: String, images: List<PendingImage>, now: Boolean = false) {
         val t = text.trim()
         if (t.isEmpty() && images.isEmpty()) return
         echoes.add(Echo(t, userTurns(state.log).count { it == t } + pending.count { it.text == t }, images))
-        onSendWithImages(t, images)
+        val sendNow = onSendNow
+        if (now && sendNow != null) sendNow(t, images) else onSendWithImages(t, images)
         following = true
     }
 
@@ -634,6 +647,7 @@ fun SessionScreen(
             if (working) ActivityRow(times.turnStartAt, times.lastOutputAt, tick, frame)
             val replies = if (ask == null && pending.isEmpty()) pendingQuestion(state.log)?.let(::quickReplies).orEmpty() else emptyList()
             if (replies.isNotEmpty()) QuickReplies(replies) { send(it, emptyList()) }
+            if (queued.isNotEmpty()) QueueChips(queued, onEditQueued, onDeleteQueued, onMoveQueued, onSendQueuedNow)
             Composer(
                 history = history,
                 ask = ask,
@@ -643,7 +657,8 @@ fun SessionScreen(
                 ),
                 onSetMode = onSetMode,
                 onClear = onClear ?: {},
-                onSend = ::send,
+                onSend = { t, i -> send(t, i) },
+                onSendNow = if (onSendNow != null) { t, i -> send(t, i, now = true) } else null,
                 onAnswerPermission = onAnswerPermission,
                 incomingImages = incomingImages,
                 onIncomingConsumed = onIncomingConsumed,
@@ -675,6 +690,7 @@ private fun Composer(
     onSetMode: (String) -> Unit,
     onClear: () -> Unit,
     onSend: (String, List<PendingImage>) -> Unit,
+    onSendNow: ((String, List<PendingImage>) -> Unit)? = null,
     onAnswerPermission: (reqId: String, allow: Boolean) -> Unit,
     incomingImages: List<PendingImage>,
     onIncomingConsumed: () -> Unit,
@@ -729,7 +745,7 @@ private fun Composer(
             Slash.Compact -> onSend("/compact", emptyList())
         }
     }
-    fun submit() {
+    fun submit(now: Boolean = false) {
         if (field.text.isBlank() && images.isEmpty()) return
         val action = if (images.isEmpty()) parseSlash(field.text) else null
         val handled = when (action) {
@@ -740,7 +756,8 @@ private fun Composer(
             null -> false
         }
         if (handled) { set(""); histIndex = null; return }
-        onSend(field.text, images)
+        val sendNow = onSendNow
+        if (now && sendNow != null) sendNow(field.text, images) else onSend(field.text, images)
         set(""); histIndex = null; images = emptyList(); notice = null
     }
 
@@ -873,7 +890,9 @@ private fun Composer(
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
                 )
             }
-            GlyphButton(SendGlyph, "Send", enabled = canSend, tint = TermAccent, onClick = { submit() })
+            // a long press sends now, into the running turn
+            GlyphButton(SendGlyph, "Send", enabled = canSend, tint = TermAccent, onClick = { submit() },
+                onLongClick = if (onSendNow != null) { { submit(now = true) } } else null)
         }
       }
     }
@@ -920,16 +939,87 @@ val LocalSendTurn = androidx.compose.runtime.staticCompositionLocalOf<((String) 
 
 /** A compact icon button, 32dp square, sized with the text scale's body line. */
 @Composable
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 private fun GlyphButton(glyph: androidx.compose.ui.graphics.vector.ImageVector, label: String, enabled: Boolean,
-                        tint: Color, onClick: () -> Unit) {
+                        tint: Color, onClick: () -> Unit, onLongClick: (() -> Unit)? = null) {
     Box(
         modifier = Modifier.size(32.dp).clip(RoundedCornerShape(6.dp))
-            .clickable(enabled = enabled, onClick = onClick)
+            .combinedClickable(enabled = enabled, onClick = onClick, onLongClick = onLongClick)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
         androidx.compose.material3.Icon(glyph, contentDescription = null,
             tint = if (enabled) tint else TermDim.copy(alpha = 0.4f), modifier = Modifier.size(20.dp))
+    }
+}
+
+/** What a queued message's chip says: its text, and its images if any. */
+fun queuedLabel(m: io.nisfeb.reins.reins.QueuedMsg): String = when (m.images) {
+    0 -> m.text
+    1 -> if (m.text.isEmpty()) "1 image" else "${m.text} · 1 image"
+    else -> if (m.text.isEmpty()) "${m.images} images" else "${m.text} · ${m.images} images"
+}
+
+/**
+ * The session's queued messages, oldest first, as dim chips above the
+ * composer: tap one to edit it in place; its menu moves, sends now or
+ * deletes it. Each change goes to our ship, which every client follows.
+ */
+@Composable
+private fun QueueChips(
+    queued: List<io.nisfeb.reins.reins.QueuedMsg>,
+    onEdit: (String, String) -> Unit,
+    onDelete: (String) -> Unit,
+    onMove: (String, Int) -> Unit,
+    onNow: (String) -> Unit,
+) {
+    var editing by remember { mutableStateOf<String?>(null) }
+    var draft by remember { mutableStateOf("") }
+    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp).testTag("queue")) {
+        Text("${queued.size} queued", color = TermDim, style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.padding(start = 4.dp, bottom = 2.dp))
+        queued.forEachIndexed { i, m ->
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp).clip(RoundedCornerShape(8.dp))
+                    .background(TermPanel.copy(alpha = 0.6f)).padding(horizontal = 8.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (editing == m.id) {
+                    BasicTextField(
+                        value = draft, onValueChange = { draft = it },
+                        modifier = Modifier.weight(1f),
+                        textStyle = MaterialTheme.typography.bodySmall.copy(color = TermBright),
+                        cursorBrush = SolidColor(TermAccent), maxLines = 6,
+                    )
+                    TextButton(onClick = { editing = null; if (draft.isNotBlank() && draft != m.text) onEdit(m.id, draft) }) {
+                        Text("Save", color = TermAccent)
+                    }
+                    TextButton(onClick = { editing = null }) { Text("Cancel", color = TermDim) }
+                } else {
+                    Text(
+                        queuedLabel(m), color = TermDim, style = MaterialTheme.typography.bodySmall, maxLines = 2,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).clickable { editing = m.id; draft = m.text }
+                            .padding(vertical = 4.dp),
+                    )
+                    var menu by remember(m.id) { mutableStateOf(false) }
+                    Box {
+                        Text(
+                            "⋮", color = TermDim, style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.clip(RoundedCornerShape(6.dp))
+                                .semantics { contentDescription = "Queued message ${i + 1} menu" }
+                                .clickable { menu = true }.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            if (i > 0) DropdownMenuItem(text = { Text("Move up") }, onClick = { menu = false; onMove(m.id, i - 1) })
+                            if (i < queued.size - 1) DropdownMenuItem(text = { Text("Move down") }, onClick = { menu = false; onMove(m.id, i + 1) })
+                            DropdownMenuItem(text = { Text("Send now") }, onClick = { menu = false; onNow(m.id) })
+                            DropdownMenuItem(text = { Text("Delete") }, onClick = { menu = false; onDelete(m.id) })
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

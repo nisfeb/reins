@@ -305,6 +305,7 @@ private fun LoggedIn(
     val tasksError by store.tasksError.collectAsState()
     val sentTurns by store.sentTurns.collectAsState()
     val turnSends by store.turnSends.collectAsState()
+    val queues by store.queues.collectAsState()
 
     // Shared images wait here until a session screen takes them.
     val shared by sharedImages.collectAsState()
@@ -342,6 +343,7 @@ private fun LoggedIn(
             val resume = if (claude) store.claudeSessionOf(old) else null
             val opts = if (claude) startOpts(account, project, model, resume, mode) else rawOpts.ifBlank { "{}" }
             val sid = store.startSession(host, agentId, cwd, opts)
+            store.adoptQueue(old, sid)   // what was queued for the old one goes on here
             store.refreshSessions()
             push(Screen.Session(sid, host, "${project ?: agentId} @ ${shortShip(host)}", fresh = true))
         }
@@ -407,6 +409,7 @@ private fun LoggedIn(
         store.refreshInventory(null)
         store.connectTasks()
         store.connectForgotten()
+        store.connectQueues()
     }
     // Device health, for its alerts, whatever screen is up (the Devices
     // tab polls faster while shown).
@@ -734,6 +737,12 @@ private fun LoggedIn(
                 sentTurns = sentTurns[s.sid].orEmpty(),
                 turnSends = turnSends[s.sid].orEmpty(),
                 onRetry = { store.retryTurn(s.sid, s.host, it.id) },
+                queued = queues[s.sid].orEmpty(),
+                onEditQueued = { id, t -> store.editQueued(s.sid, id, t) },
+                onDeleteQueued = { store.deleteQueued(s.sid, it) },
+                onMoveQueued = { id, to -> store.moveQueued(s.sid, id, to) },
+                onSendQueuedNow = { store.sendQueuedNow(s.sid, it) },
+                onSendNow = { t, imgs -> store.sendTurn(s.sid, s.host, t, imgs, now = true) },
                 incomingImages = heldShare,
                 onIncomingConsumed = { heldShare = emptyList(); shareNote = null },
                 onAnswerPermission = { reqId, allow ->

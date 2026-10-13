@@ -105,6 +105,15 @@ interface SessionFeed {
 
     /** Fleet dispatch ranking from `/x/dispatch`. */
     suspend fun dispatch(): Dispatch = Dispatch(emptyList(), emptyList(), emptyList())
+
+    /**
+     * Poke our ship's message queue (`reins-queue`, v0.2.16). Throws
+     * [PokeRefused] when refused, as an older desk does (no such mark).
+     */
+    suspend fun queueDo(body: JsonObject) { throw PokeRefused("no queue here") }
+
+    /** Every session's queue now, then each change (`/queue`); an older desk refuses it. */
+    suspend fun openQueues(): Flow<kotlinx.serialization.json.JsonElement> = emptyFlow()
 }
 
 /**
@@ -565,13 +574,71 @@ class ReinsStore(
     val turnSends: StateFlow<Map<Sid, List<TurnSend>>> = _turnSends.asStateFlow()
     private val nextSendId = java.util.concurrent.atomic.AtomicLong(1)
 
-    fun sendTurn(sid: Sid, host: String, text: String, images: List<PendingImage> = emptyList()) {
+    /** Send a turn; [now] puts it into the running turn instead of after it ("send now"). */
+    fun sendTurn(sid: Sid, host: String, text: String, images: List<PendingImage> = emptyList(), now: Boolean = false) {
         if (images.isNotEmpty()) {
             _sentTurns.update { it + (sid to (it[sid].orEmpty() + SentTurn(text, images)).takeLast(MAX_SENT_TURNS)) }
         }
         val send = TurnSend(nextSendId.getAndIncrement(), text, images, clock(), SendState.Pending)
         _turnSends.update { it + (sid to (it[sid].orEmpty() + send).takeLast(MAX_SENT_TURNS)) }
-        scope.launch { deliver(sid, host, send) }
+        scope.launch { deliver(sid, host, send, now) }
+    }
+
+    // -- the message queue (v0.2.16) -----------------------------------------
+
+    private val _queues = MutableStateFlow<Map<Sid, List<QueuedMsg>>>(emptyMap())
+    /** Each session's messages queued on our ship, oldest first; a session with none is absent. */
+    val queues: StateFlow<Map<Sid, List<QueuedMsg>>> = _queues.asStateFlow()
+
+    // false once the ship refused /queue (an older desk): sends go directly
+    @Volatile private var queueRefused = false
+    private var queuesJob: Job? = null
+
+    /** Follow our ship's queues, so an edit from any client shows here. */
+    fun connectQueues() {
+        if (queuesJob != null) return
+        queuesJob = scope.launch {
+            var attempt = 0
+            while (isActive) {
+                try {
+                    feed.openQueues().collect { el ->
+                        attempt = 0
+                        queueRefused = false
+                        parseQueue(el)?.let { (s, q) -> setQueue(s, q) }
+                    }
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (_: SubscribeRefused) {
+                    queueRefused = true
+                    return@launch   // an older ship: no queue
+                } catch (_: Throwable) {}
+                backoff(attempt++)
+            }
+        }
+    }
+
+    private fun setQueue(s: Sid, q: List<QueuedMsg>) {
+        _queues.update { if (q.isEmpty()) it - s else it + (s to q) }
+        // a send from here now waiting there is shown there, not as "sending"
+        val texts = q.map { it.text }.toSet()
+        _turnSends.update { m ->
+            val sends = m[s] ?: return@update m
+            m + (s to sends.map {
+                if (it.text in texts && (it.state == SendState.Pending || it.state == SendState.Acked))
+                    it.copy(state = SendState.Queued) else it
+            })
+        }
+    }
+
+    fun editQueued(sid: Sid, id: String, text: String) = launchPoke("edit", sid) { feed.queueDo(queueEdit(sid, id, text)) }
+    fun deleteQueued(sid: Sid, id: String) = launchPoke("delete", sid) { feed.queueDo(queueDelete(sid, id)) }
+    fun moveQueued(sid: Sid, id: String, to: Int) = launchPoke("move", sid) { feed.queueDo(queueMove(sid, id, to)) }
+    fun sendQueuedNow(sid: Sid, id: String) = launchPoke("send now", sid) { feed.queueDo(queueNow(sid, id)) }
+
+    /** A restart of [old] as [new] takes over what [old] had queued. */
+    fun adoptQueue(old: Sid, new: Sid) {
+        if (_queues.value[old].isNullOrEmpty()) return
+        launchPoke("queue move", new) { feed.queueDo(queueAdopt(old, new)) }
     }
 
     /** Send a turn that was not delivered (or not confirmed) again, at the user's word. */
@@ -594,21 +661,33 @@ class ReinsStore(
      * session's log, from where it stood at send time, is watched for it
      * for a while; if it never shows, it is "unconfirmed", with a Retry.
      */
-    private suspend fun deliver(sid: Sid, host: String, send: TurnSend) {
+    private suspend fun deliver(sid: Sid, host: String, send: TurnSend, now: Boolean = false) {
         turnStart[sid] = clock()
         val from = nextExpected[sid] ?: 0L
         val state = try {
-            feed.do_(host, sendTurn(sid, send.text, send.images))
+            // through our ship's queue (it queues while the session works);
+            // an older desk refuses that, and the turn goes as before
+            val queued = !queueRefused && try {
+                feed.queueDo(queueSend(sid, send.text, send.images, now)); true
+            } catch (_: PokeRefused) { false }
+            if (!queued) feed.do_(host, sendTurn(sid, send.text, send.images))
             SendState.Acked
         } catch (c: CancellationException) {
             throw c
         } catch (_: PokeUnconfirmed) {
-            val landed = confirm { lastUserTurn(feed.sessionLog(sid, from).map { it.event }) == send.text }
+            val landed = confirm {
+                lastUserTurn(feed.sessionLog(sid, from).map { it.event }) == send.text ||
+                    _queues.value[sid].orEmpty().any { it.text == send.text }
+            }
             if (landed) SendState.Acked else SendState.Unconfirmed
         } catch (_: Exception) {
             SendState.Failed
         }
-        setSend(sid, send.copy(state = state))
+        // the queue's fact may come before the ack: queued stays queued
+        val queued = state == SendState.Acked && (
+            _turnSends.value[sid]?.firstOrNull { it.id == send.id }?.state == SendState.Queued ||
+                _queues.value[sid].orEmpty().any { it.text == send.text })
+        setSend(sid, send.copy(state = if (queued) SendState.Queued else state))
     }
 
     /**
@@ -1125,9 +1204,10 @@ const val MAX_SENT_TURNS = 50
 
 /**
  * Where a turn sent from here stands: awaiting its ack, acked (or found in
- * the log), refused or failed, or unacked and never seen in the log.
+ * the log), refused or failed, unacked and never seen in the log, or
+ * waiting in our ship's queue (shown there, not in the transcript).
  */
-enum class SendState { Pending, Acked, Failed, Unconfirmed }
+enum class SendState { Pending, Acked, Failed, Unconfirmed, Queued }
 
 /** A turn sent from here: its text and images, when it was (last) sent, and its [state]. */
 data class TurnSend(

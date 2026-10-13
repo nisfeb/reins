@@ -112,6 +112,10 @@ class ChannelReconnectTest {
 
     private fun pokes(channel: Int, what: String) = puts.count { (i, b) -> i == channel && what in b }
     private fun pokes(what: String) = puts.count { (_, b) -> what in b && "\"action\":\"poke\"" in b }
+    // a turn goes through our ship's queue (v0.2.16), else as a send-turn
+    private fun turnPokes(channel: Int? = null) = puts.count { (i, b) ->
+        (channel == null || i == channel) && "\"action\":\"poke\"" in b && ("send-turn" in b || "reins-queue" in b)
+    }
     private fun deleted(channel: Int) = puts.any { (i, b) -> i == channel && "\"action\":\"delete\"" in b }
 
     private fun api() = ReinsApi(loggedInSession(server), ackTimeoutMs = 600)
@@ -146,7 +150,7 @@ class ChannelReconnectTest {
         store.sendTurn(sid, "~bus", "hello")
         assertEquals(SendState.Acked, settled(store).state)
         assertEquals(1, channels.size)
-        assertEquals(1, pokes(0, "send-turn"))
+        assertEquals(1, turnPokes(0))
         assertEquals(0, early404s.get(), "no GET before the channel exists")
     }
 
@@ -155,7 +159,7 @@ class ChannelReconnectTest {
         acks = { it > 0 }
         store.sendTurn(sid, "~bus", "hello")
         assertEquals(SendState.Unconfirmed, settled(store).state)
-        assertEquals(1, pokes("send-turn"), "no automatic resend")
+        assertEquals(1, turnPokes(), "no automatic resend")
         assertTrue(deleted(0), "the clogged channel is replaced")
     }
 
@@ -165,7 +169,7 @@ class ChannelReconnectTest {
         log = """[{"seq":0,"event":{"type":"output","content":"{\"user\":\"hello\"}"}}]"""
         store.sendTurn(sid, "~bus", "hello")
         assertEquals(SendState.Acked, settled(store).state)
-        assertEquals(1, pokes("send-turn"))
+        assertEquals(1, turnPokes())
     }
 
     @Test
@@ -179,8 +183,8 @@ class ChannelReconnectTest {
         val again = settled(store)
         assertEquals(SendState.Acked, again.state)
         assertEquals(stuck.id, again.id)
-        assertEquals(2, pokes("send-turn"))
-        assertTrue(puts.last { "send-turn" in it.second }.second.contains("\"text\":\"hello\""))
+        assertEquals(2, turnPokes())
+        assertTrue(puts.last { "reins-queue" in it.second }.second.contains("\"text\":\"hello\""))
     }
 
     @Test

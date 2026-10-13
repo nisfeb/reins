@@ -512,3 +512,49 @@ fun cleanupOpts(name: String): String = buildJsonObject {
     put("name", name)
     put("cleanup", true)
 }.toString()
+
+// ---------------------------------------------------------------------------
+// The controller's message queue (v0.2.16), mark `reins-queue` on our ship
+// ---------------------------------------------------------------------------
+
+/** A message waiting on our ship for its session's turn; [images] is a count. */
+data class QueuedMsg(val id: String, val text: String, val images: Int, val at: Long)
+
+private fun queueBody(action: String, sid: Sid, rest: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit): JsonObject =
+    buildJsonObject {
+        put("action", action)
+        put("sid", sidObject(sid))
+        rest()
+    }
+
+/** A send: queued while the session works, else delivered. [now] joins the running turn. */
+fun queueSend(sid: Sid, text: String, images: List<PendingImage>, now: Boolean): JsonObject = queueBody("send", sid) {
+    put("text", text)
+    if (images.isNotEmpty()) {
+        put("images", JsonArray(images.map { i ->
+            buildJsonObject { put("mime", i.mime); put("data", i.base64()) }
+        }))
+    }
+    put("now", now)
+}
+
+fun queueEdit(sid: Sid, id: String, text: String): JsonObject = queueBody("edit", sid) { put("id", id); put("text", text) }
+fun queueDelete(sid: Sid, id: String): JsonObject = queueBody("delete", sid) { put("id", id) }
+/** Move [id] to place [to] among the others, oldest first. */
+fun queueMove(sid: Sid, id: String, to: Int): JsonObject = queueBody("move", sid) { put("id", id); put("to", to) }
+/** Send [id] now, into the running turn. */
+fun queueNow(sid: Sid, id: String): JsonObject = queueBody("now", sid) { put("id", id) }
+/** A restarted session [to] takes [sid]'s queue. */
+fun queueAdopt(sid: Sid, to: Sid): JsonObject = queueBody("adopt", sid) { put("to", sidObject(to)) }
+
+/** A `/queue` fact or `/x/queue` row: `{"sid":…,"queue":[{id,text,images,at}]}`. */
+fun parseQueue(el: JsonElement): Pair<Sid, List<QueuedMsg>>? {
+    val o = el.obj() ?: return null
+    val sid = parseSid(o["sid"]) ?: return null
+    val q = o["queue"] as? JsonArray ?: return null
+    return sid to q.mapNotNull { e ->
+        val m = e.obj() ?: return@mapNotNull null
+        QueuedMsg(m["id"].asStr() ?: return@mapNotNull null, m["text"].asStr() ?: return@mapNotNull null,
+            m["images"].asLong()?.toInt() ?: 0, m["at"].asLong() ?: 0)
+    }
+}

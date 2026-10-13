@@ -399,6 +399,12 @@ class ReinsApi(
 
     override suspend fun openForgotten(): Flow<List<Sid>> = watch("reins", "/sessions").map { parseForgotten(it) }
 
+    override suspend fun queueDo(body: JsonObject) {
+        pokeAcked("reins", "reins-queue", body)
+    }
+
+    override suspend fun openQueues(): Flow<JsonElement> = watch("reins", "/queue")
+
     override suspend fun updateHarness(ship: String, key: String, force: Boolean) {
         pokeAcked("reins", "reins-admin", adminUpdateHarness(ship, key, force))
     }
