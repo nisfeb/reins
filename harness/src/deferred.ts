@@ -12,7 +12,7 @@ export class DeferredSession implements DriverSession {
   private queue: Array<(s: DriverSession) => void> = [];
   private killed = false;
 
-  constructor(ready: Promise<() => DriverSession>) {
+  constructor(ready: Promise<() => DriverSession>, readonly reportsTurns = false) {
     ready.then(make => {
       const s = make();
       this.real = s;

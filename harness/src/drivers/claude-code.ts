@@ -134,8 +134,6 @@ class ClaudeCodeSession implements DriverSession {
           this.events.emit('usage', { account: account.id, info: (message as any).rate_limit_info });
           continue;
         }
-        // the agent at work: a turn is in flight (a queued prompt's too)
-        if (message.type === 'assistant' || message.type === 'user') this.setTurn(true);
         if (message.type === 'assistant') {
           for (const block of message.message.content) {
             if (block.type === 'text') {
@@ -159,10 +157,12 @@ class ClaudeCodeSession implements DriverSession {
           this.emitUsage(message);
           this.events.emit('status', { status: 'running',
             detail: ok ? 'turn done' : `turn failed: ${message.subtype}` });
-          this.setTurn(false);
-          // the next queued turn, now that this one's spend is counted
+          // the next queued turn, now that this one's spend is counted, goes
+          // before the idle check, so a queue never reads idle then working
           this.turning = false;
+          this.pushed = Math.max(0, this.pushed - 1);
           this.release();
+          if (this.pushed === 0) this.setTurn(false);
           void this.reportPlanUsage(response, account.id);
         }
       }
@@ -273,7 +273,10 @@ class ClaudeCodeSession implements DriverSession {
   // With caps, turns go to the SDK one at a time, each checked against the
   // caps when its turn comes, so sends queued behind a running turn cannot
   // slip past a cap reached by it. A refusal is a note only.
-  // a turn in flight: from a prompt handed to the SDK to its result
+  // a turn in flight: prompts handed to the SDK less the results it gave;
+  // idle only at none (each prompt, a slash command too, ends in a result)
+  readonly reportsTurns = true;
+  private pushed = 0;
   private inTurn = false;
   private setTurn(working: boolean): void {
     if (this.inTurn === working) return;
@@ -293,6 +296,7 @@ class ClaudeCodeSession implements DriverSession {
       if (this.refuse()) continue;
       this.turning = true;
       this.input.push(next);
+      this.pushed++;
       this.setTurn(true);
     }
   }
@@ -304,7 +308,7 @@ class ClaudeCodeSession implements DriverSession {
     const content: any[] = [...(body ? [{ type: 'text', text: body }] : []),
       ...images.map(i => ({ type: 'image', source: { type: 'base64', media_type: i.mime, data: i.data } }))];
     const msg: SDKUserMessage = { type: 'user', message: { role: 'user', content }, parent_tool_use_id: null };
-    if (!this.spend) { this.input.push(msg); this.setTurn(true); return; }
+    if (!this.spend) { this.input.push(msg); this.pushed++; this.setTurn(true); return; }
     this.waiting.push(msg);
     this.release();
   }
@@ -443,6 +447,7 @@ function toolDiff(name: string, input: any): { diff?: string; diffTruncated?: tr
 }
 
 export class ClaudeCodeDriver implements Driver {
+  readonly reportsTurns = true;
   readonly type = 'claude-code';
   constructor(private accounts: Account[], private queryFn: QueryFn = query, private caps: CapTracker | null = null) {}
   discover(): Promise<AgentDescriptor[]> {
