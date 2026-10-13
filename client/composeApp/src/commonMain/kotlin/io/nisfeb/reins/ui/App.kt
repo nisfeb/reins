@@ -264,6 +264,11 @@ private fun LoggedIn(
     val devices by store.devices.collectAsState()
     val selfHealth by store.selfHealth.collectAsState()
     val deviceInfo by store.deviceInfo.collectAsState()
+    // a newer client release, asked of GitHub at most once a day
+    var appUpdate by remember { mutableStateOf<io.nisfeb.reins.reins.AppRelease?>(null) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        appUpdate = io.nisfeb.reins.reins.UpdateCheck(prefs) { io.nisfeb.reins.reins.fetchLatestRelease(session.http) }.newer()
+    }
     // Update all: one host's harness after another, through update-harness sessions
     val fleetUpdater = remember {
         io.nisfeb.reins.reins.FleetUpdater(
@@ -504,6 +509,7 @@ private fun LoggedIn(
             onOpenAlerts = { showAlerts = true },
             onOpenTheme = { push(Screen.Theme) },
             onOpenReports = errorLog?.let { { push(Screen.Reports) } },
+            appUpdate = appUpdate,
             onOpenFleetUpdate = { push(Screen.FleetUpdate) },
             // only where this machine's harness offers the backups agent (foundation)
             onOpenBackups = if (inventoryByShip[ourPatp].orEmpty().any { it.id == BACKUPS_AGENT }) {
