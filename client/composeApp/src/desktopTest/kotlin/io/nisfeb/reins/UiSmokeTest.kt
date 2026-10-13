@@ -4,6 +4,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
@@ -199,6 +200,32 @@ class UiSmokeTest {
         onNode(hasScrollAction()).performScrollToNode(hasText("Mark done"))
         onNodeWithText("Mark done").performClick()
         assertEquals("0v1", doneId)
+    }
+
+    @Test
+    fun tasksScreenShowsStatusGlyphsAndShortShips() = runComposeUiTest {
+        val comet = "~lodnyd-bonrev-ramhex-simsup--mintuc-malrev-nomfer-daplyd"
+        val open = seededTask("0v1").copy(assignee = Assignee(comet, "echo", "opus"))
+        val done = seededTask("0v2", "done").copy(item = "shipped it")
+        val cancelled = seededTask("0v3", "cancelled").copy(item = "dropped it")
+        setContent {
+            TasksScreen(
+                tasks = mapOf("0v1" to open, "0v2" to done, "0v3" to cancelled),
+                devices = emptyList(), inventoryByShip = emptyMap(), taskHost = TaskHost(comet, "~m30"),
+                tasksError = null, ourPatp = "~zod",
+                onAdd = { _, _, _, _ -> }, onMarkDone = {}, onCancel = {}, onDelete = {},
+                onSetTaskHost = {}, onSetTick = {}, onBack = {},
+            )
+        }
+        onNodeWithText("host ~lodnyd--daplyd · armed · tick ~m30").assertExists()
+        onNode(hasScrollAction()).performScrollToNode(hasText("dropped it"))
+        onNodeWithText("○").assertExists()
+        onNodeWithText("✓").assertExists()
+        onNodeWithText("✗").assertExists()
+        onNodeWithText("~lodnyd--daplyd · echo · opus").assertExists()
+        // finished tasks offer delete only
+        assertEquals(1, onAllNodesWithText("Mark done").fetchSemanticsNodes().size)
+        assertEquals(3, onAllNodesWithText("Delete").fetchSemanticsNodes().size)
     }
 
     @Test

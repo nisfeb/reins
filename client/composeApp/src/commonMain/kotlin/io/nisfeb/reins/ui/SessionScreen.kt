@@ -162,43 +162,6 @@ private fun toolIds(log: List<Pair<Long, SessionEvent>>): Set<String> =
 // Terminal look
 // ---------------------------------------------------------------------------
 
-private val TermBg = Color(0xFF0D1117)
-private val TermPanel = Color(0xFF161B22)
-private val TermLine = Color(0xFF30363D)
-private val TermFg = Color(0xFFC9D1D9)
-private val TermBright = Color(0xFFF0F6FC)
-private val TermDim = Color(0xFF8B949E)
-private val TermAccent = Color(0xFF58A6FF)
-private val TermWarn = Color(0xFFD29922)
-private val TermAdd = Color(0xFF3FB950)
-private val TermRemove = Color(0xFFF85149)
-
-private fun TextStyle.mono() = copy(fontFamily = FontFamily.Monospace)
-
-/** Dark, monospace, whatever the system theme: the session is a terminal. */
-@Composable
-private fun TerminalTheme(content: @Composable () -> Unit) {
-    val t = MaterialTheme.typography
-    val typography = Typography(
-        displayLarge = t.displayLarge.mono(), displayMedium = t.displayMedium.mono(),
-        displaySmall = t.displaySmall.mono(), headlineLarge = t.headlineLarge.mono(),
-        headlineMedium = t.headlineMedium.mono(), headlineSmall = t.headlineSmall.mono(),
-        titleLarge = t.titleLarge.mono(), titleMedium = t.titleMedium.mono(),
-        titleSmall = t.titleSmall.mono(), bodyLarge = t.bodyLarge.mono(),
-        bodyMedium = t.bodyMedium.mono(), bodySmall = t.bodySmall.mono(),
-        labelLarge = t.labelLarge.mono(), labelMedium = t.labelMedium.mono(),
-        labelSmall = t.labelSmall.mono(),
-    )
-    val colors = darkColorScheme(
-        primary = TermAccent, background = TermBg, onBackground = TermFg,
-        surface = TermBg, onSurface = TermFg, surfaceVariant = TermPanel,
-        onSurfaceVariant = TermDim, outlineVariant = TermLine,
-        secondaryContainer = TermPanel, onSecondaryContainer = TermFg,
-        errorContainer = Color(0xFF3D1418), onErrorContainer = Color(0xFFFFDCD7),
-    )
-    MaterialTheme(colorScheme = colors, typography = typography, content = content)
-}
-
 /** One transcript line: a logged event, a not-yet-logged echo, or the open permission prompt. */
 private sealed interface Line {
     data class Event(val event: SessionEvent, val thumbs: List<PendingImage> = emptyList()) : Line

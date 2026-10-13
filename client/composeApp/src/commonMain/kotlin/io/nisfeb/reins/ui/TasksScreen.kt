@@ -1,18 +1,18 @@
 package io.nisfeb.reins.ui
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -20,10 +20,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,17 +38,28 @@ import io.nisfeb.reins.reins.Assignee
 import io.nisfeb.reins.reins.Device
 import io.nisfeb.reins.reins.Task
 import io.nisfeb.reins.reins.TaskHost
+import io.nisfeb.reins.reins.shortShip
+
+/** A task's status as a terminal glyph: open ○, done ✓, cancelled ✗. */
+fun taskGlyph(status: String): String = when (status) {
+    "open" -> "○"
+    "done" -> "✓"
+    "cancelled" -> "✗"
+    else -> "?"
+}
 
 /**
- * The cluster task board. Stateless like the other screens: it takes the task
- * map plus the device/inventory data the add-form pickers need, and a bag of
- * callbacks bound to the store actions.
+ * The cluster task board, styled like the session screen's terminal (in the
+ * brand's amber on navy): monospace, dense rows led by a status glyph,
+ * machines by their short names. Stateless like the other screens: it takes
+ * the task map plus the device/inventory data the add-form pickers need, and
+ * a bag of callbacks bound to the store actions.
  *
- * The list is grouped by [Task.project]; each row shows the item, the assignee
- * as `device · agent · model`, and the status, with mark-done / cancel (for
- * `open` tasks only) and delete controls. The add form composes an [Assignee]
- * from the device/agent/model pickers and calls [onAdd]. A compact task-host
- * control lets the operator designate the host and dispatch tick.
+ * The list is grouped by [Task.project]; each row shows the glyph and item,
+ * the assignee as `device · agent · model`, then mark-done / cancel (for
+ * `open` tasks only) and delete. The add form composes an [Assignee] from the
+ * device/agent/model pickers and calls [onAdd]. A compact task-host control
+ * designates the host and dispatch tick.
  */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
@@ -66,25 +77,37 @@ fun TasksScreen(
     onSetTaskHost: (String?) -> Unit,
     onSetTick: (String?) -> Unit,
     onBack: () -> Unit,
-) {
+) = TerminalTheme(bg = BrandNavy, panel = BrandPanel, accent = BrandAmber) {
     val deviceOptions = listOf(ourPatp) + devices.map { it.ship }
+    val open = tasks.values.count { it.status == "open" }
 
     Scaffold(
+        containerColor = BrandNavy,
         topBar = {
             TopAppBar(
-                title = { Text("Tasks") },
+                title = {
+                    Column {
+                        OneLine("Tasks", style = MaterialTheme.typography.titleMedium)
+                        OneLine("$open open · ${tasks.size} total", style = MaterialTheme.typography.labelSmall, color = TermDim)
+                    }
+                },
                 navigationIcon = { TextButton(onClick = onBack) { Text("Back") } },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = BrandNavy),
             )
         },
     ) { padding ->
-        LazyColumn(modifier = Modifier.fillMaxSize().padding(padding).imeAbove(padding)) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(padding).imeAbove(padding).background(BrandNavy),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
             item {
                 if (tasksError != null) {
                     Text(
-                        "⚠ $tasksError — reconnecting…",
+                        "! $tasksError — reconnecting…",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                        color = TermRemove,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                     )
                 }
                 TaskHostControl(
@@ -93,32 +116,27 @@ fun TasksScreen(
                     onSetTaskHost = onSetTaskHost,
                     onSetTick = onSetTick,
                 )
-                HorizontalDivider()
+                Rule()
                 AddTaskForm(
                     deviceOptions = deviceOptions,
                     inventoryByShip = inventoryByShip,
                     onAdd = onAdd,
                 )
-                HorizontalDivider()
+                Rule()
             }
 
             if (tasks.isEmpty()) {
-                item {
-                    Text(
-                        "No tasks yet.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(16.dp),
-                    )
-                }
+                item { Text("· no tasks yet", color = TermDim, style = MaterialTheme.typography.bodySmall) }
             } else {
                 val byProject = tasks.values.sortedBy { it.item }.groupBy { it.project }
                 byProject.toSortedMap().forEach { (project, rows) ->
                     item(key = "hdr-$project") {
                         Text(
                             project.ifBlank { "(no project)" },
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            color = BrandAmber,
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
                         )
                     }
                     rows.forEach { task ->
@@ -138,6 +156,21 @@ fun TasksScreen(
 }
 
 @Composable
+private fun Rule() {
+    HorizontalDivider(color = TermLine, modifier = Modifier.padding(vertical = 6.dp))
+}
+
+/** A small text action in the terminal style. */
+@Composable
+private fun Act(label: String, color: androidx.compose.ui.graphics.Color = BrandAmber, onClick: () -> Unit) {
+    TextButton(
+        onClick = onClick,
+        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+        modifier = Modifier.heightIn(min = 28.dp),
+    ) { Text(label, color = color, style = MaterialTheme.typography.labelMedium) }
+}
+
+@Composable
 private fun TaskRow(
     task: Task,
     onMarkDone: () -> Unit,
@@ -145,24 +178,35 @@ private fun TaskRow(
     onDelete: () -> Unit,
 ) {
     val a = task.assignee
-    Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-        Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-            Text(task.item, fontWeight = FontWeight.SemiBold)
-            OneLine(
-                "${io.nisfeb.reins.reins.shortShip(a.device)} · ${a.agent} · ${a.model}",
-                style = MaterialTheme.typography.bodySmall,
+    val live = task.status == "open"
+    val glyphColor = when (task.status) {
+        "open" -> BrandAmber
+        "done" -> TermAdd
+        else -> TermDim
+    }
+    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(taskGlyph(task.status), color = glyphColor, style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.width(8.dp))
+            Text(
+                task.item,
+                color = if (live) TermBright else TermDim,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f),
             )
-            Text("status: ${task.status}", style = MaterialTheme.typography.labelSmall)
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (task.status == "open") {
-                    TextButton(onClick = onMarkDone) { Text("Mark done") }
-                    TextButton(onClick = onCancel) { Text("Cancel") }
-                }
-                TextButton(onClick = onDelete) { Text("Delete") }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 18.dp)) {
+            OneLine(
+                "${shortShip(a.device)} · ${a.agent} · ${a.model}",
+                style = MaterialTheme.typography.labelSmall,
+                color = TermDim,
+                modifier = Modifier.weight(1f),
+            )
+            if (live) {
+                Act("Mark done", onClick = onMarkDone)
+                Act("Cancel", onClick = onCancel)
             }
+            Act("Delete", color = TermDim, onClick = onDelete)
         }
     }
 }
@@ -182,55 +226,60 @@ private fun AddTaskForm(
 
     val agentOptions = inventoryByShip[device]?.map { it.id } ?: emptyList()
 
-    Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-        Text("New task", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-        OutlinedTextField(
-            project, { project = it }, label = { Text("project") }, singleLine = true,
-            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-        )
-        OutlinedTextField(
-            item, { item = it }, label = { Text("item") }, singleLine = true,
-            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-        )
-        Picker(
-            label = "device",
-            selected = device,
-            options = deviceOptions,
-            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-            onSelected = {
-                device = it
-                agent = ""
-            },
-        )
-        Picker(
-            label = "agent",
-            selected = agent,
-            options = agentOptions,
-            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-            onSelected = { agent = it },
-        )
-        OutlinedTextField(
-            model, { model = it }, label = { Text("model") }, singleLine = true,
-            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-        )
-        OutlinedTextField(
-            cwd, { cwd = it }, label = { Text("working directory") }, singleLine = true,
-            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-        )
-        Button(
-            onClick = {
-                onAdd(
-                    project.trim(),
-                    item.trim(),
-                    Assignee(device.trim(), agent.trim(), model.trim()),
-                    cwd.ifBlank { "/tmp" },
-                )
-                project = ""; item = ""; agent = ""; model = ""; cwd = "/tmp"
-            },
-            enabled = item.isNotBlank() && device.isNotBlank() && agent.isNotBlank(),
-            modifier = Modifier.padding(top = 8.dp),
-        ) { Text("Add task") }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text("› new task", color = BrandAmber, style = MaterialTheme.typography.bodyMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            Field(project, { project = it }, "project", Modifier.weight(1f))
+            Field(cwd, { cwd = it }, "working directory", Modifier.weight(1f))
+        }
+        Field(item, { item = it }, "item", Modifier.fillMaxWidth())
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
+            Picker(
+                label = "device",
+                selected = device,
+                options = deviceOptions,
+                modifier = Modifier.weight(1f),
+                onSelected = {
+                    device = it
+                    agent = ""
+                },
+            )
+            Picker(
+                label = "agent",
+                selected = agent,
+                options = agentOptions,
+                modifier = Modifier.weight(1f),
+                onSelected = { agent = it },
+            )
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Field(model, { model = it }, "model", Modifier.weight(1f))
+            Spacer(Modifier.width(8.dp))
+            OutlinedButton(
+                onClick = {
+                    onAdd(
+                        project.trim(),
+                        item.trim(),
+                        Assignee(device.trim(), agent.trim(), model.trim()),
+                        cwd.ifBlank { "/tmp" },
+                    )
+                    project = ""; item = ""; agent = ""; model = ""; cwd = "/tmp"
+                },
+                enabled = item.isNotBlank() && device.isNotBlank() && agent.isNotBlank(),
+                modifier = Modifier.padding(top = 6.dp),
+            ) { Text("Add task") }
+        }
     }
+}
+
+/** A dense single-line text field. */
+@Composable
+private fun Field(value: String, onChange: (String) -> Unit, label: String, modifier: Modifier) {
+    OutlinedTextField(
+        value, onChange, label = { Text(label) }, singleLine = true,
+        textStyle = MaterialTheme.typography.bodySmall,
+        modifier = modifier.padding(top = 4.dp),
+    )
 }
 
 @Composable
@@ -250,35 +299,32 @@ private fun TaskHostControl(
     val host = taskHost?.host
     val armed = !taskHost?.tick.isNullOrBlank()
 
-    Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-        Text("Task host", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+    Column(modifier = Modifier.fillMaxWidth()) {
         Text(
-            "current: ${host?.let { io.nisfeb.reins.reins.shortShip(it) } ?: "none"} · ${if (armed) "armed" else "disarmed"}",
+            "host ${host?.let { shortShip(it) } ?: "none"} · ${if (armed) "armed" else "disarmed"}" +
+                (taskHost?.tick?.takeIf { it.isNotBlank() }?.let { " · tick $it" } ?: ""),
+            color = if (armed) BrandAmber else TermDim,
             style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.padding(top = 4.dp),
-        )
-        Picker(
-            label = "host",
-            selected = host ?: "none",
-            options = listOf("none") + deviceOptions,
-            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-            onSelected = { onSetTaskHost(if (it == "none") null else it) },
         )
         Row(
-            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            OutlinedTextField(
-                tick, { draft = it },
-                label = { Text("tick (@dr, e.g. ~m30 or ~h1)") }, singleLine = true,
+            Picker(
+                label = "host",
+                selected = host ?: "none",
+                options = listOf("none") + deviceOptions,
                 modifier = Modifier.weight(1f),
+                onSelected = { onSetTaskHost(if (it == "none") null else it) },
             )
-            Spacer(Modifier.width(8.dp))
-            Button(
+            Field(tick, { draft = it }, "tick (@dr, e.g. ~m30)", Modifier.weight(1f))
+            OutlinedButton(
                 onClick = {
                     onSetTick(tick.trim().ifBlank { null })
                     draft = null // submitted: fall back to tracking the ship value
                 },
+                modifier = Modifier.padding(top = 10.dp),
             ) { Text("Set tick") }
         }
     }
@@ -295,20 +341,20 @@ private fun Picker(
 ) {
     var expanded by remember { mutableStateOf(false) }
     Column(modifier = modifier) {
-        Text(label, style = MaterialTheme.typography.labelSmall)
+        Text(label, style = MaterialTheme.typography.labelSmall, color = TermDim)
         OutlinedButton(
             onClick = { expanded = true },
             enabled = options.isNotEmpty(),
             modifier = Modifier.fillMaxWidth(),
         ) {
-            OneLine(io.nisfeb.reins.reins.shortShip(selected).ifBlank { "—" }, modifier = Modifier.weight(1f))
+            OneLine(shortShip(selected).ifBlank { "—" }, modifier = Modifier.weight(1f))
             Text("▾")
         }
         Box {
             DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                 options.forEach { opt ->
                     DropdownMenuItem(
-                        text = { OneLine(io.nisfeb.reins.reins.shortShip(opt)) },
+                        text = { OneLine(shortShip(opt)) },
                         onClick = { expanded = false; onSelected(opt) },
                     )
                 }
