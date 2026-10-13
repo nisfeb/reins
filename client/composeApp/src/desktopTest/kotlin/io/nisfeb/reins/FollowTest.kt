@@ -121,4 +121,37 @@ class FollowTest {
         onNodeWithText("↓ new output").assertIsDisplayed()
         onNodeWithText("the very end").assertDoesNotExist()   // off screen, so not even composed
     }
+
+    @Test
+    fun reopeningASessionLandsOnTheLastLine() = runComposeUiTest {
+        var showing by mutableStateOf(true)
+        var state by mutableStateOf(SessionUiState(log = (0 until 60).map { it.toLong() to text(it) } +
+            (60L to SessionEvent.Output(OutputContent.Text("the very end")))))
+        setContent {
+            if (showing) SessionScreen("t", state, {}, { _, _ -> }, {}, {})
+            else androidx.compose.material3.Text("home")
+        }
+        waitForIdle()
+        onNodeWithText("the very end").assertIsDisplayed()
+        showing = false     // back
+        waitForIdle()
+        showing = true      // and in again
+        waitForIdle()
+        onNodeWithText("the very end").assertIsDisplayed()
+    }
+
+    @Test
+    fun aLogArrivingInChunksAfterOpeningLandsOnTheLastLine() = runComposeUiTest {
+        var state by mutableStateOf(SessionUiState())
+        setContent { SessionScreen("t", state, {}, { _, _ -> }, {}, {}) }
+        waitForIdle()
+        // the backfill lands in chunks
+        for (chunk in 0 until 6) {
+            state = state.copy(log = state.log + (chunk * 10 until chunk * 10 + 10).map { it.toLong() to text(it) })
+            waitForIdle()
+        }
+        state = state.copy(log = state.log + (60L to SessionEvent.Output(OutputContent.Text("the very end"))))
+        waitForIdle()
+        onNodeWithText("the very end").assertIsDisplayed()
+    }
 }

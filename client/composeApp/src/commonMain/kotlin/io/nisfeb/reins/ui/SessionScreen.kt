@@ -285,10 +285,12 @@ fun SessionScreen(
         }
     }
     // While following, a resize (keyboard up or down, rotation, the composer
-    // or agents strip growing) keeps the last line in view.
+    // or agents strip growing) keeps the last line in view, and so does the
+    // list taking in new items: a log that lands in chunks (a backfill on
+    // opening) is followed once the list has laid them out, not before.
     val lineCount by rememberUpdatedState(lines.size)
     LaunchedEffect(listState) {
-        snapshotFlow { listState.layoutInfo.viewportSize }.collect {
+        snapshotFlow { listState.layoutInfo.viewportSize to listState.layoutInfo.totalItemsCount }.collect {
             if (!scrollsToEnd(following, FollowEvent.ViewportResized)) return@collect
             // the size is read inside a layout pass: scroll on the next frame
             androidx.compose.runtime.withFrameNanos { }
