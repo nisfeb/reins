@@ -26,7 +26,6 @@ class ContrastTest {
     @Test
     fun lightModeTextUsesTheOnContainerRoles() {
         val light = talonColors(false)
-        assertEquals(light.onPrimaryContainer, terminalPalette(light).accent)
         assertEquals(light.onTertiaryContainer, terminalPalette(light).add)
         val dark = talonColors(true)
         assertEquals(dark.primary, terminalPalette(dark).accent)
@@ -50,9 +49,26 @@ class ContrastTest {
         // a readable one is kept
         val ok = talonColors(true).copy(primary = Color(0xFF38BDF8))
         assertEquals(Color(0xFF38BDF8), terminalPalette(ok).accent)
-        // a pale custom theme in light mode
-        val pale = talonColors(false).copy(onPrimaryContainer = Color(0xFFF0F0F0))
-        assertEquals(pale.onSurface, terminalPalette(pale).accent)
+    }
+
+    @Test
+    fun lightModeAccentFollowsTheProfileColourDarkenedToAA() {
+        val base = talonColors(false)
+        // a readable accent is kept as it is
+        val deep = base.copy(primary = Color(0xFF1D4ED8))
+        assertEquals(Color(0xFF1D4ED8), terminalPalette(deep).accent)
+        // pale ones are darkened, each toward its own hue, just to 4.5:1
+        for (c in listOf(Color(0xFFF9A804), Color(0xFF38BDF8), Color(0xFFF0F0F0))) {
+            val a = terminalPalette(base.copy(primary = c)).accent
+            assertTrue(contrast(a, base.background) >= 4.5f, "$c -> $a")
+            assertTrue(contrast(a, base.background) < 7f, "$c darkened too far: $a")
+            // the same hue: the channels keep their order
+            assertEquals(listOf(c.red, c.green, c.blue).sortedDescending().map { listOf(c.red, c.green, c.blue).indexOf(it) },
+                listOf(a.red, a.green, a.blue).sortedDescending().map { listOf(a.red, a.green, a.blue).indexOf(it) })
+        }
+        // two profile colours give two accents
+        assertNotEquals(terminalPalette(base.copy(primary = Color(0xFFF9A804))).accent,
+            terminalPalette(base.copy(primary = Color(0xFF38BDF8))).accent)
     }
 
     @Test

@@ -27,11 +27,13 @@ internal data class TerminalPalette(
 /**
  * The terminal palette for [s]. Every colour here but the surfaces is
  * text, so in light mode the accent and additions take the darker
- * on-container roles (primary and tertiary are fills there, too pale to
- * read), and each text colour is pulled toward onSurface until it meets
- * WCAG AA (4.5:1) on the background. An accent (a profile or custom
- * colour) that would fall under 3:1 becomes onSurface outright. A warning
- * is amber between error and the accent, apart from both.
+ * on-container roles (tertiary is a fill there, too pale to read), and
+ * each text colour is pulled toward onSurface until it meets WCAG AA
+ * (4.5:1) on the background. The accent follows primary (a profile or
+ * custom colour): in light mode darkened toward black until it reaches
+ * 4.5:1, keeping its hue; in dark mode one under 3:1 becomes onSurface
+ * outright. A warning is amber between error and the accent, apart from
+ * both.
  */
 internal fun terminalPalette(s: ColorScheme): TerminalPalette {
     val bg = s.background
@@ -42,8 +44,16 @@ internal fun terminalPalette(s: ColorScheme): TerminalPalette {
         while (contrast(out, bg) < 4.5f && t < 1f) { t += 0.1f; out = lerp(c, s.onSurface, t) }
         return out
     }
-    val accent = (if (dark) s.primary else s.onPrimaryContainer)
-        .let { if (contrast(it, bg) < 3f) s.onSurface else readable(it) }
+    // light: the accent (a profile or custom colour) darkened just enough to
+    // read, so it keeps its own hue; dark: as it is, or text if unreadable
+    fun darkened(c: Color): Color {
+        var t = 0f
+        var out = c
+        while (contrast(out, bg) < 4.5f && t < 1f) { t += 0.02f; out = lerp(c, Color.Black, t) }
+        return out
+    }
+    val accent = if (dark) s.primary.let { if (contrast(it, bg) < 3f) s.onSurface else readable(it) }
+        else darkened(s.primary)
     val warnBase = lerp(s.error, if (dark) s.primary else s.onPrimaryContainer, 0.5f)
     return TerminalPalette(
         bg = bg, panel = s.surfaceContainer, line = s.outlineVariant,

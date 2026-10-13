@@ -200,13 +200,22 @@ class TalonSettingsSync(private val link: SettingsLink, private val state: Talon
      */
     suspend fun bootstrap() {
         val body = runCatching { link.scry("settings", "/desk/$TALON_DESK") }.getOrNull()
-        if (body != null) {
-            // { "desk": { <bucket>: { <entry>: <value> } } }, or the inner map
-            val desk = (body as? JsonObject)?.let { (it["desk"] as? JsonObject) ?: it }
-            applyBucket(desk?.get(UI_PREFS_BUCKET) as? JsonObject)
+        // { "desk": { <bucket>: { <entry>: <value> } } }, or the inner map.
+        // Only a reply of that shape can say our bucket is absent; anything
+        // else (an error body, a stray value) tells us nothing.
+        deskMap(body)?.let { desk ->
+            val bucket = desk[UI_PREFS_BUCKET]
+            if (bucket == null) applyBucket(null) else (bucket as? JsonObject)?.let { applyBucket(it) }
         }
         runCatching { link.scry("contacts", "/v1/self") }.getOrNull()
             ?.let { state.applyProfileColor(parseSelfColor(it)) }
+    }
+
+    /** [body] as a desk's bucket map, or null when it is not one. */
+    private fun deskMap(body: JsonElement?): JsonObject? {
+        val o = body as? JsonObject ?: return null
+        val desk = if ("desk" in o) o["desk"] as? JsonObject ?: return null else o
+        return desk.takeIf { d -> d.values.all { it is JsonObject } }
     }
 
     /** Apply one %settings fact (talon's applySettingsEvent, for ui-prefs). */

@@ -299,4 +299,22 @@ class TalonSettingsSyncTest {
         sync.setThemes(t)
         assertEquals(putEntryPoke("themes", encodeThemes(t)), link.pokes[0].third)
     }
+
+    @Test
+    fun aReplyNotShapedLikeADeskMapIsNotAnAbsence() = runTest {
+        for (body in listOf("""[1,2]""", "\"oops\"", """{"desk":"nope"}""", """{"desk":{"ui-prefs":"x"}}""",
+            """{"error":"not found"}""", """{"desk":{"ui-prefs":[1]}}""")) {
+            val link = FakeLink(mapOf("settings/desk/talon" to j(body)))
+            val sync = TalonSettingsSync(link, TalonUiPrefs(MemoryPrefs()))
+            sync.bootstrap()
+            assertEquals(false, sync.themesKnown.value, body)
+            assertEquals(false, sync.accentKnown.value, body)
+        }
+        // a real desk map without our bucket is a confirmed absence
+        for (body in listOf("""{"desk":{}}""", """{"desk":{"other":{"k":"v"}}}""", """{}""")) {
+            val sync = TalonSettingsSync(FakeLink(mapOf("settings/desk/talon" to j(body))), TalonUiPrefs(MemoryPrefs()))
+            sync.bootstrap()
+            assertEquals(true, sync.themesKnown.value, body)
+        }
+    }
 }
