@@ -182,7 +182,7 @@
 +$  state-9
   $:  %9
       queues=(map sid:reins (list queued:reins))
-      delivering=(map sid:reins [id=@uv worked=?])
+      delivering=(map sid:reins [=queued:reins worked=?])
       ::  send-now turns sent to a remote host, oldest first, until it
       ::  answers: an older host refuses them and they go back to the queue
       injecting=(map sid:reins (list queued:reins))
@@ -874,6 +874,14 @@
     ?~  sid.u.pend  `this
     =^  cards  state  (fail-mirror:hc u.sid.u.pend 'host unreachable (timeout)')
     [cards this]
+  ?:  ?=([%settle @ @ ~] wire)
+    ::  an idle stood: the session's queue goes on (+queue-on-event)
+    ?.  ?=([%behn %wake *] sign)  `this
+    =/  who  (slaw %p i.t.wire)
+    =/  key  (slaw %uv i.t.t.wire)
+    ?:  |(?=(~ who) ?=(~ key))  `this
+    =^  cards  state  (try-deliver:hc [u.who u.key])
+    [cards this]
   ?:  ?=([%deliver @ @ @ ~] wire)
     ::  a queued message's delivery timer (+try-deliver)
     ?.  ?=([%behn %wake *] sign)  `this
@@ -1556,7 +1564,7 @@
   ?.  ?=(?(%running %starting) status.u.ses)  `state
   ?:  ?=(?(%working %unknown) (turn-mark:lib log.u.ses))  `state
   =.  queues  ?~(t.q (~(del by queues) s) (~(put by queues) s t.q))
-  =.  delivering  (~(put by delivering) s [id.i.q |])
+  =.  delivering  (~(put by delivering) s [i.q |])
   =^  c  state  (handle-do [host.u.ses %send-turn s text.i.q images.i.q])
   ::  a turn that never starts (a /model, a cap's refusal) frees the queue
   ::  when this fires: a minute, and ~s15 more per image, as for ames
@@ -1571,7 +1579,7 @@
   ^-  (quip card _state)
   =/  d  (~(get by delivering) s)
   ?~  d  `state
-  ?.  &(=(id.u.d id) !worked.u.d)  `state
+  ?.  &(=(id.queued.u.d id) !worked.u.d)  `state
   =.  delivering  (~(del by delivering) s)
   (try-deliver s)
 ::  +queue-on-event: a session's turn moved. a delivered message's turn
@@ -1586,7 +1594,12 @@
     ::  a session its harness revived takes up its queue again
     ?:  ?=(?(%running %starting) status.e)  (try-deliver s)
     ?.  (finished status.e)  `state
-    `state(delivering (~(del by delivering) s))
+    =/  d  (~(get by delivering) s)
+    =.  delivering  (~(del by delivering) s)
+    ::  a delivery whose turn never began goes back to the head
+    ?.  ?&(?=(^ d) !worked.u.d)  `state
+    =.  queues  (~(put by queues) s [queued.u.d (~(gut by queues) s ~)])
+    [~[(queue-fact s)] state]
   ?.  ?=(%output -.e)  `state
   ?:  =('{"turn":"working"}' content.e)
     =/  d  (~(get by delivering) s)
@@ -1596,7 +1609,11 @@
   =/  d  (~(get by delivering) s)
   ?:  ?&(?=(^ d) !worked.u.d)  `state       ::  its turn has not begun
   =.  delivering  (~(del by delivering) s)
-  (try-deliver s)
+  ::  delivered once the idle has stood a moment: a kill (or a crash)
+  ::  sends idle, then its end, and the end must win
+  ?~  (~(gut by queues) s ~)  `state
+  :_  state
+  [%pass /settle/(scot %p controller.s)/(scot %uv key.s) %arvo %b %wait (add now.bowl ~s2)]~
 ::  +fail-mirror: mark a mirrored session unreachable locally
 ::
 ++  fail-mirror

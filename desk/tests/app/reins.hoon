@@ -162,7 +162,7 @@
 +$  state-9-replica
   $:  %9
       queues=(map sid:sur (list queued:sur))
-      delivering=(map sid:sur [id=@uv worked=?])
+      delivering=(map sid:sur [=queued:sur worked=?])
       injecting=(map sid:sur (list queued:sur))
       designated-by=(unit ship)
       moves=(map task-id:sur task-move:sur)
@@ -3037,6 +3037,12 @@
 ++  mark-turn
   |=  m=@t
   (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid (crip "\{\"turn\":\"{(trip m)}\"}"))])
+::  an idle mark, then its settle timer: a queue is delivered only once
+::  the idle has stood a moment (a kill sends idle, then killed)
+++  idle-settled
+  =/  m  (mare ,(list card))
+  ;<  *  bind:m  (mark-turn 'idle')
+  (do-arvo /settle/~zod/0v2 [%behn %wake ~])
 ++  q-send
   |=  [t=@t now=?]
   (do-poke %reins-queue !>(`queue-do:sur`[%send s-sid t ~ now]))
@@ -3100,16 +3106,16 @@
   ;<  *  bind:m  (mark-turn 'working')
   ;<  *  bind:m  (q-send 'a' |)
   ;<  *  bind:m  (q-send 'b' |)
-  ;<  caz=(list card)  bind:m  (mark-turn 'idle')
+  ;<  caz=(list card)  bind:m  idle-settled
   ;<  ~  bind:m  (ex-equal !>(`(list [@t ?])`~[['a' |]]) !>((spat-sends caz)))
   ::  a send now while a delivery is in flight still queues behind it
-  ;<  caz2=(list card)  bind:m  (mark-turn 'idle')
+  ;<  caz2=(list card)  bind:m  idle-settled
   ;<  ~  bind:m  (ex-equal !>(`(list [@t ?])`~) !>((spat-sends caz2)))
   ;<  *  bind:m  (mark-turn 'working')
   ;<  caz3=(list card)  bind:m  (mark-turn 'unknown')
   ;<  ~  bind:m  (ex-equal !>(`(list [@t ?])`~) !>((spat-sends caz3)))
   ;<  *  bind:m  (mark-turn 'working')
-  ;<  caz4=(list card)  bind:m  (mark-turn 'idle')
+  ;<  caz4=(list card)  bind:m  idle-settled
   ;<  ~  bind:m  (ex-equal !>(`(list [@t ?])`~[['b' |]]) !>((spat-sends caz4)))
   ;<  res=(unit (unit cage))  bind:m  (get-peek /x/queue)
   (ex-equal !>(`(list @t)`~) !>((queue-texts res s-sid)))
@@ -3140,7 +3146,7 @@
   ;<  *  bind:m  (q-send 'a' |)
   ;<  *  bind:m  (q-send 'b' |)
   ;<  *  bind:m  (do-arvo /lick [%lick %soak /'reins.sock' %reins (status-env s-sid 'killed' '')])
-  ;<  caz=(list card)  bind:m  (mark-turn 'idle')
+  ;<  caz=(list card)  bind:m  idle-settled
   ;<  ~  bind:m  (ex-equal !>(`(list [@t ?])`~) !>((spat-sends caz)))
   ;<  sav=vase  bind:m  get-save
   =/  ids  (queue-ids sav)
@@ -3184,7 +3190,8 @@
   ;<  ~  bind:m  (set-src ~zod)
   ;<  *  bind:m  (do-poke %reins-queue !>(`queue-do:sur`[%send r 'a' ~ |]))
   ;<  *  bind:m  (do-poke %reins-queue !>(`queue-do:sur`[%send r 'b' ~ |]))
-  ;<  caz=(list card)  bind:m  (fact 1 '{"turn":"idle"}')
+  ;<  *  bind:m  (fact 1 '{"turn":"idle"}')
+  ;<  caz=(list card)  bind:m  (do-arvo /settle/~zod/0v9 [%behn %wake ~])
   ;<  ~  bind:m  (ex-equal !>(`(list command:sur)`~[[%send-turn r 'a' ~]]) !>((cmds caz)))
   ;<  ~  bind:m  (set-src ~zod)
   ;<  sav=vase  bind:m  get-save
@@ -3221,7 +3228,7 @@
   =/  ids  (queue-ids sav)
   ?>  ?=([@ @ ~] ids)
   =/  w=wire  /deliver/~zod/0v2/(scot %uv i.ids)
-  ;<  caz=(list card)  bind:m  (mark-turn 'idle')
+  ;<  caz=(list card)  bind:m  idle-settled
   ;<  ~  bind:m
     %+  ex-equal  !>(&)
     !>((lien caz |=(c=card ?=([%pass * %arvo %b %wait *] c))))
@@ -3249,4 +3256,36 @@
   ;<  caz2=(list card)  bind:m
     (do-arvo /lick [%lick %soak /'reins.sock' %reins (status-env s-sid 'running' '')])
   (ex-equal !>(`(list [@t ?])`~[['a' |]]) !>((spat-sends caz2)))
+::  an idle the session's end follows at once (a kill) delivers nothing
+++  test-an-idle-then-a-kill-delivers-nothing
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  *  bind:m  (mark-turn 'working')
+  ;<  *  bind:m  (q-send 'a' |)
+  ;<  caz=(list card)  bind:m  (mark-turn 'idle')
+  ;<  ~  bind:m  (ex-equal !>(`(list [@t ?])`~) !>((spat-sends caz)))
+  ;<  ~  bind:m
+    (ex-equal !>(&) !>((lien caz |=(c=card ?&(?=([%pass * %arvo %b %wait *] c) =(/settle/~zod/0v2 p.c))))))
+  ;<  *  bind:m  (do-arvo /lick [%lick %soak /'reins.sock' %reins (status-env s-sid 'killed' '')])
+  ;<  caz2=(list card)  bind:m  (do-arvo /settle/~zod/0v2 [%behn %wake ~])
+  ;<  ~  bind:m  (ex-equal !>(`(list [@t ?])`~) !>((spat-sends caz2)))
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/queue)
+  (ex-equal !>(`(list @t)`~['a']) !>((queue-texts res s-sid)))
+::  a delivery whose session ends before its turn starts goes back to
+::  the head of the queue
+++  test-a-delivery-cut-off-by-an-end-goes-back
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  *  bind:m  (mark-turn 'working')
+  ;<  *  bind:m  (q-send 'a' |)
+  ;<  *  bind:m  (q-send 'b' |)
+  ;<  caz=(list card)  bind:m  idle-settled
+  ;<  ~  bind:m  (ex-equal !>(`(list [@t ?])`~[['a' |]]) !>((spat-sends caz)))
+  ;<  *  bind:m  (do-arvo /lick [%lick %soak /'reins.sock' %reins (status-env s-sid 'killed' '')])
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/queue)
+  (ex-equal !>(`(list @t)`~['a' 'b']) !>((queue-texts res s-sid)))
 --
