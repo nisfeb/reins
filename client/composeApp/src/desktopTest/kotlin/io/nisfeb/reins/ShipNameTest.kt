@@ -3,6 +3,7 @@ package io.nisfeb.reins
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
@@ -39,6 +40,7 @@ class ShipNameTest {
             DevicesScreen("~zod", listOf(Device(comet, true, "up")), null, {}, {}, {}, {}, {}, {})
         }
         onNodeWithText("Devices (1)").performClick()   // Sessions is the default tab
+        onNodeWithContentDescription("reins").assertExists() // the logo replaces the title text
         onNodeWithText("~lodnyd--daplyd", useUnmergedTree = true).assertExists()
         // the full name stays reachable, as a single-line details line
         val full = onNodeWithText(comet, useUnmergedTree = true).fetchSemanticsNode()

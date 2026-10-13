@@ -1,0 +1,37 @@
+package io.nisfeb.reins.ui
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+
+private val Amber = Color(0xFFF9A804)
+
+/** The reins mark from branding/icon-src.svg (its 512 viewBox), without the navy background. */
+@Composable
+fun ReinsLogo(size: Dp = 32.dp, modifier: Modifier = Modifier) {
+    Canvas(modifier.size(size).semantics { contentDescription = "reins" }) {
+        val k = this.size.minDimension / 332f // the mark spans x 106..406, y 90..422
+        fun p(x: Float, y: Float) = Offset((x - 106f + 16f) * k, (y - 90f) * k)
+        val stroke = Stroke(width = 22f * k, cap = StrokeCap.Round)
+        val reins = Path().apply {
+            moveTo(p(256f, 380f).x, p(256f, 380f).y); quadraticTo(p(170f, 300f).x, p(170f, 300f).y, p(146f, 176f).x, p(146f, 176f).y)
+            moveTo(p(256f, 380f).x, p(256f, 380f).y); lineTo(p(256f, 160f).x, p(256f, 160f).y)
+            moveTo(p(256f, 380f).x, p(256f, 380f).y); quadraticTo(p(342f, 300f).x, p(342f, 300f).y, p(366f, 176f).x, p(366f, 176f).y)
+        }
+        drawPath(reins, Amber, style = stroke)
+        drawCircle(Amber, 34f * k, p(140f, 142f), style = stroke)
+        drawCircle(Amber, 34f * k, p(256f, 124f), style = stroke)
+        drawCircle(Amber, 34f * k, p(372f, 142f), style = stroke)
+        drawCircle(Amber, 34f * k, p(256f, 388f))
+    }
+}

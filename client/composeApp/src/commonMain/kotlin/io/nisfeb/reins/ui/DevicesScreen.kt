@@ -84,7 +84,7 @@ fun DevicesScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("reins") },
+                title = { ReinsLogo() },
                 actions = {
                     TextButton(onClick = onNewSession) { Text("New session") }
                     TextButton(onClick = onOpenTasks) { Text("Tasks") }
