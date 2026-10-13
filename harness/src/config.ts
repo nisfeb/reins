@@ -4,6 +4,7 @@ import { chmodSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { Caps } from './caps.js';
+import { backupsConfig, type BackupsConfig } from './backups.js';
 
 export interface Account { id: string; configDir: string }
 export interface Config {
@@ -16,6 +17,8 @@ export interface Config {
   newProject: { bin: string; root: string } | null;
   // optional cost guardrails for Claude sessions; null when none are set
   claudeCaps: Caps | null;
+  // the controller's desk backups over ssh (foundation only); null disables
+  backups: BackupsConfig | null;
 }
 
 export const DEFAULT_PATH = join(homedir(), '.config', 'reins', 'harness.json');
@@ -43,6 +46,7 @@ export function loadConfig(path: string = DEFAULT_PATH): Config {
     projectRoots: Array.isArray(raw.projectRoots) ? raw.projectRoots.map(expandHome) : [],
     fleet: raw.fleet && typeof raw.fleet.bin === 'string'
       ? { bin: expandHome(raw.fleet.bin), sets: raw.fleet.sets ?? {} } : null,
+    backups: backupsConfig(raw),
     newProject: raw.newProject && typeof raw.newProject.bin === 'string' && typeof raw.newProject.root === 'string'
       ? { bin: expandHome(raw.newProject.bin), root: expandHome(raw.newProject.root) } : null,
     claudeCaps: Object.keys(caps).length ? caps : null,

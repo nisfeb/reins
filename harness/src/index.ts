@@ -38,6 +38,10 @@ if (cfg.newProject) {
   const { NewProjectDriver } = await import('./drivers/new-project.js');
   drivers.push(new NewProjectDriver(np, { onCreated: name => harness.registerProject(np.root, name) }));
 }
+if (cfg.backups) {
+  const { BackupsDriver } = await import('./backups.js');
+  drivers.push(new BackupsDriver(cfg.backups));
+}
 if (cfg.hermes.enabled) {
   const { SpendTracker } = await import('./spend.js');
   const { HermesDriver } = await import('./drivers/hermes.js');
