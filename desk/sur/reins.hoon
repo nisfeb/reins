@@ -167,7 +167,20 @@
       [%delete id=task-id]
       ::  prompt it now, as a tick would, without moving the tick (v0.2.8)
       [%prompt-now id=task-id]
+      ::  a task moving here from the old host on a host change (v0.2.14):
+      ::  controller → new host, mark %reins-task; only to a task host
+      [%move =task]
   ==
+::  controller → the ship it designates task host, mark %reins-designate
+::  (v0.2.14); an older desk has no such mark and nacks
++$  designate
+  $%  [%be-host tick=(unit @dr)]               ::  be your own task host
+      [%stand-down ~]                          ::  stop, if I made you host
+      [%set-tick interval=(unit @dr)]          ::  the tick, as %set-tick
+  ==
+::  a task on its way from the old host to the new one (state-8): from ~
+::  is us; why is set once it failed
++$  task-move  [to=ship from=(unit ship) =task why=(unit @t)]
 ::  fact on /tasks, mark %reins-task-update
 +$  task-update
   $%  [%snapshot =task]

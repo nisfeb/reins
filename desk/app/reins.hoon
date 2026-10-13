@@ -7,7 +7,7 @@
 /-  reins
 /+  lib=reins, default-agent, dbug
 |%
-+$  versioned-state  $%(state-0 state-1 state-2 state-3 state-4 state-5 state-6 state-7)
++$  versioned-state  $%(state-0 state-1 state-2 state-3 state-4 state-5 state-6 state-7 state-8)
 +$  state-0
   $:  %0
       allow=(set ship)
@@ -145,13 +145,38 @@
       own=host-report:reins
       reports=(map ship host-report:reins)
   ==
+::  state-8: who made us task host (so only they can stand us down),
+::  tasks on their way to a new host, and the last task-host problems for
+::  the app (v0.2.14), right after the tag
++$  state-8
+  $:  %8
+      designated-by=(unit ship)
+      moves=(map task-id:reins task-move:reins)
+      task-notes=(list [at=@da note=@t])
+      versions=(map ship version-info:reins)
+      health=(map ship health:reins)
+      meta=(map sid:reins sess-meta:reins)
+      allow=(set ship)
+      harness=?(%up %down)
+      inventory=(list agent-desc:reins)
+      hosted=(map sid:reins session:reins)
+      devices=(map ship device:reins)
+      mirrored=(map sid:reins session:reins)
+      pending=(map @uv [=ship sid=(unit sid:reins) deadline=@da])
+      task-host=(unit ship)
+      tick=(unit @dr)
+      tasks=(map task-id:reins task:reins)
+      tick-timer=(unit @da)
+      own=host-report:reins
+      reports=(map ship host-report:reins)
+  ==
 +$  card  card:agent:gall
 --
 %-  agent:dbug
 ::  each task host's schedule as it last told us (/task-tick). not saved:
 ::  a reload re-watches, and the host re-sends it on watch
 =|  host-ticks=(map ship [tick=(unit @dr) next=(unit @da)])
-=|  state-7
+=|  state-8
 =*  state  -
 ^-  agent:gall
 =<
@@ -176,6 +201,11 @@
     on-init
   =/  spin=(list card)  [%pass /lick %arvo %l %spin /'reins.sock']~
   =.  state
+    ?:  ?=(%8 -.u.old)  u.old
+    :-  %8
+    :^  ~  ~  ~
+    =<  +
+    ^-  state-7
     ?:  ?=(%7 -.u.old)  u.old
     :-  %7
     :-  ~
@@ -224,7 +254,7 @@
     !(~(has by wex.bowl) [[tag (scot %p who) ~] who %reins])
   =/  rewatch=(list card)
     ;:  weld
-      ?:(?=(?(%3 %4 %5 %6 %7) -.u.old) ~ (turn known watch-report:hc))
+      ?:(?=(?(%3 %4 %5 %6 %7 %8) -.u.old) ~ (turn known watch-report:hc))
       (turn (skim known |=(w=ship (lacks %hel w))) watch-health:hc)
       (turn (skim known |=(w=ship (lacks %ver w))) watch-version:hc)
     ==
@@ -270,6 +300,12 @@
       %reins-task
     ?>  (allowed:hc src.bowl)
     =^  cards  state  (handle-task-do:hc src.bowl !<(task-do:reins vase))
+    [cards this]
+  ::
+      %reins-designate
+    ::  a controller makes us task host, or undoes it, or sets our tick
+    ?>  (allowed:hc src.bowl)
+    =^  cards  state  (handle-designate:hc src.bowl !<(designate:reins vase))
     [cards this]
   ==
 ::
@@ -400,6 +436,20 @@
         ['tick' ?~(tk ~ [%s (scot %dr u.tk)])]
         ::  when the host's tick next fires (unix s); null when disarmed or unknown
         ['nextTick' ?~(nx ~ (numb:enjs:format (da-unix:lib u.nx)))]
+        ::  who made us task host, if a controller did
+        ['designatedBy' ?~(designated-by ~ [%s (scot %p u.designated-by)])]
+        ::  the last task-host problems, newest first, and tasks not yet moved
+        ['problems' [%a (turn task-notes |=([* n=@t] [%s n]))]]
+        :-  'unmoved'
+        :-  %a
+        %+  turn  ~(val by moves)
+        |=  mv=task-move:reins
+        %-  pairs:enjs:format
+        :~  ['id' [%s (scot %uv id.task.mv)]]
+            ['item' [%s item.task.mv]]
+            ['to' [%s (scot %p to.mv)]]
+            ['why' ?~(why.mv ~ [%s u.why.mv])]
+        ==
     ==
   ::
       [%x %dispatch ~]
@@ -559,6 +609,30 @@
       ?~  p.sign  `this                       ::  host applied it
       ((slog leaf+"reins: task-host rejected forwarded mutation" u.p.sign) `this)
     ==
+  ::
+      [%designate @ @ ~]
+    ::  the answer of a ship we made (or unmade) task host, or sent our tick
+    =/  who  (slaw %p i.t.wire)
+    ?~  who  `this
+    ?.  ?=(%poke-ack -.sign)  `this
+    =^  cards  state  (designated:hc u.who i.t.t.wire p.sign)
+    [cards this]
+  ::
+      [%move @ ~]
+    ::  the new host's answer to a task we moved to it
+    =/  id  (slaw %uv i.t.wire)
+    ?~  id  `this
+    ?.  ?=(%poke-ack -.sign)  `this
+    =^  cards  state  (moved:hc u.id p.sign)
+    [cards this]
+  ::
+      [%move-drop @ ~]
+    ::  the old host's answer to dropping a task that moved
+    ?.  ?=(%poke-ack -.sign)  `this
+    ?~  p.sign  `this
+    =/  why  (crip "a moved task ({(trip i.t.wire)}) is still on its old host: {(nack-text:hc p.sign)}")
+    %-  (slog leaf+"reins: {(trip why)}" ~)
+    `this(task-notes (add-note:hc why))
   ::
       [%forget ~]
     ::  ack for asking a host to drop a session we forgot. an older host
@@ -1002,39 +1076,44 @@
     [cards state(devices (~(put by devices) ship.act [%.n %unknown]))]
   ::
   ::  task-manager admin: designate who owns the synced task list.
-  ::  remote host → subscribe to its /tasks; cleared/changed → leave the
-  ::  old one + reset the mirror. (loop arming / %set-tick is Task 3.)
+  ::  remote host → subscribe to its /tasks and /task-tick, and tell it to
+  ::  host (with our tick); off a remote → leave it and ask it to stand
+  ::  down. the tasks move with the host (+move-tasks).
       %set-task-host
     ?:  =(task-host host.act)  `state       ::  no-op
+    =/  old  task-host
+    =/  new  host.act
     =/  leave=(list card)
-      ?~  task-host  ~
-      ?:  =(u.task-host our.bowl)  ~         ::  we were host: nothing to leave
-      ::  wire keyed by old host @p (see on-agent [%tasks @ ~])
-      :~  [%pass [%tasks (scot %p u.task-host) ~] %agent [u.task-host %reins] %leave ~]
-          [%pass [%task-tick (scot %p u.task-host) ~] %agent [u.task-host %reins] %leave ~]
+      ?~  old  ~
+      ?:  =(u.old our.bowl)  ~               ::  we were host: nothing to leave
+      ::  wire keyed by old host @p (see on-agent [%tasks @ ~]); it stands
+      ::  down only if we made it host
+      :~  [%pass [%tasks (scot %p u.old) ~] %agent [u.old %reins] %leave ~]
+          [%pass [%task-tick (scot %p u.old) ~] %agent [u.old %reins] %leave ~]
+          (designate-card u.old %down [%stand-down ~])
       ==
     =/  watch=(list card)
-      ?~  host.act  ~
-      ?:  =(u.host.act our.bowl)  ~          ::  we are host: no subscription
-      ::  wire keyed by new host @p
-      :~  [%pass [%tasks (scot %p u.host.act) ~] %agent [u.host.act %reins] %watch /tasks]
-          [%pass [%task-tick (scot %p u.host.act) ~] %agent [u.host.act %reins] %watch /task-tick]
+      ?~  new  ~
+      ?:  =(u.new our.bowl)  ~               ::  we are host: no subscription
+      ::  wire keyed by new host @p; the tasks follow once it agrees to host
+      :~  [%pass [%tasks (scot %p u.new) ~] %agent [u.new %reins] %watch /tasks]
+          [%pass [%task-tick (scot %p u.new) ~] %agent [u.new %reins] %watch /task-tick]
+          (designate-card u.new %be [%be-host tick])
       ==
-    ::  the authoritative list always starts empty here. reaching this branch
-    ::  means task-host changed (the same-host no-op returned above), so our
-    ::  `tasks` is either a remote's MIRROR or already empty — never our own
-    ::  authoritative list. adopting a foreign mirror would silently promote
-    ::  another ship's tasks to ours and drive its assignees. a remote host
-    ::  replays its real list over the fresh /tasks subscription.
-    =.  task-host  host.act
-    =.  tasks  ~
+    =.  task-notes  ~                        ::  a new designation, a clean slate
+    =^  mcards  state  (move-tasks old new)
+    =.  task-host  new
     ::  host designation changed → (dis)arm the loop accordingly
     =^  tcards  state  arm-tick
-    [(weld (weld leave watch) tcards) state]
+    [:(weld leave watch mcards tcards) state]
   ::
       %set-tick
     =.  tick  interval.act
-    arm-tick
+    =^  cards  state  arm-tick
+    ::  a remote host keeps its own tick: it goes there too
+    =/  th  task-host
+    ?.  ?&(?=(^ th) !=(u.th our.bowl))  [cards state]
+    [(snoc cards (designate-card u.th %tick [%set-tick interval.act])) state]
   ::
   ::  clear every finished session we control, or only those idle longer
   ::  than older (by last activity, else start)
@@ -1361,6 +1440,15 @@
       `state
     [(weld ec [(emit-task [%snapshot new])]~) state]
   ::
+      %move
+    ::  a task moving here on a host change: only to a host, never a shell
+    ?.  =(task-host `our.bowl)  ~|('reins: not the task host' !!)
+    ?:  =(%shell agent.assignee.task.act)  ~|('reins: a task may not use the shell' !!)
+    ?:  (~(has by tasks) id.task.act)  `state          ::  a repeat
+    =/  t=task:reins  task.act(session ~)             ::  our loop starts it afresh
+    :_  state(tasks (~(put by tasks) id.t t))
+    [(emit-task [%snapshot t])]~
+  ::
       %prompt-now
     ::  host only: the loop and its sessions live here
     ?.  =(task-host `our.bowl)  ~|('reins: not the task host' !!)
@@ -1450,6 +1538,171 @@
   =/  deadline=@da  (add now.bowl u.tick)
   =/  wait=card  [%pass /tick %arvo %b %wait deadline]
   [(weld rest ~[wait (give-tick tick `deadline)]) state(tick-timer `deadline)]
+::  +designate-card: poke a ship we make (or unmake) task host; tag names
+::  the wire (be, down, tick) so its answer is told apart
+::
+++  designate-card
+  |=  [who=ship tag=@ta d=designate:reins]
+  ^-  card
+  :*  %pass  [%designate (scot %p who) tag ~]  %agent  [who %reins]
+      %poke  %reins-designate  !>(d)
+  ==
+::  +add-note: a task-host problem for the app, newest first, last 10
+::
+++  add-note
+  |=  note=@t
+  ^+  task-notes
+  (scag 10 `(list [@da @t])`[[now.bowl note] task-notes])
+::  +nack-text: a nack's first line
+::
+++  nack-text
+  |=  t=(unit tang)
+  ^-  tape
+  ?~  t  ""
+  ?~  u.t  "refused"
+  ~(ram re i.u.t)
+::  +move-tasks: on a host change the tasks move. a list we hold as host
+::  (or with no host) goes to a new remote once it agrees to host
+::  (+designated), each task kept in moves until the new host takes it
+::  (+moved). a remote's list, which we only mirror, is never promoted to
+::  ours as it stands (it would drive another ship's assignees unasked):
+::  it moves, each task added on the new host and then dropped from the
+::  old. a task that failed to leave us comes back when we host again.
+::
+++  move-tasks
+  |=  [old=(unit ship) new=(unit ship)]
+  ^-  (quip card _state)
+  =/  rem=?  ?~(old | !=(u.old our.bowl))
+  =/  from=(unit ship)  ?:(rem old ~)
+  =/  held=(list task:reins)  ~(val by tasks)
+  =/  all=(list [id=task-id:reins mv=task-move:reins])  ~(tap by moves)
+  ?~  new
+    ::  no host: a mirror goes, our own list stays
+    `?:(rem state(tasks ~) state)
+  ?.  =(u.new our.bowl)
+    ::  to a remote: every held task, and any of ours that failed to go
+    =/  retry=(list [task-id:reins task-move:reins])
+      %+  turn  all
+      |=  [id=task-id:reins mv=task-move:reins]
+      ?^  from.mv  [id mv]
+      [id mv(to u.new, why ~)]
+    =/  more=(list [task-id:reins task-move:reins])
+      %+  turn  held
+      |=  t=task:reins
+      [id.t [u.new from t(session ~) ~]]
+    `state(tasks ~, moves (~(gas by *(map task-id:reins task-move:reins)) (weld retry more)))
+  ::  to us: a remote's tasks become ours and are dropped there; ours that
+  ::  failed to go come back
+  =/  took=(list task:reins)
+    ?.  rem  held
+    (turn held |=(t=task:reins t(session ~)))
+  =/  back=(list task:reins)
+    %+  murn  all
+    |=  [id=task-id:reins mv=task-move:reins]
+    ?^(from.mv ~ `task.mv)
+  =/  kept=(map task-id:reins task:reins)
+    %-  ~(gas by *(map task-id:reins task:reins))
+    (turn (weld took back) |=(t=task:reins [id.t t]))
+  =/  drops=(list card)
+    ?~  from  ~
+    %+  turn  held
+    |=  t=task:reins
+    :*  %pass  [%move-drop (scot %uv id.t) ~]  %agent  [u.from %reins]
+        %poke  %reins-task  !>(`task-do:reins`[%delete id.t])
+    ==
+  ::  what is ours now is no longer on its way
+  =/  left=(list [task-id:reins task-move:reins])
+    (skip all |=([id=task-id:reins *] (~(has by kept) id)))
+  :-  drops
+  state(tasks kept, moves (~(gas by *(map task-id:reins task-move:reins)) left))
+::  +designated: a ship's answer to being made (or unmade) task host
+::
+++  designated
+  |=  [who=ship tag=@ta nack=(unit tang)]
+  ^-  (quip card _state)
+  ?^  nack
+    =/  what
+      ?+  tag  "take our tick"
+        %be    "be the task host"
+        %down  "stand down as task host"
+      ==
+    =/  why  (crip "{(scow %p who)} refused to {what} (an older desk?): {(nack-text nack)}")
+    %-  (slog leaf+"reins: {(trip why)}" ~)
+    =.  task-notes  (add-note why)
+    ?.  =(%be tag)  `state
+    ::  no host there: the tasks for it wait here, reported
+    :-  ~
+    %=  state
+      moves  (~(run by moves) |=(mv=task-move:reins ?.(&(=(to.mv who) ?=(~ why.mv)) mv mv(why `'the new host refused to host'))))
+    ==
+  ::  it hosts: send it the tasks waiting for it, if it is still our host
+  ?.  ?&(=(%be tag) =(task-host `who))  `state
+  :_  state
+  %+  murn  ~(val by moves)
+  |=  mv=task-move:reins
+  ?.  &(=(to.mv who) ?=(~ why.mv))  ~
+  :-  ~
+  :*  %pass  [%move (scot %uv id.task.mv) ~]  %agent  [who %reins]
+      %poke  %reins-task  !>(`task-do:reins`[%move task.mv])
+  ==
+::  +moved: the new host took a task (drop it from the old) or did not
+::
+++  moved
+  |=  [id=task-id:reins nack=(unit tang)]
+  ^-  (quip card _state)
+  =/  mv  (~(get by moves) id)
+  ?~  mv  `state
+  ?^  nack
+    =/  why  (crip "task '{(trip item.task.u.mv)}' was not moved to {(scow %p to.u.mv)}: {(nack-text nack)}")
+    %-  (slog leaf+"reins: {(trip why)}" ~)
+    `state(moves (~(put by moves) id u.mv(why `why)), task-notes (add-note why))
+  =.  moves  (~(del by moves) id)
+  ?~  from.u.mv  `state
+  :_  state
+  :~  :*  %pass  [%move-drop (scot %uv id) ~]  %agent  [u.from.u.mv %reins]
+          %poke  %reins-task  !>(`task-do:reins`[%delete id])
+  ==  ==
+::  +handle-designate: a controller makes us task host (keeping whether we
+::  were our own host already, so it cannot undo that), stands us down
+::  (only its own designation), or sets our tick
+::
+++  handle-designate
+  |=  [from=ship d=designate:reins]
+  ^-  (quip card _state)
+  ?-    -.d
+      %be-host
+    =/  own=?  ?&(=(task-host `our.bowl) ?=(~ designated-by))
+    =^  c1  state  become-host
+    =?  tick  ?=(^ tick.d)  tick.d
+    =.  designated-by  ?:(own ~ `from)
+    =^  c2  state  arm-tick
+    [(weld c1 c2) state]
+  ::
+      %stand-down
+    ?.  =(designated-by `from)  `state
+    =.  designated-by  ~
+    =.  task-host  ~
+    arm-tick
+  ::
+      %set-tick
+    ?.  =(task-host `our.bowl)  ~|('reins: not the task host' !!)
+    =.  tick  interval.d
+    arm-tick
+  ==
+::  +become-host: we host our own tasks; a list we only mirrored is
+::  dropped (its host keeps it), never adopted
+::
+++  become-host
+  ^-  (quip card _state)
+  =/  th  task-host
+  ?:  =(th `our.bowl)  `state
+  =/  leave=(list card)
+    ?~  th  ~
+    :~  [%pass [%tasks (scot %p u.th) ~] %agent [u.th %reins] %leave ~]
+        [%pass [%task-tick (scot %p u.th) ~] %agent [u.th %reins] %leave ~]
+    ==
+  =?  tasks  ?=(^ th)  ~
+  [leave state(task-host `our.bowl)]
 ::  +give-tick: tell our controllers our schedule (/task-tick)
 ::
 ++  give-tick

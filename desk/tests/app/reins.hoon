@@ -25,6 +25,7 @@
 /=  inventory-mark  /mar/reins/inventory
 /=  task-update-mark  /mar/reins/task-update
 /=  update-mark  /mar/reins/update
+/=  designate-mark  /mar/reins/designate
 |%
 ::  state-2-replica: structural copy of app/reins.hoon's state-2 (its mold is
 ::  internal), built here and fed to +on-load via the soft-cast path.
@@ -128,8 +129,32 @@
       own=host-report:sur
       reports=(map ship host-report:sur)
   ==
+::  state-8-replica: state-8 adds who designated us task host, tasks on
+::  their way to a new host, and task-host problems (v0.2.14)
++$  state-8-replica
+  $:  %8
+      designated-by=(unit ship)
+      moves=(map task-id:sur task-move:sur)
+      task-notes=(list [at=@da note=@t])
+      versions=(map ship version-info:sur)
+      health=(map ship health:sur)
+      meta=(map sid:sur sess-meta:sur)
+      allow=(set ship)
+      harness=?(%up %down)
+      inventory=(list agent-desc:sur)
+      hosted=(map sid:sur session:sur)
+      devices=(map ship device:sur)
+      mirrored=(map sid:sur session:sur)
+      pending=(map @uv [ship=ship sid=(unit sid:sur) deadline=@da])
+      task-host=(unit ship)
+      tick=(unit @dr)
+      tasks=(map task-id:sur task:sur)
+      tick-timer=(unit @da)
+      own=host-report:sur
+      reports=(map ship host-report:sur)
+  ==
 ::  the agent's current state
-+$  state-now  state-7-replica
++$  state-now  state-8-replica
 ::  state-3-replica: state-3 as it was stored, with the old project shape.
 +$  state-3-replica
   $:  %3
@@ -2344,4 +2369,250 @@
     (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid chunk)])
   ;<  sav=vase  bind:m  get-save
   (ex-equal !>(&) !>((log-holds-secret log:(~(got by hosted:(saved sav)) s-sid))))
+::  remote task-host designation and task moves (v0.2.14)
+::
+++  test-designate-mark-default-sample-validates
+  =/  vale  noun:~(grab designate-mark *designate:sur)
+  ;:  weld
+    (expect-eq:test !>(*designate:sur) !>($:vale))
+    (expect-eq:test !>(`designate:sur`[%stand-down ~]) !>((vale [%stand-down ~])))
+    (expect-eq:test !>(%.n) !>(-:(mule |.((vale 42)))))
+  ==
+::  the pokes among cards: [wire ship mark noun]
+++  pokes
+  |=  caz=(list card)
+  ^-  (list [wire ship @tas *])
+  %+  murn  caz
+  |=  c=card
+  ?.  ?=([%pass * %agent [@ %reins] %poke *] c)  ~
+  `[p.c ship.q.c p.cage.task.q.c q.q.cage.task.q.c]
+++  designates
+  |=  [caz=(list card) who=ship]
+  ^-  (list designate:sur)
+  %+  murn  (pokes caz)
+  |=  [* s=ship m=@tas n=*]
+  ?.  &(=(who s) =(%reins-designate m))  ~
+  `;;(designate:sur n)
+++  task-pokes
+  |=  [caz=(list card) who=ship]
+  ^-  (list task-do:sur)
+  %+  murn  (pokes caz)
+  |=  [* s=ship m=@tas n=*]
+  ?.  &(=(who s) =(%reins-task m))  ~
+  `;;(task-do:sur n)
+++  task-host-json
+  |=  res=(unit (unit cage))
+  (json-obj res)
+++  unmoved-count
+  |=  res=(unit (unit cage))
+  ^-  @ud
+  =/  u  (~(get by (json-obj res)) 'unmoved')
+  ?.  ?=([~ %a *] u)  0
+  (lent p.u.u)
+++  problems-count
+  |=  res=(unit (unit cage))
+  ^-  @ud
+  =/  u  (~(get by (json-obj res)) 'problems')
+  ?.  ?=([~ %a *] u)  0
+  (lent p.u.u)
+::  a state 7 value loads as state 8 with nothing designated or moving
+++  test-load-7-becomes-8
+  =/  st7=state-7-replica
+    :*  %7  ~  ~  ~  ~  %up  ~  ~  ~
+        ~  ~  `~zod  `~m5  ~  ~  *host-report:sur  ~
+    ==
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(st7))
+  ;<  sav=vase  bind:m  get-save
+  =/  st  (saved sav)
+  ;<  ~  bind:m  (ex-equal !>(`(unit ship)`~) !>(designated-by.st))
+  ;<  ~  bind:m  (ex-equal !>(0) !>(~(wyt by moves.st)))
+  (ex-equal !>(`(unit ship)``~zod) !>(task-host.st))
+::  A1, the designated ship: an allowed controller makes it its own host
+++  test-a-designated-ship-becomes-its-own-host
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~nec]))
+  ;<  =bowl  bind:m  get-bowl
+  ;<  *  bind:m  ((do-as ~nec) (do-poke %reins-designate !>(`designate:sur`[%be-host `~m5])))
+  ;<  ~  bind:m  (set-src ~zod)
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/task-host)
+  =/  o  (json-obj res)
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``s+'~zod') !>((~(get by o) 'host')))
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``s+'~m5') !>((~(get by o) 'tick')))
+  ;<  ~  bind:m
+    (ex-equal !>(`(unit json)``(numb:enjs:format (da-unix:lib (add now.bowl ~m5)))) !>((~(get by o) 'nextTick')))
+  (ex-equal !>(`(unit json)``s+'~nec') !>((~(get by o) 'designatedBy')))
+::  only an allowed ship may designate
+++  test-designation-needs-allow
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  (ex-fail ((do-as ~bus) (do-poke %reins-designate !>(`designate:sur`[%be-host `~m5]))))
+::  standing down undoes only a designation the asker made
+++  test-stand-down-undoes-only-its-own-designation
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~nec]))
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~bus]))
+  ;<  *  bind:m  ((do-as ~nec) (do-poke %reins-designate !>(`designate:sur`[%be-host `~m5])))
+  ;<  *  bind:m  ((do-as ~bus) (do-poke %reins-designate !>(`designate:sur`[%stand-down ~])))
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(`(unit ship)``~zod) !>(task-host:(saved sav)))
+  ;<  *  bind:m  ((do-as ~nec) (do-poke %reins-designate !>(`designate:sur`[%stand-down ~])))
+  ;<  sav2=vase  bind:m  get-save
+  (ex-equal !>(`(unit ship)`~) !>(task-host:(saved sav2)))
+::  a ship that was its own host before stays so when the designator leaves
+++  test-a-self-host-is-not-clobbered
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~nec]))
+  ;<  *  bind:m  ((do-as ~nec) (do-poke %reins-designate !>(`designate:sur`[%be-host `~m5])))
+  ;<  *  bind:m  ((do-as ~nec) (do-poke %reins-designate !>(`designate:sur`[%stand-down ~])))
+  ;<  sav=vase  bind:m  get-save
+  =/  st  (saved sav)
+  ;<  ~  bind:m  (ex-equal !>(`(unit ship)``~zod) !>(task-host.st))
+  ;<  ~  bind:m  (ex-equal !>(1) !>(~(wyt by tasks.st)))
+  (ex-equal !>(`(unit @dr)``~m5) !>(tick.st))
+::  a forwarded tick applies on a host, and is refused elsewhere
+++  test-a-forwarded-tick-needs-a-host
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~nec]))
+  ;<  ~  bind:m  (ex-fail ((do-as ~nec) (do-poke %reins-designate !>(`designate:sur`[%set-tick `~m5]))))
+  ;<  *  bind:m  ((do-as ~nec) (do-poke %reins-designate !>(`designate:sur`[%be-host ~])))
+  ;<  *  bind:m  ((do-as ~nec) (do-poke %reins-designate !>(`designate:sur`[%set-tick `~h1])))
+  ;<  sav=vase  bind:m  get-save
+  (ex-equal !>(`(unit @dr)``~h1) !>(tick:(saved sav)))
+::  A1, the controller: designating a remote host tells it, with our tick
+++  test-designating-a-remote-host-tells-it
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %reins-admin !>(`admin:sur`[%set-tick `~m5]))
+  ;<  caz=(list card)  bind:m  (do-poke %reins-admin !>(`admin:sur`[%set-task-host `~nec]))
+  ;<  ~  bind:m  (ex-equal !>(`(list designate:sur)`~[[%be-host `~m5]]) !>((designates caz ~nec)))
+  ::  a tick set while the host is remote goes to it
+  ;<  caz2=(list card)  bind:m  (do-poke %reins-admin !>(`admin:sur`[%set-tick `~h1]))
+  (ex-equal !>(`(list designate:sur)`~[[%set-tick `~h1]]) !>((designates caz2 ~nec)))
+::  a refused designation (an older desk) is logged and shown
+++  test-a-refused-designation-is-shown
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %reins-admin !>(`admin:sur`[%set-task-host `~nec]))
+  ;<  *  bind:m  (do-agent /designate/~nec/be [~nec %reins] %poke-ack `[leaf+"no such mark"]~)
+  ;<  ~  bind:m  (set-src ~zod)
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/task-host)
+  (ex-equal !>(1) !>((problems-count res)))
+::  moving the host off a remote it designated asks that remote to stand down
+++  test-moving-off-a-remote-stands-it-down
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %reins-admin !>(`admin:sur`[%set-task-host `~nec]))
+  ;<  caz=(list card)  bind:m  (do-poke %reins-admin !>(`admin:sur`[%set-task-host `~bus]))
+  ;<  ~  bind:m  (ex-equal !>(`(list designate:sur)`~[[%stand-down ~]]) !>((designates caz ~nec)))
+  ;<  caz2=(list card)  bind:m  (do-poke %reins-admin !>(`admin:sur`[%set-task-host ~]))
+  (ex-equal !>(`(list designate:sur)`~[[%stand-down ~]]) !>((designates caz2 ~bus)))
+::  A2: our tasks move to the new host once it has agreed to host
+++  test-our-tasks-move-to-a-new-remote-host
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  caz=(list card)  bind:m  (do-poke %reins-admin !>(`admin:sur`[%set-task-host `~nec]))
+  ;<  ~  bind:m  (ex-equal !>(0) !>((lent (task-pokes caz ~nec))))
+  ;<  caz2=(list card)  bind:m  (do-agent /designate/~nec/be [~nec %reins] %poke-ack ~)
+  =/  tp  (task-pokes caz2 ~nec)
+  ?>  ?=(^ tp)
+  ?>  ?=(%move -.i.tp)
+  ;<  ~  bind:m  (ex-equal !>(1) !>((lent tp)))
+  ;<  ~  bind:m  (ex-equal !>(`@t`'do the thing') !>(item.task.i.tp))
+  ;<  ~  bind:m  (ex-equal !>(`(unit sid:sur)`~) !>(session.task.i.tp))
+  ;<  ~  bind:m  (set-src ~zod)
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/task-host)
+  ;<  ~  bind:m  (ex-equal !>(1) !>((unmoved-count res)))
+  ;<  *  bind:m  (do-agent /move/0v1 [~nec %reins] %poke-ack ~)
+  ;<  ~  bind:m  (set-src ~zod)
+  ;<  res2=(unit (unit cage))  bind:m  (get-peek /x/task-host)
+  (ex-equal !>(0) !>((unmoved-count res2)))
+::  a refused move leaves the task reported, and back home it is ours again
+++  test-a-refused-move-is-kept-and-comes-back
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m  (do-poke %reins-admin !>(`admin:sur`[%set-task-host `~nec]))
+  ;<  *  bind:m  (do-agent /designate/~nec/be [~nec %reins] %poke-ack ~)
+  ;<  *  bind:m  (do-agent /move/0v1 [~nec %reins] %poke-ack `[leaf+"nope"]~)
+  ;<  ~  bind:m  (set-src ~zod)
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/task-host)
+  ;<  ~  bind:m  (ex-equal !>(1) !>((unmoved-count res)))
+  ;<  ~  bind:m  (ex-equal !>(1) !>((problems-count res)))
+  ;<  *  bind:m  (do-poke %reins-admin !>(`admin:sur`[%set-task-host `~zod]))
+  ;<  sav=vase  bind:m  get-save
+  =/  st  (saved sav)
+  ;<  ~  bind:m  (ex-equal !>(1) !>(~(wyt by tasks.st)))
+  (ex-equal !>(0) !>(~(wyt by moves.st)))
+::  a refused designation sends no moves; the tasks wait, reported
+++  test-a-refused-designation-moves-nothing
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m  (do-poke %reins-admin !>(`admin:sur`[%set-task-host `~nec]))
+  ;<  caz=(list card)  bind:m  (do-agent /designate/~nec/be [~nec %reins] %poke-ack `[leaf+"no"]~)
+  ;<  ~  bind:m  (ex-equal !>(0) !>((lent (task-pokes caz ~nec))))
+  ;<  ~  bind:m  (set-src ~zod)
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/task-host)
+  (ex-equal !>(1) !>((unmoved-count res)))
+::  from a remote host to us: we take its list, and it drops each task
+++  test-tasks-move-from-a-remote-host-to-us
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~nec)))
+  ;<  caz=(list card)  bind:m  (do-poke %reins-admin !>(`admin:sur`[%set-task-host `~zod]))
+  ;<  ~  bind:m  (ex-equal !>(`(list task-do:sur)`~[[%delete `@uv`0v1]]) !>((task-pokes caz ~nec)))
+  ;<  sav=vase  bind:m  get-save
+  =/  st  (saved sav)
+  ;<  ~  bind:m  (ex-equal !>(1) !>(~(wyt by tasks.st)))
+  ::  it is ours now, and unbound: our loop starts its session afresh
+  (ex-equal !>(`(unit sid:sur)`~) !>(session:(~(got by tasks.st) `@uv`0v1)))
+::  from one remote host to another: added there, then dropped here
+++  test-tasks-move-between-remote-hosts
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~nec)))
+  ;<  caz=(list card)  bind:m  (do-poke %reins-admin !>(`admin:sur`[%set-task-host `~bus]))
+  ;<  ~  bind:m  (ex-equal !>(0) !>((lent (task-pokes caz ~nec))))
+  ;<  caz2=(list card)  bind:m  (do-agent /designate/~bus/be [~bus %reins] %poke-ack ~)
+  ;<  ~  bind:m  (ex-equal !>(1) !>((lent (task-pokes caz2 ~bus))))
+  ;<  caz3=(list card)  bind:m  (do-agent /move/0v1 [~bus %reins] %poke-ack ~)
+  (ex-equal !>(`(list task-do:sur)`~[[%delete `@uv`0v1]]) !>((task-pokes caz3 ~nec)))
+::  the new host takes a moved task only as a host, never for the shell
+++  test-a-moved-task-lands-only-on-a-host
+  =/  t  a-task
+  =/  bound  t(session `s-sid)
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~nec]))
+  ;<  ~  bind:m  (ex-fail ((do-as ~nec) (do-poke %reins-task !>(`task-do:sur`[%move bound]))))
+  ;<  *  bind:m  ((do-as ~nec) (do-poke %reins-designate !>(`designate:sur`[%be-host ~])))
+  ;<  *  bind:m  ((do-as ~nec) (do-poke %reins-task !>(`task-do:sur`[%move bound])))
+  ;<  ~  bind:m  (ex-fail ((do-as ~nec) (do-poke %reins-task !>(`task-do:sur`[%move t(id `@uv`0v2, assignee [~zod ~.shell ''])]))))
+  ;<  sav=vase  bind:m  get-save
+  =/  st  (saved sav)
+  ;<  ~  bind:m  (ex-equal !>(1) !>(~(wyt by tasks.st)))
+  (ex-equal !>(`(unit sid:sur)`~) !>(session:(~(got by tasks.st) `@uv`0v1)))
 --
