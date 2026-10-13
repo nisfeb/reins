@@ -108,7 +108,10 @@ export class Harness {
   }
   inventoryChanged(): void {
     if (this.invTimer) return;
-    this.invTimer = setTimeout(() => { this.invTimer = null; void this.refreshInventory(); }, 5_000);
+    this.invTimer = setTimeout(() => {
+      this.invTimer = null;
+      this.refreshInventory().catch(e => console.error(`[harness] inventory refresh: ${e}`));
+    }, 5_000);
     this.invTimer.unref();
   }
 
@@ -245,7 +248,10 @@ export class Harness {
           const model = req.images.length ? null : modelCommand(req.text);
           // "/override-cap": this session may go past its cost caps
           if (!req.images.length && req.text.trim() === '/override-cap') {
-            if (live.session.overrideCap) return live.session.overrideCap();
+            if (live.session.overrideCap) {
+              this.kept.update(key, k => { k.opts.overrideCap = true; });   // a resume keeps it
+              return live.session.overrideCap();
+            }
             return this.client.sendEvent({ type: 'output', sid: req.sid, content: JSON.stringify({ text: 'this agent has no cost cap' }) });
           }
           if (model && 'note' in model) return this.client.sendEvent({ type: 'output', sid: req.sid, content: model.note });

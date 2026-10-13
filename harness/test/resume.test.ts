@@ -248,3 +248,17 @@ test('kept sessions live in their own file; the client logins in sessions.json s
   // once its own file exists, the legacy file is not read again
   assert.equal(new KeptSessions(own, legacy).all().length, 2);
 });
+
+test('an override of the cost cap is kept for a resume', async () => {
+  const { d, started } = claudeLike();
+  const file = join(stateDir(), 'harness-sessions.json');
+  const { ship, harness } = await harnessWith({ ...d, start: (...a: any[]) => {
+    const s: any = (d.start as any)(...a); s.overrideCap = () => {}; return s; } } as any, file);
+  ship.sendReq('r1', { action: 'start', sid, agentId: 'claude-code', cwd: '/w', opts: '{}' });
+  await sleep(60);
+  ship.sendReq('r2', { action: 'send', sid, text: '/override-cap' });
+  await sleep(60);
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).sessions[0].opts.overrideCap, true);
+  assert.equal(started.length, 1);
+  await harness.stop(); await ship.close();
+});

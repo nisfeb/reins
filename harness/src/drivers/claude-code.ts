@@ -157,6 +157,9 @@ class ClaudeCodeSession implements DriverSession {
           this.emitUsage(message);
           this.events.emit('status', { status: 'running',
             detail: ok ? 'turn done' : `turn failed: ${message.subtype}` });
+          // the next queued turn, now that this one's spend is counted
+          this.turning = false;
+          this.release();
           void this.reportPlanUsage(response, account.id);
         }
       }
@@ -218,7 +221,7 @@ class ClaudeCodeSession implements DriverSession {
     // the caps: this turn's spend counts toward the session's and the day's
     if (this.caps && this.spend) {
       for (const note of this.caps.afterTurn(this.spend, usage.costUsd ?? 0,
-        usage.inputTokens + usage.outputTokens + usage.cacheRead)) {
+        usage.inputTokens + usage.outputTokens + usage.cacheRead + n(u.cache_creation_input_tokens))) {
         this.events.emit('output', { content: JSON.stringify({ note }) });
       }
     }
@@ -264,24 +267,35 @@ class ClaudeCodeSession implements DriverSession {
     });
   }
 
-  send(text: string, images: Image[] = []): void {
-    // over a cap: this turn is refused (a running one goes on), with a way past it
+  // With caps, turns go to the SDK one at a time, each checked against the
+  // caps when its turn comes, so sends queued behind a running turn cannot
+  // slip past a cap reached by it. A refusal is a note only.
+  private waiting: SDKUserMessage[] = [];
+  private turning = false;
+  private refuse(): boolean {
     const refused = this.caps && this.spend ? this.caps.refusal(this.spend) : null;
-    if (refused) {
-      this.events.emit('output', { content: JSON.stringify({ note: refused, action: 'override-cap' }) });
-      this.events.emit('status', { status: 'running', detail: `turn refused: ${refused.split(' (')[0]}` });
-      return;
+    if (refused) this.events.emit('output', { content: JSON.stringify({ note: refused, action: 'override-cap' }) });
+    return refused !== null;
+  }
+  private release(): void {
+    while (!this.turning && this.waiting.length) {
+      const next = this.waiting.shift()!;
+      if (this.refuse()) continue;
+      this.turning = true;
+      this.input.push(next);
     }
+  }
+
+  send(text: string, images: Image[] = []): void {
     const body = !this.firstSent && this.preamble ? `${this.preamble}\n\n${text}` : text;
     this.firstSent = true;
     // a turn may be images only: no empty text block then
     const content: any[] = [...(body ? [{ type: 'text', text: body }] : []),
       ...images.map(i => ({ type: 'image', source: { type: 'base64', media_type: i.mime, data: i.data } }))];
-    this.input.push({
-      type: 'user',
-      message: { role: 'user', content },
-      parent_tool_use_id: null,
-    });
+    const msg: SDKUserMessage = { type: 'user', message: { role: 'user', content }, parent_tool_use_id: null };
+    if (!this.spend) { this.input.push(msg); return; }
+    this.waiting.push(msg);
+    this.release();
   }
 
   answerPermission(answer: string, verdict: 'allow' | 'deny'): void {
@@ -325,6 +339,7 @@ class ClaudeCodeSession implements DriverSession {
     }
     this.spend.overridden = true;
     this.events.emit('output', { content: JSON.stringify({ note: 'cost cap overridden for this session' }) });
+    this.release();
   }
 
   setModel(model: string): void {
