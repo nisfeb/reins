@@ -953,11 +953,14 @@ private fun GlyphButton(glyph: androidx.compose.ui.graphics.vector.ImageVector, 
     }
 }
 
-/** What a queued message's chip says: its text, and its images if any. */
-fun queuedLabel(m: io.nisfeb.reins.reins.QueuedMsg): String = when (m.images) {
-    0 -> m.text
-    1 -> if (m.text.isEmpty()) "1 image" else "${m.text} · 1 image"
-    else -> if (m.text.isEmpty()) "${m.images} images" else "${m.text} · ${m.images} images"
+/** What a queued message's chip says: its text, its images if any, and whether its host never answered. */
+fun queuedLabel(m: io.nisfeb.reins.reins.QueuedMsg): String {
+    val base = when (m.images) {
+        0 -> m.text
+        1 -> if (m.text.isEmpty()) "1 image" else "${m.text} · 1 image"
+        else -> if (m.text.isEmpty()) "${m.images} images" else "${m.text} · ${m.images} images"
+    }
+    return if (m.held) "$base · no answer from host; tap send now or delete" else base
 }
 
 /**
@@ -1004,7 +1007,7 @@ private fun QueueChips(
                     TextButton(onClick = { editing = null }) { Text("Cancel", color = TermDim) }
                 } else {
                     Text(
-                        queuedLabel(m), color = TermDim, style = MaterialTheme.typography.bodySmall, maxLines = 2,
+                        queuedLabel(m), color = if (m.held) TermWarn else TermDim, style = MaterialTheme.typography.bodySmall, maxLines = 3,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f).clickable { editing = m.id; draft = m.text }
                             .padding(vertical = 4.dp),

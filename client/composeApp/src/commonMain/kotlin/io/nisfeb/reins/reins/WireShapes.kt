@@ -521,9 +521,11 @@ fun cleanupOpts(name: String): String = buildJsonObject {
  * A message waiting on our ship for its session's turn; [images] is a
  * count. [cid] is the sending client's own id for it; [sending] marks the
  * one handed to its host and not yet acked (it can no longer be changed).
+ * [held]: its host gave no answer, so it may have landed; it waits for
+ * the host, or for the user to send it now or delete it.
  */
 data class QueuedMsg(val id: String, val text: String, val images: Int, val at: Long,
-                     val cid: String = "", val sending: Boolean = false)
+                     val cid: String = "", val sending: Boolean = false, val held: Boolean = false)
 
 private fun queueBody(action: String, sid: Sid, rest: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit): JsonObject =
     buildJsonObject {
@@ -562,6 +564,6 @@ fun parseQueue(el: JsonElement): Pair<Sid, List<QueuedMsg>>? {
         val m = e.obj() ?: return@mapNotNull null
         QueuedMsg(m["id"].asStr() ?: return@mapNotNull null, m["text"].asStr() ?: return@mapNotNull null,
             m["images"].asLong()?.toInt() ?: 0, m["at"].asLong() ?: 0,
-            m["cid"].asStr() ?: "", m["sending"].asBool() ?: false)
+            m["cid"].asStr() ?: "", m["sending"].asBool() ?: false, m["held"].asBool() ?: false)
     }
 }

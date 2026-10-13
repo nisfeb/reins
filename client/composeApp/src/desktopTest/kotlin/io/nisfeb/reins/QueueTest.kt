@@ -287,4 +287,23 @@ class QueueTest {
         onNodeWithContentDescription("Queued message 1 menu").assertDoesNotExist()
         onNodeWithContentDescription("Queued message 2 menu").assertExists()
     }
+
+    @Test
+    fun aMessageItsHostNeverAnsweredSaysSo() = runComposeUiTest {
+        val j = Json.parseToJsonElement("""{"sid":$sidJson,"queue":[{"id":"0v1","text":"first","images":0,"at":1,"held":true}]}""")
+        val held = parseQueue(j)!!.second
+        assertEquals(listOf(QueuedMsg("0v1", "first", 0, 1, held = true)), held)
+        val did = mutableListOf<String>()
+        setContent {
+            SessionScreen(
+                title = "t", state = SessionUiState(), onSend = {}, onAnswerPermission = { _, _ -> },
+                onEnd = {}, onBack = {}, queued = held,
+                onSendQueuedNow = { did.add("now $it") }, onDeleteQueued = { did.add("delete $it") },
+            )
+        }
+        onNodeWithText("first · no answer from host; tap send now or delete").assertExists()
+        onNodeWithContentDescription("Queued message 1 menu").performClick()
+        onNodeWithText("Send now").performClick()
+        assertEquals(listOf("now 0v1"), did)
+    }
 }
