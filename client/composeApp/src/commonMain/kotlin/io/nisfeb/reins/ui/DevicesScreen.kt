@@ -17,7 +17,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -103,13 +109,24 @@ fun DevicesScreen(
         topBar = {
             TopAppBar(
                 title = { ReinsLogo() },
+                modifier = Modifier.testTag("homeTopBar"),
                 actions = {
-                    TextButton(onClick = onNewSession) { Text("New session") }
-                    TextButton(onClick = onOpenTasks) { Text("Tasks") }
-                    onOpenAlerts?.let { TextButton(onClick = it) { Text("Alerts") } }
-                    onOpenTheme?.let { TextButton(onClick = it) { Text("Theme") } }
-                    TextButton(onClick = { onRefresh(); onRefreshSessions() }) { Text("Refresh") }
-                    TextButton(onClick = onLogout) { Text("Logout") }
+                    BarIcon(PlusGlyph, "New session", onNewSession)
+                    BarIcon(ChecklistGlyph, "Tasks", onOpenTasks)
+                    BarIcon(RefreshGlyph, "Refresh") { onRefresh(); onRefreshSessions() }
+                    var menuOpen by remember { mutableStateOf(false) }
+                    Box {
+                        BarIcon(SettingsGlyph, "Settings") { menuOpen = true }
+                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            onOpenTheme?.let { open ->
+                                DropdownMenuItem(text = { Text("Theme") }, onClick = { menuOpen = false; open() })
+                            }
+                            onOpenAlerts?.let { open ->
+                                DropdownMenuItem(text = { Text("Alerts") }, onClick = { menuOpen = false; open() })
+                            }
+                            DropdownMenuItem(text = { Text("Logout") }, onClick = { menuOpen = false; onLogout() })
+                        }
+                    }
                 },
             )
         },
@@ -249,6 +266,14 @@ private fun MachineCard(
                 )
             }
         }
+    }
+}
+
+/** An icon-only top bar action, tinted onSurface and named for screen readers. */
+@Composable
+private fun BarIcon(glyph: ImageVector, label: String, onClick: () -> Unit) {
+    IconButton(onClick = onClick, modifier = Modifier.semantics { contentDescription = label }) {
+        Icon(glyph, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface)
     }
 }
 
