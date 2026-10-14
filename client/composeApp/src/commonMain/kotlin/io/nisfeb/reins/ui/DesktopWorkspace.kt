@@ -29,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -326,19 +327,26 @@ private fun WorkspacePanes(
     pane: @Composable (Sid) -> Unit,
 ) {
     when (node) {
-        is Leaf -> PaneFrame(
-            project = projectOf(node.sid),
-            title = titleOf(node.sid),
-            focused = focused == node.sid,
-            waiting = waiting(node.sid),
-            onFocus = { onFocus(node.sid) },
-            onSplit = { onSplit(node.sid, it) },
-            onClose = { onClose(node.sid) },
-            onBounds = { paneBounds[node.sid] = it },
-            // dropped on another pane's rect: swap the two sessions
-            onDrop = { pt -> paneBounds.entries.firstOrNull { it.value.contains(pt) }?.key
-                ?.let { t -> if (t != node.sid) onSwap(node.sid, t) } },
-        ) { paneState.SaveableStateProvider(node.sid.key) { pane(node.sid) } }
+        // key by sid so a pane's composition identity follows its session, not
+        // its position in the tree. Without this, switching tabs or splitting
+        // reuses the slot in place and the previous session's remembered state
+        // (the composer, its optimistic "sending" echoes) bleeds onto whatever
+        // session now sits at that position, crossing sends between panes.
+        is Leaf -> key(node.sid) {
+            PaneFrame(
+                project = projectOf(node.sid),
+                title = titleOf(node.sid),
+                focused = focused == node.sid,
+                waiting = waiting(node.sid),
+                onFocus = { onFocus(node.sid) },
+                onSplit = { onSplit(node.sid, it) },
+                onClose = { onClose(node.sid) },
+                onBounds = { paneBounds[node.sid] = it },
+                // dropped on another pane's rect: swap the two sessions
+                onDrop = { pt -> paneBounds.entries.firstOrNull { it.value.contains(pt) }?.key
+                    ?.let { t -> if (t != node.sid) onSwap(node.sid, t) } },
+            ) { paneState.SaveableStateProvider(node.sid.key) { pane(node.sid) } }
+        }
         is Split -> {
             val sideBySide = node.dir == SplitDir.Vertical
             val ratio by rememberUpdatedState(node.ratio)
