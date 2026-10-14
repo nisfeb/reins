@@ -467,8 +467,15 @@ export class Harness {
     session.events.on('usage', ({ account, info }: { account: string; info: RateLimitInfo }) =>
       this.reporter.recordUsage(account, info));
     session.events.on('status',
-      ({ status, detail }: { status: 'running' | 'done' | 'failed' | 'killed'; detail: string }) => {
+      ({ status, detail, attention }:
+        { status: 'running' | 'done' | 'failed' | 'killed'; detail: string; attention?: string }) => {
         const terminal = status === 'done' || status === 'failed' || status === 'killed';
+        // F3: a needs-attention status just carries the reason (or '' to clear);
+        // forward it additively and do nothing else — it is not a turn boundary
+        if (attention !== undefined) {
+          this.client.sendEvent({ type: 'status', sid, status, detail, attention });
+          return;
+        }
         if (!terminal) this.stir(key);
         // a graceful stop ends kept sessions quietly: they come back on start
         // (idle: no turn of theirs is in flight any more)

@@ -212,7 +212,10 @@
     ::  git (F2) is optional: an older harness omits it. a malformed git
     ::  object is dropped, not fatal
     =/  git  (de-git-state (fall (~(get by m) 'git') ~))
-    `[%status (need s) u.sta (fall (so-at m 'detail') '') git]
+    ::  attention (F3) is optional too: the reason to set, or '' to clear.
+    ::  an older harness omits the field entirely (unit stays ~)
+    =/  att  (so-at m 'attention')
+    `[%status (need s) u.sta (fall (so-at m 'detail') '') git att]
   ::
       %'error'
     `[%error (fall (so-at m 'reqId') '') (fall (so-at m 'msg') '')]
@@ -1591,6 +1594,7 @@
           m=(unit sess-meta:reins)
           sp=(unit sess-spend:reins)
           gi=(unit git-state:reins)
+          na=(unit @t)
       ==
   ^-  json
   =/  mt=sess-meta:reins  (fall m [*@t *@t *@t *@t created.s *@t])
@@ -1630,5 +1634,12 @@
       ::  it or the cwd is not a git work tree
       :-  'git'
       ?~(gi ~ (en-git-state u.gi))
+      ::  needs-attention (F3): the session is raising its hand. an object with
+      ::  a reason (explicit from the agent, or derived: "turn failed" /
+      ::  "queued message undelivered"), or null when nothing is warranted.
+      ::  additive: an older desk omits it and the client tolerates absence
+      :-  'needsAttention'
+      ?~  na  ~
+      (pairs:enjs:format ~[['reason' s+u.na]])
   ==
 --

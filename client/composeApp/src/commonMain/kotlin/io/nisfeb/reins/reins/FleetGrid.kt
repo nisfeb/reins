@@ -24,6 +24,8 @@ data class FleetRow(
     val git: String = "",
     /** The P1 activity label when the session's log is loaded; null otherwise. */
     val activity: String? = null,
+    /** The session's needs-attention reason (F3); null when none is warranted. Drives a loud marker. */
+    val needsAttention: String? = null,
 )
 
 /** A machine's rows for the grid: its ship and that host's sessions, in display order. */
@@ -67,6 +69,7 @@ fun fleetRows(
                         spend = s.spend.label(),
                         git = s.git?.label() ?: "",
                         activity = activity(s.sid),
+                        needsAttention = s.needsAttention,
                     )
                 },
             )

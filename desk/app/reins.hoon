@@ -333,6 +333,13 @@
 ::  reported it on a %status event. not saved: the harness re-reports it each
 ::  turn, so a reload need not keep it.
 =|  git-state=(map sid:reins git-state:reins)
+::  each hosted session's explicit needs-attention reason (F3), the agent's own
+::  hand-raise via [needs-attention: ...] in its output, as the harness last
+::  reported it on a %status event. cleared on the session's next turn start.
+::  not saved: it reflects the current situation, recomputed each render, and
+::  the harness re-raises if still warranted. the derived parts (a failed/killed
+::  last turn, an undelivered queued message) need no storage at all.
+=|  attention=(map sid:reins @t)
 =|  state-12
 =*  state  -
 ^-  agent:gall
@@ -640,6 +647,7 @@
       (~(get by meta) sid.s)
       (~(get by spend) sid.s)
       (~(get by git-state) sid.s)
+      (needs-of:hc sid.s)
     ==
   ::
       [%x %queue ~]
@@ -1058,9 +1066,10 @@
         [%reins *]
       =/  txt  ((soft @t) +.pay)
       ?~  txt  ((slog 'reins: non-cord lick payload' ~) `this)
-      =+  [cards st gs]=(handle-harness:hc u.txt)
+      =+  [cards st gs at]=(handle-harness:hc u.txt)
       =.  state  st
       =.  git-state  gs
+      =.  attention  at
       [cards this]
     ==
   ?:  ?=([%timeout @ ~] wire)
@@ -1309,20 +1318,28 @@
 ::
 ++  handle-harness
   |=  txt=@t
-  ^-  [(list card) _state _git-state]
+  ^-  [(list card) _state _git-state _attention]
   =/  env  (de-env:lib txt)
-  ?~  env  ((slog 'reins: bad harness envelope' ~) [~ state git-state])
+  ?~  env  ((slog 'reins: bad harness envelope' ~) [~ state git-state attention])
   ?.  =(1 v.u.env)
-    ((slog 'reins: unsupported envelope version' ~) [~ state git-state])
-  ?.  =('event' kind.u.env)  [~ state git-state]
+    ((slog 'reins: unsupported envelope version' ~) [~ state git-state attention])
+  ?.  =('event' kind.u.env)  [~ state git-state attention]
   =/  hev  (de-h-event:lib body.u.env)
-  ?~  hev  ((slog 'reins: bad harness event' ~) [~ state git-state])
+  ?~  hev  ((slog 'reins: bad harness event' ~) [~ state git-state attention])
   ::  F2: a %status event may carry the cwd git state; record it transiently
   ::  keyed by sid, but only for a session we host. an older harness omits it
   =?  git-state  ?=([%status *] u.hev)
     ?~  git.u.hev  git-state
     ?.  (~(has by hosted) sid.u.hev)  git-state
     (~(put by git-state) sid.u.hev u.git.u.hev)
+  ::  F3: a %status event may carry an explicit needs-attention reason — set it
+  ::  when non-empty, clear it (a turn started) when ''. only for a session we
+  ::  host. an older harness omits the field entirely (unit stays ~)
+  =?  attention  ?=([%status *] u.hev)
+    ?~  attention.u.hev  attention
+    ?.  (~(has by hosted) sid.u.hev)  attention
+    ?:  =('' u.attention.u.hev)  (~(del by attention) sid.u.hev)
+    (~(put by attention) sid.u.hev u.attention.u.hev)
   =^  cards=(list card)  state
     ^-  (quip card _state)
     ?-    -.u.hev
@@ -1386,7 +1403,7 @@
     ?~  hl  ~
     [%give %fact ~[/health] %reins-health !>(u.hl)]~
     ==
-  [cards state git-state]
+  [cards state git-state attention]
 ::  +handle-admin: local admin poke — controller-side cluster management
 ::
 ++  handle-admin
@@ -1757,6 +1774,20 @@
   ?~  d  ~
   ?.  lost.u.d  ~
   `id.queued.u.d
+::  +needs-of: a session's needs-attention reason (F3), or ~ when none is
+::  warranted. the explicit reason the agent raised (transient attention map)
+::  wins; else derived, storage-free: a failed or killed last turn, or a queued
+::  message its host got no answer for (held). recomputed each render
+::
+++  needs-of
+  |=  s=sid:reins
+  ^-  (unit @t)
+  ?^  ex=(~(get by attention) s)  `u.ex
+  =/  cur  (~(get by hosted) s)
+  ?~  cur  ~
+  ?:  ?=(?(%failed %killed) status.u.cur)  `'turn failed'
+  ?.  =(~ (held s))  `'queued message undelivered'
+  ~
 ::  +unlose: a lost delivery's message deleted or sent now from the queue:
 ::  the queue is no longer held for its answer
 ::

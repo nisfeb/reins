@@ -10,6 +10,8 @@ sealed interface Notice {
     /** A turn ended; [detail] is the harness's "turn done" / "turn failed: …". */
     data class TurnDone(override val sid: Sid, val detail: String) : Notice
     data class Ended(override val sid: Sid, val status: String) : Notice
+    /** A session raised its hand (F3); [reason] says why (explicit or derived). */
+    data class NeedsAttention(override val sid: Sid, val reason: String) : Notice
     /** A machine turned red; [reasons] say why. */
     data class MachineHealth(val ship: String, val reasons: List<String>) : Notice {
         override val sid: Sid? get() = null
@@ -21,12 +23,15 @@ data class NotifyPrefs(
     val permission: Boolean = true, val turnDone: Boolean = true, val ended: Boolean = true,
     /** A machine turning red (offline, harness down, disk nearly full). */
     val health: Boolean = true,
+    /** A session raising its hand (F3: needs attention). */
+    val needsAttention: Boolean = true,
 ) {
     fun save(prefs: Prefs) {
         prefs.put(KEY_PERMISSION, permission.toString())
         prefs.put(KEY_TURN_DONE, turnDone.toString())
         prefs.put(KEY_ENDED, ended.toString())
         prefs.put(KEY_HEALTH, health.toString())
+        prefs.put(KEY_NEEDS_ATTENTION, needsAttention.toString())
     }
 
     companion object {
@@ -34,12 +39,14 @@ data class NotifyPrefs(
         private const val KEY_TURN_DONE = "notifyTurnDone"
         private const val KEY_ENDED = "notifyEnded"
         private const val KEY_HEALTH = "notifyHealth"
+        private const val KEY_NEEDS_ATTENTION = "notifyNeedsAttention"
 
         fun load(prefs: Prefs) = NotifyPrefs(
             permission = prefs.get(KEY_PERMISSION) != "false",
             turnDone = prefs.get(KEY_TURN_DONE) != "false",
             ended = prefs.get(KEY_ENDED) != "false",
             health = prefs.get(KEY_HEALTH) != "false",
+            needsAttention = prefs.get(KEY_NEEDS_ATTENTION) != "false",
         )
     }
 }
@@ -74,11 +81,30 @@ fun noticeFor(
     }
 }
 
+/**
+ * F3: the needs-attention notices a fresh session list raises, given the
+ * reason each session carried [before] (null when none). A notice fires only
+ * on a false->true edge (a reason now where there was none), never for the
+ * [focused] session, and never when the pref is off. Returns the notices and
+ * the new reason-by-sid map to carry forward. Pure, for unit testing.
+ */
+fun needsAttentionNotices(
+    before: Map<Sid, String>, summaries: List<SessionSummary>, focused: Sid?, prefs: NotifyPrefs,
+): Pair<List<Notice.NeedsAttention>, Map<Sid, String>> {
+    val now = summaries.mapNotNull { s -> s.needsAttention?.let { s.sid to it } }.toMap()
+    val raised = if (!prefs.needsAttention) emptyList() else
+        now.mapNotNull { (sid, reason) ->
+            if (sid != focused && sid !in before) Notice.NeedsAttention(sid, reason) else null
+        }
+    return raised to now
+}
+
 /** The notification's title and body; [title] names the session (a machine's notice names the machine). */
 fun noticeText(n: Notice, title: String): Pair<String, String> = when (n) {
     is Notice.Permission -> title to "Wants to use ${n.tool}"
     is Notice.TurnDone -> title to n.detail.replaceFirstChar { it.uppercase() }
     is Notice.Ended -> title to "Session ${n.status}"
+    is Notice.NeedsAttention -> title to "Needs attention: ${n.reason}"
     is Notice.MachineHealth -> "${shortShip(n.ship)} is unhealthy" to n.reasons.joinToString(", ")
 }
 

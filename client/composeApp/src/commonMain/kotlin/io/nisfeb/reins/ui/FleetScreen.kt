@@ -106,13 +106,24 @@ private fun FleetRowView(row: FleetRow, onOpen: () -> Unit, onStop: () -> Unit) 
         Modifier.fillMaxWidth().clickable { onOpen() }.padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        // a session raising its hand (F3) shows a loud error-colour dot; else
         // the working dot, or a muted idle dot
         Box(Modifier.size(8.dp).clip(CircleShape).background(
-            if (row.working) MaterialTheme.colorScheme.primary
-            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)))
+            when {
+                row.needsAttention != null -> MaterialTheme.colorScheme.error
+                row.working -> MaterialTheme.colorScheme.primary
+                else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+            }))
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(row.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // F3: a standing needs-attention reason is the loudest line, in the
+            // error colour, above the working/idle line
+            if (row.needsAttention != null) {
+                Text("needs attention: ${row.needsAttention}", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
             // working: the P1 activity label when the log is loaded, else just "working"; idle otherwise
             val second = when {
                 row.working -> row.activity ?: "working"

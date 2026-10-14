@@ -1254,6 +1254,72 @@
   ;<  ~  bind:m  (ex-equal !>(`(unit json)``[%n '1']) !>((~(get by p.u.gi) 'behind')))
   ;<  ~  bind:m  (ex-equal !>(`(unit json)``[%n '3']) !>((~(get by p.u.gi) 'dirty')))
   (ex-equal !>(`(unit json)``[%n '4']) !>((~(get by p.u.gi) 'commits')))
+::  F3: a running session needs no attention — the row carries JSON null
+++  test-sessions-scry-needs-attention-null
+  =/  ses=session:sur  [s-sid ~zod ~.echo '/tmp' %running `@da`~2024.1.1 ~ ~ 0]
+  =/  st=state-now  *state-now
+  =.  harness.st  %up
+  =.  hosted.st  (~(put by hosted.st) s-sid ses)
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(st))
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/sessions)
+  (ex-equal !>(`(unit json)``~) !>((~(get by (session-row res s-sid)) 'needsAttention')))
+::  F3 derived: a session whose last turn failed needs attention; the row
+::  carries a {reason: "turn failed"} object (killed derives the same way)
+++  test-sessions-scry-needs-attention-failed
+  =/  ses=session:sur  [s-sid ~zod ~.echo '/tmp' %failed `@da`~2024.1.1 ~ ~ 0]
+  =/  st=state-now  *state-now
+  =.  harness.st  %up
+  =.  hosted.st  (~(put by hosted.st) s-sid ses)
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(st))
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/sessions)
+  =/  na  (~(get by (session-row res s-sid)) 'needsAttention')
+  ?>  ?=([~ %o *] na)
+  (ex-equal !>(`(unit json)``[%s 'turn failed']) !>((~(get by p.u.na) 'reason')))
+::  F3 derived: an idle session with a queued message its host got no answer
+::  for (delivering, lost) needs attention: {reason: "queued message undelivered"}
+++  test-sessions-scry-needs-attention-undelivered
+  =/  ses=session:sur  [s-sid ~zod ~.echo '/tmp' %running `@da`~2024.1.1 ~ ~ 0]
+  =/  q=queued:sur  [`@uv`0v7 'do the thing' ~ `@da`~2024.1.1 'c1']
+  =/  st=state-now  *state-now
+  =.  harness.st  %up
+  =.  hosted.st  (~(put by hosted.st) s-sid ses)
+  =.  delivering.st  (~(put by delivering.st) s-sid [q acked=| worked=| lost=&])
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(st))
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/sessions)
+  =/  na  (~(get by (session-row res s-sid)) 'needsAttention')
+  ?>  ?=([~ %o *] na)
+  (ex-equal !>(`(unit json)``[%s 'queued message undelivered']) !>((~(get by p.u.na) 'reason')))
+::  F3 explicit: the agent raises its hand via a %status event carrying a
+::  reason; the row shows it. a later turn start ('' clears it) drops the marker
+++  test-sessions-scry-needs-attention-explicit
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m
+    (do-poke %reins-do !>(`do:sur`[~zod %start-session s-sid ~.echo '/tmp' opts-a]))
+  ::  the harness soaks a needs-attention status for the hosted session
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (attention-status-env s-sid 'please review')])
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/sessions)
+  =/  na  (~(get by (session-row res s-sid)) 'needsAttention')
+  ?>  ?=([~ %o *] na)
+  ;<  ~  bind:m
+    (ex-equal !>(`(unit json)``[%s 'please review']) !>((~(get by p.u.na) 'reason')))
+  ::  the next turn start clears it: an empty-reason status drops the marker
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (attention-status-env s-sid '')])
+  ;<  res2=(unit (unit cage))  bind:m  (get-peek /x/sessions)
+  (ex-equal !>(`(unit json)``~) !>((~(get by (session-row res2 s-sid)) 'needsAttention')))
 ::  the title is stored once, when the first user turn is logged, on
 ::  the host and on a mirror; later turns do not change it
 ++  test-first-user-turn-sets-title
@@ -1907,6 +1973,20 @@
       %-  pairs:enjs:format
       :~  ['type' s+'status']  ['sid' (en-sid:lib s)]  ['status' s+'running']
           ['detail' s+'git']  ['git' (en-git-state:lib g)]
+      ==
+  ==
+::  F3: a %status event carrying an explicit needs-attention reason (the
+::  agent's hand-raise); '' clears it on a turn start
+++  attention-status-env
+  |=  [s=sid:sur reason=@t]
+  ^-  @t
+  %-  en:json:html
+  %-  pairs:enjs:format
+  :~  ['v' [%n '1']]  ['id' s+'na']  ['kind' s+'event']
+      :-  'body'
+      %-  pairs:enjs:format
+      :~  ['type' s+'status']  ['sid' (en-sid:lib s)]  ['status' s+'running']
+          ['detail' s+'needs-attention']  ['attention' s+reason]
       ==
   ==
 ++  hosted-of

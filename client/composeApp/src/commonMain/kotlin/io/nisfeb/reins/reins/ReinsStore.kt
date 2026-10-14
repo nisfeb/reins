@@ -262,11 +262,19 @@ class ReinsStore(
     /** The ship's session list, as of the last [refreshSessions]. */
     val summaries: StateFlow<List<SessionSummary>> = _summaries.asStateFlow()
 
+    // F3: the needs-attention reason each session last carried, so a fresh
+    // list only notifies on a false->true edge (not every refresh)
+    private var needsAttentionSeen: Map<Sid, String> = emptyMap()
+
     /** Load the ship's list and follow its running sessions, for notifications. */
     fun refreshSessions() {
         scope.launch {
             runCatching { feed.sessions() }.onSuccess { list ->
                 _summaries.value = list
+                // F3: a session raising its hand since the last list notifies once
+                val (raised, seen) = needsAttentionNotices(needsAttentionSeen, list, focused.value, notifyPrefs)
+                needsAttentionSeen = seen
+                raised.forEach { _notices.tryEmit(it) }
                 toFollow(list, collectJobs.filterValues { it.isActive }.keys).forEach { followLive(it) }
             }
         }

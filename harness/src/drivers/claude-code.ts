@@ -69,6 +69,9 @@ class ClaudeCodeSession implements DriverSession {
   private pendingModel: string | null = null;
   // a mode asked for before the query exists; the query starts in it
   private pendingMode: string | null = null;
+  // F3: the needs-attention reason the session last raised (null when none),
+  // so the next turn start can clear it with an empty-reason status event
+  private needsAttention: string | null = null;
 
   private spend: SessionSpend | null;
 
@@ -172,7 +175,13 @@ class ClaudeCodeSession implements DriverSession {
         if (message.type === 'assistant') {
           for (const block of message.message.content) {
             if (block.type === 'text') {
-              this.events.emit('output', { content: JSON.stringify({ text: block.text }) });
+              // F3: pull out any [needs-attention: ...] line before forwarding
+              const { text, reason } = stripNeedsAttention(block.text);
+              if (reason !== null) {
+                this.needsAttention = reason;
+                this.events.emit('status', { status: 'running', detail: 'needs-attention', attention: reason });
+              }
+              this.events.emit('output', { content: JSON.stringify({ text }) });
             } else if (block.type === 'tool_use') {
               this.toolInputs.set(block.id, { name: block.name, input: block.input });
               this.events.emit('output', { content: JSON.stringify({
@@ -338,6 +347,12 @@ class ClaudeCodeSession implements DriverSession {
   private setTurn(working: boolean): void {
     const eff = working || this.subagents.anyRunning();
     if (this.inTurn === eff) return;
+    // F3: a turn starting clears a standing needs-attention reason — the next
+    // turn is the session's answer to its own hand-raise; tell the ship to drop
+    if (eff && this.needsAttention !== null) {
+      this.needsAttention = null;
+      this.events.emit('status', { status: 'running', detail: 'needs-attention', attention: '' });
+    }
     this.inTurn = eff;
     this.events.emit('turn', { working: eff });
   }
@@ -485,6 +500,20 @@ class ClaudeCodeSession implements DriverSession {
 
 const RESULT_MAX_BYTES = 4096;
 const INPUT_STRING_MAX = 2048;
+
+// F3: a session raises its hand with a line `[needs-attention: <reason>]` in
+// its text. Strip every such line (the tag never reaches the transcript) and
+// return the last reason seen, or null. Like the Telegram [react:] tag: match,
+// strip, act. The reason is trimmed and capped so a runaway line can't flood.
+const NEEDS_ATTENTION_MAX = 200;
+function stripNeedsAttention(text: string): { text: string; reason: string | null } {
+  let reason: string | null = null;
+  const stripped = text.replace(/^[ \t]*\[needs-attention:([^\]]*)\][ \t]*\n?/gm, (_m, r: string) => {
+    reason = r.trim().slice(0, NEEDS_ATTENTION_MAX);
+    return '';
+  });
+  return { text: reason === null ? text : stripped.replace(/\n$/, ''), reason };
+}
 
 // a tool input as shown: long strings (a Write's content) shortened
 function clip(x: unknown): unknown {

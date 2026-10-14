@@ -96,6 +96,13 @@ data class SessionSummary(
     val spend: SessionSpend = SessionSpend(),
     /** The cwd's git state (F2, read-only); null when the harness or desk is too old, or the cwd is not a git repo. */
     val git: GitState? = null,
+    /**
+     * The session's needs-attention reason (F3); null when nothing is
+     * warranted. Set either explicitly (the agent raised its hand with a
+     * [needs-attention: ...] line) or derived ("turn failed", "queued message
+     * undelivered"). Absent on an older desk, which leaves it null.
+     */
+    val needsAttention: String? = null,
 )
 
 /**

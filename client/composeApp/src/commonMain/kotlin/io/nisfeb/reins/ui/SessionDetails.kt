@@ -82,6 +82,8 @@ fun sessionDetails(
     val status = state?.status?.ifBlank { null } ?: summary?.status
     val detail = log.lastOrNull { it.second is SessionEvent.Status }?.let { (it.second as SessionEvent.Status).detail }
     add("Status", listOfNotNull(status, detail?.ifBlank { null }).joinToString(" · "))
+    // F3: the session is raising its hand — a loud red row with the reason
+    add("Needs attention", summary?.needsAttention, level = HealthLevel.Red)
     (state?.log?.let { io.nisfeb.reins.reins.turnState(it) } ?: summary?.turn)
         ?.takeIf { status in io.nisfeb.reins.reins.RUNNING_STATUSES }?.let { add("Turn", it.name.lowercase()) }
     add("Created", whenAt(summary?.created ?: 0, now))
