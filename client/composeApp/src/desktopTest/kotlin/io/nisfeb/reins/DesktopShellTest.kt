@@ -45,6 +45,7 @@ class DesktopShellTest {
             DesktopShell(
                 workspace = ws, onWorkspace = { ws = it },
                 paneOpen = true, onTogglePane = { toggled = true },
+                sidePaneWidth = 320f, onSidePaneWidth = {},
                 listSessions = listOf(row),
                 onOpenSession = { opened = it.sid },
                 onClearSession = {}, onClearFinished = {}, onRestartSession = {},
@@ -79,6 +80,7 @@ class DesktopShellTest {
             DesktopShell(
                 workspace = WorkspaceState(), onWorkspace = {},
                 paneOpen = false, onTogglePane = {},
+                sidePaneWidth = 320f, onSidePaneWidth = {},
                 listSessions = emptyList(),
                 onOpenSession = {}, onClearSession = {}, onClearFinished = {}, onRestartSession = {},
                 titleOf = { "" }, projectOf = { null }, waiting = { false }, preview = { null },
