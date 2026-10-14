@@ -259,6 +259,22 @@ class WireShapesTest {
     }
 
     @Test
+    fun parseSessionsSpendBothWays() {
+        // a newer desk carries spend: usd in micro-dollars, tokens
+        val withSpend = parseSessions(Json.parseToJsonElement(
+            """[{"sid":{"controller":"~zod","key":"0v3.abcde.fghij"},"host":"~tyr","spend":{"usd":420000,"tokens":15000}}]""")).single()
+        assertEquals(420000L, withSpend.spend.usdMicros)
+        assertEquals(15000L, withSpend.spend.tokens)
+        assertEquals("$0.42", withSpend.spend.label())
+        // an older desk omits spend: it defaults to zero with an empty label
+        val without = parseSessions(Json.parseToJsonElement(
+            """[{"sid":{"controller":"~zod","key":"0v3.abcde.fghij"},"host":"~tyr"}]""")).single()
+        assertEquals(0L, without.spend.usdMicros)
+        assertEquals(0L, without.spend.tokens)
+        assertEquals("", without.spend.label())
+    }
+
+    @Test
     fun parseSessionsMalformedReturnsEmpty() {
         assertEquals(emptyList(), parseSessions(Json.parseToJsonElement("""{"nope":1}""")))
     }

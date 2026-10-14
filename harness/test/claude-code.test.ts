@@ -246,6 +246,20 @@ test('each turn reports its tokens and cost as a usage block', async () => {
   ]);
 });
 
+test('per-session spend accumulates usd (micro-dollars) and tokens across turns', async () => {
+  const out = await outputsOf([
+    { type: 'result', subtype: 'success', total_cost_usd: 0.25,
+      usage: { input_tokens: 1000, output_tokens: 200, cache_read_input_tokens: 5000 } },
+    { type: 'result', subtype: 'success', total_cost_usd: 0.40,
+      usage: { input_tokens: 10, output_tokens: 20, cache_read_input_tokens: 0 } },
+  ]);
+  // sessionSpend is cumulative: the running total after each turn's result
+  assert.deepEqual(out.filter(o => o.sessionSpend).map(o => o.sessionSpend), [
+    { usd: 250000, tokens: 6200 },
+    { usd: 400000, tokens: 6230 },
+  ]);
+});
+
 function modelQuery(seen: any[], models: (string | undefined)[]) {
   return ({ prompt, options }: any) => {
     seen.push(options);

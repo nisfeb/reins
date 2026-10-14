@@ -7,7 +7,7 @@
 /-  reins
 /+  lib=reins, default-agent, dbug
 |%
-+$  versioned-state  $%(state-0 state-1 state-2 state-3 state-4 state-5 state-6 state-7 state-8 state-9 state-10 state-11)
++$  versioned-state  $%(state-0 state-1 state-2 state-3 state-4 state-5 state-6 state-7 state-8 state-9 state-10 state-11 state-12)
 +$  state-0
   $:  %0
       allow=(set ship)
@@ -289,13 +289,47 @@
       own=host-report:reins
       reports=(map ship host-report:reins)
   ==
+::  state-12 (F1), right after the tag: each session's cumulative spend,
+::  from its harness's {sessionSpend} output blocks; empty on migration
+::  and for any harness too old to report it
++$  state-12
+  $:  %12
+      spend=(map sid:reins sess-spend:reins)
+      history=(map ship (list sample:reins))
+      results=(map task-id:reins task-result:reins)
+      queues=(map sid:reins (list queued:reins))
+      delivering=(map sid:reins [=queued:reins acked=? worked=? lost=?])
+      injecting=(map sid:reins (list queued:reins))
+      turns=(map sid:reins [mark=?(%working %idle %unknown) at=@da])
+      designated-by=(unit ship)
+      moves=(map task-id:reins task-move:reins)
+      task-notes=(list [at=@da id=(unit task-id:reins) note=@t])
+      outbox=(map ship (list @ta))
+      waiting=(unit [host=ship dos=(list task-do:reins)])
+      versions=(map ship version-info:reins)
+      health=(map ship health:reins)
+      meta=(map sid:reins sess-meta:reins)
+      allow=(set ship)
+      harness=?(%up %down)
+      inventory=(list agent-desc:reins)
+      hosted=(map sid:reins session:reins)
+      devices=(map ship device:reins)
+      mirrored=(map sid:reins session:reins)
+      pending=(map @uv [=ship sid=(unit sid:reins) deadline=@da])
+      task-host=(unit ship)
+      tick=(unit @dr)
+      tasks=(map task-id:reins task:reins)
+      tick-timer=(unit @da)
+      own=host-report:reins
+      reports=(map ship host-report:reins)
+  ==
 +$  card  card:agent:gall
 --
 %-  agent:dbug
 ::  each task host's schedule as it last told us (/task-tick). not saved:
 ::  a reload re-watches, and the host re-sends it on watch
 =|  host-ticks=(map ship [tick=(unit @dr) next=(unit @da)])
-=|  state-11
+=|  state-12
 =*  state  -
 ^-  agent:gall
 =<
@@ -319,8 +353,13 @@
     %-  (slog 'reins: state migration failed, reinitializing' ~)
     on-init
   =/  spin=(list card)  [%pass /lick %arvo %l %spin /'reins.sock']~
-  =/  was-9=?  ?=(?(%9 %10 %11) -.u.old)
+  =/  was-9=?  ?=(?(%9 %10 %11 %12) -.u.old)
   =.  state
+    ?:  ?=(%12 -.u.old)  u.old
+    ::  state-12 (F1) adds each session's cumulative spend, empty on migrate
+    :+  %12  ~
+    =<  +
+    ^-  state-11
     ?:  ?=(%11 -.u.old)  u.old
     :+  %11  ~
     =<  +
@@ -400,7 +439,7 @@
     `[sid.ses [%idle `@da`0]]
   =/  rewatch=(list card)
     ;:  weld
-      ?:(?=(?(%3 %4 %5 %6 %7 %8 %9 %10 %11) -.u.old) ~ (turn known watch-report:hc))
+      ?:(?=(?(%3 %4 %5 %6 %7 %8 %9 %10 %11 %12) -.u.old) ~ (turn known watch-report:hc))
       (turn (skim known |=(w=ship (lacks %hel w))) watch-health:hc)
       (turn (skim known |=(w=ship (lacks %ver w))) watch-version:hc)
       ::  a mirror cut off by a kick may still run on its host: watch again
@@ -592,7 +631,7 @@
     :-  %a
     %+  turn  all
     |=  [* s=session:reins]
-    (en-session:lib s (~(get by meta) sid.s))
+    (en-session:lib s (~(get by meta) sid.s) (~(get by spend) sid.s))
   ::
       [%x %queue ~]
     ::  every session's queued messages, oldest first
@@ -1148,7 +1187,7 @@
       finished  fin
       status    next
     ==
-  =.  state  state(hosted (~(put by hosted) s new), meta (touch-meta s e))
+  =.  state  state(hosted (~(put by hosted) s new), meta (touch-meta s e), spend (spend-into s e))
   =^  qc  state  (queue-on-event s e)
   =^  rc  state  (result-on-event s e)
   :_  state
@@ -1178,6 +1217,17 @@
   =?  title.m  ?&(=('' title.m) ?=(%output -.e) !helper)
     (fall (turn-title:lib content.e) title.m)
   (~(put by meta) s m(active now.bowl))
+::  +spend-into: an %output carrying {sessionSpend} sets the session's
+::  cumulative spend; any other event leaves it as it was (an older
+::  harness never sends it, so spend stays zero)
+::
+++  spend-into
+  |=  [s=sid:reins e=event:reins]
+  ^+  spend
+  ?.  ?=(%output -.e)  spend
+  =/  sp  (turn-spend:lib content.e)
+  ?~  sp  spend
+  (~(put by spend) s u.sp)
 ::  +mode-meta: remember a requested permission mode as the session's mode
 ::
 ++  mode-meta
@@ -1626,6 +1676,7 @@
     ==
   =.  mirrored  (~(put by mirrored) sid.upd new)
   =.  meta  (touch-meta sid.upd event.upd)
+  =.  spend  (spend-into sid.upd event.upd)
   ::  completion contract: a REMOTE loop session's output reaches the
   ::  task-host here, as a fact on its mirror.
   =^  dc  state  (check-task-done sid.upd event.upd)

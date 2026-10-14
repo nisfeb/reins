@@ -1066,12 +1066,22 @@
         ~[[0 %output (user-turn:reins 'fix it' 0)]]  1
     ==
   =/  m=sess-meta:sur  ['proj' 'work' 'auto' '{}' (add ~1970.1.1 ~s250) 'fix it']
-  =/  row  (en-session:reins s `m)
-  =/  bare  (en-session:reins s ~)
+  =/  row  (en-session:reins s `m `[usd=420.000 tokens=15.000])
+  =/  bare  (en-session:reins s ~ ~)
   ?>  ?=([%o *] row)
   ?>  ?=([%o *] bare)
+  =/  sp  (~(get by p.row) 'spend')
+  =/  sp-bare  (~(get by p.bare) 'spend')
+  ?>  ?=([~ %o *] sp)
+  ?>  ?=([~ %o *] sp-bare)
   ;:  weld
     (expect-eq !>(`[%s 'fix it']) !>((~(get by p.row) 'title')))
+    ::  spend rides the row: usd micro-dollars and tokens
+    (expect-eq !>(`[%n '420000']) !>((~(get by p.u.sp) 'usd')))
+    (expect-eq !>(`[%n '15000']) !>((~(get by p.u.sp) 'tokens')))
+    ::  without spend the row still carries a zero object (older harness)
+    (expect-eq !>(`[%n '0']) !>((~(get by p.u.sp-bare) 'usd')))
+    (expect-eq !>(`[%n '0']) !>((~(get by p.u.sp-bare) 'tokens')))
     (expect-eq !>(`[%s 'proj']) !>((~(get by p.row) 'project')))
     (expect-eq !>(`[%s 'work']) !>((~(get by p.row) 'account')))
     (expect-eq !>(`[%s 'auto']) !>((~(get by p.row) 'mode')))
@@ -1084,6 +1094,16 @@
     (expect-eq !>(`[%s '']) !>((~(get by p.bare) 'project')))
     ::  no log walk: without meta there is no title, user turn or not
     (expect-eq !>(`[%s '']) !>((~(get by p.bare) 'title')))
+  ==
+::  +turn-spend: a {sessionSpend} output block parses to the cumulative
+::  spend; any other output (an older harness) parses to ~
+++  test-turn-spend
+  ;:  weld
+    %+  expect-eq
+      !>  `(unit sess-spend:sur)``[usd=420.000 tokens=6.200]
+    !>  (turn-spend:reins '{"sessionSpend":{"usd":420000,"tokens":6200}}')
+    (expect-eq !>(`(unit sess-spend:sur)`~) !>((turn-spend:reins '{"text":"hi"}')))
+    (expect-eq !>(`(unit sess-spend:sur)`~) !>((turn-spend:reins 'not json')))
   ==
 ::  fleet health (v0.2.0)
 ::

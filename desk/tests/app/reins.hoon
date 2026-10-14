@@ -248,8 +248,40 @@
       own=host-report:sur
       reports=(map ship host-report:sur)
   ==
+::  state-12-replica: state-12 adds each session's cumulative spend (F1)
++$  state-12-replica
+  $:  %12
+      spend=(map sid:sur sess-spend:sur)
+      history=(map ship (list sample:sur))
+      results=(map task-id:sur task-result:sur)
+      queues=(map sid:sur (list queued:sur))
+      delivering=(map sid:sur [=queued:sur acked=? worked=? lost=?])
+      injecting=(map sid:sur (list queued:sur))
+      turns=(map sid:sur [mark=?(%working %idle %unknown) at=@da])
+      designated-by=(unit ship)
+      moves=(map task-id:sur task-move:sur)
+      task-notes=(list [at=@da id=(unit task-id:sur) note=@t])
+      outbox=(map ship (list @ta))
+      waiting=(unit [host=ship dos=(list task-do:sur)])
+      versions=(map ship version-info:sur)
+      health=(map ship health:sur)
+      meta=(map sid:sur sess-meta:sur)
+      allow=(set ship)
+      harness=?(%up %down)
+      inventory=(list agent-desc:sur)
+      hosted=(map sid:sur session:sur)
+      devices=(map ship device:sur)
+      mirrored=(map sid:sur session:sur)
+      pending=(map @uv [ship=ship sid=(unit sid:sur) deadline=@da])
+      task-host=(unit ship)
+      tick=(unit @dr)
+      tasks=(map task-id:sur task:sur)
+      tick-timer=(unit @da)
+      own=host-report:sur
+      reports=(map ship host-report:sur)
+  ==
 ::  the agent's current state
-+$  state-now  state-11-replica
++$  state-now  state-12-replica
 ::  state-3-replica: state-3 as it was stored, with the old project shape.
 +$  state-3-replica
   $:  %3
@@ -1088,6 +1120,41 @@
   =/  st  (saved sav)
   ;<  ~  bind:m  (ex-equal !>(*(map sid:sur sess-meta:sur)) !>(meta.st))
   (ex-equal !>(`(unit session:sur)``ses) !>((~(get by hosted.st) s-sid)))
+::  state-11 -> state-12 (F1): spend starts empty, the rest is kept as is
+++  test-load-11-adds-empty-spend
+  =/  ses=session:sur  [s-sid ~zod ~.echo '/tmp' %running `@da`~2024.1.1 ~ ~ 0]
+  =/  st11=state-11-replica  *state-11-replica
+  =.  harness.st11  %up
+  =.  hosted.st11  (malt ~[[s-sid ses]])
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *         bind:m  (do-init %reins reins-agent)
+  ;<  *         bind:m  (do-load reins-agent `!>(st11))
+  ;<  sav=vase  bind:m  get-save
+  =/  st  (saved sav)
+  ;<  ~  bind:m  (ex-equal !>(*(map sid:sur sess-spend:sur)) !>(spend.st))
+  (ex-equal !>(`(unit session:sur)``ses) !>((~(get by hosted.st) s-sid)))
+::  mixed-version: an output WITHOUT sessionSpend leaves spend zero; one
+::  carrying it records the session's cumulative spend. an older harness
+::  (no field) never nacks: the output is logged, spend simply untouched.
+++  test-output-spend-mixed-version
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  *                bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ::  older harness: a plain text output, no spend field
+  ;<  *                bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid '{"text":"hi"}')])
+  ;<  sav0=vase        bind:m  get-save
+  ::  newer harness: a sessionSpend block sets the cumulative spend
+  ;<  *                bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid '{"sessionSpend":{"usd":250000,"tokens":6200}}')])
+  ;<  sav1=vase        bind:m  get-save
+  ::  before: no spend field left it empty; after: the block was recorded
+  =/  before  (~(get by spend:(saved sav0)) s-sid)
+  =/  after   (~(get by spend:(saved sav1)) s-sid)
+  =/  want=(unit sess-spend:sur)  `[usd=250.000 tokens=6.200]
+  (ex-equal !>([before after]) !>([`(unit sess-spend:sur)`~ want]))
 ::  a local start (we host it) stores the start options
 ++  test-start-local-stores-meta
   %-  eval-mare

@@ -407,6 +407,10 @@ fun parseSessions(el: JsonElement): List<SessionSummary> {
                 "false" -> TurnState.Idle
                 else -> null
             },
+            // spend is additive: an older desk omits it, leaving the default zero
+            spend = o["spend"].obj()?.let {
+                SessionSpend(it["usd"].asLong() ?: 0L, it["tokens"].asLong() ?: 0L)
+            } ?: SessionSpend(),
         )
     }
 }
