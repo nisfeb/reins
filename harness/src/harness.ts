@@ -357,6 +357,12 @@ export class Harness {
           this.kept.remove(key);   // ended on purpose: never resumed
           return live.session.kill();
         }
+        case 'interrupt': {
+          const live = this.sessions.get(key);
+          if (!live) return this.error(id, `unknown session ${key}`);
+          // stop the current turn (and its subagents); the session stays, kept
+          return live.session.interrupt?.();
+        }
         case 'mode': {
           const live = this.sessions.get(key);
           if (!live) return this.error(id, `unknown session ${key}`);

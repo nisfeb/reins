@@ -15,6 +15,7 @@ export type ShipRequest =
   | { action: 'send'; sid: Sid; text: string; images: Image[]; inject?: true }
   | { action: 'permission'; sid: Sid; reqId: string; verdict: 'allow' | 'deny' }
   | { action: 'kill'; sid: Sid }
+  | { action: 'interrupt'; sid: Sid }
   | { action: 'mode'; sid: Sid; mode: string };
 
 // the permission modes reins offers (never bypassPermissions or dontAsk)
@@ -84,6 +85,8 @@ function parseReq(body: unknown): ShipRequest | null {
       return { action: 'permission', sid, reqId: b.reqId, verdict: b.verdict };
     case 'kill':
       return { action: 'kill', sid };
+    case 'interrupt':
+      return { action: 'interrupt', sid };
     case 'mode':
       if (!isMode(b.mode)) return null;
       return { action: 'mode', sid, mode: b.mode };

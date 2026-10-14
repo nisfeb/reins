@@ -64,7 +64,7 @@ class ClaudeCodeSession implements DriverSession {
   private killed = false;
   private preamble = '';
   private firstSent = false;
-  private query: { setPermissionMode?: (m: any) => Promise<void>; setModel?: (m?: string) => Promise<void> } | null = null;
+  private query: { setPermissionMode?: (m: any) => Promise<void>; setModel?: (m?: string) => Promise<void>; interrupt?: () => Promise<void> } | null = null;
   // a model asked for before the query exists; the query starts on it
   private pendingModel: string | null = null;
   // a mode asked for before the query exists; the query starts in it
@@ -451,6 +451,17 @@ class ClaudeCodeSession implements DriverSession {
     this.query.setModel(model === 'default' ? undefined : model).then(
       () => this.events.emit('output', { content: JSON.stringify({ model }) }),
       (err) => this.events.emit('output', { content: JSON.stringify({ text: `model change failed: ${String(err)}` }) }));
+  }
+
+  // Stop the current turn and its running subagents, leaving the session
+  // alive for the next prompt. The SDK's interrupt() ends generation; the
+  // turn then settles to idle, so a queued message can go.
+  interrupt(): void {
+    if (this.killed || !this.query?.interrupt) return;
+    this.subagents.stopAll();
+    this.query.interrupt().then(
+      () => this.events.emit('output', { content: JSON.stringify({ note: 'stopped by you' }) }),
+      (err) => this.events.emit('output', { content: JSON.stringify({ text: `stop failed: ${String(err)}` }) }));
   }
 
   kill(): void {

@@ -20,6 +20,8 @@ export interface DriverSession {
   send(text: string, images?: Image[], o?: { inject?: boolean }): void;
   answerPermission(reqId: string, verdict: 'allow' | 'deny'): void;
   kill(): void;
+  // stop the current turn and its running subagents, keeping the session alive; absent when the agent can't
+  interrupt?(): void;
   // switch the permission mode of a live session; absent when the agent has none
   setMode?(mode: string): void;
   // switch the model of a live session ('default' clears it); absent when the agent can't

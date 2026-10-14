@@ -271,3 +271,31 @@ test('pseudo-agent sessions (update, handoff) never count as working', async () 
   assert.equal(harness.workingSessions(), 1);
   await harness.stop(); await ship.close();
 });
+
+// a fake SDK whose query exposes interrupt(), and whose turn never ends on
+// its own (so only interrupt stops it)
+function interruptibleQuery(flag: { hit: boolean }) {
+  return ({ prompt }: any) => {
+    const gen = (async function* () {
+      for await (const _m of prompt) {
+        yield { type: 'assistant', message: { content: [{ type: 'text', text: 'thinking' }] } };
+        await new Promise<void>(() => {});   // this turn never finishes by itself
+      }
+    })();
+    (gen as any).interrupt = async () => { flag.hit = true; };
+    return gen;
+  };
+}
+
+test('interrupt stops the running turn and keeps the session, emitting a note', async () => {
+  const flag = { hit: false };
+  const s = new ClaudeCodeDriver([{ id: 'a', configDir: '/c' }], interruptibleQuery(flag) as any)
+    .start(sid('0v1'), 'claude-code', '/tmp', '{}');
+  const out: string[] = [];
+  s.events.on('output', ({ content }: any) => out.push(content));
+  s.send('go'); await sleep(30);
+  ;(s as any).interrupt(); await sleep(30);
+  assert.equal(flag.hit, true);                                   // query.interrupt() was called
+  assert.ok(out.some(c => c.includes('stopped by you')));         // and the session reported it
+  s.kill();
+});
