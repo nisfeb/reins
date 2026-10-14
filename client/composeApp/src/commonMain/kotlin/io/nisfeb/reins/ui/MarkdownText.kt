@@ -352,7 +352,10 @@ private fun MdBlock.isListItem() = this is MdBlock.Bullet || this is MdBlock.Ord
 @Composable
 fun MarkdownText(text: String, modifier: Modifier = Modifier) {
     val blocks = remember(text) { parseMarkdownBlocks(text) }
-    val codeBg = MaterialTheme.colorScheme.surfaceVariant
+    // Translucent so a text-selection highlight beneath the span shows
+    // through. An opaque code background is painted over the selection,
+    // which hid it entirely on inline code and code blocks.
+    val codeBg = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
     val search = LocalSearchMark.current
     fun inlineAnnotated(t: String, bg: Color) = search.mark(io.nisfeb.reins.ui.inlineAnnotated(t, bg))
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -395,7 +398,9 @@ fun MarkdownText(text: String, modifier: Modifier = Modifier) {
 @Composable
 private fun CodeBlock(code: String) {
     val clipboard = LocalClipboardManager.current
-    Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = CornerSharp) {
+    // Translucent (see MarkdownText) so a selection over the block reads.
+    val blockBg = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+    Surface(color = blockBg, shape = CornerSharp) {
         Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
             DisableSelection {
                 Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {

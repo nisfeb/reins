@@ -29,7 +29,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.DisableSelection
+import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
@@ -605,6 +607,13 @@ fun SessionScreen(
             // The Box holds the weight: SelectionContainer does not pass it on.
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
               CompositionLocalProvider(LocalSendTurn provides { t: String -> send(t, emptyList()) }) {
+                // A prominent selection colour so a drag reads clearly, even
+                // through a translucent code chip or tinted on top of one.
+                val selColors = TextSelectionColors(
+                    handleColor = MaterialTheme.colorScheme.primary,
+                    backgroundColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
+                )
+                CompositionLocalProvider(LocalTextSelectionColors provides selColors) {
                 SelectionContainer {
                     LazyColumn(
                         state = listState,
@@ -639,6 +648,7 @@ fun SessionScreen(
                           }
                         }
                     }
+                }
                 }
               }
                 // The newest user message above the fold, pinned to the top as
