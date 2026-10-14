@@ -2,9 +2,13 @@ package io.nisfeb.reins
 
 import io.nisfeb.reins.reins.Device
 import io.nisfeb.reins.reins.DeviceInfo
+import io.nisfeb.reins.reins.AlertKind
 import io.nisfeb.reins.reins.Health
+import io.nisfeb.reins.reins.HealthAlert
 import io.nisfeb.reins.reins.HealthAlerts
 import io.nisfeb.reins.reins.HealthLevel
+import io.nisfeb.reins.reins.HealthThresholdAlerts
+import io.nisfeb.reins.reins.machineAlerts
 import io.nisfeb.reins.reins.LogEntry
 import io.nisfeb.reins.reins.Notice
 import io.nisfeb.reins.reins.NotifyPrefs
@@ -112,6 +116,88 @@ class HealthTest {
         assertEquals(emptyList(), a.update(mapOf("~nec" to red)))           // still red: once only
         a.update(mapOf("~nec" to green))
         assertEquals(1, a.update(mapOf("~nec" to red)).size)                // a new transition
+    }
+
+    @Test
+    fun machineAlertsNothingWhenHealthyOrDataMissing() {
+        // all fine: no alerts
+        assertEquals(emptyList(), machineAlerts(good, Sample(now, good.diskFreeMb, good.memFreeMb, 10)))
+        // no health and no sample: nothing to judge
+        assertEquals(emptyList(), machineAlerts(null, null))
+    }
+
+    @Test
+    fun machineAlertsRamOverNinetyPercentUsed() {
+        // 16G total, 1.5G free -> ~90.6% used: alert
+        val tight = good.copy(memTotalMb = 16_000, memFreeMb = 1_500)
+        val a = machineAlerts(tight, null)
+        assertEquals(listOf(AlertKind.Ram), a.map { it.kind })
+        assertTrue(a.single().label.lowercase().contains("ram") || a.single().label.lowercase().contains("mem"), a.toString())
+        // 2G free -> 87.5% used: no alert
+        assertEquals(emptyList(), machineAlerts(good.copy(memTotalMb = 16_000, memFreeMb = 2_000), null))
+        // missing total: no alert
+        assertEquals(emptyList(), machineAlerts(good.copy(memTotalMb = 0, memFreeMb = 0), null))
+    }
+
+    @Test
+    fun machineAlertsDiskWhenNearlyFull() {
+        // free below the client's red floor (3G): disk alert
+        val a = machineAlerts(good.copy(diskFreeMb = 3 * 1024 - 1), null)
+        assertEquals(listOf(AlertKind.Disk), a.map { it.kind })
+        assertTrue(a.single().label.lowercase().contains("disk"), a.toString())
+        // comfortably above the floor: none
+        assertEquals(emptyList(), machineAlerts(good.copy(diskFreeMb = 50_000), null))
+    }
+
+    @Test
+    fun machineAlertsUsageNearCapOrLimited() {
+        // highest five-hour window at/over 90%: usage alert
+        val near = machineAlerts(good, Sample(now, good.diskFreeMb, good.memFreeMb, 90))
+        assertEquals(listOf(AlertKind.Usage), near.map { it.kind })
+        // well under: none
+        assertEquals(emptyList(), machineAlerts(good, Sample(now, good.diskFreeMb, good.memFreeMb, 50)))
+        // unknown usage, not limited: none
+        assertEquals(emptyList(), machineAlerts(good, Sample(now, good.diskFreeMb, good.memFreeMb, null)))
+        // the limited flag alone raises it even when the sample is low or unknown
+        assertEquals(listOf(AlertKind.Usage),
+            machineAlerts(good, Sample(now, good.diskFreeMb, good.memFreeMb, 10), limited = true).map { it.kind })
+        assertEquals(listOf(AlertKind.Usage),
+            machineAlerts(good, Sample(now, good.diskFreeMb, good.memFreeMb, null), limited = true).map { it.kind })
+    }
+
+    @Test
+    fun machineAlertsReportsEachCrossingSeparately() {
+        val bad = good.copy(diskFreeMb = 100, memTotalMb = 16_000, memFreeMb = 500)
+        val a = machineAlerts(bad, Sample(now, 100, 500, 95), limited = true)
+        assertEquals(setOf(AlertKind.Disk, AlertKind.Ram, AlertKind.Usage), a.map { it.kind }.toSet())
+    }
+
+    @Test
+    fun healthAlertEdgeNotifiesOnceAndRespectsThePref() {
+        val tracker = HealthThresholdAlerts()
+        val alerts = listOf(HealthAlert(AlertKind.Disk, "disk nearly full"))
+        // false->true: one notice
+        assertEquals(
+            listOf(Notice.HealthAlert("~nec", listOf("disk nearly full"))),
+            tracker.update(mapOf("~nec" to alerts), NotifyPrefs()),
+        )
+        // still crossed: no second notice
+        assertEquals(emptyList(), tracker.update(mapOf("~nec" to alerts), NotifyPrefs()))
+        // cleared then crossed again: a fresh notice
+        tracker.update(mapOf("~nec" to emptyList()), NotifyPrefs())
+        assertEquals(1, tracker.update(mapOf("~nec" to alerts), NotifyPrefs()).size)
+        // the pref off: tracked, never raised
+        val off = HealthThresholdAlerts()
+        assertEquals(emptyList(), off.update(mapOf("~nec" to alerts), NotifyPrefs(healthAlert = false)))
+    }
+
+    @Test
+    fun healthAlertPrefIsOnByDefaultAndPersists() {
+        assertTrue(NotifyPrefs().healthAlert)
+        val p = MemoryPrefs()
+        NotifyPrefs(healthAlert = false).save(p)
+        assertFalse(NotifyPrefs.load(p).healthAlert)
+        assertTrue(NotifyPrefs.load(MemoryPrefs()).healthAlert)
     }
 
     @Test

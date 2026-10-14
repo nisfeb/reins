@@ -27,6 +27,7 @@ fun NotifySettingsDialog(prefs: NotifyPrefs, onChange: (NotifyPrefs) -> Unit, on
                 Toggle("Session ended", prefs.ended) { onChange(prefs.copy(ended = it)) }
                 Toggle("Needs attention", prefs.needsAttention) { onChange(prefs.copy(needsAttention = it)) }
                 Toggle("Machine health", prefs.health) { onChange(prefs.copy(health = it)) }
+                Toggle("Health alert", prefs.healthAlert) { onChange(prefs.copy(healthAlert = it)) }
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
