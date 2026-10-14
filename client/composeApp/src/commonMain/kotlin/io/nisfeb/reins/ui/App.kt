@@ -779,7 +779,12 @@ private fun LoggedIn(
             onRefresh = { store.refreshDispatch() },
             onStart = { ship, name, github ->
                 val sid = store.startSession(ship, "new-project", "", newProjectOpts(name, github))
-                pop(); push(Screen.Session(sid, ship, "new project $name @ ${shortShip(ship)}", scaffold = name, fresh = true))
+                store.refreshSessions()
+                // open the scaffold session on top of the root, dropping the
+                // New Session and New Project screens, so one Back from the
+                // session lands on the session list (now showing the project)
+                while (backStack.size > 1) backStack.removeAt(backStack.size - 1)
+                push(Screen.Session(sid, ship, "new project $name @ ${shortShip(ship)}", scaffold = name, fresh = true))
             },
             onBack = { pop() },
         )
