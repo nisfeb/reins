@@ -1271,8 +1271,11 @@ class ReinsStore(
                 is SessionEvent.Output -> when (val c = event.content) {
                     is OutputContent.Mode -> next = next.copy(mode = c.mode)
                     is OutputContent.Model -> next = next.copy(model = c.model)
-                    is OutputContent.Note -> next = next.copy(pendingPermission = null)
-                    else -> {}
+                    // any other output means the agent proceeded past any prompt
+                    // it was blocked on (answered here, elsewhere, or auto-
+                    // allowed), so a lingering request is resolved. The agent
+                    // emits nothing while a permission is genuinely pending.
+                    else -> next = next.copy(pendingPermission = null)
                 }
                 else -> {}
             }

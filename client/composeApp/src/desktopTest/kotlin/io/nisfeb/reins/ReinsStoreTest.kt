@@ -265,6 +265,25 @@ class ReinsStoreTest {
     }
 
     @Test
+    fun outputAfterAPermissionClearsTheStuckWaitingState() = runTest {
+        val feed = FakeFeed()
+        val store = newStore(feed)
+        store.openExisting(sid)
+        advanceUntilIdle()
+        // a permission request: the session is waiting on input
+        feed.feed.emit(SessionUpdate(sid, 0L, SessionEvent.PermissionRequest("r", "Bash", "{}")))
+        advanceUntilIdle()
+        assertTrue(store.sessions.value[sid]!!.pendingPermission != null)
+        // answered elsewhere / auto-allowed, the agent proceeds, and the turn
+        // ends on a "running" status (which used to leave it stuck waiting)
+        feed.feed.emit(SessionUpdate(sid, 1L, output("on it")))
+        feed.feed.emit(SessionUpdate(sid, 2L, SessionEvent.Status("running", "turn done")))
+        advanceUntilIdle()
+        assertNull(store.sessions.value[sid]!!.pendingPermission)
+        store.dispose()
+    }
+
+    @Test
     fun refreshFollowsOnlyRunningSessionsFromTheirCurrentEnd() = runTest {
         val feed = object : FakeFeed() {
             override suspend fun sessions(): List<SessionSummary> = listOf(
