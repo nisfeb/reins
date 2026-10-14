@@ -79,6 +79,8 @@ sealed interface Screen {
     data class NewSession(val project: String? = null, val ship: String? = null) : Screen
     data object NewProject : Screen
     data object Theme : Screen
+    /** Desktop keyboard shortcuts: rebind the global/navigation keymap. */
+    data object Keymap : Screen
     data object Providers : Screen
     data object Fleet : Screen
     data object Reports : Screen
@@ -343,6 +345,10 @@ private fun LoggedIn(
     }
     // the pane whose composer takes focus on open (a freshly spawned session)
     var freshSid by remember { mutableStateOf<Sid?>(null) }
+    // the desktop keyboard shortcuts, persisted as a prefs string; rebinds write at once
+    var keymap by remember { mutableStateOf(Keymap.parse(prefs.get(KEYMAP_PREF))) }
+    // which pane's composer a Ctrl+L focus request targets, bumped to re-fire
+    var focusComposer by remember { mutableStateOf<Pair<Sid, Int>?>(null) }
 
     fun push(s: Screen) { backStack.add(s) }
     fun pop() { if (backStack.size > 1) backStack.removeAt(backStack.size - 1) }
@@ -580,6 +586,12 @@ private fun LoggedIn(
             onOpenResult = { sid -> navigateToSession(sid, hostOf(sid), titleOf(sid)) },
             onOpenOverlay = { push(it) },
             onLogout = onLogout,
+            // the global keyboard shortcuts and the actions they drive
+            keymap = keymap,
+            onNewSession = { push(Screen.NewSession()) },
+            onNewProject = { push(Screen.NewProject) },
+            onStopSession = { sid -> store.interrupt(sid, hostOf(sid)) },
+            onFocusComposer = { sid -> focusComposer = sid to ((focusComposer?.second ?: 0) + 1) },
             pane = { sid ->
                 SessionPane(
                     s = Screen.Session(sid, hostOf(sid), titleOf(sid), fresh = sid == freshSid),
@@ -593,6 +605,8 @@ private fun LoggedIn(
                     pipFor = ::pipFor,
                     restart = ::restart,
                     onHandoff = { handoffFor = it },
+                    // Ctrl+L: re-focus this pane's composer when the signal names it
+                    focusComposer = focusComposer?.takeIf { it.first == sid }?.second,
                     // clear/cleanup spawn a new session into the workspace; other
                     // navigations (New session from a scaffold) stay full-window overlays
                     onSpawn = { s, h, t -> navigateToSession(s, h, t, fresh = true) },
@@ -785,6 +799,11 @@ private fun LoggedIn(
                 accentKnown = settingsSync.accentKnown.collectAsState().value,
             )
         }
+        is Screen.Keymap -> KeymapSettingsScreen(
+            keymap = keymap,
+            onChange = { keymap = it; prefs.put(KEYMAP_PREF, it.serialize()) },
+            onBack = { pop() },
+        )
         is Screen.NewProject -> NewProjectScreen(
             dispatch = dispatch,
             onRefresh = { store.refreshDispatch() },
@@ -918,6 +937,8 @@ private fun SessionPane(
     pipFor: (Sid?, String?) -> Pip,
     restart: (Sid, String, String, String, String?, String?, String?, String?, String) -> Unit,
     onHandoff: (Screen.Session) -> Unit,
+    /** Bumped (Ctrl+L) to pull focus to this pane's composer; null means no request. */
+    focusComposer: Int? = null,
     /** A session this one spawns (/clear, cleanup): where to open it. */
     onSpawn: (Sid, String, String) -> Unit,
     onNavigate: (Screen) -> Unit,
@@ -977,6 +998,7 @@ private fun SessionPane(
         cwd = info?.cwd ?: "",
         capsLine = io.nisfeb.reins.reins.capsLine(io.nisfeb.reins.reins.claudeCaps(inventoryByShip[s.host])),
         focusComposer = focusComposerOnOpen(s.fresh, desktop = isEnterToSendSupported),
+        refocusComposer = focusComposer,
         textScale = textScale,
         onTextScale = onStepText,
         onRetryStart = if (st?.startUnconfirmed == true) { { store.retryStart(s.sid) } } else null,
@@ -1024,6 +1046,9 @@ private const val WORKSPACE_PREF = "desktopWorkspace"
 
 /** Prefs key for whether the desktop session pane is open (default yes). */
 private const val PANE_OPEN_PREF = "desktopPaneOpen"
+
+/** Prefs key for the desktop keyboard shortcuts, as a [Keymap] string. */
+private const val KEYMAP_PREF = "desktopKeymap"
 
 /** Prefs key for the desktop side pane's dragged width in dp. */
 private const val SIDE_PANE_WIDTH_PREF = "desktopSidePaneWidth"

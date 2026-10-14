@@ -280,6 +280,8 @@ fun SessionScreen(
     onTextScale: (Int) -> Unit = {},
     /** Focus the composer when the screen opens, raising the soft keyboard on Android. */
     focusComposer: Boolean = false,
+    /** A changing value (Ctrl+L) that pulls focus to the composer; null never does. */
+    refocusComposer: Int? = null,
     /** This session's turns sent from here and whether each was delivered. */
     turnSends: List<io.nisfeb.reins.reins.TurnSend> = emptyList(),
     /** Send a turn that was not delivered again; its text stays put meanwhile. */
@@ -747,6 +749,7 @@ fun SessionScreen(
                 incomingImages = incomingImages,
                 onIncomingConsumed = onIncomingConsumed,
                 focusOnOpen = focusComposer,
+                refocus = refocusComposer,
             )
         }
       }
@@ -779,6 +782,7 @@ private fun Composer(
     incomingImages: List<PendingImage>,
     onIncomingConsumed: () -> Unit,
     focusOnOpen: Boolean = false,
+    refocus: Int? = null,
 ) {
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -787,6 +791,11 @@ private fun Composer(
         androidx.compose.runtime.withFrameNanos { }   // after the first frame, once the field is placed
         runCatching { focus.requestFocus() }
         keyboard?.show()
+    }
+    // Ctrl+L from the shell: pull focus here whenever the signal changes
+    LaunchedEffect(refocus) {
+        if (refocus == null) return@LaunchedEffect
+        runCatching { focus.requestFocus() }
     }
     var field by remember { mutableStateOf(TextFieldValue("")) }
     var images by remember { mutableStateOf(listOf<PendingImage>()) }

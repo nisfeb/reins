@@ -56,6 +56,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -82,6 +83,27 @@ fun clampSidePaneWidth(width: Float): Float = width.coerceIn(SIDE_PANE_WIDTH_MIN
 
 /** One full-text search hit: the matching session, its title, and a snippet around the match. */
 data class SessionSearchHit(val sid: Sid, val title: String, val snippet: String)
+
+/**
+ * The pane [step] places away from the focused one in the active tab, wrapping
+ * around; null when the tab has no panes. Pure, for the next/prev-pane keys.
+ */
+fun stepPane(workspace: WorkspaceState, step: Int): Sid? {
+    val sids = workspace.activeSids()
+    if (sids.isEmpty()) return null
+    val i = sids.indexOf(workspace.focused).let { if (it < 0) 0 else it }
+    return sids[((i + step) % sids.size + sids.size) % sids.size]
+}
+
+/**
+ * The tab index [step] places from the active one, wrapping around; null when
+ * there are no tabs. Pure, for the next/prev-tab keys.
+ */
+fun stepTab(workspace: WorkspaceState, step: Int): Int? {
+    val n = workspace.tabs.size
+    if (n == 0) return null
+    return ((workspace.activeTab + step) % n + n) % n
+}
 
 /**
  * The desktop home: a toolbar rail, a toggleable session pane, and the
@@ -123,6 +145,15 @@ fun DesktopShell(
     onOpenResult: (Sid) -> Unit,
     onOpenOverlay: (Screen) -> Unit,
     onLogout: () -> Unit,
+    /** The global keyboard shortcuts driving the shell's navigation actions. */
+    keymap: Keymap = Keymap.defaults(),
+    /** New session / new project (Ctrl+N, Ctrl+Shift+N): open the overlay screens. */
+    onNewSession: () -> Unit = {},
+    onNewProject: () -> Unit = {},
+    /** Interrupt the given session's turn (Ctrl+.). */
+    onStopSession: (Sid) -> Unit = {},
+    /** Pull focus to the given pane's composer (Ctrl+L). */
+    onFocusComposer: (Sid) -> Unit = {},
     pane: @Composable (Sid) -> Unit,
 ) {
     // how the next opened session tiles the focused pane, and whether in a new tab
@@ -138,27 +169,36 @@ fun DesktopShell(
         onWorkspace(if (newTab) workspace.openInNewTab(sum.sid) else workspace.open(sum.sid, splitDir))
         newTab = false
     }
-    // Keyboard: Ctrl/Cmd + J jumps to the next session waiting on input, 1..9
-    // focuses that pane in the active tab, W closes the focused pane. Plain
-    // keys fall through to the focused pane's composer.
+    // Keyboard: the configurable [keymap] drives the global/navigation actions
+    // (new session/project, close/next/prev pane, next/prev tab, jump to waiting,
+    // focus composer, search, stop). Ctrl/Cmd + 1..9 stays a fixed family that
+    // focuses the Nth pane. Plain keys fall through to the focused pane's composer.
     fun onShellKey(ev: KeyEvent): Boolean {
-        val ctrl = (ev.isCtrlPressed || ev.isMetaPressed) && !ev.isAltPressed
-        if (!ctrl || ev.type != KeyEventType.KeyDown) return false
-        when (ev.key) {
-            Key.J -> {
-                val w = workspace.allSidsOrdered().filter(waiting)
-                if (w.isEmpty()) return true
-                val i = w.indexOf(workspace.focused)
-                onWorkspace(workspace.focus(w[(i + 1) % w.size]))
-                return true
-            }
-            Key.W -> { workspace.focused?.let { onWorkspace(workspace.close(it)) }; return true }
-            else -> {
-                val n = PANE_NUMBER_KEYS.indexOf(ev.key)
-                if (n >= 0) { workspace.activeSids().getOrNull(n)?.let { onWorkspace(workspace.focus(it)) }; return true }
-            }
+        if (ev.type != KeyEventType.KeyDown) return false
+        // the fixed pane-number family, never rebindable
+        val ctrlOnly = (ev.isCtrlPressed || ev.isMetaPressed) && !ev.isAltPressed && !ev.isShiftPressed
+        if (ctrlOnly) {
+            val n = PANE_NUMBER_KEYS.indexOf(ev.key)
+            if (n >= 0) { workspace.activeSids().getOrNull(n)?.let { onWorkspace(workspace.focus(it)) }; return true }
         }
-        return false
+        when (keymap.match(ev)) {
+            KeyCommand.NewSession -> onNewSession()
+            KeyCommand.NewProject -> onNewProject()
+            KeyCommand.ClosePane -> workspace.focused?.let { onWorkspace(workspace.close(it)) }
+            KeyCommand.NextPane -> stepPane(workspace, +1)?.let { onWorkspace(workspace.focus(it)) }
+            KeyCommand.PrevPane -> stepPane(workspace, -1)?.let { onWorkspace(workspace.focus(it)) }
+            KeyCommand.NextTab -> stepTab(workspace, +1)?.let { onWorkspace(workspace.focusTab(it)) }
+            KeyCommand.PrevTab -> stepTab(workspace, -1)?.let { onWorkspace(workspace.focusTab(it)) }
+            KeyCommand.JumpWaiting -> {
+                val w = workspace.allSidsOrdered().filter(waiting)
+                if (w.isNotEmpty()) onWorkspace(workspace.focus(w[(w.indexOf(workspace.focused) + 1) % w.size]))
+            }
+            KeyCommand.FocusComposer -> workspace.focused?.let(onFocusComposer)
+            KeyCommand.OpenSearch -> searching = true
+            KeyCommand.StopTurn -> workspace.focused?.let(onStopSession)
+            null -> return false
+        }
+        return true
     }
     Column(Modifier.fillMaxSize().onPreviewKeyEvent(::onShellKey)) {
         // refused/failed actions, dismissable (nothing showed them on desktop before)
@@ -174,6 +214,7 @@ fun DesktopShell(
                     RailButton("▦", "Fleet") { onOpenOverlay(Screen.Fleet) }
                     RailButton("✓", "Tasks") { onOpenOverlay(Screen.Tasks) }
                     RailButton("◐", "Theme") { onOpenOverlay(Screen.Theme) }
+                    RailButton("⌨", "Keyboard") { onOpenOverlay(Screen.Keymap) }
                     RailButton("📊", "Providers") { onOpenOverlay(Screen.Providers) }
                     RailButton("⟳", "Fleet update") { onOpenOverlay(Screen.FleetUpdate) }
                     Spacer(Modifier.weight(1f))
