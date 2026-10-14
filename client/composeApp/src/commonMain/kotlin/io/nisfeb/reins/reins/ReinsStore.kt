@@ -1104,6 +1104,14 @@ class ReinsStore(
         }
     }
 
+    /**
+     * What [sid]'s turn is doing right now (P1): the latest tool's label, or
+     * null when idle/unknown. Derived from the log the store already holds, so
+     * the working row and the fleet grid (F1) share one source of truth.
+     */
+    fun activityOf(sid: Sid): String? =
+        _sessions.value[sid]?.log?.let { io.nisfeb.reins.ui.activityLabel(it) }
+
     /** Cancel the owning scope and all session-collect jobs. */
     fun dispose() {
         scope.cancel()

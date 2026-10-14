@@ -74,6 +74,8 @@ fun SessionsList(
     onRestart: (SessionSummary) -> Unit = {},
     /** A live session's last couple of output lines, for the row's subtext (desktop). */
     preview: (Sid) -> String? = { null },
+    /** What a working session's turn is doing right now (P1), shown on its row; null when idle/unknown. */
+    activity: (Sid) -> String? = { null },
     /** Whether a session is waiting on the user (a pending permission): a solid accent border. */
     waiting: (Sid) -> Boolean = { false },
     /** Desktop: the Finished group is a header that collapses, default collapsed. */
@@ -122,7 +124,8 @@ fun SessionsList(
             items(live, key = { "l" + it.sid.key }) { s ->
                 // an orphaned or unreachable one counts as live (it may come
                 // back): it can be restarted, never cleared
-                SessionRow(s, now, onOpen, preview = preview(s.sid), waiting = waiting(s.sid), prominentProject = prominentProject, actions = {
+                SessionRow(s, now, onOpen, preview = preview(s.sid), waiting = waiting(s.sid),
+                    activity = activity(s.sid), prominentProject = prominentProject, actions = {
                     if (restartLabel(s.agentId, s.status) != null)
                         RowActions(s, onRestart = { onRestart(s) }, onClear = null,
                             onRemove = if (s.canRemove()) ({ confirmRemove = s }) else null)
@@ -243,7 +246,8 @@ fun sessionDetails(s: SessionSummary): String =
 
 @Composable
 private fun SessionRow(s: SessionSummary, now: Long, onOpen: (SessionSummary) -> Unit,
-                       preview: String? = null, waiting: Boolean = false, prominentProject: Boolean = false,
+                       preview: String? = null, waiting: Boolean = false, activity: String? = null,
+                       prominentProject: Boolean = false,
                        actions: @Composable () -> Unit = {}) {
     // waiting on input: a solid accent border. working: a breathing one. else still.
     val border = when {
@@ -278,6 +282,12 @@ private fun SessionRow(s: SessionSummary, now: Long, onOpen: (SessionSummary) ->
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
+                // what the turn is doing right now, while it works (P1)
+                if (s.isWorking() && activity != null) Text(
+                    activity, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
                 // a live session's last couple of output lines (desktop)
                 if (preview != null) Text(
                     preview, style = MaterialTheme.typography.bodySmall,

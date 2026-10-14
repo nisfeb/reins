@@ -547,6 +547,7 @@ private fun LoggedIn(
             projectOf = { sid -> summaries.firstOrNull { it.sid == sid }?.project?.ifBlank { null } },
             waiting = { sid -> sessions[sid]?.pendingPermission != null },
             preview = { sid -> sessions[sid]?.log?.let { lastOutputLines(it) } },
+            activity = { sid -> sessions[sid]?.log?.let { activityLabel(it) } },
             problem = problem,
             onClearProblem = { store.clearProblem() },
             // full-text search over each session's transcript text; first matching line is the snippet

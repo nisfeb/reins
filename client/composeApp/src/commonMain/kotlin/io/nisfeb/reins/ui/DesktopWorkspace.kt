@@ -94,6 +94,8 @@ fun DesktopShell(
     waiting: (Sid) -> Boolean,
     /** A live session's last couple of output lines, for the pane row's subtext. */
     preview: (Sid) -> String?,
+    /** What a working session's turn is doing right now (P1); null when idle/unknown. */
+    activity: (Sid) -> String? = { null },
     /** A refused or failed action to show, dismissable; null shows nothing. */
     problem: String?,
     onClearProblem: () -> Unit,
@@ -172,6 +174,7 @@ fun DesktopShell(
                         onClearFinished = onClearFinished,
                         onRestart = onRestartSession,
                         preview = preview,
+                        activity = activity,
                         waiting = waiting,
                         collapsibleFinished = true,
                         prominentProject = true,

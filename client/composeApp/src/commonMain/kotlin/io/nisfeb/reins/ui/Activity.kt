@@ -78,6 +78,64 @@ fun workingTimes(turnSeenAt: Long?, sentAt: Long?, outputSeenAt: Long?, activeAt
 /** No output for longer than this, and the working row says how long. */
 const val QUIET_MS = 15_000L
 
+// ---------------------------------------------------------------------------
+// Per-tool activity label (P1)
+// ---------------------------------------------------------------------------
+
+/** The basename of a path (its last `/`-separated part), the path itself if none. */
+private fun basename(path: String): String = path.substringAfterLast('/').ifBlank { path }
+
+/** An MCP tool's name made readable: `mcp__lattice__memory_recall` -> "lattice memory recall". */
+private fun humanizeMcp(name: String): String =
+    name.removePrefix("mcp").trim('_')
+        .split(Regex("__|_")).filter { it.isNotBlank() }.joinToString(" ")
+        .ifBlank { name }
+
+/**
+ * A short human label for what a single tool call is doing, from its name and
+ * the string fields of its input. PURE and Compose-free so both the working
+ * row and the fleet grid (F1) reuse it. Unknown tools show their name.
+ */
+fun toolActivityLabel(name: String, input: Map<String, String>): String = when (name) {
+    "Edit", "Write", "MultiEdit" -> "editing " + basename(input["file_path"].orEmpty())
+    "Read" -> "reading " + basename(input["file_path"].orEmpty())
+    "Bash" -> "running " + input["command"].orEmpty().trim().substringBefore(' ')
+    "Grep", "Glob" -> "searching"
+    "WebFetch" -> "fetching"
+    "WebSearch" -> "searching web"
+    "Task" -> "subagent: " + (input["description"]?.ifBlank { null } ?: input["subagent_type"].orEmpty())
+    else -> if (name.contains("__") || name.startsWith("mcp")) humanizeMcp(name) else name
+}
+
+/** A tool block's input JSON object as a flat map of its string fields. */
+private fun toolInputMap(input: String): Map<String, String> {
+    val o = runCatching { kotlinx.serialization.json.Json.parseToJsonElement(input) as? kotlinx.serialization.json.JsonObject }
+        .getOrNull() ?: return emptyMap()
+    return o.mapNotNull { (k, v) ->
+        (v as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content?.let { k to it }
+    }.toMap()
+}
+
+/**
+ * The activity label for a session right now, from its log: the latest tool
+ * call's label while the turn runs, "thinking" when the newest thing is
+ * assistant text between tools, and null (idle) once the turn ends. Reused by
+ * the working row and the fleet grid (F1).
+ */
+fun activityLabel(log: List<Pair<Long, SessionEvent>>): String? {
+    for ((_, e) in log.asReversed()) {
+        if (isTurnEnd(e)) return null
+        val c = (e as? SessionEvent.Output)?.content
+        when (c) {
+            is OutputContent.Turn -> if (c.working == false) return null
+            is OutputContent.Tool -> return toolActivityLabel(c.name, toolInputMap(c.input))
+            is OutputContent.Text -> return "thinking"
+            else -> {}
+        }
+    }
+    return null
+}
+
 /** [clock] once a second while [active]; one ticker for the strip and the row. */
 @Composable
 fun rememberTicker(active: Boolean, clock: () -> Long): State<Long> {

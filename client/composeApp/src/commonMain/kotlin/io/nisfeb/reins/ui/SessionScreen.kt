@@ -651,7 +651,9 @@ fun SessionScreen(
             }
             val sentAt = (turnText ?: pending.firstOrNull()?.text)?.let { text -> sendFor(text, turnSends)?.startedAt }
             val times = workingTimes(turnSeq?.let(knownAt), sentAt, outputSeq?.let(knownAt), activeAt, opened)
-            if (working) ActivityRow(times.turnStartAt, times.lastOutputAt, tick, frame)
+            // the per-tool label is scanned when the log grows, not on every tick
+            val label = remember(state.log.size) { activityLabel(state.log) }
+            if (working) ActivityRow(times.turnStartAt, times.lastOutputAt, tick, frame, label)
             val replies = if (ask == null && pending.isEmpty()) pendingQuestion(state.log)?.let(::quickReplies).orEmpty() else emptyList()
             if (replies.isNotEmpty()) QuickReplies(replies) { send(it, emptyList()) }
             if (queued.isNotEmpty()) QueueChips(queued, onEditQueued, onDeleteQueued, onMoveQueued, onSendQueuedNow)
@@ -1318,16 +1320,21 @@ private fun AgentsStrip(
     }
 }
 
-/** The working row above the composer: a spinner, the turn's time, and how long since output. */
+/**
+ * The working row above the composer: a spinner, what the turn is doing right
+ * now ([label], when known), the turn's time, and how long since output.
+ */
 @Composable
 private fun ActivityRow(
     turnStartAt: Long,
     lastOutputAt: Long,
     tick: androidx.compose.runtime.State<Long>,
     frame: androidx.compose.runtime.State<Int>,
+    label: String? = null,
 ) {
     val now = tick.value
-    Text("${SPINNER[frame.value]} " + activityLine(now - turnStartAt, now - lastOutputAt),
+    val what = label?.let { "$it · " } ?: ""
+    Text("${SPINNER[frame.value]} " + what + activityLine(now - turnStartAt, now - lastOutputAt),
         color = TermDim, style = MaterialTheme.typography.bodySmall, maxLines = 1,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp))
 }
