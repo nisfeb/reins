@@ -575,7 +575,11 @@
           %+  turn  ~(tap by devices)
           |=  [s=ship d=device:reins]
           [s online.d harness.d]
-        [health versions history]
+        [health versions]
+  ::
+      [%x %history ~]
+    ::  each machine's health history, its own scry so /x/devices stays small
+    ``json+!>((en-history-all:lib history now.bowl))
   ::
       [%x %sessions ~]
     =/  all  (weld ~(tap by hosted) ~(tap by mirrored))

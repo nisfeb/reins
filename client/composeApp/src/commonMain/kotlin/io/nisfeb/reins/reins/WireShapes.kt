@@ -287,16 +287,18 @@ fun parseDeviceInfo(el: JsonElement): DeviceInfo {
             ship, d["online"].let { (it as? JsonPrimitive)?.content?.toBooleanStrictOrNull() } ?: false,
             d["harness"].asStr() ?: "unknown", parseHealth(d["health"]),
             d["protocol"].asLong(), parseHarnessVersion(d["harnessVersion"]),
-            parseHistory(d["history"]),
         )
     }
     val self = o["self"].obj()
     return DeviceInfo(
         devices, parseHealth(self?.get("health")),
         o["protocol"].asLong(), parseHarnessVersion(self?.get("harnessVersion")),
-        parseHistory(self?.get("history")),
     )
 }
+
+/** Parse `/x/history`: each machine's history by ship; empty on malformed. */
+fun parseHistoryAll(el: JsonElement): Map<String, List<Sample>> =
+    el.obj().orEmpty().mapValues { (_, v) -> parseHistory(v) }
 
 /** A history, `[[at, diskMb, memMb, usage|null]]`; malformed samples are skipped. */
 fun parseHistory(el: JsonElement?): List<Sample> = el.arr().orEmpty().mapNotNull { item ->

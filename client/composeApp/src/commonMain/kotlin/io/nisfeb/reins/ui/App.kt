@@ -267,6 +267,7 @@ private fun LoggedIn(
     val devices by store.devices.collectAsState()
     val selfHealth by store.selfHealth.collectAsState()
     val deviceInfo by store.deviceInfo.collectAsState()
+    val history by store.history.collectAsState()
     // a newer client release, asked of GitHub at most once a day
     var appUpdate by remember { mutableStateOf<io.nisfeb.reins.reins.AppRelease?>(null) }
     androidx.compose.runtime.LaunchedEffect(Unit) {
@@ -552,6 +553,10 @@ private fun LoggedIn(
         is Screen.Devices -> {
             // each machine's inventory, for its Claude cost caps
             androidx.compose.runtime.LaunchedEffect(devices) { devices.forEach { store.refreshInventoryIfStale(it.ship) } }
+            // health history on opening, then at most every 5 minutes while open
+            androidx.compose.runtime.LaunchedEffect(Unit) {
+                while (true) { store.refreshHistoryIfStale(); kotlinx.coroutines.delay(60_000) }
+            }
             DevicesScreen(
             ourPatp = ourPatp,
             devices = devices,
@@ -559,7 +564,7 @@ private fun LoggedIn(
             capsOf = { ship -> io.nisfeb.reins.reins.capsLine(io.nisfeb.reins.reins.claudeCaps(inventoryByShip[ship])) },
             selfHealth = selfHealth,
             selfHarness = deviceInfo?.selfHarness,
-            selfHistory = deviceInfo?.selfHistory.orEmpty(),
+            history = history,
             versionLine = "client $CLIENT_VERSION · protocol $CLIENT_PROTOCOL · ship protocol ${deviceInfo?.protocol ?: "?"}",
             versionWarnings = deviceInfo?.let { versionWarnings(ourPatp, it) }.orEmpty(),
             onRefresh = { store.refreshDevices() },

@@ -4019,21 +4019,27 @@
   ;<  bol=bowl:gall  bind:m  get-bowl
   %+  ex-equal  !>(`(list sample:sur)`~[[now.bol 2.000 900 ~]])
   !>((hist-of sav ~zod))
-::  /x/devices carries each machine's history, [] without one
-++  test-devices-scry-history
+::  the /x/history body, as a map
+++  history-json
+  |=  res=(unit (unit cage))
+  ^-  (map @t json)
+  ?>  ?=([~ ~ %json *] res)
+  =/  j  !<(json q.u.u.res)
+  ?>  ?=([%o *] j)
+  p.j
+::  /x/devices carries no history; /x/history has every machine's, ours
+::  too, and drops samples a day old by now
+++  test-history-scry
   %-  eval-mare
   =/  m  (mare ,~)
   ;<  *  bind:m  (do-init %reins reins-agent)
   ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
-  ;<  res0=(unit (unit cage))  bind:m  (get-peek /x/devices)
-  =/  ds0  (~(got by (devices-json res0)) 'devices')
-  ?>  ?=([%a [%o *] ~] ds0)
-  ;<  ~  bind:m  (ex-equal !>(`(unit json)``[%a ~]) !>((~(get by p.i.p.ds0) 'history')))
+  ;<  res0=(unit (unit cage))  bind:m  (get-peek /x/history)
+  ;<  ~  bind:m  (ex-equal !>(0) !>(~(wyt by (history-json res0))))
   ;<  *  bind:m
     (do-agent /hel/~nec [~nec %reins] %fact %reins-health !>(a-health))
   ;<  *  bind:m
     (do-arvo /lick [%lick %soak /'reins.sock' %reins (report-env 'machine' health-body)])
-  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/devices)
   ;<  bol=bowl:gall  bind:m  get-bowl
   =/  one=json
     :-  %a
@@ -4041,13 +4047,21 @@
         :~  (numb:enjs:format (da-unix:lib now.bol))
             (numb:enjs:format 2.000)  (numb:enjs:format 900)  ~
     ==  ==
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/devices)
   =/  d  (devices-json res)
   =/  ds  (~(got by d) 'devices')
   ?>  ?=([%a [%o *] ~] ds)
-  ;<  ~  bind:m  (ex-equal !>(`(unit json)``one) !>((~(get by p.i.p.ds) 'history')))
+  ;<  ~  bind:m  (ex-equal !>(|) !>((~(has by p.i.p.ds) 'history')))
   =/  self  (~(got by d) 'self')
   ?>  ?=([%o *] self)
-  (ex-equal !>(`(unit json)``one) !>((~(get by p.self) 'history')))
+  ;<  ~  bind:m  (ex-equal !>(|) !>((~(has by p.self) 'history')))
+  ;<  hr=(unit (unit cage))  bind:m  (get-peek /x/history)
+  =/  h  (history-json hr)
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``one) !>((~(get by h) '~nec')))
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``one) !>((~(get by h) '~zod')))
+  ;<  ~  bind:m  (wait ~h24)
+  ;<  hr2=(unit (unit cage))  bind:m  (get-peek /x/history)
+  (ex-equal !>(0) !>(~(wyt by (history-json hr2))))
 ::  disallow forgets a device's history
 ++  test-disallow-forgets-history
   %-  eval-mare

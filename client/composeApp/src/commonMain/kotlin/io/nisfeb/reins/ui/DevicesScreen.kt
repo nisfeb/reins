@@ -97,8 +97,8 @@ fun DevicesScreen(
     onRefreshSessions: () -> Unit = {},
     /** This ship's own machine health, for the "this machine" row. */
     selfHealth: Health? = null,
-    /** This ship's own health history (about a day), for its sparklines. */
-    selfHistory: List<Sample> = emptyList(),
+    /** Each machine's health history (about a day) by ship, for its sparklines. */
+    history: Map<String, List<Sample>> = emptyMap(),
     /** This ship's harness version, for the "this machine" row. */
     selfHarness: HarnessVersion? = null,
     /** "client 0.2.0 · ship protocol 9", shown under the tabs. */
@@ -234,14 +234,14 @@ fun DevicesScreen(
                         ourPatp = ourPatp,
                         agents = localAgents,
                         health = selfHealth,
-                        history = selfHistory,
+                        history = history[ourPatp].orEmpty(),
                         version = selfHarness,
                         caps = capsOf(ourPatp),
                         onClick = { onSelectDevice(ourPatp) },
                     )
                 }
                 items(devices, key = { it.ship }) { d ->
-                    DeviceRow(d, caps = capsOf(d.ship), onClick = { onSelectDevice(d.ship) })
+                    DeviceRow(d, history[d.ship].orEmpty(), caps = capsOf(d.ship), onClick = { onSelectDevice(d.ship) })
                 }
             }
         }
@@ -262,10 +262,10 @@ private fun LocalDeviceRow(
 }
 
 @Composable
-private fun DeviceRow(device: Device, caps: String? = null, onClick: () -> Unit) {
+private fun DeviceRow(device: Device, history: List<Sample>, caps: String? = null, onClick: () -> Unit) {
     MachineCard(
         ship = device.ship, detail = null, harness = device.harness, health = device.health,
-        version = device.harnessVersion, history = device.history,
+        version = device.harnessVersion, history = history,
         status = healthStatus(device.online, device.harness, device.health, System.currentTimeMillis() / 1000),
         onClick = onClick, caps = caps,
     )

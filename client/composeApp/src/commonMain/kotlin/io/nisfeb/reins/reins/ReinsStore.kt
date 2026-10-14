@@ -57,6 +57,8 @@ interface SessionFeed {
 
     /** `/x/devices` whole, with this ship's own health; defaulted for fakes. */
     suspend fun deviceInfo(): DeviceInfo = DeviceInfo(devices())
+    /** Each machine's health history (`/x/history`); none from an older desk. */
+    suspend fun history(): Map<String, List<Sample>> = emptyMap()
 
     /**
      * Harness status + advertised agents. [ship] scopes to a remote harness;
@@ -172,6 +174,9 @@ fun resumeOffer(info: StartInfo?, status: String, log: List<Pair<Long, SessionEv
  * progress the session latches [gaveUpBackfill] so later facts neither
  * re-scry-storm nor append out of order, and is marked degraded (F5).
  */
+/** How often the Devices screen may fetch health history: the ship's sampling interval. */
+const val HISTORY_MAX_AGE_MS = 300_000L
+
 class ReinsStore(
     private val feed: SessionFeed,
     dispatcher: CoroutineDispatcher,
@@ -776,6 +781,25 @@ class ReinsStore(
         if ((inventoryAsked[ship] ?: Long.MIN_VALUE / 2) > now - maxAgeMs) return
         inventoryAsked[ship] = now
         refreshInventory(if (ship == controller) null else ship)
+    }
+
+    private val _history = MutableStateFlow<Map<String, List<Sample>>>(emptyMap())
+
+    /** Each machine's health history by ship, for its sparklines. */
+    val history: StateFlow<Map<String, List<Sample>>> = _history.asStateFlow()
+
+    // when history was last asked for, ms; confined to the UI thread
+    private var historyAsked = Long.MIN_VALUE / 2
+
+    /**
+     * Fetch [history] unless it was asked for in the last [maxAgeMs]: the
+     * ship samples every 5 minutes, so the device polls never fetch it.
+     */
+    fun refreshHistoryIfStale(maxAgeMs: Long = HISTORY_MAX_AGE_MS) {
+        val now = clock()
+        if (historyAsked > now - maxAgeMs) return
+        historyAsked = now
+        scope.launch { runCatching { feed.history() }.onSuccess { _history.value = it } }
     }
 
     fun refreshInventory(ship: String? = null) {

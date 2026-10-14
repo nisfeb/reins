@@ -765,6 +765,21 @@
       (numb:enjs:format mem-free.s)
       ?~(usage.s ~ (numb:enjs:format u.usage.s))
   ==
+::  +en-history-all: /x/history, each machine's history (+en-history)
+::  by ship, without samples a day old by [now], so a machine gone quiet
+::  empties; a machine with none left is left out
+::
+++  en-history-all
+  |=  [hist=(map ship (list sample:reins)) now=@da]
+  ^-  json
+  :-  %o
+  %-  ~(gas by *(map @t json))
+  %+  murn  ~(tap by hist)
+  |=  [s=ship h=(list sample:reins)]
+  ^-  (unit [@t json])
+  =/  live  (skim h |=(o=sample:reins (gth (add at.o ~h24) now)))
+  ?~  live  ~
+  `[(scot %p s) (en-history live)]
 ::  +load-text: a load x100 as the real number, two decimals ('2.79')
 ::
 ++  load-text
@@ -1175,20 +1190,16 @@
   ==
 ::  +en-devices: /x/devices scry body. each device, and this ship as
 ::  self, carries its latest health (null until its harness reports one),
-::  its harness's version and its desk protocol (null until known), and
-::  its health history (+en-history, [] without one); the top level
-::  carries this desk's protocol.
+::  its harness's version and its desk protocol (null until known); the
+::  top level carries this desk's protocol.
 ::
 ++  en-devices
   |=  $:  our=ship
           devs=(list [=ship online=? harness=?(%up %down %unknown)])
           health=(map ship health:reins)
           versions=(map ship version-info:reins)
-          history=(map ship (list sample:reins))
       ==
   ^-  json
-  =/  hh
-    |=(s=ship (en-history (~(gut by history) s ~)))
   =/  hl
     |=  s=ship
     ^-  json
@@ -1215,7 +1226,6 @@
           ['health' (hl ship)]
           ['protocol' ?~(v ~ (numb:enjs:format protocol.u.v))]
           ['harnessVersion' (hv ship)]
-          ['history' (hh ship)]
       ==
     ::
       :-  'self'
@@ -1224,7 +1234,6 @@
           ['health' (hl our)]
           ['protocol' (numb:enjs:format protocol)]
           ['harnessVersion' (hv our)]
-          ['history' (hh our)]
       ==
   ==
 ::  +helper-agent: a pseudo-agent that is not a coding session: a handoff

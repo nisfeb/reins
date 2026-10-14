@@ -1204,6 +1204,22 @@
             [%a ~[(numb:enjs:format 1.300) (numb:enjs:format 11) (numb:enjs:format 21) (numb:enjs:format 40)]]
         ==
     !>  (en-history:reins ~[[t1 11 21 `40] [t0 10 20 ~]])
+::  /x/history: every machine's history keyed by ship, samples a day
+::  old by now dropped, a machine with none left out
+++  test-en-history-all
+  =/  t0  (add ~1970.1.1 (mul 1.000 ~s1))
+  =/  hist=(map ship (list sample:sur))
+    %-  my
+    :~  [~nec ~[[(add t0 ~h1) 11 21 ~] [t0 10 20 ~]]]
+        [~bus ~[[t0 1 2 ~]]]
+    ==
+  %+  expect-eq
+    !>  ^-  json
+        %-  pairs:enjs:format
+        :~  :-  '~nec'
+            [%a ~[[%a ~[(numb:enjs:format 4.600) (numb:enjs:format 11) (numb:enjs:format 21) ~]]]]
+        ==
+    !>  (en-history-all:reins hist (add t0 ~h24))
 ::  version handshake (v0.2.0)
 ::
 ++  hello-with

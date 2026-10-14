@@ -18,6 +18,7 @@ import io.nisfeb.reins.reins.noticeText
 import io.nisfeb.reins.reins.parseDeviceInfo
 import io.nisfeb.reins.reins.parseDevices
 import io.nisfeb.reins.reins.Sample
+import io.nisfeb.reins.reins.parseHistoryAll
 import io.nisfeb.reins.reins.sparkFractions
 import io.nisfeb.reins.reins.sparkSeries
 import io.nisfeb.reins.urbit.MemoryPrefs
@@ -181,25 +182,54 @@ class HealthTest {
     }
 
     @Test
-    fun historyParsesFromDevicesAndSelf() {
+    fun historyParsesByShip() {
         val el = Json.parseToJsonElement(
-            """{"devices":[{"ship":"~nec","online":true,"harness":"up",
-               "history":[[1000,2000,900,null],[1300,1900,800,42],["bad"]]}],
-               "self":{"ship":"~zod","history":[[1000,5,6,7]]}}""",
+            """{"~nec":[[1000,2000,900,null],[1300,1900,800,42],["bad"]],"~zod":[[1000,5,6,7]]}""",
         )
-        val info = parseDeviceInfo(el)
         assertEquals(
-            listOf(Sample(1000, 2000, 900, null), Sample(1300, 1900, 800, 42)),
-            info.devices.single().history,
+            mapOf(
+                "~nec" to listOf(Sample(1000, 2000, 900, null), Sample(1300, 1900, 800, 42)),
+                "~zod" to listOf(Sample(1000, 5, 6, 7)),
+            ),
+            parseHistoryAll(el),
         )
-        assertEquals(listOf(Sample(1000, 5, 6, 7)), info.selfHistory)
+        assertEquals(emptyMap(), parseHistoryAll(Json.parseToJsonElement("[]")))
     }
 
     @Test
-    fun anOlderShipHasNoHistory() {
-        val old = parseDeviceInfo(Json.parseToJsonElement("""{"devices":[{"ship":"~nec","online":true,"harness":"up"}]}"""))
-        assertEquals(emptyList(), old.devices.single().history)
-        assertEquals(emptyList(), old.selfHistory)
+    fun devicesCarryNoHistory() {
+        val info = parseDeviceInfo(Json.parseToJsonElement("""{"devices":[{"ship":"~nec","online":true,"harness":"up"}]}"""))
+        assertEquals(Device("~nec", true, "up"), info.devices.single())
+    }
+
+    private class HistFeed(var hist: Map<String, List<Sample>>) : SessionFeed {
+        var historyCalls = 0
+        override suspend fun openSession(sid: Sid): Flow<SessionUpdate> = emptyFlow()
+        override suspend fun sessionLog(sid: Sid, from: Long) = emptyList<LogEntry>()
+        override suspend fun do_(host: String, command: JsonObject) {}
+        override suspend fun admin(action: String, ship: String) {}
+        override suspend fun devices() = emptyList<Device>()
+        override suspend fun history(): Map<String, List<Sample>> { historyCalls++; return hist }
+    }
+
+    @Test
+    fun historyIsFetchedAtMostEveryFiveMinutesAndNotByDevicePolls() = runTest {
+        val disp = coroutineContext[ContinuationInterceptor] as CoroutineDispatcher
+        var ms = now * 1000
+        val feed = HistFeed(mapOf("~nec" to listOf(Sample(1, 2, 3, null))))
+        val store = ReinsStore(feed, disp, "~zod", clock = { ms })
+        store.refreshDevices(); advanceUntilIdle()
+        assertEquals(0, feed.historyCalls)
+        store.refreshHistoryIfStale(); advanceUntilIdle()
+        assertEquals(1, feed.historyCalls)
+        assertEquals(feed.hist, store.history.value)
+        ms += 299_000
+        store.refreshHistoryIfStale(); advanceUntilIdle()
+        assertEquals(1, feed.historyCalls)
+        ms += 1_000
+        store.refreshHistoryIfStale(); advanceUntilIdle()
+        assertEquals(2, feed.historyCalls)
+        store.dispose()
     }
 
     @Test

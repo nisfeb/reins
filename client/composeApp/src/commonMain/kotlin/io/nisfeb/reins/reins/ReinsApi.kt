@@ -358,6 +358,9 @@ class ReinsApi(
         parseDeviceInfo(conn.channel.scry("reins", "/devices"))
 
     /** Harness status + its advertised agents. [ship] scopes to a remote harness. */
+    override suspend fun history(): Map<String, List<Sample>> =
+        parseHistoryAll(conn.channel.scry("reins", "/history"))
+
     override suspend fun inventory(ship: String?): Pair<String, List<AgentDesc>> {
         val path = if (ship != null) "/inventory/$ship" else "/inventory"
         val inv = parseInventory(conn.channel.scry("reins", path))
