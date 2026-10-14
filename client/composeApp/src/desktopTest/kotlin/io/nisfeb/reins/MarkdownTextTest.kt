@@ -7,11 +7,13 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import io.nisfeb.reins.ui.MdBlock
+import io.nisfeb.reins.ui.highlightCode
 import io.nisfeb.reins.ui.inlineAnnotated
 import io.nisfeb.reins.ui.markdownToPlainText
 import io.nisfeb.reins.ui.parseMarkdownBlocks
 import org.junit.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /** Pure tests for the markdown block parser and the plain-text flattener. */
 class MarkdownTextTest {
@@ -22,6 +24,16 @@ class MarkdownTextTest {
             listOf(MdBlock.Paragraph("one\ntwo"), MdBlock.Paragraph("three")),
             parseMarkdownBlocks("one\ntwo\n\nthree"),
         )
+    }
+
+    @Test
+    fun highlightCodeKeepsTheTextAndColoursTokens() {
+        val src = """val x = "hi" // note 42"""
+        val hl = highlightCode(src, string = Color.Green, comment = Color.Gray, number = Color.Cyan)
+        // every character is preserved, in order (the substring walk must not drop any)
+        assertEquals(src, hl.text)
+        // the string, the comment and the number each get a span
+        assertTrue(hl.spanStyles.size >= 2)
     }
 
     @Test

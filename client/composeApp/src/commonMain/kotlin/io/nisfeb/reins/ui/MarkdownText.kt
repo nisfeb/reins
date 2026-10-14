@@ -177,6 +177,29 @@ private val LINK_SPAN = SpanStyle(
 internal fun inlineAnnotated(text: String, codeBg: Color): AnnotatedString =
     buildAnnotatedString { appendInline(text, codeBg) }
 
+// Strings, // line comments, and numbers: the few tokens that mean the same
+// across languages. Keywords are deliberately left out, since they differ by
+// language (hoon vs kotlin vs python) and colouring the wrong ones looks worse.
+private val CODE_TOKEN = Regex(""""(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|//[^\n]*|\b\d[\d._]*\b""")
+
+/** Light syntax colour for a code block: strings, line comments and numbers. */
+fun highlightCode(code: String, string: Color, comment: Color, number: Color): AnnotatedString =
+    buildAnnotatedString {
+        var last = 0
+        for (m in CODE_TOKEN.findAll(code)) {
+            append(code.substring(last, m.range.first))
+            val tok = m.value
+            val color = when {
+                tok.startsWith("//") -> comment
+                tok.first() == '"' || tok.first() == '\'' -> string
+                else -> number
+            }
+            withStyle(SpanStyle(color = color)) { append(tok) }
+            last = m.range.last + 1
+        }
+        append(code.substring(last))
+    }
+
 /** Link schemes that become clickable. Anything else stays plain text. */
 private val SAFE_LINK = Regex("""^(https?:|mailto:)""", RegexOption.IGNORE_CASE)
 
@@ -390,7 +413,12 @@ private fun CodeBlock(code: String) {
             }
             Box(modifier = Modifier.horizontalScroll(rememberScrollState())) {
                 Text(
-                    LocalSearchMark.current.mark(AnnotatedString(code)),
+                    LocalSearchMark.current.mark(highlightCode(
+                        code,
+                        string = MaterialTheme.colorScheme.primary,
+                        comment = MaterialTheme.colorScheme.onSurfaceVariant,
+                        number = MaterialTheme.colorScheme.tertiary,
+                    )),
                     style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                     softWrap = false,
                 )

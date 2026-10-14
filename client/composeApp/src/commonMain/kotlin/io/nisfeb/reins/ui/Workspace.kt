@@ -80,6 +80,22 @@ data class WorkspaceState(val tabs: List<Tab> = emptyList(), val activeTab: Int 
     fun focusTab(index: Int): WorkspaceState =
         if (index in tabs.indices) copy(activeTab = index) else this
 
+    /**
+     * Swap the sessions in two panes (dragging one pane onto another). Works
+     * across tabs: a pane dropped on another tab's pane trades places with it.
+     * Each tab's focus follows its session.
+     */
+    fun swap(a: Sid, b: Sid): WorkspaceState {
+        if (a == b || a !in openSids() || b !in openSids()) return this
+        fun PaneNode.swapped(): PaneNode = when (this) {
+            is Leaf -> Leaf(if (sid == a) b else if (sid == b) a else sid)
+            is Split -> copy(first = first.swapped(), second = second.swapped())
+        }
+        return copy(tabs = tabs.map { t ->
+            t.copy(root = t.root.swapped(), focus = when (t.focus) { a -> b; b -> a; else -> t.focus })
+        })
+    }
+
     /** Close tab [index] whole, keeping the active tab valid. */
     fun closeTab(index: Int): WorkspaceState {
         if (index !in tabs.indices) return this

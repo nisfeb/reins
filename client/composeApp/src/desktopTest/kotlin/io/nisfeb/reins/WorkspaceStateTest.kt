@@ -45,6 +45,17 @@ class WorkspaceStateTest {
     }
 
     @Test
+    fun swapTradesTwoPanesSessionsAcrossTabs() {
+        // a in tab 0, b in tab 1; swapping moves each into the other's place
+        val ws = WorkspaceState().open(sid("a")).openInNewTab(sid("b")).swap(sid("a"), sid("b"))
+        assertEquals(Leaf(sid("b")), ws.tabs[0].root)
+        assertEquals(Leaf(sid("a")), ws.tabs[1].root)
+        assertEquals(sid("a"), ws.tabs[1].focus) // focus followed its session
+        // a no-op when either sid is not open
+        assertEquals(ws, ws.swap(sid("a"), sid("z")))
+    }
+
+    @Test
     fun closingAPaneCollapsesTheSplitIntoItsSibling() {
         val ws = WorkspaceState().open(sid("a")).open(sid("b")).close(sid("b"))
         assertEquals(Leaf(sid("a")), ws.active!!.root) // split gone, sibling promoted

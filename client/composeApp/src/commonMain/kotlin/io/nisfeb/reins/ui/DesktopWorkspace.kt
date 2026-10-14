@@ -29,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -37,6 +38,11 @@ import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
@@ -105,6 +111,8 @@ fun DesktopShell(
     // keeps each pane's transcript scroll (and follow state) across close/reopen
     val paneState = rememberSaveableStateHolder()
     var searching by remember { mutableStateOf(false) }
+    // each pane's window rect, for resolving which pane a dragged grip is dropped on
+    val paneBounds = remember { mutableStateMapOf<Sid, Rect>() }
     fun openInto(sum: SessionSummary) {
         onOpenSession(sum)
         onWorkspace(if (newTab) workspace.openInNewTab(sum.sid) else workspace.open(sum.sid, splitDir))
@@ -187,6 +195,8 @@ fun DesktopShell(
                             path = emptyList(),
                             focused = tab.focus,
                             paneState = paneState,
+                            paneBounds = paneBounds,
+                            onSwap = { a, b -> onWorkspace(workspace.swap(a, b)) },
                             titleOf = titleOf,
                             projectOf = projectOf,
                             waiting = waiting,
@@ -299,6 +309,8 @@ private fun WorkspacePanes(
     path: List<Int>,
     focused: Sid,
     paneState: SaveableStateHolder,
+    paneBounds: MutableMap<Sid, Rect>,
+    onSwap: (Sid, Sid) -> Unit,
     titleOf: (Sid) -> String,
     projectOf: (Sid) -> String?,
     waiting: (Sid) -> Boolean,
@@ -317,6 +329,10 @@ private fun WorkspacePanes(
             onFocus = { onFocus(node.sid) },
             onSplit = { onSplit(node.sid, it) },
             onClose = { onClose(node.sid) },
+            onBounds = { paneBounds[node.sid] = it },
+            // dropped on another pane's rect: swap the two sessions
+            onDrop = { pt -> paneBounds.entries.firstOrNull { it.value.contains(pt) }?.key
+                ?.let { t -> if (t != node.sid) onSwap(node.sid, t) } },
         ) { paneState.SaveableStateProvider(node.sid.key) { pane(node.sid) } }
         is Split -> {
             val sideBySide = node.dir == SplitDir.Vertical
@@ -337,10 +353,10 @@ private fun WorkspacePanes(
                         )
                     }
                 val first = @Composable {
-                    WorkspacePanes(node.first, path + 0, focused, paneState, titleOf, projectOf, waiting, onFocus, onSplit, onClose, onResize, pane)
+                    WorkspacePanes(node.first, path + 0, focused, paneState, paneBounds, onSwap, titleOf, projectOf, waiting, onFocus, onSplit, onClose, onResize, pane)
                 }
                 val second = @Composable {
-                    WorkspacePanes(node.second, path + 1, focused, paneState, titleOf, projectOf, waiting, onFocus, onSplit, onClose, onResize, pane)
+                    WorkspacePanes(node.second, path + 1, focused, paneState, paneBounds, onSwap, titleOf, projectOf, waiting, onFocus, onSplit, onClose, onResize, pane)
                 }
                 if (sideBySide) Row(Modifier.fillMaxSize()) {
                     Box(Modifier.fillMaxHeight().weight(node.ratio)) { first() }
@@ -370,6 +386,8 @@ private fun PaneFrame(
     onFocus: () -> Unit,
     onSplit: (SplitDir) -> Unit,
     onClose: () -> Unit,
+    onBounds: (Rect) -> Unit,
+    onDrop: (Offset) -> Unit,
     content: @Composable () -> Unit,
 ) {
     val border = when {
@@ -377,12 +395,26 @@ private fun PaneFrame(
         focused -> MaterialTheme.colorScheme.outline
         else -> MaterialTheme.colorScheme.outlineVariant
     }
-    Column(Modifier.fillMaxSize().padding(2.dp).border((if (waiting) 2 else 1).dp, border)) {
+    Column(Modifier.fillMaxSize().padding(2.dp).border((if (waiting) 2 else 1).dp, border)
+        .onGloballyPositioned { onBounds(it.boundsInWindow()) }) {
         Row(
             Modifier.fillMaxWidth().clickable(onClick = onFocus).padding(horizontal = 8.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
+            // drag this grip onto another pane to swap their sessions
+            var gripOrigin by remember { mutableStateOf(Offset.Zero) }
+            Text("⠿", color = MaterialTheme.colorScheme.outline, style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier
+                    .onGloballyPositioned { gripOrigin = it.positionInWindow() }
+                    .pointerInput(Unit) {
+                        var pt = Offset.Zero
+                        detectDragGestures(
+                            onDragStart = { pt = gripOrigin + it },
+                            onDrag = { change, delta -> change.consume(); pt += delta },
+                            onDragEnd = { onDrop(pt) },
+                        )
+                    })
             Column(Modifier.weight(1f)) {
                 // project prominent; the generated title is the secondary line
                 Text(project ?: title, maxLines = 1, overflow = TextOverflow.Ellipsis,
