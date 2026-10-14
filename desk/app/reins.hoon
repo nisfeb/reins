@@ -439,7 +439,7 @@
     `[sid.ses [%idle `@da`0]]
   =/  rewatch=(list card)
     ;:  weld
-      ?:(?=(?(%3 %4 %5 %6 %7 %8 %9 %10 %11) -.u.old) ~ (turn known watch-report:hc))
+      ?:(?=(?(%3 %4 %5 %6 %7 %8 %9 %10 %11 %12) -.u.old) ~ (turn known watch-report:hc))
       (turn (skim known |=(w=ship (lacks %hel w))) watch-health:hc)
       (turn (skim known |=(w=ship (lacks %ver w))) watch-version:hc)
       ::  a mirror cut off by a kick may still run on its host: watch again

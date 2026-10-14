@@ -1123,17 +1123,9 @@
 ::  state-11 -> state-12 (F1): spend starts empty, the rest is kept as is
 ++  test-load-11-adds-empty-spend
   =/  ses=session:sur  [s-sid ~zod ~.echo '/tmp' %running `@da`~2024.1.1 ~ ~ 0]
-  =/  st11=state-11-replica
-    :*  %11
-        ~  ~  ~  ~  ~  ~  ~  ~  ~  ~  ~  ~  ~  ~          ::  history..meta
-        ~                                                ::  allow
-        %up                                              ::  harness
-        ~                                                ::  inventory
-        (malt ~[[s-sid ses]])                            ::  hosted
-        ~  ~  ~  ~  ~  ~  ~                              ::  devices..tick-timer
-        *host-report:sur                                 ::  own
-        ~                                                ::  reports
-    ==
+  =/  st11=state-11-replica  *state-11-replica
+  =.  harness.st11  %up
+  =.  hosted.st11  (malt ~[[s-sid ses]])
   %-  eval-mare
   =/  m  (mare ,~)
   ;<  *         bind:m  (do-init %reins reins-agent)
@@ -1148,20 +1140,21 @@
 ++  test-output-spend-mixed-version
   %-  eval-mare
   =/  m  (mare ,~)
-  ;<  *         bind:m  (do-init %reins reins-agent)
-  ;<  *         bind:m  (do-load reins-agent `!>((state-with %up)))
-  ;<  *         bind:m
-    (do-poke %reins-do !>(`do:sur`[~zod %start-session s-sid ~.echo '/tmp' opts-a]))
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  *                bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
   ::  older harness: a plain text output, no spend field
-  ;<  *         bind:m
+  ;<  *                bind:m
     (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid '{"text":"hi"}')])
-  ;<  sav0=vase bind:m  get-save
-  ;<  ~  bind:m  (ex-equal !>(~) !>((~(get by spend:(saved sav0)) s-sid)))
+  ;<  sav0=vase        bind:m  get-save
   ::  newer harness: a sessionSpend block sets the cumulative spend
-  ;<  *         bind:m
+  ;<  *                bind:m
     (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid '{"sessionSpend":{"usd":250000,"tokens":6200}}')])
-  ;<  sav1=vase bind:m  get-save
-  (ex-equal !>(`[usd=250.000 tokens=6.200]) !>((~(get by spend:(saved sav1)) s-sid)))
+  ;<  sav1=vase        bind:m  get-save
+  ::  before: no spend field left it empty; after: the block was recorded
+  =/  before  (~(get by spend:(saved sav0)) s-sid)
+  =/  after   (~(get by spend:(saved sav1)) s-sid)
+  =/  want=(unit sess-spend:sur)  `[usd=250.000 tokens=6.200]
+  (ex-equal !>([before after]) !>([`(unit sess-spend:sur)`~ want]))
 ::  a local start (we host it) stores the start options
 ++  test-start-local-stores-meta
   %-  eval-mare
