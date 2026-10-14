@@ -21,12 +21,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -161,7 +157,8 @@ fun DesktopShell(
     var newTab by remember { mutableStateOf(false) }
     // keeps each pane's transcript scroll (and follow state) across close/reopen
     val paneState = rememberSaveableStateHolder()
-    var searching by remember { mutableStateOf(false) }
+    // Ctrl+F focuses the session pane's transcript-search field rather than toggling a panel
+    val searchFocus = remember { FocusRequester() }
     // each pane's window rect, for resolving which pane a dragged grip is dropped on
     val paneBounds = remember { mutableStateMapOf<Sid, Rect>() }
     fun openInto(sum: SessionSummary) {
@@ -194,7 +191,7 @@ fun DesktopShell(
                 if (w.isNotEmpty()) onWorkspace(workspace.focus(w[(w.indexOf(workspace.focused) + 1) % w.size]))
             }
             KeyCommand.FocusComposer -> workspace.focused?.let(onFocusComposer)
-            KeyCommand.OpenSearch -> searching = true
+            KeyCommand.OpenSearch -> runCatching { searchFocus.requestFocus() }
             KeyCommand.StopTurn -> workspace.focused?.let(onStopSession)
             null -> return false
         }
@@ -208,7 +205,6 @@ fun DesktopShell(
             Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
                 Column(Modifier.fillMaxHeight().width(44.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     RailButton("☰", "Toggle sessions", onTogglePane)
-                    RailButton("Search transcripts", { searching = !searching }) { RailGlyph(SearchGlyph) }
                     RailButton("+", "New session") { onOpenOverlay(Screen.NewSession()) }
                     RailButton("⚙", "Devices") { onOpenOverlay(Screen.Devices) }
                     RailButton("▦", "Fleet") { onOpenOverlay(Screen.Fleet) }
@@ -221,13 +217,9 @@ fun DesktopShell(
                     RailButton("⏻", "Log out", onLogout)
                 }
             }
-            // The side pane shares one draggable width whether it shows transcript
-            // search or the session list (they are mutually exclusive, search wins).
-            if (searching) {
-                SidePane(width = sidePaneWidth, onWidth = onSidePaneWidth) {
-                    SearchPanel(search = search, onOpen = { onOpenResult(it); searching = false })
-                }
-            } else if (paneOpen) {
+            // The side pane leads with a transcript-search field: a blank query
+            // shows the session list, text replaces it with the full-text hits.
+            if (paneOpen) {
                 SidePane(width = sidePaneWidth, onWidth = onSidePaneWidth) {
                     SessionsList(
                         sessions = listSessions,
@@ -240,6 +232,9 @@ fun DesktopShell(
                         waiting = waiting,
                         collapsibleFinished = true,
                         prominentProject = true,
+                        search = search,
+                        onOpenResult = onOpenResult,
+                        searchFocus = searchFocus,
                     )
                 }
             }
@@ -438,35 +433,6 @@ private fun RailGlyph(glyph: androidx.compose.ui.graphics.vector.ImageVector) {
         tint = androidx.compose.material3.LocalContentColor.current,
         modifier = Modifier.width(20.dp).height(20.dp),
     )
-}
-
-/** Full-text search across all session transcripts: a query box over a list of hits. */
-@Composable
-private fun SearchPanel(search: (String) -> List<SessionSearchHit>, onOpen: (Sid) -> Unit) {
-    var query by remember { mutableStateOf("") }
-    val hits = remember(query) { if (query.isBlank()) emptyList() else search(query) }
-    Column(Modifier.fillMaxSize()) {
-        OutlinedTextField(
-            query, { query = it }, singleLine = true,
-            label = { Text("Search transcripts") },
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-        )
-        if (query.isNotBlank()) Text(
-            "${hits.size} session${if (hits.size == 1) "" else "s"}",
-            style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 16.dp),
-        )
-        LazyColumn(Modifier.fillMaxSize()) {
-            items(hits, key = { it.sid.key }) { h ->
-                Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clickable { onOpen(h.sid) }) {
-                    Column(Modifier.padding(12.dp)) {
-                        Text(h.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(h.snippet, style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-            }
-        }
-    }
 }
 
 /**
