@@ -66,6 +66,14 @@ import io.nisfeb.reins.reins.Sid
 /** Ctrl/Cmd + 1..9 focuses the Nth pane of the active tab. */
 private val PANE_NUMBER_KEYS = listOf(Key.One, Key.Two, Key.Three, Key.Four, Key.Five, Key.Six, Key.Seven, Key.Eight, Key.Nine)
 
+/** The side pane's default width, and the range a drag may pull it between. */
+const val SIDE_PANE_WIDTH_DEFAULT = 320f
+const val SIDE_PANE_WIDTH_MIN = 220f
+const val SIDE_PANE_WIDTH_MAX = 560f
+
+/** Keep a dragged side-pane width within [SIDE_PANE_WIDTH_MIN]..[SIDE_PANE_WIDTH_MAX]. */
+fun clampSidePaneWidth(width: Float): Float = width.coerceIn(SIDE_PANE_WIDTH_MIN, SIDE_PANE_WIDTH_MAX)
+
 /** One full-text search hit: the matching session, its title, and a snippet around the match. */
 data class SessionSearchHit(val sid: Sid, val title: String, val snippet: String)
 
@@ -83,6 +91,9 @@ fun DesktopShell(
     onWorkspace: (WorkspaceState) -> Unit,
     paneOpen: Boolean,
     onTogglePane: () -> Unit,
+    /** The side pane's current width in dp; dragging its inner divider rewrites it. */
+    sidePaneWidth: Float,
+    onSidePaneWidth: (Float) -> Unit,
     listSessions: List<SessionSummary>,
     /** Opens a session's store feed; the shell then tiles it into the workspace. */
     onOpenSession: (SessionSummary) -> Unit,
@@ -163,12 +174,14 @@ fun DesktopShell(
                     RailButton("⏻", "Log out", onLogout)
                 }
             }
+            // The side pane shares one draggable width whether it shows transcript
+            // search or the session list (they are mutually exclusive, search wins).
             if (searching) {
-                Surface(Modifier.width(320.dp).fillMaxHeight(), color = MaterialTheme.colorScheme.surface) {
+                SidePane(width = sidePaneWidth, onWidth = onSidePaneWidth) {
                     SearchPanel(search = search, onOpen = { onOpenResult(it); searching = false })
                 }
             } else if (paneOpen) {
-                Surface(Modifier.width(320.dp).fillMaxHeight(), color = MaterialTheme.colorScheme.surface) {
+                SidePane(width = sidePaneWidth, onWidth = onSidePaneWidth) {
                     SessionsList(
                         sessions = listSessions,
                         onOpen = ::openInto,
@@ -217,6 +230,35 @@ fun DesktopShell(
                 }
             }
         }
+    }
+}
+
+/**
+ * The toggleable left side pane: its [content] in a [width]-dp Surface, with a
+ * draggable divider on its inner edge (matching the split dividers: a 6.dp
+ * [outlineVariant][androidx.compose.material3.ColorScheme.outlineVariant] Surface
+ * with a horizontal-drag [pointerInput]). A drag rewrites the width through
+ * [onWidth], clamped to [SIDE_PANE_WIDTH_MIN]..[SIDE_PANE_WIDTH_MAX].
+ */
+@Composable
+private fun SidePane(width: Float, onWidth: (Float) -> Unit, content: @Composable () -> Unit) {
+    Row(Modifier.fillMaxHeight()) {
+        Surface(Modifier.width(width.dp).fillMaxHeight(), color = MaterialTheme.colorScheme.surface) { content() }
+        val density = LocalDensity.current
+        Surface(
+            Modifier.width(6.dp).fillMaxHeight().pointerInput(Unit) {
+                var w = 0f
+                detectDragGestures(
+                    onDragStart = { w = width },
+                    onDrag = { change, d ->
+                        change.consume()
+                        w = clampSidePaneWidth(w + with(density) { d.x.toDp().value })
+                        onWidth(w)
+                    },
+                )
+            },
+            color = MaterialTheme.colorScheme.outlineVariant,
+        ) {}
     }
 }
 

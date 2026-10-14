@@ -332,6 +332,15 @@ private fun LoggedIn(
         prefs.put(WORKSPACE_PREF, workspace.toJson())
     }
     var paneOpen by remember { mutableStateOf(prefs.get(PANE_OPEN_PREF) != "false") }
+    // the side pane's width, dragged by its inner divider; persisted debounced so
+    // a drag writes once (like the workspace), clamped to the pane's sane range
+    var sidePaneWidth by remember {
+        mutableStateOf(clampSidePaneWidth(prefs.get(SIDE_PANE_WIDTH_PREF)?.toFloatOrNull() ?: SIDE_PANE_WIDTH_DEFAULT))
+    }
+    androidx.compose.runtime.LaunchedEffect(sidePaneWidth) {
+        kotlinx.coroutines.delay(500)
+        prefs.put(SIDE_PANE_WIDTH_PREF, sidePaneWidth.toString())
+    }
     // the pane whose composer takes focus on open (a freshly spawned session)
     var freshSid by remember { mutableStateOf<Sid?>(null) }
 
@@ -533,6 +542,8 @@ private fun LoggedIn(
             onWorkspace = { workspace = it },
             paneOpen = paneOpen,
             onTogglePane = { paneOpen = !paneOpen; prefs.put(PANE_OPEN_PREF, paneOpen.toString()) },
+            sidePaneWidth = sidePaneWidth,
+            onSidePaneWidth = { sidePaneWidth = clampSidePaneWidth(it) },
             // what this client saw live is newer than the ship's list (as Devices does)
             listSessions = summaries.map { sum -> sessions[sum.sid]?.log?.let { io.nisfeb.reins.reins.turnState(it) }?.let { sum.copy(turn = it) } ?: sum },
             // the shell tiles it into the workspace (its split-direction / new-tab choice)
@@ -1007,6 +1018,9 @@ private const val WORKSPACE_PREF = "desktopWorkspace"
 
 /** Prefs key for whether the desktop session pane is open (default yes). */
 private const val PANE_OPEN_PREF = "desktopPaneOpen"
+
+/** Prefs key for the desktop side pane's dragged width in dp. */
+private const val SIDE_PANE_WIDTH_PREF = "desktopSidePaneWidth"
 
 /** Prefs key for the last permission mode picked for a new Claude Code session. */
 private const val MODE_PREF = "permissionMode"
