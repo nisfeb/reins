@@ -1378,6 +1378,22 @@
   =/  t  (so-at p.u.j 'user')
   ?~  t  ~
   `(cut-chars u.t 80)
+::  +turn-spend: a session's cumulative spend from an %output content
+::  cord, when it carries a {"sessionSpend":{"usd","tokens"}} block (usd
+::  in micro-dollars); ~ for any other output (an older harness sends
+::  none, so spend stays whatever it was)
+::
+++  turn-spend
+  |=  content=@t
+  ^-  (unit sess-spend:reins)
+  =/  j  (de:json:html content)
+  ?.  ?=([~ %o *] j)  ~
+  =/  sp  (~(get by p.u.j) 'sessionSpend')
+  ?.  ?=([~ %o *] sp)  ~
+  =/  usd  (nu-at p.u.sp 'usd')
+  =/  tok  (nu-at p.u.sp 'tokens')
+  ?:  &(?=(~ usd) ?=(~ tok))  ~
+  `[(fall usd 0) (fall tok 0)]
 ::  +cut-chars: the first n characters of a cord. malformed UTF-8 never
 ::  crashes it: it falls back to n bytes, backed off so the cut does not
 ::  end inside a multibyte sequence.
@@ -1540,9 +1556,10 @@
     `[%adopt u.s u.to]
   ==
 ++  en-session
-  |=  [s=session:reins m=(unit sess-meta:reins)]
+  |=  [s=session:reins m=(unit sess-meta:reins) sp=(unit sess-spend:reins)]
   ^-  json
   =/  mt=sess-meta:reins  (fall m [*@t *@t *@t *@t created.s *@t])
+  =/  spent=sess-spend:reins  (fall sp [0 0])
   =/  active=@da  (max created.s active.mt)
   :-  %o
   %-  malt
@@ -1560,6 +1577,13 @@
       ['opts' [%s opts.mt]]
       ['created' (numb:enjs:format (da-unix created.s))]
       ['active' (numb:enjs:format (da-unix active))]
+      ::  cumulative spend for the session (F1): usd micro-dollars, tokens;
+      ::  zero when the harness is too old to report it
+      :-  'spend'
+      %-  pairs:enjs:format
+      :~  ['usd' (numb:enjs:format usd.spent)]
+          ['tokens' (numb:enjs:format tokens.spent)]
+      ==
       ::  a turn in flight: true, false, or null when unknown (an older
       ::  harness says nothing, or a turn went silent: take it as working)
       ::  or the session is not running (no scan then)

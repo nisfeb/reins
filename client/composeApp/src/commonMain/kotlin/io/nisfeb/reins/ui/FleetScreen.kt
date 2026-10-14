@@ -127,6 +127,7 @@ private fun FleetRowView(row: FleetRow, onOpen: () -> Unit, onStop: () -> Unit) 
                 row.account.ifBlank { null },
                 row.model.ifBlank { null }?.let(::modelLabel),
                 "${row.events} event${if (row.events == 1L) "" else "s"}",
+                row.spend.ifBlank { null },
             ).filterNotNull().joinToString(" · ")
             Text(meta, style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -18,6 +18,8 @@ data class FleetRow(
     val status: String,
     val working: Boolean,
     val active: Long,
+    /** Compact cumulative-spend label (F1), e.g. "$0.42"; "" when nothing spent or unknown. */
+    val spend: String = "",
     /** The P1 activity label when the session's log is loaded; null otherwise. */
     val activity: String? = null,
 )
@@ -60,6 +62,7 @@ fun fleetRows(
                         status = sessionStatusLabel(s),
                         working = s.isWorking(),
                         active = s.active,
+                        spend = s.spend.label(),
                         activity = activity(s.sid),
                     )
                 },

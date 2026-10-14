@@ -253,6 +253,12 @@ class ClaudeCodeSession implements DriverSession {
   // total_cost_usd counts the whole session, so a turn's cost is the
   // rise since the last result (or all of it, if the total ever drops)
   private lastCost = 0;
+  // the session's cumulative spend: usd in micro-dollars (floats are not
+  // on the Hoon side), tokens the input+output+cacheRead this turn showed.
+  // reported as a {sessionSpend} output block, additive to the wire so an
+  // older desk simply ignores it.
+  private spentUsdMicros = 0;
+  private spentTokens = 0;
   private emitUsage(m: any): void {
     if (!m.usage && typeof m.total_cost_usd !== 'number') return;
     const u = m.usage ?? {};
@@ -266,6 +272,10 @@ class ClaudeCodeSession implements DriverSession {
       this.lastCost = total;
     }
     this.events.emit('output', { content: JSON.stringify({ usage }) });
+    this.spentUsdMicros += Math.round((usage.costUsd ?? 0) * 1e6);
+    this.spentTokens += usage.inputTokens + usage.outputTokens + usage.cacheRead;
+    this.events.emit('output', { content: JSON.stringify({
+      sessionSpend: { usd: this.spentUsdMicros, tokens: this.spentTokens } }) });
     // the caps: this turn's spend counts toward the session's and the day's
     if (this.caps && this.spend) {
       for (const note of this.caps.afterTurn(this.spend, usage.costUsd ?? 0,

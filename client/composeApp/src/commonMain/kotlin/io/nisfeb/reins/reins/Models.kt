@@ -92,7 +92,22 @@ data class SessionSummary(
     val active: Long = 0,
     /** The turn state the ship lists; null when it does not know (an older harness, a turn gone silent). */
     val turn: TurnState? = null,
+    /** Cumulative spend for the session (F1); zero when the harness or desk is too old to report it. */
+    val spend: SessionSpend = SessionSpend(),
 )
+
+/**
+ * A session's cumulative spend (F1): [usdMicros] is micro-dollars (the ship
+ * carries no floats), [tokens] the input+output+cacheRead its turns showed.
+ */
+data class SessionSpend(val usdMicros: Long = 0, val tokens: Long = 0) {
+    /** Compact money label, e.g. "$0.42"; "" when nothing has been spent. */
+    fun label(): String {
+        if (usdMicros <= 0L) return ""
+        val cents = (usdMicros + 5_000L) / 10_000L   // round micro-dollars to cents
+        return "$" + (cents / 100).toString() + "." + (cents % 100).toString().padStart(2, '0')
+    }
+}
 
 /** Whether a session has a turn in flight; Unknown is a turn the harness marked so (silent too long). */
 enum class TurnState { Working, Idle, Unknown }

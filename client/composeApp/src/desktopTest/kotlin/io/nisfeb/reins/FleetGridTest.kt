@@ -1,5 +1,6 @@
 package io.nisfeb.reins
 
+import io.nisfeb.reins.reins.SessionSpend
 import io.nisfeb.reins.reins.SessionSummary
 import io.nisfeb.reins.reins.Sid
 import io.nisfeb.reins.reins.TurnState
@@ -15,12 +16,22 @@ class FleetGridTest {
     private fun s(
         key: String, host: String, status: String = "running", active: Long = 0,
         turn: TurnState? = null, opts: String = "", title: String = "", project: String = "",
-        account: String = "", events: Long = 3,
+        account: String = "", events: Long = 3, spend: SessionSpend = SessionSpend(),
     ) = SessionSummary(
         sid = Sid("~zod", key), host = host, agentId = "claude-code", cwd = "/w",
         status = status, events = events, title = title, project = project, account = account,
-        opts = opts, active = active, turn = turn,
+        opts = opts, active = active, turn = turn, spend = spend,
     )
+
+    @Test
+    fun rowCarriesCompactSpendLabel() {
+        val row = fleetRows(listOf(s("a", "~tyr", spend = SessionSpend(usdMicros = 420000, tokens = 15000))))
+            .single().rows.single()
+        assertEquals("$0.42", row.spend)
+        // a session with no spend (older harness/desk) shows an empty label
+        val bare = fleetRows(listOf(s("b", "~tyr"))).single().rows.single()
+        assertEquals("", bare.spend)
+    }
 
     @Test
     fun groupsByHostAndOrdersGroupsByNewestActivity() {
