@@ -1212,6 +1212,23 @@
   ;<  *         bind:m  (do-poke %reins-do !>(`do:sur`[~zod %set-mode s-sid 'auto']))
   ;<  sav=vase  bind:m  get-save
   (ex-equal !>('auto') !>(mode:(~(got by meta:(saved sav)) s-sid)))
+::  a %set-title command renames a session: its meta.title changes and the
+::  command never reaches the harness (title is desk-only)
+++  test-set-title-updates-meta
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  *                bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *                bind:m
+    (do-poke %reins-do !>(`do:sur`[~zod %start-session s-sid ~.echo '/tmp' opts-a]))
+  ;<  caz=(list card)  bind:m
+    (do-poke %reins-do !>(`do:sur`[~zod %set-title s-sid 'the build']))
+  ;<  sav=vase         bind:m  get-save
+  ::  the title is remembered
+  ;<  ~                bind:m
+    (ex-equal !>('the build') !>(title:(~(got by meta:(saved sav)) s-sid)))
+  ::  and nothing was spat to the harness for it
+  (ex-equal !>(`(unit @ud)`~) !>((spit-idx caz)))
 ::  /x/sessions rows carry the options and the first user turn as title
 ++  test-sessions-scry-has-meta-and-title
   %-  eval-mare

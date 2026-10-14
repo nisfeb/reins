@@ -324,6 +324,9 @@
   ::
       %forget-session
     ~|  %not-a-harness-request  !!
+  ::
+      %set-title
+    ~|  %not-a-harness-request  !!       ::  desk-only: handled in the app
   ==
 ::  +with-owner: a start request marked as the machine owner's ("owner":
 ::  true), when own; else as it was
@@ -454,6 +457,11 @@
     ?~  md  ~
     ?.  (~(has in modes) u.md)  ~
     `[%set-mode u.s u.md]
+  ::
+      %'set-title'
+    =/  ti  (so-at m 'title')
+    ?~  ti  ~
+    `[%set-title u.s u.ti]
   ==
 ::  +de-images: a turn's images, leniently: no array is none, and a
 ::  malformed entry or a mime outside +image-mimes is dropped

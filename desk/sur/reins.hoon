@@ -15,6 +15,9 @@
       [%answer-permission =sid req-id=@t =verdict]
       [%end-session =sid]
       [%set-mode =sid mode=@t]               ::  permission mode, see +modes
+      ::  rename a session (v0.2.27): sets sess-meta.title, desk-only (never
+      ::  reaches the harness). an older desk nacks it cleanly
+      [%set-title =sid title=@t]
       ::  drop a finished session's record (v0.2.4); refused while it runs.
       ::  never reaches the harness: the session's process is already gone
       [%forget-session =sid]

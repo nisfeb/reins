@@ -82,6 +82,13 @@ fun setMode(sid: Sid, mode: String): JsonObject = buildJsonObject {
     put("mode", mode)
 }
 
+/** `{"action":"set-title","sid":{…},"title":…}`: rename a session (v0.2.27); a blank title reverts it. */
+fun setTitle(sid: Sid, title: String): JsonObject = buildJsonObject {
+    put("action", "set-title")
+    put("sid", sidObject(sid))
+    put("title", title)
+}
+
 // ---------------------------------------------------------------------------
 // Builders — reins-task-do
 // ---------------------------------------------------------------------------

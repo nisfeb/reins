@@ -970,6 +970,7 @@ private fun SessionPane(
             store.answerPermission(s.sid, reqId, s.host, allow)
         },
         onSetMode = { store.setMode(s.sid, s.host, it) },
+        onRename = { store.setTitle(s.sid, s.host, it) },
         onHandoff = if ((summary?.agentId ?: "claude-code") == "claude-code" && info != null) {
             { onHandoff(s) }
         } else null,

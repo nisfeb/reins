@@ -945,6 +945,32 @@
       ==
     de-command:reins
   ==
+::  session rename (v0.2.27): de-command parses set-title; a missing title
+::  is refused. the title is any @t (unlike mode, no allow-list)
+++  set-title-json
+  |=  title=@t
+  ^-  json
+  :-  %o
+  %-  malt
+  ^-  (list [@t json])
+  :~  ['action' [%s 'set-title']]
+      ['sid' [%o (malt sid-fields)]]
+      ['title' [%s title]]
+  ==
+++  test-de-command-set-title-valid
+  ;:  weld
+    %+  expect-eq  !>(`(unit command:sur)``[%set-title [~zod 0v1] 'the build'])
+    !>((de-command:reins (set-title-json 'the build')))
+    ::  blank is a valid command: the app reads it as a revert
+    %+  expect-eq  !>(`(unit command:sur)``[%set-title [~zod 0v1] ''])
+    !>((de-command:reins (set-title-json '')))
+    ::  a missing title is refused
+    %+  missing-each
+      :~  ['action' [%s 'set-title']]  ['sid' [%o (malt sid-fields)]]
+          ['title' [%s 'x']]
+      ==
+    de-command:reins
+  ==
 ++  test-en-harness-req-mode
   =/  jon  (en-harness-req:reins [%set-mode [~zod 0v1] 'acceptEdits'])
   ?>  ?=([%o *] jon)

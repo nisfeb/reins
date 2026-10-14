@@ -5,6 +5,7 @@ import io.nisfeb.reins.ui.Leaf
 import io.nisfeb.reins.ui.MIN_RATIO
 import io.nisfeb.reins.ui.Split
 import io.nisfeb.reins.ui.SplitDir
+import io.nisfeb.reins.ui.Tab
 import io.nisfeb.reins.ui.WorkspaceState
 import org.junit.Test
 import kotlin.test.assertEquals
@@ -104,5 +105,47 @@ class WorkspaceStateTest {
     fun fromJsonClampsAnOutOfRangeActiveTab() {
         val bad = "{\"tabs\":[],\"activeTab\":5}"
         assertEquals(0, WorkspaceState.fromJson(bad).activeTab)
+    }
+
+    @Test
+    fun renameTabSetsAName() {
+        val ws = WorkspaceState().open(sid("a")).openInNewTab(sid("b"))
+        val named = ws.renameTab(0, "build")
+        assertEquals("build", named.tabs[0].name)
+        assertNull(named.tabs[1].name) // the other tab is untouched
+    }
+
+    @Test
+    fun renameTabBlankRevertsToTheGeneratedLabel() {
+        val ws = WorkspaceState().open(sid("a")).renameTab(0, "build")
+        assertNull(ws.renameTab(0, "").tabs[0].name)
+        assertNull(ws.renameTab(0, "   ").tabs[0].name) // whitespace counts as blank
+        assertNull(ws.renameTab(0, null).tabs[0].name)
+    }
+
+    @Test
+    fun renameTabIgnoresAnOutOfRangeIndex() {
+        val ws = WorkspaceState().open(sid("a"))
+        assertEquals(ws, ws.renameTab(5, "x"))
+        assertEquals(ws, ws.renameTab(-1, "x"))
+    }
+
+    @Test
+    fun jsonRoundTripsATabName() {
+        val ws = WorkspaceState().open(sid("a")).openInNewTab(sid("b")).renameTab(1, "deploy")
+        assertEquals(ws, WorkspaceState.fromJson(ws.toJson()))
+        assertEquals("deploy", WorkspaceState.fromJson(ws.toJson()).tabs[1].name)
+    }
+
+    @Test
+    fun fromJsonLoadsOldSavedJsonWithoutANameField() {
+        // a workspace saved before tab names existed: no "name" key on the tab
+        val old = "{\"tabs\":[{\"root\":{\"type\":\"io.nisfeb.reins.ui.Leaf\"," +
+            "\"sid\":{\"controller\":\"~zod\",\"key\":\"a\"}}," +
+            "\"focus\":{\"controller\":\"~zod\",\"key\":\"a\"}}],\"activeTab\":0}"
+        val ws = WorkspaceState.fromJson(old)
+        assertEquals(1, ws.tabs.size)
+        assertNull(ws.tabs[0].name) // defaults to null, loads cleanly
+        assertEquals(Leaf(sid("a")), ws.tabs[0].root)
     }
 }

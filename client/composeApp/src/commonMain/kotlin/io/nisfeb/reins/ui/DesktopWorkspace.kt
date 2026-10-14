@@ -1,7 +1,10 @@
 package io.nisfeb.reins.ui
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -41,6 +44,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
@@ -203,6 +209,7 @@ fun DesktopShell(
                     newTab = newTab, onToggleNewTab = { newTab = !newTab },
                     onFocusTab = { onWorkspace(workspace.focusTab(it)) },
                     onCloseTab = { onWorkspace(workspace.closeTab(it)) },
+                    onRenameTab = { i, name -> onWorkspace(workspace.renameTab(i, name)) },
                 )
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     val tab = workspace.active
@@ -263,10 +270,12 @@ private fun SidePane(width: Float, onWidth: (Float) -> Unit, content: @Composabl
 }
 
 /**
- * The workspace's tab bar: one chip per tab (its focused session's title, tap
- * to switch, ✕ to close), plus the controls for the next open: the split
- * direction (side by side or stacked) and whether it lands in a new tab.
+ * The workspace's tab bar: one chip per tab (its [name] or focused session's
+ * title, tap to switch, double-click the label to rename it inline, ✕ to
+ * close), plus the controls for the next open: the split direction (side by
+ * side or stacked) and whether it lands in a new tab.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TabStrip(
     workspace: WorkspaceState,
@@ -277,7 +286,11 @@ private fun TabStrip(
     onToggleNewTab: () -> Unit,
     onFocusTab: (Int) -> Unit,
     onCloseTab: (Int) -> Unit,
+    /** Commit tab [i]'s new name; a blank reverts it to the generated label. */
+    onRenameTab: (i: Int, name: String?) -> Unit,
 ) {
+    // which tab is being renamed inline, or null for none
+    var editing by remember { mutableStateOf<Int?>(null) }
     Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp),
@@ -285,14 +298,27 @@ private fun TabStrip(
         ) {
             workspace.tabs.forEachIndexed { i, tab ->
                 val active = i == workspace.activeTab
+                val label = tab.name ?: titleOf(tab.focus)
                 Surface(
                     color = if (active) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant,
+                    shape = CornerSharp,
                     modifier = Modifier.padding(2.dp).clickable { onFocusTab(i) },
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 8.dp)) {
-                        Text(titleOf(tab.focus), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                            style = MaterialTheme.typography.labelMedium, modifier = Modifier.widthIn(max = 160.dp))
+                        if (editing == i) {
+                            TabNameField(
+                                initial = label,
+                                onCommit = { onRenameTab(i, it); editing = null },
+                                onCancel = { editing = null },
+                            )
+                        } else {
+                            Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier.widthIn(max = 160.dp).combinedClickable(
+                                    onClick = { onFocusTab(i) }, onDoubleClick = { onFocusTab(i); editing = i },
+                                ).semantics { contentDescription = "Tab ${i + 1}: $label" })
+                        }
                         TextButton(onClick = { onCloseTab(i) }, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("✕") }
                     }
                 }
@@ -307,6 +333,40 @@ private fun TabStrip(
             }
         }
     }
+}
+
+/**
+ * The inline rename field shown in place of a tab's label: a small text box
+ * seeded with [initial], committing on Enter or blur, cancelling on Esc.
+ */
+@Composable
+private fun TabNameField(initial: String, onCommit: (String) -> Unit, onCancel: () -> Unit) {
+    var text by remember { mutableStateOf(initial) }
+    val focusRequester = remember { FocusRequester() }
+    // once committed/cancelled a blur must not fire a second commit
+    var done by remember { mutableStateOf(false) }
+    fun commit() { if (!done) { done = true; onCommit(text) } }
+    fun cancel() { if (!done) { done = true; onCancel() } }
+    androidx.compose.runtime.LaunchedEffect(Unit) { focusRequester.requestFocus() }
+    BasicTextField(
+        value = text,
+        onValueChange = { text = it },
+        singleLine = true,
+        textStyle = MaterialTheme.typography.labelMedium.copy(color = MaterialTheme.colorScheme.onSurface),
+        cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.onSurface),
+        modifier = Modifier.widthIn(max = 160.dp).width(120.dp)
+            .focusRequester(focusRequester)
+            .onFocusChanged { if (!it.isFocused) commit() }
+            .semantics { contentDescription = "Rename tab" }
+            .onPreviewKeyEvent { ev ->
+                if (ev.type != KeyEventType.KeyDown) false
+                else when (ev.key) {
+                    Key.Enter, Key.NumPadEnter -> { commit(); true }
+                    Key.Escape -> { cancel(); true }
+                    else -> false
+                }
+            },
+    )
 }
 
 @Composable

@@ -747,6 +747,11 @@ class ReinsStore(
         launchPoke("mode change", sid) { feed.do_(host, setMode(sid, mode)) }
     }
 
+    /** Rename [sid] on its host; a blank [title] reverts it to the generated one. The new title lands via /report. */
+    fun setTitle(sid: Sid, host: String, title: String) {
+        launchPoke("rename", sid) { feed.do_(host, setTitle(sid, title)) }
+    }
+
     fun endSession(sid: Sid, host: String) {
         launchPoke("end", sid) { feed.do_(host, endSession(sid)) }
     }

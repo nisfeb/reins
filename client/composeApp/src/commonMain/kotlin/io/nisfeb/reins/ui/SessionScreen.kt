@@ -292,6 +292,8 @@ fun SessionScreen(
     shell: Boolean = false,
     /** Hand the session off to another machine or account, from its details sheet; null hides it. */
     onHandoff: (() -> Unit)? = null,
+    /** Rename the session from its details sheet: a new title (blank reverts); null hides it. */
+    onRename: ((String) -> Unit)? = null,
     /** The session's machine's spend against its daily cost cap, e.g. "$1.23 of $5.00 today"; null without one. */
     capsLine: String? = null,
     /** The session's details, shown when its title is tapped; null makes the title inert. */
@@ -533,7 +535,8 @@ fun SessionScreen(
                                 add("Share report" to { report()?.let { shareOut.share(title, it) }; Unit })
                             }
                         }
-                        SessionDetailsSheet(details, onDismiss = { showDetails = false }, actions = actions, onHandoff = onHandoff)
+                        SessionDetailsSheet(details, onDismiss = { showDetails = false }, actions = actions,
+                            onHandoff = onHandoff, onRename = onRename, currentTitle = title)
                     }
                     Column(
                         if (details == null) Modifier

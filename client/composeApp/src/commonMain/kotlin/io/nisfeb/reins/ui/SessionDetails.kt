@@ -17,6 +17,10 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -120,14 +124,28 @@ fun SessionDetailsSheet(
     /** Things to do with the whole session, e.g. export it, as buttons under the details. */
     actions: List<Pair<String, () -> Unit>> = emptyList(),
     onHandoff: (() -> Unit)? = null,
+    /** Rename the session: commit a new title (blank reverts to the generated one); null hides it. */
+    onRename: ((String) -> Unit)? = null,
+    /** The session's current title, seeding the rename field. */
+    currentTitle: String = "",
 ) {
     val clipboard = LocalClipboardManager.current
+    var renaming by remember { mutableStateOf(false) }
+    if (renaming && onRename != null) {
+        RenameSessionDialog(
+            initial = currentTitle,
+            onConfirm = { renaming = false; onDismiss(); onRename(it) },
+            onCancel = { renaming = false },
+        )
+    }
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text("Session details", style = MaterialTheme.typography.titleMedium)
+            // rename it (all platforms): title lives in the session's meta
+            onRename?.let { TextButton(onClick = { renaming = true }) { Text("Rename…") } }
             // move it to another machine or account (Claude Code only)
             onHandoff?.let { TextButton(onClick = { onDismiss(); it() }) { Text("Hand off…") } }
             rows.forEach { r ->
@@ -157,6 +175,29 @@ fun SessionDetailsSheet(
             }
         }
     }
+}
+
+/**
+ * A rename dialog: a single field seeded with the current title. Save commits
+ * the trimmed text (blank reverts to the generated title); Cancel/dismiss does
+ * nothing.
+ */
+@Composable
+private fun RenameSessionDialog(initial: String, onConfirm: (String) -> Unit, onCancel: () -> Unit) {
+    var text by remember { mutableStateOf(initial) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text("Rename session") },
+        text = {
+            androidx.compose.material3.OutlinedTextField(
+                value = text, onValueChange = { text = it }, singleLine = true,
+                label = { Text("Title (blank to reset)") },
+                modifier = Modifier.semantics { contentDescription = "Session title" },
+            )
+        },
+        confirmButton = { TextButton(onClick = { onConfirm(text.trim()) }) { Text("Save") } },
+        dismissButton = { TextButton(onClick = onCancel) { Text("Cancel") } },
+    )
 }
 
 @Composable

@@ -1255,6 +1255,13 @@
   ^+  meta
   ?.  (~(has by meta) s)  meta
   (~(jab by meta) s |=(m=sess-meta:reins m(mode mode)))
+::  +title-meta: rename a session, overriding its first-turn title
+::
+++  title-meta
+  |=  [s=sid:reins title=@t]
+  ^+  meta
+  ?.  (~(has by meta) s)  meta
+  (~(jab by meta) s |=(m=sess-meta:reins m(title title)))
 ::  +own-report: this ship's report, with its current agent list
 ::
 ++  own-report
@@ -1610,12 +1617,15 @@
       %answer-permission  sid.cmd
       %end-session        sid.cmd
       %set-mode           sid.cmd
+      %set-title          sid.cmd
       %forget-session     sid.cmd
       %inject-turn        sid.cmd
       %interrupt          sid.cmd
     ==
   ?>  =(controller.s from)                ::  only your own sessions
   ?:  ?=(%forget-session -.cmd)  (forget s)
+  ::  a rename is desk-only: set the title, spit nothing to the harness
+  ?:  ?=(%set-title -.cmd)  [~ state(meta (title-meta s title.cmd))]
   ?-    -.cmd
       %start-session
     ?<  (~(has by hosted) sid.cmd)
@@ -1669,6 +1679,7 @@
       %answer-permission  sid.cmd
       %end-session        sid.cmd
       %set-mode           sid.cmd
+      %set-title          sid.cmd
       %inject-turn        sid.cmd
       %interrupt          sid.cmd
     ==
@@ -1686,6 +1697,7 @@
     ==
   =.  pending  (~(put by pending) req-key [host.d `s deadline])
   =?  meta  ?=(%set-mode -.cmd)  (mode-meta s mode.cmd)
+  =?  meta  ?=(%set-title -.cmd)  (title-meta s title.cmd)
   ?.  ?=(%start-session -.cmd)
     [cards state]
   =.  meta  (~(put by meta) s (start-meta:lib opts.cmd now.bowl))

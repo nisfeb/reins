@@ -32,9 +32,13 @@ data class Leaf(val sid: Sid) : PaneNode
 @Serializable
 data class Split(val dir: SplitDir, val ratio: Float, val first: PaneNode, val second: PaneNode) : PaneNode
 
-/** One tab: a layout [root] and which of its leaves has [focus]. */
+/**
+ * One tab: a layout [root] and which of its leaves has [focus]. An optional
+ * user-given [name] overrides the generated label; null (the default, and the
+ * shape of pre-rename saved JSON) means fall back to the generated one.
+ */
 @Serializable
-data class Tab(val root: PaneNode, val focus: Sid)
+data class Tab(val root: PaneNode, val focus: Sid, val name: String? = null)
 
 /** The whole workspace: [tabs] and the index of the active one. */
 @Serializable
@@ -79,6 +83,15 @@ data class WorkspaceState(val tabs: List<Tab> = emptyList(), val activeTab: Int 
     /** Make tab [index] active, leaving its own focus. */
     fun focusTab(index: Int): WorkspaceState =
         if (index in tabs.indices) copy(activeTab = index) else this
+
+    /**
+     * Give tab [index] a [name]; a blank (or null) name reverts it to the
+     * generated label. Out-of-range indices are ignored.
+     */
+    fun renameTab(index: Int, name: String?): WorkspaceState {
+        if (index !in tabs.indices) return this
+        return copy(tabs = tabs.replaceAt(index, tabs[index].copy(name = name?.trim()?.ifBlank { null })))
+    }
 
     /**
      * Swap the sessions in two panes (dragging one pane onto another). Works

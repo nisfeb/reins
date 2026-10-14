@@ -55,6 +55,26 @@ class ModeToggleTest {
     }
 
     @Test
+    fun setTitleBuilder() {
+        assertEquals(
+            """{"action":"set-title","sid":{"controller":"~zod","key":"0v1"},"title":"the build"}""",
+            io.nisfeb.reins.reins.setTitle(sid, "the build").toString(),
+        )
+    }
+
+    @Test
+    fun storeSetTitlePokesTheHost() = runTest {
+        val feed = Feed()
+        val store = ReinsStore(feed, dispatcher(), "~zod")
+        val s = store.startSession("~bus", "claude-code", "/tmp")
+        advanceUntilIdle()
+        store.setTitle(s, "~bus", "the build")
+        advanceUntilIdle()
+        assertEquals("~bus" to io.nisfeb.reins.reins.setTitle(s, "the build"), feed.pokes.last())
+        store.dispose()
+    }
+
+    @Test
     fun startOptsCarriesPermissionModeOnlyWhenGiven() {
         assertEquals("""{"account":"w","permissionMode":"plan"}""", startOpts("w", null, null, null, "plan"))
         assertEquals("""{"account":"w"}""", startOpts("w", null, null, null))
