@@ -5,6 +5,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,6 +24,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -329,30 +333,28 @@ fun DesktopShell(
 
 /**
  * The toggleable left side pane: its [content] in a [width]-dp Surface, with a
- * draggable divider on its inner edge (matching the split dividers: a 6.dp
- * [outlineVariant][androidx.compose.material3.ColorScheme.outlineVariant] Surface
- * with a horizontal-drag [pointerInput]). A drag rewrites the width through
- * [onWidth], clamped to [SIDE_PANE_WIDTH_MIN]..[SIDE_PANE_WIDTH_MAX].
+ * draggable [ResizeDivider] on its inner edge (the same affordance as the split
+ * dividers: a wide hit zone, a thin hover-brightening line, and grip dots). A
+ * horizontal drag rewrites the width through [onWidth], clamped to
+ * [SIDE_PANE_WIDTH_MIN]..[SIDE_PANE_WIDTH_MAX].
  */
 @Composable
 private fun SidePane(width: Float, onWidth: (Float) -> Unit, content: @Composable () -> Unit) {
     Row(Modifier.fillMaxHeight()) {
         Surface(Modifier.width(width.dp).fillMaxHeight(), color = MaterialTheme.colorScheme.surface) { content() }
         val density = LocalDensity.current
-        Surface(
-            Modifier.width(6.dp).fillMaxHeight().pointerInput(Unit) {
-                var w = 0f
-                detectDragGestures(
-                    onDragStart = { w = width },
-                    onDrag = { change, d ->
-                        change.consume()
-                        w = clampSidePaneWidth(w + with(density) { d.x.toDp().value })
-                        onWidth(w)
-                    },
-                )
-            },
-            color = MaterialTheme.colorScheme.outlineVariant,
-        ) {}
+        val dragInput = Modifier.pointerInput(Unit) {
+            var w = 0f
+            detectDragGestures(
+                onDragStart = { w = width },
+                onDrag = { change, d ->
+                    change.consume()
+                    w = clampSidePaneWidth(w + with(density) { d.x.toDp().value })
+                    onWidth(w)
+                },
+            )
+        }
+        ResizeDivider(horizontal = true, dragInput = dragInput)
     }
 }
 
@@ -554,19 +556,17 @@ private fun WorkspacePanes(
             val ratio by rememberUpdatedState(node.ratio)
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val totalPx = with(LocalDensity.current) { (if (sideBySide) maxWidth else maxHeight).toPx() }
-                val divider = Modifier
-                    .then(if (sideBySide) Modifier.width(6.dp).fillMaxHeight() else Modifier.fillMaxWidth().height(6.dp))
-                    .pointerInput(path, totalPx) {
-                        var r = 0f
-                        detectDragGestures(
-                            onDragStart = { r = ratio },
-                            onDrag = { change, d ->
-                                change.consume()
-                                r += (if (sideBySide) d.x else d.y) / totalPx
-                                onResize(path, r)
-                            },
-                        )
-                    }
+                val dragInput = Modifier.pointerInput(path, totalPx) {
+                    var r = 0f
+                    detectDragGestures(
+                        onDragStart = { r = ratio },
+                        onDrag = { change, d ->
+                            change.consume()
+                            r += (if (sideBySide) d.x else d.y) / totalPx
+                            onResize(path, r)
+                        },
+                    )
+                }
                 val first = @Composable {
                     WorkspacePanes(node.first, path + 0, focused, paneState, paneBounds, onSwap, draggingSid, dropTarget, onPaneDrag, onPaneDragMove, onPaneDragEnd, titleOf, projectOf, waiting, onFocus, onSplit, onClose, onResize, pane)
                 }
@@ -575,17 +575,65 @@ private fun WorkspacePanes(
                 }
                 if (sideBySide) Row(Modifier.fillMaxSize()) {
                     Box(Modifier.fillMaxHeight().weight(node.ratio)) { first() }
-                    Surface(divider, color = MaterialTheme.colorScheme.outlineVariant) {}
+                    ResizeDivider(horizontal = true, dragInput = dragInput)
                     Box(Modifier.fillMaxHeight().weight(1f - node.ratio)) { second() }
                 } else Column(Modifier.fillMaxSize()) {
                     Box(Modifier.fillMaxWidth().weight(node.ratio)) { first() }
-                    Surface(divider, color = MaterialTheme.colorScheme.outlineVariant) {}
+                    ResizeDivider(horizontal = false, dragInput = dragInput)
                     Box(Modifier.fillMaxWidth().weight(1f - node.ratio)) { second() }
                 }
             }
         }
     }
 }
+
+/**
+ * A draggable resize handle sitting between two panes. The grabbable zone is
+ * [RESIZE_HIT]-dp thick (easy to hit), transparent, and carries the drag via
+ * [dragInput] plus the resize cursor. Centred inside it a thin visible line
+ * brightens from [outlineVariant][androidx.compose.material3.ColorScheme.outlineVariant]
+ * to [primary][androidx.compose.material3.ColorScheme.primary] on hover, with a
+ * short run of grip dots so the handle reads as interactive. [horizontal] is
+ * the drag axis: true for a side-by-side split (drag left/right), false for a
+ * stacked one (drag up/down).
+ */
+@Composable
+private fun ResizeDivider(horizontal: Boolean, dragInput: Modifier) {
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val lineColor = if (hovered) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+    val gripColor = if (hovered) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+    // the hit zone spans the full cross axis; its thickness is the grabbable band
+    val hit = if (horizontal) Modifier.width(RESIZE_HIT.dp).fillMaxHeight()
+    else Modifier.height(RESIZE_HIT.dp).fillMaxWidth()
+    Box(
+        hit.hoverable(interaction).resizeCursor(horizontal).then(dragInput),
+        contentAlignment = Alignment.Center,
+    ) {
+        // the thin visible line down the centre of the band
+        Box(
+            (if (horizontal) Modifier.width(RESIZE_LINE.dp).fillMaxHeight()
+            else Modifier.height(RESIZE_LINE.dp).fillMaxWidth())
+                .background(lineColor),
+        )
+        // a short run of dots, stacked along the divider, marking the grip
+        val dots = @Composable {
+            repeat(3) { Box(Modifier.size(RESIZE_DOT.dp).background(gripColor, CornerSharpSmall)) }
+        }
+        if (horizontal) Column(
+            verticalArrangement = Arrangement.spacedBy(RESIZE_DOT.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) { dots() } else Row(
+            horizontalArrangement = Arrangement.spacedBy(RESIZE_DOT.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) { dots() }
+    }
+}
+
+/** Resize handle sizing: grabbable band, visible line, and grip-dot, in dp. */
+private const val RESIZE_HIT = 12f
+private const val RESIZE_LINE = 2f
+private const val RESIZE_DOT = 2f
 
 /**
  * A single session pane: a header over its content, with a focus/waiting

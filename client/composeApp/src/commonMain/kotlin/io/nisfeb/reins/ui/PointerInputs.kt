@@ -10,3 +10,11 @@ import androidx.compose.ui.Modifier
  * Ported from talon's ui/PointerInputs.kt.
  */
 expect fun Modifier.onSecondaryClick(onClick: () -> Unit): Modifier
+
+/**
+ * Sets a resize cursor while the pointer is over this node: an east-west
+ * arrow when [horizontal] (a side-by-side divider drags left/right), else a
+ * north-south arrow (a stacked divider drags up/down). Desktop only; a no-op
+ * on Android, which has no pointer cursor.
+ */
+expect fun Modifier.resizeCursor(horizontal: Boolean): Modifier

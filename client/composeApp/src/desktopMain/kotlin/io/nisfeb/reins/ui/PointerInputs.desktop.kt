@@ -5,6 +5,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 
 /**
@@ -29,3 +31,13 @@ actual fun Modifier.onSecondaryClick(onClick: () -> Unit): Modifier =
             }
         }
     }
+
+actual fun Modifier.resizeCursor(horizontal: Boolean): Modifier =
+    this.pointerHoverIcon(
+        PointerIcon(
+            java.awt.Cursor(
+                if (horizontal) java.awt.Cursor.E_RESIZE_CURSOR
+                else java.awt.Cursor.N_RESIZE_CURSOR
+            )
+        )
+    )
