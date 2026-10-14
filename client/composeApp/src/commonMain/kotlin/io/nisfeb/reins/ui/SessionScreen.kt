@@ -664,7 +664,7 @@ fun SessionScreen(
             // the per-tool label is scanned when the log grows, not on every tick
             val label = remember(state.log.size) { activityLabel(state.log) }
             if (working) ActivityRow(times.turnStartAt, times.lastOutputAt, tick, frame, label)
-            val replies = if (ask == null && pending.isEmpty()) pendingQuestion(state.log)?.let(::quickReplies).orEmpty() else emptyList()
+            val replies = if (ask == null && pending.isEmpty()) sessionReplies(state.log) else emptyList()
             if (replies.isNotEmpty()) QuickReplies(replies) { send(it, emptyList()) }
             if (queued.isNotEmpty()) QueueChips(queued, onEditQueued, onDeleteQueued, onMoveQueued, onSendQueuedNow)
             Composer(
