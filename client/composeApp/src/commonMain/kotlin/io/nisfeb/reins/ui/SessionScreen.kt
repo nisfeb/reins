@@ -279,6 +279,8 @@ fun SessionScreen(
     capsLine: String? = null,
     /** The session's details, shown when its title is tapped; null makes the title inert. */
     details: List<DetailRow>? = null,
+    /** The session's summary, for the "Export report" action (P3); null hides that action. */
+    summary: io.nisfeb.reins.reins.SessionSummary? = null,
     /** When this client saw a logged event (by seq) arrive live, ms; for the working row. */
     knownAt: (Long) -> Long? = { null },
     /** When the session was last active on the ship, ms; null when unknown. */
@@ -481,11 +483,19 @@ fun SessionScreen(
                     if (showDetails && details != null) {
                         val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
                         fun markdown() = sessionMarkdown(title, details, state.log)
-                        SessionDetailsSheet(details, onDismiss = { showDetails = false }, actions = listOf(
-                            "Copy as markdown" to { clipboard.setText(androidx.compose.ui.text.AnnotatedString(markdown())) },
-                            "Save as file" to { shareOut.save(exportFileName(title), markdown()) },
-                            "Share session" to { shareOut.share(title, markdown()) },
-                        ), onHandoff = onHandoff)
+                        fun report() = summary?.let { sessionReport(it, state.log) }
+                        val actions = buildList {
+                            add("Copy as markdown" to { clipboard.setText(androidx.compose.ui.text.AnnotatedString(markdown())) })
+                            add("Save as file" to { shareOut.save(exportFileName(title), markdown()) })
+                            add("Share session" to { shareOut.share(title, markdown()) })
+                            // P3: a one-page report, offered where the full export lives
+                            if (summary != null) {
+                                add("Copy report" to { report()?.let { clipboard.setText(androidx.compose.ui.text.AnnotatedString(it)) }; Unit })
+                                add("Save report" to { report()?.let { shareOut.save(exportFileName("$title report"), it) }; Unit })
+                                add("Share report" to { report()?.let { shareOut.share(title, it) }; Unit })
+                            }
+                        }
+                        SessionDetailsSheet(details, onDismiss = { showDetails = false }, actions = actions, onHandoff = onHandoff)
                     }
                     Column(
                         if (details == null) Modifier

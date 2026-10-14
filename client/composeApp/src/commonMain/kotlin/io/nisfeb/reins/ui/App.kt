@@ -963,6 +963,7 @@ private fun SessionPane(
             s.sid, summaries.firstOrNull { it.sid == s.sid }, startInfo[s.sid], st,
             devices, ourPatp, System.currentTimeMillis() / 1000,
         ),
+        summary = summary,
         onClear = info?.let { i ->
             {
                 // same project, machine, account, mode and model; a fresh conversation
