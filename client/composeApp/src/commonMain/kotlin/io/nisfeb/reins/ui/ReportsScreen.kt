@@ -44,7 +44,7 @@ fun ReportsScreen(
         topBar = {
             TopAppBar(
                 title = { Text("Reports") },
-                navigationIcon = { TextButton(onClick = onBack) { Text("Back") } },
+                navigationIcon = { BackIcon(onClick = onBack) },
                 actions = {
                     if (reports.isNotEmpty()) {
                         TextButton(onClick = { onSend(reports) }) { Text("Send all") }

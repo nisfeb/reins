@@ -77,7 +77,7 @@ fun NewProjectScreen(
 
     Scaffold(topBar = {
         TopAppBar(title = { Text("New project") },
-            navigationIcon = { TextButton(onClick = onBack) { Text("Back") } },
+            navigationIcon = { BackIcon(onClick = onBack) },
             actions = { TextButton(onClick = onRefresh) { Text("Refresh") } })
     }) { pad ->
         Column(Modifier.padding(pad).imeAbove(pad).padding(16.dp).fillMaxSize()) {

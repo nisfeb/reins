@@ -4,7 +4,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.SoftwareKeyboardController
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
 import io.nisfeb.reins.reins.SessionUiState
@@ -40,7 +40,7 @@ class BackLeavesCleanTest {
             }
         }
         calls.clear()
-        onNodeWithText("Back").performClick()
+        onNodeWithContentDescription("Back").performClick()
         assertEquals(listOf("hide", "back"), calls.filter { it != "show" })
     }
 }

@@ -36,6 +36,13 @@ fun lastOutputLine(log: List<Pair<Long, SessionEvent>>): String? {
     return if (line.length <= NOTIFY_LINE_MAX) line else line.take(NOTIFY_LINE_MAX - 1).trimEnd() + "…"
 }
 
+/** The last [n] plain lines of the newest text output, joined; null if none. The desktop pane's live preview. */
+fun lastOutputLines(log: List<Pair<Long, SessionEvent>>, n: Int = 2): String? {
+    val md = log.lastOrNull { ((it.second as? SessionEvent.Output)?.content is OutputContent.Text) }
+        ?.let { ((it.second as SessionEvent.Output).content as OutputContent.Text).text } ?: return null
+    return plainLines(md).takeLast(n).joinToString("\n").ifBlank { null }
+}
+
 /** Agent text as plain lines: markdown dropped, blank lines gone. */
 fun plainLines(md: String): List<String> = md.lines().map { speechText(it) }.filter { it.isNotBlank() }
 

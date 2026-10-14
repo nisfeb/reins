@@ -79,7 +79,7 @@ fun ThemeScreen(
         topBar = {
             TopAppBar(
                 title = { Text("Theme") },
-                navigationIcon = { TextButton(onClick = onBack) { Text("Back") } },
+                navigationIcon = { BackIcon(onClick = onBack) },
             )
         },
     ) { padding ->

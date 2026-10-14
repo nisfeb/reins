@@ -82,7 +82,7 @@ fun BackupsScreen(view: BackupsView, onRefresh: () -> Unit, onPrune: () -> Unit,
         topBar = {
             TopAppBar(
                 title = { Text("Backups") },
-                navigationIcon = { TextButton(onClick = onBack) { Text("Back") } },
+                navigationIcon = { BackIcon(onClick = onBack) },
                 actions = { TextButton(onClick = onRefresh, enabled = !view.loading) { Text("Refresh") } },
             )
         },

@@ -48,7 +48,7 @@ fun FleetUpdateScreen(
         topBar = {
             TopAppBar(
                 title = { Text("Fleet update") },
-                navigationIcon = { TextButton(onClick = onBack) { Text("Back") } },
+                navigationIcon = { BackIcon(onClick = onBack) },
             )
         },
     ) { padding ->

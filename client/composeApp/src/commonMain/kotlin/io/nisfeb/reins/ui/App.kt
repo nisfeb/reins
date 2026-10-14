@@ -38,6 +38,7 @@ import io.nisfeb.reins.reins.claudeSessionId
 import io.nisfeb.reins.reins.restartLabel
 import io.nisfeb.reins.reins.sessionProject
 import io.nisfeb.reins.reins.sessionSubtitle
+import io.nisfeb.reins.reins.sessionSummaryTitle
 import io.nisfeb.reins.reins.shortShip
 import io.nisfeb.reins.reins.resumeInfo
 import io.nisfeb.reins.reins.startOpts
@@ -328,9 +329,22 @@ private fun LoggedIn(
         prefs.put(WORKSPACE_PREF, workspace.toJson())
     }
     var paneOpen by remember { mutableStateOf(prefs.get(PANE_OPEN_PREF) != "false") }
+    // the pane whose composer takes focus on open (a freshly spawned session)
+    var freshSid by remember { mutableStateOf<Sid?>(null) }
 
     fun push(s: Screen) { backStack.add(s) }
     fun pop() { if (backStack.size > 1) backStack.removeAt(backStack.size - 1) }
+    // Open or spawn a session. Desktop tiles it into the workspace and drops any
+    // overlay; the phone pushes it onto the back stack. One path so Restart,
+    // /clear, handoff and the task/agent screens all land the same way.
+    fun navigateToSession(sid: Sid, host: String, title: String, fresh: Boolean = false) {
+        if (isDesktopWorkspace) {
+            store.openExisting(sid, store.summaries.value.firstOrNull { it.sid == sid }?.events ?: 0)
+            if (fresh) freshSid = sid
+            workspace = workspace.open(sid)
+            while (backStack.size > 1) backStack.removeAt(backStack.size - 1)
+        } else push(Screen.Session(sid, host, title, fresh = fresh))
+    }
     // The session text size, stepped by Ctrl+=/-/0 or Android's volume keys.
     var textScale by remember { mutableStateOf(TextScale.load(prefs)) }
     fun stepText(dir: Int) { textScale = TextScale.step(textScale, dir); TextScale.save(prefs, textScale) }
@@ -351,7 +365,7 @@ private fun LoggedIn(
             val sid = store.startSession(host, agentId, cwd, opts)
             store.adoptQueue(old, sid)   // what was queued for the old one goes on here
             store.refreshSessions()
-            push(Screen.Session(sid, host, "${project ?: agentId} @ ${shortShip(host)}", fresh = true))
+            navigateToSession(sid, host, "${project ?: agentId} @ ${shortShip(host)}", fresh = true)
         }
     }
     // A session handoff: the dialog for the session it is asked on, and its progress.
@@ -361,7 +375,7 @@ private fun LoggedIn(
         val done = handoffProgress as? io.nisfeb.reins.reins.HandoffProgress.Done ?: return@LaunchedEffect
         handoffFor = null
         store.clearHandoff()
-        pop(); push(Screen.Session(done.sid, done.host, "handed off @ ${shortShip(done.host)}", fresh = true))
+        pop(); navigateToSession(done.sid, done.host, "handed off @ ${shortShip(done.host)}", fresh = true)
     }
     handoffFor?.let { hs ->
         val sum = summaries.firstOrNull { it.sid == hs.sid }
@@ -518,20 +532,26 @@ private fun LoggedIn(
             onTogglePane = { paneOpen = !paneOpen; prefs.put(PANE_OPEN_PREF, paneOpen.toString()) },
             // what this client saw live is newer than the ship's list (as Devices does)
             listSessions = summaries.map { sum -> sessions[sum.sid]?.log?.let { io.nisfeb.reins.reins.turnState(it) }?.let { sum.copy(turn = it) } ?: sum },
-            onOpenSession = { sum -> store.openExisting(sum.sid, sum.events); workspace = workspace.open(sum.sid) },
+            // the shell tiles it into the workspace (its split-direction / new-tab choice)
+            onOpenSession = { sum -> store.openExisting(sum.sid, sum.events) },
             onClearSession = { store.forget(it.sid, it.host) },
             onClearFinished = { store.forgetFinished() },
             onRestartSession = { sum ->
                 val i = sum.toStartInfo()
                 restart(sum.sid, sum.agentId, sum.host, sum.cwd, i.account, i.project, i.model, i.mode, sum.opts)
             },
-            titleOf = ::titleOf,
+            // generated short titles for panes and tabs; project shown prominent separately
+            titleOf = { sid -> summaries.firstOrNull { it.sid == sid }?.sessionSummaryTitle() ?: titleOf(sid) },
+            projectOf = { sid -> summaries.firstOrNull { it.sid == sid }?.project?.ifBlank { null } },
             waiting = { sid -> sessions[sid]?.pendingPermission != null },
+            preview = { sid -> sessions[sid]?.log?.let { lastOutputLines(it) } },
+            problem = problem,
+            onClearProblem = { store.clearProblem() },
             onOpenOverlay = { push(it) },
             onLogout = onLogout,
             pane = { sid ->
                 SessionPane(
-                    s = Screen.Session(sid, hostOf(sid), titleOf(sid)),
+                    s = Screen.Session(sid, hostOf(sid), titleOf(sid), fresh = sid == freshSid),
                     store = store, ourPatp = ourPatp,
                     sessions = sessions, summaries = summaries, startInfo = startInfo,
                     inventoryByShip = inventoryByShip, devices = devices,
@@ -542,9 +562,9 @@ private fun LoggedIn(
                     pipFor = ::pipFor,
                     restart = ::restart,
                     onHandoff = { handoffFor = it },
-                    // a spawned session (clear, cleanup, restart) opens as a full-window
-                    // overlay for now; onPop closes this pane. ponytail: open it into the
-                    // pane instead in the polish stage.
+                    // clear/cleanup spawn a new session into the workspace; other
+                    // navigations (New session from a scaffold) stay full-window overlays
+                    onSpawn = { s, h, t -> navigateToSession(s, h, t, fresh = true) },
                     onNavigate = { push(it) },
                     onPop = { workspace = workspace.close(sid) },
                 )
@@ -592,7 +612,7 @@ private fun LoggedIn(
             statusPip = { ConnectionPip({ pipFor(null, null) }) },
             onOpenSession = {
                 store.openExisting(it.sid, it.events)
-                push(Screen.Session(it.sid, it.host, it.displayTitle()))
+                navigateToSession(it.sid, it.host, it.displayTitle())
             },
             onClearSession = { store.forget(it.sid, it.host) },
             onClearFinished = { store.forgetFinished() },
@@ -615,7 +635,7 @@ private fun LoggedIn(
             onRefresh = { store.refreshDispatch() },
             onStart = { host, agentId, cwd, opts ->
                 val sid = store.startSession(host, agentId, cwd, opts)
-                pop(); push(Screen.Session(sid, host, "$agentId @ ${shortShip(host)}", fresh = true))
+                pop(); navigateToSession(sid, host, "$agentId @ ${shortShip(host)}", fresh = true)
             },
             onBack = { pop() },
             initialMode = prefs.get(MODE_PREF) ?: DEFAULT_PERMISSION_MODE,
@@ -730,7 +750,7 @@ private fun LoggedIn(
                 sessions = summaries.associateBy { it.sid },
                 onOpenSession = { sid, host ->
                     store.openExisting(sid)
-                    push(Screen.Session(sid, host, summaries.firstOrNull { it.sid == sid }?.displayTitle() ?: "task session"))
+                    navigateToSession(sid, host, summaries.firstOrNull { it.sid == sid }?.displayTitle() ?: "task session")
                 },
                 onRunNow = { store.runNow(it) },
                 liveClock = true,
@@ -747,7 +767,7 @@ private fun LoggedIn(
             onRefresh = { store.refreshInventory(if (s.ship == ourPatp) null else s.ship) },
             onStartSession = { agentId, cwd ->
                 val sid = store.startSession(s.ship, agentId, cwd)
-                push(Screen.Session(sid, s.ship, "$agentId @ ${shortShip(s.ship)}", fresh = true))
+                navigateToSession(sid, s.ship, "$agentId @ ${shortShip(s.ship)}", fresh = true)
             },
             onBack = { pop() },
             // only a v0.2.0 harness (one that reports its version) can update itself
@@ -755,7 +775,7 @@ private fun LoggedIn(
                 { mode ->
                     val sid = store.updateHarness(s.ship, mode)
                     store.refreshSessions()
-                    push(Screen.Session(sid, s.ship, "update harness @ ${shortShip(s.ship)}"))
+                    navigateToSession(sid, s.ship, "update harness @ ${shortShip(s.ship)}")
                 }
             } else null,
             runningOnDevice = io.nisfeb.reins.reins.workingOn(s.ship, summaries, sessions.mapValues { it.value.status },
@@ -793,6 +813,7 @@ private fun LoggedIn(
             pipFor = ::pipFor,
             restart = ::restart,
             onHandoff = { handoffFor = it },
+            onSpawn = { sid, h, t -> navigateToSession(sid, h, t, fresh = true) },
             onNavigate = { push(it) },
             onPop = { pop() },
         )
@@ -826,6 +847,8 @@ private fun SessionPane(
     pipFor: (Sid?, String?) -> Pip,
     restart: (Sid, String, String, String, String?, String?, String?, String?, String) -> Unit,
     onHandoff: (Screen.Session) -> Unit,
+    /** A session this one spawns (/clear, cleanup): where to open it. */
+    onSpawn: (Sid, String, String) -> Unit,
     onNavigate: (Screen) -> Unit,
     onPop: () -> Unit,
 ) {
@@ -901,7 +924,7 @@ private fun SessionPane(
                     startOpts(i.account, i.project, st?.model ?: i.model, null, st?.mode ?: i.mode),
                 )
                 store.refreshSessions()
-                onPop(); onNavigate(Screen.Session(sid, i.host, "${i.project ?: agentId} @ ${shortShip(i.host)}", fresh = true))
+                onPop(); onSpawn(sid, i.host, "${i.project ?: agentId} @ ${shortShip(i.host)}")
             }
         },
         onEnd = { store.endSession(s.sid, s.host); onPop() },
@@ -915,7 +938,7 @@ private fun SessionPane(
                 onStartClaude = { onPop(); onNavigate(Screen.NewSession(project = name, ship = s.host)) },
                 onCleanup = {
                     val c = store.startSession(s.host, "new-project", "", cleanupOpts(name))
-                    onPop(); onNavigate(Screen.Session(c, s.host, "clean up $name @ ${shortShip(s.host)}", scaffold = name, cleanup = true, fresh = true))
+                    onPop(); onSpawn(c, s.host, "clean up $name @ ${shortShip(s.host)}")
                 },
             )
         },
