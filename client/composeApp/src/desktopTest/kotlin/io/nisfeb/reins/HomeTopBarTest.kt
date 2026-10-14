@@ -64,19 +64,15 @@ class HomeTopBarTest {
         hits.clear()
         onNodeWithContentDescription("Refresh").performClick()
         assertEquals(listOf("refresh", "sessions"), hits)
+        // Desktop workspace (isDesktopWorkspace=true here): Theme and Logout are
+        // rail buttons, so the menu drops them and keeps only Alerts.
         onNodeWithContentDescription("Settings").performClick()
         settle()
-        for (t in listOf("Theme", "Alerts", "Logout")) onNodeWithText(t).assertIsDisplayed()
-        onNodeWithText("Theme").performClick()
+        onNodeWithText("Alerts").assertIsDisplayed()
+        for (t in listOf("Theme", "Logout")) onNodeWithText(t).assertDoesNotExist()
+        onNodeWithText("Alerts").performClick()
         settle()
-        onNodeWithText("Logout").assertDoesNotExist()
-        for ((item, hit) in listOf("Theme" to "theme", "Alerts" to "alerts", "Logout" to "logout")) {
-            onNodeWithContentDescription("Settings").performClick()
-            settle()
-            onNodeWithText(item).performClick()
-            settle()
-            assertTrue(hit in hits, "$item: $hits")
-        }
+        assertTrue("alerts" in hits, "alerts: $hits")
     }
 
     @Test

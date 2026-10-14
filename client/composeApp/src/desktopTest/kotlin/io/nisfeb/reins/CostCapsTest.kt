@@ -70,7 +70,6 @@ class CostCapsTest {
             DevicesScreen("~zod", listOf(Device("~nec", true, "up")), null, {}, {}, {}, {}, {}, {},
                 capsOf = { if (it == "~nec") "$1.23 of $5.00 today" else null })
         }
-        onNodeWithText("Devices (1)").performClick()   // Sessions is the default tab
-        onNodeWithText("$1.23 of $5.00 today").assertExists()
+        onNodeWithText("$1.23 of $5.00 today").assertExists()   // desktop: machines panel is the whole screen
     }
 }

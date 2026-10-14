@@ -27,6 +27,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -141,7 +142,15 @@ fun DevicesScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Row(verticalAlignment = Alignment.CenterVertically) { ReinsLogo(); statusPip() } },
+                title = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        ReinsLogo(); statusPip()
+                        if (isDesktopWorkspace) {
+                            Spacer(Modifier.width(8.dp))
+                            Text("Devices", style = MaterialTheme.typography.titleMedium)
+                        }
+                    }
+                },
                 modifier = Modifier.testTag("homeTopBar"),
                 actions = {
                     BarIcon(PlusGlyph, "New session", onNewSession)
@@ -159,20 +168,26 @@ fun DevicesScreen(
                                 )
                                 HorizontalDivider()
                             }
-                            onOpenTheme?.let { open ->
-                                DropdownMenuItem(text = { Text("Theme") }, onClick = { menuOpen = false; open() })
-                            }
-                            onOpenFleet?.let { open ->
-                                DropdownMenuItem(text = { Text("Fleet") }, onClick = { menuOpen = false; open() })
-                            }
-                            onOpenProviders?.let { open ->
-                                DropdownMenuItem(text = { Text("Providers") }, onClick = { menuOpen = false; open() })
+                            // On the desktop workspace, Theme/Fleet/Providers/Update all/Logout are
+                            // already rail buttons, so the menu keeps only what is unique here.
+                            if (!isDesktopWorkspace) {
+                                onOpenTheme?.let { open ->
+                                    DropdownMenuItem(text = { Text("Theme") }, onClick = { menuOpen = false; open() })
+                                }
+                                onOpenFleet?.let { open ->
+                                    DropdownMenuItem(text = { Text("Fleet") }, onClick = { menuOpen = false; open() })
+                                }
+                                onOpenProviders?.let { open ->
+                                    DropdownMenuItem(text = { Text("Providers") }, onClick = { menuOpen = false; open() })
+                                }
                             }
                             onOpenAlerts?.let { open ->
                                 DropdownMenuItem(text = { Text("Alerts") }, onClick = { menuOpen = false; open() })
                             }
-                            onOpenFleetUpdate?.let { open ->
-                                DropdownMenuItem(text = { Text("Update all") }, onClick = { menuOpen = false; open() })
+                            if (!isDesktopWorkspace) {
+                                onOpenFleetUpdate?.let { open ->
+                                    DropdownMenuItem(text = { Text("Update all") }, onClick = { menuOpen = false; open() })
+                                }
                             }
                             onOpenBackups?.let { open ->
                                 DropdownMenuItem(text = { Text("Backups") }, onClick = { menuOpen = false; open() })
@@ -180,7 +195,9 @@ fun DevicesScreen(
                             onOpenReports?.let { open ->
                                 DropdownMenuItem(text = { Text("Reports") }, onClick = { menuOpen = false; open() })
                             }
-                            DropdownMenuItem(text = { Text("Logout") }, onClick = { menuOpen = false; onLogout() })
+                            if (!isDesktopWorkspace) {
+                                DropdownMenuItem(text = { Text("Logout") }, onClick = { menuOpen = false; onLogout() })
+                            }
                         }
                     }
                 },
@@ -207,6 +224,17 @@ fun DevicesScreen(
                     }
                 }
             }
+            // The desktop workspace shows the session list in its side pane, so this
+            // screen is purely the machines panel; the phone keeps its Sessions|Devices tabs.
+            if (isDesktopWorkspace) {
+                MachinesPanel(
+                    ourPatp = ourPatp, devices = devices, localAgents = localAgents,
+                    newShip = newShip, onNewShip = { newShip = it }, onAddDevice = { onAddDevice(it); newShip = "" },
+                    onSelectDevice = onSelectDevice, selfHealth = selfHealth, history = history,
+                    selfHarness = selfHarness, versionLine = versionLine, capsOf = capsOf, alertsOf = alertsOf,
+                )
+                return@Column
+            }
             TabRow(selectedTabIndex = tab) {
                 Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Sessions (${sessions.size})") })
                 Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Devices (${devices.size})") })
@@ -215,49 +243,84 @@ fun DevicesScreen(
                 SessionsList(sessions, onOpenSession, onClearSession, onClearFinished, onRestartSession)
                 return@Column
             }
-            versionLine?.let {
-                Text(
-                    it, style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                )
-            }
-            // Add-device affordance.
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                OutlinedTextField(
-                    newShip, { newShip = it },
-                    label = { Text("~ship") }, singleLine = true,
-                    modifier = Modifier.weight(1f),
-                )
-                Spacer(Modifier.width(8.dp))
-                Button(
-                    onClick = { onAddDevice(newShip.trim()); newShip = "" },
-                    enabled = newShip.trim().startsWith("~"),
-                ) { Text("Add") }
-            }
-            HorizontalDivider()
+            MachinesPanel(
+                ourPatp = ourPatp, devices = devices, localAgents = localAgents,
+                newShip = newShip, onNewShip = { newShip = it }, onAddDevice = { onAddDevice(it); newShip = "" },
+                onSelectDevice = onSelectDevice, selfHealth = selfHealth, history = history,
+                selfHarness = selfHarness, versionLine = versionLine, capsOf = capsOf, alertsOf = alertsOf,
+            )
+        }
+    }
+}
 
-            LazyColumn(modifier = Modifier.fillMaxSize()) {
-                // Our own local machine.
-                item {
-                    LocalDeviceRow(
-                        ourPatp = ourPatp,
-                        agents = localAgents,
-                        health = selfHealth,
-                        history = history[ourPatp].orEmpty(),
-                        version = selfHarness,
-                        caps = capsOf(ourPatp),
-                        alerts = alertsOf(ourPatp),
-                        onClick = { onSelectDevice(ourPatp) },
-                    )
-                }
-                items(devices, key = { it.ship }) { d ->
-                    DeviceRow(d, history[d.ship].orEmpty(), caps = capsOf(d.ship), alerts = alertsOf(d.ship), onClick = { onSelectDevice(d.ship) })
-                }
-            }
+/**
+ * The machines body: a version line, an add-device row and a card per machine
+ * (our own first, then the cluster's). Shared by the desktop panel and the
+ * phone's Devices tab, so it draws neither the top bar nor the tabs.
+ */
+@Composable
+private fun MachinesPanel(
+    ourPatp: String,
+    devices: List<Device>,
+    localAgents: List<AgentDesc>?,
+    newShip: String,
+    onNewShip: (String) -> Unit,
+    onAddDevice: (String) -> Unit,
+    onSelectDevice: (String) -> Unit,
+    selfHealth: Health?,
+    history: Map<String, List<Sample>>,
+    selfHarness: HarnessVersion?,
+    versionLine: String?,
+    capsOf: (String) -> String?,
+    alertsOf: (String) -> List<HealthAlert>,
+) {
+    versionLine?.let {
+        Text(
+            it, style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+        )
+    }
+    // Add-device affordance, in a sharp-cornered container.
+    Surface(
+        shape = CornerSharp,
+        tonalElevation = 1.dp,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OutlinedTextField(
+                newShip, onNewShip,
+                label = { Text("~ship") }, singleLine = true,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(8.dp))
+            Button(
+                onClick = { onAddDevice(newShip.trim()) },
+                enabled = newShip.trim().startsWith("~"),
+            ) { Text("Add") }
+        }
+    }
+    HorizontalDivider()
+
+    LazyColumn(modifier = Modifier.fillMaxSize()) {
+        // Our own local machine.
+        item {
+            LocalDeviceRow(
+                ourPatp = ourPatp,
+                agents = localAgents,
+                health = selfHealth,
+                history = history[ourPatp].orEmpty(),
+                version = selfHarness,
+                caps = capsOf(ourPatp),
+                alerts = alertsOf(ourPatp),
+                onClick = { onSelectDevice(ourPatp) },
+            )
+        }
+        items(devices, key = { it.ship }) { d ->
+            DeviceRow(d, history[d.ship].orEmpty(), caps = capsOf(d.ship), alerts = alertsOf(d.ship), onClick = { onSelectDevice(d.ship) })
         }
     }
 }

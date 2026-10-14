@@ -25,6 +25,7 @@ import io.nisfeb.reins.reins.SessionUiState
 import io.nisfeb.reins.reins.Task
 import io.nisfeb.reins.reins.TaskHost
 import io.nisfeb.reins.ui.DevicesScreen
+import io.nisfeb.reins.ui.SessionsList
 import io.nisfeb.reins.reins.SessionSummary
 import io.nisfeb.reins.reins.Sid
 import androidx.compose.ui.test.hasSetTextAction
@@ -73,12 +74,14 @@ class UiSmokeTest {
                 onLogout = {},
             )
         }
+        // Desktop: the machines panel is the whole screen, no tab to click.
         // The device's patp row and its harness badge are both shown.
-        onNodeWithText("Devices (1)").performClick()
         onNodeWithText("~tyr").assertIsDisplayed()
         onNodeWithText("harness up").assertIsDisplayed()
     }
 
+    // The Sessions list is phone-only inside DevicesScreen (the desktop workspace
+    // shows it in its own side pane), so on desktop we render SessionsList directly.
     @Test
     fun homeListsSessionsLiveFirstAndOpensOne() = runComposeUiTest {
         mainClock.autoAdvance = false
@@ -90,12 +93,7 @@ class UiSmokeTest {
                 title = "fix the build", project = "personal/reins", account = "work", mode = "plan", active = 50),
         )
         setContent {
-            DevicesScreen(
-                ourPatp = "~zod", devices = emptyList(), localAgents = null,
-                onRefresh = {}, onAddDevice = {}, onSelectDevice = {}, onOpenTasks = {},
-                onNewSession = {}, onLogout = {},
-                sessions = rows, onOpenSession = { opened = it.sid.key },
-            )
+            SessionsList(rows, onOpen = { opened = it.sid.key })
         }
         onNodeWithText("fix the build").assertIsDisplayed()
         onNodeWithText("old work").assertIsDisplayed()
