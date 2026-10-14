@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -396,7 +395,7 @@ fun MarkdownText(text: String, modifier: Modifier = Modifier) {
 @Composable
 private fun CodeBlock(code: String) {
     val clipboard = LocalClipboardManager.current
-    Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(8.dp)) {
+    Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = CornerSharp) {
         Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
             DisableSelection {
                 Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
@@ -405,7 +404,7 @@ private fun CodeBlock(code: String) {
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
+                            .clip(CornerSharp)
                             .clickable { clipboard.setText(AnnotatedString(code)) }
                             .padding(horizontal = 6.dp, vertical = 2.dp),
                     )
@@ -446,8 +445,8 @@ private fun TableBlock(table: MdBlock.Table, codeBg: Color) {
             Column(
                 modifier = Modifier
                     .width(colWidth * cols + (cols - 1).dp + 2.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .border(1.dp, outline, RoundedCornerShape(8.dp)),
+                    .clip(CornerSharp)
+                    .border(1.dp, outline, CornerSharp),
             ) {
                 TableRow(table.header, cols, colWidth, header = true, outline = outline, codeBg = codeBg)
                 table.rows.forEach { row ->

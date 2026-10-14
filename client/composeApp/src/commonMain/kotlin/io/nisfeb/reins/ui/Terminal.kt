@@ -98,5 +98,5 @@ internal fun TerminalTheme(content: @Composable () -> Unit) {
         labelLarge = t.labelLarge.mono(), labelMedium = t.labelMedium.mono(),
         labelSmall = t.labelSmall.mono(),
     )
-    MaterialTheme(colorScheme = MaterialTheme.colorScheme, typography = typography, content = content)
+    MaterialTheme(colorScheme = MaterialTheme.colorScheme, typography = typography, shapes = TerminalShapes, content = content)
 }

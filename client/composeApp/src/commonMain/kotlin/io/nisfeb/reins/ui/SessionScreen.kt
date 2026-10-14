@@ -26,7 +26,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.DisableSelection
@@ -476,7 +475,7 @@ fun SessionScreen(
                   Row(verticalAlignment = Alignment.CenterVertically) {
                     statusPip()
                     if (shell) Text("SHELL", Modifier.padding(horizontal = 6.dp)
-                        .background(MaterialTheme.colorScheme.error, androidx.compose.foundation.shape.RoundedCornerShape(4.dp))
+                        .background(MaterialTheme.colorScheme.error, CornerSharp)
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                         color = MaterialTheme.colorScheme.onError, style = MaterialTheme.typography.labelSmall)
                     var showDetails by remember { mutableStateOf(false) }
@@ -593,7 +592,7 @@ fun SessionScreen(
                 }
               }
                 scaleToast?.let {
-                    Surface(color = TermPanel, shape = RoundedCornerShape(12.dp),
+                    Surface(color = TermPanel, shape = CornerSharp,
                         modifier = Modifier.align(Alignment.TopCenter).padding(8.dp)) {
                         Text(it, color = TermBright, style = MaterialTheme.typography.labelMedium,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
@@ -602,11 +601,11 @@ fun SessionScreen(
                 if (pill) {
                     Surface(
                         color = TermPanel,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = CornerSharp,
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .padding(8.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(CornerSharp)
                             .clickable {
                                 pill = false; following = true
                                 scope.launch { listState.scrollToEnd(lines.size) }
@@ -879,7 +878,7 @@ private fun Composer(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
                                 .semantics { contentDescription = "Remove image ${i + 1}" }
-                                .clip(RoundedCornerShape(6.dp))
+                                .clip(CornerSharp)
                                 .background(TermBg.copy(alpha = 0.7f))
                                 .clickable { images = images.filterIndexed { j, _ -> j != i }; notice = null }
                                 .padding(horizontal = 4.dp),
@@ -962,7 +961,7 @@ val LocalSendTurn = androidx.compose.runtime.staticCompositionLocalOf<((String) 
 private fun GlyphButton(glyph: androidx.compose.ui.graphics.vector.ImageVector, label: String, enabled: Boolean,
                         tint: Color, onClick: () -> Unit, onLongClick: (() -> Unit)? = null) {
     Box(
-        modifier = Modifier.size(32.dp).clip(RoundedCornerShape(6.dp))
+        modifier = Modifier.size(32.dp).clip(CornerSharp)
             .combinedClickable(enabled = enabled, onClick = onClick, onLongClick = onLongClick)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
@@ -1002,7 +1001,7 @@ private fun QueueChips(
             modifier = Modifier.padding(start = 4.dp, bottom = 2.dp))
         queued.forEachIndexed { i, m ->
             Row(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp).clip(RoundedCornerShape(8.dp))
+                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp).clip(CornerSharp)
                     .background(TermPanel.copy(alpha = 0.6f)).padding(horizontal = 8.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -1035,7 +1034,7 @@ private fun QueueChips(
                     Box {
                         Text(
                             "⋮", color = TermDim, style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.clip(RoundedCornerShape(6.dp))
+                            modifier = Modifier.clip(CornerSharp)
                                 .semantics { contentDescription = "Queued message ${i + 1} menu" }
                                 .clickable { menu = true }.padding(horizontal = 8.dp, vertical = 2.dp),
                         )
@@ -1056,7 +1055,7 @@ private fun QueueChips(
 @Composable
 private fun Thumb(img: PendingImage, sizeDp: Int, label: String) {
     val bmp = remember(img) { decodeThumbnail(img.bytes) }
-    val mod = Modifier.size(sizeDp.dp).clip(RoundedCornerShape(4.dp)).semantics { contentDescription = label }
+    val mod = Modifier.size(sizeDp.dp).clip(CornerSharp).semantics { contentDescription = label }
     if (bmp != null) Image(bmp, contentDescription = label, modifier = mod, contentScale = ContentScale.Crop)
     else Box(mod.background(TermLine))
 }
@@ -1120,7 +1119,7 @@ private fun AskLine(req: SessionEvent.PermissionRequest, prompt: ToolPrompt, onA
 private fun PromptBody(prompt: ToolPrompt) {
     Column(modifier = Modifier.padding(start = 16.dp, top = 2.dp)) {
         prompt.code?.let {
-            Surface(color = TermPanel, shape = RoundedCornerShape(4.dp)) {
+            Surface(color = TermPanel, shape = CornerSharp) {
                 Text(it, color = TermBright, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                     style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
             }
@@ -1154,7 +1153,7 @@ private fun QuestionCard(req: SessionEvent.PermissionRequest, questions: List<Qu
             questions.forEachIndexed { i, q ->
                 Column {
                     if (q.header.isNotBlank()) {
-                        Surface(color = TermPanel, shape = RoundedCornerShape(10.dp)) {
+                        Surface(color = TermPanel, shape = CornerSharp) {
                             Text(q.header, color = TermAccent, style = MaterialTheme.typography.labelSmall,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
                         }
@@ -1182,7 +1181,7 @@ private fun QuestionCard(req: SessionEvent.PermissionRequest, questions: List<Qu
                         value = other[i], onValueChange = { other[i] = it },
                         textStyle = MaterialTheme.typography.bodyMedium.copy(color = TermBright),
                         cursorBrush = SolidColor(TermAccent),
-                        modifier = Modifier.fillMaxWidth().background(TermPanel, RoundedCornerShape(4.dp))
+                        modifier = Modifier.fillMaxWidth().background(TermPanel, CornerSharp)
                             .semantics { contentDescription = "Other" }.padding(6.dp),
                         decorationBox = { inner ->
                             Box {
@@ -1497,7 +1496,7 @@ private fun MessageRow(
                     hovered -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f)
                     else -> Color.Transparent
                 },
-                RoundedCornerShape(8.dp),
+                CornerSharp,
             )
             // Touch only. On desktop a row clickable would swallow the
             // left-drag that text selection needs.
@@ -1539,7 +1538,7 @@ private fun MessageRow(
                         .align(Alignment.Top)
                         .alpha(if (hovered || menuOpen) 1f else 0f)
                         .semantics { contentDescription = "Message actions" }
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(CornerSharp)
                         .clickable { menuOpen = true }
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                 )

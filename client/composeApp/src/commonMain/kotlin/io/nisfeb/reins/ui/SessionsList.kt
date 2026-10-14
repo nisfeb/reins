@@ -35,7 +35,6 @@ import io.nisfeb.reins.reins.Sid
 import io.nisfeb.reins.reins.canRemove
 import io.nisfeb.reins.reins.restartLabel
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -156,7 +155,7 @@ fun SessionsList(
       }
       undoable?.let { s ->
         Surface(
-            color = MaterialTheme.colorScheme.inverseSurface, shape = RoundedCornerShape(8.dp),
+            color = MaterialTheme.colorScheme.inverseSurface, shape = CornerSharp,
             modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp),
         ) {
             Row(Modifier.padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {

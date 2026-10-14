@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -216,7 +215,7 @@ fun ThemeScreen(
                         )
                         val previewColor = remember(customHexInput) { parseHexColor(customHexInput) }
                         Box(
-                            Modifier.size(40.dp).clip(RoundedCornerShape(8.dp))
+                            Modifier.size(40.dp).clip(CornerSharp)
                                 .background(previewColor ?: MaterialTheme.colorScheme.surfaceVariant),
                         )
                         TextButton(
@@ -271,7 +270,7 @@ private fun AccentSwatchRow(label: String, color: Color?, fallbackHint: String) 
         modifier = Modifier.fillMaxWidth(),
     ) {
         Box(
-            Modifier.size(32.dp).clip(RoundedCornerShape(8.dp))
+            Modifier.size(32.dp).clip(CornerSharp)
                 .background(color ?: MaterialTheme.colorScheme.surfaceVariant),
         )
         Text(
@@ -302,7 +301,7 @@ private fun ColorRow(label: String, value: String, onValue: (String) -> Unit) {
                 modifier = Modifier.weight(1f),
             )
             Box(
-                Modifier.size(36.dp).clip(RoundedCornerShape(8.dp))
+                Modifier.size(36.dp).clip(CornerSharp)
                     .background(parsed ?: MaterialTheme.colorScheme.surfaceVariant)
                     .clickable { wheelOpen = !wheelOpen },
             )
@@ -347,7 +346,7 @@ private fun CustomThemeEditor(
                 Surface(
                     color = MaterialTheme.colorScheme.background,
                     contentColor = MaterialTheme.colorScheme.onBackground,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = CornerSharp,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -355,7 +354,7 @@ private fun CustomThemeEditor(
                         Surface(
                             color = MaterialTheme.colorScheme.surface,
                             contentColor = MaterialTheme.colorScheme.onSurface,
-                            shape = RoundedCornerShape(8.dp),
+                            shape = CornerSharp,
                         ) {
                             Text("A message on a surface.", Modifier.padding(8.dp))
                         }
