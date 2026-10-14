@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import io.nisfeb.reins.reins.AgentDesc
 import io.nisfeb.reins.reins.Device
 import io.nisfeb.reins.reins.Health
+import io.nisfeb.reins.reins.HealthAlert
 import io.nisfeb.reins.reins.HarnessVersion
 import io.nisfeb.reins.reins.HealthLevel
 import io.nisfeb.reins.reins.HealthStatus
@@ -123,6 +124,8 @@ fun DevicesScreen(
     statusPip: @Composable () -> Unit = {},
     /** A machine's Claude spend against its daily cost cap ("$1.23 of $5.00 today"); null without one. */
     capsOf: (String) -> String? = { null },
+    /** A machine's P2 threshold crossings (disk/RAM/Claude usage), for its loud marker; empty when none. */
+    alertsOf: (String) -> List<HealthAlert> = { emptyList() },
 ) {
     var newShip by remember { mutableStateOf("") }
     var tab by remember { mutableStateOf(0) }
@@ -247,11 +250,12 @@ fun DevicesScreen(
                         history = history[ourPatp].orEmpty(),
                         version = selfHarness,
                         caps = capsOf(ourPatp),
+                        alerts = alertsOf(ourPatp),
                         onClick = { onSelectDevice(ourPatp) },
                     )
                 }
                 items(devices, key = { it.ship }) { d ->
-                    DeviceRow(d, history[d.ship].orEmpty(), caps = capsOf(d.ship), onClick = { onSelectDevice(d.ship) })
+                    DeviceRow(d, history[d.ship].orEmpty(), caps = capsOf(d.ship), alerts = alertsOf(d.ship), onClick = { onSelectDevice(d.ship) })
                 }
             }
         }
@@ -260,24 +264,25 @@ fun DevicesScreen(
 
 @Composable
 private fun LocalDeviceRow(
-    ourPatp: String, agents: List<AgentDesc>?, health: Health?, history: List<Sample>, version: HarnessVersion?, caps: String?, onClick: () -> Unit,
+    ourPatp: String, agents: List<AgentDesc>?, health: Health?, history: List<Sample>, version: HarnessVersion?, caps: String?,
+    alerts: List<HealthAlert> = emptyList(), onClick: () -> Unit,
 ) {
     val harness = if (agents != null) "up" else "unknown"
     MachineCard(
         ship = ourPatp, detail = "this machine", harness = harness, health = health, version = version,
         history = history,
         status = healthStatus(true, harness, health, System.currentTimeMillis() / 1000),
-        onClick = onClick, caps = caps,
+        onClick = onClick, caps = caps, alerts = alerts,
     )
 }
 
 @Composable
-private fun DeviceRow(device: Device, history: List<Sample>, caps: String? = null, onClick: () -> Unit) {
+private fun DeviceRow(device: Device, history: List<Sample>, caps: String? = null, alerts: List<HealthAlert> = emptyList(), onClick: () -> Unit) {
     MachineCard(
         ship = device.ship, detail = null, harness = device.harness, health = device.health,
         version = device.harnessVersion, history = history,
         status = healthStatus(device.online, device.harness, device.health, System.currentTimeMillis() / 1000),
-        onClick = onClick, caps = caps,
+        onClick = onClick, caps = caps, alerts = alerts,
     )
 }
 
@@ -288,6 +293,7 @@ private fun MachineCard(
     version: HarnessVersion? = null,
     caps: String? = null,
     history: List<Sample> = emptyList(),
+    alerts: List<HealthAlert> = emptyList(),
 ) {
     Card(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
@@ -299,6 +305,16 @@ private fun MachineCard(
                 Spacer(Modifier.width(12.dp))
                 ShipLabel(ship, Modifier.weight(1f), detail = detail)
                 HarnessBadge(harness)
+            }
+            // P2: a loud error-colour marker naming each crossed threshold.
+            if (alerts.isNotEmpty()) {
+                Text(
+                    "ALERT: " + alerts.joinToString(" · ") { it.label },
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(start = 24.dp, top = 6.dp)
+                        .semantics { contentDescription = "health alert" },
+                )
             }
             health?.let {
                 Text(

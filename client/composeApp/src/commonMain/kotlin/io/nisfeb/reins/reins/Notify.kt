@@ -16,6 +16,10 @@ sealed interface Notice {
     data class MachineHealth(val ship: String, val reasons: List<String>) : Notice {
         override val sid: Sid? get() = null
     }
+    /** A machine crossed a P2 health threshold (disk/RAM/Claude usage); [reasons] say which. */
+    data class HealthAlert(val ship: String, val reasons: List<String>) : Notice {
+        override val sid: Sid? get() = null
+    }
 }
 
 /** Which notifications to raise; all on by default, kept in [Prefs]. */
@@ -25,6 +29,8 @@ data class NotifyPrefs(
     val health: Boolean = true,
     /** A session raising its hand (F3: needs attention). */
     val needsAttention: Boolean = true,
+    /** A machine crossing a P2 health threshold (disk/RAM/Claude usage near cap). */
+    val healthAlert: Boolean = true,
 ) {
     fun save(prefs: Prefs) {
         prefs.put(KEY_PERMISSION, permission.toString())
@@ -32,6 +38,7 @@ data class NotifyPrefs(
         prefs.put(KEY_ENDED, ended.toString())
         prefs.put(KEY_HEALTH, health.toString())
         prefs.put(KEY_NEEDS_ATTENTION, needsAttention.toString())
+        prefs.put(KEY_HEALTH_ALERT, healthAlert.toString())
     }
 
     companion object {
@@ -40,6 +47,7 @@ data class NotifyPrefs(
         private const val KEY_ENDED = "notifyEnded"
         private const val KEY_HEALTH = "notifyHealth"
         private const val KEY_NEEDS_ATTENTION = "notifyNeedsAttention"
+        private const val KEY_HEALTH_ALERT = "notifyHealthAlert"
 
         fun load(prefs: Prefs) = NotifyPrefs(
             permission = prefs.get(KEY_PERMISSION) != "false",
@@ -47,6 +55,7 @@ data class NotifyPrefs(
             ended = prefs.get(KEY_ENDED) != "false",
             health = prefs.get(KEY_HEALTH) != "false",
             needsAttention = prefs.get(KEY_NEEDS_ATTENTION) != "false",
+            healthAlert = prefs.get(KEY_HEALTH_ALERT) != "false",
         )
     }
 }
@@ -106,6 +115,7 @@ fun noticeText(n: Notice, title: String): Pair<String, String> = when (n) {
     is Notice.Ended -> title to "Session ${n.status}"
     is Notice.NeedsAttention -> title to "Needs attention: ${n.reason}"
     is Notice.MachineHealth -> "${shortShip(n.ship)} is unhealthy" to n.reasons.joinToString(", ")
+    is Notice.HealthAlert -> "${shortShip(n.ship)} crossed a threshold" to n.reasons.joinToString(", ")
 }
 
 /** Statuses that count as running for the Android foreground service. */

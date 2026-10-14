@@ -14,6 +14,20 @@ const val MEM_AMBER_MB = 1024L
 const val HEALTH_STALE_S = 300L
 
 /**
+ * RAM used at or above this percent of total crosses the P2 memory alert.
+ * ponytail: a harness-config override for these thresholds is out of scope
+ * for this stage; the client holds the only defaults for now.
+ */
+const val RAM_ALERT_PCT = 90L
+
+/**
+ * The worst five-hour Claude window at or above this percent is near its cap.
+ * The latest sample's [Sample.usage] already is "the machine's highest
+ * five-hour Claude use in percent", so no extra data is fetched.
+ */
+const val USAGE_ALERT_PCT = 90L
+
+/**
  * How a machine is: red when it is offline, its harness is down or has gone
  * quiet, or its disk is nearly full; amber when disk or memory runs low or
  * its comet's unit is not active; unknown without a health report (an older
@@ -88,6 +102,50 @@ private fun duration(s: Long): String = when {
     else -> "${s}s"
 }
 
+/** A kind of P2 threshold a machine can cross. */
+enum class AlertKind { Disk, Ram, Usage }
+
+/** One crossed threshold on a machine: its [kind] and a short human [label]. */
+data class HealthAlert(val kind: AlertKind, val label: String)
+
+/**
+ * The P2 threshold alerts a machine crosses right now, derived client-side
+ * from its latest [health] and [sample] (and the Claude account's [limited]
+ * flag). Pure, so it is unit-tested. No alert when the data it needs is
+ * missing. Thresholds are the client's own defaults (see the consts above);
+ * ponytail: a harness-config override is out of scope for this stage.
+ *
+ * - Ram: used >= [RAM_ALERT_PCT]% of total (needs [Health.memTotalMb] > 0).
+ * - Disk: free below the client's red floor [DISK_RED_MB]. The wire carries
+ *   no disk total, so a true "used > 90%" cannot be computed here; the
+ *   near-full floor is the client's equivalent "disk pressure" signal until
+ *   a disk total is added upstream (out of scope for this stage).
+ * - Usage: the Claude account is [limited], or the latest sample's highest
+ *   five-hour window is at/over [USAGE_ALERT_PCT]%.
+ */
+fun machineAlerts(health: Health?, sample: Sample?, limited: Boolean = false): List<HealthAlert> = buildList {
+    if (health != null) {
+        if (health.diskFreeMb < DISK_RED_MB) add(HealthAlert(AlertKind.Disk, "disk ${gb(health.diskFreeMb)} free"))
+        if (health.memTotalMb > 0) {
+            val usedPct = (health.memTotalMb - health.memFreeMb) * 100 / health.memTotalMb
+            if (usedPct >= RAM_ALERT_PCT) add(HealthAlert(AlertKind.Ram, "RAM ${usedPct}% used"))
+        }
+    }
+    val near = sample?.usage?.let { it >= USAGE_ALERT_PCT } == true
+    if (limited || near) {
+        val label = if (limited) "Claude usage limited"
+        else "Claude usage ${sample?.usage}%"
+        add(HealthAlert(AlertKind.Usage, label))
+    }
+}
+
+/**
+ * Whether any Claude account on [usage] is rate-limited now: a window the
+ * provider is rejecting. Null usage (an older desk) is not limited.
+ */
+fun usageLimited(usage: DeviceUsage?): Boolean =
+    usage?.accounts.orEmpty().any { a -> a.windows.any { it.status == "rejected" } }
+
 /**
  * Raises a notice when a machine turns red: once per transition, never
  * again while it stays red, and not for a machine first seen red.
@@ -102,4 +160,29 @@ class HealthAlerts {
                 Notice.MachineHealth(ship, st.reasons)
             } else null
         }
+}
+
+/**
+ * P2: raises a [Notice.HealthAlert] when a machine first crosses any threshold
+ * ([machineAlerts] goes from none to some), once per false->true edge, never
+ * again while it stays crossed, and not when the [NotifyPrefs.healthAlert]
+ * pref is off (the crossing is still tracked so it does not fire later). It
+ * mirrors F3's edge-notification approach so one refresh notifies at most once.
+ */
+class HealthThresholdAlerts {
+    private var crossed = mutableSetOf<String>()
+
+    fun update(alerts: Map<String, List<HealthAlert>>, prefs: NotifyPrefs): List<Notice.HealthAlert> {
+        val raised = mutableListOf<Notice.HealthAlert>()
+        alerts.forEach { (ship, list) ->
+            val had = ship in crossed
+            if (list.isNotEmpty()) {
+                crossed.add(ship)
+                if (!had && prefs.healthAlert) raised += Notice.HealthAlert(ship, list.map { it.label })
+            } else {
+                crossed.remove(ship)
+            }
+        }
+        return raised
+    }
 }

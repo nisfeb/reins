@@ -602,6 +602,13 @@ private fun LoggedIn(
             devices = devices,
             localAgents = inventoryByShip[ourPatp],
             capsOf = { ship -> io.nisfeb.reins.reins.capsLine(io.nisfeb.reins.reins.claudeCaps(inventoryByShip[ship])) },
+            // P2: threshold crossings per machine, derived from its latest health, sample and usage.
+            alertsOf = { ship ->
+                val health = if (ship == ourPatp) selfHealth else devices.firstOrNull { it.ship == ship }?.health
+                io.nisfeb.reins.reins.machineAlerts(
+                    health, history[ship]?.lastOrNull(), io.nisfeb.reins.reins.usageLimited(usage[ship]),
+                )
+            },
             selfHealth = selfHealth,
             selfHarness = deviceInfo?.selfHarness,
             history = history,

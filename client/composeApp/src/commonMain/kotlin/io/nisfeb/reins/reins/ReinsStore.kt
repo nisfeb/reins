@@ -245,6 +245,9 @@ class ReinsStore(
     // Confined to [scope], like the other cross-call maps.
     private val healthAlerts = HealthAlerts()
 
+    // P2: fires a notice once each time a machine first crosses a threshold.
+    private val healthThresholdAlerts = HealthThresholdAlerts()
+
     private val _dispatch = MutableStateFlow<Dispatch?>(null)
     val dispatch: StateFlow<Dispatch?> = _dispatch.asStateFlow()
 
@@ -767,6 +770,13 @@ class ReinsStore(
             (controller to healthStatus(true, "unknown", info.self, now))
         val raised = healthAlerts.update(statuses)
         if (notifyPrefs.health) raised.forEach { _notices.tryEmit(it) }
+
+        // P2: threshold crossings per machine, from the latest sample and usage.
+        val healthByShip = info.devices.associate { it.ship to it.health } + (controller to info.self)
+        val alerts = healthByShip.mapValues { (ship, h) ->
+            machineAlerts(h, _history.value[ship]?.lastOrNull(), usageLimited(_usage.value[ship]))
+        }
+        healthThresholdAlerts.update(alerts, notifyPrefs).forEach { _notices.tryEmit(it) }
     }
 
     /**
