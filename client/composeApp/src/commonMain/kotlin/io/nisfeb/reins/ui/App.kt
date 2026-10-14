@@ -974,6 +974,9 @@ private fun SessionPane(
                     st?.model ?: i.model, st?.mode ?: i.mode, summary?.opts ?: "")
             }
         },
+        draftKey = s.sid,
+        initialDraft = store.draftOf(s.sid),
+        onDraftChange = { store.setDraft(s.sid, it) },
         onSend = { store.sendTurn(s.sid, s.host, it) },
         onSendWithImages = { t, imgs -> store.sendTurn(s.sid, s.host, t, imgs) },
         sentTurns = sentTurns[s.sid].orEmpty(),

@@ -319,6 +319,12 @@ fun SessionScreen(
     onSendQueuedNow: (id: String) -> Unit = {},
     /** A long press on Send: into the running turn ("send now"); null makes it a plain send. */
     onSendNow: ((String, List<PendingImage>) -> Unit)? = null,
+    /** Identifies whose draft the composer holds; a change re-seeds the field. */
+    draftKey: Any? = Unit,
+    /** The kept unsent composer text to start with (survives a composition drop). */
+    initialDraft: String = "",
+    /** Keep (or, with "", clear) the unsent composer text as it changes. */
+    onDraftChange: (String) -> Unit = {},
 ) = TerminalTheme {
     val echoes = remember { mutableStateListOf<Echo>() }
     // a send our ship queued shows in the queue, not as "sending"
@@ -750,6 +756,9 @@ fun SessionScreen(
                 onIncomingConsumed = onIncomingConsumed,
                 focusOnOpen = focusComposer,
                 refocus = refocusComposer,
+                draftKey = draftKey,
+                initialDraft = initialDraft,
+                onDraftChange = onDraftChange,
             )
         }
       }
@@ -783,6 +792,12 @@ private fun Composer(
     onIncomingConsumed: () -> Unit,
     focusOnOpen: Boolean = false,
     refocus: Int? = null,
+    /** Identifies whose draft this is; a switch to another re-seeds the field. */
+    draftKey: Any? = Unit,
+    /** The kept unsent text to start the field with (survives a composition drop). */
+    initialDraft: String = "",
+    /** Called with the field's text whenever it changes, to keep the draft. */
+    onDraftChange: (String) -> Unit = {},
 ) {
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -797,7 +812,12 @@ private fun Composer(
         if (refocus == null) return@LaunchedEffect
         runCatching { focus.requestFocus() }
     }
-    var field by remember { mutableStateOf(TextFieldValue("")) }
+    // Seeded from the kept draft on first composition for this session (and
+    // when the session changes): the cursor goes to the end. A composition
+    // drop (an overlay opening) reconstructs the field from the draft, not "".
+    var field by remember(draftKey) {
+        mutableStateOf(TextFieldValue(initialDraft, TextRange(initialDraft.length)))
+    }
     var images by remember { mutableStateOf(listOf<PendingImage>()) }
     var notice by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -827,7 +847,7 @@ private fun Composer(
 
     var picker by remember { mutableStateOf<Slash?>(null) }
 
-    fun set(text: String) { field = TextFieldValue(text, TextRange(text.length)) }
+    fun set(text: String) { field = TextFieldValue(text, TextRange(text.length)); onDraftChange(text) }
     fun runSlash(item: SlashItem) {
         // a session command goes in the composer, to send with any arguments
         val cmd = item.own ?: run { set("${item.command} "); return }
@@ -881,6 +901,7 @@ private fun Composer(
                 if (ev.isShiftPressed) {
                     val t = text.replaceRange(sel.min, sel.max, "\n")
                     field = TextFieldValue(t, TextRange(sel.min + 1))
+                    onDraftChange(t)
                 } else submit()
                 true
             }
@@ -974,7 +995,7 @@ private fun Composer(
                 Text("› ", color = TermAccent, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
                 BasicTextField(
                     value = field,
-                    onValueChange = { field = it },
+                    onValueChange = { field = it; onDraftChange(it.text) },
                     modifier = Modifier.weight(1f).focusRequester(focus).onPreviewKeyEvent(::onKey),
                     textStyle = MaterialTheme.typography.bodyMedium.copy(color = TermBright),
                     cursorBrush = SolidColor(TermAccent),

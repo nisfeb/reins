@@ -587,6 +587,20 @@ class ReinsStore(
         wake.update { it + 1 }
     }
 
+    // Per-session composer draft: typed-but-unsent text kept here so it
+    // survives the pane's composition being disposed (a full-screen overlay
+    // opening, a pane/tab switch). Keyed by Sid; touched only from the UI
+    // thread via the composer. A blank string clears it.
+    private val drafts = mutableMapOf<Sid, String>()
+
+    /** [sid]'s unsent composer text, or "" when none was kept. */
+    fun draftOf(sid: Sid): String = drafts[sid] ?: ""
+
+    /** Keep (or, with "", clear) [sid]'s unsent composer text. */
+    fun setDraft(sid: Sid, text: String) {
+        if (text.isEmpty()) drafts.remove(sid) else drafts[sid] = text
+    }
+
     private val _sentTurns = MutableStateFlow<Map<Sid, List<SentTurn>>>(emptyMap())
     /** Turns sent from here with images, per session, so the log can show their thumbnails. */
     val sentTurns: StateFlow<Map<Sid, List<SentTurn>>> = _sentTurns.asStateFlow()
