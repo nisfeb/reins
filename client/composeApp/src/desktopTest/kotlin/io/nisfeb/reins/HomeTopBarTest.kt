@@ -29,7 +29,7 @@ class HomeTopBarTest {
     val timeout: Timeout = Timeout.seconds(60)
 
     @Test
-    fun theBarFitsAPhoneWithTheLogoAndIcons() = runComposeUiTest {
+    fun theDesktopOverlayHasABackHeaderAndTrimmedMenu() = runComposeUiTest {
         mainClock.autoAdvance = false
         val hits = mutableListOf<String>()
         setContent {
@@ -37,7 +37,8 @@ class HomeTopBarTest {
                 Box(Modifier.size(360.dp, 720.dp)) {
                     DevicesScreen(
                         ourPatp = "~zod", devices = emptyList(), localAgents = null,
-                        onRefresh = { hits += "refresh" }, onAddDevice = {}, onSelectDevice = {},
+                        onRefresh = { hits += "refresh" }, onBack = { hits += "back" },
+                        onAddDevice = {}, onSelectDevice = {},
                         onOpenTasks = { hits += "tasks" }, onNewSession = { hits += "new" },
                         onLogout = { hits += "logout" },
                         onOpenAlerts = { hits += "alerts" }, onOpenTheme = { hits += "theme" },
@@ -47,25 +48,23 @@ class HomeTopBarTest {
             }
         }
         fun settle() = repeat(60) { mainClock.advanceTimeByFrame() }
-        onNodeWithContentDescription("reins").assertIsDisplayed()
-        for (d in listOf("New session", "Tasks", "Refresh", "Settings")) {
-            val b = onNodeWithContentDescription(d).assertIsDisplayed().getBoundsInRoot()
-            assertTrue(b.right <= 360.dp, "$d at ${b.right}")
-        }
-        // one row: no text buttons, nothing wraps the bar taller
-        for (t in listOf("Logout", "Theme", "Alerts", "Tasks", "Refresh", "New session")) {
-            onNodeWithText(t).assertDoesNotExist()
+        // Desktop overlay (isDesktopWorkspace=true here): a Back arrow leaves to the
+        // workspace, the title reads "Devices", and the rail-duplicate actions are gone.
+        onNodeWithText("Devices").assertIsDisplayed()
+        onNodeWithContentDescription("Back").assertIsDisplayed()
+        onNodeWithContentDescription("Settings").assertIsDisplayed()
+        onNodeWithContentDescription("reins").assertDoesNotExist()
+        for (d in listOf("New session", "Tasks", "Refresh")) {
+            onNodeWithContentDescription(d).assertDoesNotExist()
         }
         val bar = onNodeWithTag("homeTopBar").getBoundsInRoot()
         assertTrue(bar.bottom - bar.top <= 64.dp, "bar is ${bar.bottom - bar.top} tall")
 
-        onNodeWithContentDescription("New session").performClick()
-        onNodeWithContentDescription("Tasks").performClick()
+        hits.clear()   // the 10 s refresh poll fires once on composition
+        onNodeWithContentDescription("Back").performClick()
+        assertEquals(listOf("back"), hits)
         hits.clear()
-        onNodeWithContentDescription("Refresh").performClick()
-        assertEquals(listOf("refresh", "sessions"), hits)
-        // Desktop workspace (isDesktopWorkspace=true here): Theme and Logout are
-        // rail buttons, so the menu drops them and keeps only Alerts.
+        // The overflow keeps only the desktop-unique Alerts; Theme/Logout are rail buttons.
         onNodeWithContentDescription("Settings").performClick()
         settle()
         onNodeWithText("Alerts").assertIsDisplayed()

@@ -79,6 +79,8 @@ fun DevicesScreen(
     devices: List<Device>,
     localAgents: List<AgentDesc>?,
     onRefresh: () -> Unit,
+    /** Leaves the Devices overlay back to the workspace; only wired on desktop. */
+    onBack: () -> Unit,
     onAddDevice: (String) -> Unit,
     onSelectDevice: (String) -> Unit,
     onOpenTasks: () -> Unit,
@@ -141,14 +143,46 @@ fun DevicesScreen(
 
     Scaffold(
         topBar = {
+            if (isDesktopWorkspace) {
+                // On the desktop workspace this screen is an overlay reached from the
+                // rail gear: a plain back header, with only the desktop-unique actions
+                // (Alerts/Backups/Reports and the update link) left in the overflow.
+                TopAppBar(
+                    title = { Text("Devices") },
+                    navigationIcon = { BackIcon(onBack) },
+                    modifier = Modifier.testTag("homeTopBar"),
+                    actions = {
+                        var menuOpen by remember { mutableStateOf(false) }
+                        Box {
+                            BarIcon(SettingsGlyph, "Settings") { menuOpen = true }
+                            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                appUpdate?.let { rel ->
+                                    val uri = androidx.compose.ui.platform.LocalUriHandler.current
+                                    DropdownMenuItem(
+                                        text = { Text("Update available: ${rel.tag}", color = MaterialTheme.colorScheme.primary) },
+                                        onClick = { menuOpen = false; runCatching { uri.openUri(rel.url) } },
+                                    )
+                                    HorizontalDivider()
+                                }
+                                onOpenAlerts?.let { open ->
+                                    DropdownMenuItem(text = { Text("Alerts") }, onClick = { menuOpen = false; open() })
+                                }
+                                onOpenBackups?.let { open ->
+                                    DropdownMenuItem(text = { Text("Backups") }, onClick = { menuOpen = false; open() })
+                                }
+                                onOpenReports?.let { open ->
+                                    DropdownMenuItem(text = { Text("Reports") }, onClick = { menuOpen = false; open() })
+                                }
+                            }
+                        }
+                    },
+                )
+                return@Scaffold
+            }
             TopAppBar(
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         ReinsLogo(); statusPip()
-                        if (isDesktopWorkspace) {
-                            Spacer(Modifier.width(8.dp))
-                            Text("Devices", style = MaterialTheme.typography.titleMedium)
-                        }
                     }
                 },
                 modifier = Modifier.testTag("homeTopBar"),
@@ -168,26 +202,20 @@ fun DevicesScreen(
                                 )
                                 HorizontalDivider()
                             }
-                            // On the desktop workspace, Theme/Fleet/Providers/Update all/Logout are
-                            // already rail buttons, so the menu keeps only what is unique here.
-                            if (!isDesktopWorkspace) {
-                                onOpenTheme?.let { open ->
-                                    DropdownMenuItem(text = { Text("Theme") }, onClick = { menuOpen = false; open() })
-                                }
-                                onOpenFleet?.let { open ->
-                                    DropdownMenuItem(text = { Text("Fleet") }, onClick = { menuOpen = false; open() })
-                                }
-                                onOpenProviders?.let { open ->
-                                    DropdownMenuItem(text = { Text("Providers") }, onClick = { menuOpen = false; open() })
-                                }
+                            onOpenTheme?.let { open ->
+                                DropdownMenuItem(text = { Text("Theme") }, onClick = { menuOpen = false; open() })
+                            }
+                            onOpenFleet?.let { open ->
+                                DropdownMenuItem(text = { Text("Fleet") }, onClick = { menuOpen = false; open() })
+                            }
+                            onOpenProviders?.let { open ->
+                                DropdownMenuItem(text = { Text("Providers") }, onClick = { menuOpen = false; open() })
                             }
                             onOpenAlerts?.let { open ->
                                 DropdownMenuItem(text = { Text("Alerts") }, onClick = { menuOpen = false; open() })
                             }
-                            if (!isDesktopWorkspace) {
-                                onOpenFleetUpdate?.let { open ->
-                                    DropdownMenuItem(text = { Text("Update all") }, onClick = { menuOpen = false; open() })
-                                }
+                            onOpenFleetUpdate?.let { open ->
+                                DropdownMenuItem(text = { Text("Update all") }, onClick = { menuOpen = false; open() })
                             }
                             onOpenBackups?.let { open ->
                                 DropdownMenuItem(text = { Text("Backups") }, onClick = { menuOpen = false; open() })
@@ -195,9 +223,7 @@ fun DevicesScreen(
                             onOpenReports?.let { open ->
                                 DropdownMenuItem(text = { Text("Reports") }, onClick = { menuOpen = false; open() })
                             }
-                            if (!isDesktopWorkspace) {
-                                DropdownMenuItem(text = { Text("Logout") }, onClick = { menuOpen = false; onLogout() })
-                            }
+                            DropdownMenuItem(text = { Text("Logout") }, onClick = { menuOpen = false; onLogout() })
                         }
                     }
                 },

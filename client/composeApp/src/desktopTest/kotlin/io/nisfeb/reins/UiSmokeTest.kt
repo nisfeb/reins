@@ -67,6 +67,7 @@ class UiSmokeTest {
                 devices = listOf(device),
                 localAgents = null,
                 onRefresh = {},
+                onBack = {},
                 onAddDevice = {},
                 onSelectDevice = {},
                 onOpenTasks = {},

@@ -67,7 +67,8 @@ class CostCapsTest {
     fun aDeviceCardShowsItsSpend() = runComposeUiTest {
         mainClock.autoAdvance = false   // DevicesScreen polls forever
         setContent {
-            DevicesScreen("~zod", listOf(Device("~nec", true, "up")), null, {}, {}, {}, {}, {}, {},
+            DevicesScreen("~zod", listOf(Device("~nec", true, "up")), null, {}, onBack = {}, onAddDevice = {},
+                onSelectDevice = {}, onOpenTasks = {}, onNewSession = {}, onLogout = {},
                 capsOf = { if (it == "~nec") "$1.23 of $5.00 today" else null })
         }
         onNodeWithText("$1.23 of $5.00 today").assertExists()   // desktop: machines panel is the whole screen

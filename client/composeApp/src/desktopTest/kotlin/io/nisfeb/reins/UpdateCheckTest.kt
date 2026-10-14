@@ -83,7 +83,7 @@ class UpdateCheckTest {
     fun theSettingsMenuSaysSoQuietly() = runComposeUiTest {
         mainClock.autoAdvance = false
         setContent {
-            DevicesScreen(ourPatp = "~zod", devices = emptyList(), localAgents = null, onRefresh = {}, onAddDevice = {},
+            DevicesScreen(ourPatp = "~zod", devices = emptyList(), localAgents = null, onRefresh = {}, onBack = {}, onAddDevice = {},
                 onSelectDevice = {}, onOpenTasks = {}, onNewSession = {}, onLogout = {},
                 appUpdate = AppRelease("v0.2.14", "https://github.com/nisfeb/reins/releases/tag/v0.2.14"))
         }
