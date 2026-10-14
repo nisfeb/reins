@@ -45,4 +45,17 @@ class PaneAtTest {
         // dragging b, point over a -> resolves to a
         assertEquals(sid("a"), paneAt(bounds, Offset(50f, 50f), exclude = sid("b")))
     }
+
+    @Test
+    fun aDropOnlyResolvesToAPaneInTheAllowedSet() {
+        // paneBounds still holds a stale/other-tab rect for c overlapping b's cell;
+        // a drop must not resolve to c because it is not in the active tab's sids.
+        val stale = bounds + (sid("c") to Rect(120f, 0f, 220f, 100f))
+        // without a filter the stale entry can win (whichever iterates first)
+        val among = setOf(sid("a"), sid("b"))
+        assertEquals(sid("b"), paneAt(stale, Offset(150f, 50f), exclude = sid("a"), among = among))
+        // a point over only the stale pane resolves to nothing once filtered
+        val onlyC = mapOf(sid("c") to Rect(300f, 0f, 400f, 100f))
+        assertNull(paneAt(onlyC, Offset(350f, 50f), exclude = sid("a"), among = among))
+    }
 }

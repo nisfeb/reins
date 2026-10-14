@@ -53,6 +53,16 @@ data class WorkspaceState(val tabs: List<Tab> = emptyList(), val activeTab: Int 
     /** Every sid open in any tab. */
     fun openSids(): Set<Sid> = tabs.flatMap { it.root.sids() }.toSet()
 
+    /**
+     * True if any tab's tree holds two leaves whose [Sid.key] collide (the string
+     * a pane's SaveableStateProvider is keyed by). The model dedupes on the whole
+     * [Sid] (controller + key), so two sessions on different controllers sharing a
+     * key are a valid state yet would crash the render; [fromJson] repairs this on
+     * load so the invariant holds for anything rendered.
+     */
+    fun hasDuplicateLeafKeys(): Boolean =
+        tabs.any { t -> t.root.sids().let { it.map(Sid::key).toSet().size != it.size } }
+
     /** The active tab's leaf sids, left-to-right / top-to-bottom, for keyboard focus by index. */
     fun activeSids(): List<Sid> = active?.root?.sids() ?: emptyList()
 
@@ -165,7 +175,26 @@ data class WorkspaceState(val tabs: List<Tab> = emptyList(), val activeTab: Int 
         fun fromJson(s: String?): WorkspaceState =
             if (s.isNullOrBlank()) WorkspaceState()
             else runCatching { Json.decodeFromString(serializer(), s) }.getOrDefault(WorkspaceState())
+                .repaired()
                 .let { it.copy(activeTab = it.activeTab.coerceIn(0, maxOf(0, it.tabs.size - 1))) }
+
+        /**
+         * Make a loaded workspace safe to render: within each tab, drop any leaf
+         * whose [Sid.key] already appeared (keeping the first), collapsing the
+         * freed splits, and drop tabs left empty. A pane's render identity is its
+         * key alone, so a persisted workspace with two colliding keys in one tab
+         * would crash; this guarantees the rendered tree can never hold a dup.
+         */
+        private fun WorkspaceState.repaired(): WorkspaceState {
+            if (!hasDuplicateLeafKeys()) return this
+            val fixed = tabs.mapNotNull { t ->
+                val seen = HashSet<String>()
+                val root = t.root.dropDuplicateKeys(seen) ?: return@mapNotNull null
+                val focus = if (root.sids().contains(t.focus)) t.focus else root.firstLeaf()
+                t.copy(root = root, focus = focus)
+            }
+            return copy(tabs = fixed)
+        }
     }
 }
 
@@ -186,6 +215,25 @@ private fun PaneNode.firstLeaf(): Sid = when (this) {
 private fun PaneNode.splitLeaf(target: Sid, dir: SplitDir, added: PaneNode): PaneNode = when (this) {
     is Leaf -> if (sid == target) Split(dir, 0.5f, this, added) else this
     is Split -> copy(first = first.splitLeaf(target, dir, added), second = second.splitLeaf(target, dir, added))
+}
+
+/**
+ * Drop any leaf whose [Sid.key] is already in [seen] (adding each kept key),
+ * collapsing a split whose child is dropped into its sibling. Null if the whole
+ * subtree is dropped. Used by [WorkspaceState.fromJson] to repair a persisted
+ * workspace whose rendered keys would collide.
+ */
+private fun PaneNode.dropDuplicateKeys(seen: MutableSet<String>): PaneNode? = when (this) {
+    is Leaf -> if (seen.add(sid.key)) this else null
+    is Split -> {
+        val f = first.dropDuplicateKeys(seen)
+        val s = second.dropDuplicateKeys(seen)
+        when {
+            f == null -> s
+            s == null -> f
+            else -> copy(first = f, second = s)
+        }
+    }
 }
 
 /** Drop [target]'s leaf, collapsing its parent split into the sibling. Null if nothing is left. */

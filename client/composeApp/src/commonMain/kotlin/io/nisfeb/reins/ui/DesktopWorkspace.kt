@@ -33,6 +33,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
@@ -99,9 +100,18 @@ data class PaneDrag(val sid: Sid, val title: String, val at: Offset)
  * The pane whose window [Rect] in [bounds] contains [at], excluding [exclude]
  * (the pane being dragged); null when [at] falls in a gap or over nothing else.
  * Pure: the drop selector, shared by onDrop and the live drop-target highlight.
+ *
+ * [bounds] accumulates rects for panes that are no longer visible (closed, or in
+ * another tab) because they are not pruned on dispose; [among], when given,
+ * restricts the result to that set (the active tab's current sids) so a drop can
+ * never resolve to a stale or cross-tab pane. A drop that did would feed
+ * [WorkspaceState.swap] a cross-tab target and could land two sids sharing a key
+ * in the active tab, crashing the render on a duplicate SaveableStateProvider key.
  */
-fun paneAt(bounds: Map<Sid, Rect>, at: Offset, exclude: Sid): Sid? =
-    bounds.entries.firstOrNull { it.key != exclude && it.value.contains(at) }?.key
+fun paneAt(bounds: Map<Sid, Rect>, at: Offset, exclude: Sid, among: Set<Sid>? = null): Sid? =
+    bounds.entries.firstOrNull {
+        it.key != exclude && (among == null || it.key in among) && it.value.contains(at)
+    }?.key
 
 /**
  * The pane [step] places away from the focused one in the active tab, wrapping
@@ -281,14 +291,20 @@ fun DesktopShell(
                         Text("Pick a session", Modifier.align(Alignment.Center), style = MaterialTheme.typography.bodyLarge)
                     } else {
                         val drag = paneDrag
+                        // a drop may only target a pane currently in the active tab;
+                        // paneBounds also holds stale/other-tab rects, which must not
+                        // resolve as targets (they would feed a cross-tab swap and could
+                        // land two same-key sids here, crashing on a duplicate render key)
+                        val activeSids = workspace.activeSids().toSet()
                         // the pane the drag would drop onto, for its highlight
-                        val target = drag?.let { paneAt(paneBounds, it.at, exclude = it.sid) }
+                        val target = drag?.let { paneAt(paneBounds, it.at, exclude = it.sid, among = activeSids) }
                         WorkspacePanes(
                             node = tab.root,
                             path = emptyList(),
                             focused = tab.focus,
                             paneState = paneState,
                             paneBounds = paneBounds,
+                            activeSids = activeSids,
                             onSwap = { a, b -> onWorkspace(workspace.swap(a, b)) },
                             // the pane being picked up (faded) and the live drop target (highlit)
                             draggingSid = drag?.sid,
@@ -501,6 +517,8 @@ private fun WorkspacePanes(
     focused: Sid,
     paneState: SaveableStateHolder,
     paneBounds: MutableMap<Sid, Rect>,
+    /** The active tab's current sids: the only panes a drop may resolve onto. */
+    activeSids: Set<Sid>,
     onSwap: (Sid, Sid) -> Unit,
     /** The pane currently being dragged (faded), or null when no drag is in flight. */
     draggingSid: Sid?,
@@ -529,6 +547,9 @@ private fun WorkspacePanes(
         // session now sits at that position, crossing sends between panes.
         is Leaf -> key(node.sid) {
             val title = titleOf(node.sid)
+            // this pane leaving (closed, tab switched, swapped away) must drop its
+            // rect, so paneBounds never offers a stale/other-tab target to a drop
+            DisposableEffect(node.sid) { onDispose { paneBounds.remove(node.sid) } }
             PaneFrame(
                 project = projectOf(node.sid),
                 title = title,
@@ -543,13 +564,20 @@ private fun WorkspacePanes(
                 onBounds = { paneBounds[node.sid] = it },
                 onDragStart = { pt -> onPaneDrag(node.sid, title, pt) },
                 onDragMove = onPaneDragMove,
-                // dropped on another pane's rect: swap the two sessions, then clear
+                // dropped on another pane's rect: swap the two sessions, then clear.
+                // only panes in the active tab are valid targets (paneBounds also
+                // holds stale/other-tab rects), so a drop can never swap in a sid
+                // that collides with one already here.
                 onDrop = { pt ->
-                    paneAt(paneBounds, pt, exclude = node.sid)?.let { t -> onSwap(node.sid, t) }
+                    paneAt(paneBounds, pt, exclude = node.sid, among = activeSids)?.let { t -> onSwap(node.sid, t) }
                     onPaneDragEnd()
                 },
                 onDragCancel = onPaneDragEnd,
-            ) { paneState.SaveableStateProvider(node.sid.key) { pane(node.sid) } }
+                // key the saved state by the whole Sid, not its key alone: two
+                // sessions on different controllers can share a key, and keying by
+                // the bare key would provide the same holder slot twice -> the
+                // "Key ... was used more than once" crash
+            ) { paneState.SaveableStateProvider("${node.sid.controller}/${node.sid.key}") { pane(node.sid) } }
         }
         is Split -> {
             val sideBySide = node.dir == SplitDir.Vertical
@@ -568,10 +596,10 @@ private fun WorkspacePanes(
                     )
                 }
                 val first = @Composable {
-                    WorkspacePanes(node.first, path + 0, focused, paneState, paneBounds, onSwap, draggingSid, dropTarget, onPaneDrag, onPaneDragMove, onPaneDragEnd, titleOf, projectOf, waiting, onFocus, onSplit, onClose, onResize, pane)
+                    WorkspacePanes(node.first, path + 0, focused, paneState, paneBounds, activeSids, onSwap, draggingSid, dropTarget, onPaneDrag, onPaneDragMove, onPaneDragEnd, titleOf, projectOf, waiting, onFocus, onSplit, onClose, onResize, pane)
                 }
                 val second = @Composable {
-                    WorkspacePanes(node.second, path + 1, focused, paneState, paneBounds, onSwap, draggingSid, dropTarget, onPaneDrag, onPaneDragMove, onPaneDragEnd, titleOf, projectOf, waiting, onFocus, onSplit, onClose, onResize, pane)
+                    WorkspacePanes(node.second, path + 1, focused, paneState, paneBounds, activeSids, onSwap, draggingSid, dropTarget, onPaneDrag, onPaneDragMove, onPaneDragEnd, titleOf, projectOf, waiting, onFocus, onSplit, onClose, onResize, pane)
                 }
                 if (sideBySide) Row(Modifier.fillMaxSize()) {
                     Box(Modifier.fillMaxHeight().weight(node.ratio)) { first() }
