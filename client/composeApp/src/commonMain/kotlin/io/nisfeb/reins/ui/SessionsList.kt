@@ -85,22 +85,19 @@ fun SessionsList(
     /** Desktop: lead each row with the project (prominent), the generated title under it. */
     prominentProject: Boolean = false,
     /**
-     * Desktop: full-text search across session transcripts. When non-null the pane
-     * leads with a transcript-search field (focusable via [searchFocus]); while its
-     * query is blank the normal list shows, otherwise the matching hits replace it.
-     * Null (phone) keeps the plain list with no transcript field.
+     * Desktop: full-text search across session transcripts. When non-null a
+     * non-blank query also matches transcript content, with those extra hits
+     * shown under the name matches. Null (phone) keeps the plain name filter.
      */
     search: ((String) -> List<SessionSearchHit>)? = null,
     /** Open (or focus) a transcript hit's session; the query clears after. */
     onOpenResult: (Sid) -> Unit = {},
-    /** A request to pull keyboard focus to the transcript-search field (Ctrl+F). */
+    /** A request to pull keyboard focus to the search field (Ctrl+F). */
     searchFocus: FocusRequester? = null,
 ) {
     // desktop keeps the finished group collapsed until asked
     var showFinished by remember { mutableStateOf(!collapsibleFinished) }
     var query by remember { mutableStateOf("") }
-    // desktop transcript search: its own query, above the title/project filter
-    var transcriptQuery by remember { mutableStateOf("") }
     // cleared here, so gone at once; the ship forgets them after the undo window
     var hidden by remember { mutableStateOf(setOf<Sid>()) }
     var undoable by remember { mutableStateOf<SessionSummary?>(null) }
@@ -124,47 +121,25 @@ fun SessionsList(
     }
     val (live, finished) = groupSessions(sessions.filter { it.sid !in hidden }, query)
     val now = System.currentTimeMillis() / 1000
+    // transcript sessions that the name filter did not already surface, so one
+    // session never shows twice; only when transcript search is wired and asked
+    val transcriptHits = if (search != null && query.isNotBlank()) {
+        val shown = (live + finished).map { it.sid }.toSet()
+        remember(query, shown) { transcriptOnlyHits(search(query), shown) }
+    } else emptyList()
     Box(Modifier.fillMaxSize()) {
       Column(Modifier.fillMaxSize()) {
-        // desktop: a transcript-search field atop the pane. Blank query -> the
-        // normal list; text -> the full-text hits replace the list below.
-        if (search != null) {
-            OutlinedTextField(
-                transcriptQuery, { transcriptQuery = it },
-                label = { Text("Search transcripts") }, singleLine = true,
-                leadingIcon = {
-                    androidx.compose.material3.Icon(SearchGlyph, contentDescription = null,
-                        modifier = Modifier.width(18.dp).height(18.dp))
-                },
-                shape = CornerSharp,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
-                    .then(if (searchFocus != null) Modifier.focusRequester(searchFocus) else Modifier),
-            )
-        }
-        if (showTranscriptHits(search, transcriptQuery)) {
-            val hits = remember(transcriptQuery) { search!!(transcriptQuery) }
-            Text(
-                "${hits.size} session${if (hits.size == 1) "" else "s"}",
-                style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 16.dp),
-            )
-            LazyColumn(Modifier.fillMaxSize()) {
-                items(hits, key = { it.sid.key }) { h ->
-                    Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
-                        .clickable { onOpenResult(h.sid); transcriptQuery = "" }) {
-                        Column(Modifier.padding(12.dp)) {
-                            Text(h.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(h.snippet, style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                }
-            }
-            return@Column
-        }
+        // one search box for everything: name filter and, on desktop, transcripts
         OutlinedTextField(
             query, { query = it },
-            label = { Text("Search title, project, machine") }, singleLine = true,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            label = { Text("Search") }, singleLine = true,
+            leadingIcon = {
+                androidx.compose.material3.Icon(SearchGlyph, contentDescription = null,
+                    modifier = Modifier.width(18.dp).height(18.dp))
+            },
+            shape = CornerSharp,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+                .then(if (searchFocus != null) Modifier.focusRequester(searchFocus) else Modifier),
         )
         LazyColumn(Modifier.fillMaxSize()) {
             if (sessions.isEmpty()) {
@@ -200,6 +175,19 @@ fun SessionsList(
                     SessionRow(s, now, onOpen, prominentProject = prominentProject, actions = {
                         RowActions(s, onRestart = { onRestart(s) }, onClear = if (clearable) ({ clear(s) }) else null)
                     })
+                }
+            }
+            // desktop: sessions matched only by their transcript, under the name
+            // matches; tapping opens the session and clears the query
+            if (transcriptHits.isNotEmpty()) item { GroupHeader("Matched in transcript") }
+            items(transcriptHits, key = { "t" + it.sid.key }) { h ->
+                Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+                    .clickable { onOpenResult(h.sid); query = "" }) {
+                    Column(Modifier.padding(12.dp)) {
+                        Text(h.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(h.snippet, style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
         }
@@ -246,11 +234,12 @@ fun SessionsList(
 }
 
 /**
- * Whether the pane should show transcript hits instead of the session list:
- * only when transcript [search] is wired and the [query] has non-blank text.
+ * Transcript [hits] whose session isn't already shown by the name filter
+ * ([shownSids] = the live + finished sids from [groupSessions]), so a session
+ * never appears twice in the merged list. Order is preserved.
  */
-fun showTranscriptHits(search: ((String) -> List<SessionSearchHit>)?, query: String): Boolean =
-    search != null && query.isNotBlank()
+fun transcriptOnlyHits(hits: List<SessionSearchHit>, shownSids: Set<Sid>): List<SessionSearchHit> =
+    hits.filter { it.sid !in shownSids }
 
 /** The undo window before a cleared session is forgotten on the ship. */
 private const val UNDO_MS = 5_000L
