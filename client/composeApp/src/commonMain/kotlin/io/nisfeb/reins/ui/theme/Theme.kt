@@ -8,6 +8,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import io.nisfeb.reins.ui.TerminalShapes
 
 // Talon's brand palette, ported verbatim from talon's ui/theme/Theme.kt
 // (see talon's DESIGN.md for the rationale). Do not hardcode
@@ -136,6 +137,9 @@ fun ReinsTheme(
     MaterialTheme(
         colorScheme = effective,
         typography = TalonTypography,
+        // near-square corners on every Material surface (cards, dialogs,
+        // text fields, chips), so the app reads less like a chat app
+        shapes = TerminalShapes,
         content = content,
     )
 }
