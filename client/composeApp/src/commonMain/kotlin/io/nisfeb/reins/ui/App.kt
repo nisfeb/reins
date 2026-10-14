@@ -79,6 +79,7 @@ sealed interface Screen {
     data class NewSession(val project: String? = null, val ship: String? = null) : Screen
     data object NewProject : Screen
     data object Theme : Screen
+    data object Providers : Screen
     data object Reports : Screen
     data object FleetUpdate : Screen
     data object Backups : Screen
@@ -266,6 +267,7 @@ private fun LoggedIn(
     val scope = androidx.compose.runtime.rememberCoroutineScope()
 
     val devices by store.devices.collectAsState()
+    val usage by store.usage.collectAsState()
     val selfHealth by store.selfHealth.collectAsState()
     val deviceInfo by store.deviceInfo.collectAsState()
     val history by store.history.collectAsState()
@@ -618,6 +620,7 @@ private fun LoggedIn(
             sessions = summaries.map { s -> sessions[s.sid]?.log?.let { io.nisfeb.reins.reins.turnState(it) }?.let { s.copy(turn = it) } ?: s },
             onOpenAlerts = { showAlerts = true },
             onOpenTheme = { push(Screen.Theme) },
+            onOpenProviders = { push(Screen.Providers) },
             onOpenReports = errorLog?.let { { push(Screen.Reports) } },
             appUpdate = appUpdate,
             onOpenFleetUpdate = { push(Screen.FleetUpdate) },
@@ -715,6 +718,15 @@ private fun LoggedIn(
                     onBack = { pop() },
                 )
             }
+        }
+        is Screen.Providers -> {
+            androidx.compose.runtime.LaunchedEffect(Unit) { store.refreshUsage() }
+            ProvidersScreen(
+                usage = usage,
+                nowSec = System.currentTimeMillis() / 1000,
+                onRefresh = { store.refreshUsage() },
+                onBack = { pop() },
+            )
         }
         is Screen.Theme -> {
             val mode by themePreference.mode.collectAsState()

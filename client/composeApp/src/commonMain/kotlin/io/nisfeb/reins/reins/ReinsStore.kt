@@ -60,6 +60,9 @@ interface SessionFeed {
     /** Each machine's health history (`/x/history`); none from an older desk. */
     suspend fun history(): Map<String, List<Sample>> = emptyMap()
 
+    /** Per-machine Claude usage windows + spend (`/x/usage`); none from an older desk. */
+    suspend fun usage(): Map<String, DeviceUsage> = emptyMap()
+
     /**
      * Harness status + advertised agents. [ship] scopes to a remote harness;
      * null reads our own local inventory. Used by the UI to populate the agent
@@ -805,6 +808,15 @@ class ReinsStore(
         if (historyAsked > now - maxAgeMs) return
         historyAsked = now
         scope.launch { runCatching { feed.history() }.onSuccess { _history.value = it } }
+    }
+
+    private val _usage = MutableStateFlow<Map<String, DeviceUsage>>(emptyMap())
+
+    /** Per-machine Claude usage windows + spend by ship, for the providers pane. */
+    val usage: StateFlow<Map<String, DeviceUsage>> = _usage.asStateFlow()
+
+    fun refreshUsage() {
+        scope.launch { runCatching { feed.usage() }.onSuccess { _usage.value = it } }
     }
 
     fun refreshInventory(ship: String? = null) {

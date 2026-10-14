@@ -581,6 +581,10 @@
     ::  each machine's health history, its own scry so /x/devices stays small
     ``json+!>((en-history-all:lib history now.bowl))
   ::
+      [%x %usage ~]
+    ::  per-ship Claude usage windows + spend, for the providers pane
+    ``json+!>((en-usage:lib reports))
+  ::
       [%x %sessions ~]
     =/  all  (weld ~(tap by hosted) ~(tap by mirrored))
     :^  ~  ~  %json

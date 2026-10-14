@@ -790,6 +790,60 @@
   `[(scot %p s) (en-history live)]
 ::  +load-text: a load x100 as the real number, two decimals ('2.79')
 ::
+++  en-usage
+  ::  /x/usage: per-ship Claude usage windows + spend, for the providers pane
+  |=  reports=(map ship host-report:reins)
+  ^-  json
+  :-  %o
+  %-  ~(gas by *(map @t json))
+  %+  murn  ~(tap by reports)
+  |=  [s=ship r=host-report:reins]
+  ^-  (unit [@t json])
+  ?:  &(=(0 ~(wyt by usage.r)) ?=(~ spend.r))  ~
+  :-  ~
+  :-  (scot %p s)
+  ^-  json
+  :-  %o
+  %-  malt
+  ^-  (list [@t json])
+  :~  :-  'accounts'
+      ^-  json
+      :-  %a
+      %+  turn  ~(val by usage.r)
+      |=  au=account-usage:reins
+      ^-  json
+      :-  %o
+      %-  malt
+      ^-  (list [@t json])
+      :~  ['account' [%s account.au]]
+          ['at' (numb:enjs:format (da-unix at.au))]
+          :-  'windows'
+          ^-  json
+          :-  %a
+          %+  turn  windows.au
+          |=  w=usage-window:reins
+          ^-  json
+          :-  %o
+          %-  malt
+          ^-  (list [@t json])
+          :~  ['window' [%s (scot %tas window.w)]]
+              ['util' (numb:enjs:format util.w)]
+              ['resets' (numb:enjs:format (da-unix resets.w))]
+              ['status' [%s (scot %tas status.w)]]
+          ==
+      ==
+      :-  'spend'
+      ?~  spend.r  ~
+      ^-  json
+      :-  %o
+      %-  malt
+      ^-  (list [@t json])
+      :~  ['today' (numb:enjs:format today.u.spend.r)]
+          ['cap' (numb:enjs:format cap.u.spend.r)]
+          ['remaining' ?~(remaining.u.spend.r ~ (numb:enjs:format u.remaining.u.spend.r))]
+      ==
+  ==
+::
 ++  load-text
   |=  l=@ud
   ^-  @t

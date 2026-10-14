@@ -153,6 +153,7 @@ fun DesktopShell(
                     RailButton("⚙", "Devices") { onOpenOverlay(Screen.Devices) }
                     RailButton("✓", "Tasks") { onOpenOverlay(Screen.Tasks) }
                     RailButton("◐", "Theme") { onOpenOverlay(Screen.Theme) }
+                    RailButton("📊", "Providers") { onOpenOverlay(Screen.Providers) }
                     RailButton("⟳", "Fleet update") { onOpenOverlay(Screen.FleetUpdate) }
                     Spacer(Modifier.weight(1f))
                     RailButton("⏻", "Log out", onLogout)

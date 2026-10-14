@@ -34,6 +34,18 @@ data class Health(
 data class Sample(val at: Long, val diskFreeMb: Long, val memFreeMb: Long, val usage: Long?)
 
 /**
+ * Claude provider usage, from `/x/usage`. [UsageWindow] is one rate-limit
+ * window ([window] is five-hour, seven-day, seven-day-opus or seven-day-sonnet;
+ * [util] percent 0-100; [resets] unix seconds; [status] allowed, allowed-warning
+ * or rejected). [SpendInfo] is today's spend against a cap, in cents.
+ */
+data class UsageWindow(val window: String, val util: Long, val resets: Long, val status: String)
+data class AccountUsage(val account: String, val windows: List<UsageWindow>, val at: Long)
+data class SpendInfo(val today: Long, val cap: Long, val remaining: Long?)
+/** One machine's provider usage: its accounts' windows and its spend. */
+data class DeviceUsage(val accounts: List<AccountUsage>, val spend: SpendInfo?)
+
+/**
  * A device the controller can reach. From `/x/devices`; [health] null until
  * it reports, [protocol] (its desk's) and [harnessVersion] null until known
  * or from an older desk.

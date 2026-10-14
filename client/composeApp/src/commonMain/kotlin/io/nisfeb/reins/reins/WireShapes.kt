@@ -316,6 +316,32 @@ fun parseHistory(el: JsonElement?): List<Sample> = el.arr().orEmpty().mapNotNull
     )
 }
 
+/** `/x/usage`: per-ship provider usage (windows + spend); malformed entries dropped. */
+fun parseUsageAll(el: JsonElement): Map<String, DeviceUsage> =
+    el.obj().orEmpty().mapValues { (_, v) -> parseDeviceUsage(v) }
+
+private fun parseDeviceUsage(el: JsonElement?): DeviceUsage {
+    val o = el.obj()
+    val accounts = o?.get("accounts").arr().orEmpty().mapNotNull { a ->
+        val ao = a.obj() ?: return@mapNotNull null
+        AccountUsage(
+            ao["account"].asStr() ?: return@mapNotNull null,
+            ao["windows"].arr().orEmpty().mapNotNull { w ->
+                val wo = w.obj() ?: return@mapNotNull null
+                UsageWindow(
+                    wo["window"].asStr() ?: return@mapNotNull null,
+                    wo["util"].asLong() ?: 0, wo["resets"].asLong() ?: 0, wo["status"].asStr() ?: "",
+                )
+            },
+            ao["at"].asLong() ?: 0,
+        )
+    }
+    val spend = o?.get("spend").obj()?.let {
+        SpendInfo(it["today"].asLong() ?: 0, it["cap"].asLong() ?: 0, it["remaining"].asLong())
+    }
+    return DeviceUsage(accounts, spend)
+}
+
 /** A harness version object; null when missing, null or malformed. */
 fun parseHarnessVersion(el: JsonElement?): HarnessVersion? {
     val h = el.obj() ?: return null

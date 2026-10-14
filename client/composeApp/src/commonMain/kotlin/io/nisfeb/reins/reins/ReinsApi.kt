@@ -361,6 +361,9 @@ class ReinsApi(
     override suspend fun history(): Map<String, List<Sample>> =
         parseHistoryAll(conn.channel.scry("reins", "/history"))
 
+    override suspend fun usage(): Map<String, DeviceUsage> =
+        parseUsageAll(conn.channel.scry("reins", "/usage"))
+
     override suspend fun inventory(ship: String?): Pair<String, List<AgentDesc>> {
         val path = if (ship != null) "/inventory/$ship" else "/inventory"
         val inv = parseInventory(conn.channel.scry("reins", path))

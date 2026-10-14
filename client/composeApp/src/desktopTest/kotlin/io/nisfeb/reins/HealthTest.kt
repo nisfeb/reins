@@ -197,6 +197,26 @@ class HealthTest {
     }
 
     @Test
+    fun usageParsesWindowsAndSpendByShip() {
+        val el = Json.parseToJsonElement("""
+            {"~nec":{"accounts":[{"account":"work","at":1300,"windows":[
+               {"window":"five-hour","util":42,"resets":1700,"status":"allowed"},
+               {"window":"seven-day","util":88,"resets":9000,"status":"allowed-warning"}]}],
+             "spend":{"today":123,"cap":500,"remaining":377}}}
+        """)
+        val u = io.nisfeb.reins.reins.parseUsageAll(el)
+        val nec = u["~nec"]!!
+        assertEquals(io.nisfeb.reins.reins.SpendInfo(123, 500, 377), nec.spend)
+        assertEquals("work", nec.accounts[0].account)
+        assertEquals(
+            io.nisfeb.reins.reins.UsageWindow("five-hour", 42, 1700, "allowed"),
+            nec.accounts[0].windows[0],
+        )
+        assertEquals(88, nec.accounts[0].windows[1].util)
+        assertEquals(emptyMap(), io.nisfeb.reins.reins.parseUsageAll(Json.parseToJsonElement("{}")))
+    }
+
+    @Test
     fun devicesCarryNoHistory() {
         val info = parseDeviceInfo(Json.parseToJsonElement("""{"devices":[{"ship":"~nec","online":true,"harness":"up"}]}"""))
         assertEquals(Device("~nec", true, "up"), info.devices.single())

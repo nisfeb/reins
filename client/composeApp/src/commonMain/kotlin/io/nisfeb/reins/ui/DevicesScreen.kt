@@ -107,6 +107,8 @@ fun DevicesScreen(
     versionWarnings: List<String> = emptyList(),
     /** Opens the theme settings; no button when null. */
     onOpenTheme: (() -> Unit)? = null,
+    /** Opens the providers / usage pane; no menu item when null. */
+    onOpenProviders: (() -> Unit)? = null,
     /** Opens the local error reports; no menu item when null. */
     onOpenReports: (() -> Unit)? = null,
     /** A newer client release, offered quietly at the top of Settings; null when none. */
@@ -154,6 +156,9 @@ fun DevicesScreen(
                             }
                             onOpenTheme?.let { open ->
                                 DropdownMenuItem(text = { Text("Theme") }, onClick = { menuOpen = false; open() })
+                            }
+                            onOpenProviders?.let { open ->
+                                DropdownMenuItem(text = { Text("Providers") }, onClick = { menuOpen = false; open() })
                             }
                             onOpenAlerts?.let { open ->
                                 DropdownMenuItem(text = { Text("Alerts") }, onClick = { menuOpen = false; open() })
