@@ -80,6 +80,7 @@ sealed interface Screen {
     data object NewProject : Screen
     data object Theme : Screen
     data object Providers : Screen
+    data object Fleet : Screen
     data object Reports : Screen
     data object FleetUpdate : Screen
     data object Backups : Screen
@@ -622,6 +623,7 @@ private fun LoggedIn(
             onOpenAlerts = { showAlerts = true },
             onOpenTheme = { push(Screen.Theme) },
             onOpenProviders = { push(Screen.Providers) },
+            onOpenFleet = { push(Screen.Fleet) },
             onOpenReports = errorLog?.let { { push(Screen.Reports) } },
             appUpdate = appUpdate,
             onOpenFleetUpdate = { push(Screen.FleetUpdate) },
@@ -727,6 +729,23 @@ private fun LoggedIn(
                 nowSec = System.currentTimeMillis() / 1000,
                 onRefresh = { store.refreshUsage() },
                 onBack = { pop() },
+            )
+        }
+        is Screen.Fleet -> {
+            androidx.compose.runtime.LaunchedEffect(Unit) { store.refreshSessions() }
+            // what this client saw live is newer than the ship's list (as Devices/Workspace do)
+            val live = summaries.map { sum ->
+                sessions[sum.sid]?.log?.let { io.nisfeb.reins.reins.turnState(it) }?.let { sum.copy(turn = it) } ?: sum
+            }
+            val groups = io.nisfeb.reins.reins.fleetRows(live) { sid ->
+                sessions[sid]?.log?.let { activityLabel(it) }
+            }
+            FleetScreen(
+                groups = groups,
+                onOpen = { sid, host -> navigateToSession(sid, host, titleOf(sid)) },
+                onStop = { sid, host -> store.interrupt(sid, host) },
+                onBack = { pop() },
+                onRefresh = { store.refreshSessions() },
             )
         }
         is Screen.Theme -> {

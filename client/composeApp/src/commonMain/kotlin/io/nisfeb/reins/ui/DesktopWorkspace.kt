@@ -153,6 +153,7 @@ fun DesktopShell(
                     RailButton("🔍", "Search transcripts") { searching = !searching }
                     RailButton("+", "New session") { onOpenOverlay(Screen.NewSession()) }
                     RailButton("⚙", "Devices") { onOpenOverlay(Screen.Devices) }
+                    RailButton("▦", "Fleet") { onOpenOverlay(Screen.Fleet) }
                     RailButton("✓", "Tasks") { onOpenOverlay(Screen.Tasks) }
                     RailButton("◐", "Theme") { onOpenOverlay(Screen.Theme) }
                     RailButton("📊", "Providers") { onOpenOverlay(Screen.Providers) }
