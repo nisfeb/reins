@@ -45,6 +45,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -206,6 +207,23 @@ fun toolResults(log: List<Pair<Long, SessionEvent>>): Map<String, OutputContent.
 private fun toolIds(log: List<Pair<Long, SessionEvent>>): Set<String> =
     log.mapNotNull { ((it.second as? SessionEvent.Output)?.content as? OutputContent.Tool)?.id }.toSet()
 
+/**
+ * The user-message line to pin at the top of the transcript, or null for
+ * none. [userLines] are the indices of user-message lines, ascending.
+ * [firstVisibleIndex] / [firstVisibleOffset] are the list's scroll
+ * position (the offset is how far the first visible item is clipped above
+ * the viewport top, >= 0).
+ *
+ * The rule: pin the most-recent (highest-index) user line whose header is
+ * scrolled above the viewport top. A line is above the fold when its index
+ * is below the first visible item, or it *is* the first visible item but
+ * clipped (a positive offset, so its header is not on screen). Null when no
+ * user line is above the fold: scrolled to the top, or the latest is still
+ * in view inline at the bottom.
+ */
+fun pinnedUserLine(userLines: List<Int>, firstVisibleIndex: Int, firstVisibleOffset: Int): Int? =
+    userLines.lastOrNull { it < firstVisibleIndex || (it == firstVisibleIndex && firstVisibleOffset > 0) }
+
 // ---------------------------------------------------------------------------
 // Terminal look
 // ---------------------------------------------------------------------------
@@ -338,6 +356,27 @@ fun SessionScreen(
 
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    // The index and text of each user-message line, for the pinned top bar.
+    val userLines = remember(lines) {
+        lines.mapIndexedNotNull { i, line ->
+            val text = when (line) {
+                is Line.Sending -> line.text
+                is Line.Event -> ((line.event as? SessionEvent.Output)?.content as? OutputContent.User)?.text
+                is Line.Ask -> null
+            }
+            text?.let { i to it }
+        }
+    }
+    // Which user line pins at the top, recomputed as the list scrolls: the
+    // newest user message above the fold, or null (nothing above, or the
+    // latest is in view inline). Derived so scrolling alone drives it.
+    val pinned by remember(userLines) {
+        derivedStateOf {
+            pinnedUserLine(userLines.map { it.first },
+                listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
+                ?.let { idx -> userLines.firstOrNull { it.first == idx } }
+        }
+    }
     // saveable so a pane reopened in the desktop workspace keeps its scroll
     // (the list state is saveable too); a user who scrolled up stays unpinned
     var following by rememberSaveable { mutableStateOf(true) }
@@ -591,6 +630,30 @@ fun SessionScreen(
                     }
                 }
               }
+                // The newest user message above the fold, pinned to the top as
+                // a compact one/two-line bar; a tap jumps to its real place.
+                pinned?.let { (realIndex, text) ->
+                    val p = terminalPalette(MaterialTheme.colorScheme)
+                    Row(
+                        Modifier
+                            .align(Alignment.TopStart)
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Min)
+                            .background(p.userBand)
+                            .clickable { scope.launch { listState.animateScrollToItem(realIndex) } }
+                            .testTag("pinnedUserTurn"),
+                    ) {
+                        Box(Modifier.width(3.dp).fillMaxHeight().background(p.userAccent))
+                        Text(
+                            userTurnText(text, p),
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 2,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                                .padding(start = 9.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+                        )
+                    }
+                }
                 scaleToast?.let {
                     Surface(color = TermPanel, shape = CornerSharp,
                         modifier = Modifier.align(Alignment.TopCenter).padding(8.dp)) {
