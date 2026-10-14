@@ -386,11 +386,13 @@ private fun Sparkline(values: List<Long>, modifier: Modifier) {
     }
 }
 
-/** An icon-only top bar action, tinted onSurface and named for screen readers. */
+/** An icon-only top bar action, tinted onSurface, named for screen readers and hover-tooltipped. */
 @Composable
 private fun BarIcon(glyph: ImageVector, label: String, onClick: () -> Unit) {
-    IconButton(onClick = onClick, modifier = Modifier.semantics { contentDescription = label }) {
-        Icon(glyph, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface)
+    IconTooltip(label) {
+        IconButton(onClick = onClick, modifier = Modifier.semantics { contentDescription = label }) {
+            Icon(glyph, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface)
+        }
     }
 }
 

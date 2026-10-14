@@ -202,8 +202,10 @@ private const val UNDO_MS = 5_000L
 private fun RowActions(s: SessionSummary, onRestart: () -> Unit, onClear: (() -> Unit)?, onRemove: (() -> Unit)? = null) {
     var open by remember { mutableStateOf(false) }
     Box {
-        TextButton(onClick = { open = true }, modifier = Modifier.semantics { contentDescription = "Session actions" }) {
-            Text("⋯")
+        IconTooltip("Session actions") {
+            TextButton(onClick = { open = true }, modifier = Modifier.semantics { contentDescription = "Session actions" }) {
+                Text("⋯")
+            }
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             restartLabel(s.agentId, s.status)?.let { label ->

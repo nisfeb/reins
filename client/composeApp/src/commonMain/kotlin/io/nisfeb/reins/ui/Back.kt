@@ -19,8 +19,10 @@ expect fun PlatformBackHandler(enabled: Boolean, onBack: () -> Unit)
 /** A screen's back control as an arrow icon, for every overlay's top bar. */
 @Composable
 fun BackIcon(onClick: () -> Unit) {
-    IconButton(onClick = onClick, modifier = Modifier.semantics { contentDescription = "Back" }) {
-        Text("←", style = MaterialTheme.typography.titleLarge)
+    IconTooltip("Back") {
+        IconButton(onClick = onClick, modifier = Modifier.semantics { contentDescription = "Back" }) {
+            Text("←", style = MaterialTheme.typography.titleLarge)
+        }
     }
 }
 

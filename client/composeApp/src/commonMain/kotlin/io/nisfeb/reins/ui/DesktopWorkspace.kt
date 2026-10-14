@@ -208,14 +208,14 @@ fun DesktopShell(
             Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
                 Column(Modifier.fillMaxHeight().width(44.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     RailButton("☰", "Toggle sessions", onTogglePane)
-                    RailButton("🔍", "Search transcripts") { searching = !searching }
+                    RailButton("Search transcripts", { searching = !searching }) { RailGlyph(SearchGlyph) }
                     RailButton("+", "New session") { onOpenOverlay(Screen.NewSession()) }
                     RailButton("⚙", "Devices") { onOpenOverlay(Screen.Devices) }
                     RailButton("▦", "Fleet") { onOpenOverlay(Screen.Fleet) }
                     RailButton("✓", "Tasks") { onOpenOverlay(Screen.Tasks) }
                     RailButton("◐", "Theme") { onOpenOverlay(Screen.Theme) }
                     RailButton("⌨", "Keyboard") { onOpenOverlay(Screen.Keymap) }
-                    RailButton("📊", "Providers") { onOpenOverlay(Screen.Providers) }
+                    RailButton("Providers", { onOpenOverlay(Screen.Providers) }) { RailGlyph(BarChartGlyph) }
                     RailButton("⟳", "Fleet update") { onOpenOverlay(Screen.FleetUpdate) }
                     Spacer(Modifier.weight(1f))
                     RailButton("⏻", "Log out", onLogout)
@@ -410,11 +410,34 @@ private fun TabNameField(initial: String, onCommit: (String) -> Unit, onCancel: 
     )
 }
 
+/** A rail button whose face is a text glyph, drawn at the shared rail size. */
 @Composable
 private fun RailButton(glyph: String, label: String, onClick: () -> Unit) {
-    TextButton(onClick = onClick, modifier = Modifier.semantics { contentDescription = label }.padding(vertical = 2.dp)) {
-        Text(glyph, style = MaterialTheme.typography.titleMedium)
+    RailButton(label, onClick) { Text(glyph, style = MaterialTheme.typography.titleMedium) }
+}
+
+/**
+ * A rail button carrying an arbitrary [icon] (a text glyph or a drawn vector),
+ * named for screen readers by [label] and showing [label] in a hover tooltip.
+ */
+@Composable
+private fun RailButton(label: String, onClick: () -> Unit, icon: @Composable () -> Unit) {
+    IconTooltip(label) {
+        TextButton(onClick = onClick, modifier = Modifier.semantics { contentDescription = label }.padding(vertical = 2.dp)) {
+            icon()
+        }
     }
+}
+
+/** A rail icon drawn from a flat monochrome [glyph] vector, tinted to match the text glyphs. */
+@Composable
+private fun RailGlyph(glyph: androidx.compose.ui.graphics.vector.ImageVector) {
+    androidx.compose.material3.Icon(
+        glyph,
+        contentDescription = null,
+        tint = androidx.compose.material3.LocalContentColor.current,
+        modifier = Modifier.width(20.dp).height(20.dp),
+    )
 }
 
 /** Full-text search across all session transcripts: a query box over a list of hits. */
@@ -579,11 +602,18 @@ private fun PaneFrame(
                 if (project != null) Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
             }
-            TextButton(onClick = { onSplit(SplitDir.Vertical) }, contentPadding = PaddingValues(horizontal = 6.dp),
-                modifier = Modifier.semantics { contentDescription = "Split right" }) { Text("⊞") }
-            TextButton(onClick = { onSplit(SplitDir.Horizontal) }, contentPadding = PaddingValues(horizontal = 6.dp),
-                modifier = Modifier.semantics { contentDescription = "Split down" }) { Text("⊟") }
-            TextButton(onClick = onClose, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("✕") }
+            IconTooltip("Split right") {
+                TextButton(onClick = { onSplit(SplitDir.Vertical) }, contentPadding = PaddingValues(horizontal = 6.dp),
+                    modifier = Modifier.semantics { contentDescription = "Split right" }) { Text("⊞") }
+            }
+            IconTooltip("Split down") {
+                TextButton(onClick = { onSplit(SplitDir.Horizontal) }, contentPadding = PaddingValues(horizontal = 6.dp),
+                    modifier = Modifier.semantics { contentDescription = "Split down" }) { Text("⊟") }
+            }
+            IconTooltip("Close pane") {
+                TextButton(onClick = onClose, contentPadding = PaddingValues(horizontal = 6.dp),
+                    modifier = Modifier.semantics { contentDescription = "Close pane" }) { Text("✕") }
+            }
         }
         Box(Modifier.fillMaxSize()) { content() }
     }

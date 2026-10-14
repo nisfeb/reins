@@ -1020,9 +1020,15 @@ private fun SearchBar(query: String, onQuery: (String) -> Unit, count: String, o
                 },
             )
             Text(count, color = TermDim, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 6.dp))
-            TextButton(onClick = { onStep(false) }, modifier = Modifier.semantics { contentDescription = "Previous match" }) { Text("↑", color = TermAccent) }
-            TextButton(onClick = { onStep(true) }, modifier = Modifier.semantics { contentDescription = "Next match" }) { Text("↓", color = TermAccent) }
-            TextButton(onClick = onClose, modifier = Modifier.semantics { contentDescription = "Close search" }) { Text("✕", color = TermDim) }
+            IconTooltip("Previous match") {
+                TextButton(onClick = { onStep(false) }, modifier = Modifier.semantics { contentDescription = "Previous match" }) { Text("↑", color = TermAccent) }
+            }
+            IconTooltip("Next match") {
+                TextButton(onClick = { onStep(true) }, modifier = Modifier.semantics { contentDescription = "Next match" }) { Text("↓", color = TermAccent) }
+            }
+            IconTooltip("Close search") {
+                TextButton(onClick = onClose, modifier = Modifier.semantics { contentDescription = "Close search" }) { Text("✕", color = TermDim) }
+            }
         }
     }
 }
@@ -1035,6 +1041,7 @@ val LocalSendTurn = androidx.compose.runtime.staticCompositionLocalOf<((String) 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 private fun GlyphButton(glyph: androidx.compose.ui.graphics.vector.ImageVector, label: String, enabled: Boolean,
                         tint: Color, onClick: () -> Unit, onLongClick: (() -> Unit)? = null) {
+    IconTooltip(label) {
     Box(
         modifier = Modifier.size(32.dp).clip(CornerSharp)
             .combinedClickable(enabled = enabled, onClick = onClick, onLongClick = onLongClick)
@@ -1043,6 +1050,7 @@ private fun GlyphButton(glyph: androidx.compose.ui.graphics.vector.ImageVector, 
     ) {
         androidx.compose.material3.Icon(glyph, contentDescription = null,
             tint = if (enabled) tint else TermDim.copy(alpha = 0.4f), modifier = Modifier.size(20.dp))
+    }
     }
 }
 

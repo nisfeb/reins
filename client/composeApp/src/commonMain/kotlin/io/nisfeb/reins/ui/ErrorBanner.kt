@@ -40,7 +40,9 @@ fun ErrorBanner(
             }
             action()
             TextButton(onClick = { clipboard.setText(AnnotatedString(text)) }) { Text("Copy") }
-            TextButton(onClick = onClose, modifier = Modifier.semantics { contentDescription = "Dismiss error" }) { Text("✕") }
+            IconTooltip("Dismiss error") {
+                TextButton(onClick = onClose, modifier = Modifier.semantics { contentDescription = "Dismiss error" }) { Text("✕") }
+            }
         }
     }
 }

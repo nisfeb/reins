@@ -344,11 +344,13 @@ private fun TaskResultBlock(r: io.nisfeb.reins.reins.TaskResult, ago: String, on
 private fun TaskActions(open: Boolean, onRunNow: () -> Unit, onMarkDone: () -> Unit, onCancel: () -> Unit, onDelete: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Box {
-        TextButton(
-            onClick = { menu = true },
-            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-            modifier = Modifier.heightIn(min = 28.dp).semantics { contentDescription = "Task actions" },
-        ) { Text("⋯", color = TermDim) }
+        IconTooltip("Task actions") {
+            TextButton(
+                onClick = { menu = true },
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                modifier = Modifier.heightIn(min = 28.dp).semantics { contentDescription = "Task actions" },
+            ) { Text("⋯", color = TermDim) }
+        }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             if (open) {
                 DropdownMenuItem(text = { Text("Run now") }, onClick = { menu = false; onRunNow() })
