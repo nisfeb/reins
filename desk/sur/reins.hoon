@@ -21,6 +21,8 @@
       ::  a turn pushed into the running one, not queued behind it (v0.2.16,
       ::  "send now"); an older desk nacks it
       [%inject-turn =sid text=@t images=(list image)]
+      ::  stop the current turn and its subagents (v0.2.24); the session stays
+      [%interrupt =sid]
   ==
 ::  client/dojo → own ship, mark %reins-do
 +$  do  [host=ship cmd=command]

@@ -944,6 +944,7 @@ private fun SessionPane(
             }
         },
         onEnd = { store.endSession(s.sid, s.host); onPop() },
+        onStop = { store.interrupt(s.sid, s.host) },
         onBack = { onPop() },
         footer = {
             // a cleanup run offers nothing further

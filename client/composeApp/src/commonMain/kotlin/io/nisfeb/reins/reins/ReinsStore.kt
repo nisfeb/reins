@@ -737,6 +737,11 @@ class ReinsStore(
         launchPoke("end", sid) { feed.do_(host, endSession(sid)) }
     }
 
+    /** Stop a session's current turn and its subagents; the session stays. */
+    fun interrupt(sid: Sid, host: String) {
+        launchPoke("stop", sid) { feed.do_(host, interrupt(sid)) }
+    }
+
     fun refreshDevices() {
         scope.launch { runCatching { feed.deviceInfo() }.onSuccess { applyDevices(it) } }
     }

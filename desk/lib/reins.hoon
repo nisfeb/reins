@@ -14,7 +14,7 @@
 ::  ship <-> harness or ship <-> client protocol. a harness reports the one
 ::  it expects; the client compares both with its own.
 ::
-++  protocol  10
+++  protocol  11
 ::
 ++  en-env
   |=  [id=@t kind=@t body=json]
@@ -277,6 +277,11 @@
         ['sid' (en-sid sid.cmd)]
     ==
   ::
+      %interrupt
+    :~  ['action' [%s 'interrupt']]
+        ['sid' (en-sid sid.cmd)]
+    ==
+  ::
       %set-mode
     :~  ['action' [%s 'mode']]
         ['sid' (en-sid sid.cmd)]
@@ -403,6 +408,9 @@
   ::
       %'end-session'
     `[%end-session u.s]
+  ::
+      %'interrupt'
+    `[%interrupt u.s]
   ::
       %'forget-session'
     `[%forget-session u.s]

@@ -69,6 +69,12 @@ fun endSession(sid: Sid): JsonObject = buildJsonObject {
     put("sid", sidObject(sid))
 }
 
+/** `{"action":"interrupt","sid":{…}}`: stop a session's current turn + subagents (v0.2.24), keeping it alive. */
+fun interrupt(sid: Sid): JsonObject = buildJsonObject {
+    put("action", "interrupt")
+    put("sid", sidObject(sid))
+}
+
 /** `{"action":"set-mode","sid":{…},"mode":…}`: switch a live session's permission mode. */
 fun setMode(sid: Sid, mode: String): JsonObject = buildJsonObject {
     put("action", "set-mode")

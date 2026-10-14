@@ -235,6 +235,8 @@ fun SessionScreen(
     onAnswerPermission: (reqId: String, allow: Boolean) -> Unit,
     onEnd: () -> Unit,
     onBack: () -> Unit,
+    /** Stop the current turn and its subagents (keeps the session); null hides the control. */
+    onStop: (() -> Unit)? = null,
     onResume: (() -> Unit)? = null,
     /** A finished session's Restart ("Restart" resumes Claude's conversation, "Start again" starts afresh). */
     restartLabel: String? = null,
@@ -630,7 +632,11 @@ fun SessionScreen(
             val frame = rememberSpinnerFrame(alive)
             val agentSeen = remember { mutableMapOf<String, Long>() }
             val agentStarts = agents.associate { a -> a.id to agentSeen.getOrPut(a.id) { subagentStart(clock(), a.durationMs) } }
-            AgentsStrip(agents, agentStarts, tick, frame)
+            // while it works, a Stop control to interrupt the turn + its subagents
+            if (alive && onStop != null) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Box(Modifier.weight(1f)) { AgentsStrip(agents, agentStarts, tick, frame) }
+                TextButton(onClick = onStop, modifier = Modifier.semantics { contentDescription = "Stop" }) { Text("■ Stop") }
+            } else AgentsStrip(agents, agentStarts, tick, frame)
             // kept across a reopen: from when the turn and the newest output
             // were seen, or the session's last activity, not from now
             val opened = remember(inFlight) { clock() }

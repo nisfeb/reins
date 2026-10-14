@@ -1518,6 +1518,7 @@
       %set-mode           sid.cmd
       %forget-session     sid.cmd
       %inject-turn        sid.cmd
+      %interrupt          sid.cmd
     ==
   ?>  =(controller.s from)                ::  only your own sessions
   ?:  ?=(%forget-session -.cmd)  (forget s)
@@ -1575,6 +1576,7 @@
       %end-session        sid.cmd
       %set-mode           sid.cmd
       %inject-turn        sid.cmd
+      %interrupt          sid.cmd
     ==
   =/  req-key=@uv  (sham [eny.bowl now.bowl key.s])
   ::  images take time to cross ames: ~s15 more per image
