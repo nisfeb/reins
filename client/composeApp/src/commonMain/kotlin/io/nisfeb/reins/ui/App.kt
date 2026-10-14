@@ -86,6 +86,7 @@ sealed interface Screen {
     data object Reports : Screen
     data object FleetUpdate : Screen
     data object Backups : Screen
+    data object About : Screen
     data class HarnessSettings(val ship: String) : Screen
     data class Agents(val ship: String) : Screen
     /** [scaffold]: the project a new-project session is making, or with [cleanup], undoing. */
@@ -658,6 +659,7 @@ private fun LoggedIn(
             onOpenProviders = { push(Screen.Providers) },
             onOpenFleet = { push(Screen.Fleet) },
             onOpenReports = errorLog?.let { { push(Screen.Reports) } },
+            onOpenAbout = { push(Screen.About) },
             appUpdate = appUpdate,
             onOpenFleetUpdate = { push(Screen.FleetUpdate) },
             // only where this machine's harness offers the backups agent (foundation)
@@ -800,6 +802,13 @@ private fun LoggedIn(
                 accentKnown = settingsSync.accentKnown.collectAsState().value,
             )
         }
+        is Screen.About -> AboutScreen(
+            platform = platform,
+            ourPatp = ourPatp,
+            shipProtocol = deviceInfo?.protocol,
+            selfHarness = deviceInfo?.selfHarness,
+            onBack = { pop() },
+        )
         is Screen.Keymap -> KeymapSettingsScreen(
             keymap = keymap,
             onChange = { keymap = it; prefs.put(KEYMAP_PREF, it.serialize()) },

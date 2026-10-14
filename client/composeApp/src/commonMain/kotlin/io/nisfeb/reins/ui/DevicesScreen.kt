@@ -117,6 +117,8 @@ fun DevicesScreen(
     onOpenFleet: (() -> Unit)? = null,
     /** Opens the local error reports; no menu item when null. */
     onOpenReports: (() -> Unit)? = null,
+    /** Opens the About screen (app info, release version); no menu item when null. */
+    onOpenAbout: (() -> Unit)? = null,
     /** A newer client release, offered quietly at the top of Settings; null when none. */
     appUpdate: io.nisfeb.reins.reins.AppRelease? = null,
     /** Opens Update all (the fleet's harnesses); no menu item when null. */
@@ -173,6 +175,9 @@ fun DevicesScreen(
                                 onOpenReports?.let { open ->
                                     DropdownMenuItem(text = { Text("Reports") }, onClick = { menuOpen = false; open() })
                                 }
+                                onOpenAbout?.let { open ->
+                                    DropdownMenuItem(text = { Text("About") }, onClick = { menuOpen = false; open() })
+                                }
                             }
                         }
                     },
@@ -222,6 +227,9 @@ fun DevicesScreen(
                             }
                             onOpenReports?.let { open ->
                                 DropdownMenuItem(text = { Text("Reports") }, onClick = { menuOpen = false; open() })
+                            }
+                            onOpenAbout?.let { open ->
+                                DropdownMenuItem(text = { Text("About") }, onClick = { menuOpen = false; open() })
                             }
                             DropdownMenuItem(text = { Text("Logout") }, onClick = { menuOpen = false; onLogout() })
                         }
