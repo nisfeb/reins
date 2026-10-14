@@ -1,6 +1,7 @@
 package io.nisfeb.reins.ui
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -38,6 +40,7 @@ import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.focus.FocusRequester
@@ -62,6 +65,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import io.nisfeb.reins.reins.SessionSummary
 import io.nisfeb.reins.reins.Sid
@@ -79,6 +83,21 @@ fun clampSidePaneWidth(width: Float): Float = width.coerceIn(SIDE_PANE_WIDTH_MIN
 
 /** One full-text search hit: the matching session, its title, and a snippet around the match. */
 data class SessionSearchHit(val sid: Sid, val title: String, val snippet: String)
+
+/**
+ * A pane drag in flight: the dragged pane's [sid] and [title], and the current
+ * cursor point [at] in window coords. Shared up at the workspace so both the
+ * drop-target highlight and the floating ghost can read it live.
+ */
+data class PaneDrag(val sid: Sid, val title: String, val at: Offset)
+
+/**
+ * The pane whose window [Rect] in [bounds] contains [at], excluding [exclude]
+ * (the pane being dragged); null when [at] falls in a gap or over nothing else.
+ * Pure: the drop selector, shared by onDrop and the live drop-target highlight.
+ */
+fun paneAt(bounds: Map<Sid, Rect>, at: Offset, exclude: Sid): Sid? =
+    bounds.entries.firstOrNull { it.key != exclude && it.value.contains(at) }?.key
 
 /**
  * The pane [step] places away from the focused one in the active tab, wrapping
@@ -161,6 +180,8 @@ fun DesktopShell(
     val searchFocus = remember { FocusRequester() }
     // each pane's window rect, for resolving which pane a dragged grip is dropped on
     val paneBounds = remember { mutableStateMapOf<Sid, Rect>() }
+    // a pane drag in flight (grip being dragged), driving the ghost + drop highlight
+    var paneDrag by remember { mutableStateOf<PaneDrag?>(null) }
     fun openInto(sum: SessionSummary) {
         onOpenSession(sum)
         onWorkspace(if (newTab) workspace.openInNewTab(sum.sid) else workspace.open(sum.sid, splitDir))
@@ -247,11 +268,17 @@ fun DesktopShell(
                     onCloseTab = { onWorkspace(workspace.closeTab(it)) },
                     onRenameTab = { i, name -> onWorkspace(workspace.renameTab(i, name)) },
                 )
-                Box(Modifier.weight(1f).fillMaxWidth()) {
+                // the workspace's own window origin, so the ghost can convert the
+                // drag's window coords into this Box's local offset
+                var boxOrigin by remember { mutableStateOf(Offset.Zero) }
+                Box(Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { boxOrigin = it.positionInWindow() }) {
                     val tab = workspace.active
                     if (tab == null) {
                         Text("Pick a session", Modifier.align(Alignment.Center), style = MaterialTheme.typography.bodyLarge)
                     } else {
+                        val drag = paneDrag
+                        // the pane the drag would drop onto, for its highlight
+                        val target = drag?.let { paneAt(paneBounds, it.at, exclude = it.sid) }
                         WorkspacePanes(
                             node = tab.root,
                             path = emptyList(),
@@ -259,6 +286,12 @@ fun DesktopShell(
                             paneState = paneState,
                             paneBounds = paneBounds,
                             onSwap = { a, b -> onWorkspace(workspace.swap(a, b)) },
+                            // the pane being picked up (faded) and the live drop target (highlit)
+                            draggingSid = drag?.sid,
+                            dropTarget = target,
+                            onPaneDrag = { sid, title, start -> paneDrag = PaneDrag(sid, title, start) },
+                            onPaneDragMove = { at -> paneDrag = paneDrag?.copy(at = at) },
+                            onPaneDragEnd = { paneDrag = null },
                             titleOf = titleOf,
                             projectOf = projectOf,
                             waiting = waiting,
@@ -269,6 +302,24 @@ fun DesktopShell(
                             onResize = { p, r -> onWorkspace(workspace.resize(workspace.activeTab, p, r)) },
                             pane = pane,
                         )
+                        // the floating ghost of the dragged pane, trailing the cursor
+                        if (drag != null) {
+                            val density = LocalDensity.current
+                            val local = drag.at - boxOrigin
+                            Surface(
+                                shape = CornerSharp,
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.6f),
+                                tonalElevation = 6.dp,
+                                shadowElevation = 6.dp,
+                                modifier = Modifier
+                                    .offset { with(density) { IntOffset((local.x + 8.dp.toPx()).toInt(), (local.y + 8.dp.toPx()).toInt()) } }
+                                    .border(1.dp, MaterialTheme.colorScheme.primary, CornerSharp),
+                            ) {
+                                Text(drag.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelMedium,
+                                    modifier = Modifier.widthIn(max = 200.dp).padding(horizontal = 8.dp, vertical = 4.dp))
+                            }
+                        }
                     }
                 }
             }
@@ -449,6 +500,16 @@ private fun WorkspacePanes(
     paneState: SaveableStateHolder,
     paneBounds: MutableMap<Sid, Rect>,
     onSwap: (Sid, Sid) -> Unit,
+    /** The pane currently being dragged (faded), or null when no drag is in flight. */
+    draggingSid: Sid?,
+    /** The pane a live drag would drop onto (highlit), or null. */
+    dropTarget: Sid?,
+    /** Report a drag's start: the pane's sid, title, and the grip point in window coords. */
+    onPaneDrag: (Sid, String, Offset) -> Unit,
+    /** Report the drag's current window point as it moves. */
+    onPaneDragMove: (Offset) -> Unit,
+    /** The drag ended or cancelled; clear the shared drag state. */
+    onPaneDragEnd: () -> Unit,
     titleOf: (Sid) -> String,
     projectOf: (Sid) -> String?,
     waiting: (Sid) -> Boolean,
@@ -465,18 +526,27 @@ private fun WorkspacePanes(
         // (the composer, its optimistic "sending" echoes) bleeds onto whatever
         // session now sits at that position, crossing sends between panes.
         is Leaf -> key(node.sid) {
+            val title = titleOf(node.sid)
             PaneFrame(
                 project = projectOf(node.sid),
-                title = titleOf(node.sid),
+                title = title,
                 focused = focused == node.sid,
                 waiting = waiting(node.sid),
+                // picked up (this pane is dragging) / drop target under the cursor
+                dragging = draggingSid == node.sid,
+                dropTarget = dropTarget == node.sid,
                 onFocus = { onFocus(node.sid) },
                 onSplit = { onSplit(node.sid, it) },
                 onClose = { onClose(node.sid) },
                 onBounds = { paneBounds[node.sid] = it },
-                // dropped on another pane's rect: swap the two sessions
-                onDrop = { pt -> paneBounds.entries.firstOrNull { it.value.contains(pt) }?.key
-                    ?.let { t -> if (t != node.sid) onSwap(node.sid, t) } },
+                onDragStart = { pt -> onPaneDrag(node.sid, title, pt) },
+                onDragMove = onPaneDragMove,
+                // dropped on another pane's rect: swap the two sessions, then clear
+                onDrop = { pt ->
+                    paneAt(paneBounds, pt, exclude = node.sid)?.let { t -> onSwap(node.sid, t) }
+                    onPaneDragEnd()
+                },
+                onDragCancel = onPaneDragEnd,
             ) { paneState.SaveableStateProvider(node.sid.key) { pane(node.sid) } }
         }
         is Split -> {
@@ -498,10 +568,10 @@ private fun WorkspacePanes(
                         )
                     }
                 val first = @Composable {
-                    WorkspacePanes(node.first, path + 0, focused, paneState, paneBounds, onSwap, titleOf, projectOf, waiting, onFocus, onSplit, onClose, onResize, pane)
+                    WorkspacePanes(node.first, path + 0, focused, paneState, paneBounds, onSwap, draggingSid, dropTarget, onPaneDrag, onPaneDragMove, onPaneDragEnd, titleOf, projectOf, waiting, onFocus, onSplit, onClose, onResize, pane)
                 }
                 val second = @Composable {
-                    WorkspacePanes(node.second, path + 1, focused, paneState, paneBounds, onSwap, titleOf, projectOf, waiting, onFocus, onSplit, onClose, onResize, pane)
+                    WorkspacePanes(node.second, path + 1, focused, paneState, paneBounds, onSwap, draggingSid, dropTarget, onPaneDrag, onPaneDragMove, onPaneDragEnd, titleOf, projectOf, waiting, onFocus, onSplit, onClose, onResize, pane)
                 }
                 if (sideBySide) Row(Modifier.fillMaxSize()) {
                     Box(Modifier.fillMaxHeight().weight(node.ratio)) { first() }
@@ -528,19 +598,32 @@ private fun PaneFrame(
     title: String,
     focused: Boolean,
     waiting: Boolean,
+    /** This pane is the one being dragged: fade it so it reads as "picked up". */
+    dragging: Boolean = false,
+    /** A live drag would drop here: draw the primary border + tinted scrim. */
+    dropTarget: Boolean = false,
     onFocus: () -> Unit,
     onSplit: (SplitDir) -> Unit,
     onClose: () -> Unit,
     onBounds: (Rect) -> Unit,
+    /** Drag of the grip began at window point [Offset]. */
+    onDragStart: (Offset) -> Unit = {},
+    /** Grip drag moved to window point [Offset]. */
+    onDragMove: (Offset) -> Unit = {},
     onDrop: (Offset) -> Unit,
+    /** Grip drag was cancelled. */
+    onDragCancel: () -> Unit = {},
     content: @Composable () -> Unit,
 ) {
     val border = when {
+        dropTarget -> MaterialTheme.colorScheme.primary
         waiting -> MaterialTheme.colorScheme.primary
         focused -> MaterialTheme.colorScheme.outline
         else -> MaterialTheme.colorScheme.outlineVariant
     }
-    Column(Modifier.fillMaxSize().padding(2.dp).border((if (waiting) 2 else 1).dp, border)
+    Column(Modifier.fillMaxSize().padding(2.dp)
+        .alpha(if (dragging) 0.4f else 1f)
+        .border((if (dropTarget || waiting) 2 else 1).dp, border)
         .onGloballyPositioned { onBounds(it.boundsInWindow()) }) {
         Row(
             Modifier.fillMaxWidth().clickable(onClick = onFocus).padding(horizontal = 8.dp, vertical = 2.dp),
@@ -555,9 +638,10 @@ private fun PaneFrame(
                     .pointerInput(Unit) {
                         var pt = Offset.Zero
                         detectDragGestures(
-                            onDragStart = { pt = gripOrigin + it },
-                            onDrag = { change, delta -> change.consume(); pt += delta },
+                            onDragStart = { pt = gripOrigin + it; onDragStart(pt) },
+                            onDrag = { change, delta -> change.consume(); pt += delta; onDragMove(pt) },
                             onDragEnd = { onDrop(pt) },
+                            onDragCancel = { onDragCancel() },
                         )
                     })
             Column(Modifier.weight(1f)) {
@@ -581,6 +665,10 @@ private fun PaneFrame(
                     modifier = Modifier.semantics { contentDescription = "Close pane" }) { Text("✕") }
             }
         }
-        Box(Modifier.fillMaxSize()) { content() }
+        Box(Modifier.fillMaxSize()) {
+            content()
+            // a faint primary scrim over the content marks the live drop target
+            if (dropTarget) Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)))
+        }
     }
 }
