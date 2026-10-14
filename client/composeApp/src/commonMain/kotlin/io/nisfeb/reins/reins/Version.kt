@@ -1,7 +1,7 @@
 package io.nisfeb.reins.reins
 
 /** This client's version; kept equal to gradle.properties' reins.versionName (a test checks). */
-const val CLIENT_VERSION = "0.2.28"
+const val CLIENT_VERSION = "0.2.29"
 
 /** The desk protocol this client speaks: desk/lib/reins.hoon's ++protocol (a test checks). */
 const val CLIENT_PROTOCOL = 11L
