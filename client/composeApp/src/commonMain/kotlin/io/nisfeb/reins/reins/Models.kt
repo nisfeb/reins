@@ -94,7 +94,34 @@ data class SessionSummary(
     val turn: TurnState? = null,
     /** Cumulative spend for the session (F1); zero when the harness or desk is too old to report it. */
     val spend: SessionSpend = SessionSpend(),
+    /** The cwd's git state (F2, read-only); null when the harness or desk is too old, or the cwd is not a git repo. */
+    val git: GitState? = null,
 )
+
+/**
+ * A session's cwd git state (F2, read-only): [branch], commits [ahead] of and
+ * [behind] the upstream, the count of [dirty] working-tree entries, and
+ * [commits] made during this session.
+ */
+data class GitState(
+    val branch: String,
+    val ahead: Long = 0,
+    val behind: Long = 0,
+    val dirty: Long = 0,
+    val commits: Long = 0,
+) {
+    /** Compact label, e.g. "main +2 -1 ~3 c4"; the branch alone when clean and level. */
+    fun label(): String {
+        val parts = buildList {
+            if (branch.isNotBlank()) add(branch)
+            if (ahead > 0) add("+$ahead")
+            if (behind > 0) add("-$behind")
+            if (dirty > 0) add("~$dirty")
+            if (commits > 0) add("c$commits")
+        }
+        return parts.joinToString(" ")
+    }
+}
 
 /**
  * A session's cumulative spend (F1): [usdMicros] is micro-dollars (the ship

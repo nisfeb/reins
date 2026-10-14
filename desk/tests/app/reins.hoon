@@ -1228,6 +1228,32 @@
   ;<  ~  bind:m  (ex-equal !>(`(unit json)``[%s 'personal/reins']) !>((~(get by row) 'project')))
   ;<  ~  bind:m  (ex-equal !>(`(unit json)``[%s 'plan']) !>((~(get by row) 'mode')))
   (ex-equal !>(`(unit json)``[%s opts-a]) !>((~(get by row) 'opts')))
+::  F2: a %status event carrying git state makes the /x/sessions row include
+::  a git object; a row without one carries JSON null
+++  test-sessions-scry-git-state
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *    bind:m  (do-init %reins reins-agent)
+  ;<  *    bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *    bind:m
+    (do-poke %reins-do !>(`do:sur`[~zod %start-session s-sid ~.echo '/tmp' opts-a]))
+  ::  before any git report the row carries JSON null for git
+  ;<  res0=(unit (unit cage))  bind:m  (get-peek /x/sessions)
+  =/  row0  (session-row res0 s-sid)
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``~) !>((~(get by row0) 'git')))
+  ::  the harness soaks a git status event for the hosted session
+  =/  g=git-state:sur  [branch='main' ahead=2 behind=1 dirty=3 commits=4]
+  ;<  *    bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (git-status-env s-sid g)])
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/sessions)
+  =/  row  (session-row res s-sid)
+  =/  gi  (~(get by row) 'git')
+  ?>  ?=([~ %o *] gi)
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``[%s 'main']) !>((~(get by p.u.gi) 'branch')))
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``[%n '2']) !>((~(get by p.u.gi) 'ahead')))
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``[%n '1']) !>((~(get by p.u.gi) 'behind')))
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``[%n '3']) !>((~(get by p.u.gi) 'dirty')))
+  (ex-equal !>(`(unit json)``[%n '4']) !>((~(get by p.u.gi) 'commits')))
 ::  the title is stored once, when the first user turn is logged, on
 ::  the host and on a mirror; later turns do not change it
 ++  test-first-user-turn-sets-title
@@ -1868,6 +1894,19 @@
       :-  'body'
       %-  pairs:enjs:format
       :~  ['type' s+'status']  ['sid' (en-sid:lib s)]  ['status' s+st]  ['detail' s+detail]
+      ==
+  ==
+::  F2: a %status event carrying a git object (branch/ahead/behind/dirty/commits)
+++  git-status-env
+  |=  [s=sid:sur g=git-state:sur]
+  ^-  @t
+  %-  en:json:html
+  %-  pairs:enjs:format
+  :~  ['v' [%n '1']]  ['id' s+'gi']  ['kind' s+'event']
+      :-  'body'
+      %-  pairs:enjs:format
+      :~  ['type' s+'status']  ['sid' (en-sid:lib s)]  ['status' s+'running']
+          ['detail' s+'git']  ['git' (en-git-state:lib g)]
       ==
   ==
 ++  hosted-of

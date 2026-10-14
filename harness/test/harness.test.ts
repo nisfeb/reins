@@ -103,6 +103,54 @@ test('permission relay e2e: request fields reach the ship; verdict relays back',
   await harness.stop(); await ship.close();
 });
 
+test('turn end in a git cwd reports git state on a status event (F2)', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const dir = mkdtempSync(join(tmpdir(), 'reins-harness-git-'));
+  const g = (...a: string[]) => execFileSync('git', ['-C', dir, ...a], { encoding: 'utf8' });
+  g('init', '-q', '-b', 'main'); g('config', 'user.email', 't@e.com'); g('config', 'user.name', 't');
+  writeFileSync(join(dir, 'a.txt'), 'one\n'); g('add', '.'); g('commit', '-q', '-m', 'first');
+  const { ship, harness } = await setup();
+  try {
+    ship.sendReq('r1', { action: 'start', sid, agentId: 'echo', cwd: dir, opts: '{}' });
+    await sleep(150);                      // let recordGitStart snapshot HEAD
+    // dirty the tree, then end a turn: the git status event should carry it
+    writeFileSync(join(dir, 'b.txt'), 'two\n');
+    ship.sendReq('r2', { action: 'send', sid, text: 'yo' });
+    await sleep(200);
+    const git = events(ship).find(e => e.type === 'status' && e.detail === 'git' && e.git);
+    assert.ok(git, 'a status event carries the git field');
+    assert.equal(git.git.branch, 'main');
+    assert.equal(git.git.dirty, 1);
+    assert.equal(git.git.commits, 0);
+    assert.equal(git.git.ahead, 0);
+  } finally {
+    await harness.stop(); await ship.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('turn end in a non-git cwd emits no git status event (F2)', async () => {
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const dir = mkdtempSync(join(tmpdir(), 'reins-harness-nogit-'));
+  const { ship, harness } = await setup();
+  try {
+    ship.sendReq('r1', { action: 'start', sid, agentId: 'echo', cwd: dir, opts: '{}' });
+    await sleep(100);
+    ship.sendReq('r2', { action: 'send', sid, text: 'yo' });
+    await sleep(200);
+    assert.ok(!events(ship).some(e => e.type === 'status' && e.detail === 'git'),
+      'no git status event for a non-git cwd');
+    // the ordinary turn-end status still goes out
+    assert.ok(events(ship).some(e => e.type === 'status' && e.detail === 'turn done'));
+  } finally {
+    await harness.stop(); await ship.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('hello after reconnect lists live sessions', async () => {
   const { ship, harness } = await setup();
   ship.sendReq('r1', { action: 'start', sid, agentId: 'echo', cwd: '/tmp', opts: '{}' });

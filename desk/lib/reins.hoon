@@ -129,6 +129,34 @@
   ?:  |(?=(~ id) ?=(~ ty) ?=(~ nm) ?=(~ me))  ~
   ?.  ((sane %ta) (need id))  ~
   `[`@ta`(need id) (need ty) (need nm) (need me)]
+::  +de-git-state: a status event's optional git object (F2); ~ when
+::  missing or malformed (a branch at least must be present)
+::
+++  de-git-state
+  |=  jon=json
+  ^-  (unit git-state:reins)
+  ?.  ?=([%o *] jon)  ~
+  =/  br  (so-at p.jon 'branch')
+  ?~  br  ~
+  :-  ~
+  :*  u.br
+      (fall (nu-at p.jon 'ahead') 0)
+      (fall (nu-at p.jon 'behind') 0)
+      (fall (nu-at p.jon 'dirty') 0)
+      (fall (nu-at p.jon 'commits') 0)
+  ==
+::  +en-git-state: a session's git state as JSON (F2)
+::
+++  en-git-state
+  |=  g=git-state:reins
+  ^-  json
+  %-  pairs:enjs:format
+  :~  ['branch' s+branch.g]
+      ['ahead' (numb:enjs:format ahead.g)]
+      ['behind' (numb:enjs:format behind.g)]
+      ['dirty' (numb:enjs:format dirty.g)]
+      ['commits' (numb:enjs:format commits.g)]
+  ==
 ::  +de-h-event: parse a harness event body
 ::
 ++  de-h-event
@@ -181,7 +209,10 @@
     =/  st  (so-at m 'status')
     ?:  |(?=(~ s) ?=(~ st))  ~
     ?~  sta=(de-status (need st))  ~
-    `[%status (need s) u.sta (fall (so-at m 'detail') '')]
+    ::  git (F2) is optional: an older harness omits it. a malformed git
+    ::  object is dropped, not fatal
+    =/  git  (de-git-state (fall (~(get by m) 'git') ~))
+    `[%status (need s) u.sta (fall (so-at m 'detail') '') git]
   ::
       %'error'
     `[%error (fall (so-at m 'reqId') '') (fall (so-at m 'msg') '')]
@@ -1556,7 +1587,11 @@
     `[%adopt u.s u.to]
   ==
 ++  en-session
-  |=  [s=session:reins m=(unit sess-meta:reins) sp=(unit sess-spend:reins)]
+  |=  $:  s=session:reins
+          m=(unit sess-meta:reins)
+          sp=(unit sess-spend:reins)
+          gi=(unit git-state:reins)
+      ==
   ^-  json
   =/  mt=sess-meta:reins  (fall m [*@t *@t *@t *@t created.s *@t])
   =/  spent=sess-spend:reins  (fall sp [0 0])
@@ -1590,5 +1625,10 @@
       :-  'working'
       ?.  ?=(?(%running %starting) status.s)  ~
       (fall (bind (turn-state log.s) |=(w=? b+w)) ~)
+      ::  the cwd's git state (F2, read-only): branch, ahead/behind, dirty
+      ::  count, session commits; null when the harness is too old to report
+      ::  it or the cwd is not a git work tree
+      :-  'git'
+      ?~(gi ~ (en-git-state u.gi))
   ==
 --

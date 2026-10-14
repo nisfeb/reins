@@ -4,6 +4,7 @@ import { SHELL_AGENT, SHELL_PROTOCOL, refusedShell } from './drivers/shell.js';
 import { LickClient } from './lick-client.js';
 import { sidKey, NO_MODES, NO_MODELS, modelCommand, type Driver, type DriverSession } from './driver.js';
 import { Reporter, type RateLimitInfo } from './reporter.js';
+import { sessionGitState, gitHeadSha } from './reports.js';
 import { addFleetSet, loadConfig, type Config } from './config.js';
 import { basename } from 'node:path';
 import { Fleet, holderTag } from './fleet.js';
@@ -36,7 +37,10 @@ const MAX_RESUMES = 3;
 // always count as busy.
 type Mark = 'working' | 'idle' | 'unknown';
 interface Turns { reports: boolean; open: number; busy: boolean; mark: Mark; quiet: NodeJS.Timeout | null }
-interface Live { sid: Sid; session: DriverSession; turns?: Turns }
+// cwd and gitStart (the cwd HEAD sha at session start) let the harness report
+// the cwd's git state at turn end (F2). gitStart is resolved lazily on the
+// first turn end and cached; absent for a non-git cwd.
+interface Live { sid: Sid; session: DriverSession; turns?: Turns; cwd?: string; gitStart?: string }
 const TURN_QUIET_MS = 10 * 60_000;
 
 export class Harness {
@@ -319,7 +323,8 @@ export class Harness {
             session = driver.start(req.sid, req.agentId, req.cwd, req.opts);
           }
           // register before attach so a synchronously-emitting driver can't leave a ghost entry
-          this.sessions.set(key, { sid: req.sid, session, turns: this.newTurns(session) });
+          this.sessions.set(key, { sid: req.sid, session, turns: this.newTurns(session), cwd: req.cwd || undefined });
+          this.recordGitStart(key);   // F2: snapshot HEAD so session commits count from now
           this.attach(req.sid, key, session);
           return;
         }
@@ -425,6 +430,30 @@ export class Harness {
     t.quiet.unref();
   }
 
+  // F2: record the cwd HEAD sha at session start so commits made during the
+  // session can be counted later. Fire-and-forget; a non-git cwd leaves it
+  // unset and commits stay 0.
+  private recordGitStart(key: string): void {
+    const live = this.sessions.get(key);
+    if (!live?.cwd) return;
+    void gitHeadSha(live.cwd).then(sha => {
+      const here = this.sessions.get(key);
+      if (here && sha) here.gitStart = sha;
+    });
+  }
+
+  // F2: report the cwd's git state for a session as a status event with the
+  // git field set (status running, detail "git"). Session commits count from
+  // gitStart (the HEAD at session start). Any git failure is swallowed
+  // (sessionGitState tolerates it). No-op for a non-git cwd or a session gone.
+  private async reportGit(key: string): Promise<void> {
+    const live = this.sessions.get(key);
+    if (!live?.cwd) return;
+    const gs = await sessionGitState(live.cwd, live.gitStart);
+    if (!gs) return;
+    this.client.sendEvent({ type: 'status', sid: live.sid, status: 'running', detail: 'git', git: gs });
+  }
+
   private attach(sid: Sid, key: string, session: DriverSession): void {
     session.events.on('turn', ({ working }: { working: boolean }) => this.turnBusy(key, working));
     for (const e of ['output', 'permission-request', 'usage'] as const) session.events.on(e, () => this.stir(key));
@@ -452,6 +481,11 @@ export class Harness {
         const turnEnd = status === 'running' && detail.startsWith('turn ');
         if (terminal) this.turnBusy(key, false);
         this.client.sendEvent({ type: 'status', sid, status, detail });
+        // F2: at each turn end report the cwd's git state (read-only). A
+        // separate status event carries it so the one above stays untouched;
+        // an older desk ignores the git field. Fire-and-forget: a git failure
+        // must never stall the turn.
+        if (turnEnd) void this.reportGit(key);
         const t = this.sessions.get(key)?.turns;
         if (turnEnd && t && !t.reports) {
           t.open = Math.max(0, t.open - 1);

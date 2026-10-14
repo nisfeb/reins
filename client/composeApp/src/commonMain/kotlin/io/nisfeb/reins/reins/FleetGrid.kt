@@ -20,6 +20,8 @@ data class FleetRow(
     val active: Long,
     /** Compact cumulative-spend label (F1), e.g. "$0.42"; "" when nothing spent or unknown. */
     val spend: String = "",
+    /** Compact git-state label (F2, read-only), e.g. "main +2 ~3"; "" when unknown or a non-git cwd. */
+    val git: String = "",
     /** The P1 activity label when the session's log is loaded; null otherwise. */
     val activity: String? = null,
 )
@@ -63,6 +65,7 @@ fun fleetRows(
                         working = s.isWorking(),
                         active = s.active,
                         spend = s.spend.label(),
+                        git = s.git?.label() ?: "",
                         activity = activity(s.sid),
                     )
                 },

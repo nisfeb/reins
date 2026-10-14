@@ -36,7 +36,10 @@ export type HarnessEvent =
   | { type: 'inventory'; agents: AgentDescriptor[] }
   | { type: 'output'; sid: Sid; content: string }
   | { type: 'permission-request'; sid: Sid; reqId: string; tool: string; input: string }
-  | { type: 'status'; sid: Sid; status: 'running' | 'done' | 'failed' | 'killed'; detail: string }
+  // git: the cwd's git state at turn end (F2, read-only); an older desk
+  // ignores it, so it is optional and the field may be absent
+  | { type: 'status'; sid: Sid; status: 'running' | 'done' | 'failed' | 'killed'; detail: string;
+      git?: { branch: string; ahead: number; behind: number; dirty: number; commits: number } }
   | { type: 'error'; reqId: string; msg: string }
   | { type: 'report'; kind: 'machine' | 'projects' | 'usage' | 'spend'; body: unknown };
 

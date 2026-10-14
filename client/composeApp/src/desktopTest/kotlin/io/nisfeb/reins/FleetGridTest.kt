@@ -1,5 +1,6 @@
 package io.nisfeb.reins
 
+import io.nisfeb.reins.reins.GitState
 import io.nisfeb.reins.reins.SessionSpend
 import io.nisfeb.reins.reins.SessionSummary
 import io.nisfeb.reins.reins.Sid
@@ -17,11 +18,25 @@ class FleetGridTest {
         key: String, host: String, status: String = "running", active: Long = 0,
         turn: TurnState? = null, opts: String = "", title: String = "", project: String = "",
         account: String = "", events: Long = 3, spend: SessionSpend = SessionSpend(),
+        git: GitState? = null,
     ) = SessionSummary(
         sid = Sid("~zod", key), host = host, agentId = "claude-code", cwd = "/w",
         status = status, events = events, title = title, project = project, account = account,
-        opts = opts, active = active, turn = turn, spend = spend,
+        opts = opts, active = active, turn = turn, spend = spend, git = git,
     )
+
+    @Test
+    fun rowCarriesCompactGitLabel() {
+        val row = fleetRows(listOf(s("a", "~tyr", git = GitState("main", ahead = 2, dirty = 3, commits = 1))))
+            .single().rows.single()
+        assertEquals("main +2 ~3 c1", row.git)
+        // a clean, level tree shows just the branch
+        val clean = fleetRows(listOf(s("b", "~tyr", git = GitState("dev")))).single().rows.single()
+        assertEquals("dev", clean.git)
+        // no git (older harness/desk or a non-git cwd) shows an empty label
+        val bare = fleetRows(listOf(s("c", "~tyr"))).single().rows.single()
+        assertEquals("", bare.git)
+    }
 
     @Test
     fun rowCarriesCompactSpendLabel() {

@@ -76,6 +76,46 @@
     !>  `(unit h-event:reins)``[%output [~zod 0v1] '{"text":"hi"}']
     !>  (de-h-event:reins body)
 ::
+::  F2: a %status event parses its optional git object; absent → ~
+++  test-de-h-event-status-git
+  =/  git=json
+    :-  %o
+    %-  malt
+    ^-  (list [@t json])
+    :~  ['branch' [%s 'main']]
+        ['ahead' [%n '2']]
+        ['behind' [%n '0']]
+        ['dirty' [%n '3']]
+        ['commits' [%n '1']]
+    ==
+  =/  with=json
+    :-  %o
+    %-  malt
+    ^-  (list [@t json])
+    :~  ['type' [%s 'status']]
+        ['sid' (en-sid:reins [~zod 0v1])]
+        ['status' [%s 'running']]
+        ['detail' [%s 'git']]
+        ['git' git]
+    ==
+  =/  bare=json
+    :-  %o
+    %-  malt
+    ^-  (list [@t json])
+    :~  ['type' [%s 'status']]
+        ['sid' (en-sid:reins [~zod 0v1])]
+        ['status' [%s 'running']]
+        ['detail' [%s 'turn done']]
+    ==
+  ;:  weld
+    %+  expect-eq
+      !>  `(unit h-event:reins)``[%status [~zod 0v1] %running 'git' `[branch='main' ahead=2 behind=0 dirty=3 commits=1]]
+      !>  (de-h-event:reins with)
+    %+  expect-eq
+      !>  `(unit h-event:reins)``[%status [~zod 0v1] %running 'turn done' ~]
+      !>  (de-h-event:reins bare)
+  ==
+::
 ++  test-de-h-event-hello
   =/  agent=json
     :-  %o
@@ -1066,14 +1106,17 @@
         ~[[0 %output (user-turn:reins 'fix it' 0)]]  1
     ==
   =/  m=sess-meta:sur  ['proj' 'work' 'auto' '{}' (add ~1970.1.1 ~s250) 'fix it']
-  =/  row  (en-session:reins s `m `[usd=420.000 tokens=15.000])
-  =/  bare  (en-session:reins s ~ ~)
+  =/  g=git-state:sur  [branch='main' ahead=2 behind=0 dirty=3 commits=1]
+  =/  row  (en-session:reins s `m `[usd=420.000 tokens=15.000] `g)
+  =/  bare  (en-session:reins s ~ ~ ~)
   ?>  ?=([%o *] row)
   ?>  ?=([%o *] bare)
   =/  sp  (~(get by p.row) 'spend')
   =/  sp-bare  (~(get by p.bare) 'spend')
   ?>  ?=([~ %o *] sp)
   ?>  ?=([~ %o *] sp-bare)
+  =/  gi  (~(get by p.row) 'git')
+  ?>  ?=([~ %o *] gi)
   ;:  weld
     (expect-eq !>(`[%s 'fix it']) !>((~(get by p.row) 'title')))
     ::  spend rides the row: usd micro-dollars and tokens
@@ -1094,6 +1137,14 @@
     (expect-eq !>(`[%s '']) !>((~(get by p.bare) 'project')))
     ::  no log walk: without meta there is no title, user turn or not
     (expect-eq !>(`[%s '']) !>((~(get by p.bare) 'title')))
+    ::  F2: git state rides the row — branch, ahead/behind, dirty, commits
+    (expect-eq !>(`[%s 'main']) !>((~(get by p.u.gi) 'branch')))
+    (expect-eq !>(`[%n '2']) !>((~(get by p.u.gi) 'ahead')))
+    (expect-eq !>(`[%n '0']) !>((~(get by p.u.gi) 'behind')))
+    (expect-eq !>(`[%n '3']) !>((~(get by p.u.gi) 'dirty')))
+    (expect-eq !>(`[%n '1']) !>((~(get by p.u.gi) 'commits')))
+    ::  without git the row carries JSON null (an older harness)
+    (expect-eq !>(`~) !>((~(get by p.bare) 'git')))
   ==
 ::  +turn-spend: a {sessionSpend} output block parses to the cumulative
 ::  spend; any other output (an older harness) parses to ~

@@ -88,6 +88,47 @@ export function parseGitStatus(out: string) {
   return { branch, dirty, ahead, behind };
 }
 
+// A session's git state (F2): branch, ahead/behind the upstream (0 when there
+// is none), the count of dirty working-tree entries, and commits made since
+// the session's start sha. READ-ONLY; no push. Keep the shape additive: an
+// older desk omits it, so the ship must tolerate its absence.
+export interface GitState { branch: string; ahead: number; behind: number; dirty: number; commits: number }
+
+// The cwd HEAD sha, or undefined when there is none (no git, no commits).
+export async function gitHeadSha(cwd: string, run: Run = runFile): Promise<string | undefined> {
+  try { return (await run('git', ['-C', cwd, 'rev-parse', 'HEAD'], { timeout: 10_000 })).stdout.trim() || undefined; }
+  catch { return undefined; }
+}
+
+// Compute the git state of [cwd]; null when it is not a git work tree (or git
+// is missing). [startSha] is the cwd HEAD at session start; commits counts
+// HEAD since it (0 when unknown or none). Each git call is bounded and its
+// failure tolerated, so a half-set-up repo still reports what it can.
+export async function sessionGitState(cwd: string, startSha?: string, run: Run = runFile): Promise<GitState | null> {
+  const git = async (args: string[]): Promise<string | null> => {
+    try { return (await run('git', ['-C', cwd, ...args], { timeout: 10_000 })).stdout; }
+    catch { return null; }
+  };
+  const branchOut = await git(['rev-parse', '--abbrev-ref', 'HEAD']);
+  if (branchOut === null) return null;   // not a git work tree
+  const branch = branchOut.trim();
+  let ahead = 0, behind = 0;
+  // @{upstream} throws when there is no upstream: tolerate it (counts stay 0)
+  const ab = await git(['rev-list', '--count', '--left-right', '@{upstream}...HEAD']);
+  if (ab) {
+    const m = ab.trim().match(/^(\d+)\s+(\d+)$/);
+    if (m) { behind = Number(m[1]); ahead = Number(m[2]); }
+  }
+  const status = await git(['status', '--porcelain']);
+  const dirty = status ? status.split('\n').filter(l => l.length > 0).length : 0;
+  let commits = 0;
+  if (startSha) {
+    const made = await git(['rev-list', '--count', `${startSha}..HEAD`]);
+    if (made) commits = Number.parseInt(made.trim(), 10) || 0;
+  }
+  return { branch, ahead, behind, dirty, commits };
+}
+
 // ponytail: walks at most 3 levels and stops at the first .git; nested repos
 // inside a repo are not reported. A root is never a project itself, even
 // when it is a git repo (beast's ~/software/personal is one).

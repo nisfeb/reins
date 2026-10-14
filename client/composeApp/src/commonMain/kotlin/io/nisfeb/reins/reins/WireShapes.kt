@@ -411,6 +411,12 @@ fun parseSessions(el: JsonElement): List<SessionSummary> {
             spend = o["spend"].obj()?.let {
                 SessionSpend(it["usd"].asLong() ?: 0L, it["tokens"].asLong() ?: 0L)
             } ?: SessionSpend(),
+            // git is additive (F2): absent or null on an older desk, or a non-git cwd
+            git = o["git"].obj()?.let {
+                val branch = it["branch"].asStr() ?: return@let null
+                GitState(branch, it["ahead"].asLong() ?: 0L, it["behind"].asLong() ?: 0L,
+                    it["dirty"].asLong() ?: 0L, it["commits"].asLong() ?: 0L)
+            },
         )
     }
 }

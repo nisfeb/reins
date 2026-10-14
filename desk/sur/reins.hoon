@@ -95,12 +95,18 @@
 ::  a ship's desk protocol and its harness's version (~ until its harness
 ::  says hello). fact on /version, mark %reins-version
 +$  version-info  [protocol=@ud harness=(unit harness-ver)]
+::  a session's cwd git state (F2, read-only): branch, commits ahead of and
+::  behind the upstream (0 when none), the count of dirty working-tree
+::  entries, and commits made during this session. carried transiently; the
+::  harness re-reports it each turn, so it need not survive a reload. omitted
+::  when the harness is too old or the cwd is not a git work tree.
++$  git-state  [branch=@t ahead=@ud behind=@ud dirty=@ud commits=@ud]
 +$  h-event
   $%  [%hello =hello]
       [%inventory agents=(list agent-desc)]
       [%output =sid content=@t]
       [%permission-request =sid req-id=@t tool=@t input=@t]
-      [%status =sid status=sess-status detail=@t]
+      [%status =sid status=sess-status detail=@t git=(unit git-state)]
       [%error req-id=@t msg=@t]
       [%report =report]
   ==

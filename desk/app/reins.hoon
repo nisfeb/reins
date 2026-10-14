@@ -329,6 +329,10 @@
 ::  each task host's schedule as it last told us (/task-tick). not saved:
 ::  a reload re-watches, and the host re-sends it on watch
 =|  host-ticks=(map ship [tick=(unit @dr) next=(unit @da)])
+::  each hosted session's cwd git state (F2, read-only), as the harness last
+::  reported it on a %status event. not saved: the harness re-reports it each
+::  turn, so a reload need not keep it.
+=|  git-state=(map sid:reins git-state:reins)
 =|  state-12
 =*  state  -
 ^-  agent:gall
@@ -631,7 +635,12 @@
     :-  %a
     %+  turn  all
     |=  [* s=session:reins]
-    (en-session:lib s (~(get by meta) sid.s) (~(get by spend) sid.s))
+    %:  en-session:lib
+      s
+      (~(get by meta) sid.s)
+      (~(get by spend) sid.s)
+      (~(get by git-state) sid.s)
+    ==
   ::
       [%x %queue ~]
     ::  every session's queued messages, oldest first
@@ -1049,7 +1058,9 @@
         [%reins *]
       =/  txt  ((soft @t) +.pay)
       ?~  txt  ((slog 'reins: non-cord lick payload' ~) `this)
-      =^  cards  state  (handle-harness:hc u.txt)
+      =+  [cards st gs]=(handle-harness:hc u.txt)
+      =.  state  st
+      =.  git-state  gs
       [cards this]
     ==
   ?:  ?=([%timeout @ ~] wire)
@@ -1291,19 +1302,30 @@
   =^  caz  state
     (emit-event sid.q.i.live [%status %orphaned 'harness disconnected'])
   $(live t.live, cards (weld cards caz))
-::  +handle-harness: parse + dispatch one harness envelope
+::  +handle-harness: parse + dispatch one harness envelope. returns the git
+::  map alongside state (F2): a %status event may carry a cwd git state to
+::  record transiently, keyed by sid; it is threaded back and kept outside
+::  the saved state (see the =| git-state map).
 ::
 ++  handle-harness
   |=  txt=@t
-  ^-  (quip card _state)
+  ^-  [(list card) _state _git-state]
   =/  env  (de-env:lib txt)
-  ?~  env  ((slog 'reins: bad harness envelope' ~) `state)
+  ?~  env  ((slog 'reins: bad harness envelope' ~) [~ state git-state])
   ?.  =(1 v.u.env)
-    ((slog 'reins: unsupported envelope version' ~) `state)
-  ?.  =('event' kind.u.env)  `state
+    ((slog 'reins: unsupported envelope version' ~) [~ state git-state])
+  ?.  =('event' kind.u.env)  [~ state git-state]
   =/  hev  (de-h-event:lib body.u.env)
-  ?~  hev  ((slog 'reins: bad harness event' ~) `state)
-  ?-    -.u.hev
+  ?~  hev  ((slog 'reins: bad harness event' ~) [~ state git-state])
+  ::  F2: a %status event may carry the cwd git state; record it transiently
+  ::  keyed by sid, but only for a session we host. an older harness omits it
+  =?  git-state  ?=([%status *] u.hev)
+    ?~  git.u.hev  git-state
+    ?.  (~(has by hosted) sid.u.hev)  git-state
+    (~(put by git-state) sid.u.hev u.git.u.hev)
+  =^  cards=(list card)  state
+    ^-  (quip card _state)
+    ?-    -.u.hev
       %hello
     =.  harness    %up
     =.  inventory  agents.hello.u.hev
@@ -1363,7 +1385,8 @@
     :-  [%give %fact ~[/report] %reins-report !>(own-report)]
     ?~  hl  ~
     [%give %fact ~[/health] %reins-health !>(u.hl)]~
-  ==
+    ==
+  [cards state git-state]
 ::  +handle-admin: local admin poke — controller-side cluster management
 ::
 ++  handle-admin

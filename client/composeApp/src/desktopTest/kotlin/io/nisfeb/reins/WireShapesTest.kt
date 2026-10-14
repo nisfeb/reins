@@ -275,6 +275,28 @@ class WireShapesTest {
     }
 
     @Test
+    fun parseSessionsGitBothWays() {
+        // F2: a newer desk carries git state; an older one omits it or sends null
+        val withGit = parseSessions(Json.parseToJsonElement(
+            """[{"sid":{"controller":"~zod","key":"0v3.abcde.fghij"},"host":"~tyr","git":{"branch":"main","ahead":2,"behind":1,"dirty":3,"commits":4}}]""")).single()
+        val g = withGit.git!!
+        assertEquals("main", g.branch)
+        assertEquals(2L, g.ahead)
+        assertEquals(1L, g.behind)
+        assertEquals(3L, g.dirty)
+        assertEquals(4L, g.commits)
+        assertEquals("main +2 -1 ~3 c4", g.label())
+        // git absent → null
+        val without = parseSessions(Json.parseToJsonElement(
+            """[{"sid":{"controller":"~zod","key":"0v3.abcde.fghij"},"host":"~tyr"}]""")).single()
+        assertNull(without.git)
+        // git null → null
+        val nulled = parseSessions(Json.parseToJsonElement(
+            """[{"sid":{"controller":"~zod","key":"0v3.abcde.fghij"},"host":"~tyr","git":null}]""")).single()
+        assertNull(nulled.git)
+    }
+
+    @Test
     fun parseSessionsMalformedReturnsEmpty() {
         assertEquals(emptyList(), parseSessions(Json.parseToJsonElement("""{"nope":1}""")))
     }
