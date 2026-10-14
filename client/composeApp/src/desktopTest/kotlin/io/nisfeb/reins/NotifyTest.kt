@@ -61,6 +61,30 @@ class NotifyTest {
         assertEquals("fix it" to "Wants to use Bash", noticeText(Notice.Permission(a, "Bash"), "fix it"))
         assertEquals("fix it" to "Turn done", noticeText(Notice.TurnDone(a, "turn done"), "fix it"))
         assertEquals("fix it" to "Session failed", noticeText(Notice.Ended(a, "failed"), "fix it"))
+        assertEquals("fix it" to "Needs attention: turn failed",
+            noticeText(Notice.NeedsAttention(a, "turn failed"), "fix it"))
+    }
+
+    @Test
+    fun needsAttentionNotifiesOnlyOnTheFalseToTrueEdge() {
+        fun sum(sid: Sid, reason: String?) =
+            SessionSummary(sid, "~tyr", "claude-code", "/w", "running", 1, needsAttention = reason)
+        // a reason now where there was none: a notice fires, and the seen map carries it
+        val (raised, seen) = io.nisfeb.reins.reins.needsAttentionNotices(
+            emptyMap(), listOf(sum(a, "stuck"), sum(b, null)), null, on)
+        assertEquals(listOf(Notice.NeedsAttention(a, "stuck")), raised)
+        assertEquals(mapOf(a to "stuck"), seen)
+        // still set on the next list: no second notice (it is in the seen map)
+        val (again, _) = io.nisfeb.reins.reins.needsAttentionNotices(seen, listOf(sum(a, "stuck")), null, on)
+        assertEquals(emptyList(), again)
+        // the focused session never notifies
+        val (focusedOut, _) = io.nisfeb.reins.reins.needsAttentionNotices(
+            emptyMap(), listOf(sum(a, "stuck")), a, on)
+        assertEquals(emptyList(), focusedOut)
+        // the pref off: nothing
+        val (off, _) = io.nisfeb.reins.reins.needsAttentionNotices(
+            emptyMap(), listOf(sum(a, "stuck")), null, on.copy(needsAttention = false))
+        assertEquals(emptyList(), off)
     }
 
     @Test

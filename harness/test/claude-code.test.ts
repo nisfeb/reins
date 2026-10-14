@@ -521,6 +521,57 @@ test('the session\'s slash commands go out as one commands block, deduped', asyn
   s.kill?.();
 });
 
+test('a [needs-attention: reason] line is stripped from text and its reason reported', async () => {
+  const q = ({ prompt }: any) => (async function* () {
+    for await (const _m of prompt) {
+      yield { type: 'assistant', message: { content: [{ type: 'text',
+        text: 'before\n[needs-attention: review the migration]\nafter' }] } };
+      return;
+    }
+  })();
+  const s = new ClaudeCodeDriver(accounts, q as any).start(sid, 'claude-code', '/tmp', '{}');
+  const ev = collect(s);
+  s.send('go');
+  await sleep(50);
+  // the tag never reaches the forwarded text
+  const texts = ev.filter(([k, e]) => k === 'output' && JSON.parse(e.content).text !== undefined)
+    .map(([, e]) => JSON.parse(e.content).text);
+  assert.ok(texts.every(t => !t.includes('needs-attention')), 'tag stripped from text');
+  assert.deepEqual(texts, ['before\nafter']);
+  // the reason rides a status event, additively
+  assert.ok(ev.some(([k, e]) => k === 'status' && e.attention === 'review the migration'),
+    'reason reported on a status event');
+  s.kill?.();
+});
+
+test('a needs-attention reason is cleared on the next turn start', async () => {
+  const q = ({ prompt }: any) => (async function* () {
+    let n = 0;
+    for await (const _m of prompt) {
+      if (n++ === 0) {
+        yield { type: 'assistant', message: { content: [{ type: 'text',
+          text: '[needs-attention: stuck]' }] } };
+        yield { type: 'result', subtype: 'success' };
+      } else {
+        // a second turn begins: its first assistant message is the turn start
+        yield { type: 'assistant', message: { content: [{ type: 'text', text: 'ok' }] } };
+        yield { type: 'result', subtype: 'success' };
+      }
+    }
+  })();
+  const s = new ClaudeCodeDriver(accounts, q as any).start(sid, 'claude-code', '/tmp', '{}');
+  const ev = collect(s);
+  s.send('one');
+  await sleep(50);
+  assert.ok(ev.some(([k, e]) => k === 'status' && e.attention === 'stuck'), 'set on the first turn');
+  ev.length = 0;
+  s.send('two');
+  await sleep(50);
+  // the next turn clears it: a status event carries the empty reason
+  assert.ok(ev.some(([k, e]) => k === 'status' && e.attention === ''), 'cleared on the next turn');
+  s.kill?.();
+});
+
 test('a note in the start opts is logged once the session runs', async () => {
   const seen: any[] = [];
   const s = new ClaudeCodeDriver(accounts, fakeQuery(seen) as any).start(sid, 'claude-code', '/tmp',

@@ -109,11 +109,38 @@
     ==
   ;:  weld
     %+  expect-eq
-      !>  `(unit h-event:reins)``[%status [~zod 0v1] %running 'git' `[branch='main' ahead=2 behind=0 dirty=3 commits=1]]
+      !>  `(unit h-event:reins)``[%status [~zod 0v1] %running 'git' `[branch='main' ahead=2 behind=0 dirty=3 commits=1] ~]
       !>  (de-h-event:reins with)
     %+  expect-eq
-      !>  `(unit h-event:reins)``[%status [~zod 0v1] %running 'turn done' ~]
+      !>  `(unit h-event:reins)``[%status [~zod 0v1] %running 'turn done' ~ ~]
       !>  (de-h-event:reins bare)
+  ==
+::  F3: a %status event parses its optional attention reason; absent → ~,
+::  '' (a clear on turn start) → `'', a reason → that reason
+++  test-de-h-event-status-attention
+  =/  mk
+    |=  pairs=(list [@t json])
+    ^-  json
+    :-  %o
+    %-  malt
+    %+  weld
+      ^-  (list [@t json])
+      :~  ['type' [%s 'status']]
+          ['sid' (en-sid:reins [~zod 0v1])]
+          ['status' [%s 'running']]
+          ['detail' [%s 'needs-attention']]
+      ==
+    pairs
+  ;:  weld
+    %+  expect-eq
+      !>  `(unit h-event:reins)``[%status [~zod 0v1] %running 'needs-attention' ~ `'stuck']
+      !>  (de-h-event:reins (mk ~[['attention' [%s 'stuck']]]))
+    %+  expect-eq
+      !>  `(unit h-event:reins)``[%status [~zod 0v1] %running 'needs-attention' ~ `'']
+      !>  (de-h-event:reins (mk ~[['attention' [%s '']]]))
+    %+  expect-eq
+      !>  `(unit h-event:reins)``[%status [~zod 0v1] %running 'needs-attention' ~ ~]
+      !>  (de-h-event:reins (mk ~))
   ==
 ::
 ++  test-de-h-event-hello
@@ -1107,8 +1134,8 @@
     ==
   =/  m=sess-meta:sur  ['proj' 'work' 'auto' '{}' (add ~1970.1.1 ~s250) 'fix it']
   =/  g=git-state:sur  [branch='main' ahead=2 behind=0 dirty=3 commits=1]
-  =/  row  (en-session:reins s `m `[usd=420.000 tokens=15.000] `g)
-  =/  bare  (en-session:reins s ~ ~ ~)
+  =/  row  (en-session:reins s `m `[usd=420.000 tokens=15.000] `g `'review this')
+  =/  bare  (en-session:reins s ~ ~ ~ ~)
   ?>  ?=([%o *] row)
   ?>  ?=([%o *] bare)
   =/  sp  (~(get by p.row) 'spend')
@@ -1117,6 +1144,8 @@
   ?>  ?=([~ %o *] sp-bare)
   =/  gi  (~(get by p.row) 'git')
   ?>  ?=([~ %o *] gi)
+  =/  na  (~(get by p.row) 'needsAttention')
+  ?>  ?=([~ %o *] na)
   ;:  weld
     (expect-eq !>(`[%s 'fix it']) !>((~(get by p.row) 'title')))
     ::  spend rides the row: usd micro-dollars and tokens
@@ -1145,6 +1174,10 @@
     (expect-eq !>(`[%n '1']) !>((~(get by p.u.gi) 'commits')))
     ::  without git the row carries JSON null (an older harness)
     (expect-eq !>(`~) !>((~(get by p.bare) 'git')))
+    ::  F3: a needs-attention reason rides the row as {reason: ...}
+    (expect-eq !>(`[%s 'review this']) !>((~(get by p.u.na) 'reason')))
+    ::  without a reason the row carries JSON null
+    (expect-eq !>(`~) !>((~(get by p.bare) 'needsAttention')))
   ==
 ::  +turn-spend: a {sessionSpend} output block parses to the cumulative
 ::  spend; any other output (an older harness) parses to ~

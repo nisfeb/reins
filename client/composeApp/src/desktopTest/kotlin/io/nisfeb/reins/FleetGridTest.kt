@@ -18,12 +18,22 @@ class FleetGridTest {
         key: String, host: String, status: String = "running", active: Long = 0,
         turn: TurnState? = null, opts: String = "", title: String = "", project: String = "",
         account: String = "", events: Long = 3, spend: SessionSpend = SessionSpend(),
-        git: GitState? = null,
+        git: GitState? = null, needsAttention: String? = null,
     ) = SessionSummary(
         sid = Sid("~zod", key), host = host, agentId = "claude-code", cwd = "/w",
         status = status, events = events, title = title, project = project, account = account,
         opts = opts, active = active, turn = turn, spend = spend, git = git,
+        needsAttention = needsAttention,
     )
+
+    @Test
+    fun rowCarriesNeedsAttention() {
+        // F3: a reason rides the row (drives the loud marker); null when none
+        val row = fleetRows(listOf(s("a", "~tyr", needsAttention = "turn failed"))).single().rows.single()
+        assertEquals("turn failed", row.needsAttention)
+        val bare = fleetRows(listOf(s("b", "~tyr"))).single().rows.single()
+        assertNull(bare.needsAttention)
+    }
 
     @Test
     fun rowCarriesCompactGitLabel() {

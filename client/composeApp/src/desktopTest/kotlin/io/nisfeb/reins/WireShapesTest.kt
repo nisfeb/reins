@@ -297,6 +297,22 @@ class WireShapesTest {
     }
 
     @Test
+    fun parseSessionsNeedsAttentionBothWays() {
+        // F3: a newer desk carries a needsAttention object with a reason
+        val withNa = parseSessions(Json.parseToJsonElement(
+            """[{"sid":{"controller":"~zod","key":"0v3.abcde.fghij"},"host":"~tyr","needsAttention":{"reason":"turn failed"}}]""")).single()
+        assertEquals("turn failed", withNa.needsAttention)
+        // absent → null (an older desk)
+        val without = parseSessions(Json.parseToJsonElement(
+            """[{"sid":{"controller":"~zod","key":"0v3.abcde.fghij"},"host":"~tyr"}]""")).single()
+        assertNull(without.needsAttention)
+        // null → null
+        val nulled = parseSessions(Json.parseToJsonElement(
+            """[{"sid":{"controller":"~zod","key":"0v3.abcde.fghij"},"host":"~tyr","needsAttention":null}]""")).single()
+        assertNull(nulled.needsAttention)
+    }
+
+    @Test
     fun parseSessionsMalformedReturnsEmpty() {
         assertEquals(emptyList(), parseSessions(Json.parseToJsonElement("""{"nope":1}""")))
     }

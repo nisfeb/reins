@@ -417,6 +417,9 @@ fun parseSessions(el: JsonElement): List<SessionSummary> {
                 GitState(branch, it["ahead"].asLong() ?: 0L, it["behind"].asLong() ?: 0L,
                     it["dirty"].asLong() ?: 0L, it["commits"].asLong() ?: 0L)
             },
+            // needsAttention is additive (F3): absent or null on an older desk,
+            // or when nothing is warranted; otherwise an object with a reason
+            needsAttention = o["needsAttention"].obj()?.get("reason").asStr(),
         )
     }
 }

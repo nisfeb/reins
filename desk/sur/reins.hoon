@@ -106,7 +106,7 @@
       [%inventory agents=(list agent-desc)]
       [%output =sid content=@t]
       [%permission-request =sid req-id=@t tool=@t input=@t]
-      [%status =sid status=sess-status detail=@t git=(unit git-state)]
+      [%status =sid status=sess-status detail=@t git=(unit git-state) attention=(unit @t)]
       [%error req-id=@t msg=@t]
       [%report =report]
   ==
