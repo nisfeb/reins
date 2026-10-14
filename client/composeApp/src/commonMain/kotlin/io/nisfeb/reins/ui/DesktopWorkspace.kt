@@ -66,6 +66,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -635,7 +636,7 @@ private fun ResizeDivider(horizontal: Boolean, dragInput: Modifier) {
     val hit = if (horizontal) Modifier.width(RESIZE_HIT.dp).fillMaxHeight()
     else Modifier.height(RESIZE_HIT.dp).fillMaxWidth()
     Box(
-        hit.hoverable(interaction).resizeCursor(horizontal).then(dragInput),
+        hit.testTag(PANE_DIVIDER_TAG).hoverable(interaction).resizeCursor(horizontal).then(dragInput),
         contentAlignment = Alignment.Center,
     ) {
         // the thin visible line down the centre of the band
@@ -657,6 +658,9 @@ private fun ResizeDivider(horizontal: Boolean, dragInput: Modifier) {
         ) { dots() }
     }
 }
+
+/** Test handle for the resize divider's grabbable band. */
+internal const val PANE_DIVIDER_TAG = "pane-divider"
 
 /** Resize handle sizing: grabbable band, visible line, and grip-dot, in dp. */
 private const val RESIZE_HIT = 12f
