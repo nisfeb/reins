@@ -38,7 +38,7 @@ class VersionTest {
         val info = parseDeviceInfo(Json.parseToJsonElement("""
             {"protocol":9,"devices":[{"ship":"~nec","online":true,"harness":"up","health":null,"protocol":8,
               "harnessVersion":{"version":"0.1.9","sha":"def5678","protocol":8}}],
-             "self":{"ship":"~zod","health":null,"protocol":9,"harnessVersion":{"version":"0.2.0","sha":"abc1234","protocol":11}}}
+             "self":{"ship":"~zod","health":null,"protocol":9,"harnessVersion":{"version":"0.2.0","sha":"abc1234","protocol":12}}}
         """))
         assertEquals(9L, info.protocol)
         assertEquals(ok, info.selfHarness)

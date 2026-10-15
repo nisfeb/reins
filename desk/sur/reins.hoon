@@ -26,6 +26,11 @@
       [%inject-turn =sid text=@t images=(list image)]
       ::  stop the current turn and its subagents (v0.2.24); the session stays
       [%interrupt =sid]
+      ::  store a Claude setup-token for an account and verify it (v0.2.34):
+      ::  carries no sid. the token is a secret: forwarded straight to the
+      ::  local harness, never kept in agent state or any scry. an older desk
+      ::  nacks it cleanly
+      [%login account=@t token=@t]
   ==
 ::  client/dojo → own ship, mark %reins-do
 +$  do  [host=ship cmd=command]
@@ -135,11 +140,15 @@
 ::  the ship), tokens the input+output+cacheRead its turns have shown.
 ::  omitted or zero when a harness is too old to report it.
 +$  sess-spend  [usd=@ud tokens=@ud]
+::  a login verification result (v0.2.34): whether the stored setup-token
+::  logged the account in, with a short detail. secret-free: carries no token.
++$  login-result  [account=@t ok=? detail=@t at=@da]
 +$  report
   $%  [%machine machine-report]
       [%projects projects=(list project-info)]
       [%usage account-usage]
       [%spend spend]
+      [%login login-result]
   ==
 ::  project-info and host-report before last (state-3, older desks)
 +$  project-info-3  [name=@t path=@t branch=@t dirty=? ahead=@ud behind=@ud]

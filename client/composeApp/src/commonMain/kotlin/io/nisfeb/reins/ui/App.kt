@@ -749,7 +749,8 @@ private fun LoggedIn(
     }
     @Composable
     fun AccountsContent(embedded: Boolean) {
-        androidx.compose.runtime.LaunchedEffect(Unit) { store.refreshUsage(); store.refreshSessions() }
+        androidx.compose.runtime.LaunchedEffect(Unit) { store.refreshUsage(); store.refreshSessions(); store.refreshLogins() }
+        val logins by store.logins.collectAsState()
         // every machine the client knows: our own plus the reported devices.
         val hosts = (listOf(ourPatp) + devices.map { it.ship }).distinct()
         // each host's Claude accounts (from its inventory), one row per (host, account).
@@ -758,13 +759,14 @@ private fun LoggedIn(
                 AccountRow(id, host, io.nisfeb.reins.reins.accountStatus(
                     id, usage[host],
                     io.nisfeb.reins.reins.accountLoggedOut(id, host, summaries, sessions),
-                ))
+                ), logins[host]?.firstOrNull { it.account == id })
             }
         }
         AccountsScreen(
             accounts = rows,
             nowSec = System.currentTimeMillis() / 1000,
             embedded = embedded,
+            onLogin = { host, account, token -> store.login(host, account, token) },
             onBack = { pop() },
         )
     }

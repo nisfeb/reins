@@ -63,6 +63,9 @@ interface SessionFeed {
     /** Per-machine Claude usage windows + spend (`/x/usage`); none from an older desk. */
     suspend fun usage(): Map<String, DeviceUsage> = emptyMap()
 
+    /** Per-machine login-verification results (`/x/logins`, v0.2.34); none from an older desk. */
+    suspend fun logins(): Map<String, List<LoginResult>> = emptyMap()
+
     /**
      * Harness status + advertised agents. [ship] scopes to a remote harness;
      * null reads our own local inventory. Used by the UI to populate the agent
@@ -854,6 +857,29 @@ class ReinsStore(
 
     fun refreshUsage() {
         scope.launch { runCatching { feed.usage() }.onSuccess { _usage.value = it } }
+    }
+
+    private val _logins = MutableStateFlow<Map<String, List<LoginResult>>>(emptyMap())
+
+    /** Per-machine login-verification results by ship (v0.2.34); the Accounts screen surfaces them. */
+    val logins: StateFlow<Map<String, List<LoginResult>>> = _logins.asStateFlow()
+
+    fun refreshLogins() {
+        scope.launch { runCatching { feed.logins() }.onSuccess { _logins.value = it } }
+    }
+
+    /**
+     * Store a Claude setup-token for [account] on [host] and verify it (v0.2.34).
+     * The token is a secret: it travels straight to the host's harness, is never
+     * kept here, and never logged. The result comes back on `/x/logins`; callers
+     * refresh it (and usage) after. An older desk nacks it, surfaced as a problem.
+     */
+    fun login(host: String, account: String, token: String) {
+        launchPoke("log in $account") {
+            feed.do_(host, login(account, token))
+            // give the harness a moment to verify, then pull the result
+            runCatching { feed.logins() }.onSuccess { _logins.value = it }
+        }
     }
 
     fun refreshInventory(ship: String? = null) {

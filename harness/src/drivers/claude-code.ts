@@ -6,6 +6,7 @@ import { query, type SDKUserMessage, type PermissionResult } from '@anthropic-ai
 import { ALWAYS_OFFER, ANSWERS_OFFER, decodeAnswers, splitAlways, splitAnswers, type Driver, type DriverSession } from '../driver.js';
 import { isEffort, isMode, type AgentDescriptor, type Image, type Sid } from '../envelope.js';
 import type { Account } from '../config.js';
+import { tokenFor } from '../tokens.js';
 import { CapTracker, type SessionSpend } from '../caps.js';
 import { unifiedDiff } from '../diff.js';
 import { Subagents } from '../subagents.js';
@@ -76,7 +77,10 @@ class ClaudeCodeSession implements DriverSession {
   private spend: SessionSpend | null;
 
   constructor(cwd: string, opts: string, private accounts: Account[], private queryFn: QueryFn,
-              private caps: CapTracker | null = null) {
+              private caps: CapTracker | null = null,
+              // looks up an account's stored setup-token (CLAUDE_CODE_OAUTH_TOKEN);
+              // injectable so tests need not touch the real token file
+              private tokenLookup: (account: string) => string | undefined = tokenFor) {
     let parsed: Record<string, unknown> = {};
     try { parsed = JSON.parse(opts); } catch { /* opts optional */ }
     // counted even with no cap set, so a cap set later from the app applies at once
@@ -98,6 +102,9 @@ class ClaudeCodeSession implements DriverSession {
         return;
       }
       const extraEnv = (opts.env && typeof opts.env === 'object') ? opts.env as Record<string, string> : {};
+      // a stored setup-token for this account logs the SDK in headlessly; the
+      // token is a secret, so it rides the env and is never logged or echoed
+      const oauthToken = this.tokenLookup(account.id);
       const mode = this.pendingMode ?? (isMode(opts.permissionMode) ? opts.permissionMode : 'default');
       this.pendingMode = null;
       const model = this.pendingModel ?? (typeof opts.model === 'string' ? opts.model : null);
@@ -115,6 +122,7 @@ class ClaudeCodeSession implements DriverSession {
           permissionMode: mode as 'default',
           // session_state_changed: the CLI's own word that all its turns are over
           env: { ...process.env, ...extraEnv, CLAUDE_CONFIG_DIR: account.configDir,
+                 ...(oauthToken ? { CLAUDE_CODE_OAUTH_TOKEN: oauthToken } : {}),
                  CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' },
           ...(typeof opts.resume === 'string' ? { resume: opts.resume } : {}),
           ...(model && model !== 'default' ? { model } : {}),
@@ -612,7 +620,8 @@ function toolDiff(name: string, input: any): { diff?: string; diffTruncated?: tr
 export class ClaudeCodeDriver implements Driver {
   readonly reportsTurns = true;
   readonly type = 'claude-code';
-  constructor(private accounts: Account[], private queryFn: QueryFn = query, private caps: CapTracker | null = null) {}
+  constructor(private accounts: Account[], private queryFn: QueryFn = query, private caps: CapTracker | null = null,
+              private tokenLookup: (account: string) => string | undefined = tokenFor) {}
   discover(): Promise<AgentDescriptor[]> {
     // the caps and today's spend ride the meta, so clients can show them
     return Promise.resolve([{ id: 'claude-code', type: 'claude-code', name: 'Claude Code',
@@ -620,7 +629,7 @@ export class ClaudeCodeDriver implements Driver {
         ...(this.caps?.enabled ? { caps: this.caps.snapshot() } : {}) }) }]);
   }
   start(_sid: Sid, _agentId: string, cwd: string, opts: string): DriverSession {
-    return new ClaudeCodeSession(cwd, opts, this.accounts, this.queryFn, this.caps);
+    return new ClaudeCodeSession(cwd, opts, this.accounts, this.queryFn, this.caps, this.tokenLookup);
   }
 }
 

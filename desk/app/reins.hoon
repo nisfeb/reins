@@ -340,6 +340,10 @@
 ::  the harness re-raises if still warranted. the derived parts (a failed/killed
 ::  last turn, an undelivered queued message) need no storage at all.
 =|  attention=(map sid:reins @t)
+::  the latest login-verification result per machine and account (v0.2.34),
+::  from a harness %report of kind login. transient: it holds no token and
+::  need not survive a reload (a fresh /login re-reports). /x/logins reads it.
+=|  logins=(map ship (map @t login-result:reins))
 =|  state-12
 =*  state  -
 ^-  agent:gall
@@ -634,6 +638,11 @@
       [%x %usage ~]
     ::  per-ship Claude usage windows + spend, for the providers pane
     ``json+!>((en-usage:lib reports))
+  ::
+      [%x %logins ~]
+    ::  the latest login-verification result per machine and account
+    ::  (v0.2.34); secret-free, never carries a token
+    ``json+!>((en-logins:lib logins))
   ::
       [%x %sessions ~]
     =/  all  (weld ~(tap by hosted) ~(tap by mirrored))
@@ -983,8 +992,17 @@
     ?~  who  `this
     ?+    -.sign  `this
         %fact
-      ?.  =(%reins-report p.cage.sign)  `this
       ?.  (~(has by devices) u.who)  `this  ::  in-flight fact after disallow
+      ::  a /report fact is a host-report, or a %json login-verification
+      ::  result (secret-free): mirror the latter into our logins map
+      ?:  =(%json p.cage.sign)
+        =/  lr  (de-login-fact:lib !<(json q.cage.sign))
+        ?~  lr  `this
+        =/  who-m  -.u.lr
+        =/  res    +.u.lr
+        =/  mine  (~(gut by logins) who-m *(map @t login-result:reins))
+        `this(logins (~(put by logins) who-m (~(put by mine) account.res res)))
+      ?.  =(%reins-report p.cage.sign)  `this
       `this(reports (~(put by reports) u.who !<(host-report:reins q.cage.sign)))
     ::
         %kick
@@ -1066,10 +1084,11 @@
         [%reins *]
       =/  txt  ((soft @t) +.pay)
       ?~  txt  ((slog 'reins: non-cord lick payload' ~) `this)
-      =+  [cards st gs at]=(handle-harness:hc u.txt)
+      =+  [cards st gs at lg]=(handle-harness:hc u.txt)
       =.  state  st
       =.  git-state  gs
       =.  attention  at
+      =.  logins  lg
       [cards this]
     ==
   ?:  ?=([%timeout @ ~] wire)
@@ -1325,14 +1344,14 @@
 ::
 ++  handle-harness
   |=  txt=@t
-  ^-  [(list card) _state _git-state _attention]
+  ^-  [(list card) _state _git-state _attention _logins]
   =/  env  (de-env:lib txt)
-  ?~  env  ((slog 'reins: bad harness envelope' ~) [~ state git-state attention])
+  ?~  env  ((slog 'reins: bad harness envelope' ~) [~ state git-state attention logins])
   ?.  =(1 v.u.env)
-    ((slog 'reins: unsupported envelope version' ~) [~ state git-state attention])
-  ?.  =('event' kind.u.env)  [~ state git-state attention]
+    ((slog 'reins: unsupported envelope version' ~) [~ state git-state attention logins])
+  ?.  =('event' kind.u.env)  [~ state git-state attention logins]
   =/  hev  (de-h-event:lib body.u.env)
-  ?~  hev  ((slog 'reins: bad harness event' ~) [~ state git-state attention])
+  ?~  hev  ((slog 'reins: bad harness event' ~) [~ state git-state attention logins])
   ::  F2: a %status event may carry the cwd git state; record it transiently
   ::  keyed by sid, but only for a session we host. an older harness omits it
   =?  git-state  ?=([%status *] u.hev)
@@ -1400,6 +1419,9 @@
     ((slog leaf+"reins: harness error {(trip msg.u.hev)}" ~) `state)
   ::
       %report
+    ::  a login-verification result is handled outside this =^ block (it
+    ::  updates the transient logins map, not state); nothing to do here
+    ?:  ?=(%login -.report.u.hev)  `state
     =.  own  (apply-report:lib own report.u.hev now.bowl)
     =/  hl  (health-of:lib body.u.env now.bowl)
     =?  health  ?=(^ hl)  (~(put by health) our.bowl u.hl)
@@ -1410,7 +1432,17 @@
     ?~  hl  ~
     [%give %fact ~[/health] %reins-health !>(u.hl)]~
     ==
-  [cards state git-state attention]
+  ::  a login-verification result: fold it into the transient logins map for
+  ::  our own machine and fact it on /report (controllers mirror it), so the
+  ::  Accounts screen sees it right after a /login. the result holds no token.
+  ?.  ?=([%report %login *] u.hev)
+    [cards state git-state attention logins]
+  =/  lr=login-result:reins  +.report.u.hev(at now.bowl)
+  =/  mine  (~(gut by logins) our.bowl *(map @t login-result:reins))
+  =.  logins  (~(put by logins) our.bowl (~(put by mine) account.lr lr))
+  =/  fact=card
+    [%give %fact ~[/report] %json !>((en-login-fact:lib our.bowl lr))]
+  [(snoc cards fact) state git-state attention logins]
 ::  +handle-admin: local admin poke — controller-side cluster management
 ::
 ++  handle-admin
@@ -1610,6 +1642,13 @@
 ++  handle-command
   |=  [from=ship cmd=command:reins]
   ^-  (quip card _state)
+  ::  login carries no sid: forward the setup-token straight to the local
+  ::  harness over lick. the token is a secret: never stored in state, never
+  ::  scried, never logged. the harness verifies it and reports the result.
+  ?:  ?=(%login -.cmd)
+    ?.  ?=(%up harness)
+      ~|  %harness-down  !!
+    [[(spit-req (en-harness-req:lib cmd)) ~] state]
   =/  s=sid:reins
     ?-  -.cmd
       %start-session      sid.cmd
@@ -1668,6 +1707,12 @@
   |=  d=do:reins
   ^-  (quip card _state)
   ?:  ?=(%forget-session -.cmd.d)  (forget-do host.d sid.cmd.d)
+  ::  login has no session: handle locally, or poke the host (fire and forget;
+  ::  its result comes back as a fact on the host's /report)
+  ?:  ?=(%login -.cmd.d)
+    ?:  =(host.d our.bowl)  (handle-command our.bowl cmd.d)
+    :_  state
+    [%pass /login %agent [host.d %reins] %poke %reins-command !>(cmd.d)]~
   ?:  =(host.d our.bowl)
     (handle-command our.bowl cmd.d)        ::  local machine: host directly
   ::  remote: mirror bookkeeping + subscribe-then-poke + timeout

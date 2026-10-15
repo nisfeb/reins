@@ -46,6 +46,14 @@ data class SpendInfo(val today: Long, val cap: Long, val remaining: Long?)
 data class DeviceUsage(val accounts: List<AccountUsage>, val spend: SpendInfo?)
 
 /**
+ * A login-verification result the harness reported after a `/login` (v0.2.34),
+ * from `/x/logins`: [account] the account id, [ok] whether its stored
+ * setup-token logged it in, [detail] a short human reason, [at] unix seconds.
+ * Secret-free: never carries the token.
+ */
+data class LoginResult(val account: String, val ok: Boolean, val detail: String, val at: Long)
+
+/**
  * A device the controller can reach. From `/x/devices`; [health] null until
  * it reports, [protocol] (its desk's) and [harnessVersion] null until known
  * or from an older desk.

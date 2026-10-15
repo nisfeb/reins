@@ -1053,6 +1053,10 @@
     %+  expect-eq:test
       !>  `command:sur`[%end-session s-sid]
       !>  (vale [%end-session s-sid])
+    ::  login (v0.2.34): a sidless command the mark accepts
+    %+  expect-eq:test
+      !>  `command:sur`[%login 'work' 'sk-ant-oat-xyz']
+      !>  (vale [%login 'work' 'sk-ant-oat-xyz'])
     (expect-eq:test !>(%.n) !>(-:(mule |.((vale 42)))))
   ==
 ++  test-do-mark-default-sample-validates

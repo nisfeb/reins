@@ -165,6 +165,60 @@ test('hello after reconnect lists live sessions', async () => {
 
 import { stub } from './fleet-stub.js';
 import { loadConfig } from '../src/config.js';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { loadTokens, storeToken } from '../src/tokens.js';
+
+// a fast login verifier stub: stores the token (as the real one does) and
+// returns a fixed verdict, so the test never runs the bundled binary
+function fakeLogin(ok: boolean) {
+  return async (account: string, token: string, _configDir: string, o: any) => {
+    storeToken(account, token, o.path);
+    return { account, loggedIn: ok, detail: ok ? 'logged in' : 'still logged out' };
+  };
+}
+
+test('a login request stores the account token (0600) and reports a login result', async () => {
+  const cfgDir = mkdtempSync(join(tmpdir(), 'reins-h-login-'));
+  const cfgPath = join(cfgDir, 'harness.json');
+  const cfg = { ...loadConfig('/nonexistent'), accounts: [{ id: 'work', configDir: cfgDir }] };
+  const ship = new FakeShip();
+  await ship.listen();
+  const harness = new Harness(ship.sockPath, [new EchoDriver()], { reconnectMs: 50, cfg, cfgPath, loginFn: fakeLogin(true) });
+  await harness.start();
+  await sleep(150);
+  ship.sendReq('r1', { action: 'login', account: 'work', token: 'sk-ant-oat-secret' } as any);
+  await sleep(150);
+  // the token landed in account-tokens.json beside harness.json
+  assert.deepEqual(loadTokens(join(cfgDir, 'account-tokens.json')), { work: 'sk-ant-oat-secret' });
+  // a login report came back, naming the account, with the verdict
+  const rep = events(ship).find(e => e.type === 'report' && e.kind === 'login');
+  assert.ok(rep, 'a login report was emitted');
+  assert.equal(rep.body.account, 'work');
+  assert.equal(rep.body.loggedIn, true);
+  // the report body never carries the token
+  assert.equal(JSON.stringify(rep.body).includes('sk-ant-oat-secret'), false);
+  await harness.stop(); await ship.close();
+});
+
+test('a login for an unknown account reports logged out and stores nothing', async () => {
+  const cfgDir = mkdtempSync(join(tmpdir(), 'reins-h-login2-'));
+  const cfgPath = join(cfgDir, 'harness.json');
+  const cfg = { ...loadConfig('/nonexistent'), accounts: [{ id: 'work', configDir: cfgDir }] };
+  const ship = new FakeShip();
+  await ship.listen();
+  // loginFn would never be reached for an unknown account; still inject it
+  const harness = new Harness(ship.sockPath, [new EchoDriver()], { reconnectMs: 50, cfg, cfgPath, loginFn: fakeLogin(true) });
+  await harness.start();
+  await sleep(150);
+  ship.sendReq('r1', { action: 'login', account: 'ghost', token: 'sk' } as any);
+  await sleep(150);
+  const rep = events(ship).find(e => e.type === 'report' && e.kind === 'login');
+  assert.ok(rep);
+  assert.equal(rep.body.loggedIn, false);
+  assert.deepEqual(loadTokens(join(cfgDir, 'account-tokens.json')), {});
+  await harness.stop(); await ship.close();
+});
 
 test('a project with a fleet set gets a claim, a note, and a release', async () => {
   const s = stub();

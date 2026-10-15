@@ -15,6 +15,9 @@ import { UpdateSession, UPDATE_AGENT, type UpdateSessionDeps } from './update.js
 import { KeptSessions } from './persist.js';
 import { HANDOFF_AGENTS, handoffSession } from './handoff.js';
 import { HARNESS_CONFIG_AGENT, HARNESS_CONFIG_DESCRIPTOR, HarnessConfigSession, type Section } from './harness-config.js';
+import { loginAndVerify } from './login.js';
+import { tokenPath } from './tokens.js';
+import { DEFAULT_PATH } from './config.js';
 import type { ConfigSections } from './config.js';
 import type { CapTracker } from './caps.js';
 import type { BackupsDriver } from './backups.js';
@@ -63,10 +66,15 @@ export class Harness {
   // the Claude cost caps the app's harness settings change in place
   private caps: CapTracker | null;
 
+  // the account-login verifier; injectable so tests need not run the real
+  // bundled claude binary (slow, non-deterministic). Defaults to loginAndVerify.
+  private loginFn: typeof loginAndVerify;
   constructor(sockPath: string, private drivers: Driver[],
               opts: { reconnectMs?: number; cfg?: Config; cfgPath?: string; pier?: string;
                       update?: Partial<UpdateSessionDeps>; stateFile?: string; legacyStateFile?: string;
-                      turnQuietMs?: number; caps?: CapTracker | null } = {}) {
+                      turnQuietMs?: number; caps?: CapTracker | null;
+                      loginFn?: typeof loginAndVerify } = {}) {
+    this.loginFn = opts.loginFn ?? loginAndVerify;
     this.caps = opts.caps ?? null;
     this.quietMs = opts.turnQuietMs ?? TURN_QUIET_MS;
     this.cfgPath = opts.cfgPath;
@@ -245,6 +253,9 @@ export class Harness {
   }
 
   private dispatch(id: string, req: ShipRequest): void {
+    // login carries no sid: store the account's setup-token and verify it,
+    // off the sid-keyed path. Never logs the token (loginAndVerify redacts).
+    if (req.action === 'login') { void this.handleLogin(req.account, req.token); return; }
     const key = sidKey(req.sid);
     try {
       switch (req.action) {
@@ -379,6 +390,23 @@ export class Harness {
       // a throwing driver must not take down the daemon
       this.error(id, String(err));
     }
+  }
+
+  // Store a Claude setup-token for [account] and verify it, then report the
+  // result (kind 'login') so the client can show success or failure. The
+  // token is a secret: it is never logged here, and loginAndVerify redacts it
+  // from any error. An unknown account still stores nothing and reports out.
+  private async handleLogin(account: string, token: string): Promise<void> {
+    const acct = this.accounts.find(a => a.id === account);
+    if (!acct) {
+      this.client.sendEvent({ type: 'report', kind: 'login',
+        body: { account, loggedIn: false, detail: `unknown account ${account}` } });
+      return;
+    }
+    const path = tokenPath(this.cfgPath ?? DEFAULT_PATH);
+    const result = await this.loginFn(account, token, acct.configDir, { path });
+    this.client.sendEvent({ type: 'report', kind: 'login' as any,
+      body: { account: result.account, loggedIn: result.loggedIn, detail: result.detail } });
   }
 
   /**

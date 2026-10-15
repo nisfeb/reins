@@ -9,6 +9,9 @@ client/local.properties
 
 # local MCP server config — holds a ship auth cookie, do not commit
 .mcp.json
+
+# per-account Claude setup-tokens (a secret), never commit
+account-tokens.json
 client/dist/
 client/composeApp/src/desktopMain/resources/icon.icns
 client/.kotlin/

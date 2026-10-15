@@ -1482,4 +1482,44 @@
     %+  expect-eq  !>(`(unit [task-id:sur task-result:sur])`~)
     !>((de-result-fact:reins (pairs:enjs:format ~[['type' s+'snapshot']])))
   ==
+::  login (v0.2.34): a {action:login, account, token} command parses, with no
+::  sid, and carries the token straight through to a harness request. the
+::  token is secret but the codec is pure: it just copies it.
+++  test-de-command-login
+  =/  jon=json
+    %-  pairs:enjs:format
+    :~  ['action' s+'login']  ['account' s+'work']  ['token' s+'sk-ant-oat-xyz']
+    ==
+  ;:  weld
+    %+  expect-eq  !>(`(unit command:sur)``[%login 'work' 'sk-ant-oat-xyz'])
+    !>  (de-command:reins jon)
+  ::  a login missing its token does not parse
+    %+  expect-eq  !>(`(unit command:sur)`~)
+    !>  (de-command:reins (pairs:enjs:format ~[['action' s+'login'] ['account' s+'work']]))
+  ==
+++  test-en-harness-req-login
+  =/  req  (en-harness-req:reins [%login 'work' 'sk-ant-oat-xyz'])
+  %+  expect-eq  !>  %-  pairs:enjs:format
+      :~  ['action' s+'login']  ['account' s+'work']  ['token' s+'sk-ant-oat-xyz']
+      ==
+  !>  req
+::  a login-verification report parses to a result (at is set by the app, 0 here)
+++  test-de-report-login
+  =/  body=json
+    (pairs:enjs:format ~[['account' s+'work'] ['loggedIn' b+&] ['detail' s+'ok']])
+  %+  expect-eq  !>(`report:sur`[%login 'work' & 'ok' *@da])
+  !>  (need (de-report:reins 'login' body))
+::  the /report login fact round-trips: the ship rides along, the token never
+++  test-login-fact-round-trips
+  =/  l=login-result:sur  ['work' & 'verified' (unix-da:reins 1.800.000.000)]
+  ;:  weld
+    %+  expect-eq  !>(`(unit [ship login-result:sur])``[~zod l])
+    !>  (de-login-fact:reins (en-login-fact:reins ~zod l))
+  ::  a logged-out result round-trips too
+    %+  expect-eq  !>(`(unit [ship login-result:sur])``[~nec l(ok |)])
+    !>  (de-login-fact:reins (en-login-fact:reins ~nec l(ok |)))
+  ::  any other json yields ~
+    %+  expect-eq  !>(`(unit [ship login-result:sur])`~)
+    !>  (de-login-fact:reins (pairs:enjs:format ~[['type' s+'snapshot']]))
+  ==
 --

@@ -14,7 +14,7 @@
 ::  ship <-> harness or ship <-> client protocol. a harness reports the one
 ::  it expects; the client compares both with its own.
 ::
-++  protocol  11
+++  protocol  12
 ::
 ++  en-env
   |=  [id=@t kind=@t body=json]
@@ -322,6 +322,12 @@
         ['mode' [%s mode.cmd]]
     ==
   ::
+      %login
+    :~  ['action' [%s 'login']]
+        ['account' [%s account.cmd]]
+        ['token' [%s token.cmd]]
+    ==
+  ::
       %forget-session
     ~|  %not-a-harness-request  !!
   ::
@@ -416,6 +422,13 @@
   =/  m  p.jon
   =/  act  (so-at m 'action')
   ?~  act  ~
+  ::  login carries no sid: a setup-token for an account, verified by the
+  ::  host's harness. kept out of here beyond passing it straight through.
+  ?:  =(%'login' u.act)
+    =/  ac  (so-at m 'account')
+    =/  tk  (so-at m 'token')
+    ?:  |(?=(~ ac) ?=(~ tk))  ~
+    `[%login u.ac u.tk]
   =/  s  (de-sid (fall (~(get by m) 'sid') ~))
   ?~  s  ~
   ?+    u.act  ~
@@ -723,7 +736,22 @@
   ::
       %'spend'
     (bind (de-spend body) |=(s=spend:reins [%spend s]))
+  ::
+      %'login'
+    (bind (de-login-result body) |=(l=login-result:reins [%login l]))
   ==
+::  +de-login-result: a login-verification report body {account, loggedIn,
+::  detail}; the detail is clamped and never a token (the harness redacts)
+::
+++  de-login-result
+  |=  jon=json
+  ^-  (unit login-result:reins)
+  ?.  ?=([%o *] jon)  ~
+  =/  ac  (so-at p.jon 'account')
+  =/  ok  (bo-at p.jon 'loggedIn')
+  ?:  |(?=(~ ac) ?=(~ ok))  ~
+  ::  at is set by the app from now when the report lands
+  `[(need ac) (need ok) (fall (so-at p.jon 'detail') '') *@da]
 ::  +de-health: a machine report body's health fields (load1 is the
 ::  1-minute load x100, as the report sends it); ~ from a harness
 ::  older than v0.2.0, which sends none of them
@@ -885,6 +913,64 @@
           ['remaining' ?~(remaining.u.spend.r ~ (numb:enjs:format u.remaining.u.spend.r))]
       ==
   ==
+::  +en-login-result: one login-verification result as JSON (secret-free)
+::
+++  en-login-result
+  |=  l=login-result:reins
+  ^-  json
+  %-  pairs:enjs:format
+  :~  ['account' s+account.l]
+      ['ok' b+ok.l]
+      ['detail' s+detail.l]
+      ['at' (numb:enjs:format (da-unix at.l))]
+  ==
+::  +en-login-fact: a login-verification result as the /report %json fact,
+::  {"type":"login","ship":...,"result":{...}}; an older client ignores it
+::
+++  en-login-fact
+  |=  [who=ship l=login-result:reins]
+  ^-  json
+  %-  pairs:enjs:format
+  :~  ['type' s+'login']
+      ['ship' s+(scot %p who)]
+      ['result' (en-login-result l)]
+  ==
+::  +de-login-fact: the same back; ~ for any other json. the ship rides the
+::  object so a controller knows which machine the result is for
+::
+++  de-login-fact
+  |=  jon=json
+  ^-  (unit [ship login-result:reins])
+  ?.  ?=([%o *] jon)  ~
+  ?.  =(`'login' (so-at p.jon 'type'))  ~
+  =/  sh  (biff (so-at p.jon 'ship') (cury slaw %p))
+  =/  r  (~(get by p.jon) 'result')
+  ?.  &(?=(^ sh) ?=([~ %o *] r))  ~
+  =/  m  p.u.r
+  =/  ac  (so-at m 'account')
+  =/  ok  (bo-at m 'ok')
+  =/  at  (nu-at m 'at')
+  ?:  |(?=(~ ac) ?=(~ ok) ?=(~ at))  ~
+  `[u.sh [u.ac u.ok (fall (so-at m 'detail') '') (unix-da u.at)]]
+::  +en-logins: /x/logins body. the latest login-verification result per
+::  machine and account, so the Accounts screen can show an account logged in
+::  or still out right after a /login. transient: never holds a token.
+::
+++  en-logins
+  |=  logins=(map ship (map @t login-result:reins))
+  ^-  json
+  :-  %o
+  %-  ~(gas by *(map @t json))
+  %+  murn  ~(tap by logins)
+  |=  [s=ship m=(map @t login-result:reins)]
+  ^-  (unit [@t json])
+  ?:  =(0 ~(wyt by m))  ~
+  :-  ~
+  :-  (scot %p s)
+  ^-  json
+  :-  %a
+  %+  turn  ~(val by m)
+  en-login-result
 ::
 ++  load-text
   |=  l=@ud
@@ -902,6 +988,10 @@
     %projects  hr(projects projects.r)
     %usage     hr(usage (~(put by usage.hr) account.r +.r))
     %spend     hr(spend `+.r)
+    ::  a login-verification result is transient (it holds no token and need
+    ::  not survive a reload): the app folds it into its own map and facts it,
+    ::  never into the saved host-report
+    %login     hr
   ==
 ::  fleet dispatch: scoring. pure; the agent passes hosts whose harness is up.
 ::

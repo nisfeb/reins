@@ -1,0 +1,64 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { loginAndVerify } from '../src/login.js';
+import { loadTokens } from '../src/tokens.js';
+
+const dir = () => mkdtempSync(join(tmpdir(), 'reins-login-'));
+
+// a stubbed `claude auth status --json` run: records what it was called with
+function fakeRun(stdout: string, calls: any[] = []) {
+  return async (cmd: string, args: string[], opts: any) => { calls.push({ cmd, args, opts }); return { stdout }; };
+}
+
+test('loginAndVerify stores the token (0600 file) and parses loggedIn true', async () => {
+  const d = dir(), p = join(d, 'account-tokens.json');
+  const calls: any[] = [];
+  const run = fakeRun(JSON.stringify({ loggedIn: true, authMethod: 'oauth' }), calls);
+  const r = await loginAndVerify('work', 'sk-ant-oat-xyz', '/c/work', { run, binary: '/fake/claude', path: p });
+  assert.equal(r.loggedIn, true);
+  assert.equal(r.account, 'work');
+  // the token was stored
+  assert.deepEqual(loadTokens(p), { work: 'sk-ant-oat-xyz' });
+  // verification got the account's config dir and the token in the env, never argv
+  assert.deepEqual(calls[0].args, ['auth', 'status', '--json']);
+  assert.equal(calls[0].opts.env.CLAUDE_CONFIG_DIR, '/c/work');
+  assert.equal(calls[0].opts.env.CLAUDE_CODE_OAUTH_TOKEN, 'sk-ant-oat-xyz');
+  assert.equal(calls[0].args.join(' ').includes('sk-ant-oat-xyz'), false);
+});
+
+test('loginAndVerify parses loggedIn false as still logged out', async () => {
+  const d = dir(), p = join(d, 'account-tokens.json');
+  const run = fakeRun(JSON.stringify({ loggedIn: false }));
+  const r = await loginAndVerify('work', 'bad-token', '/c/work', { run, binary: '/fake/claude', path: p });
+  assert.equal(r.loggedIn, false);
+  assert.match(r.detail, /logged out/);
+  // the token is still stored (the user may fix it elsewhere); only the verdict is false
+  assert.deepEqual(loadTokens(p), { work: 'bad-token' });
+});
+
+test('a verify failure redacts the token from the error detail', async () => {
+  const d = dir(), p = join(d, 'account-tokens.json');
+  const run = async () => { throw new Error('boom with sk-ant-oat-leak in it'); };
+  const r = await loginAndVerify('work', 'sk-ant-oat-leak', '/c/work', { run, binary: '/fake/claude', path: p });
+  assert.equal(r.loggedIn, false);
+  assert.equal(r.detail.includes('sk-ant-oat-leak'), false);
+  assert.match(r.detail, /\[redacted\]/);
+});
+
+test('no bundled binary reports unverified but still stored', async () => {
+  const d = dir(), p = join(d, 'account-tokens.json');
+  const r = await loginAndVerify('work', 'tok', '/c/work', { binary: null, path: p });
+  assert.equal(r.loggedIn, false);
+  assert.match(r.detail, /unverified/);
+  assert.deepEqual(loadTokens(p), { work: 'tok' });
+});
+
+test('a non-zero exit whose stdout still says loggedIn true counts as logged in', async () => {
+  const d = dir(), p = join(d, 'account-tokens.json');
+  const run = async () => { const e: any = new Error('exit 1'); e.stdout = JSON.stringify({ loggedIn: true }); throw e; };
+  const r = await loginAndVerify('work', 'tok', '/c/work', { run, binary: '/fake/claude', path: p });
+  assert.equal(r.loggedIn, true);
+});

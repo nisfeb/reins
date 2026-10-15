@@ -39,6 +39,22 @@ test('account picks CLAUDE_CONFIG_DIR; usage and session id are emitted', async 
   assert.ok(ev.some(([k, e]) => k === 'output' && e.content.includes('got PRE\\n\\nhi')));
 });
 
+test('a stored setup-token rides CLAUDE_CODE_OAUTH_TOKEN; none omits it', async () => {
+  const seen: any[] = [];
+  // a lookup that only has a token for 'work'
+  const lookup = (a: string) => (a === 'work' ? 'sk-ant-oat-secret' : undefined);
+  const d = new ClaudeCodeDriver(accounts, fakeQuery(seen) as any, null, lookup);
+  d.start(sid, 'claude-code', '/tmp', JSON.stringify({ account: 'work' }));
+  await sleep(20);
+  assert.equal(seen[0].env.CLAUDE_CODE_OAUTH_TOKEN, 'sk-ant-oat-secret');
+  // an account with no stored token leaves the var off entirely
+  const seen2: any[] = [];
+  const d2 = new ClaudeCodeDriver(accounts, fakeQuery(seen2) as any, null, lookup);
+  d2.start(sid, 'claude-code', '/tmp', JSON.stringify({ account: 'personal' }));
+  await sleep(20);
+  assert.equal('CLAUDE_CODE_OAUTH_TOKEN' in seen2[0].env, false);
+});
+
 test('no account means the first; resume is passed through', async () => {
   const seen: any[] = [];
   const d = new ClaudeCodeDriver(accounts, fakeQuery(seen) as any);

@@ -1,0 +1,66 @@
+// Account login: store a Claude setup-token and verify it by running the
+// bundled `claude auth status --json`. A token is a SECRET: it is passed to
+// the verify step through the env, never on the command line, never logged,
+// and redacted from any error text we surface.
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { HARNESS_DIR } from './version.js';
+import { runFile, type Run } from './reports.js';
+import { storeToken, tokenPath } from './tokens.js';
+
+// The bundled Claude CLI, preferring the glibc build and falling back to the
+// musl one; the directory name holds the SDK version, so it is resolved
+// relative to the harness rather than hard-coded.
+const SDK_PKGS = [
+  '@anthropic-ai/claude-agent-sdk-linux-x64/claude',
+  '@anthropic-ai/claude-agent-sdk-linux-x64-musl/claude',
+];
+export function claudeBinary(dir: string = HARNESS_DIR): string | null {
+  for (const rel of SDK_PKGS) {
+    const p = join(dir, 'node_modules', rel);
+    if (existsSync(p)) return p;
+  }
+  return null;
+}
+
+export interface LoginResult { account: string; loggedIn: boolean; detail: string }
+
+// Redact anything that looks like the token from a message, so an error that
+// echoes the env or argv can never leak it.
+function redact(msg: string, token: string): string {
+  return token ? msg.split(token).join('[redacted]') : msg;
+}
+
+// Store [token] for [account], then verify it with `claude auth status --json`
+// under this account's CLAUDE_CONFIG_DIR and the token in the env. Parses the
+// JSON's `loggedIn`. Never throws and never logs the token.
+export async function loginAndVerify(
+  account: string, token: string, configDir: string,
+  opts: { run?: Run; binary?: string | null; path?: string } = {},
+): Promise<LoginResult> {
+  try { storeToken(account, token, opts.path ?? tokenPath()); }
+  catch (e) { return { account, loggedIn: false, detail: `could not store token: ${redact(String(e), token)}` }; }
+
+  const bin = opts.binary !== undefined ? opts.binary : claudeBinary();
+  if (!bin) return { account, loggedIn: false, detail: 'no bundled claude binary found; token stored, unverified' };
+
+  const run = opts.run ?? runFile;
+  try {
+    const { stdout } = await run(bin, ['auth', 'status', '--json'], {
+      timeout: 30_000,
+      env: { ...process.env, CLAUDE_CONFIG_DIR: configDir, CLAUDE_CODE_OAUTH_TOKEN: token },
+    });
+    const parsed = JSON.parse(stdout) as { loggedIn?: unknown; authMethod?: unknown };
+    const loggedIn = parsed.loggedIn === true;
+    const method = typeof parsed.authMethod === 'string' ? parsed.authMethod : '';
+    return { account, loggedIn, detail: loggedIn ? (method || 'logged in') : 'still logged out' };
+  } catch (e: any) {
+    // a non-zero exit carries stdout on e.stdout; try to parse it before failing
+    const out = typeof e?.stdout === 'string' ? e.stdout : '';
+    try {
+      const parsed = JSON.parse(out) as { loggedIn?: unknown };
+      if (parsed.loggedIn === true) return { account, loggedIn: true, detail: 'logged in' };
+    } catch { /* not JSON */ }
+    return { account, loggedIn: false, detail: `verify failed: ${redact(String(e?.message ?? e), token)}` };
+  }
+}

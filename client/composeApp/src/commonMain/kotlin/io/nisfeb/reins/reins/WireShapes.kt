@@ -89,6 +89,17 @@ fun setTitle(sid: Sid, title: String): JsonObject = buildJsonObject {
     put("title", title)
 }
 
+/**
+ * `{"action":"login","account":…,"token":…}` (v0.2.34): store a Claude
+ * setup-token for an account and verify it. Carries no sid. The token is a
+ * secret, forwarded straight to the host's harness; an older desk nacks it.
+ */
+fun login(account: String, token: String): JsonObject = buildJsonObject {
+    put("action", "login")
+    put("account", account)
+    put("token", token)
+}
+
 // ---------------------------------------------------------------------------
 // Builders — reins-task-do
 // ---------------------------------------------------------------------------
@@ -348,6 +359,24 @@ private fun parseDeviceUsage(el: JsonElement?): DeviceUsage {
     }
     return DeviceUsage(accounts, spend)
 }
+
+/**
+ * `/x/logins`: per-ship login-verification results (v0.2.34), keyed by ship,
+ * each an array of {account, ok, detail, at}. Malformed entries are dropped.
+ * Secret-free: no token is ever on the wire.
+ */
+fun parseLoginsAll(el: JsonElement): Map<String, List<LoginResult>> =
+    el.obj().orEmpty().mapValues { (_, v) ->
+        v.arr().orEmpty().mapNotNull { r ->
+            val o = r.obj() ?: return@mapNotNull null
+            LoginResult(
+                o["account"].asStr() ?: return@mapNotNull null,
+                o["ok"].asBool() == true,
+                o["detail"].asStr() ?: "",
+                o["at"].asLong() ?: 0,
+            )
+        }
+    }
 
 /** A harness version object; null when missing, null or malformed. */
 fun parseHarnessVersion(el: JsonElement?): HarnessVersion? {

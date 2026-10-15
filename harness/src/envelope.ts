@@ -16,7 +16,10 @@ export type ShipRequest =
   | { action: 'permission'; sid: Sid; reqId: string; verdict: 'allow' | 'deny' }
   | { action: 'kill'; sid: Sid }
   | { action: 'interrupt'; sid: Sid }
-  | { action: 'mode'; sid: Sid; mode: string };
+  | { action: 'mode'; sid: Sid; mode: string }
+  // store a Claude setup-token for an account and verify it (v0.2.34). No
+  // sid: it targets no session. The token is a secret, never logged.
+  | { action: 'login'; account: string; token: string };
 
 // the permission modes reins offers (never bypassPermissions or dontAsk)
 export const MODES = ['default', 'auto', 'acceptEdits', 'plan'] as const;
@@ -45,7 +48,9 @@ export type HarnessEvent =
       git?: { branch: string; ahead: number; behind: number; dirty: number; commits: number };
       attention?: string }
   | { type: 'error'; reqId: string; msg: string }
-  | { type: 'report'; kind: 'machine' | 'projects' | 'usage' | 'spend'; body: unknown };
+  // login (v0.2.34): a login-verification result {account, loggedIn, detail};
+  // secret-free (no token). An older desk ignores an unknown report kind.
+  | { type: 'report'; kind: 'machine' | 'projects' | 'usage' | 'spend' | 'login'; body: unknown };
 
 export type Decoded =
   | { id: string; req: ShipRequest }
@@ -71,6 +76,11 @@ function parseImages(x: unknown): Image[] {
 function parseReq(body: unknown): ShipRequest | null {
   if (!body || typeof body !== 'object') return null;
   const b = body as Record<string, unknown>;
+  // login carries no sid: an account id and its setup-token
+  if (b.action === 'login') {
+    if (typeof b.account !== 'string' || typeof b.token !== 'string') return null;
+    return { action: 'login', account: b.account, token: b.token };
+  }
   if (!isSid(b.sid)) return null;
   // rebuild the sid so extra fields from the wire don't leak into events we echo back
   const sid: Sid = { controller: b.sid.controller, key: b.sid.key };
