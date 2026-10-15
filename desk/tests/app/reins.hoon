@@ -611,6 +611,22 @@
   ;<  sav=vase         bind:m  get-save
   =/  nb  (saved-binding sav)
   (ex-equal !>(?&(?=(^ nb) !=(`s-sid nb))) !>(&))
+::  a task bound to a LOCAL session that is gone from `hosted` entirely (the
+::  operator forgot it) must re-mint, not crash. before the fix this sent a
+::  turn to the missing sid → %no-such-session, rolling back the tick-wake and
+::  dropping the recurring timer (all scheduling silently died).
+++  test-tick-remints-forgotten-local-session
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  =/  s  (state-with %up)                       ::  hosted empty, task-host ~zod
+  =/  s  s(tasks (~(put by tasks.s) `@uv`0v1 bound-task))  ::  bound to absent s-sid
+  ;<  *                bind:m  (do-load reins-agent `!>(s))
+  ;<  caz=(list card)  bind:m  (do-arvo /tick [%behn %wake ~])
+  ;<  ~                bind:m  (ex-equal !>((drove caz)) !>(&))
+  ;<  sav=vase         bind:m  get-save
+  =/  nb  (saved-binding sav)
+  (ex-equal !>(?&(?=(^ nb) !=(`s-sid nb))) !>(&))
 ::  contrast: bound to a local session that is still %running → same sid kept
 ::  (nudge, not re-mint).
 ++  test-tick-keeps-running-local-session

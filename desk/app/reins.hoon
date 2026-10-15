@@ -999,6 +999,9 @@
         =/  lr  (de-login-fact:lib !<(json q.cage.sign))
         ?~  lr  `this
         =/  who-m  -.u.lr
+        ::  a device reports only its own login result; it may not assert another
+        ::  ship's into our Accounts view
+        ?.  =(who-m u.who)  `this
         =/  res    +.u.lr
         =/  mine  (~(gut by logins) who-m *(map @t login-result:reins))
         `this(logins (~(put by logins) who-m (~(put by mine) account.res res)))
@@ -2263,6 +2266,9 @@
   ^-  (quip card _state)
   ?-    -.act
       %add
+    ::  host only: the authoritative list and its loop live here, so a non-host
+    ::  must not accrue stray tasks
+    ?.  =(task-host `our.bowl)  ~|('reins: not the task host' !!)
     ::  a task's item and nudges are prompts: never commands for a shell
     ?:  =(%shell agent.assignee.act)  ~|('reins: a task may not use the shell' !!)
     =/  id=task-id:reins  (sham [eny.bowl now.bowl project.act item.act])
@@ -2282,6 +2288,7 @@
     [(emit-task [%snapshot new])]~
   ::
       %set-status
+    ?.  =(task-host `our.bowl)  ~|('reins: not the task host' !!)
     =/  cur  (~(get by tasks) id.act)
     ?~  cur  ~|('reins: no such task' !!)    ::  unknown id → nack
     ::  finishing a task with a live session tears it down AND unbinds it, so a
@@ -2327,6 +2334,7 @@
     (prompt-task u.cur)
   ::
       %delete
+    ?.  =(task-host `our.bowl)  ~|('reins: not the task host' !!)
     =/  cur  (~(get by tasks) id.act)
     ?~  cur  ~|('reins: no such task' !!)
     =.  tasks  (~(del by tasks) id.act)
@@ -2403,7 +2411,10 @@
     [%pass /tick %arvo %b %rest u.tick-timer]~
   ?.  ?&(?=(^ task-host) =(our.bowl u.task-host) ?=(^ tick))
     [(snoc rest (give-tick ~ ~)) state(tick-timer ~)]   ::  disarmed: cancel only
-  =/  deadline=@da  (add now.bowl u.tick)
+  ::  floor the interval: a ~s0 tick arms at `now`, which behn fires at once,
+  ::  re-arming at `now` again every event — a wake storm. any positive wait
+  ::  avoids it; ~s1 is the smallest that does and leaves real intervals be.
+  =/  deadline=@da  (add now.bowl (max u.tick ~s1))
   =/  wait=card  [%pass /tick %arvo %b %wait deadline]
   [(weld rest ~[wait (give-tick tick `deadline)]) state(tick-timer `deadline)]
 ::  +send-designate: poke a ship we make (or unmake) task host, on one
@@ -2758,7 +2769,15 @@
     ?~  session.t  ~
     =/  ses  (~(get by hosted) u.session.t)
     =/  ses  ?^(ses ses (~(get by mirrored) u.session.t))
-    ?~  ses  session.t                        ::  unknown: assume in flight
+    ?~  ses
+      ::  gone from both maps. a local assignee's session lives in `hosted`, so
+      ::  its absence means it is truly gone — re-mint it. sending to a sid the
+      ::  host no longer has crashes %no-such-session, rolling back the whole
+      ::  tick-wake and dropping the recurring timer (all scheduling dies). a
+      ::  remote assignee we only mirror, so keep the binding and assume the
+      ::  session is still in flight on its own host.
+      ?:  =(host our.bowl)  ~
+      session.t
     ?:  ?=(?(%done %failed %killed %orphaned) status.u.ses)  ~
     session.t
   ?~  bound
