@@ -604,6 +604,9 @@ private fun LoggedIn(
             onOpenBackups = if (!embedded && inventoryByShip[ourPatp].orEmpty().any { it.id == BACKUPS_AGENT }) {
                 { push(Screen.Backups) }
             } else null,
+            // the phone's gear opens the full Settings (machines, accounts, ...);
+            // the desktop reaches it from the rail
+            onOpenSettings = if (embedded || isDesktopWorkspace) null else { { push(Screen.Settings) } },
             statusPip = { ConnectionPip({ pipFor(null, null) }) },
             onOpenSession = {
                 store.openExisting(it.sid, it.events)
@@ -837,7 +840,7 @@ private fun LoggedIn(
                 add(SettingsSection.Fleet)
                 add(SettingsSection.FleetUpdate)
                 add(SettingsSection.Theme)
-                add(SettingsSection.Keyboard)
+                if (isDesktopWorkspace) add(SettingsSection.Keyboard)   // shortcuts are desktop-only
                 if (errorLog != null) add(SettingsSection.Reports)
                 if (inventoryByShip[ourPatp].orEmpty().any { it.id == BACKUPS_AGENT }) add(SettingsSection.Backups)
                 add(SettingsSection.About)

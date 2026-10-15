@@ -130,6 +130,12 @@ fun DevicesScreen(
     onOpenFleetUpdate: (() -> Unit)? = null,
     /** Opens the ship's desk backups; no menu item when null (the local harness does not offer them). */
     onOpenBackups: (() -> Unit)? = null,
+    /**
+     * Opens the full Settings screen (machines, accounts, fleet, theme, ...). When
+     * set, the phone's gear goes straight there instead of its own overflow menu,
+     * and a newer release shows as a card at the top instead.
+     */
+    onOpenSettings: (() -> Unit)? = null,
     /** Shown beside the logo: the connection pip. */
     statusPip: @Composable () -> Unit = {},
     /** A machine's Claude spend against its daily cost cap ("$1.23 of $5.00 today"); null without one. */
@@ -232,6 +238,10 @@ fun DevicesScreen(
                     BarIcon(PlusGlyph, "New session", onNewSession)
                     BarIcon(ChecklistGlyph, "Tasks", onOpenTasks)
                     BarIcon(RefreshGlyph, "Refresh") { onRefresh(); onRefreshSessions() }
+                    if (onOpenSettings != null) {
+                        BarIcon(SettingsGlyph, "Settings", onOpenSettings)
+                        return@TopAppBar
+                    }
                     var menuOpen by remember { mutableStateOf(false) }
                     Box {
                         BarIcon(SettingsGlyph, "Settings") { menuOpen = true }
@@ -292,6 +302,17 @@ fun DevicesScreen(
                         Text("Update needed", fontWeight = FontWeight.SemiBold)
                         versionWarnings.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
                     }
+                }
+            }
+            // the gear opens Settings, which has no overflow for the update link
+            if (onOpenSettings != null) appUpdate?.let { rel ->
+                val uri = androidx.compose.ui.platform.LocalUriHandler.current
+                Card(
+                    onClick = { runCatching { uri.openUri(rel.url) } },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                ) {
+                    Text("Update available: ${rel.tag}", color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(12.dp))
                 }
             }
             // The desktop workspace shows the session list in its side pane, so this
