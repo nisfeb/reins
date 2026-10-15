@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -29,30 +30,56 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.nisfeb.reins.reins.AccountEntry
 import io.nisfeb.reins.reins.AccountState
-import io.nisfeb.reins.reins.LoginResult
+import io.nisfeb.reins.reins.SpendInfo
+import io.nisfeb.reins.reins.UsageWindow
+import io.nisfeb.reins.reins.shortShip
+
+/** The window's human label, mirroring Claude Code's own: a 5-hour "session" and 7-day "weekly". */
+fun usageWindowLabel(window: String): String = when (window) {
+    "five-hour" -> "Session (5h)"
+    "seven-day" -> "Weekly (7d)"
+    "seven-day-opus" -> "Weekly · Opus"
+    "seven-day-sonnet" -> "Weekly · Sonnet"
+    else -> window
+}
+
+/** "$1.23 of $5.00 today" from cents; just "$1.23 today" when uncapped. */
+fun spendLine(s: SpendInfo): String {
+    fun d(c: Long) = "$" + (c / 100) + "." + (c % 100).toString().padStart(2, '0')
+    return if (s.cap > 0) "${d(s.today)} of ${d(s.cap)} today" else "${d(s.today)} today"
+}
+
+/** "resets in 2h" / "in 43m" / "soon"; now in unix seconds, resets in unix seconds. */
+fun resetsIn(resets: Long, nowSec: Long): String {
+    val secs = resets - nowSec
+    return when {
+        secs <= 0 -> "resets now"
+        secs < 3600 -> "resets in ${secs / 60}m"
+        secs < 86400 -> "resets in ${secs / 3600}h"
+        else -> "resets in ${secs / 86400}d"
+    }
+}
 
 /**
- * One account's line on the Accounts screen: its id, the machine it lives on,
- * its status, and the last login-verification result ([login], null until it
- * logs in once).
- */
-data class AccountRow(val id: String, val host: String, val state: AccountState, val login: LoginResult? = null)
-
-/**
- * The Accounts section: each Claude account the cluster's machines advertise,
- * with a status chip (OK / rate-limited + reset / logged out). [nowSec] is used
+ * The Accounts section: one card per Claude account the cluster's machines
+ * advertise. A Claude account's rate limits are account-global, so the card
+ * shows them once (a status chip plus each window), then a compact per-machine
+ * line for login state (each box has its own credential store). [nowSec] is used
  * to phrase a rate-limit's reset time. [embedded] drops the top bar so the
  * screen can sit inside another (full-screen otherwise, with a back arrow).
  *
- * [onLogin] pokes a login for (host, account, pasted token). Each row offers a
- * "Log in" action that opens a dialog explaining how to get a setup-token.
+ * [onLogin] pokes a login for (host, account, pasted token). Each logged-out
+ * machine offers a "Log in" action that opens a dialog explaining how to get a
+ * setup-token.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AccountsScreen(
-    accounts: List<AccountRow>, nowSec: Long, embedded: Boolean = false,
+    accounts: List<AccountEntry>, nowSec: Long, embedded: Boolean = false,
     onLogin: (host: String, account: String, token: String) -> Unit = { _, _, _ -> },
     onBack: () -> Unit,
 ) {
@@ -62,7 +89,7 @@ fun AccountsScreen(
                 Text("No accounts reported yet. A machine lists its Claude accounts in its inventory.",
                     Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium)
             }
-            items(accounts, key = { "${it.host}/${it.id}" }) { row -> AccountStatusCard(row, nowSec, onLogin) }
+            items(accounts, key = { it.id.ifBlank { "default" } }) { entry -> AccountStatusCard(entry, nowSec, onLogin) }
         }
     }
     if (embedded) body(Modifier)
@@ -76,43 +103,81 @@ fun AccountsScreen(
 
 @Composable
 private fun AccountStatusCard(
-    row: AccountRow, nowSec: Long,
+    entry: AccountEntry, nowSec: Long,
     onLogin: (host: String, account: String, token: String) -> Unit,
 ) {
-    var dialogOpen by remember { mutableStateOf(false) }
     Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
         Column(Modifier.fillMaxWidth().padding(12.dp)) {
+            // header: the account id and its account-global status chip
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Column(Modifier.weight(1f)) {
-                    Text(row.id.ifBlank { "default" }, fontWeight = FontWeight.SemiBold)
-                    Text(io.nisfeb.reins.reins.shortShip(row.host), style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                AccountStatusChip(row.state, nowSec)
+                Text(entry.id.ifBlank { "default" }, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f))
+                AccountStatusChip(entry.rateState, nowSec)
             }
-            // the last login result, when the harness reported one
-            row.login?.let { lr ->
-                Text(
-                    if (lr.ok) "Login verified" else "Login failed: ${lr.detail}",
-                    Modifier.padding(top = 4.dp),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (lr.ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-                )
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = { dialogOpen = true }) { Text("Log in…") }
-            }
+            // the account-global rate-limit windows, shown once for the whole account
+            if (entry.windows.isEmpty()) Text("no limits reported yet", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+            entry.windows.forEach { WindowRow(it, nowSec) }
+            // the per-machine login line: each box keeps its own credentials
+            entry.machines.forEach { m -> MachineLoginRow(m.host, m.loggedOut, entry.id, onLogin) }
+        }
+    }
+}
+
+/** One machine's login line for an account: a check when in, a Log in action when out. */
+@Composable
+private fun MachineLoginRow(
+    host: String, loggedOut: Boolean, account: String,
+    onLogin: (host: String, account: String, token: String) -> Unit,
+) {
+    var dialogOpen by remember { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth().padding(top = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(shortShip(host), style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+        if (loggedOut) {
+            Text("Logged out", style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.error)
+            TextButton(onClick = { dialogOpen = true }) { Text("Log in…") }
+        } else {
+            Text("logged in ✓", style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary)
         }
     }
     if (dialogOpen) LoginDialog(
-        account = row.id.ifBlank { "default" },
+        account = account.ifBlank { "default" },
         onDismiss = { dialogOpen = false },
-        onSubmit = { token -> onLogin(row.host, row.id, token); dialogOpen = false },
+        onSubmit = { token -> onLogin(host, account, token); dialogOpen = false },
     )
+}
+
+/** One rate-limit window: its label, used %, a progress bar and when it resets. */
+@Composable
+private fun WindowRow(w: UsageWindow, nowSec: Long) {
+    val color = when (w.status) {
+        "rejected" -> MaterialTheme.colorScheme.error
+        "allowed-warning" -> MaterialTheme.colorScheme.tertiary
+        else -> MaterialTheme.colorScheme.primary
+    }
+    Column(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(usageWindowLabel(w.window), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f),
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("${w.util}%", style = MaterialTheme.typography.bodyMedium, color = color, fontWeight = FontWeight.SemiBold)
+        }
+        LinearProgressIndicator(
+            progress = { (w.util.coerceIn(0, 100)) / 100f },
+            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp), color = color,
+        )
+        Text(resetsIn(w.resets, nowSec), style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
 }
 
 /**

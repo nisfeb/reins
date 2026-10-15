@@ -83,7 +83,6 @@ sealed interface Screen {
     data object Theme : Screen
     /** Desktop keyboard shortcuts: rebind the global/navigation keymap. */
     data object Keymap : Screen
-    data object Providers : Screen
     data object Fleet : Screen
     data object Reports : Screen
     data object FleetUpdate : Screen
@@ -596,7 +595,6 @@ private fun LoggedIn(
             sessions = summaries.map { s -> sessions[s.sid]?.log?.let { io.nisfeb.reins.reins.turnState(it) }?.let { s.copy(turn = it) } ?: s },
             onOpenAlerts = if (embedded) null else { { showAlerts = true } },
             onOpenTheme = if (embedded) null else { { push(Screen.Theme) } },
-            onOpenProviders = if (embedded) null else { { push(Screen.Providers) } },
             onOpenFleet = if (embedded) null else { { push(Screen.Fleet) } },
             onOpenReports = if (embedded) null else errorLog?.let { { push(Screen.Reports) } },
             onOpenAbout = if (embedded) null else { { push(Screen.About) } },
@@ -677,17 +675,6 @@ private fun LoggedIn(
         }
     }
     @Composable
-    fun ProvidersContent(embedded: Boolean) {
-        androidx.compose.runtime.LaunchedEffect(Unit) { store.refreshUsage() }
-        ProvidersScreen(
-            usage = usage,
-            nowSec = System.currentTimeMillis() / 1000,
-            onRefresh = { store.refreshUsage() },
-            onBack = { pop() },
-            embedded = embedded,
-        )
-    }
-    @Composable
     fun FleetContent(embedded: Boolean) {
         androidx.compose.runtime.LaunchedEffect(Unit) { store.refreshSessions() }
         // what this client saw live is newer than the ship's list (as Devices/Workspace do)
@@ -750,20 +737,17 @@ private fun LoggedIn(
     @Composable
     fun AccountsContent(embedded: Boolean) {
         androidx.compose.runtime.LaunchedEffect(Unit) { store.refreshUsage(); store.refreshSessions(); store.refreshLogins() }
-        val logins by store.logins.collectAsState()
         // every machine the client knows: our own plus the reported devices.
         val hosts = (listOf(ourPatp) + devices.map { it.ship }).distinct()
-        // each host's Claude accounts (from its inventory), one row per (host, account).
-        val rows = hosts.flatMap { host ->
-            claudeAccounts(inventoryByShip[host]).orEmpty().map { id ->
-                AccountRow(id, host, io.nisfeb.reins.reins.accountStatus(
-                    id, usage[host],
-                    io.nisfeb.reins.reins.accountLoggedOut(id, host, summaries, sessions),
-                ), logins[host]?.firstOrNull { it.account == id })
-            }
-        }
+        // one entry per account id: its account-global limits once, each machine's login state.
+        val entries = io.nisfeb.reins.reins.accountEntries(
+            hosts = hosts,
+            accountsOf = { claudeAccounts(inventoryByShip[it]).orEmpty() },
+            usage = usage,
+            loggedOutOn = { h, a -> io.nisfeb.reins.reins.accountLoggedOut(a, h, summaries, sessions) },
+        )
         AccountsScreen(
-            accounts = rows,
+            accounts = entries,
             nowSec = System.currentTimeMillis() / 1000,
             embedded = embedded,
             onLogin = { host, account, token -> store.login(host, account, token) },
@@ -852,7 +836,6 @@ private fun LoggedIn(
                 add(SettingsSection.Accounts)
                 add(SettingsSection.Fleet)
                 add(SettingsSection.FleetUpdate)
-                add(SettingsSection.Providers)
                 add(SettingsSection.Theme)
                 add(SettingsSection.Keyboard)
                 if (errorLog != null) add(SettingsSection.Reports)
@@ -874,7 +857,6 @@ private fun LoggedIn(
                     SettingsSection.Accounts -> AccountsContent(embedded = true)
                     SettingsSection.Fleet -> FleetContent(embedded = true)
                     SettingsSection.FleetUpdate -> FleetUpdateContent(embedded = true)
-                    SettingsSection.Providers -> ProvidersContent(embedded = true)
                     SettingsSection.Theme -> ThemeContent(embedded = true)
                     SettingsSection.Keyboard -> KeyboardContent(embedded = true)
                     SettingsSection.Reports -> ReportsContent(embedded = true)
@@ -914,7 +896,6 @@ private fun LoggedIn(
         is Screen.FleetUpdate -> FleetUpdateContent(embedded = false)
         is Screen.Backups -> BackupsContent(embedded = false)
         is Screen.Reports -> ReportsContent(embedded = false)
-        is Screen.Providers -> ProvidersContent(embedded = false)
         is Screen.Fleet -> FleetContent(embedded = false)
         is Screen.Theme -> ThemeContent(embedded = false)
         is Screen.About -> AboutContent(embedded = false)

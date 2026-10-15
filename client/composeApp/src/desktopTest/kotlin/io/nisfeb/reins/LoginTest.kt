@@ -5,6 +5,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.runComposeUiTest
+import io.nisfeb.reins.reins.AccountEntry
+import io.nisfeb.reins.reins.AccountMachine
 import io.nisfeb.reins.reins.AccountState
 import io.nisfeb.reins.reins.Device
 import io.nisfeb.reins.reins.DeviceUsage
@@ -15,7 +17,6 @@ import io.nisfeb.reins.reins.SessionFeed
 import io.nisfeb.reins.reins.SessionUpdate
 import io.nisfeb.reins.reins.Sid
 import io.nisfeb.reins.reins.login
-import io.nisfeb.reins.ui.AccountRow
 import io.nisfeb.reins.ui.AccountsScreen
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -75,14 +76,17 @@ class LoginTest {
         var seen: Triple<String, String, String>? = null
         setContent {
             AccountsScreen(
-                accounts = listOf(AccountRow("work", "~nec", AccountState.LoggedOut)),
+                accounts = listOf(AccountEntry(
+                    "work", emptyList(), AccountState.OK,
+                    listOf(AccountMachine("~nec", loggedOut = true)),
+                )),
                 nowSec = 0,
                 embedded = true,
                 onLogin = { h, a, t -> seen = Triple(h, a, t) },
                 onBack = {},
             )
         }
-        // the logged-out account shows its status, and a Log in action opens the dialog
+        // the machine's login line shows it is out, and a Log in action opens the dialog
         onNodeWithText("Logged out").assertExists()
         onNodeWithText("Log in…").performClick()
         onNodeWithText("Setup token").performTextInput("  sk-ant-oat-paste  ")
@@ -93,28 +97,36 @@ class LoginTest {
     }
 
     @Test
-    fun aLoggedInAccountShowsNoBlockedBanner() = runComposeUiTest {
+    fun aLoggedInAccountShowsNoLoggedOutLine() = runComposeUiTest {
         setContent {
             AccountsScreen(
-                accounts = listOf(AccountRow("work", "~nec", AccountState.OK,
-                    LoginResult("work", true, "logged in", 1))),
+                accounts = listOf(AccountEntry(
+                    "work", emptyList(), AccountState.OK,
+                    listOf(AccountMachine("~nec", loggedOut = false)),
+                )),
                 nowSec = 0, embedded = true, onBack = {},
             )
         }
+        // the global chip is OK, the machine line shows logged in, nothing says logged out
         onNodeWithText("OK").assertExists()
-        onNodeWithText("Login verified").assertExists()
+        onNodeWithText("logged in ✓").assertExists()
         onNodeWithText("Logged out").assertDoesNotExist()
     }
 
     @Test
-    fun aFailedLoginSurfacesTheReason() = runComposeUiTest {
+    fun oneCardPerAccountWithAPerMachineLoginLine() = runComposeUiTest {
         setContent {
             AccountsScreen(
-                accounts = listOf(AccountRow("work", "~nec", AccountState.LoggedOut,
-                    LoginResult("work", false, "still logged out", 1))),
+                accounts = listOf(AccountEntry(
+                    "work", emptyList(), AccountState.OK,
+                    listOf(AccountMachine("~nec", loggedOut = false), AccountMachine("~bus", loggedOut = true)),
+                )),
                 nowSec = 0, embedded = true, onBack = {},
             )
         }
-        onNodeWithText("Login failed: still logged out").assertExists()
+        // the account appears once; each machine gets its own login line
+        onNodeWithText("work").assertExists()
+        onNodeWithText("logged in ✓").assertExists()
+        onNodeWithText("Logged out").assertExists()
     }
 }

@@ -118,8 +118,6 @@ fun DevicesScreen(
     versionWarnings: List<String> = emptyList(),
     /** Opens the theme settings; no button when null. */
     onOpenTheme: (() -> Unit)? = null,
-    /** Opens the providers / usage pane; no menu item when null. */
-    onOpenProviders: (() -> Unit)? = null,
     /** Opens the fleet mission-control grid; no menu item when null. */
     onOpenFleet: (() -> Unit)? = null,
     /** Opens the local error reports; no menu item when null. */
@@ -251,9 +249,6 @@ fun DevicesScreen(
                             }
                             onOpenFleet?.let { open ->
                                 DropdownMenuItem(text = { Text("Fleet") }, onClick = { menuOpen = false; open() })
-                            }
-                            onOpenProviders?.let { open ->
-                                DropdownMenuItem(text = { Text("Providers") }, onClick = { menuOpen = false; open() })
                             }
                             onOpenAlerts?.let { open ->
                                 DropdownMenuItem(text = { Text("Alerts") }, onClick = { menuOpen = false; open() })
