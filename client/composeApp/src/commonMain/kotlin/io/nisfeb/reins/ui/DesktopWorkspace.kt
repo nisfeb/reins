@@ -4,7 +4,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -417,11 +416,11 @@ private fun TabStrip(
                             Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                                 style = MaterialTheme.typography.labelMedium,
-                                // onClick selects at once (no double-tap wait, which delayed
-                                // selecting by clicking the label); long-press renames
-                                modifier = Modifier.widthIn(max = 160.dp).combinedClickable(
-                                    onClick = { onFocusTab(i) }, onLongClick = { onFocusTab(i); editing = i },
-                                ).semantics { contentDescription = "Tab ${i + 1}: $label" })
+                                // a plain click, so selecting is immediate (no double-tap
+                                // wait); clicking the tab you are already on starts a rename
+                                modifier = Modifier.widthIn(max = 160.dp).clickable {
+                                    if (active) editing = i else onFocusTab(i)
+                                }.semantics { contentDescription = "Tab ${i + 1}: $label" })
                         }
                         TextButton(onClick = { onCloseTab(i) }, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("✕") }
                     }
