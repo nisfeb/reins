@@ -298,6 +298,12 @@ fun SessionScreen(
     onHandoff: (() -> Unit)? = null,
     /** Rename the session from its details sheet: a new title (blank reverts); null hides it. */
     onRename: ((String) -> Unit)? = null,
+    /** The other Claude accounts on this session's machine, to switch to; empty hides the control. */
+    switchAccounts: List<String> = emptyList(),
+    /** Restart the session under the chosen account (all else from its summary); null hides the control. */
+    onSwitchAccount: ((String) -> Unit)? = null,
+    /** Set when the account is blocked (logged out or rate-limited): a short reason for the banner, else null. */
+    accountBlocked: String? = null,
     /** The session's machine's spend against its daily cost cap, e.g. "$1.23 of $5.00 today"; null without one. */
     capsLine: String? = null,
     /** The session's details, shown when its title is tapped; null makes the title inert. */
@@ -546,7 +552,9 @@ fun SessionScreen(
                             }
                         }
                         SessionDetailsSheet(details, onDismiss = { showDetails = false }, actions = actions,
-                            onHandoff = onHandoff, onRename = onRename, currentTitle = title)
+                            onHandoff = onHandoff, onRename = onRename, currentTitle = title,
+                            switchAccounts = switchAccounts,
+                            onSwitchAccount = onSwitchAccount?.let { sw -> { acc -> showDetails = false; sw(acc) } })
                     }
                     Column(
                         if (details == null) Modifier
@@ -586,6 +594,30 @@ fun SessionScreen(
                 var dismissed by remember(err) { mutableStateOf(false) }
                 if (!dismissed) ErrorBanner(err, onClose = { dismissed = true }) {
                     onRetryStart?.let { retry -> TextButton(onClick = retry) { Text("Retry start") } }
+                }
+            }
+            // Account blocked (logged out or rate-limited): offer switching to
+            // another account on the same machine, right where it is stuck.
+            accountBlocked?.let { reason ->
+                if (onSwitchAccount != null && switchAccounts.isNotEmpty()) {
+                    var pick by remember { mutableStateOf(false) }
+                    Surface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
+                        Row(verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+                            Text(reason, modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onErrorContainer)
+                            Box {
+                                TextButton(onClick = { pick = true }) { Text("Switch account") }
+                                androidx.compose.material3.DropdownMenu(expanded = pick, onDismissRequest = { pick = false }) {
+                                    switchAccounts.forEach { acc ->
+                                        androidx.compose.material3.DropdownMenuItem(
+                                            text = { Text(acc.ifBlank { "default" }) },
+                                            onClick = { pick = false; onSwitchAccount(acc) })
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
             shareOut.failure.collectAsState().value?.let { msg ->

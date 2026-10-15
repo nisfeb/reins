@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { ClaudeCodeDriver } from '../src/drivers/claude-code.js';
+import { ClaudeCodeDriver, loggedOutReason } from '../src/drivers/claude-code.js';
 
 const sid = { controller: '~zod', key: '0v1' };
 const accounts = [{ id: 'personal', configDir: '/c/p' }, { id: 'work', configDir: '/c/w' }];
@@ -570,6 +570,51 @@ test('a needs-attention reason is cleared on the next turn start', async () => {
   // the next turn clears it: a status event carries the empty reason
   assert.ok(ev.some(([k, e]) => k === 'status' && e.attention === ''), 'cleared on the next turn');
   s.kill?.();
+});
+
+// a query whose generator throws the given error on the first prompt
+function throwQuery(err: unknown) {
+  return ({ prompt }: any) => (async function* () {
+    for await (const _m of prompt) { throw err; }
+  })();
+}
+
+test('an auth/login run failure gets a logged-out: detail', async () => {
+  for (const msg of ['Not logged in', 'Please log in to continue', 'HTTP 401 Unauthorized',
+    'invalid api key', 'oauth token expired', 'authentication failed']) {
+    const s = new ClaudeCodeDriver(accounts, throwQuery(new Error(msg)) as any).start(sid, 'claude-code', '/tmp', '{}');
+    const ev = collect(s);
+    s.send('go');
+    await sleep(30);
+    const failed = ev.find(([k, e]) => k === 'status' && e.status === 'failed');
+    assert.ok(failed, msg);
+    assert.ok(failed[1].detail.startsWith('logged-out: '), `${msg} -> ${failed[1].detail}`);
+    assert.ok(failed[1].detail.includes(msg) || failed[1].detail.length > 'logged-out: '.length, msg);
+    s.kill();
+  }
+});
+
+test('a non-auth run failure keeps a plain detail', async () => {
+  const s = new ClaudeCodeDriver(accounts, throwQuery(new Error('disk full')) as any).start(sid, 'claude-code', '/tmp', '{}');
+  const ev = collect(s);
+  s.send('go');
+  await sleep(30);
+  const failed = ev.find(([k, e]) => k === 'status' && e.status === 'failed');
+  assert.ok(failed);
+  assert.ok(!failed[1].detail.startsWith('logged-out:'));
+  assert.ok(failed[1].detail.includes('disk full'));
+  s.kill();
+});
+
+test('loggedOutReason classifies strings and caps the reason', () => {
+  assert.equal(loggedOutReason(new Error('Not logged in')), 'Not logged in');
+  assert.equal(loggedOutReason('401'), '401');
+  assert.ok(loggedOutReason('Please re-auth your credentials') !== null);
+  assert.equal(loggedOutReason('out of disk'), null);
+  assert.equal(loggedOutReason(new Error('network timeout')), null);
+  const long = 'login failed ' + 'x'.repeat(500);
+  const r = loggedOutReason(new Error(long));
+  assert.ok(r !== null && r.length <= 200);
 });
 
 test('a note in the start opts is logged once the session runs', async () => {

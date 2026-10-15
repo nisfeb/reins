@@ -128,6 +128,10 @@ fun SessionDetailsSheet(
     onRename: ((String) -> Unit)? = null,
     /** The session's current title, seeding the rename field. */
     currentTitle: String = "",
+    /** The other Claude accounts on this session's machine, to switch to; empty hides the control. */
+    switchAccounts: List<String> = emptyList(),
+    /** Restart the session under the chosen account; null hides the control. */
+    onSwitchAccount: ((String) -> Unit)? = null,
 ) {
     val clipboard = LocalClipboardManager.current
     var renaming by remember { mutableStateOf(false) }
@@ -148,6 +152,20 @@ fun SessionDetailsSheet(
             onRename?.let { TextButton(onClick = { renaming = true }) { Text("Rename…") } }
             // move it to another machine or account (Claude Code only)
             onHandoff?.let { TextButton(onClick = { onDismiss(); it() }) { Text("Hand off…") } }
+            // switch this session to another account on the same machine (restarts it there)
+            if (onSwitchAccount != null && switchAccounts.isNotEmpty()) {
+                var pick by remember { mutableStateOf(false) }
+                Box {
+                    TextButton(onClick = { pick = true }) { Text("Switch account…") }
+                    androidx.compose.material3.DropdownMenu(expanded = pick, onDismissRequest = { pick = false }) {
+                        switchAccounts.forEach { acc ->
+                            androidx.compose.material3.DropdownMenuItem(
+                                text = { Text(acc.ifBlank { "default" }) },
+                                onClick = { pick = false; onSwitchAccount(acc) })
+                        }
+                    }
+                }
+            }
             rows.forEach { r ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {

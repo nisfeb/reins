@@ -224,7 +224,16 @@ class ClaudeCodeSession implements DriverSession {
         this.killed ? { status: 'killed', detail: '' } : { status: 'done', detail: '' });
     } catch (err) {
       if (this.killed) this.events.emit('status', { status: 'killed', detail: '' });
-      else this.events.emit('status', { status: 'failed', detail: String(err) });
+      else {
+        // An auth/login failure (account logged out, token expired, bad key)
+        // gets a detail that starts with the token `logged-out:` so the client
+        // can tell it apart from any other failure and offer switching account.
+        // Any other error keeps its plain string as before.
+        const reason = loggedOutReason(err);
+        this.events.emit('status', reason !== null
+          ? { status: 'failed', detail: `logged-out: ${reason}` }
+          : { status: 'failed', detail: String(err) });
+      }
     } finally {
       this.unsettle();
       this.subagents.stop();
@@ -500,6 +509,25 @@ class ClaudeCodeSession implements DriverSession {
 
 const RESULT_MAX_BYTES = 4096;
 const INPUT_STRING_MAX = 2048;
+
+// Phrases (case-insensitive) that mark a run failure as an auth/login problem
+// rather than anything else. A match means the account is not usable until it
+// logs in again.
+const LOGGED_OUT_SIGNS = [
+  'not logged in', 'log in', 'login', 'authenticate', 'authentication',
+  'unauthorized', '401', 'invalid api key', 'credentials', 'oauth', 're-auth',
+];
+// If the error looks like an auth/login failure, return a short reason (the
+// error's own text, trimmed and capped); otherwise null. Used to prefix a
+// failed status detail with `logged-out:`.
+const LOGGED_OUT_REASON_MAX = 200;
+export function loggedOutReason(err: unknown): string | null {
+  const msg = String((err as any)?.message ?? err ?? '');
+  const low = msg.toLowerCase();
+  if (!LOGGED_OUT_SIGNS.some(s => low.includes(s))) return null;
+  const reason = msg.trim().replace(/\s+/g, ' ').slice(0, LOGGED_OUT_REASON_MAX);
+  return reason || 'authentication required';
+}
 
 // F3: a session raises its hand with a line `[needs-attention: <reason>]` in
 // its text. Strip every such line (the tag never reaches the transcript) and

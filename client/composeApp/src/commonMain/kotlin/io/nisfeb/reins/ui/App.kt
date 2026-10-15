@@ -747,6 +747,27 @@ private fun LoggedIn(
             embedded = embedded,
         )
     }
+    @Composable
+    fun AccountsContent(embedded: Boolean) {
+        androidx.compose.runtime.LaunchedEffect(Unit) { store.refreshUsage(); store.refreshSessions() }
+        // every machine the client knows: our own plus the reported devices.
+        val hosts = (listOf(ourPatp) + devices.map { it.ship }).distinct()
+        // each host's Claude accounts (from its inventory), one row per (host, account).
+        val rows = hosts.flatMap { host ->
+            claudeAccounts(inventoryByShip[host]).orEmpty().map { id ->
+                AccountRow(id, host, io.nisfeb.reins.reins.accountStatus(
+                    id, usage[host],
+                    io.nisfeb.reins.reins.accountLoggedOut(id, host, summaries, sessions),
+                ))
+            }
+        }
+        AccountsScreen(
+            accounts = rows,
+            nowSec = System.currentTimeMillis() / 1000,
+            embedded = embedded,
+            onBack = { pop() },
+        )
+    }
 
     when (val s = screen) {
         is Screen.Workspace -> DesktopShell(
@@ -803,7 +824,7 @@ private fun LoggedIn(
                     s = Screen.Session(sid, hostOf(sid), titleOf(sid), fresh = sid == freshSid),
                     store = store, ourPatp = ourPatp,
                     sessions = sessions, summaries = summaries, startInfo = startInfo,
-                    inventoryByShip = inventoryByShip, devices = devices,
+                    inventoryByShip = inventoryByShip, devices = devices, usage = usage,
                     sentTurns = sentTurns, turnSends = turnSends, queues = queues,
                     heldShare = heldShare, textScale = textScale,
                     onStepText = { stepText(it) },
@@ -826,6 +847,7 @@ private fun LoggedIn(
             // Backups where this machine's harness advertises the backups agent
             val sections = buildList {
                 add(SettingsSection.Machines)
+                add(SettingsSection.Accounts)
                 add(SettingsSection.Fleet)
                 add(SettingsSection.FleetUpdate)
                 add(SettingsSection.Providers)
@@ -847,6 +869,7 @@ private fun LoggedIn(
             ) { section ->
                 when (section) {
                     SettingsSection.Machines -> MachinesContent(embedded = true)
+                    SettingsSection.Accounts -> AccountsContent(embedded = true)
                     SettingsSection.Fleet -> FleetContent(embedded = true)
                     SettingsSection.FleetUpdate -> FleetUpdateContent(embedded = true)
                     SettingsSection.Providers -> ProvidersContent(embedded = true)
@@ -985,7 +1008,7 @@ private fun LoggedIn(
         is Screen.Session -> SessionPane(
             s = s, store = store, ourPatp = ourPatp,
             sessions = sessions, summaries = summaries, startInfo = startInfo,
-            inventoryByShip = inventoryByShip, devices = devices,
+            inventoryByShip = inventoryByShip, devices = devices, usage = usage,
             sentTurns = sentTurns, turnSends = turnSends, queues = queues,
             heldShare = heldShare, textScale = textScale,
             onStepText = { stepText(it) },
@@ -1017,6 +1040,7 @@ private fun SessionPane(
     startInfo: Map<Sid, io.nisfeb.reins.reins.StartInfo>,
     inventoryByShip: Map<String, List<io.nisfeb.reins.reins.AgentDesc>>,
     devices: List<io.nisfeb.reins.reins.Device>,
+    usage: Map<String, io.nisfeb.reins.reins.DeviceUsage>,
     sentTurns: Map<Sid, List<io.nisfeb.reins.reins.SentTurn>>,
     turnSends: Map<Sid, List<io.nisfeb.reins.reins.TurnSend>>,
     queues: Map<Sid, List<io.nisfeb.reins.reins.QueuedMsg>>,
@@ -1088,6 +1112,24 @@ private fun SessionPane(
         onHandoff = if ((summary?.agentId ?: "claude-code") == "claude-code" && info != null) {
             { onHandoff(s) }
         } else null,
+        // switch account: the other Claude accounts on this machine, and a restart
+        // under the chosen one (all else from the summary); Claude Code only.
+        switchAccounts = if ((summary?.agentId ?: "claude-code") == "claude-code" && info != null) {
+            claudeAccounts(inventoryByShip[s.host]).orEmpty().filter { it != info.account }
+        } else emptyList(),
+        onSwitchAccount = if ((summary?.agentId ?: "claude-code") == "claude-code" && info != null) {
+            { acc -> restart(s.sid, summary?.agentId ?: "claude-code", info.host, info.cwd, acc, info.project,
+                st?.model ?: info.model, st?.mode ?: info.mode, summary?.opts ?: "") }
+        } else null,
+        // surface the switch prominently when this account is blocked (logged out / rate-limited)
+        accountBlocked = info?.account?.let { acc ->
+            when (io.nisfeb.reins.reins.accountStatus(acc, usage[s.host],
+                io.nisfeb.reins.reins.latestStatusDetail(st)?.startsWith(io.nisfeb.reins.reins.LOGGED_OUT_PREFIX) == true)) {
+                is io.nisfeb.reins.reins.AccountState.LoggedOut -> "Account \"${acc.ifBlank { "default" }}\" is logged out."
+                is io.nisfeb.reins.reins.AccountState.RateLimited -> "Account \"${acc.ifBlank { "default" }}\" is rate-limited."
+                else -> null
+            }
+        },
         cwd = info?.cwd ?: "",
         capsLine = io.nisfeb.reins.reins.capsLine(io.nisfeb.reins.reins.claudeCaps(inventoryByShip[s.host])),
         focusComposer = focusComposerOnOpen(s.fresh, desktop = isEnterToSendSupported),
