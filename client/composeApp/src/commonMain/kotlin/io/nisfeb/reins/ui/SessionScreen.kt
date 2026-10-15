@@ -573,7 +573,10 @@ fun SessionScreen(
                 actions = {
                     GlyphButton(SearchGlyph, "Search", enabled = true, tint = if (searching) TermAccent else TermDim,
                         onClick = { if (searching) closeSearch() else openSearch() })
-                    state.model?.let { ModelChip(it) { m -> send("/model $m", emptyList()) } }
+                    // always offer the model chip (except on a shell), so the model can
+                    // be picked even when the session started on the default, which emits
+                    // no model output; "default" is the standing choice until one is set
+                    if (!shell) ModelChip(state.model ?: "default") { m -> send("/model $m", emptyList()) }
                     state.mode?.let { ModeChip(it, onSetMode) }
                     onResume?.let { TextButton(onClick = it) { Text("Resume") } }
                     TextButton(onClick = onEnd) { Text("End") }
