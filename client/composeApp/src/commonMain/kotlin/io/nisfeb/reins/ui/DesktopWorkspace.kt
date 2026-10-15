@@ -27,6 +27,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -63,6 +65,8 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -392,6 +396,8 @@ private fun TabStrip(
 ) {
     // which tab is being renamed inline, or null for none
     var editing by remember { mutableStateOf<Int?>(null) }
+    // which tab's right-click context menu is open, or null for none
+    var menuTab by remember { mutableStateOf<Int?>(null) }
     Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp),
@@ -400,29 +406,48 @@ private fun TabStrip(
             workspace.tabs.forEachIndexed { i, tab ->
                 val active = i == workspace.activeTab
                 val label = tab.name ?: titleOf(tab.focus)
-                Surface(
-                    color = if (active) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant,
-                    shape = CornerSharp,
-                    modifier = Modifier.padding(2.dp).clickable { onFocusTab(i) },
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 8.dp)) {
-                        if (editing == i) {
-                            TabNameField(
-                                initial = label,
-                                onCommit = { onRenameTab(i, it); editing = null },
-                                onCancel = { editing = null },
-                            )
-                        } else {
-                            Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                style = MaterialTheme.typography.labelMedium,
-                                // a plain click, so selecting is immediate (no double-tap
-                                // wait); clicking the tab you are already on starts a rename
-                                modifier = Modifier.widthIn(max = 160.dp).clickable {
-                                    if (active) editing = i else onFocusTab(i)
-                                }.semantics { contentDescription = "Tab ${i + 1}: $label" })
+                Box {
+                    Surface(
+                        color = if (active) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant,
+                        shape = CornerSharp,
+                        // a left click selects; a right click anywhere on the tab (label
+                        // included) opens the context menu below
+                        modifier = Modifier.padding(2.dp).clickable { onFocusTab(i) }
+                            .pointerInput(i) {
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        val ev = awaitPointerEvent()
+                                        if (ev.type == PointerEventType.Press && ev.buttons.isSecondaryPressed) {
+                                            menuTab = i
+                                            ev.changes.forEach { it.consume() }
+                                        }
+                                    }
+                                }
+                            },
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 8.dp)) {
+                            if (editing == i) {
+                                TabNameField(
+                                    initial = label,
+                                    onCommit = { onRenameTab(i, it); editing = null },
+                                    onCancel = { editing = null },
+                                )
+                            } else {
+                                Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    // a plain click, so selecting is immediate (no double-tap
+                                    // wait); clicking the tab you are already on starts a rename
+                                    modifier = Modifier.widthIn(max = 160.dp).clickable {
+                                        if (active) editing = i else onFocusTab(i)
+                                    }.semantics { contentDescription = "Tab ${i + 1}: $label" })
+                            }
+                            TextButton(onClick = { onCloseTab(i) }, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("✕") }
                         }
-                        TextButton(onClick = { onCloseTab(i) }, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("✕") }
+                    }
+                    DropdownMenu(expanded = menuTab == i, onDismissRequest = { menuTab = null }) {
+                        DropdownMenuItem(text = { Text("Rename") }, onClick = { onFocusTab(i); editing = i; menuTab = null })
+                        DropdownMenuItem(text = { Text("Close tab") }, onClick = { menuTab = null; onCloseTab(i) })
                     }
                 }
             }
