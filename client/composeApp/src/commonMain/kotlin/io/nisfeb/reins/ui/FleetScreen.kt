@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -50,24 +51,15 @@ fun FleetScreen(
     onStop: (Sid, String) -> Unit,
     onBack: () -> Unit,
     onRefresh: () -> Unit = {},
+    /** Rendered inside the Settings nav: drop the Scaffold + top bar, show just the body. */
+    embedded: Boolean = false,
 ) {
-    Scaffold(
-        topBar = {
-            @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
-            TopAppBar(
-                title = { Text("Fleet") },
-                navigationIcon = { TextButton(onClick = onBack) { Text("‹ Back") } },
-                actions = { TextButton(onClick = onRefresh) { Text("Refresh") } },
-            )
-        },
-    ) { padding ->
+    val body: @Composable (PaddingValues) -> Unit = { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             if (groups.isEmpty()) {
                 Text("No sessions across the fleet", Modifier.padding(16.dp),
                     style = MaterialTheme.typography.bodyMedium)
-                return@Column
-            }
-            LazyColumn(Modifier.fillMaxSize()) {
+            } else LazyColumn(Modifier.fillMaxSize()) {
                 for (g in groups) {
                     stickyHeader(key = "h-" + g.host) { MachineHeader(g) }
                     items(g.rows, key = { it.sid.key }) { row ->
@@ -79,6 +71,17 @@ fun FleetScreen(
             }
         }
     }
+    if (embedded) { body(PaddingValues(0.dp)); return }
+    Scaffold(
+        topBar = {
+            @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+            TopAppBar(
+                title = { Text("Fleet") },
+                navigationIcon = { TextButton(onClick = onBack) { Text("‹ Back") } },
+                actions = { TextButton(onClick = onRefresh) { Text("Refresh") } },
+            )
+        },
+    ) { padding -> body(padding) }
 }
 
 /** A sticky header for one machine: its short ship and how many of its sessions are working. */

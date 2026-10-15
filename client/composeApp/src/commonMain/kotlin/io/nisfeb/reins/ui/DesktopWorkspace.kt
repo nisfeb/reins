@@ -237,20 +237,16 @@ fun DesktopShell(
         // refused/failed actions, dismissable (nothing showed them on desktop before)
         if (problem != null) ErrorBanner(problem, onClose = onClearProblem)
         Row(Modifier.fillMaxSize()) {
-            // Toolbar rail: glyph buttons that open the existing screens as overlays.
+            // Toolbar rail: the ☰ toggle (layout chrome), then the three feature
+            // buttons. Everything else (devices, fleet, theme, keyboard, providers,
+            // fleet update, log out) lives inside the Settings screen now.
             Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
                 Column(Modifier.fillMaxHeight().width(44.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     RailButton("☰", "Toggle sessions", onTogglePane)
+                    Spacer(Modifier.height(8.dp))
                     RailButton("+", "New session") { onOpenOverlay(Screen.NewSession()) }
-                    RailButton("⚙", "Devices") { onOpenOverlay(Screen.Devices) }
-                    RailButton("▦", "Fleet") { onOpenOverlay(Screen.Fleet) }
                     RailButton("✓", "Tasks") { onOpenOverlay(Screen.Tasks) }
-                    RailButton("◐", "Theme") { onOpenOverlay(Screen.Theme) }
-                    RailButton("⌨", "Keyboard") { onOpenOverlay(Screen.Keymap) }
-                    RailButton("Providers", { onOpenOverlay(Screen.Providers) }) { RailGlyph(BarChartGlyph) }
-                    RailButton("⟳", "Fleet update") { onOpenOverlay(Screen.FleetUpdate) }
-                    Spacer(Modifier.weight(1f))
-                    RailButton("⏻", "Log out", onLogout)
+                    RailButton("⚙", "Settings") { onOpenOverlay(Screen.Settings) }
                 }
             }
             // The side pane leads with a transcript-search field: a blank query
@@ -492,17 +488,6 @@ private fun RailButton(label: String, onClick: () -> Unit, icon: @Composable () 
             icon()
         }
     }
-}
-
-/** A rail icon drawn from a flat monochrome [glyph] vector, tinted to match the text glyphs. */
-@Composable
-private fun RailGlyph(glyph: androidx.compose.ui.graphics.vector.ImageVector) {
-    androidx.compose.material3.Icon(
-        glyph,
-        contentDescription = null,
-        tint = androidx.compose.material3.LocalContentColor.current,
-        modifier = Modifier.width(20.dp).height(20.dp),
-    )
 }
 
 /**

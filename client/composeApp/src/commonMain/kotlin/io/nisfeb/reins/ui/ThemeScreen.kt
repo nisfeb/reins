@@ -6,6 +6,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -73,15 +74,10 @@ fun ThemeScreen(
     themesKnown: Boolean = true,
     /** Whether talon's accent entry has been read from the ship; edits wait for it. */
     accentKnown: Boolean = true,
+    /** Rendered inside the Settings nav: drop the Scaffold + top bar, show just the body. */
+    embedded: Boolean = false,
 ) {
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Theme") },
-                navigationIcon = { BackIcon(onClick = onBack) },
-            )
-        },
-    ) { padding ->
+    val body: @Composable (PaddingValues) -> Unit = { padding ->
         Column(
             Modifier.fillMaxSize().padding(padding).imeAbove(padding)
                 .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
@@ -229,6 +225,15 @@ fun ThemeScreen(
             Spacer(Modifier.height(4.dp))
         }
     }
+    if (embedded) { body(PaddingValues(0.dp)); return }
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Theme") },
+                navigationIcon = { BackIcon(onClick = onBack) },
+            )
+        },
+    ) { padding -> body(padding) }
 }
 
 private fun ThemePreference.Mode.label(): String = when (this) {

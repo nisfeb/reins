@@ -1,6 +1,7 @@
 package io.nisfeb.reins.ui
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -61,14 +62,12 @@ fun resetsIn(resets: Long, nowSec: Long): String {
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ProvidersScreen(usage: Map<String, DeviceUsage>, nowSec: Long, onRefresh: () -> Unit, onBack: () -> Unit) {
-    Scaffold(topBar = {
-        TopAppBar(
-            title = { Text("Providers") },
-            navigationIcon = { BackIcon(onBack) },
-            actions = { TextButton(onClick = onRefresh) { Text("Refresh") } },
-        )
-    }) { pad ->
+fun ProvidersScreen(
+    usage: Map<String, DeviceUsage>, nowSec: Long, onRefresh: () -> Unit, onBack: () -> Unit,
+    /** Rendered inside the Settings nav: drop the Scaffold + top bar, show just the body. */
+    embedded: Boolean = false,
+) {
+    val body: @Composable (PaddingValues) -> Unit = { pad ->
         val ships = usage.entries.toList()
         LazyColumn(Modifier.fillMaxSize().padding(pad)) {
             if (ships.isEmpty()) item {
@@ -89,6 +88,14 @@ fun ProvidersScreen(usage: Map<String, DeviceUsage>, nowSec: Long, onRefresh: ()
             }
         }
     }
+    if (embedded) { body(PaddingValues(0.dp)); return }
+    Scaffold(topBar = {
+        TopAppBar(
+            title = { Text("Providers") },
+            navigationIcon = { BackIcon(onBack) },
+            actions = { TextButton(onClick = onRefresh) { Text("Refresh") } },
+        )
+    }) { pad -> body(pad) }
 }
 
 @Composable

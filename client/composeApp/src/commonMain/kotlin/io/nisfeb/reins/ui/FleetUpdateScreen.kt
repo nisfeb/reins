@@ -40,18 +40,13 @@ fun FleetUpdateScreen(
     onBack: () -> Unit,
     /** A run is under way: no second start. */
     running: Boolean = false,
+    /** Rendered inside the Settings nav: drop the Scaffold + top bar, show just the body. */
+    embedded: Boolean = false,
 ) {
     val byShip = steps.toMap()
     val started = steps.isNotEmpty()
     val finished = started && steps.none { (_, s) -> s is StepState.Waiting || s is StepState.Updating }
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Fleet update") },
-                navigationIcon = { BackIcon(onClick = onBack) },
-            )
-        },
-    ) { padding ->
+    val body: @Composable (PaddingValues) -> Unit = { padding ->
         LazyColumn(
             Modifier.fillMaxSize().padding(padding),
             contentPadding = PaddingValues(12.dp),
@@ -71,6 +66,15 @@ fun FleetUpdateScreen(
             }
         }
     }
+    if (embedded) { body(PaddingValues(0.dp)); return }
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Fleet update") },
+                navigationIcon = { BackIcon(onClick = onBack) },
+            )
+        },
+    ) { padding -> body(padding) }
 }
 
 @Composable

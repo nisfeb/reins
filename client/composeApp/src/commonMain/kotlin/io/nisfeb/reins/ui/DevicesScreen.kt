@@ -85,7 +85,14 @@ fun DevicesScreen(
     onSelectDevice: (String) -> Unit,
     onOpenTasks: () -> Unit,
     onNewSession: () -> Unit,
-    onLogout: () -> Unit,
+    /** Logs out from the phone's overflow menu; no item when null (the desktop Settings nav owns logout). */
+    onLogout: (() -> Unit)? = null,
+    /**
+     * Rendered inside the desktop Settings nav as the Machines section: drop the
+     * Scaffold + top bar and show only the machines panel. The nav owns the hub
+     * actions, so their callbacks are left null here.
+     */
+    embedded: Boolean = false,
     /** A note across the top, e.g. a shared image waiting for a session. */
     banner: String? = null,
     /** The ship's session list (`/x/sessions`), shown on the Sessions tab. */
@@ -141,6 +148,38 @@ fun DevicesScreen(
             onRefresh()
             delay(10_000)
         }
+    }
+
+    // Inside the desktop Settings nav: no top bar, just the machines panel.
+    if (embedded) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            banner?.let {
+                Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+                    Text(it, modifier = Modifier.padding(12.dp))
+                }
+            }
+            if (versionWarnings.isNotEmpty()) {
+                Card(
+                    colors = androidx.compose.material3.CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    ),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                ) {
+                    Column(Modifier.padding(12.dp)) {
+                        Text("Update needed", fontWeight = FontWeight.SemiBold)
+                        versionWarnings.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+                    }
+                }
+            }
+            MachinesPanel(
+                ourPatp = ourPatp, devices = devices, localAgents = localAgents,
+                newShip = newShip, onNewShip = { newShip = it }, onAddDevice = { onAddDevice(it); newShip = "" },
+                onSelectDevice = onSelectDevice, selfHealth = selfHealth, history = history,
+                selfHarness = selfHarness, versionLine = versionLine, capsOf = capsOf, alertsOf = alertsOf,
+            )
+        }
+        return
     }
 
     Scaffold(
@@ -231,7 +270,9 @@ fun DevicesScreen(
                             onOpenAbout?.let { open ->
                                 DropdownMenuItem(text = { Text("About") }, onClick = { menuOpen = false; open() })
                             }
-                            DropdownMenuItem(text = { Text("Logout") }, onClick = { menuOpen = false; onLogout() })
+                            onLogout?.let { logout ->
+                                DropdownMenuItem(text = { Text("Logout") }, onClick = { menuOpen = false; logout() })
+                            }
                         }
                     }
                 },

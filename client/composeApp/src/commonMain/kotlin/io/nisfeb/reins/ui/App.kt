@@ -75,6 +75,8 @@ sealed interface Screen {
     data object Workspace : Screen
     data object Devices : Screen
     data object Tasks : Screen
+    /** The desktop settings hub: the sections (Machines, Fleet, ...) in one screen. */
+    data object Settings : Screen
     /** [project]/[ship] preselect a project, e.g. one new-project just made. */
     data class NewSession(val project: String? = null, val ship: String? = null) : Screen
     data object NewProject : Screen
@@ -543,6 +545,209 @@ private fun LoggedIn(
         )
     }
 
+    // The desktop Settings nav's selected section, kept across opens of the screen.
+    var settingsSection by remember { mutableStateOf(SettingsSection.Machines) }
+
+    // Each settings section's render, with the exact wiring (and refresh effects)
+    // the standalone Screen.X branches use. Factored here so both the standalone
+    // branch and the Settings content lambda call one source of truth; [embedded]
+    // drops each screen's own Scaffold/top bar when it sits inside the Settings nav.
+    @Composable
+    fun MachinesContent(embedded: Boolean) {
+        // each machine's inventory, for its Claude cost caps
+        androidx.compose.runtime.LaunchedEffect(devices) { devices.forEach { store.refreshInventoryIfStale(it.ship) } }
+        // health history on opening, then at most every 5 minutes while open
+        androidx.compose.runtime.LaunchedEffect(Unit) {
+            while (true) { store.refreshHistoryIfStale(); kotlinx.coroutines.delay(60_000) }
+        }
+        DevicesScreen(
+            ourPatp = ourPatp,
+            devices = devices,
+            localAgents = inventoryByShip[ourPatp],
+            capsOf = { ship -> io.nisfeb.reins.reins.capsLine(io.nisfeb.reins.reins.claudeCaps(inventoryByShip[ship])) },
+            // P2: threshold crossings per machine, derived from its latest health, sample and usage.
+            alertsOf = { ship ->
+                val health = if (ship == ourPatp) selfHealth else devices.firstOrNull { it.ship == ship }?.health
+                io.nisfeb.reins.reins.machineAlerts(
+                    health, history[ship]?.lastOrNull(), io.nisfeb.reins.reins.usageLimited(usage[ship]),
+                )
+            },
+            selfHealth = selfHealth,
+            selfHarness = deviceInfo?.selfHarness,
+            history = history,
+            versionLine = "client $CLIENT_VERSION · protocol $CLIENT_PROTOCOL · ship protocol ${deviceInfo?.protocol ?: "?"}",
+            versionWarnings = deviceInfo?.let { versionWarnings(ourPatp, it) }.orEmpty(),
+            onRefresh = { store.refreshDevices() },
+            onBack = { pop() },
+            onRefreshSessions = { store.refreshSessions() },
+            onAddDevice = { store.addDevice(it) },
+            onSelectDevice = { push(Screen.Agents(it)) },
+            onOpenTasks = { push(Screen.Tasks) },
+            onNewSession = { push(Screen.NewSession()) },
+            // Inside Settings the nav owns logout and the hub actions; standalone
+            // (the phone home) keeps them.
+            onLogout = if (embedded) null else onLogout,
+            embedded = embedded,
+            banner = when {
+                heldShare.isNotEmpty() -> "Pick a session for this image"
+                else -> shareNote ?: problem
+            },
+            // what this client saw live is newer than the ship's list
+            sessions = summaries.map { s -> sessions[s.sid]?.log?.let { io.nisfeb.reins.reins.turnState(it) }?.let { s.copy(turn = it) } ?: s },
+            onOpenAlerts = if (embedded) null else { { showAlerts = true } },
+            onOpenTheme = if (embedded) null else { { push(Screen.Theme) } },
+            onOpenProviders = if (embedded) null else { { push(Screen.Providers) } },
+            onOpenFleet = if (embedded) null else { { push(Screen.Fleet) } },
+            onOpenReports = if (embedded) null else errorLog?.let { { push(Screen.Reports) } },
+            onOpenAbout = if (embedded) null else { { push(Screen.About) } },
+            appUpdate = appUpdate,
+            onOpenFleetUpdate = if (embedded) null else { { push(Screen.FleetUpdate) } },
+            // only where this machine's harness offers the backups agent (foundation)
+            onOpenBackups = if (!embedded && inventoryByShip[ourPatp].orEmpty().any { it.id == BACKUPS_AGENT }) {
+                { push(Screen.Backups) }
+            } else null,
+            statusPip = { ConnectionPip({ pipFor(null, null) }) },
+            onOpenSession = {
+                store.openExisting(it.sid, it.events)
+                navigateToSession(it.sid, it.host, it.displayTitle())
+            },
+            onClearSession = { store.forget(it.sid, it.host) },
+            onClearFinished = { store.forgetFinished() },
+            onRestartSession = { sum ->
+                val i = sum.toStartInfo()
+                restart(sum.sid, sum.agentId, sum.host, sum.cwd, i.account, i.project, i.model, i.mode, sum.opts)
+            },
+        )
+    }
+    @Composable
+    fun FleetUpdateContent(embedded: Boolean) {
+        androidx.compose.runtime.LaunchedEffect(Unit) { store.refreshDevices(); store.refreshSessions() }
+        // the plan as it stands, until a run starts; then the one it runs
+        val plan = fleetPlanned ?: io.nisfeb.reins.reins.fleetPlan(
+            ourPatp, deviceInfo ?: io.nisfeb.reins.reins.DeviceInfo(devices), summaries, sessions.mapValues { it.value.status },
+            sessions.mapValues { io.nisfeb.reins.reins.turnState(it.value.log) },
+        )
+        FleetUpdateScreen(
+            plan = plan,
+            steps = fleetSteps,
+            running = fleetRunning,
+            onStart = {
+                if (fleetUpdater.begin(scope, plan)) fleetPlanned = plan
+            },
+            onBack = { pop() },
+            embedded = embedded,
+        )
+    }
+    @Composable
+    fun BackupsContent(embedded: Boolean) {
+        // each look (and a prune) is a short session with the backups agent here
+        var backupsSid by remember { mutableStateOf<Sid?>(null) }
+        fun backups(action: String) {
+            backupsSid = store.startSession(ourPatp, BACKUPS_AGENT, "", "{\"action\":\"$action\"}")
+        }
+        androidx.compose.runtime.LaunchedEffect(Unit) { backups("list") }
+        BackupsScreen(
+            view = backupsView(backupsSid?.let { sessions[it] }),
+            onRefresh = { backups("list") },
+            onPrune = { backups("prune") },
+            onBack = { pop() },
+            embedded = embedded,
+        )
+    }
+    @Composable
+    fun ReportsContent(embedded: Boolean) {
+        val log = errorLog
+        if (log != null) {
+            val reports by log.reports.collectAsState()
+            androidx.compose.runtime.LaunchedEffect(Unit) {
+                store.refreshDispatch()
+                store.refreshInventory(null)
+                devices.forEach { store.refreshInventory(it.ship) }
+            }
+            ReportsScreen(
+                reports = reports,
+                onSend = { rs ->
+                    val (who, cwd) = reportAssignee(dispatch, listOf(ourPatp) + devices.map { it.ship }, inventoryByShip, ourPatp)
+                    store.addTask(REPORTS_PROJECT, reportsTaskItem(rs), who, cwd)
+                },
+                onClear = { log.clear() },
+                onBack = { pop() },
+                embedded = embedded,
+            )
+        }
+    }
+    @Composable
+    fun ProvidersContent(embedded: Boolean) {
+        androidx.compose.runtime.LaunchedEffect(Unit) { store.refreshUsage() }
+        ProvidersScreen(
+            usage = usage,
+            nowSec = System.currentTimeMillis() / 1000,
+            onRefresh = { store.refreshUsage() },
+            onBack = { pop() },
+            embedded = embedded,
+        )
+    }
+    @Composable
+    fun FleetContent(embedded: Boolean) {
+        androidx.compose.runtime.LaunchedEffect(Unit) { store.refreshSessions() }
+        // what this client saw live is newer than the ship's list (as Devices/Workspace do)
+        val live = summaries.map { sum ->
+            sessions[sum.sid]?.log?.let { io.nisfeb.reins.reins.turnState(it) }?.let { sum.copy(turn = it) } ?: sum
+        }
+        val groups = io.nisfeb.reins.reins.fleetRows(live) { sid ->
+            sessions[sid]?.log?.let { activityLabel(it) }
+        }
+        FleetScreen(
+            groups = groups,
+            onOpen = { sid, host -> navigateToSession(sid, host, titleOf(sid)) },
+            onStop = { sid, host -> store.interrupt(sid, host) },
+            onBack = { pop() },
+            onRefresh = { store.refreshSessions() },
+            embedded = embedded,
+        )
+    }
+    @Composable
+    fun ThemeContent(embedded: Boolean) {
+        val mode by themePreference.mode.collectAsState()
+        val themes by uiPrefs.themes.collectAsState()
+        val accent by uiPrefs.accent.collectAsState()
+        val profileColor by uiPrefs.profileColor.collectAsState()
+        ThemeScreen(
+            mode = mode,
+            onMode = { themePreference.setMode(it) },
+            themes = themes,
+            onThemes = { t -> scope.launch { runCatching { settingsSync.setThemes(t) } } },
+            accent = accent,
+            onAccent = { a -> scope.launch { runCatching { settingsSync.setAccent(a) } } },
+            multiShip = multiShip,
+            profileAccentPreview = profileColor?.let(::parseHexColor),
+            onBack = { pop() },
+            themesKnown = settingsSync.themesKnown.collectAsState().value,
+            accentKnown = settingsSync.accentKnown.collectAsState().value,
+            embedded = embedded,
+        )
+    }
+    @Composable
+    fun KeyboardContent(embedded: Boolean) {
+        KeymapSettingsScreen(
+            keymap = keymap,
+            onChange = { keymap = it; prefs.put(KEYMAP_PREF, it.serialize()) },
+            onBack = { pop() },
+            embedded = embedded,
+        )
+    }
+    @Composable
+    fun AboutContent(embedded: Boolean) {
+        AboutScreen(
+            platform = platform,
+            ourPatp = ourPatp,
+            shipProtocol = deviceInfo?.protocol,
+            selfHarness = deviceInfo?.selfHarness,
+            onBack = { pop() },
+            embedded = embedded,
+        )
+    }
+
     when (val s = screen) {
         is Screen.Workspace -> DesktopShell(
             workspace = workspace,
@@ -616,69 +821,44 @@ private fun LoggedIn(
                 )
             },
         )
-        is Screen.Devices -> {
-            // each machine's inventory, for its Claude cost caps
-            androidx.compose.runtime.LaunchedEffect(devices) { devices.forEach { store.refreshInventoryIfStale(it.ship) } }
-            // health history on opening, then at most every 5 minutes while open
-            androidx.compose.runtime.LaunchedEffect(Unit) {
-                while (true) { store.refreshHistoryIfStale(); kotlinx.coroutines.delay(60_000) }
+        is Screen.Settings -> {
+            // sections always offered, plus Reports when there is an error log and
+            // Backups where this machine's harness advertises the backups agent
+            val sections = buildList {
+                add(SettingsSection.Machines)
+                add(SettingsSection.Fleet)
+                add(SettingsSection.FleetUpdate)
+                add(SettingsSection.Providers)
+                add(SettingsSection.Theme)
+                add(SettingsSection.Keyboard)
+                if (errorLog != null) add(SettingsSection.Reports)
+                if (inventoryByShip[ourPatp].orEmpty().any { it.id == BACKUPS_AGENT }) add(SettingsSection.Backups)
+                add(SettingsSection.About)
             }
-            DevicesScreen(
-            ourPatp = ourPatp,
-            devices = devices,
-            localAgents = inventoryByShip[ourPatp],
-            capsOf = { ship -> io.nisfeb.reins.reins.capsLine(io.nisfeb.reins.reins.claudeCaps(inventoryByShip[ship])) },
-            // P2: threshold crossings per machine, derived from its latest health, sample and usage.
-            alertsOf = { ship ->
-                val health = if (ship == ourPatp) selfHealth else devices.firstOrNull { it.ship == ship }?.health
-                io.nisfeb.reins.reins.machineAlerts(
-                    health, history[ship]?.lastOrNull(), io.nisfeb.reins.reins.usageLimited(usage[ship]),
-                )
-            },
-            selfHealth = selfHealth,
-            selfHarness = deviceInfo?.selfHarness,
-            history = history,
-            versionLine = "client $CLIENT_VERSION · protocol $CLIENT_PROTOCOL · ship protocol ${deviceInfo?.protocol ?: "?"}",
-            versionWarnings = deviceInfo?.let { versionWarnings(ourPatp, it) }.orEmpty(),
-            onRefresh = { store.refreshDevices() },
-            onBack = { pop() },
-            onRefreshSessions = { store.refreshSessions() },
-            onAddDevice = { store.addDevice(it) },
-            onSelectDevice = { push(Screen.Agents(it)) },
-            onOpenTasks = { push(Screen.Tasks) },
-            onNewSession = { push(Screen.NewSession()) },
-            onLogout = onLogout,
-            banner = when {
-                heldShare.isNotEmpty() -> "Pick a session for this image"
-                else -> shareNote ?: problem
-            },
-            // what this client saw live is newer than the ship's list
-            sessions = summaries.map { s -> sessions[s.sid]?.log?.let { io.nisfeb.reins.reins.turnState(it) }?.let { s.copy(turn = it) } ?: s },
-            onOpenAlerts = { showAlerts = true },
-            onOpenTheme = { push(Screen.Theme) },
-            onOpenProviders = { push(Screen.Providers) },
-            onOpenFleet = { push(Screen.Fleet) },
-            onOpenReports = errorLog?.let { { push(Screen.Reports) } },
-            onOpenAbout = { push(Screen.About) },
-            appUpdate = appUpdate,
-            onOpenFleetUpdate = { push(Screen.FleetUpdate) },
-            // only where this machine's harness offers the backups agent (foundation)
-            onOpenBackups = if (inventoryByShip[ourPatp].orEmpty().any { it.id == BACKUPS_AGENT }) {
-                { push(Screen.Backups) }
-            } else null,
-            statusPip = { ConnectionPip({ pipFor(null, null) }) },
-            onOpenSession = {
-                store.openExisting(it.sid, it.events)
-                navigateToSession(it.sid, it.host, it.displayTitle())
-            },
-            onClearSession = { store.forget(it.sid, it.host) },
-            onClearFinished = { store.forgetFinished() },
-            onRestartSession = { sum ->
-                val i = sum.toStartInfo()
-                restart(sum.sid, sum.agentId, sum.host, sum.cwd, i.account, i.project, i.model, i.mode, sum.opts)
-            },
-        )
+            // a section that stops applying (e.g. Backups agent gone) falls back to Machines
+            val selected = settingsSection.takeIf { it in sections } ?: SettingsSection.Machines
+            SettingsScreen(
+                sections = sections,
+                selected = selected,
+                onSelect = { settingsSection = it },
+                onAlerts = { showAlerts = true },
+                onLogout = onLogout,
+                onBack = { pop() },
+            ) { section ->
+                when (section) {
+                    SettingsSection.Machines -> MachinesContent(embedded = true)
+                    SettingsSection.Fleet -> FleetContent(embedded = true)
+                    SettingsSection.FleetUpdate -> FleetUpdateContent(embedded = true)
+                    SettingsSection.Providers -> ProvidersContent(embedded = true)
+                    SettingsSection.Theme -> ThemeContent(embedded = true)
+                    SettingsSection.Keyboard -> KeyboardContent(embedded = true)
+                    SettingsSection.Reports -> ReportsContent(embedded = true)
+                    SettingsSection.Backups -> BackupsContent(embedded = true)
+                    SettingsSection.About -> AboutContent(embedded = true)
+                }
+            }
         }
+        is Screen.Devices -> MachinesContent(embedded = false)
         is Screen.NewSession -> run {
             androidx.compose.runtime.LaunchedEffect(Unit) { store.refreshDevices() }   // our desk's protocol
             androidx.compose.runtime.LaunchedEffect(dispatch) {
@@ -706,114 +886,14 @@ private fun LoggedIn(
             preselectProject = s.project,
             preselectShip = s.ship,
         ) }
-        is Screen.FleetUpdate -> {
-            androidx.compose.runtime.LaunchedEffect(Unit) { store.refreshDevices(); store.refreshSessions() }
-            // the plan as it stands, until a run starts; then the one it runs
-            val plan = fleetPlanned ?: io.nisfeb.reins.reins.fleetPlan(
-                ourPatp, deviceInfo ?: io.nisfeb.reins.reins.DeviceInfo(devices), summaries, sessions.mapValues { it.value.status },
-                sessions.mapValues { io.nisfeb.reins.reins.turnState(it.value.log) },
-            )
-            FleetUpdateScreen(
-                plan = plan,
-                steps = fleetSteps,
-                running = fleetRunning,
-                onStart = {
-                    if (fleetUpdater.begin(scope, plan)) fleetPlanned = plan
-                },
-                onBack = { pop() },
-            )
-        }
-        is Screen.Backups -> {
-            // each look (and a prune) is a short session with the backups agent here
-            var backupsSid by remember { mutableStateOf<Sid?>(null) }
-            fun backups(action: String) {
-                backupsSid = store.startSession(ourPatp, BACKUPS_AGENT, "", "{\"action\":\"$action\"}")
-            }
-            androidx.compose.runtime.LaunchedEffect(Unit) { backups("list") }
-            BackupsScreen(
-                view = backupsView(backupsSid?.let { sessions[it] }),
-                onRefresh = { backups("list") },
-                onPrune = { backups("prune") },
-                onBack = { pop() },
-            )
-        }
-        is Screen.Reports -> {
-            val log = errorLog
-            if (log != null) {
-                val reports by log.reports.collectAsState()
-                androidx.compose.runtime.LaunchedEffect(Unit) {
-                    store.refreshDispatch()
-                    store.refreshInventory(null)
-                    devices.forEach { store.refreshInventory(it.ship) }
-                }
-                ReportsScreen(
-                    reports = reports,
-                    onSend = { rs ->
-                        val (who, cwd) = reportAssignee(dispatch, listOf(ourPatp) + devices.map { it.ship }, inventoryByShip, ourPatp)
-                        store.addTask(REPORTS_PROJECT, reportsTaskItem(rs), who, cwd)
-                    },
-                    onClear = { log.clear() },
-                    onBack = { pop() },
-                )
-            }
-        }
-        is Screen.Providers -> {
-            androidx.compose.runtime.LaunchedEffect(Unit) { store.refreshUsage() }
-            ProvidersScreen(
-                usage = usage,
-                nowSec = System.currentTimeMillis() / 1000,
-                onRefresh = { store.refreshUsage() },
-                onBack = { pop() },
-            )
-        }
-        is Screen.Fleet -> {
-            androidx.compose.runtime.LaunchedEffect(Unit) { store.refreshSessions() }
-            // what this client saw live is newer than the ship's list (as Devices/Workspace do)
-            val live = summaries.map { sum ->
-                sessions[sum.sid]?.log?.let { io.nisfeb.reins.reins.turnState(it) }?.let { sum.copy(turn = it) } ?: sum
-            }
-            val groups = io.nisfeb.reins.reins.fleetRows(live) { sid ->
-                sessions[sid]?.log?.let { activityLabel(it) }
-            }
-            FleetScreen(
-                groups = groups,
-                onOpen = { sid, host -> navigateToSession(sid, host, titleOf(sid)) },
-                onStop = { sid, host -> store.interrupt(sid, host) },
-                onBack = { pop() },
-                onRefresh = { store.refreshSessions() },
-            )
-        }
-        is Screen.Theme -> {
-            val mode by themePreference.mode.collectAsState()
-            val themes by uiPrefs.themes.collectAsState()
-            val accent by uiPrefs.accent.collectAsState()
-            val profileColor by uiPrefs.profileColor.collectAsState()
-            ThemeScreen(
-                mode = mode,
-                onMode = { themePreference.setMode(it) },
-                themes = themes,
-                onThemes = { t -> scope.launch { runCatching { settingsSync.setThemes(t) } } },
-                accent = accent,
-                onAccent = { a -> scope.launch { runCatching { settingsSync.setAccent(a) } } },
-                multiShip = multiShip,
-                profileAccentPreview = profileColor?.let(::parseHexColor),
-                onBack = { pop() },
-                themesKnown = settingsSync.themesKnown.collectAsState().value,
-                accentKnown = settingsSync.accentKnown.collectAsState().value,
-            )
-        }
-        is Screen.About -> AboutScreen(
-            platform = platform,
-            ourPatp = ourPatp,
-            shipProtocol = deviceInfo?.protocol,
-            selfHarness = deviceInfo?.selfHarness,
-            onBack = { pop() },
-        )
-        is Screen.Keymap -> KeymapSettingsScreen(
-            keymap = keymap,
-            onChange = { keymap = it; prefs.put(KEYMAP_PREF, it.serialize()) },
-            onBack = { pop() },
-        )
+        is Screen.FleetUpdate -> FleetUpdateContent(embedded = false)
+        is Screen.Backups -> BackupsContent(embedded = false)
+        is Screen.Reports -> ReportsContent(embedded = false)
+        is Screen.Providers -> ProvidersContent(embedded = false)
+        is Screen.Fleet -> FleetContent(embedded = false)
+        is Screen.Theme -> ThemeContent(embedded = false)
+        is Screen.About -> AboutContent(embedded = false)
+        is Screen.Keymap -> KeyboardContent(embedded = false)
         is Screen.NewProject -> NewProjectScreen(
             dispatch = dispatch,
             onRefresh = { store.refreshDispatch() },

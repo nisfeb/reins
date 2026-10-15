@@ -39,27 +39,14 @@ fun ReportsScreen(
     onSend: (List<ErrorReport>) -> Unit,
     onClear: () -> Unit,
     onBack: () -> Unit,
+    /** Rendered inside the Settings nav: drop the Scaffold + top bar, show just the body. */
+    embedded: Boolean = false,
 ) {
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Reports") },
-                navigationIcon = { BackIcon(onClick = onBack) },
-                actions = {
-                    if (reports.isNotEmpty()) {
-                        TextButton(onClick = { onSend(reports) }) { Text("Send all") }
-                        TextButton(onClick = onClear) { Text("Clear") }
-                    }
-                },
-            )
-        },
-    ) { padding ->
+    val body: @Composable (PaddingValues) -> Unit = { padding ->
         if (reports.isEmpty()) {
             Text("Nothing has gone wrong here.", color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(padding).padding(16.dp))
-            return@Scaffold
-        }
-        LazyColumn(
+        } else LazyColumn(
             Modifier.fillMaxSize().padding(padding),
             contentPadding = PaddingValues(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -85,4 +72,19 @@ fun ReportsScreen(
             }
         }
     }
+    if (embedded) { body(PaddingValues(0.dp)); return }
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Reports") },
+                navigationIcon = { BackIcon(onClick = onBack) },
+                actions = {
+                    if (reports.isNotEmpty()) {
+                        TextButton(onClick = { onSend(reports) }) { Text("Send all") }
+                        TextButton(onClick = onClear) { Text("Clear") }
+                    }
+                },
+            )
+        },
+    ) { padding -> body(padding) }
 }

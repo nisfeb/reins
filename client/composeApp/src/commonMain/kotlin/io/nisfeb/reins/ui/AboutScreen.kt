@@ -2,12 +2,14 @@ package io.nisfeb.reins.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -66,13 +68,10 @@ fun AboutScreen(
     shipProtocol: Long?,
     selfHarness: HarnessVersion?,
     onBack: () -> Unit,
+    /** Rendered inside the Settings nav: drop the Scaffold + top bar, show just the body. */
+    embedded: Boolean = false,
 ) {
-    Scaffold(topBar = {
-        TopAppBar(
-            title = { Text("About") },
-            navigationIcon = { BackIcon(onBack) },
-        )
-    }) { pad ->
+    val body: @Composable (PaddingValues) -> Unit = { pad ->
         val uri = androidx.compose.ui.platform.LocalUriHandler.current
         Column(
             Modifier.fillMaxSize().padding(pad).padding(16.dp),
@@ -90,7 +89,7 @@ fun AboutScreen(
                 color = MaterialTheme.colorScheme.primary,
             )
             Spacer(Modifier.height(20.dp))
-            Card(Modifier.fillMaxWidth(), shape = CornerSharp) {
+            Card(Modifier.fillMaxWidth().widthIn(max = 480.dp), shape = CornerSharp) {
                 Column(Modifier.fillMaxWidth().padding(16.dp)) {
                     aboutInfo(CLIENT_VERSION, CLIENT_PROTOCOL, platform, ourPatp, shipProtocol, selfHarness)
                         .forEach { (label, value) -> InfoRow(label, value) }
@@ -102,6 +101,13 @@ fun AboutScreen(
             }
         }
     }
+    if (embedded) { body(PaddingValues(0.dp)); return }
+    Scaffold(topBar = {
+        TopAppBar(
+            title = { Text("About") },
+            navigationIcon = { BackIcon(onBack) },
+        )
+    }) { pad -> body(pad) }
 }
 
 @Composable

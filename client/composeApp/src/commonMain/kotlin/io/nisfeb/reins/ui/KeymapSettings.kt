@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -58,6 +59,8 @@ fun KeymapSettingsScreen(
     keymap: Keymap,
     onChange: (Keymap) -> Unit,
     onBack: () -> Unit,
+    /** Rendered inside the Settings nav: drop the Scaffold + top bar, show just the body. */
+    embedded: Boolean = false,
 ) {
     // the command currently in capture mode, or null when idle
     var capturing by remember { mutableStateOf<KeyCommand?>(null) }
@@ -65,19 +68,7 @@ fun KeymapSettingsScreen(
     var clash by remember { mutableStateOf<Pair<KeyChord, KeyCommand>?>(null) }
     val conflicts = remember(keymap) { keymap.conflicts() }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Keyboard") },
-                navigationIcon = { TextButton(onClick = onBack) { Text("‹ Back") } },
-                actions = {
-                    TextButton(onClick = { onChange(Keymap.defaults()); clash = null; capturing = null }) {
-                        Text("Reset all")
-                    }
-                },
-            )
-        },
-    ) { pad ->
+    val body: @Composable (PaddingValues) -> Unit = { pad ->
         Column(Modifier.fillMaxSize().padding(pad)) {
             Text(
                 "Tap a shortcut to rebind it, then press the new keys. Esc cancels. " +
@@ -118,6 +109,20 @@ fun KeymapSettingsScreen(
             )
         }
     }
+    if (embedded) { body(PaddingValues(0.dp)); return }
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Keyboard") },
+                navigationIcon = { TextButton(onClick = onBack) { Text("‹ Back") } },
+                actions = {
+                    TextButton(onClick = { onChange(Keymap.defaults()); clash = null; capturing = null }) {
+                        Text("Reset all")
+                    }
+                },
+            )
+        },
+    ) { pad -> body(pad) }
 }
 
 /**

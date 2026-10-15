@@ -75,18 +75,14 @@ fun prunePlan(backups: List<BackupEntry>, keep: Int = BACKUPS_KEEP): List<String
 /** The ship's desk backups, from foundation's harness: the list, and a prune that confirms first. */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-fun BackupsScreen(view: BackupsView, onRefresh: () -> Unit, onPrune: () -> Unit, onBack: () -> Unit) {
+fun BackupsScreen(
+    view: BackupsView, onRefresh: () -> Unit, onPrune: () -> Unit, onBack: () -> Unit,
+    /** Rendered inside the Settings nav: drop the Scaffold + top bar, show just the body. */
+    embedded: Boolean = false,
+) {
     var confirm by remember { mutableStateOf(false) }
     val doomed = prunePlan(view.backups)
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Backups") },
-                navigationIcon = { BackIcon(onClick = onBack) },
-                actions = { TextButton(onClick = onRefresh, enabled = !view.loading) { Text("Refresh") } },
-            )
-        },
-    ) { padding ->
+    val body: @Composable (PaddingValues) -> Unit = { padding ->
         LazyColumn(
             Modifier.fillMaxSize().padding(padding),
             contentPadding = PaddingValues(12.dp),
@@ -114,6 +110,17 @@ fun BackupsScreen(view: BackupsView, onRefresh: () -> Unit, onPrune: () -> Unit,
             }
         }
     }
+    if (embedded) {
+        body(PaddingValues(0.dp))
+    } else Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Backups") },
+                navigationIcon = { BackIcon(onClick = onBack) },
+                actions = { TextButton(onClick = onRefresh, enabled = !view.loading) { Text("Refresh") } },
+            )
+        },
+    ) { padding -> body(padding) }
     if (confirm) {
         AlertDialog(
             onDismissRequest = { confirm = false },
