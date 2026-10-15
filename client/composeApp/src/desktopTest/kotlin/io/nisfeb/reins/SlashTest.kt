@@ -158,15 +158,15 @@ class SlashTest {
         setContent { SessionScreen("t", claudeState, { sent.add(it) }, { _, _ -> }, {}, {}) }
         onNode(hasSetTextAction()).performTextInput("/")
         onNodeWithText("/model", substring = true).performClick()
-        onNodeWithText("Sonnet").performClick()
-        assertEquals(listOf("/model sonnet"), sent)
+        onNodeWithText("Sonnet 5.5").performClick()
+        assertEquals(listOf("/model claude-sonnet-5-5"), sent)
     }
 
     @Test
     fun theModelShowsInTheTranscriptAndTopBar() = runComposeUiTest {
-        val st = claudeState.copy(log = claudeState.log + (1L to SessionEvent.Output(OutputContent.Model("opus"))), model = "opus")
+        val st = claudeState.copy(log = claudeState.log + (1L to SessionEvent.Output(OutputContent.Model("claude-opus-5-5"))), model = "claude-opus-5-5")
         setContent { SessionScreen("t", st, {}, { _, _ -> }, {}, {}) }
-        onNodeWithText("· model: Opus").assertIsDisplayed()
+        onNodeWithText("· model: Opus 5.5").assertIsDisplayed()
         onNodeWithContentDescription("Model").assertIsDisplayed()
     }
 
@@ -181,8 +181,8 @@ class SlashTest {
         onNodeWithText("Start").performClick()
         assertNull((Json.parseToJsonElement(opts!!) as JsonObject)["model"])
         onNodeWithContentDescription("Model").performClick()
-        onNodeWithText("Haiku").performClick()
+        onNodeWithText("Haiku 5.5").performClick()
         onNodeWithText("Start").performClick()
-        assertEquals("\"haiku\"", (Json.parseToJsonElement(opts!!) as JsonObject)["model"].toString())
+        assertEquals("\"claude-haiku-5-5\"", (Json.parseToJsonElement(opts!!) as JsonObject)["model"].toString())
     }
 }

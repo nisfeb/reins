@@ -220,15 +220,28 @@ val PERMISSION_MODES: List<Pair<String, String>> = listOf(
 /** The permission mode a new session starts in until the user picks another. */
 const val DEFAULT_PERMISSION_MODE = "auto"
 
-/** The models a Claude Code session can pick, SDK alias to label; "default" sends none. */
+/**
+ * The models a Claude Code session can pick, wire id to label, in menu order.
+ * "default" sends no model so the SDK uses its own latest default. Explicit
+ * version ids are pinned (no silent drift); they require a current bundled SDK
+ * on the harness, so keep this in step with harness/package.json's SDK pin.
+ * The bare "opus"/"sonnet"/"haiku" aliases still work if sent, but are dropped
+ * from the picker in favour of explicit versions.
+ */
 val MODELS: List<Pair<String, String>> = listOf(
-    "default" to "Default",
-    "opus" to "Opus",
-    "sonnet" to "Sonnet",
-    "haiku" to "Haiku",
+    "default" to "Default (latest)",
+    "claude-opus-5-5" to "Opus 5.5",
+    "claude-fable-5-1" to "Fable 5.1",
+    "claude-sonnet-5-5" to "Sonnet 5.5",
+    "claude-haiku-5-5" to "Haiku 5.5",
+    "claude-opus-5" to "Opus 5",
+    "claude-sonnet-5" to "Sonnet 5",
+    "claude-fable-5" to "Fable 5",
+    "claude-opus-4-8" to "Opus 4.8",
+    "claude-haiku-4-5" to "Haiku 4.5",
 )
 
-/** The label for a model alias; unknown models show as sent. */
+/** The label for a model id; unknown or legacy-alias models show as sent. */
 fun modelLabel(model: String): String = MODELS.firstOrNull { it.first == model }?.second ?: model
 
 /**

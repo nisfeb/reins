@@ -21,7 +21,7 @@ class SessionReportTest {
         title = "wire the report export",
         project = "personal/reins",
         account = "work",
-        opts = """{"model":"opus"}""",
+        opts = """{"model":"claude-opus-5-5"}""",
         created = 1_000_000L,
         active = 1_000_000L + 3_725L, // 1h 2m 5s later
     )
@@ -44,7 +44,7 @@ class SessionReportTest {
         assertTrue("wire the report export" in md, "title")
         assertTrue("personal/reins" in md, "project")
         assertTrue("~tyr" in md, "host")
-        assertTrue("Opus" in md, "model (labelled): was\n$md")
+        assertTrue("Opus 5.5" in md, "model (labelled): was\n$md")
         // duration 1h 2m 5s
         assertTrue("1:02:05" in md, "duration: was\n$md")
         // files touched: basenames of Edit/Write/MultiEdit, distinct, not Read
