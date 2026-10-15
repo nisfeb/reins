@@ -38,9 +38,34 @@ class PaneResizeAfterCloseTest {
     @Test fun closeMiddleThenResize() = closeThenResize(close = b, survivors = setOf(a, c))
     @Test fun closeRightThenResize() = closeThenResize(close = c, survivors = setOf(a, b))
 
-    private fun closeThenResize(close: Sid, survivors: Set<Sid>) = runComposeUiTest {
+    // beast's exact persisted layout (grabbed 2026-10-15), where the bug is
+    // reported 100% reproducible: one tab, Split(A, Split(B, C)), all ~ricsul.
+    private val beastJson = """
+        {"tabs":[{"root":{"type":"io.nisfeb.reins.ui.Split","dir":"Vertical","ratio":0.387195,
+        "first":{"type":"io.nisfeb.reins.ui.Leaf","sid":{"controller":"~ricsul-bilwyt","key":"0vkahob.ilmdj.jg5mt.mof07.a5ote"}},
+        "second":{"type":"io.nisfeb.reins.ui.Split","dir":"Vertical","ratio":0.5,
+        "first":{"type":"io.nisfeb.reins.ui.Leaf","sid":{"controller":"~ricsul-bilwyt","key":"0v2.n2mdt.84q4l"}},
+        "second":{"type":"io.nisfeb.reins.ui.Leaf","sid":{"controller":"~ricsul-bilwyt","key":"0v7.hrtq7.af6lo"}}}},
+        "focus":{"controller":"~ricsul-bilwyt","key":"0v7.hrtq7.af6lo"}}]}
+    """.trimIndent().replace("\n", "")
+    private val ra = Sid("~ricsul-bilwyt", "0vkahob.ilmdj.jg5mt.mof07.a5ote")
+    private val rb = Sid("~ricsul-bilwyt", "0v2.n2mdt.84q4l")
+    private val rc = Sid("~ricsul-bilwyt", "0v7.hrtq7.af6lo")
+
+    @Test fun beastLayoutCloseMiddleThenResize() =
+        closeThenResize(initial = WorkspaceState.fromJson(beastJson), close = rb, survivors = setOf(ra, rc))
+    @Test fun beastLayoutCloseLeftThenResize() =
+        closeThenResize(initial = WorkspaceState.fromJson(beastJson), close = ra, survivors = setOf(rb, rc))
+    @Test fun beastLayoutCloseRightThenResize() =
+        closeThenResize(initial = WorkspaceState.fromJson(beastJson), close = rc, survivors = setOf(ra, rb))
+
+    private fun closeThenResize(
+        close: Sid,
+        survivors: Set<Sid>,
+        initial: WorkspaceState = WorkspaceState().open(a).open(b).open(c),
+    ) = runComposeUiTest {
         // three vertical panes: Split(a, Split(b, c))
-        val ws = mutableStateOf(WorkspaceState().open(a).open(b).open(c))
+        val ws = mutableStateOf(initial)
 
         setContent {
             DesktopShell(
