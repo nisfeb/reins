@@ -166,6 +166,7 @@ class UiSmokeTest {
         }
         // Type an item and submit: the device defaults to ourPatp = ~zod and
         // the agent to its only one, echo.
+        onNodeWithText("project").performTextInput("p/x")
         onNodeWithText("item").performTextInput("do the thing")
         onNodeWithText("Add task").performClick()
 

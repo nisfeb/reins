@@ -55,7 +55,9 @@ fun projectOptions(dispatch: Dispatch?, lastUsed: Map<String, Long>, query: Stri
 fun modelOptions(query: String): List<String> {
     val q = query.trim()
     val aliases = fuzzyFilterBy(MODELS, q) { listOf(it.first, it.second) }.map { it.first }
-    return if (q.startsWith("claude-") && q !in aliases) listOf(q) else aliases
+    // a full custom claude-* id typed in is offered as is, but only when nothing
+    // matches — a partial prefix like "claude-opus" must still show the matches
+    return if (q.startsWith("claude-") && aliases.isEmpty()) listOf(q) else aliases
 }
 
 /**
@@ -70,6 +72,9 @@ fun SearchPicker(
     onValue: (String) -> Unit,
     modifier: Modifier = Modifier,
     onPick: (String) -> Unit = onValue,
+    // cap on dropdown rows: 8 suits long lists (projects); a curated list like
+    // the models should pass its own size so none are hidden.
+    maxShown: Int = 8,
 ) {
     var open by remember { mutableStateOf(false) }
     Box(modifier) {
@@ -78,7 +83,7 @@ fun SearchPicker(
             textStyle = MaterialTheme.typography.bodySmall,
             modifier = Modifier.padding(top = 4.dp).onFocusChanged { open = it.isFocused },
         )
-        val shown = if (open) options(value).take(8) else emptyList()
+        val shown = if (open) options(value).take(maxShown) else emptyList()
         DropdownMenu(
             expanded = shown.isNotEmpty() && !(shown.size == 1 && shown[0] == value),
             onDismissRequest = { open = false },

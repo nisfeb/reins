@@ -39,6 +39,7 @@ import io.nisfeb.reins.reins.AgentDesc
 import io.nisfeb.reins.reins.Assignee
 import io.nisfeb.reins.reins.Device
 import io.nisfeb.reins.reins.Dispatch
+import io.nisfeb.reins.reins.MODELS
 import io.nisfeb.reins.reins.Task
 import io.nisfeb.reins.reins.TaskHost
 import io.nisfeb.reins.reins.shortShip
@@ -410,7 +411,7 @@ private fun AddTaskForm(
                 onSelected = { agent = it },
             )
         }
-        SearchPicker("model", model, ::modelOptions, { model = it }, Modifier.fillMaxWidth())
+        SearchPicker("model", model, ::modelOptions, { model = it }, Modifier.fillMaxWidth(), maxShown = MODELS.size)
         // the working directory comes from the project's checkout; a project
         // dispatch does not know on this machine may set one here
         if (!known) {
@@ -425,7 +426,7 @@ private fun AddTaskForm(
                     taskCwd(project.trim(), device, dispatch, override))
                 project = ""; item = ""; model = "default"; override = ""; advanced = false
             },
-            enabled = item.isNotBlank() && device.isNotBlank() && agent.isNotBlank(),
+            enabled = project.isNotBlank() && item.isNotBlank() && device.isNotBlank() && agent.isNotBlank(),
             modifier = Modifier.padding(top = 6.dp),
         ) { Text("Add task") }
     }

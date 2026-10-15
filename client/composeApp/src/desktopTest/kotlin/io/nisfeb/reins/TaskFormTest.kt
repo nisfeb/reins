@@ -78,6 +78,8 @@ class TaskFormTest {
         assertEquals(listOf("claude-sonnet-5-5", "claude-sonnet-5"), modelOptions("son"))
         // a full model id typed in is offered as is
         assertEquals(listOf("claude-opus-4-1"), modelOptions("claude-opus-4-1"))
+        // a partial claude- prefix still shows the matches, not just the literal
+        assertEquals(listOf("claude-opus-5-5", "claude-opus-5", "claude-opus-4-8"), modelOptions("claude-opus"))
     }
 
     @Test

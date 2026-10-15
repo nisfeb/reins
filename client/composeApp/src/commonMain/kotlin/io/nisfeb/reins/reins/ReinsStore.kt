@@ -416,20 +416,24 @@ class ReinsStore(
      */
     fun startSession(host: String, agentId: String, cwd: String, opts: String = "",
                      sid: Sid = Sid(controller, UvKey.random())): Sid {
-        nextExpected[sid] = 0L
-        val o = runCatching { Json.parseToJsonElement(opts) as? JsonObject }.getOrNull()
-        _startInfo.value = _startInfo.value +
-            (sid to StartInfo(
-                host, cwd, o?.get("account").asStr(), o?.get("project").asStr(),
-                o?.get("permissionMode").asStr(), o?.get("model").asStr(), agentId,
-            ))
-        _sessions.value = _sessions.value + (sid to SessionUiState())
         val command = startSession(sid, agentId, cwd, opts)
-        startCommands[sid] = host to command
-        collectJobs[sid] = scope.launch {
-            val flow = runCatching { feed.openSession(sid) }.getOrNull() // suspends until subscribed (F2)
-            pokeStart(sid, host, command) // poke only after
-            follow(sid, flow)
+        // Confine the cross-session map and flow writes to the single store
+        // thread (threading contract); the sid is returned synchronously.
+        scope.launch {
+            nextExpected[sid] = 0L
+            val o = runCatching { Json.parseToJsonElement(opts) as? JsonObject }.getOrNull()
+            _startInfo.update { it +
+                (sid to StartInfo(
+                    host, cwd, o?.get("account").asStr(), o?.get("project").asStr(),
+                    o?.get("permissionMode").asStr(), o?.get("model").asStr(), agentId,
+                )) }
+            _sessions.update { it + (sid to SessionUiState()) }
+            startCommands[sid] = host to command
+            collectJobs[sid] = scope.launch {
+                val flow = runCatching { feed.openSession(sid) }.getOrNull() // suspends until subscribed (F2)
+                pokeStart(sid, host, command) // poke only after
+                follow(sid, flow)
+            }
         }
         return sid
     }
@@ -490,10 +494,11 @@ class ReinsStore(
      */
     fun updateHarness(ship: String, mode: UpdateMode): Sid {
         val sid = Sid(controller, UvKey.random())
-        nextExpected[sid] = 0L
-        _startInfo.value = _startInfo.value + (sid to StartInfo(ship, "", null, null))
-        _sessions.value = _sessions.value + (sid to SessionUiState())
-        collectJobs[sid] = scope.launch {
+        scope.launch {
+          nextExpected[sid] = 0L
+          _startInfo.update { it + (sid to StartInfo(ship, "", null, null)) }
+          _sessions.update { it + (sid to SessionUiState()) }
+          collectJobs[sid] = scope.launch {
             val flow = runCatching { feed.openSession(sid) }.getOrNull()
             try {
                 if (mode == UpdateMode.WhenIdle) feed.do_(ship, startSession(sid, UPDATE_HARNESS_AGENT, "", WHEN_IDLE_OPTS))
@@ -506,6 +511,7 @@ class ReinsStore(
                 update(sid) { it.copy(error = msg) }
             }
             follow(sid, flow)
+          }
         }
         return sid
     }
@@ -919,11 +925,16 @@ class ReinsStore(
         }
     }
 
+    // Called from the UI (forget/forgetFinished) and from the store thread (the
+    // openForgotten collector); confine the collectJobs mutation and the flow
+    // writes to the single store thread either way.
     private fun drop(sids: Set<Sid>) {
         if (sids.isEmpty()) return
-        _summaries.value = _summaries.value.filter { it.sid !in sids }
-        _sessions.value = _sessions.value - sids
-        sids.forEach { collectJobs.remove(it)?.cancel() }
+        scope.launch {
+            _summaries.update { it.filterNot { s -> s.sid in sids } }
+            _sessions.update { it - sids }
+            sids.forEach { collectJobs.remove(it)?.cancel() }
+        }
     }
 
     private val _handoff = MutableStateFlow<HandoffProgress?>(null)
@@ -1310,10 +1321,10 @@ class ReinsStore(
         maybeNotify(sid, seq, event)
     }
 
-    private inline fun update(sid: Sid, transform: (SessionUiState) -> SessionUiState) {
-        val cur = _sessions.value
-        val state = cur[sid] ?: SessionUiState()
-        _sessions.value = cur + (sid to transform(state))
+    // Atomic read-modify-write: callable from any thread without losing a
+    // concurrent append (the store thread) or clear (a UI action).
+    private fun update(sid: Sid, transform: (SessionUiState) -> SessionUiState) {
+        _sessions.update { cur -> cur + (sid to transform(cur[sid] ?: SessionUiState())) }
     }
 
     private companion object {

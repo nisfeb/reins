@@ -167,6 +167,7 @@ class ReinsStoreTest {
         advanceUntilIdle()
         assertEquals(StartInfo("~bus", "/work/x", "work", "p/x", model = "opus", agent = "claude-code"), store.startInfo.value[sid])
         val bare = store.startSession("~bus", "a1", "/tmp")
+        advanceUntilIdle()
         assertEquals(StartInfo("~bus", "/tmp", null, null, agent = "a1"), store.startInfo.value[bare])
         store.dispose()
     }
