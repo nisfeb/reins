@@ -15,6 +15,10 @@ type QueryFn = typeof query;
 
 const PERMISSION_TIMEOUT_MS = 10 * 60 * 1000;   // spec: default 10 min → deny
 
+// env keys a start command may inject (only what the harness sets itself); see
+// the allow-list at session start — a ship must not set arbitrary child env.
+const ENV_ALLOW = new Set(['FLEET_WHO']);
+
 class AsyncQueue<T> implements AsyncIterable<T> {
   private items: T[] = [];
   private waiters: Array<(r: IteratorResult<T>) => void> = [];
@@ -68,6 +72,9 @@ class ClaudeCodeSession implements DriverSession {
   private query: { setPermissionMode?: (m: any) => Promise<void>; setModel?: (m?: string) => Promise<void>; interrupt?: () => Promise<void> } | null = null;
   // a model asked for before the query exists; the query starts on it
   private pendingModel: string | null = null;
+  // the explicit model this session started on (null for the SDK default), kept
+  // so a start failure can tell the user when the SDK simply does not know it
+  private startModel: string | null = null;
   // a mode asked for before the query exists; the query starts in it
   private pendingMode: string | null = null;
   // F3: the needs-attention reason the session last raised (null when none),
@@ -101,7 +108,15 @@ class ClaudeCodeSession implements DriverSession {
         this.events.emit('status', { status: 'failed', detail: `unknown account ${accountId}` });
         return;
       }
-      const extraEnv = (opts.env && typeof opts.env === 'object') ? opts.env as Record<string, string> : {};
+      // opts.env is ship-controlled on the plain start path, so allow-list it to
+      // the one key the harness itself injects (FLEET_WHO, on the fleet/resume
+      // paths). An arbitrary env would let a controller redirect the account
+      // token (ANTHROPIC_BASE_URL) or run code as the harness user (NODE_OPTIONS,
+      // LD_PRELOAD); CLAUDE_CONFIG_DIR and the OAuth token are already protected
+      // by spread order below, but everything else was not.
+      const rawEnv = (opts.env && typeof opts.env === 'object') ? opts.env as Record<string, string> : {};
+      const extraEnv: Record<string, string> = {};
+      for (const [k, v] of Object.entries(rawEnv)) if (ENV_ALLOW.has(k) && typeof v === 'string') extraEnv[k] = v;
       // a stored setup-token for this account logs the SDK in headlessly; the
       // token is a secret, so it rides the env and is never logged or echoed
       const oauthToken = this.tokenLookup(account.id);
@@ -109,6 +124,7 @@ class ClaudeCodeSession implements DriverSession {
       this.pendingMode = null;
       const model = this.pendingModel ?? (typeof opts.model === 'string' ? opts.model : null);
       this.pendingModel = null;
+      this.startModel = model && model !== 'default' ? model : null;
       // reasoning effort: start-only, the SDK's Query exposes no setter
       const effort = isEffort(opts.effort) ? opts.effort : null;
       const response = this.queryFn({
@@ -181,7 +197,10 @@ class ClaudeCodeSession implements DriverSession {
           continue;
         }
         if (message.type === 'assistant') {
-          for (const block of message.message.content) {
+          // a malformed message with non-array content must skip, not throw out
+          // of the loop and fail the whole session
+          const blocks = Array.isArray(message.message?.content) ? message.message.content : [];
+          for (const block of blocks) {
             if (block.type === 'text') {
               // F3: pull out any [needs-attention: ...] line before forwarding
               const { text, reason } = stripNeedsAttention(block.text);
@@ -238,9 +257,15 @@ class ClaudeCodeSession implements DriverSession {
         // can tell it apart from any other failure and offer switching account.
         // Any other error keeps its plain string as before.
         const reason = loggedOutReason(err);
-        this.events.emit('status', reason !== null
-          ? { status: 'failed', detail: `logged-out: ${reason}` }
-          : { status: 'failed', detail: String(err) });
+        if (reason !== null) {
+          this.events.emit('status', { status: 'failed', detail: `logged-out: ${reason}` });
+        } else if (this.startModel && modelUnsupported(err, this.startModel)) {
+          // a pinned model this device's SDK does not know: name the likely cause
+          this.events.emit('status', { status: 'failed',
+            detail: `model ${this.startModel} not supported by this device's Claude SDK; update the harness (${String(err)})` });
+        } else {
+          this.events.emit('status', { status: 'failed', detail: String(err) });
+        }
       }
     } finally {
       this.unsettle();
@@ -535,6 +560,15 @@ export function loggedOutReason(err: unknown): string | null {
   if (!LOGGED_OUT_SIGNS.some(s => low.includes(s))) return null;
   const reason = msg.trim().replace(/\s+/g, ' ').slice(0, LOGGED_OUT_REASON_MAX);
   return reason || 'authentication required';
+}
+
+// best-effort: does this start failure look like the SDK rejecting the pinned
+// model (so the hint "update the harness" is right)? either the error names the
+// model id, or it mentions a model together with a not-known phrase.
+export function modelUnsupported(err: unknown, model: string): boolean {
+  const low = String((err as any)?.message ?? err ?? '').toLowerCase();
+  if (low.includes(model.toLowerCase())) return true;
+  return /\bmodel\b/.test(low) && /(not found|unknown|invalid|unsupported|does not exist|not available)/.test(low);
 }
 
 // F3: a session raises its hand with a line `[needs-attention: <reason>]` in

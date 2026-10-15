@@ -1,7 +1,7 @@
 // A session whose real driver session arrives later (after fleet setup).
 // Calls made before then are replayed in order.
 import { EventEmitter } from 'node:events';
-import { NO_MODES, NO_MODELS, type DriverSession } from './driver.js';
+import { NO_MODES, NO_MODELS, NO_CAP, type DriverSession } from './driver.js';
 import type { Image } from './envelope.js';
 
 const EVENTS = ['output', 'permission-request', 'status', 'usage', 'turn'] as const;
@@ -33,6 +33,14 @@ export class DeferredSession implements DriverSession {
   }
   setModel(model: string): void {
     this.call(s => s.setModel ? s.setModel(model) : this.events.emit('output', { content: NO_MODELS }));
+  }
+  // interrupt/overrideCap are optional on DriverSession, but the harness probes
+  // them by presence (interrupt?.() / if (overrideCap)). Always expose them so a
+  // deferred fleet/resumed session isn't treated as lacking the control; proxy
+  // to the real session when it supports it, else match the "unsupported" reply.
+  interrupt(): void { this.call(s => s.interrupt?.()); }
+  overrideCap(): void {
+    this.call(s => s.overrideCap ? s.overrideCap() : this.events.emit('output', { content: NO_CAP }));
   }
   kill(): void {
     if (this.real) this.real.kill();

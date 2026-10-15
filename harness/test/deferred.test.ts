@@ -76,3 +76,28 @@ test('setMode on a real session without modes says so', async () => {
   d.setMode('auto');
   assert.deepEqual(out, [{ content: JSON.stringify({ text: 'this agent has no permission modes' }) }]);
 });
+
+test('interrupt and overrideCap are buffered until ready, then forwarded', async () => {
+  const f = fake();
+  const calls = f.calls;
+  (f.s as any).interrupt = () => calls.push('interrupt');
+  (f.s as any).overrideCap = () => calls.push('cap');
+  let resolve!: (s: any) => void;
+  const d = new DeferredSession(new Promise(r => { resolve = r; }));
+  d.interrupt(); d.overrideCap();
+  assert.deepEqual(calls, []);           // nothing until the real session arrives
+  resolve(() => f.s);
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual(calls, ['interrupt', 'cap']);
+});
+
+test('without the controls: interrupt is a no-op, overrideCap says so', async () => {
+  const f = fake();                      // fake has neither interrupt nor overrideCap
+  const d = new DeferredSession(Promise.resolve(() => f.s));
+  const out: any[] = [];
+  d.events.on('output', e => out.push(e));
+  await new Promise(r => setImmediate(r));
+  d.interrupt();                         // silently does nothing (no throw, no output)
+  d.overrideCap();
+  assert.deepEqual(out, [{ content: JSON.stringify({ text: 'this agent has no cost cap' }) }]);
+});

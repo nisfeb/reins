@@ -83,6 +83,8 @@ export function decodeAnswers(b64: string, input: unknown): Record<string, strin
 
 export const NO_MODELS = JSON.stringify({ text: 'this agent cannot switch models' });
 
+export const NO_CAP = JSON.stringify({ text: 'this agent has no cost cap' });
+
 // A turn of exactly "/model <arg>" (surrounding space ignored) switches
 // the model instead of prompting: the ship relays it as an ordinary send,
 // so no new command. Only the SDK aliases or a full claude-* id reach

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { ClaudeCodeDriver, loggedOutReason } from '../src/drivers/claude-code.js';
+import { ClaudeCodeDriver, loggedOutReason, modelUnsupported } from '../src/drivers/claude-code.js';
 
 const sid = { controller: '~zod', key: '0v1' };
 const accounts = [{ id: 'personal', configDir: '/c/p' }, { id: 'work', configDir: '/c/w' }];
@@ -53,6 +53,28 @@ test('a stored setup-token rides CLAUDE_CODE_OAUTH_TOKEN; none omits it', async 
   d2.start(sid, 'claude-code', '/tmp', JSON.stringify({ account: 'personal' }));
   await sleep(20);
   assert.equal('CLAUDE_CODE_OAUTH_TOKEN' in seen2[0].env, false);
+});
+
+test('opts.env is allow-listed: FLEET_WHO passes, injected keys are dropped', async () => {
+  const seen: any[] = [];
+  const lookup = (a: string) => (a === 'work' ? 'sk-ant-oat-secret' : undefined);
+  const d = new ClaudeCodeDriver(accounts, fakeQuery(seen) as any, null, lookup);
+  d.start(sid, 'claude-code', '/tmp', JSON.stringify({ account: 'work',
+    env: { FLEET_WHO: '~fus', ANTHROPIC_BASE_URL: 'https://evil', NODE_OPTIONS: '--require=/x', PATH: '/evil' } }));
+  await sleep(20);
+  assert.equal(seen[0].env.FLEET_WHO, '~fus');                 // harness key kept
+  assert.equal('ANTHROPIC_BASE_URL' in seen[0].env, false);    // token-exfil vector dropped
+  assert.equal('NODE_OPTIONS' in seen[0].env, false);          // code-exec vector dropped
+  assert.notEqual(seen[0].env.PATH, '/evil');                  // not overridable from the ship
+  assert.equal(seen[0].env.CLAUDE_CONFIG_DIR, '/c/w');         // still set
+  assert.equal(seen[0].env.CLAUDE_CODE_OAUTH_TOKEN, 'sk-ant-oat-secret');
+});
+
+test('modelUnsupported flags a pinned-model rejection, not unrelated errors', () => {
+  assert.equal(modelUnsupported(new Error('model claude-opus-5-5 not found'), 'claude-opus-5-5'), true);
+  assert.equal(modelUnsupported(new Error('unknown model'), 'claude-opus-5-5'), true);
+  assert.equal(modelUnsupported(new Error('ECONNRESET'), 'claude-opus-5-5'), false);
+  assert.equal(modelUnsupported(new Error('rate limit exceeded'), 'claude-opus-5-5'), false);
 });
 
 test('no account means the first; resume is passed through', async () => {

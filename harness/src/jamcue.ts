@@ -154,9 +154,17 @@ export function frame(noun: Noun): Uint8Array {
   return out;
 }
 
+// cap on a single frame body: the length prefix is a uint32 (up to ~4 GiB), so
+// without a bound a header announcing a huge length lets the reassembly buffer
+// grow unbounded while the body dribbles in. 256 MiB is far above any real
+// reins frame (commands, acks, session-log scry) and bounds the memory. An
+// over-cap length throws, which the lick client treats as a desync and resyncs.
+const MAX_FRAME = 256 * 1024 * 1024;
+
 export function deframe(buf: Uint8Array): { noun: Noun; rest: Uint8Array } | null {
   if (buf.length < 5) return null;
   const len = new DataView(buf.buffer, buf.byteOffset, buf.byteLength).getUint32(1, true);
+  if (len > MAX_FRAME) throw new Error(`reins: frame length ${len} exceeds ${MAX_FRAME}`);
   if (buf.length < 5 + len) return null;
   const noun = cue(bytesLEToBigint(buf.subarray(5, 5 + len)));
   return { noun, rest: buf.subarray(5 + len) };

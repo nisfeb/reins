@@ -2,7 +2,7 @@
 // back to the ship. Driver-agnostic; protocol knowledge lives in envelope.ts.
 import { SHELL_AGENT, SHELL_PROTOCOL, refusedShell } from './drivers/shell.js';
 import { LickClient } from './lick-client.js';
-import { sidKey, NO_MODES, NO_MODELS, modelCommand, type Driver, type DriverSession } from './driver.js';
+import { sidKey, NO_MODES, NO_MODELS, NO_CAP, modelCommand, type Driver, type DriverSession } from './driver.js';
 import { Reporter, type RateLimitInfo } from './reporter.js';
 import { sessionGitState, gitHeadSha } from './reports.js';
 import { addFleetSet, loadConfig, type Config } from './config.js';
@@ -353,7 +353,7 @@ export class Harness {
               this.kept.update(key, k => { k.opts.overrideCap = true; });   // a resume keeps it
               return live.session.overrideCap();
             }
-            return this.client.sendEvent({ type: 'output', sid: req.sid, content: JSON.stringify({ text: 'this agent has no cost cap' }) });
+            return this.client.sendEvent({ type: 'output', sid: req.sid, content: NO_CAP });
           }
           if (model && 'note' in model) return this.client.sendEvent({ type: 'output', sid: req.sid, content: model.note });
           if (model) {
