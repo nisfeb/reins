@@ -417,8 +417,10 @@ private fun TabStrip(
                             Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                                 style = MaterialTheme.typography.labelMedium,
+                                // onClick selects at once (no double-tap wait, which delayed
+                                // selecting by clicking the label); long-press renames
                                 modifier = Modifier.widthIn(max = 160.dp).combinedClickable(
-                                    onClick = { onFocusTab(i) }, onDoubleClick = { onFocusTab(i); editing = i },
+                                    onClick = { onFocusTab(i) }, onLongClick = { onFocusTab(i); editing = i },
                                 ).semantics { contentDescription = "Tab ${i + 1}: $label" })
                         }
                         TextButton(onClick = { onCloseTab(i) }, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("✕") }
