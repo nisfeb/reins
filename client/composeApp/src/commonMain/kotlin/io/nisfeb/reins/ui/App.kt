@@ -902,9 +902,12 @@ private fun LoggedIn(
         is Screen.Keymap -> KeyboardContent(embedded = false)
         is Screen.NewProject -> NewProjectScreen(
             dispatch = dispatch,
-            onRefresh = { store.refreshDispatch() },
-            onStart = { ship, name, github ->
-                val sid = store.startSession(ship, "new-project", "", newProjectOpts(name, github))
+            onRefresh = { store.refreshDispatch(); store.refreshInventory(null); devices.forEach { store.refreshInventory(it.ship) } },
+            // a plain project's root picker reads the machine's reported roots
+            // from its new-project agent meta
+            rootsOf = { ship -> io.nisfeb.reins.reins.newProjectRoots(inventoryByShip[if (ship == ourPatp) ourPatp else ship]) },
+            onStart = { ship, name, github, plain, root ->
+                val sid = store.startSession(ship, "new-project", "", newProjectOpts(name, github, plain, root))
                 store.refreshSessions()
                 // open the scaffold session on top of the root, dropping the
                 // New Session and New Project screens, so one Back from the

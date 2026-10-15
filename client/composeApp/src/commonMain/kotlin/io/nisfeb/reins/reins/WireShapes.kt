@@ -609,11 +609,25 @@ fun claudeSessionId(log: List<Pair<Long, SessionEvent>>): String? =
         runCatching { (Json.parseToJsonElement(raw) as? JsonObject)?.get("claudeSession").asStr() }.getOrNull()
     }
 
-/** Start opts for the new-project agent. */
-fun newProjectOpts(name: String, github: Boolean): String = buildJsonObject {
+/** Start opts for the new-project agent. A plain project carries its root. */
+fun newProjectOpts(name: String, github: Boolean, plain: Boolean = false, root: String? = null): String = buildJsonObject {
     put("name", name)
     put("github", github)
+    if (plain) put("plain", true)
+    if (plain && root != null) put("root", root)
 }.toString()
+
+/**
+ * The project roots a machine's harness holds, from the new-project agent's
+ * meta (`{"projectRoots":[…]}`); empty when it has none or is an older harness.
+ * These are offered as a picker for a plain (no-hoon) project.
+ */
+fun newProjectRoots(agents: List<AgentDesc>?): List<String> {
+    val meta = agents?.firstOrNull { it.id == "new-project" }?.meta ?: return emptyList()
+    val arr = runCatching { (Json.parseToJsonElement(meta) as? JsonObject)?.get("projectRoots") as? JsonArray }.getOrNull()
+        ?: return emptyList()
+    return arr.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
+}
 
 /** Start opts that make the new-project agent undo a failed run. */
 fun cleanupOpts(name: String): String = buildJsonObject {

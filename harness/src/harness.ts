@@ -129,6 +129,10 @@ export class Harness {
     }
   }
 
+  // a plain project (no desk, no fleet set) just needs a projects rescan so
+  // dispatch shows it; scanProjects lists any git repo under the roots
+  async rescanProjects(): Promise<void> { await this.reporter.sendProjects(); }
+
   fleetSets(): Record<string, string> { return this.fleet?.sets ?? {}; }
 
   // Discover the agents again and tell the ship: an agent's meta (Claude's

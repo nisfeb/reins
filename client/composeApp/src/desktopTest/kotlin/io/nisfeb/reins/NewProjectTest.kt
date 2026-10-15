@@ -92,8 +92,8 @@ class NewProjectTest {
 
     @Test
     fun startNeedsAValidNameAndSendsMachineAndGithub() = runComposeUiTest {
-        var started: Triple<String, String, Boolean>? = null
-        setContent { NewProjectScreen(dispatch, {}, { s, n, g -> started = Triple(s, n, g) }, {}) }
+        var started: List<Any?>? = null
+        setContent { NewProjectScreen(dispatch, {}, { s, n, g, p, r -> started = listOf(s, n, g, p, r) }, {}) }
         onNodeWithText("Start").assertIsNotEnabled()
         val name = onNode(hasSetTextAction())
         name.performTextInput("Bad")
@@ -106,15 +106,48 @@ class NewProjectTest {
         name.performTextInput("demo-2")
         onNodeWithText("Start").assertIsEnabled()
         onNodeWithContentDescription("Push to GitHub").assertIsOff()
+        onNodeWithContentDescription("Blank (no hoon)").assertIsOff()
         onNodeWithText("~dux", substring = true).assertExists()
         onNodeWithContentDescription("Machine ~dux").assertIsSelected()
         onNodeWithText("Start").performClick()
-        assertEquals(Triple("~dux", "demo-2", false), started)
+        assertEquals(listOf("~dux", "demo-2", false, false, null), started)
+    }
+
+    @Test
+    fun blankRevealsTheRootPickerAndSendsPlainWithTheChosenRoot() = runComposeUiTest {
+        var started: List<Any?>? = null
+        setContent {
+            NewProjectScreen(dispatch, {}, { s, n, g, p, r -> started = listOf(s, n, g, p, r) }, {},
+                rootsOf = { ship -> if (ship == "~dux") listOf("/home/x/software/personal", "/home/x/software/work") else emptyList() })
+        }
+        val name = onNode(hasSetTextAction())
+        name.performTextInput("demo-5")
+        // the root picker is hidden until Blank is on
+        onNodeWithText("Root").assertDoesNotExist()
+        onNodeWithContentDescription("Blank (no hoon)").performClick()
+        waitForIdle()
+        onNodeWithText("Root").assertExists()
+        // the first root defaults selected; choose the second
+        onNodeWithContentDescription("Root /home/x/software/personal").assertIsSelected()
+        onNodeWithContentDescription("Root /home/x/software/work").performClick()
+        onNodeWithText("Start").assertIsEnabled()
+        onNodeWithText("Start").performClick()
+        assertEquals(listOf("~dux", "demo-5", false, true, "/home/x/software/work"), started)
+    }
+
+    @Test
+    fun plainOptsCarryTheRootAndRootsParseFromMeta() {
+        assertEquals("""{"name":"demo","github":false,"plain":true,"root":"/r"}""",
+            newProjectOpts("demo", false, plain = true, root = "/r"))
+        val agents = listOf(io.nisfeb.reins.reins.AgentDesc("new-project", "new-project", "New project",
+            """{"kind":"scaffold","projectRoots":["/a","/b"]}"""))
+        assertEquals(listOf("/a", "/b"), io.nisfeb.reins.reins.newProjectRoots(agents))
+        assertEquals(emptyList(), io.nisfeb.reins.reins.newProjectRoots(null))
     }
 
     @Test
     fun noMachineOffersItSaysSo() = runComposeUiTest {
-        setContent { NewProjectScreen(dispatch.copy(scaffold = emptyList()), {}, { _, _, _ -> }, {}) }
+        setContent { NewProjectScreen(dispatch.copy(scaffold = emptyList()), {}, { _, _, _, _, _ -> }, {}) }
         onNodeWithText("No machine with its harness up offers new-project", substring = true).assertExists()
     }
 

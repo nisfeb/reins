@@ -41,9 +41,12 @@ if (cfg.shell) {
   drivers.push(new ShellDriver(cfg.shellControllers));
 }
 if (cfg.newProject) {
-  const np = { ...cfg.newProject, stateFile: join(dirname(cfgPath), 'new-project-failed.json') };
+  const np = { ...cfg.newProject, stateFile: join(dirname(cfgPath), 'new-project-failed.json'), roots: cfg.projectRoots };
   const { NewProjectDriver } = await import('./drivers/new-project.js');
-  drivers.push(new NewProjectDriver(np, { onCreated: name => harness.registerProject(np.root, name) }));
+  drivers.push(new NewProjectDriver(np, {
+    onCreated: name => harness.registerProject(np.root, name),
+    onCreatedPlain: () => harness.rescanProjects(),
+  }));
 }
 // always registered: backups turned on from the app's harness settings
 // apply without a restart (the agent is listed only while they are set up)

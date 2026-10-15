@@ -65,15 +65,22 @@ fun pickScaffoldHost(hosts: List<ScaffoldHost>): String? = hosts.maxByOrNull { i
 fun NewProjectScreen(
     dispatch: Dispatch?,
     onRefresh: () -> Unit,
-    onStart: (ship: String, name: String, github: Boolean) -> Unit,
+    onStart: (ship: String, name: String, github: Boolean, plain: Boolean, root: String?) -> Unit,
     onBack: () -> Unit,
+    rootsOf: (ship: String) -> List<String> = { emptyList() },
 ) {
     LaunchedEffect(Unit) { onRefresh() }
     var name by remember { mutableStateOf("") }
     var github by remember { mutableStateOf(false) }
+    var plain by remember { mutableStateOf(false) }
+    var root by remember { mutableStateOf<String?>(null) }
     var ship by remember { mutableStateOf<String?>(null) }
     val hosts = dispatch?.scaffold.orEmpty()
     LaunchedEffect(hosts) { if (ship == null || hosts.none { it.ship == ship }) ship = pickScaffoldHost(hosts) }
+    // the roots offered for a plain project come from the chosen machine; keep
+    // the chosen root valid as the machine (and so its roots) changes
+    val roots = ship?.let { rootsOf(it) }.orEmpty()
+    LaunchedEffect(roots) { if (root == null || root !in roots) root = roots.firstOrNull() }
 
     Scaffold(topBar = {
         TopAppBar(title = { Text("New project") },
@@ -106,18 +113,44 @@ fun NewProjectScreen(
                 }
             }
             Spacer(Modifier.height(12.dp))
+            Row(Modifier.clickable { plain = !plain }, verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = plain, onCheckedChange = { plain = it },
+                    modifier = Modifier.semantics { contentDescription = "Blank (no hoon)" })
+                Text("Blank (no hoon): just a directory and a git repo")
+            }
+            if (plain) {
+                Spacer(Modifier.height(12.dp))
+                Text("Root", style = MaterialTheme.typography.titleSmall)
+                if (roots.isEmpty()) {
+                    Text("This machine reports no project roots. Set projectRoots in its harness.json.",
+                        color = MaterialTheme.colorScheme.error)
+                }
+                roots.forEach { r ->
+                    Row(Modifier.fillMaxWidth().clickable { root = r }.padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = root == r, onClick = { root = r },
+                            modifier = Modifier.semantics { contentDescription = "Root $r" })
+                        OneLine(r)
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
             Row(Modifier.clickable { github = !github }, verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(checked = github, onCheckedChange = { github = it },
                     modifier = Modifier.semantics { contentDescription = "Push to GitHub" })
                 Text("Push a private repo to GitHub (nisfeb)")
             }
             Spacer(Modifier.height(8.dp))
-            Text("Takes 8-10 minutes: a repo, a desk, a fleet set built from the platform, and tests.",
+            Text(
+                if (plain) "Makes a directory with a git repo and one commit, nothing else."
+                else "Takes 8-10 minutes: a repo, a desk, a fleet set built from the platform, and tests.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(16.dp))
             val target = ship
-            Button(enabled = error == null && target != null, onClick = {
-                if (target != null && error == null) onStart(target, name, github)
+            // a plain project also needs a root to put it under
+            val ready = error == null && target != null && (!plain || root != null)
+            Button(enabled = ready, onClick = {
+                if (target != null && ready) onStart(target, name, github, plain, if (plain) root else null)
             }) { Text("Start") }
         }
     }

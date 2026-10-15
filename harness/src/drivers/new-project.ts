@@ -5,7 +5,7 @@
 // a private nisfeb repo over https, never ssh (that key is another account).
 import { EventEmitter } from 'node:events';
 import { spawn, execFile, type ChildProcess } from 'node:child_process';
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
@@ -15,9 +15,15 @@ import type { AgentDescriptor, Sid } from '../envelope.js';
 const run = promisify(execFile);
 export const NAME_RE = /^[a-z][a-z0-9-]*$/;
 const GITHUB_USER = 'nisfeb';
+// a plain project is committed under this identity, set repo-local so the
+// github() push works even when there is no global git identity here
+const GIT_NAME = 'nisfeb';
+const GIT_EMAIL = 'business@nisfeb.com';
 
-// stateFile: where the cleanup-eligible names survive a restart
-export interface NewProjectConfig { bin: string; root: string; gh?: string; git?: string; stateFile?: string }
+// stateFile: where the cleanup-eligible names survive a restart. roots: every
+// project root this harness holds, so a plain project may be made in any of
+// them (the client offers them as a picker).
+export interface NewProjectConfig { bin: string; root: string; gh?: string; git?: string; stateFile?: string; roots?: string[] }
 
 // Names of runs this harness started that failed after making something.
 // Only these may be cleaned up: --cleanup on a refused name could delete a
@@ -43,7 +49,12 @@ class FailedRuns {
 }
 // new-project prints [n/9] once it starts making things; a refusal exits before
 const PROGRESS = /\[\d+\/9\]/;
-export interface NewProjectHooks { onCreated(name: string): void | Promise<void> }
+// onCreated registers a hoon project's fleet set and rescans; onCreatedPlain
+// only rescans (a plain project has no desk and so no fleet set).
+export interface NewProjectHooks {
+  onCreated(name: string): void | Promise<void>;
+  onCreatedPlain?(): void | Promise<void>;
+}
 
 class NewProjectSession implements DriverSession {
   readonly events = new EventEmitter();
@@ -72,6 +83,8 @@ class NewProjectSession implements DriverSession {
     const name = typeof o.name === 'string' ? o.name : '';
     const cleanup = o.cleanup === true;
     if (!NAME_RE.test(name)) return this.finish('failed', `refused: bad project name "${name}": use [a-z][a-z0-9-]*`);
+    // a plain project: just a directory and a git repo, no hoon scaffolder
+    if (o.plain === true) return this.plainRun(name, o);
     // one run per name: new-project only makes the dir in step 1, so two
     // same-name starts could both pass its check, and the loser would be
     // cleanup-eligible against the winner's project
@@ -122,10 +135,56 @@ class NewProjectSession implements DriverSession {
     this.finish('done', gh ? `created ${name}; GitHub: ${gh}` : `created ${name}; GitHub: nisfeb/${name}`);
   }
 
-  // the GitHub step; returns why it stopped, or null when it all worked
-  private async github(name: string): Promise<string | null> {
+  // A plain project: a directory and a git repo with one commit, no hoon
+  // scaffolder, no desk, no fleet set. It appears like any other project
+  // because scanProjects lists any git repo under a root.
+  private async plainRun(name: string, o: Record<string, unknown>): Promise<void> {
+    // one run per name, as the hoon path does
+    if (this.busy.has(name)) return this.finish('failed', `refused: ${name} is already being set up`);
+    this.busy.add(name);
+    this.held = name;
+    // a root given must be one this harness is configured with; otherwise
+    // default to cfg.root (the hoon scaffolder's root)
+    const roots = this.cfg.roots ?? [];
+    let root = this.cfg.root;
+    if (typeof o.root === 'string' && o.root) {
+      if (!roots.includes(o.root)) return this.finish('failed', `refused: root ${o.root} is not a configured project root`);
+      root = o.root;
+    }
+    const dir = join(root, name);
+    if (existsSync(dir)) return this.finish('failed', `refused: ${dir} already exists`);
+    this.events.emit('status', { status: 'running', detail: '' });
+    const git = this.cfg.git ?? 'git';
+    try {
+      this.say(`create ${dir}`);
+      mkdirSync(dir, { recursive: true });
+      const steps: string[][] = [
+        ['-C', dir, 'init', '-b', 'master'],
+        ['-C', dir, 'config', 'user.name', GIT_NAME],
+        ['-C', dir, 'config', 'user.email', GIT_EMAIL],
+      ];
+      for (const args of steps) { this.say(`git ${args.join(' ')}`); await run(git, args, { timeout: 60_000 }); }
+      this.say('write README.md');
+      writeFileSync(join(dir, 'README.md'), `# ${name}\n`);
+      for (const args of [['-C', dir, 'add', '-A'], ['-C', dir, 'commit', '-m', `init ${name}`]]) {
+        this.say(`git ${args.join(' ')}`);
+        await run(git, args, { timeout: 60_000 });
+      }
+    } catch (e: any) {
+      return this.finish('failed', `failed: ${String(e.stderr || e.message || e).trim()}`);
+    }
+    // show it at once; a plain project has no fleet set to register
+    try { await this.hooks.onCreatedPlain?.(); }
+    catch (e) { this.say(`rescan after ${name} failed: ${e}`); }
+    if (o.github !== true) return this.finish('done', `created ${name}`);
+    const gh = await this.github(name, dir);
+    this.finish('done', gh ? `created ${name}; GitHub: ${gh}` : `created ${name}; GitHub: nisfeb/${name}`);
+  }
+
+  // the GitHub step; returns why it stopped, or null when it all worked.
+  // [dir] is the repo to push, defaulting to the hoon path's <root>/<name>.
+  private async github(name: string, dir = join(this.cfg.root, name)): Promise<string | null> {
     const gh = this.cfg.gh ?? 'gh', git = this.cfg.git ?? 'git';
-    const dir = join(this.cfg.root, name);
     try {
       const login = (await run(gh, ['api', 'user', '--jq', '.login'], { timeout: 5 * 60_000 })).stdout.trim();
       if (login !== GITHUB_USER) {
@@ -177,8 +236,11 @@ export class NewProjectDriver implements Driver {
   }
   discover(): Promise<AgentDescriptor[]> {
     if (!existsSync(this.cfg.bin)) return Promise.resolve([]);
+    // projectRoots rides the agent meta (opaque through the desk) so the
+    // client can offer a root picker for a plain project; additive, an older
+    // client ignores it
     return Promise.resolve([{ id: 'new-project', type: 'new-project', name: 'New project',
-      meta: JSON.stringify({ kind: 'scaffold' }) }]);
+      meta: JSON.stringify({ kind: 'scaffold', projectRoots: this.cfg.roots ?? [] }) }]);
   }
   start(_sid: Sid, _agentId: string, _cwd: string, opts: string): DriverSession {
     return new NewProjectSession(this.cfg, this.hooks, this.failed, this.busy, opts);

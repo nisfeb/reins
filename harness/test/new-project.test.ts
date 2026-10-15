@@ -64,8 +64,9 @@ const terminal = (ev: any[]) => ev.find(([k, e]) => k === 'status' && e.status !
 
 test('discovered only when the bin exists', async () => {
   const s = stubs();
-  const on = await new NewProjectDriver({ bin: s.bin, root: s.root }, { onCreated() {} }).discover();
-  assert.deepEqual(on, [{ id: 'new-project', type: 'new-project', name: 'New project', meta: '{"kind":"scaffold"}' }]);
+  const on = await new NewProjectDriver({ bin: s.bin, root: s.root, roots: [s.root] }, { onCreated() {} }).discover();
+  assert.deepEqual(on, [{ id: 'new-project', type: 'new-project', name: 'New project',
+    meta: `{"kind":"scaffold","projectRoots":[${JSON.stringify(s.root)}]}` }]);
   const off = await new NewProjectDriver({ bin: join(s.dir, 'nope'), root: s.root }, { onCreated() {} }).discover();
   assert.deepEqual(off, []);
 });
@@ -211,6 +212,94 @@ test('github as nisfeb: private repo, https remote, gh credential helper, push m
     `git -C ${p} push github master`,
   ]);
   assert.ok(!readFileSync(s.log, 'utf8').includes('git@github.com'));
+});
+
+test('plain: makes a git repo with a README and one commit, no bin, then rescans', async () => {
+  const s = stubs();
+  const created: string[] = [];
+  const rescans = { n: 0 };
+  const d = new NewProjectDriver({ bin: s.bin, root: s.root, roots: [s.root] },
+    { onCreated: n => { created.push(n); }, onCreatedPlain: () => { rescans.n++; } });
+  const sess = d.start(sid, 'new-project', '', JSON.stringify({ name: 'plain-a', plain: true }));
+  const ev = collect(sess);
+  await until(() => !!terminal(ev));
+  assert.equal(terminal(ev).status, 'done');
+  assert.match(terminal(ev).detail, /created plain-a/);
+  const dir = join(s.root, 'plain-a');
+  assert.ok(existsSync(join(dir, '.git')), 'a git repo');
+  assert.ok(existsSync(join(dir, 'README.md')), 'a README');
+  assert.equal(readFileSync(join(dir, 'README.md'), 'utf8'), '# plain-a\n');
+  // one commit on master, by the repo-local identity
+  const { execFileSync } = await import('node:child_process');
+  const branch = execFileSync('git', ['-C', dir, 'rev-parse', '--abbrev-ref', 'HEAD'], { encoding: 'utf8' }).trim();
+  assert.equal(branch, 'master');
+  const count = execFileSync('git', ['-C', dir, 'rev-list', '--count', 'HEAD'], { encoding: 'utf8' }).trim();
+  assert.equal(count, '1');
+  const who = execFileSync('git', ['-C', dir, 'log', '-1', '--format=%an <%ae>'], { encoding: 'utf8' }).trim();
+  assert.equal(who, 'nisfeb <business@nisfeb.com>');
+  assert.deepEqual(created, [], 'no fleet set for a plain project');
+  assert.equal(rescans.n, 1, 'one rescan');
+  assert.equal(existsSync(s.log), false, 'no github step when github is unset');
+});
+
+test('plain: an existing dir, a bad name, and a root not configured are refused', async () => {
+  const s = stubs();
+  mkdirSync(join(s.root, 'taken-b'));
+  const d = () => new NewProjectDriver({ bin: s.bin, root: s.root, roots: [s.root] }, { onCreated() {}, onCreatedPlain() {} });
+  const cases: Array<[object, RegExp]> = [
+    [{ name: 'taken-b', plain: true }, /already exists/],
+    [{ name: 'Bad', plain: true }, /bad project name/],
+    [{ name: 'ok-c', plain: true, root: '/not/a/root' }, /not a configured project root/],
+  ];
+  for (const [opts, re] of cases) {
+    const ev = collect(d().start(sid, 'new-project', '', JSON.stringify(opts)));
+    await until(() => !!terminal(ev));
+    assert.equal(terminal(ev).status, 'failed', JSON.stringify(opts));
+    assert.match(terminal(ev).detail, /^refused:/, JSON.stringify(opts));
+    assert.match(terminal(ev).detail, re, JSON.stringify(opts));
+  }
+});
+
+test('plain with github: creates the private repo and pushes master', async () => {
+  const s = stubs();
+  // the stub git only logs, so run the git steps with the real binary for the
+  // repo and the stub for the github calls would clash; instead use the stub
+  // git throughout and assert on the whole log
+  const sess = new NewProjectDriver({ bin: s.bin, root: s.root, roots: [s.root], gh: s.gh('nisfeb'), git: s.git },
+    { onCreated() {}, onCreatedPlain() {} })
+    .start(sid, 'new-project', '', JSON.stringify({ name: 'plain-d', plain: true, github: true }));
+  const ev = collect(sess);
+  await until(() => !!terminal(ev));
+  assert.equal(terminal(ev).status, 'done');
+  const dir = join(s.root, 'plain-d');
+  const lines = readFileSync(s.log, 'utf8').trim().split('\n');
+  // the plain repo setup, then the github step, all through the stub git
+  assert.deepEqual(lines, [
+    `git -C ${dir} init -b master`,
+    `git -C ${dir} config user.name nisfeb`,
+    `git -C ${dir} config user.email business@nisfeb.com`,
+    `git -C ${dir} add -A`,
+    `git -C ${dir} commit -m init plain-d`,
+    'gh api user --jq .login',
+    'gh repo create nisfeb/plain-d --private',
+    `git -C ${dir} remote add github https://github.com/nisfeb/plain-d.git`,
+    `git -C ${dir} config --local credential.https://github.com.helper `,
+    `git -C ${dir} config --local --add credential.https://github.com.helper !gh auth git-credential`,
+    `git -C ${dir} push github master`,
+  ]);
+  assert.ok(!readFileSync(s.log, 'utf8').includes('git@github.com'));
+});
+
+test('plain: a root given that is configured is used', async () => {
+  const s = stubs();
+  const other = join(s.dir, 'work');
+  mkdirSync(other);
+  const d = new NewProjectDriver({ bin: s.bin, root: s.root, roots: [s.root, other] }, { onCreated() {}, onCreatedPlain() {} });
+  const ev = collect(d.start(sid, 'new-project', '', JSON.stringify({ name: 'plain-e', plain: true, root: other })));
+  await until(() => !!terminal(ev));
+  assert.equal(terminal(ev).status, 'done');
+  assert.ok(existsSync(join(other, 'plain-e', '.git')), 'made under the chosen root');
+  assert.equal(existsSync(join(s.root, 'plain-e')), false, 'not under the default root');
 });
 
 test('addFleetSet writes atomically, keeps every other key and mode 600', () => {
