@@ -311,6 +311,8 @@ fun SessionScreen(
      */
     onLogin: ((token: String) -> Unit)? = null,
     loginAccount: String = "",
+    /** Switch the model without a turn (protocol 13); null falls back to sending "/model x". */
+    onSetModel: ((String) -> Unit)? = null,
     /** How an account on this session's machine is shown ([accountLabel]): its login, not its id. */
     accountName: (String) -> String = { it.ifBlank { "default" } },
     /** The session's machine's spend against its daily cost cap, e.g. "$1.23 of $5.00 today"; null without one. */
@@ -592,7 +594,8 @@ fun SessionScreen(
                     // always offer the model chip (except on a shell), so the model can
                     // be picked even when the session started on the default, which emits
                     // no model output; "default" is the standing choice until one is set
-                    if (!shell) ModelChip(state.model ?: "default") { m -> send("/model $m", emptyList()) }
+                    // quietly where the ships can (protocol 13), else as a "/model" turn
+                    if (!shell) ModelChip(state.model ?: "default") { m -> onSetModel?.invoke(m) ?: send("/model $m", emptyList()) }
                     state.mode?.let { ModeChip(it, onSetMode) }
                     onResume?.let { TextButton(onClick = it) { Text("Resume") } }
                     TextButton(onClick = onEnd) { Text("End") }

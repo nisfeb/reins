@@ -14,7 +14,7 @@
 ::  ship <-> harness or ship <-> client protocol. a harness reports the one
 ::  it expects; the client compares both with its own.
 ::
-++  protocol  12
+++  protocol  13
 ::
 ++  en-env
   |=  [id=@t kind=@t body=json]
@@ -322,6 +322,12 @@
         ['mode' [%s mode.cmd]]
     ==
   ::
+      %set-model
+    :~  ['action' [%s 'model']]
+        ['sid' (en-sid sid.cmd)]
+        ['model' [%s model.cmd]]
+    ==
+  ::
       %login
     :~  ['action' [%s 'login']]
         ['account' [%s account.cmd]]
@@ -471,6 +477,12 @@
     ?.  (~(has in modes) u.md)  ~
     `[%set-mode u.s u.md]
   ::
+      %'set-model'
+    =/  mo  (so-at m 'model')
+    ?~  mo  ~
+    ?.  (model-ok u.mo)  ~
+    `[%set-model u.s u.mo]
+  ::
       %'set-title'
     =/  ti  (so-at m 'title')
     ?~  ti  ~
@@ -508,6 +520,23 @@
     =/  o  ;;([%send-turn s=sid:reins t=@t] n)
     [%send-turn s.o t.o ~]
   ;;(command:reins n)
+::  +model-ok: a model the harness may be asked to switch to: an alias
+::  (default, opus, sonnet, haiku) or a claude-* id, at most 64 bytes of
+::  lowercase letters, digits, '.', '-', and a trailing [1m]. the harness
+::  checks it again; this keeps junk off the wire
+::
+++  model-ok
+  |=  m=@t
+  ^-  ?
+  ?:  (~(has in (silt `(list @t)`~['default' 'opus' 'sonnet' 'haiku'])) m)  &
+  =/  t=tape  (trip m)
+  =/  n=@ud  (lent t)
+  ?.  &((lte n 64) (gth n 7) =("claude-" (scag 7 t)))  |
+  ::  the id after claude-, less a trailing [1m] (the 1M-context variant)
+  =/  id=tape  (slag 7 ?:(&((gth n 11) =("[1m]" (slag (sub n 4) t))) (scag (sub n 4) t) t))
+  ?~  id  |
+  %+  levy  `tape`id
+  |=(c=@tD |(&((gte c 'a') (lte c 'z')) &((gte c '0') (lte c '9')) =(c '.') =(c '-')))
 ::  +modes: the permission modes reins offers (never bypass or dontAsk)
 ::
 ++  modes

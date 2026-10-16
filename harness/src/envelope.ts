@@ -2,6 +2,7 @@
 // the Hoon side (desk/lib/reins.hoon) — change nothing here without changing
 // the ship first.
 import { frame, deframe, stringToCord, cordToString, type Noun } from './jamcue.js';
+import { isModel } from './driver.js';
 
 export interface Sid { controller: string; key: string }
 export interface Image { mime: string; data: string }
@@ -17,6 +18,9 @@ export type ShipRequest =
   | { action: 'kill'; sid: Sid }
   | { action: 'interrupt'; sid: Sid }
   | { action: 'mode'; sid: Sid; mode: string }
+  // switch a live session's model (protocol 13): the desk's %set-model, so
+  // the switch logs no user turn the way a "/model x" turn did
+  | { action: 'model'; sid: Sid; model: string }
   // store a Claude setup-token for an account and verify it (v0.2.34). No
   // sid: it targets no session. The token is a secret, never logged.
   | { action: 'login'; account: string; token: string };
@@ -107,6 +111,9 @@ function parseReq(body: unknown): ShipRequest | null {
     case 'mode':
       if (!isMode(b.mode)) return null;
       return { action: 'mode', sid, mode: b.mode };
+    case 'model':
+      if (!isModel(b.model)) return null;
+      return { action: 'model', sid, model: b.model };
     default:
       return null;
   }

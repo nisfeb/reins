@@ -389,6 +389,12 @@ export class Harness {
           if (live.session.setMode) return live.session.setMode(req.mode);
           return this.client.sendEvent({ type: 'output', sid: req.sid, content: NO_MODES });
         }
+        case 'model': {
+          const live = this.sessions.get(key);
+          if (!live) return this.error(id, `unknown session ${key}`);
+          if (live.session.setModel) return live.session.setModel(req.model);
+          return this.client.sendEvent({ type: 'output', sid: req.sid, content: NO_MODELS });
+        }
       }
     } catch (err) {
       // a throwing driver must not take down the daemon

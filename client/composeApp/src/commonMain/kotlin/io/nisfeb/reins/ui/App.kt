@@ -1081,6 +1081,7 @@ private fun SessionPane(
     // the options the ship stored work after a restart and from any
     // device; what this device kept at start is the fallback
     val info = resumeInfo(summaries.firstOrNull { it.sid == s.sid }, startInfo[s.sid])
+    val deviceInfo by store.deviceInfo.collectAsState()
     // this session's machine's accounts, named by their logins
     val labelOf = LocalAccountLabel.current
     val accountName: (String) -> String = { labelOf(s.host, it) }
@@ -1127,6 +1128,10 @@ private fun SessionPane(
             store.answerPermission(s.sid, reqId, s.host, allow)
         },
         onSetMode = { store.setMode(s.sid, s.host, it) },
+        // a quiet switch needs both our desk and the host's on protocol 13
+        onSetModel = if (quietModelSwitch(deviceInfo?.protocol, devices.firstOrNull { it.ship == s.host }?.protocol, s.host == ourPatp)) {
+            { m -> store.setModel(s.sid, s.host, m) }
+        } else null,
         onRename = { store.setTitle(s.sid, s.host, it) },
         onHandoff = if ((summary?.agentId ?: "claude-code") == "claude-code" && info != null) {
             { onHandoff(s) }
@@ -1225,3 +1230,12 @@ private fun readLastUsed(prefs: Prefs): Map<String, Long> =
             .mapNotNull { (k, v) -> (v as? JsonPrimitive)?.content?.toLongOrNull()?.let { k to it } }
             .toMap()
     }.getOrDefault(emptyMap())
+
+/**
+ * Whether a model switch can go as the desk's %set-model (protocol 13) rather
+ * than a "/model" turn: our own desk must know it, and so must the session's
+ * host desk unless the host is us. An unknown protocol counts as too old.
+ */
+fun quietModelSwitch(ours: Long?, host: Long?, hostIsUs: Boolean): Boolean =
+    (ours ?: 0) >= 13 && (hostIsUs || (host ?: 0) >= 13)
+

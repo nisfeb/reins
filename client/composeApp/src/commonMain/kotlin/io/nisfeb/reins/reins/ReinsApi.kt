@@ -629,7 +629,7 @@ fun idempotentPoke(app: String, mark: String, json: JsonElement): Boolean {
     val o = json as? JsonObject ?: return false
     fun action(x: JsonElement?) = ((x as? JsonObject)?.get("action") as? JsonPrimitive)?.contentOrNull
     return when (mark) {
-        "reins-do" -> action(o["command"]) in setOf("set-mode", "forget-session")
+        "reins-do" -> action(o["command"]) in setOf("set-mode", "set-model", "forget-session")
         "reins-task-do" -> action(o) == "set-status"
         "reins-admin" -> action(o) in setOf("allow", "disallow", "watch-device", "set-task-host", "set-tick", "forget-finished")
         "settings-event" -> app == "settings" && "put-entry" in o

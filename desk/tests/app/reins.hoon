@@ -854,6 +854,38 @@
   ;<  caz=(list card)  bind:m
     (do-poke %reins-command !>(`command:sur`[%set-mode s-sid 'auto']))
   (ex-equal !>((spits-mode caz)) !>(&))
+::  %set-model (protocol 13) goes to the harness the same way, as action
+::  model, and logs nothing: no user turn for the switch
+++  spits-model
+  |=  caz=(list card)
+  ^-  ?
+  %+  lien  caz
+  |=  =card
+  ?.  ?=([%pass * %arvo %l %spit *] card)  |
+  =/  n  ;;([%pass * %arvo %l %spit * * @t] card)
+  =/  env  (de-env:lib +>+>+>+.n)
+  ?~  env  |
+  ?.  ?=([%o *] body.u.env)  |
+  =(`[%s 'model'] (~(get by p.body.u.env) 'action'))
+++  test-set-model-spits-to-harness
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  *                bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  caz=(list card)  bind:m
+    (do-poke %reins-command !>(`command:sur`[%set-model s-sid 'opus']))
+  ;<  ~                bind:m  (ex-equal !>((spits-model caz)) !>(&))
+  ::  and no fact: nothing was logged to the session
+  %+  ex-equal  !>(|)
+  !>  %+  lien  caz
+      |=(=card ?=([%give %fact *] card))
+::  only the session's controller may switch its model
+++  test-set-model-from-a-stranger-fails
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  (ex-fail ((do-as ~nec) (do-poke %reins-command !>(`command:sur`[%set-model s-sid 'opus']))))
 ::  the controller path (handle-do, local host) forwards it the same way
 ++  test-set-mode-do-local-spits
   %-  eval-mare

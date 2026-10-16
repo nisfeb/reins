@@ -90,6 +90,9 @@ export const NO_CAP = JSON.stringify({ text: 'this agent has no cost cap' });
 // so no new command. Only the SDK aliases or a full claude-* id reach
 // setModel; anything else gets a note.
 const MODEL_OK = /^(default|opus|sonnet|haiku|claude-[a-z0-9][a-z0-9.\-]*(\[1m\])?)$/;
+export function isModel(x: unknown): x is string {
+  return typeof x === 'string' && MODEL_OK.test(x);
+}
 export function modelCommand(text: string): { model: string } | { note: string } | null {
   const m = /^\/model\s+(\S+)$/.exec(text.trim());
   if (!m) return null;

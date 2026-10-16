@@ -392,6 +392,40 @@ test('mode → setMode on the session; no setMode → a note; unknown sid → er
   await h2.stop(); await ship2.close();
 });
 
+test('model (protocol 13) → setModel on the session, no user turn; no setModel → a note', async () => {
+  const ship = new FakeShip();
+  await ship.listen();
+  const models: string[] = [], sent: string[] = [];
+  const modeled: Driver = {
+    type: 'modeled',
+    discover: () => Promise.resolve([{ id: 'modeled', type: 'modeled', name: 'Modeled', meta: '{}' }]),
+    start: () => ({ events: new EventEmitter(), send(t: string) { sent.push(t); }, answerPermission() {}, kill() {},
+      setModel: (m: string) => { models.push(m); } }),
+  };
+  const plain: Driver = {
+    type: 'plain',
+    discover: () => Promise.resolve([{ id: 'plain', type: 'plain', name: 'Plain', meta: '{}' }]),
+    start: () => ({ events: new EventEmitter(), send() {}, answerPermission() {}, kill() {} }),
+  };
+  const harness = new Harness(ship.sockPath, [modeled, plain], { reconnectMs: 50 });
+  await harness.start();
+  await sleep(150);
+  const other = { controller: '~zod', key: '0v11' };
+  ship.sendReq('s1', { action: 'start', sid, agentId: 'modeled', cwd: '/tmp', opts: '{}' });
+  ship.sendReq('s2', { action: 'start', sid: other, agentId: 'plain', cwd: '/tmp', opts: '{}' });
+  await sleep(100);
+  ship.sendReq('m1', { action: 'model', sid, model: 'opus' });
+  await sleep(100);
+  assert.deepEqual(models, ['opus']);
+  assert.deepEqual(sent, []);   // a switch, not a turn
+  ship.sendReq('m2', { action: 'model', sid: other, model: 'opus' });
+  ship.sendReq('m3', { action: 'model', sid: { controller: '~zod', key: '0v77' }, model: 'opus' });
+  await sleep(100);
+  assert.ok(events(ship).some(e => e.type === 'output' && e.sid.key === '0v11' && e.content.includes('model')));
+  assert.ok(events(ship).some(e => e.type === 'error' && e.reqId === 'm3'));
+  await harness.stop(); await ship.close();
+});
+
 test('a "/model x" turn switches the model; without setModel it gets a note', async () => {
   const ship = new FakeShip();
   await ship.listen();

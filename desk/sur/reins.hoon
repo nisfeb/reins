@@ -15,6 +15,10 @@
       [%answer-permission =sid req-id=@t =verdict]
       [%end-session =sid]
       [%set-mode =sid mode=@t]               ::  permission mode, see +modes
+      ::  switch a live session's model (protocol 13): forwarded to the
+      ::  harness like %set-mode, so the switch logs no user turn. model is
+      ::  an alias or claude-* id, see +model-ok. an older desk nacks it
+      [%set-model =sid model=@t]
       ::  rename a session (v0.2.27): sets sess-meta.title, desk-only (never
       ::  reaches the harness). an older desk nacks it cleanly
       [%set-title =sid title=@t]

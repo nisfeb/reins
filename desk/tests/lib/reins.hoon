@@ -979,6 +979,58 @@
     (expect-eq !>(`json`[%s 'acceptEdits']) !>((~(got by p.jon) 'mode')))
     (expect-eq !>(`json`(en-sid:reins [~zod 0v1])) !>((~(got by p.jon) 'sid')))
   ==
+::  model switch (protocol 13): de-command parses set-model, +model-ok
+::  takes the aliases and claude-* ids and refuses anything else, and it
+::  reaches the harness as action model
+++  set-model-json
+  |=  model=@t
+  ^-  json
+  :-  %o
+  %-  malt
+  ^-  (list [@t json])
+  :~  ['action' [%s 'set-model']]
+      ['sid' [%o (malt sid-fields)]]
+      ['model' [%s model]]
+  ==
+++  test-de-command-set-model-valid
+  ;:  weld
+    %+  expect-eq  !>(`(unit command:sur)``[%set-model [~zod 0v1] 'opus'])
+    !>((de-command:reins (set-model-json 'opus')))
+    %+  expect-eq  !>(`(unit command:sur)``[%set-model [~zod 0v1] 'default'])
+    !>((de-command:reins (set-model-json 'default')))
+    %+  expect-eq  !>(`(unit command:sur)``[%set-model [~zod 0v1] 'claude-opus-5-5'])
+    !>((de-command:reins (set-model-json 'claude-opus-5-5')))
+    %+  expect-eq  !>(`(unit command:sur)``[%set-model [~zod 0v1] 'claude-sonnet-4-5[1m]'])
+    !>((de-command:reins (set-model-json 'claude-sonnet-4-5[1m]')))
+  ==
+++  test-de-command-set-model-invalid
+  ;:  weld
+    %+  expect-eq  !>(`(unit command:sur)`~)
+    !>((de-command:reins (set-model-json 'gpt-5')))
+    %+  expect-eq  !>(`(unit command:sur)`~)
+    !>((de-command:reins (set-model-json 'Opus')))
+    %+  expect-eq  !>(`(unit command:sur)`~)
+    !>((de-command:reins (set-model-json 'claude-')))
+    %+  expect-eq  !>(`(unit command:sur)`~)
+    !>((de-command:reins (set-model-json 'claude-x y')))
+    %+  expect-eq  !>(`(unit command:sur)`~)
+    !>((de-command:reins (set-model-json 'claude-[1m]')))
+    %+  expect-eq  !>(`(unit command:sur)`~)
+    !>((de-command:reins (set-model-json (crip (weld "claude-" (reap 60 'a'))))))
+    %+  missing-each
+      :~  ['action' [%s 'set-model']]  ['sid' [%o (malt sid-fields)]]
+          ['model' [%s 'opus']]
+      ==
+    de-command:reins
+  ==
+++  test-en-harness-req-model
+  =/  jon  (en-harness-req:reins [%set-model [~zod 0v1] 'sonnet'])
+  ?>  ?=([%o *] jon)
+  ;:  weld
+    (expect-eq !>(`json`[%s 'model']) !>((~(got by p.jon) 'action')))
+    (expect-eq !>(`json`[%s 'sonnet']) !>((~(got by p.jon) 'model')))
+    (expect-eq !>(`json`(en-sid:reins [~zod 0v1])) !>((~(got by p.jon) 'sid')))
+  ==
 ::  projects: most recently active first
 ++  test-en-dispatch-orders-projects-by-last-activity
   =/  pr

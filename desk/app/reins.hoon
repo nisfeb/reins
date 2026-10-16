@@ -1659,6 +1659,7 @@
       %answer-permission  sid.cmd
       %end-session        sid.cmd
       %set-mode           sid.cmd
+      %set-model          sid.cmd
       %set-title          sid.cmd
       %forget-session     sid.cmd
       %inject-turn        sid.cmd
@@ -1727,6 +1728,7 @@
       %answer-permission  sid.cmd
       %end-session        sid.cmd
       %set-mode           sid.cmd
+      %set-model          sid.cmd
       %set-title          sid.cmd
       %inject-turn        sid.cmd
       %interrupt          sid.cmd

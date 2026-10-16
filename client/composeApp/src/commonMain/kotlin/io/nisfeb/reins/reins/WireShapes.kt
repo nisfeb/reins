@@ -82,6 +82,16 @@ fun setMode(sid: Sid, mode: String): JsonObject = buildJsonObject {
     put("mode", mode)
 }
 
+/**
+ * `{"action":"set-model","sid":{…},"model":…}`: switch a live session's model
+ * (protocol 13) without sending a "/model" turn, so no user bubble shows.
+ */
+fun setModel(sid: Sid, model: String): JsonObject = buildJsonObject {
+    put("action", "set-model")
+    put("sid", sidObject(sid))
+    put("model", model)
+}
+
 /** `{"action":"set-title","sid":{…},"title":…}`: rename a session (v0.2.27); a blank title reverts it. */
 fun setTitle(sid: Sid, title: String): JsonObject = buildJsonObject {
     put("action", "set-title")
