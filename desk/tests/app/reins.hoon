@@ -27,6 +27,7 @@
 /=  update-mark  /mar/reins/update
 /=  designate-mark  /mar/reins/designate
 /=  queue-mark  /mar/reins/queue
+/=  schedule-mark  /mar/reins/schedule
 |%
 ::  state-2-replica: structural copy of app/reins.hoon's state-2 (its mold is
 ::  internal), built here and fed to +on-load via the soft-cast path.
@@ -280,8 +281,43 @@
       own=host-report:sur
       reports=(map ship host-report:sur)
   ==
+::  state-13-replica: state-13 adds scheduled runs and their timer, right
+::  after the tag (protocol 13)
++$  state-13-replica
+  $:  %13
+      schedules=(map @uv schedule:sur)
+      sched-timer=(unit @da)
+      spend=(map sid:sur sess-spend:sur)
+      history=(map ship (list sample:sur))
+      results=(map task-id:sur task-result:sur)
+      queues=(map sid:sur (list queued:sur))
+      delivering=(map sid:sur [=queued:sur acked=? worked=? lost=?])
+      injecting=(map sid:sur (list queued:sur))
+      turns=(map sid:sur [mark=?(%working %idle %unknown) at=@da])
+      designated-by=(unit ship)
+      moves=(map task-id:sur task-move:sur)
+      task-notes=(list [at=@da id=(unit task-id:sur) note=@t])
+      outbox=(map ship (list @ta))
+      waiting=(unit [host=ship dos=(list task-do:sur)])
+      versions=(map ship version-info:sur)
+      health=(map ship health:sur)
+      meta=(map sid:sur sess-meta:sur)
+      allow=(set ship)
+      harness=?(%up %down)
+      inventory=(list agent-desc:sur)
+      hosted=(map sid:sur session:sur)
+      devices=(map ship device:sur)
+      mirrored=(map sid:sur session:sur)
+      pending=(map @uv [ship=ship sid=(unit sid:sur) deadline=@da])
+      task-host=(unit ship)
+      tick=(unit @dr)
+      tasks=(map task-id:sur task:sur)
+      tick-timer=(unit @da)
+      own=host-report:sur
+      reports=(map ship host-report:sur)
+  ==
 ::  the agent's current state
-+$  state-now  state-12-replica
++$  state-now  state-13-replica
 ::  state-3-replica: state-3 as it was stored, with the old project shape.
 +$  state-3-replica
   $:  %3
@@ -1185,6 +1221,25 @@
   ;<  sav=vase  bind:m  get-save
   =/  st  (saved sav)
   ;<  ~  bind:m  (ex-equal !>(*(map sid:sur sess-spend:sur)) !>(spend.st))
+  (ex-equal !>(`(unit session:sur)``ses) !>((~(get by hosted.st) s-sid)))
+::  state-12 -> state-13: no schedules and no timer, the rest kept as is
+++  test-load-12-adds-no-schedules
+  =/  ses=session:sur  [s-sid ~zod ~.echo '/tmp' %running `@da`~2024.1.1 ~ ~ 0]
+  =/  st12=state-12-replica  *state-12-replica
+  =.  harness.st12  %up
+  =.  hosted.st12  (malt ~[[s-sid ses]])
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *         bind:m  (do-init %reins reins-agent)
+  ;<  caz=(list card)  bind:m  (do-load reins-agent `!>(st12))
+  ;<  sav=vase  bind:m  get-save
+  =/  st  (saved sav)
+  ;<  ~  bind:m  (ex-equal !>(*(map @uv schedule:sur)) !>(schedules.st))
+  ;<  ~  bind:m  (ex-equal !>(`(unit @da)`~) !>(sched-timer.st))
+  ::  and no schedule timer is armed for no schedules
+  ;<  ~  bind:m
+    %+  ex-equal  !>(|)
+    !>((lien caz |=(c=card ?=([%pass [%schedule ~] %arvo %b %wait *] c))))
   (ex-equal !>(`(unit session:sur)``ses) !>((~(get by hosted.st) s-sid)))
 ::  mixed-version: an output WITHOUT sessionSpend leaves spend zero; one
 ::  carrying it records the session's cumulative spend. an older harness
@@ -4330,4 +4385,214 @@
   ;<  *  bind:m  (do-poke %noun !>([%disallow ~nec]))
   ;<  sav=vase  bind:m  get-save
   (ex-equal !>(|) !>((~(has by history:(saved sav)) ~nec)))
+::  scheduled runs (protocol 13)
+::
+::  ~2026.10.16 is a Friday; at 14:00 UTC it is 10:00 in UTC-4 ([| 240])
+++  sched-tgt
+  |=  host=ship
+  ^-  sched-target:sur
+  [host %claude-code '/w/p' '{"project":"p"}' 'check the feeds']
+++  at-ten  (jab-bowl |=(b=bowl:gall b(now ~2026.10.16..14.00.00)))
+++  at
+  |=  d=@da
+  (jab-bowl |=(b=bowl:gall b(now d)))
+++  sched-state
+  |=  h=?(%up %down)
+  ^-  state-now
+  =/  st  *state-now
+  st(harness h)
+++  add-daily-9
+  |=  host=ship
+  `schedule-do:sur`[%add 'feeds' (sched-tgt host) [%daily 9 0] [| 240]]
+++  only-sched
+  |=  sav=vase
+  ^-  schedule:sur
+  =/  st  (saved sav)
+  ?>  =(1 ~(wyt by schedules.st))
+  (snag 0 ~(val by schedules.st))
+++  waits-sched
+  |=  [caz=(list card) d=@da]
+  ^-  ?
+  (lien caz |=(c=card =(c [%pass /schedule %arvo %b %wait d])))
+++  any-wait-sched
+  |=  caz=(list card)
+  ^-  ?
+  (lien caz |=(c=card ?=([%pass [%schedule ~] %arvo %b %wait *] c)))
+::  a lick spit to the harness with this action
+++  spits-act
+  |=  [caz=(list card) act=@t]
+  ^-  ?
+  %+  lien  caz
+  |=  =card
+  ?.  ?=([%pass * %arvo %l %spit *] card)  |
+  =/  n  ;;([%pass * %arvo %l %spit * * @t] card)
+  =/  env  (de-env:lib +>+>+>+.n)
+  ?~  env  |
+  ?.  ?=([%o *] body.u.env)  |
+  =(`[%s act] (~(get by p.body.u.env) 'action'))
+++  test-schedule-mark-default-sample-validates
+  =/  vale  noun:~(grab schedule-mark *schedule-do:sur)
+  ;:  weld
+    (expect-eq:test !>(*schedule-do:sur) !>($:vale))
+    (expect-eq:test !>(%.n) !>(-:(mule |.((vale 42)))))
+  ==
+::  adding one stores it with its next run and arms the timer for it
+++  test-schedule-add-computes-next-and-arms
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  *                bind:m  (do-load reins-agent `!>((sched-state %up)))
+  ;<  ~                bind:m  at-ten
+  ;<  caz=(list card)  bind:m  (do-poke %reins-schedule !>((add-daily-9 ~zod)))
+  ;<  sav=vase         bind:m  get-save
+  =/  sc  (only-sched sav)
+  ;<  ~  bind:m  (ex-equal !>(~2026.10.17..13.00.00) !>(next.sc))
+  ;<  ~  bind:m  (ex-equal !>(&) !>(enabled.sc))
+  ;<  ~  bind:m  (ex-equal !>(`(unit [@da sid:sur @t])`~) !>(last.sc))
+  (ex-equal !>(&) !>((waits-sched caz ~2026.10.17..13.00.00)))
+::  only our own client keeps schedules
+++  test-schedule-from-a-stranger-fails
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((sched-state %up)))
+  (ex-fail ((do-as ~nec) (do-poke %reins-schedule !>((add-daily-9 ~zod)))))
+::  at its time it starts a fresh session here and sends the prompt, then
+::  waits for the next day's run
+++  test-schedule-wake-fires-and-moves-on
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  *                bind:m  (do-load reins-agent `!>((sched-state %up)))
+  ;<  ~                bind:m  at-ten
+  ;<  *                bind:m  (do-poke %reins-schedule !>((add-daily-9 ~zod)))
+  ;<  ~                bind:m  (at ~2026.10.17..13.00.00)
+  ;<  caz=(list card)  bind:m  (do-arvo /schedule [%behn %wake ~])
+  ;<  sav=vase         bind:m  get-save
+  =/  sc  (only-sched sav)
+  ;<  ~  bind:m  (ex-equal !>(&) !>((spits-act caz 'start')))
+  ;<  ~  bind:m  (ex-equal !>(&) !>((spits-act caz 'send')))
+  ;<  ~  bind:m  (ex-equal !>(~2026.10.18..13.00.00) !>(next.sc))
+  ?>  ?=(^ last.sc)
+  ;<  ~  bind:m  (ex-equal !>('started') !>(result.u.last.sc))
+  ;<  ~  bind:m  (ex-equal !>(~2026.10.17..13.00.00) !>(at.u.last.sc))
+  ::  the session it started is hosted here, and the timer waits for tomorrow
+  ;<  ~  bind:m  (ex-equal !>(&) !>((~(has by hosted:(saved sav)) sid.u.last.sc)))
+  (ex-equal !>(&) !>((waits-sched caz ~2026.10.18..13.00.00)))
+::  a wake for a remote host pokes it, as a client's start would
+++  test-schedule-wake-remote-host-pokes-it
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  *                bind:m  (do-load reins-agent `!>((sched-state %up)))
+  ;<  ~                bind:m  at-ten
+  ;<  *                bind:m  (do-poke %reins-schedule !>((add-daily-9 ~nec)))
+  ;<  ~                bind:m  (at ~2026.10.17..13.00.00)
+  ;<  caz=(list card)  bind:m  (do-arvo /schedule [%behn %wake ~])
+  ;<  sav=vase         bind:m  get-save
+  =/  sc  (only-sched sav)
+  ?>  ?=(^ last.sc)
+  ;<  ~  bind:m  (ex-equal !>('started') !>(result.u.last.sc))
+  %+  ex-equal  !>(&)
+  !>  %+  lien  caz
+      |=  c=card
+      ?.  ?=([%pass * %agent [@ %reins] %poke %reins-command * *] c)  |
+      =/  n  ;;([%pass * %agent [who=@p %reins] %poke %reins-command typ=* val=*] c)
+      &(=(~nec who.n) ?=([%start-session *] val.n))
+::  a disabled schedule never fires, and with none enabled no timer waits
+++  test-schedule-disabled-does-not-fire
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  *                bind:m  (do-load reins-agent `!>((sched-state %up)))
+  ;<  ~                bind:m  at-ten
+  ;<  *                bind:m  (do-poke %reins-schedule !>((add-daily-9 ~zod)))
+  ;<  sav=vase         bind:m  get-save
+  =/  id  id:(only-sched sav)
+  ;<  c1=(list card)   bind:m  (do-poke %reins-schedule !>(`schedule-do:sur`[%toggle id |]))
+  ;<  ~                bind:m  (ex-equal !>(|) !>((any-wait-sched c1)))
+  ;<  ~                bind:m  (at ~2026.10.17..13.00.00)
+  ;<  caz=(list card)   bind:m  (do-arvo /schedule [%behn %wake ~])
+  ;<  ~  bind:m  (ex-equal !>(|) !>((spits-act caz 'start')))
+  (ex-equal !>(|) !>((any-wait-sched caz)))
+::  with our harness down a due fire is skipped and said so; the schedule
+::  moves on and the timer still waits (the loop survives)
+++  test-schedule-harness-down-skips-and-survives
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  *                bind:m  (do-load reins-agent `!>((sched-state %down)))
+  ;<  ~                bind:m  at-ten
+  ;<  *                bind:m  (do-poke %reins-schedule !>((add-daily-9 ~zod)))
+  ;<  ~                bind:m  (at ~2026.10.17..13.00.00)
+  ;<  caz=(list card)  bind:m  (do-arvo /schedule [%behn %wake ~])
+  ;<  sav=vase         bind:m  get-save
+  =/  sc  (only-sched sav)
+  ?>  ?=(^ last.sc)
+  ;<  ~  bind:m  (ex-equal !>('skipped: the harness is down') !>(result.u.last.sc))
+  ;<  ~  bind:m  (ex-equal !>(~2026.10.18..13.00.00) !>(next.sc))
+  (ex-equal !>(&) !>((waits-sched caz ~2026.10.18..13.00.00)))
+::  run now fires at once and leaves the next run where it was
+++  test-schedule-run-now
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  *                bind:m  (do-load reins-agent `!>((sched-state %up)))
+  ;<  ~                bind:m  at-ten
+  ;<  *                bind:m  (do-poke %reins-schedule !>((add-daily-9 ~zod)))
+  ;<  sav=vase         bind:m  get-save
+  =/  id  id:(only-sched sav)
+  ;<  caz=(list card)  bind:m  (do-poke %reins-schedule !>(`schedule-do:sur`[%run-now id]))
+  ;<  sav2=vase        bind:m  get-save
+  =/  sc  (only-sched sav2)
+  ;<  ~  bind:m  (ex-equal !>(&) !>((spits-act caz 'start')))
+  ;<  ~  bind:m  (ex-equal !>(~2026.10.17..13.00.00) !>(next.sc))
+  ?>  ?=(^ last.sc)
+  (ex-equal !>('started') !>(result.u.last.sc))
+::  turned back on days later, it waits for its next time from then: it
+::  does not fire at once for the runs it missed
+++  test-schedule-toggle-on-waits-from-now
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  *                bind:m  (do-load reins-agent `!>((sched-state %up)))
+  ;<  ~                bind:m  at-ten
+  ;<  *                bind:m  (do-poke %reins-schedule !>((add-daily-9 ~zod)))
+  ;<  sav=vase         bind:m  get-save
+  =/  id  id:(only-sched sav)
+  ;<  *                bind:m  (do-poke %reins-schedule !>(`schedule-do:sur`[%toggle id |]))
+  ;<  ~                bind:m  (at ~2026.10.20..14.00.00)
+  ;<  caz=(list card)  bind:m  (do-poke %reins-schedule !>(`schedule-do:sur`[%toggle id &]))
+  ;<  sav2=vase        bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(~2026.10.21..13.00.00) !>(next:(only-sched sav2)))
+  (ex-equal !>(&) !>((waits-sched caz ~2026.10.21..13.00.00)))
+::  removing the last one rests its timer and arms none
+++  test-schedule-remove-rests-the-timer
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  *                bind:m  (do-load reins-agent `!>((sched-state %up)))
+  ;<  ~                bind:m  at-ten
+  ;<  *                bind:m  (do-poke %reins-schedule !>((add-daily-9 ~zod)))
+  ;<  sav=vase         bind:m  get-save
+  =/  id  id:(only-sched sav)
+  ;<  caz=(list card)  bind:m  (do-poke %reins-schedule !>(`schedule-do:sur`[%remove id]))
+  ;<  sav2=vase        bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(0) !>(~(wyt by schedules:(saved sav2))))
+  ;<  ~  bind:m
+    (ex-equal !>(&) !>((lien caz |=(c=card =(c [%pass /schedule %arvo %b %rest ~2026.10.17..13.00.00])))))
+  (ex-equal !>(|) !>((any-wait-sched caz)))
+::  /x/schedules lists them for the client
+++  test-schedules-scry
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((sched-state %up)))
+  ;<  ~  bind:m  at-ten
+  ;<  *  bind:m  (do-poke %reins-schedule !>((add-daily-9 ~zod)))
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/schedules)
+  ?>  ?=([~ ~ *] res)
+  =/  j  !<(json q.u.u.res)
+  ?>  ?=([%a *] j)
+  (ex-equal !>(1) !>((lent p.j)))
 --

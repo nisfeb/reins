@@ -7,7 +7,7 @@
 /-  reins
 /+  lib=reins, default-agent, dbug
 |%
-+$  versioned-state  $%(state-0 state-1 state-2 state-3 state-4 state-5 state-6 state-7 state-8 state-9 state-10 state-11 state-12)
++$  versioned-state  $%(state-0 state-1 state-2 state-3 state-4 state-5 state-6 state-7 state-8 state-9 state-10 state-11 state-12 state-13)
 +$  state-0
   $:  %0
       allow=(set ship)
@@ -323,6 +323,41 @@
       own=host-report:reins
       reports=(map ship host-report:reins)
   ==
+::  state-13 (protocol 13), right after the tag: scheduled runs, and the
+::  one behn timer that wakes for the soonest; both empty on migration
++$  state-13
+  $:  %13
+      schedules=(map @uv schedule:reins)
+      sched-timer=(unit @da)
+      spend=(map sid:reins sess-spend:reins)
+      history=(map ship (list sample:reins))
+      results=(map task-id:reins task-result:reins)
+      queues=(map sid:reins (list queued:reins))
+      delivering=(map sid:reins [=queued:reins acked=? worked=? lost=?])
+      injecting=(map sid:reins (list queued:reins))
+      turns=(map sid:reins [mark=?(%working %idle %unknown) at=@da])
+      designated-by=(unit ship)
+      moves=(map task-id:reins task-move:reins)
+      task-notes=(list [at=@da id=(unit task-id:reins) note=@t])
+      outbox=(map ship (list @ta))
+      waiting=(unit [host=ship dos=(list task-do:reins)])
+      versions=(map ship version-info:reins)
+      health=(map ship health:reins)
+      meta=(map sid:reins sess-meta:reins)
+      allow=(set ship)
+      harness=?(%up %down)
+      inventory=(list agent-desc:reins)
+      hosted=(map sid:reins session:reins)
+      devices=(map ship device:reins)
+      mirrored=(map sid:reins session:reins)
+      pending=(map @uv [=ship sid=(unit sid:reins) deadline=@da])
+      task-host=(unit ship)
+      tick=(unit @dr)
+      tasks=(map task-id:reins task:reins)
+      tick-timer=(unit @da)
+      own=host-report:reins
+      reports=(map ship host-report:reins)
+  ==
 +$  card  card:agent:gall
 --
 %-  agent:dbug
@@ -344,7 +379,7 @@
 ::  from a harness %report of kind login. transient: it holds no token and
 ::  need not survive a reload (a fresh /login re-reports). /x/logins reads it.
 =|  logins=(map ship (map @t login-result:reins))
-=|  state-12
+=|  state-13
 =*  state  -
 ^-  agent:gall
 =<
@@ -368,8 +403,13 @@
     %-  (slog 'reins: state migration failed, reinitializing' ~)
     on-init
   =/  spin=(list card)  [%pass /lick %arvo %l %spin /'reins.sock']~
-  =/  was-9=?  ?=(?(%9 %10 %11 %12) -.u.old)
+  =/  was-9=?  ?=(?(%9 %10 %11 %12 %13) -.u.old)
   =.  state
+    ?:  ?=(%13 -.u.old)  u.old
+    ::  state-13 adds scheduled runs and their timer, none on migrate
+    :^  %13  ~  ~
+    =<  +
+    ^-  state-12
     ?:  ?=(%12 -.u.old)  u.old
     ::  state-12 (F1) adds each session's cumulative spend, empty on migrate
     :+  %12  ~
@@ -454,7 +494,7 @@
     `[sid.ses [%idle `@da`0]]
   =/  rewatch=(list card)
     ;:  weld
-      ?:(?=(?(%3 %4 %5 %6 %7 %8 %9 %10 %11 %12) -.u.old) ~ (turn known watch-report:hc))
+      ?:(?=(?(%3 %4 %5 %6 %7 %8 %9 %10 %11 %12 %13) -.u.old) ~ (turn known watch-report:hc))
       (turn (skim known |=(w=ship (lacks %hel w))) watch-health:hc)
       (turn (skim known |=(w=ship (lacks %ver w))) watch-version:hc)
       ::  a mirror cut off by a kick may still run on its host: watch again
@@ -471,7 +511,9 @@
   ::  which cancels the tracked timer and never re-tracks the orphan), and
   ::  last-prompted dedups any double-fire inside one interval.
   =^  tcards  state  arm-tick:hc
-  [:(weld spin rewatch tcards watch-tick:hc) this]
+  ::  and the schedules' timer: a reload starts none, so wait afresh
+  =^  scards  state  arm-sched:hc
+  [:(weld spin rewatch tcards scards watch-tick:hc) this]
 ::
 ++  on-poke
   |=  [=mark =vase]
@@ -517,6 +559,12 @@
     ::  a controller makes us task host, or undoes it, or sets our tick
     ?>  (allowed:hc src.bowl)
     =^  cards  state  (handle-designate:hc src.bowl !<(designate:reins vase))
+    [cards this]
+  ::
+      %reins-schedule
+    ::  our own schedules (protocol 13): only we keep or edit them
+    ?>  =(our.bowl src.bowl)
+    =^  cards  state  (handle-schedule:hc !<(schedule-do:reins vase))
     [cards this]
   ==
 ::
@@ -638,6 +686,10 @@
       [%x %usage ~]
     ::  per-ship Claude usage windows + spend, for the providers pane
     ``json+!>((en-usage:lib reports))
+  ::
+      [%x %schedules ~]
+    ::  our scheduled runs (protocol 13), soonest first
+    ``json+!>((en-schedules:lib ~(val by schedules)))
   ::
       [%x %logins ~]
     ::  the latest login-verification result per machine and account
@@ -1164,6 +1216,15 @@
       =^  cards  state  arm-tick:hc
       ((slog 'reins: tick wake error, re-arming' ~) [cards this])
     =^  cards  state  tick-wake:hc
+    [cards this]
+  ?:  ?=([%schedule ~] wire)
+    ?.  ?=([%behn %wake *] sign)  `this
+    =.  sched-timer  ~                        ::  consumed either way
+    ?^  error.sign
+      ::  as the tick: a wake error must not end the schedules, re-arm
+      =^  cards  state  arm-sched:hc
+      ((slog 'reins: schedule wake error, re-arming' ~) [cards this])
+    =^  cards  state  sched-wake:hc
     [cards this]
   (on-arvo:def wire sign)
 ::
@@ -2807,4 +2868,124 @@
   =/  nt=task:reins  t(last-prompted `now.bowl)
   =.  tasks  (~(put by tasks) id.t nt)
   [(weld c1 [(emit-task [%snapshot nt])]~) state]
+::  scheduled runs (protocol 13)
+::
+::  +handle-schedule: our own client adds, edits, removes, toggles or runs
+::  a schedule; every change re-arms the one timer for the soonest
+::
+++  handle-schedule
+  |=  sd=schedule-do:reins
+  ^-  (quip card _state)
+  =/  last-at
+    |=  sc=schedule:reins
+    ^-  (unit @da)
+    ?~(last.sc ~ `at.u.last.sc)
+  ?-    -.sd
+      %add
+    =/  id=@uv  (sham [eny.bowl now.bowl %schedule])
+    =/  sc=schedule:reins
+      :*  id  name.sd  &  target.sd  cadence.sd  tz.sd
+          (sched-next:lib cadence.sd tz.sd ~ now.bowl)  ~
+      ==
+    =.  schedules  (~(put by schedules) id sc)
+    arm-sched
+  ::
+      %edit
+    =/  old  (~(get by schedules) id.sd)
+    ?~  old  ~|  %no-such-schedule  !!
+    =/  sc=schedule:reins
+      %=  u.old
+        name     name.sd
+        target   target.sd
+        cadence  cadence.sd
+        tz       tz.sd
+        next     (sched-next:lib cadence.sd tz.sd (last-at u.old) now.bowl)
+      ==
+    =.  schedules  (~(put by schedules) id.sd sc)
+    arm-sched
+  ::
+      %remove
+    =.  schedules  (~(del by schedules) id.sd)
+    arm-sched
+  ::
+      %toggle
+    =/  old  (~(get by schedules) id.sd)
+    ?~  old  ~|  %no-such-schedule  !!
+    ::  turned back on, it waits for its next time from now: a long-off
+    ::  schedule never fires at once for the time it missed
+    =/  nx=@da
+      ?.  enabled.sd  next.u.old
+      (sched-next:lib cadence.u.old tz.u.old (last-at u.old) now.bowl)
+    =.  schedules  (~(put by schedules) id.sd u.old(enabled enabled.sd, next nx))
+    arm-sched
+  ::
+      %run-now
+    =/  old  (~(get by schedules) id.sd)
+    ?~  old  ~|  %no-such-schedule  !!
+    =^  cards  state  (fire-sched u.old |)
+    =^  more  state  arm-sched
+    [(weld cards more) state]
+  ==
+::  +arm-sched: one behn timer, for the soonest enabled schedule; none when
+::  there is none. rests the one before. never in the past: a ~s1 floor, as
+::  +arm-tick, so an overdue one wakes at once without a wake storm
+::
+++  arm-sched
+  ^-  (quip card _state)
+  =/  rest=(list card)
+    ?~  sched-timer  ~
+    [%pass /schedule %arvo %b %rest u.sched-timer]~
+  =/  soon=(unit @da)
+    %+  roll  ~(val by schedules)
+    |=  [sc=schedule:reins acc=(unit @da)]
+    ?.  enabled.sc  acc
+    ?~(acc `next.sc `(min u.acc next.sc))
+  ?~  soon  [rest state(sched-timer ~)]
+  =/  at=@da  (max u.soon (add now.bowl ~s1))
+  [(snoc rest [%pass /schedule %arvo %b %wait at]) state(sched-timer `at)]
+::  +sched-wake: fire every enabled schedule that is due, then re-arm
+::
+++  sched-wake
+  ^-  (quip card _state)
+  =/  due=(list schedule:reins)
+    %+  skim  ~(val by schedules)
+    |=(sc=schedule:reins &(enabled.sc (lte next.sc now.bowl)))
+  =|  cards=(list card)
+  |-
+  ?~  due
+    =^  more  state  arm-sched
+    [(weld cards more) state]
+  =^  fc  state  (fire-sched i.due &)
+  $(due t.due, cards (weld cards fc))
+::  +fire-sched: start a fresh session for [sc] and send its prompt, as
+::  +prompt-task starts a task's. [advance]: a due fire moves next on (a
+::  missed fire is skipped, never queued); run-now leaves it. a fire that
+::  can't start (our harness down, a crash starting it) is recorded on the
+::  schedule and never takes the timer down with it
+::
+++  fire-sched
+  |=  [sc=schedule:reins advance=?]
+  ^-  (quip card _state)
+  =/  tg  target.sc
+  =/  s=sid:reins  [our.bowl (sham [eny.bowl now.bowl id.sc])]
+  =/  nx=@da
+    ?.  advance  next.sc
+    (sched-next:lib cadence.sc tz.sc `now.bowl now.bowl)
+  =/  note
+    |=  [st=_state why=@t]
+    ^-  _state
+    st(schedules (~(put by schedules.st) id.sc sc(next nx, last `[now.bowl s why])))
+  ?:  &(=(our.bowl host.tg) ?=(%down harness))
+    [~ (note state 'skipped: the harness is down')]
+  =/  r
+    %-  mule
+    |.
+    ^-  (quip card _state)
+    =^  c1  state  (handle-do [host.tg %start-session s agent.tg cwd.tg opts.tg])
+    =^  c2  state  (handle-do [host.tg %send-turn s prompt.tg ~])
+    [(weld c1 c2) state]
+  ?-  -.r
+    %|  [~ (note state 'failed to start')]
+    %&  [-.p.r (note +.p.r 'started')]
+  ==
 --

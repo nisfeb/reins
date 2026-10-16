@@ -1769,4 +1769,219 @@
       ?~  na  ~
       (pairs:enjs:format ~[['reason' s+u.na]])
   ==
+::  scheduled runs (protocol 13)
+::
+::  +local-of / +utc-of: a moment in a schedule's time zone and back
+::
+++  local-of
+  |=  [z=tz:reins d=@da]
+  ^-  @da
+  ?:  east.z  (add d (mul mins.z ~m1))
+  (sub d (mul mins.z ~m1))
+::
+++  utc-of
+  |=  [z=tz:reins d=@da]
+  ^-  @da
+  ?:  east.z  (sub d (mul mins.z ~m1))
+  (add d (mul mins.z ~m1))
+::  +weekday: 0 Sunday .. 6 Saturday, of the day [d] falls in
+::
+++  weekday
+  |=  d=@da
+  ^-  @ud
+  ::  ~2024.1.7 was a Sunday; +7 keeps the sub from underflowing
+  (mod (sub (add (div d ~d1) 7) (mod (div ~2024.1.7 ~d1) 7)) 7)
+::  +cadence-ok: a cadence's fields in range
+::
+++  cadence-ok
+  |=  c=cadence:reins
+  ^-  ?
+  ?-  -.c
+    %hourly  (lth minute.c 60)
+    %daily   &((lth hour.c 24) (lth minute.c 60))
+    %every   &((gte hours.c 1) (lte hours.c 168))
+    %weekly  &((lth day.c 7) (lth hour.c 24) (lth minute.c 60))
+  ==
+::  +sched-next: when a schedule fires next, strictly after [now]. clock
+::  cadences read [now] in the schedule's zone (a fixed offset: no DST);
+::  every-n-hours counts from its last run, or from now when it has none
+::  or that is already past (a missed fire is skipped, never queued)
+::
+++  sched-next
+  |=  [c=cadence:reins z=tz:reins last=(unit @da) now=@da]
+  ^-  @da
+  ?:  ?=(%every -.c)
+    =/  step=@dr  (mul hours.c ~h1)
+    =/  from=@da  ?~(last now (add u.last step))
+    ?:((gth from now) from (add now step))
+  =/  here=@da  (local-of z now)
+  =/  day=@da   (sub here (mod here ~d1))
+  =/  at=@da
+    ?-  -.c
+      %hourly  (add (sub here (mod here ~h1)) (mul minute.c ~m1))
+      %daily   :(add day (mul hour.c ~h1) (mul minute.c ~m1))
+        %weekly
+      =/  ahead=@ud  (mod (sub (add day.c 7) (weekday day)) 7)
+      :(add day (mul ahead ~d1) (mul hour.c ~h1) (mul minute.c ~m1))
+    ==
+  =/  step=@dr
+    ?-  -.c
+      %hourly  ~h1
+      %daily   ~d1
+      %weekly  ~d7
+    ==
+  (utc-of z ?:((gth at here) at (add at step)))
+::  +de-cadence / +en-cadence: {"kind":"daily","hour":9,"minute":0} etc.
+::
+++  de-cadence
+  |=  j=json
+  ^-  (unit cadence:reins)
+  ?.  ?=([%o *] j)  ~
+  =/  m  p.j
+  =/  c=(unit cadence:reins)
+    =/  k  (so-at m 'kind')
+    ?~  k  ~
+    ?+  u.k  ~
+      %hourly  (bind (nu-at m 'minute') |=(n=@ud [%hourly n]))
+      %every   (bind (nu-at m 'hours') |=(n=@ud [%every n]))
+        %daily
+      =/  h  (nu-at m 'hour')
+      =/  n  (nu-at m 'minute')
+      ?:  |(?=(~ h) ?=(~ n))  ~
+      `[%daily u.h u.n]
+        %weekly
+      =/  d  (nu-at m 'day')
+      =/  h  (nu-at m 'hour')
+      =/  n  (nu-at m 'minute')
+      ?:  |(?=(~ d) ?=(~ h) ?=(~ n))  ~
+      `[%weekly u.d u.h u.n]
+    ==
+  ?~  c  ~
+  ?.  (cadence-ok u.c)  ~
+  c
+::
+++  en-cadence
+  |=  c=cadence:reins
+  ^-  json
+  %-  pairs:enjs:format
+  ?-  -.c
+    %hourly  ~[['kind' s+'hourly'] ['minute' (numb:enjs:format minute.c)]]
+    %every   ~[['kind' s+'every'] ['hours' (numb:enjs:format hours.c)]]
+    %daily   ~[['kind' s+'daily'] ['hour' (numb:enjs:format hour.c)] ['minute' (numb:enjs:format minute.c)]]
+      %weekly
+    :~  ['kind' s+'weekly']  ['day' (numb:enjs:format day.c)]
+        ['hour' (numb:enjs:format hour.c)]  ['minute' (numb:enjs:format minute.c)]
+    ==
+  ==
+::  +de-tz / +en-tz: {"offset": minutes east of UTC}, negative west, within
+::  a day either way (UTC-4 is -240)
+::
+++  de-tz
+  |=  j=(unit json)
+  ^-  (unit tz:reins)
+  ?.  ?=([~ %o *] j)  ~
+  =/  o  (~(get by p.u.j) 'offset')
+  ?.  ?=([~ %n *] o)  ~
+  =/  t=tape  (trip p.u.o)
+  =/  west=?  =("-" (scag 1 t))
+  =/  n  (rush (crip ?:(west (slag 1 t) t)) dem)
+  ?~  n  ~
+  ?.  (lte u.n 1.440)  ~
+  `[!west u.n]
+::
+++  en-tz
+  |=  z=tz:reins
+  ^-  json
+  %-  pairs:enjs:format
+  :~  :-  'offset'
+      ?:  |(east.z =(0 mins.z))  (numb:enjs:format mins.z)
+      [%n (crip (weld "-" (trip (scot %ud mins.z))))]
+  ==
+::  +de-sched-target: {host, agent, cwd, opts, prompt}. opts must be a JSON
+::  object (the client's start opts); the prompt is 1..32768 bytes; agent a
+::  short lowercase name; a host a ship
+::
+++  de-sched-target
+  |=  j=(unit json)
+  ^-  (unit sched-target:reins)
+  ?.  ?=([~ %o *] j)  ~
+  =/  m  p.u.j
+  =/  h   (biff (so-at m 'host') |=(t=@t (slaw %p t)))
+  =/  ag  (so-at m 'agent')
+  =/  cw  (so-at m 'cwd')
+  =/  op  (so-at m 'opts')
+  =/  pr  (so-at m 'prompt')
+  ?:  |(?=(~ h) ?=(~ ag) ?=(~ cw) ?=(~ op) ?=(~ pr))  ~
+  ?.  &(!=('' u.cw) !=('' u.pr) (lte (met 3 u.pr) 32.768) (lte (met 3 u.op) 4.096))  ~
+  ?.  ?=([~ %o *] (de:json:html u.op))  ~
+  ?.  ?&  (lte (met 3 u.ag) 32)  !=('' u.ag)
+          (levy (trip u.ag) |=(c=@tD |(&((gte c 'a') (lte c 'z')) =(c '-'))))
+      ==
+    ~
+  `[u.h `@ta`u.ag u.cw u.op u.pr]
+::  +de-schedule-do: the client's %reins-schedule poke JSON
+::
+++  de-schedule-do
+  |=  jon=json
+  ^-  (unit schedule-do:reins)
+  ?.  ?=([%o *] jon)  ~
+  =/  m  p.jon
+  =/  act  (so-at m 'action')
+  ?~  act  ~
+  =/  id  (biff (so-at m 'id') |=(t=@t (slaw %uv t)))
+  ?+  u.act  ~
+      ?(%'add' %'edit')
+    =/  nm  (fall (so-at m 'name') '')
+    ?.  (lte (met 3 nm) 200)  ~
+    =/  tg  (de-sched-target (~(get by m) 'target'))
+    =/  ca  (biff (~(get by m) 'cadence') de-cadence)
+    =/  zo  (de-tz (~(get by m) 'tz'))
+    ?:  |(?=(~ tg) ?=(~ ca) ?=(~ zo))  ~
+    ?:  =(%'add' u.act)  `[%add nm u.tg u.ca u.zo]
+    ?~  id  ~
+    `[%edit u.id nm u.tg u.ca u.zo]
+  ::
+      %'remove'
+    ?~(id ~ `[%remove u.id])
+  ::
+      %'toggle'
+    =/  en  (bo-at m 'enabled')
+    ?:  |(?=(~ id) ?=(~ en))  ~
+    `[%toggle u.id u.en]
+  ::
+      %'run-now'
+    ?~(id ~ `[%run-now u.id])
+  ==
+::  +en-schedules: /x/schedules, soonest next first. secret-free: a
+::  schedule holds no token (the account is a name in its opts)
+::
+++  en-schedules
+  |=  ss=(list schedule:reins)
+  ^-  json
+  :-  %a
+  %+  turn  (sort ss |=([a=schedule:reins b=schedule:reins] (lth next.a next.b)))
+  |=  sc=schedule:reins
+  %-  pairs:enjs:format
+  :~  ['id' s+(scot %uv id.sc)]
+      ['name' s+name.sc]
+      ['enabled' b+enabled.sc]
+      :-  'target'
+      %-  pairs:enjs:format
+      :~  ['host' s+(scot %p host.target.sc)]
+          ['agent' s+`@t`agent.target.sc]
+          ['cwd' s+cwd.target.sc]
+          ['opts' s+opts.target.sc]
+          ['prompt' s+prompt.target.sc]
+      ==
+      ['cadence' (en-cadence cadence.sc)]
+      ['tz' (en-tz tz.sc)]
+      ['next' (numb:enjs:format (da-unix next.sc))]
+      :-  'last'
+      ?~  last.sc  ~
+      %-  pairs:enjs:format
+      :~  ['at' (numb:enjs:format (da-unix at.u.last.sc))]
+          ['sid' (en-sid sid.u.last.sc)]
+          ['result' s+result.u.last.sc]
+      ==
+  ==
 --

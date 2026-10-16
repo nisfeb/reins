@@ -236,6 +236,44 @@
 ::  /tasks, {"type":"result","id":..,"result":..}, which an older desk
 ::  or client ignores
 +$  task-result  [=sid status=?(%done %failed %killed %cancelled) text=@t at=@da]
+::  scheduled runs (protocol 13): a saved prompt fired into a project on a
+::  cadence, each fire a fresh session. kept on the ship the client talks
+::  to (its controller), which fires them itself on its own behn timer.
+::
+::  a cadence, in the schedule's own time zone ([tz]): every hour at :mm,
+::  every day at hh:mm, every n hours (from the last run, or the save), or
+::  weekly on a day (0 Sunday .. 6 Saturday) at hh:mm
++$  cadence
+  $%  [%hourly minute=@ud]
+      [%daily hour=@ud minute=@ud]
+      [%every hours=@ud]
+      [%weekly day=@ud hour=@ud minute=@ud]
+  ==
+::  a time zone as an offset from UTC, east or west (UTC-4 is [| 240])
++$  tz  [east=? mins=@ud]
+::  what a schedule starts: an agent in a project's cwd on a host, with
+::  start opts (the client's JSON: account, model, mode, project) and the
+::  first turn's text
++$  sched-target  [host=ship agent=@ta cwd=@t opts=@t prompt=@t]
++$  schedule
+  $:  id=@uv
+      name=@t
+      enabled=?
+      target=sched-target
+      =cadence
+      =tz
+      next=@da                                  ::  when it fires next
+      last=(unit [at=@da =sid result=@t])       ::  its last fire, if any
+  ==
+::  client → own ship, mark %reins-schedule. add mints the id and computes
+::  next; edit keeps id and last; run-now fires it at once, next unmoved
++$  schedule-do
+  $%  [%add name=@t target=sched-target =cadence =tz]
+      [%edit id=@uv name=@t target=sched-target =cadence =tz]
+      [%remove id=@uv]
+      [%toggle id=@uv enabled=?]
+      [%run-now id=@uv]
+  ==
 ::  fact on /tasks, mark %reins-task-update
 +$  task-update
   $%  [%snapshot =task]

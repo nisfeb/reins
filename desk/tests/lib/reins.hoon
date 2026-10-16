@@ -1574,4 +1574,158 @@
     %+  expect-eq  !>(`(unit [ship login-result:sur])`~)
     !>  (de-login-fact:reins (pairs:enjs:format ~[['type' s+'snapshot']]))
   ==
+::  scheduled runs (protocol 13): +sched-next against hand-worked dates.
+::  ~2026.10.16 is a Friday; [| 240] is UTC-4, so 14:00 UTC is 10:00 there
+::
+++  ny  `tz:sur`[| 240]
+++  test-weekday
+  ;:  weld
+    (expect-eq !>(5) !>((weekday:reins ~2026.10.16..14.00.00)))
+    (expect-eq !>(0) !>((weekday:reins ~2024.1.7)))
+    (expect-eq !>(6) !>((weekday:reins ~2024.1.6)))
+  ==
+++  test-sched-next-daily
+  ;:  weld
+    ::  9:00 has passed today (10:00 there): tomorrow 9:00, 13:00 UTC
+    %+  expect-eq  !>(~2026.10.17..13.00.00)
+    !>((sched-next:reins [%daily 9 0] ny ~ ~2026.10.16..14.00.00))
+    ::  11:00 is still ahead today: 15:00 UTC
+    %+  expect-eq  !>(~2026.10.16..15.00.00)
+    !>((sched-next:reins [%daily 11 0] ny ~ ~2026.10.16..14.00.00))
+    ::  22:00 there on the 16th is 02:00 UTC on the 17th: 9:00 on the 17th there
+    %+  expect-eq  !>(~2026.10.17..13.00.00)
+    !>((sched-next:reins [%daily 9 0] ny ~ ~2026.10.17..02.00.00))
+    ::  strictly after: exactly 9:00 there fires tomorrow, not now
+    %+  expect-eq  !>(~2026.10.17..13.00.00)
+    !>((sched-next:reins [%daily 9 0] ny ~ ~2026.10.16..13.00.00))
+    ::  east of UTC, a half-hour zone (+5:30): 14:00 UTC is 19:30 there
+    %+  expect-eq  !>(~2026.10.16..14.30.00)
+    !>((sched-next:reins [%daily 20 0] [& 330] ~ ~2026.10.16..14.00.00))
+  ==
+++  test-sched-next-hourly
+  ;:  weld
+    %+  expect-eq  !>(~2026.10.16..14.30.00)
+    !>((sched-next:reins [%hourly 30] ny ~ ~2026.10.16..14.00.00))
+    %+  expect-eq  !>(~2026.10.16..15.00.00)
+    !>((sched-next:reins [%hourly 0] ny ~ ~2026.10.16..14.00.00))
+    %+  expect-eq  !>(~2026.10.16..15.15.00)
+    !>((sched-next:reins [%hourly 15] ny ~ ~2026.10.16..14.20.00))
+  ==
+++  test-sched-next-weekly
+  ;:  weld
+    ::  Monday 9:00 there: Monday the 19th, 13:00 UTC
+    %+  expect-eq  !>(~2026.10.19..13.00.00)
+    !>((sched-next:reins [%weekly 1 9 0] ny ~ ~2026.10.16..14.00.00))
+    ::  Friday 9:00 has passed this Friday: next Friday
+    %+  expect-eq  !>(~2026.10.23..13.00.00)
+    !>((sched-next:reins [%weekly 5 9 0] ny ~ ~2026.10.16..14.00.00))
+    ::  Friday 11:00 is still ahead today
+    %+  expect-eq  !>(~2026.10.16..15.00.00)
+    !>((sched-next:reins [%weekly 5 11 0] ny ~ ~2026.10.16..14.00.00))
+  ==
+++  test-sched-next-every
+  ;:  weld
+    ::  no last run: n hours from now
+    %+  expect-eq  !>(~2026.10.16..20.00.00)
+    !>((sched-next:reins [%every 6] ny ~ ~2026.10.16..14.00.00))
+    ::  last run 2 h ago: 4 h from now
+    %+  expect-eq  !>(~2026.10.16..18.00.00)
+    !>((sched-next:reins [%every 6] ny `~2026.10.16..12.00.00 ~2026.10.16..14.00.00))
+    ::  last run 7 h ago (a missed fire): skipped, n hours from now
+    %+  expect-eq  !>(~2026.10.16..20.00.00)
+    !>((sched-next:reins [%every 6] ny `~2026.10.16..07.00.00 ~2026.10.16..14.00.00))
+  ==
+::  the poke JSON
+++  sched-target-json
+  ^-  json
+  %-  pairs:enjs:format
+  :~  ['host' s+'~nec']  ['agent' s+'claude-code']  ['cwd' s+'/w/p']
+      ['opts' s+'{"project":"p","account":"claude1"}']  ['prompt' s+'check the feeds']
+  ==
+++  sched-json
+  |=  [act=@t extra=(list [@t json])]
+  ^-  json
+  %-  pairs:enjs:format
+  ::  extra last: a later pair replaces an earlier one with its key
+  %+  weld
+    ^-  (list [@t json])
+    :~  ['action' s+act]  ['name' s+'feeds']  ['target' sched-target-json]
+        ['cadence' (pairs:enjs:format ~[['kind' s+'daily'] ['hour' (numb:enjs:format 9)] ['minute' (numb:enjs:format 0)]])]
+        ['tz' (pairs:enjs:format ~[['offset' [%n '-240']]])]
+    ==
+  extra
+++  test-de-schedule-do-add-and-edit
+  =/  tg  `sched-target:sur`[~nec %claude-code '/w/p' '{"project":"p","account":"claude1"}' 'check the feeds']
+  ;:  weld
+    %+  expect-eq  !>(`(unit schedule-do:sur)``[%add 'feeds' tg [%daily 9 0] [| 240]])
+    !>((de-schedule-do:reins (sched-json 'add' ~)))
+    %+  expect-eq  !>(`(unit schedule-do:sur)``[%edit 0v7 'feeds' tg [%daily 9 0] [| 240]])
+    !>((de-schedule-do:reins (sched-json 'edit' ~[['id' s+'0v7']])))
+    ::  an edit must name the schedule
+    %+  expect-eq  !>(`(unit schedule-do:sur)`~)
+    !>((de-schedule-do:reins (sched-json 'edit' ~)))
+  ==
+++  test-de-schedule-do-refuses-bad-fields
+  =/  with
+    |=  [k=@t v=json]
+    (de-schedule-do:reins (sched-json 'add' ~[[k v]]))
+  =/  tgt
+    |=  [k=@t v=json]
+    =/  t  sched-target-json
+    ?>  ?=([%o *] t)
+    (pairs:enjs:format ~(tap by (~(put by p.t) k v)))
+  ;:  weld
+    ::  hour 24, minute 60, every 0 hours, day 7: out of range
+    %+  expect-eq  !>(`(unit schedule-do:sur)`~)
+    !>((with 'cadence' (pairs:enjs:format ~[['kind' s+'daily'] ['hour' (numb:enjs:format 24)] ['minute' (numb:enjs:format 0)]])))
+    %+  expect-eq  !>(`(unit schedule-do:sur)`~)
+    !>((with 'cadence' (pairs:enjs:format ~[['kind' s+'hourly'] ['minute' (numb:enjs:format 60)]])))
+    %+  expect-eq  !>(`(unit schedule-do:sur)`~)
+    !>((with 'cadence' (pairs:enjs:format ~[['kind' s+'every'] ['hours' (numb:enjs:format 0)]])))
+    %+  expect-eq  !>(`(unit schedule-do:sur)`~)
+    !>((with 'cadence' (pairs:enjs:format ~[['kind' s+'weekly'] ['day' (numb:enjs:format 7)] ['hour' (numb:enjs:format 1)] ['minute' (numb:enjs:format 0)]])))
+    %+  expect-eq  !>(`(unit schedule-do:sur)`~)
+    !>((with 'cadence' (pairs:enjs:format ~[['kind' s+'cron']])))
+    ::  a zone more than a day off
+    %+  expect-eq  !>(`(unit schedule-do:sur)`~)
+    !>((with 'tz' (pairs:enjs:format ~[['offset' (numb:enjs:format 1.441)]])))
+    ::  opts that are not a JSON object, an empty prompt, a bad host, an odd agent
+    %+  expect-eq  !>(`(unit schedule-do:sur)`~)
+    !>((with 'target' (tgt 'opts' s+'not json')))
+    %+  expect-eq  !>(`(unit schedule-do:sur)`~)
+    !>((with 'target' (tgt 'prompt' s+'')))
+    %+  expect-eq  !>(`(unit schedule-do:sur)`~)
+    !>((with 'target' (tgt 'host' s+'nec')))
+    %+  expect-eq  !>(`(unit schedule-do:sur)`~)
+    !>((with 'target' (tgt 'agent' s+'Claude Code')))
+  ==
+++  test-de-schedule-do-small-actions
+  ;:  weld
+    %+  expect-eq  !>(`(unit schedule-do:sur)``[%toggle 0v7 |])
+    !>((de-schedule-do:reins (pairs:enjs:format ~[['action' s+'toggle'] ['id' s+'0v7'] ['enabled' b+|]])))
+    %+  expect-eq  !>(`(unit schedule-do:sur)``[%remove 0v7])
+    !>((de-schedule-do:reins (pairs:enjs:format ~[['action' s+'remove'] ['id' s+'0v7']])))
+    %+  expect-eq  !>(`(unit schedule-do:sur)``[%run-now 0v7])
+    !>((de-schedule-do:reins (pairs:enjs:format ~[['action' s+'run-now'] ['id' s+'0v7']])))
+    %+  expect-eq  !>(`(unit schedule-do:sur)`~)
+    !>((de-schedule-do:reins (pairs:enjs:format ~[['action' s+'toggle'] ['id' s+'0v7']])))
+  ==
+++  test-en-schedules-shape
+  =/  sc=schedule:sur
+    :*  0v7  'feeds'  &
+        [~nec %claude-code '/w/p' '{}' 'go']
+        [%weekly 1 9 30]  [| 240]  ~2026.10.19..13.30.00
+        `[~2026.10.12..13.30.00 [~zod 0v1] 'started']
+    ==
+  =/  j  (en-schedules:reins ~[sc])
+  ?>  ?=([%a [%o *] ~] j)
+  =/  o  p.i.p.j
+  ;:  weld
+    (expect-eq !>(`json`s+'0v7') !>((~(got by o) 'id')))
+    (expect-eq !>(`json`(numb:enjs:format (da-unix:reins ~2026.10.19..13.30.00))) !>((~(got by o) 'next')))
+    (expect-eq !>(`json`(pairs:enjs:format ~[['offset' [%n '-240']]])) !>((~(got by o) 'tz')))
+    %+  expect-eq
+      !>  `json`(pairs:enjs:format ~[['kind' s+'weekly'] ['day' (numb:enjs:format 1)] ['hour' (numb:enjs:format 9)] ['minute' (numb:enjs:format 30)]])
+    !>  (~(got by o) 'cadence')
+  ==
 --
