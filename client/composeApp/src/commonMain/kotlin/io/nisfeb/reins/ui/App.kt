@@ -632,17 +632,19 @@ private fun LoggedIn(
     @Composable
     fun FleetUpdateContent(embedded: Boolean) {
         androidx.compose.runtime.LaunchedEffect(Unit) { store.refreshDevices(); store.refreshSessions() }
-        // the plan as it stands, until a run starts; then the one it runs
-        val plan = fleetPlanned ?: io.nisfeb.reins.reins.fleetPlan(
+        // the plan as it stands now, for a fresh run; the screen shows the last
+        // run's plan beside its steps until another starts
+        val current = io.nisfeb.reins.reins.fleetPlan(
             ourPatp, deviceInfo ?: io.nisfeb.reins.reins.DeviceInfo(devices), summaries, sessions.mapValues { it.value.status },
             sessions.mapValues { io.nisfeb.reins.reins.turnState(it.value.log) },
         )
         FleetUpdateScreen(
-            plan = plan,
+            plan = fleetPlanned ?: current,
             steps = fleetSteps,
             running = fleetRunning,
+            // each run, a first or another after one ended, starts from the fleet as it is now
             onStart = {
-                if (fleetUpdater.begin(scope, plan)) fleetPlanned = plan
+                if (fleetUpdater.begin(scope, current)) fleetPlanned = current
             },
             onBack = { pop() },
             embedded = embedded,

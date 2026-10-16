@@ -59,8 +59,12 @@ fun FleetUpdateScreen(
             }
             item {
                 when {
-                    finished -> Text(fleetSummary(steps), style = MaterialTheme.typography.titleSmall,
-                        modifier = Modifier.padding(4.dp))
+                    // a run that ended (a failure to fix, a host to retry) can be run again
+                    finished -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(fleetSummary(steps), style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.padding(4.dp))
+                        Button(onClick = onStart, enabled = !running) { Text("Update again") }
+                    }
                     !started -> Button(onClick = onStart, enabled = plan.machines.isNotEmpty() && !running) { Text("Update all") }
                 }
             }

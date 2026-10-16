@@ -3,6 +3,7 @@ package io.nisfeb.reins
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.runComposeUiTest
 import io.nisfeb.reins.reins.FleetPlan
 import io.nisfeb.reins.reins.MachinePlan
@@ -49,4 +50,20 @@ class FleetUpdateScreenTest {
         waitForIdle()
         onNodeWithText("0 updated, 1 pending, 1 failed, 0 skipped").assertExists()
     }
+
+    @Test
+    fun anEndedRunCanBeRunAgain() = runComposeUiTest {
+        var started = 0
+        var running by androidx.compose.runtime.mutableStateOf(false)
+        val steps = listOf("~bus" to StepState.Failed("npm missing"), "~fus" to StepState.Done)
+        setContent { FleetUpdateScreen(plan, steps, onStart = { started++ }, onBack = {}, running = running) }
+        onNodeWithText("failed: npm missing").assertExists()
+        // ended: the summary, and another go without restarting the app
+        onNodeWithText("Update again").performClick()
+        assertEquals(1, started)
+        running = true
+        waitForIdle()
+        onNodeWithText("Update again").assertIsNotEnabled()
+    }
 }
+
