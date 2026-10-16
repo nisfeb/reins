@@ -124,6 +124,13 @@ compose.desktop {
         // Compact object headers (JEP 519, JDK 25): 8 bytes off every
         // object's header, as talon runs with.
         jvmArgs += listOf("-XX:+UseCompactObjectHeaders")
+        // Main.kt sets the X11 window class to "reins" so panels match the
+        // window to reins.desktop; the field is in a package Java keeps
+        // closed. Linux only: each OS packages on its own runner, and
+        // elsewhere the JVM would warn the package doesn't exist.
+        if (System.getProperty("os.name").startsWith("Linux")) {
+            jvmArgs += listOf("--add-opens=java.desktop/sun.awt.X11=ALL-UNNAMED")
+        }
 
         // Disable the desktop release ProGuard pass. It chokes on OkHttp's
         // optional Android/Conscrypt/BouncyCastle branches (never run on

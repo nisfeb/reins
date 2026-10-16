@@ -33,7 +33,26 @@ private fun shutdownHttp(http: OkHttpClient) {
     runCatching { http.connectionPool.evictAll() }
 }
 
+/**
+ * Name the X11 window class [name] so Linux panels and docks match reins'
+ * windows to reins.desktop (StartupWMClass=reins) and show its icon. AWT
+ * otherwise derives the class from the main class, io-nisfeb-reins-MainKt.
+ * Reaching the field needs --add-opens java.desktop/sun.awt.X11, which the
+ * Linux build adds; anywhere else this is a no-op.
+ */
+private fun setX11WmClass(name: String) {
+    runCatching {
+        val toolkit = java.awt.Toolkit.getDefaultToolkit()
+        if (toolkit.javaClass.name != "sun.awt.X11.XToolkit") return
+        toolkit.javaClass.getDeclaredField("awtAppClassName")
+            .apply { isAccessible = true }
+            .set(null, name)
+    }
+}
+
 fun main() {
+    // before any window exists: the class is read when a window is created
+    setX11WmClass("reins")
     // the client's own errors, kept beside its other files; crashes too
     val platform = "desktop ${System.getProperty("os.name").orEmpty()}"
     val errorLog = io.nisfeb.reins.reins.ErrorLog(java.io.File(FileSessionStore.defaultDir(), "reports.json"))
