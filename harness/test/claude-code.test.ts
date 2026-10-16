@@ -736,3 +736,16 @@ test('the CLI\'s own email beats the configured one; a failed check counts as ou
   await d.refreshLogins();
   assert.deepEqual(JSON.parse((await d.discover())[0].meta!).logins, { a: 'real@x.io' });
 });
+
+test('sessions compact at 80% of the window unless the machine sets its own', async () => {
+  const { autocompactEnv } = await import('../src/drivers/claude-code.js');
+  assert.deepEqual(autocompactEnv({}), { CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: '80' });
+  assert.deepEqual(autocompactEnv({ CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: '60' }), {});
+  // and it reaches the session's env
+  const seen: any[] = [];
+  const s = new ClaudeCodeDriver(accounts, fakeQuery(seen) as any).start(sid, 'claude-code', '/tmp', JSON.stringify({ account: 'work' }));
+  collect(s);
+  s.send('hi');
+  await sleep(20);
+  assert.equal(seen[0].env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE, process.env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE ?? '80');
+});

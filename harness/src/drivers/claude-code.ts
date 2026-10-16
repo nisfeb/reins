@@ -142,6 +142,7 @@ class ClaudeCodeSession implements DriverSession {
           // session_state_changed: the CLI's own word that all its turns are over
           env: { ...process.env, ...extraEnv, CLAUDE_CONFIG_DIR: account.configDir,
                  ...(oauthToken ? { CLAUDE_CODE_OAUTH_TOKEN: oauthToken } : {}),
+                 ...autocompactEnv(process.env),
                  CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' },
           ...(typeof opts.resume === 'string' ? { resume: opts.resume } : {}),
           ...(model && model !== 'default' ? { model } : {}),
@@ -664,6 +665,17 @@ function toolDiff(name: string, input: any): { diff?: string; diffTruncated?: tr
     return capDiff(diff, all.length > DIFF_MAX_LINES);
   }
   return {};
+}
+
+// Compact a session's context at this percent of the model's window, not at
+// the CLI's default (the window less a small summary buffer). A long session
+// reached 923k of a 1M window and one big turn (a tool result and an advisor
+// call) took the next request past 1M: "Request size exceeds model context
+// window", with no compaction ever run. 80 leaves a fifth of the window for a
+// turn. A machine that sets its own CLAUDE_AUTOCOMPACT_PCT_OVERRIDE keeps it.
+export const AUTOCOMPACT_PCT = '80';
+export function autocompactEnv(env: NodeJS.ProcessEnv): Record<string, string> {
+  return env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE ? {} : { CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: AUTOCOMPACT_PCT };
 }
 
 export class ClaudeCodeDriver implements Driver {
