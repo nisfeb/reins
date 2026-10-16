@@ -311,6 +311,8 @@ fun SessionScreen(
      */
     onLogin: ((token: String) -> Unit)? = null,
     loginAccount: String = "",
+    /** The banner's error was dismissed: clear it where it is kept, so it stays gone. */
+    onDismissError: () -> Unit = {},
     /** Switch the model without a turn (protocol 13); null falls back to sending "/model x". */
     onSetModel: ((String) -> Unit)? = null,
     /** How an account on this session's machine is shown ([accountLabel]): its login, not its id. */
@@ -617,7 +619,7 @@ fun SessionScreen(
             state.error?.let { err ->
                 // dismissable per message: a new error text shows again
                 var dismissed by remember(err) { mutableStateOf(false) }
-                if (!dismissed) ErrorBanner(err, onClose = { dismissed = true }) {
+                if (!dismissed) ErrorBanner(err, onClose = { dismissed = true; onDismissError() }) {
                     onRetryStart?.let { retry -> TextButton(onClick = retry) { Text("Retry start") } }
                 }
             }

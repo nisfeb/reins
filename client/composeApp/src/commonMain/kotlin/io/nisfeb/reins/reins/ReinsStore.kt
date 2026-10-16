@@ -476,6 +476,12 @@ class ReinsStore(
         }
     }
 
+    /** The user dismissed [sid]'s error: gone for good, not only off the screen it was shown on. */
+    fun clearError(sid: Sid) {
+        if (_sessions.value[sid]?.error == null) return
+        update(sid) { it.copy(error = null) }
+    }
+
     /** Send an unconfirmed start again, at the user's word. */
     fun retryStart(sid: Sid) {
         val (host, command) = startCommands[sid] ?: return
