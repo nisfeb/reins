@@ -154,4 +154,26 @@ class LoginTest {
         onNodeWithText("Log in").performClick()
         assertEquals(Triple("~nec", "claude2", "tok"), seen)
     }
+
+    @Test
+    fun anAccountThatLooksLoggedInCanStillLogIn() = runComposeUiTest {
+        var seen: Triple<String, String, String>? = null
+        setContent {
+            AccountsScreen(
+                accounts = listOf(AccountEntry(
+                    "work", emptyList(), AccountState.OK,
+                    listOf(AccountMachine("~nec", loggedOut = false, account = "work")),
+                )),
+                nowSec = 0, embedded = true,
+                onLogin = { h, a, t -> seen = Triple(h, a, t) },
+                onBack = {},
+            )
+        }
+        // the app may be wrong about "logged in" (an expired login): the action is there anyway
+        onNodeWithText("logged in ✓").assertExists()
+        onNodeWithText("Log in again…").performClick()
+        onNodeWithText("Setup token").performTextInput("tok")
+        onNodeWithText("Log in").performClick()
+        assertEquals(Triple("~nec", "work", "tok"), seen)
+    }
 }

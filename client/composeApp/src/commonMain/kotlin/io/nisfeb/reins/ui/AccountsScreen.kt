@@ -128,7 +128,7 @@ private fun AccountStatusCard(
     }
 }
 
-/** One machine's login line for an account: a check when in, a Log in action when out. */
+/** One machine's login line for an account: its state, and a Log in action either way. */
 @Composable
 private fun MachineLoginRow(
     host: String, loggedOut: Boolean, account: String, title: String,
@@ -146,11 +146,13 @@ private fun MachineLoginRow(
         if (loggedOut) {
             Text("Logged out", style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.error)
-            TextButton(onClick = { dialogOpen = true }) { Text("Log in…") }
         } else {
             Text("logged in ✓", style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.primary)
         }
+        // always offered: "logged in" is the best guess (a stored login can
+        // have expired), so a login must never wait on the app noticing
+        TextButton(onClick = { dialogOpen = true }) { Text(if (loggedOut) "Log in…" else "Log in again…") }
     }
     if (dialogOpen) LoginDialog(
         account = account.ifBlank { "default" },
