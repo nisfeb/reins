@@ -671,7 +671,7 @@ test('discover carries each account\'s real login once checked; a change is repo
   const tokens: Record<string, string> = { work: 'tok-w' };
   const seen: [string, string | undefined][] = [];
   const d = new ClaudeCodeDriver(accounts, fakeQuery([]) as any, null, a => tokens[a],
-    async (dir, tok) => { seen.push([dir, tok]); return who[dir]; });
+    async (dir, tok) => { seen.push([dir, tok]); return who[dir] ? { loggedIn: true, email: who[dir] } : { loggedIn: false, email: null }; });
   // nothing checked yet: no logins key at all
   assert.equal(JSON.parse((await d.discover())[0].meta!).logins, undefined);
   // checked with every account logged out: an empty map, not no key
@@ -718,3 +718,21 @@ for (const throwOnClose of [true, false]) {
     assert.ok(ev.some(([k, e]) => k === 'output' && e.content.includes('Not logged in')));
   });
 }
+
+test('a token login (no email) is logged in: named by its configured email, else unknown', async () => {
+  const accts = [{ id: 'claude1', configDir: '/c/1', email: 'busy@x.io' }, { id: 'claude2', configDir: '/c/2' },
+                 { id: 'claude3', configDir: '/c/3', email: 'gone@x.io' }];
+  const d = new ClaudeCodeDriver(accts, fakeQuery([]) as any, null, () => 'tok',
+    async dir => dir === '/c/3' ? { loggedIn: false, email: null } : { loggedIn: true, email: null });
+  await d.refreshLogins();
+  // claude1 named by config, claude2 in but unnamed (''), claude3 out (absent) despite its email
+  assert.deepEqual(JSON.parse((await d.discover())[0].meta!).logins, { claude1: 'busy@x.io', claude2: '' });
+});
+
+test('the CLI\'s own email beats the configured one; a failed check counts as out', async () => {
+  const accts = [{ id: 'a', configDir: '/c/a', email: 'said@x.io' }, { id: 'b', configDir: '/c/b', email: 'b@x.io' }];
+  const d = new ClaudeCodeDriver(accts, fakeQuery([]) as any, null, () => undefined,
+    async dir => dir === '/c/a' ? { loggedIn: true, email: 'real@x.io' } : null);
+  await d.refreshLogins();
+  assert.deepEqual(JSON.parse((await d.discover())[0].meta!).logins, { a: 'real@x.io' });
+});

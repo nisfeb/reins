@@ -9,7 +9,8 @@ import { dirname, join } from 'node:path';
 import type { Caps } from './caps.js';
 import { backupsConfig, type BackupsConfig } from './backups.js';
 
-export interface Account { id: string; configDir: string }
+// email: who the account is, for a token login, which can't say (optional)
+export interface Account { id: string; configDir: string; email?: string }
 export interface Config {
   pier?: string;
   accounts: Account[];
@@ -67,7 +68,8 @@ export function loadConfig(path: string = DEFAULT_PATH, warn: (msg: string) => v
   }
   const accounts: Account[] = Array.isArray(raw.accounts) && raw.accounts.length
     ? raw.accounts.filter((a: any) => typeof a?.id === 'string' && typeof a?.configDir === 'string')
-        .map((a: any) => ({ id: a.id, configDir: expandHome(a.configDir) }))
+        .map((a: any) => ({ id: a.id, configDir: expandHome(a.configDir),
+                            ...(typeof a.email === 'string' && a.email ? { email: a.email } : {}) }))
     : [{ id: 'default', configDir: join(homedir(), '.claude') }];
   const h = raw.hermes ?? {};
   if (raw.shell !== undefined && typeof raw.shell !== 'boolean') warn('shell must be true or false; the shell is off');

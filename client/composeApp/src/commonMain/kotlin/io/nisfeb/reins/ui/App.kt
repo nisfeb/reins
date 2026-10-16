@@ -756,7 +756,7 @@ private fun LoggedIn(
             },
             // grouped by the real login where the machine reports it, so an id
             // mapped to different logins on two machines can't mix their limits
-            loginOf = { h, a -> claudeLogins(inventoryByShip[h])?.get(a) },
+            loginOf = { h, a -> claudeLogins(inventoryByShip[h])?.get(a)?.ifBlank { null } },
         )
         AccountsScreen(
             accounts = entries,

@@ -65,15 +65,17 @@ export async function loginAndVerify(
   }
 }
 
-// The email an account is actually logged in as, from `claude auth status
+// Whether an account is logged in, and as whom, from `claude auth status
 // --json` under its CLAUDE_CONFIG_DIR (and its stored setup-token, which wins
 // over the dir's own login, as it does for a session). Lets clients group by
 // the real login rather than the account id, which two machines may map to
-// different logins. null when logged out, unknown, or the check fails.
+// different logins. A setup-token login is logged in with no email: a token
+// can't say whose it is. null when the check can't run or fails.
+export interface AccountLogin { loggedIn: boolean; email: string | null }
 export async function accountLogin(
   configDir: string, token: string | undefined,
   opts: { run?: Run; binary?: string | null } = {},
-): Promise<string | null> {
+): Promise<AccountLogin | null> {
   const bin = opts.binary !== undefined ? opts.binary : claudeBinary();
   if (!bin) return null;
   const run = opts.run ?? runFile;
@@ -88,6 +90,8 @@ export async function accountLogin(
   }
   try {
     const parsed = JSON.parse(stdout) as { loggedIn?: unknown; email?: unknown };
-    return parsed.loggedIn === true && typeof parsed.email === 'string' && parsed.email ? parsed.email : null;
+    if (typeof parsed !== 'object' || parsed === null) return null;
+    const loggedIn = parsed.loggedIn === true;
+    return { loggedIn, email: loggedIn && typeof parsed.email === 'string' && parsed.email ? parsed.email : null };
   } catch { return null; }
 }

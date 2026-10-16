@@ -9,12 +9,15 @@ import androidx.compose.runtime.compositionLocalOf
  * different account on another machine. [logins] is the machine's checked
  * logins ([claudeLogins]): an id missing from it is logged out there; null
  * means the machine doesn't report them (an older harness), so the id is all
- * there is. Two ids on one login on the same machine keep their id beside it.
+ * there is. A blank login is logged in with nobody to name (a setup-token with no
+email configured): the id again. Two ids on one login on the same machine keep
+their id beside it.
  */
 fun accountLabel(logins: Map<String, String>?, account: String): String {
     val id = account.ifBlank { "default" }
     if (logins == null) return id
     val email = logins[account] ?: return "$id (logged out)"
+    if (email.isBlank()) return id
     return if (logins.count { it.value == email } > 1) "$email ($id)" else email
 }
 

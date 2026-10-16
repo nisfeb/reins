@@ -28,3 +28,15 @@ test('reads accounts, roots, fleet and hermes, expanding ~', () => {
   assert.equal(cfg.hermes.bin, 'hermes');
   assert.equal(cfg.hermes.dailyCapUsd, 5);
 });
+
+test('an account may carry an email (for a token login); anything but a string is dropped', async () => {
+  const { mkdtempSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const p = join(mkdtempSync(join(tmpdir(), 'reins-cfg-')), 'harness.json');
+  writeFileSync(p, JSON.stringify({ accounts: [
+    { id: 'claude1', configDir: '/c/1', email: 'busy@x.io' }, { id: 'claude2', configDir: '/c/2', email: 7 },
+  ] }));
+  const cfg = loadConfig(p, () => {});
+  assert.deepEqual(cfg.accounts, [{ id: 'claude1', configDir: '/c/1', email: 'busy@x.io' }, { id: 'claude2', configDir: '/c/2' }]);
+});

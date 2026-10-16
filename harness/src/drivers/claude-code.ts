@@ -7,7 +7,7 @@ import { ALWAYS_OFFER, ANSWERS_OFFER, decodeAnswers, splitAlways, splitAnswers, 
 import { isEffort, isMode, type AgentDescriptor, type Image, type Sid } from '../envelope.js';
 import type { Account } from '../config.js';
 import { tokenFor } from '../tokens.js';
-import { accountLogin } from '../login.js';
+import { accountLogin, type AccountLogin } from '../login.js';
 import { CapTracker, type SessionSpend } from '../caps.js';
 import { unifiedDiff } from '../diff.js';
 import { Subagents } from '../subagents.js';
@@ -669,14 +669,16 @@ function toolDiff(name: string, input: any): { diff?: string; diffTruncated?: tr
 export class ClaudeCodeDriver implements Driver {
   readonly reportsTurns = true;
   readonly type = 'claude-code';
-  // account id -> the email it is logged in as, when known
+  // account id -> who it is logged in as: its email, or '' when logged in
+  // with no email to say (a setup-token without one configured); a logged-out
+  // or unchecked id is absent
   private logins = new Map<string, string>();
   // once checked, logins rides the meta even when empty: an id missing from
   // it is logged out (an absent key means a harness that doesn't check)
   private loginsChecked = false;
   constructor(private accounts: Account[], private queryFn: QueryFn = query, private caps: CapTracker | null = null,
               private tokenLookup: (account: string) => string | undefined = tokenFor,
-              private loginLookup: (configDir: string, token: string | undefined) => Promise<string | null> = accountLogin) {}
+              private loginLookup: (configDir: string, token: string | undefined) => Promise<AccountLogin | null> = accountLogin) {}
   discover(): Promise<AgentDescriptor[]> {
     // the caps and today's spend ride the meta, so clients can show them, and
     // each account's real login, so they can tell two ids on one login apart
@@ -691,8 +693,9 @@ export class ClaudeCodeDriver implements Driver {
   async refreshLogins(): Promise<boolean> {
     const next = new Map<string, string>();
     for (const a of this.accounts) {
-      const email = await this.loginLookup(a.configDir, this.tokenLookup(a.id)).catch(() => null);
-      if (email) next.set(a.id, email);
+      const r = await this.loginLookup(a.configDir, this.tokenLookup(a.id)).catch(() => null);
+      // the CLI's own word on who, else the configured email, else unknown
+      if (r?.loggedIn) next.set(a.id, r.email ?? a.email ?? '');
     }
     const changed = !this.loginsChecked || next.size !== this.logins.size
       || [...next].some(([k, v]) => this.logins.get(k) !== v);

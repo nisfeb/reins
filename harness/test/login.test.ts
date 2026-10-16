@@ -67,15 +67,20 @@ test('accountLogin reads the email of a logged-in account, with its token in the
   const { accountLogin } = await import('../src/login.js');
   const calls: any[] = [];
   const run = fakeRun(JSON.stringify({ loggedIn: true, email: 'me@x.io' }), calls);
-  assert.equal(await accountLogin('/c/work', 'tok', { run, binary: '/fake/claude' }), 'me@x.io');
+  assert.deepEqual(await accountLogin('/c/work', 'tok', { run, binary: '/fake/claude' }), { loggedIn: true, email: 'me@x.io' });
   assert.equal(calls[0].opts.env.CLAUDE_CONFIG_DIR, '/c/work');
   assert.equal(calls[0].opts.env.CLAUDE_CODE_OAUTH_TOKEN, 'tok');
   // no stored token: the dir's own login, and no token key at all
   const calls2: any[] = [];
   await accountLogin('/c/work', undefined, { run: fakeRun('{}', calls2), binary: '/fake/claude' });
   assert.equal(calls2[0].opts.env.CLAUDE_CODE_OAUTH_TOKEN, process.env.CLAUDE_CODE_OAUTH_TOKEN);
-  // logged out, garbage, a failing run, or no binary: null
-  assert.equal(await accountLogin('/c', undefined, { run: fakeRun(JSON.stringify({ loggedIn: false, email: 'me@x.io' })), binary: '/b' }), null);
+  // a setup-token login: in, with no email to say whose
+  assert.deepEqual(await accountLogin('/c', 'tok', { run: fakeRun(JSON.stringify({ loggedIn: true, authMethod: 'oauth_token' })), binary: '/b' }),
+    { loggedIn: true, email: null });
+  // logged out: out, and no email even if one is printed
+  assert.deepEqual(await accountLogin('/c', undefined, { run: fakeRun(JSON.stringify({ loggedIn: false, email: 'me@x.io' })), binary: '/b' }),
+    { loggedIn: false, email: null });
+  // garbage, a failing run, or no binary: unknown (null)
   assert.equal(await accountLogin('/c', undefined, { run: fakeRun('not json'), binary: '/b' }), null);
   assert.equal(await accountLogin('/c', undefined, { run: async () => { throw new Error('boom'); }, binary: '/b' }), null);
   assert.equal(await accountLogin('/c', undefined, { binary: null }), null);

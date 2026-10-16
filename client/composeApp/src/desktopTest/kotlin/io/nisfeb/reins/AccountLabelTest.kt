@@ -23,6 +23,14 @@ class AccountLabelTest {
     }
 
     @Test
+    fun aTokenLoginWithNoEmailIsInAndNamedByItsId() {
+        val tok = mapOf("claude1" to "", "claude2" to "")
+        assertEquals("claude1", accountLabel(tok, "claude1"))
+        // two unnamed logins are not "the same login"
+        assertEquals("claude2", accountLabel(tok, "claude2"))
+    }
+
+    @Test
     fun aMachineThatDoesNotReportLoginsKeepsTheId() {
         assertEquals("claude1", accountLabel(null, "claude1"))
         assertEquals("default", accountLabel(null, ""))

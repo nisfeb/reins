@@ -101,8 +101,9 @@ fun HandoffDialog(
 /** The accounts a machine's claude-code agent advertises in its meta, `{"accounts":[...]}`; null when unknown. */
 /**
  * Each logged-in account id's login (email), as the machine's Claude agent
- * checked it; an id missing from the map is logged out there. null when the
- * machine doesn't check (an older harness, or not checked yet).
+ * checked it: blank when it is logged in but can't say as whom (a setup-token);
+ * an id missing from the map is logged out there. null when the machine doesn't
+ * check (an older harness, or not checked yet).
  */
 fun claudeLogins(agents: List<io.nisfeb.reins.reins.AgentDesc>?): Map<String, String>? {
     val meta = agents?.firstOrNull { it.id == "claude-code" }?.meta ?: return null
