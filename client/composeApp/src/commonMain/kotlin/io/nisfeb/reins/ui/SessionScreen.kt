@@ -304,6 +304,13 @@ fun SessionScreen(
     onSwitchAccount: ((String) -> Unit)? = null,
     /** Set when the account is blocked (logged out or rate-limited): a short reason for the banner, else null. */
     accountBlocked: String? = null,
+    /**
+     * Log the session's account in on its machine with a pasted setup-token;
+     * set only while it is logged out (the CLI's own /login can't run headless).
+     * [loginAccount] names it in the dialog.
+     */
+    onLogin: ((token: String) -> Unit)? = null,
+    loginAccount: String = "",
     /** The session's machine's spend against its daily cost cap, e.g. "$1.23 of $5.00 today"; null without one. */
     capsLine: String? = null,
     /** The session's details, shown when its title is tapped; null makes the title inert. */
@@ -605,28 +612,37 @@ fun SessionScreen(
                     onRetryStart?.let { retry -> TextButton(onClick = retry) { Text("Retry start") } }
                 }
             }
-            // Account blocked (logged out or rate-limited): offer switching to
-            // another account on the same machine, right where it is stuck.
+            // Account blocked (logged out or rate-limited): offer logging it back
+            // in, or switching to another account on the same machine, right
+            // where it is stuck.
             accountBlocked?.let { reason ->
-                if (onSwitchAccount != null && switchAccounts.isNotEmpty()) {
+                val canSwitch = onSwitchAccount != null && switchAccounts.isNotEmpty()
+                if (canSwitch || onLogin != null) {
                     var pick by remember { mutableStateOf(false) }
+                    var loggingIn by remember { mutableStateOf(false) }
                     Surface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
                         Row(verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
                             Text(reason, modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onErrorContainer)
-                            Box {
+                            if (onLogin != null) TextButton(onClick = { loggingIn = true }) { Text("Log in…") }
+                            if (canSwitch) Box {
                                 TextButton(onClick = { pick = true }) { Text("Switch account") }
                                 androidx.compose.material3.DropdownMenu(expanded = pick, onDismissRequest = { pick = false }) {
                                     switchAccounts.forEach { acc ->
                                         androidx.compose.material3.DropdownMenuItem(
                                             text = { Text(acc.ifBlank { "default" }) },
-                                            onClick = { pick = false; onSwitchAccount(acc) })
+                                            onClick = { pick = false; onSwitchAccount!!(acc) })
                                     }
                                 }
                             }
                         }
                     }
+                    if (loggingIn && onLogin != null) LoginDialog(
+                        account = loginAccount.ifBlank { "default" },
+                        onDismiss = { loggingIn = false },
+                        onSubmit = { token -> onLogin(token); loggingIn = false },
+                    )
                 }
             }
             shareOut.failure.collectAsState().value?.let { msg ->

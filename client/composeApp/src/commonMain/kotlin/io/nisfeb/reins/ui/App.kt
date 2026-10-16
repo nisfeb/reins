@@ -1060,6 +1060,9 @@ private fun SessionPane(
     // the options the ship stored work after a restart and from any
     // device; what this device kept at start is the fallback
     val info = resumeInfo(summaries.firstOrNull { it.sid == s.sid }, startInfo[s.sid])
+    // the session last failed on an auth/login error
+    val sessionLoggedOut = io.nisfeb.reins.reins.latestStatusDetail(st)
+        ?.startsWith(io.nisfeb.reins.reins.LOGGED_OUT_PREFIX) == true
     val resumeId = st?.let { resumeOffer(info, it.status, it.log) }
     val summary = summaries.firstOrNull { it.sid == s.sid }
     SessionScreen(
@@ -1115,13 +1118,17 @@ private fun SessionPane(
         } else null,
         // surface the switch prominently when this account is blocked (logged out / rate-limited)
         accountBlocked = info?.account?.let { acc ->
-            when (io.nisfeb.reins.reins.accountStatus(acc, usage[s.host],
-                io.nisfeb.reins.reins.latestStatusDetail(st)?.startsWith(io.nisfeb.reins.reins.LOGGED_OUT_PREFIX) == true)) {
+            when (io.nisfeb.reins.reins.accountStatus(acc, usage[s.host], sessionLoggedOut)) {
                 is io.nisfeb.reins.reins.AccountState.LoggedOut -> "Account \"${acc.ifBlank { "default" }}\" is logged out."
                 is io.nisfeb.reins.reins.AccountState.RateLimited -> "Account \"${acc.ifBlank { "default" }}\" is rate-limited."
                 else -> null
             }
         },
+        // and logging it back in, on this session's machine, while it is out
+        onLogin = if (sessionLoggedOut && info != null) {
+            { token -> store.login(info.host, info.account ?: "", token) }
+        } else null,
+        loginAccount = info?.account ?: "",
         cwd = info?.cwd ?: "",
         capsLine = io.nisfeb.reins.reins.capsLine(io.nisfeb.reins.reins.claudeCaps(inventoryByShip[s.host])),
         focusComposer = focusComposerOnOpen(s.fresh, desktop = isEnterToSendSupported),
