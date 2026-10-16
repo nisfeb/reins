@@ -665,3 +665,22 @@ test('a note in the start opts is logged once the session runs', async () => {
   assert.ok(!('note' in seen[0]));
   s.kill();
 });
+
+test('discover carries each account\'s real login once checked; a change is reported', async () => {
+  const who: Record<string, string | null> = { '/c/p': 'me@x.io', '/c/w': null };
+  const tokens: Record<string, string> = { work: 'tok-w' };
+  const seen: [string, string | undefined][] = [];
+  const d = new ClaudeCodeDriver(accounts, fakeQuery([]) as any, null, a => tokens[a],
+    async (dir, tok) => { seen.push([dir, tok]); return who[dir]; });
+  // nothing checked yet: no logins key at all
+  assert.equal(JSON.parse((await d.discover())[0].meta!).logins, undefined);
+  assert.equal(await d.refreshLogins(), true);
+  // the lookup got each config dir and that account's stored token
+  assert.deepEqual(seen, [['/c/p', undefined], ['/c/w', 'tok-w']]);
+  // a logged-out account is left out, not sent as null
+  assert.deepEqual(JSON.parse((await d.discover())[0].meta!).logins, { personal: 'me@x.io' });
+  assert.equal(await d.refreshLogins(), false);   // same answers: no change
+  who['/c/w'] = 'me@x.io';                         // both ids on one login
+  assert.equal(await d.refreshLogins(), true);
+  assert.deepEqual(JSON.parse((await d.discover())[0].meta!).logins, { personal: 'me@x.io', work: 'me@x.io' });
+});

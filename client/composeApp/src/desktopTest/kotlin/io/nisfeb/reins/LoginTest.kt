@@ -78,7 +78,7 @@ class LoginTest {
             AccountsScreen(
                 accounts = listOf(AccountEntry(
                     "work", emptyList(), AccountState.OK,
-                    listOf(AccountMachine("~nec", loggedOut = true)),
+                    listOf(AccountMachine("~nec", loggedOut = true, account = "work")),
                 )),
                 nowSec = 0,
                 embedded = true,
@@ -102,7 +102,7 @@ class LoginTest {
             AccountsScreen(
                 accounts = listOf(AccountEntry(
                     "work", emptyList(), AccountState.OK,
-                    listOf(AccountMachine("~nec", loggedOut = false)),
+                    listOf(AccountMachine("~nec", loggedOut = false, account = "work")),
                 )),
                 nowSec = 0, embedded = true, onBack = {},
             )
@@ -119,7 +119,7 @@ class LoginTest {
             AccountsScreen(
                 accounts = listOf(AccountEntry(
                     "work", emptyList(), AccountState.OK,
-                    listOf(AccountMachine("~nec", loggedOut = false), AccountMachine("~bus", loggedOut = true)),
+                    listOf(AccountMachine("~nec", loggedOut = false, account = "work"), AccountMachine("~bus", loggedOut = true, account = "work")),
                 )),
                 nowSec = 0, embedded = true, onBack = {},
             )
@@ -128,5 +128,30 @@ class LoginTest {
         onNodeWithText("work").assertExists()
         onNodeWithText("logged in ✓").assertExists()
         onNodeWithText("Logged out").assertExists()
+    }
+
+    @Test
+    fun aCardTitledByItsLoginLogsInWithEachMachinesOwnId() = runComposeUiTest {
+        var seen: Triple<String, String, String>? = null
+        setContent {
+            AccountsScreen(
+                accounts = listOf(AccountEntry(
+                    "me@x.io", emptyList(), AccountState.OK,
+                    listOf(AccountMachine("~bus", loggedOut = false, account = "claude1"),
+                           AccountMachine("~nec", loggedOut = true, account = "claude2")),
+                )),
+                nowSec = 0, embedded = true,
+                onLogin = { h, a, t -> seen = Triple(h, a, t) },
+                onBack = {},
+            )
+        }
+        // titled by the login; each machine line names the id it uses there
+        onNodeWithText("me@x.io").assertExists()
+        onNodeWithText("~bus · claude1").assertExists()
+        onNodeWithText("~nec · claude2").assertExists()
+        onNodeWithText("Log in…").performClick()
+        onNodeWithText("Setup token").performTextInput("tok")
+        onNodeWithText("Log in").performClick()
+        assertEquals(Triple("~nec", "claude2", "tok"), seen)
     }
 }

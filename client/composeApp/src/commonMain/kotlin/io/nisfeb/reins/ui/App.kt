@@ -742,12 +742,15 @@ private fun LoggedIn(
         androidx.compose.runtime.LaunchedEffect(Unit) { store.refreshUsage(); store.refreshSessions(); store.refreshLogins() }
         // every machine the client knows: our own plus the reported devices.
         val hosts = (listOf(ourPatp) + devices.map { it.ship }).distinct()
-        // one entry per account id: its account-global limits once, each machine's login state.
+        // one entry per Claude account: its account-global limits once, each machine's login state.
         val entries = io.nisfeb.reins.reins.accountEntries(
             hosts = hosts,
             accountsOf = { claudeAccounts(inventoryByShip[it]).orEmpty() },
             usage = usage,
             loggedOutOn = { h, a -> io.nisfeb.reins.reins.accountLoggedOut(a, h, summaries, sessions) },
+            // grouped by the real login where the machine reports it, so an id
+            // mapped to different logins on two machines can't mix their limits
+            loginOf = { h, a -> claudeLogins(inventoryByShip[h])[a] },
         )
         AccountsScreen(
             accounts = entries,

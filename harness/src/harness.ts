@@ -411,7 +411,10 @@ export class Harness {
     const result = await this.loginFn(account, token, acct.configDir, { path });
     this.client.sendEvent({ type: 'report', kind: 'login' as any,
       body: { account: result.account, loggedIn: result.loggedIn, detail: result.detail } });
+    this.onLogin?.();   // the account's login may have changed hands
   }
+  // called after any login attempt; index.ts re-checks the accounts' logins
+  onLogin?: () => void;
 
   /**
    * Agent sessions with a turn in flight (or of unknown state), besides

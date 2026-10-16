@@ -7,6 +7,7 @@ import { ALWAYS_OFFER, ANSWERS_OFFER, decodeAnswers, splitAlways, splitAnswers, 
 import { isEffort, isMode, type AgentDescriptor, type Image, type Sid } from '../envelope.js';
 import type { Account } from '../config.js';
 import { tokenFor } from '../tokens.js';
+import { accountLogin } from '../login.js';
 import { CapTracker, type SessionSpend } from '../caps.js';
 import { unifiedDiff } from '../diff.js';
 import { Subagents } from '../subagents.js';
@@ -654,13 +655,31 @@ function toolDiff(name: string, input: any): { diff?: string; diffTruncated?: tr
 export class ClaudeCodeDriver implements Driver {
   readonly reportsTurns = true;
   readonly type = 'claude-code';
+  // account id -> the email it is logged in as, when known
+  private logins = new Map<string, string>();
   constructor(private accounts: Account[], private queryFn: QueryFn = query, private caps: CapTracker | null = null,
-              private tokenLookup: (account: string) => string | undefined = tokenFor) {}
+              private tokenLookup: (account: string) => string | undefined = tokenFor,
+              private loginLookup: (configDir: string, token: string | undefined) => Promise<string | null> = accountLogin) {}
   discover(): Promise<AgentDescriptor[]> {
-    // the caps and today's spend ride the meta, so clients can show them
+    // the caps and today's spend ride the meta, so clients can show them, and
+    // each account's real login, so they can tell two ids on one login apart
+    // from two logins (ids are per machine; a login is the actual account)
     return Promise.resolve([{ id: 'claude-code', type: 'claude-code', name: 'Claude Code',
       meta: JSON.stringify({ accounts: this.accounts.map(a => a.id),
+        ...(this.logins.size ? { logins: Object.fromEntries(this.logins) } : {}),
         ...(this.caps?.enabled ? { caps: this.caps.snapshot() } : {}) }) }]);
+  }
+  // Re-check every account's login; true when any changed (the caller then
+  // re-sends the inventory). One account's failure only drops its own entry.
+  async refreshLogins(): Promise<boolean> {
+    const next = new Map<string, string>();
+    for (const a of this.accounts) {
+      const email = await this.loginLookup(a.configDir, this.tokenLookup(a.id)).catch(() => null);
+      if (email) next.set(a.id, email);
+    }
+    const changed = next.size !== this.logins.size || [...next].some(([k, v]) => this.logins.get(k) !== v);
+    this.logins = next;
+    return changed;
   }
   start(_sid: Sid, _agentId: string, cwd: string, opts: string): DriverSession {
     return new ClaudeCodeSession(cwd, opts, this.accounts, this.queryFn, this.caps, this.tokenLookup);

@@ -64,3 +64,30 @@ export async function loginAndVerify(
     return { account, loggedIn: false, detail: `verify failed: ${redact(String(e?.message ?? e), token)}` };
   }
 }
+
+// The email an account is actually logged in as, from `claude auth status
+// --json` under its CLAUDE_CONFIG_DIR (and its stored setup-token, which wins
+// over the dir's own login, as it does for a session). Lets clients group by
+// the real login rather than the account id, which two machines may map to
+// different logins. null when logged out, unknown, or the check fails.
+export async function accountLogin(
+  configDir: string, token: string | undefined,
+  opts: { run?: Run; binary?: string | null } = {},
+): Promise<string | null> {
+  const bin = opts.binary !== undefined ? opts.binary : claudeBinary();
+  if (!bin) return null;
+  const run = opts.run ?? runFile;
+  let stdout: string;
+  try {
+    ({ stdout } = await run(bin, ['auth', 'status', '--json'], {
+      timeout: 30_000,
+      env: { ...process.env, CLAUDE_CONFIG_DIR: configDir, ...(token ? { CLAUDE_CODE_OAUTH_TOKEN: token } : {}) },
+    }));
+  } catch (e: any) {
+    stdout = typeof e?.stdout === 'string' ? e.stdout : '';
+  }
+  try {
+    const parsed = JSON.parse(stdout) as { loggedIn?: unknown; email?: unknown };
+    return parsed.loggedIn === true && typeof parsed.email === 'string' && parsed.email ? parsed.email : null;
+  } catch { return null; }
+}

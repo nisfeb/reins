@@ -123,7 +123,7 @@ private fun AccountStatusCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
             entry.windows.forEach { WindowRow(it, nowSec) }
             // the per-machine login line: each box keeps its own credentials
-            entry.machines.forEach { m -> MachineLoginRow(m.host, m.loggedOut, entry.id, onLogin) }
+            entry.machines.forEach { m -> MachineLoginRow(m.host, m.loggedOut, m.account, entry.id, onLogin) }
         }
     }
 }
@@ -131,7 +131,7 @@ private fun AccountStatusCard(
 /** One machine's login line for an account: a check when in, a Log in action when out. */
 @Composable
 private fun MachineLoginRow(
-    host: String, loggedOut: Boolean, account: String,
+    host: String, loggedOut: Boolean, account: String, title: String,
     onLogin: (host: String, account: String, token: String) -> Unit,
 ) {
     var dialogOpen by remember { mutableStateOf(false) }
@@ -139,7 +139,9 @@ private fun MachineLoginRow(
         Modifier.fillMaxWidth().padding(top = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(shortShip(host), style = MaterialTheme.typography.bodySmall,
+        // the id this machine knows the account by, when the card is titled by its login
+        val label = if (account == title) shortShip(host) else "${shortShip(host)} · ${account.ifBlank { "default" }}"
+        Text(label, style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
         if (loggedOut) {
             Text("Logged out", style = MaterialTheme.typography.labelSmall,

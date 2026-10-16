@@ -19,6 +19,7 @@ if (!sockPath) { console.error('set REINS_SOCKET or REINS_PIER'); process.exit(1
 const wanted = (process.env.REINS_DRIVERS ?? 'echo,claude-code').split(',').map(s => s.trim());
 const drivers: Driver[] = [];
 let caps: import('./caps.js').CapTracker | null = null;
+let claude: import('./drivers/claude-code.js').ClaudeCodeDriver | null = null;
 for (const name of wanted) {
   if (name === 'echo') drivers.push(new EchoDriver());
   else if (name === 'claude-code') {
@@ -27,7 +28,8 @@ for (const name of wanted) {
     // cost caps, with the day's spend kept beside the config; always made,
     // so caps set later from the app's harness settings apply at once
     caps = new CapTracker(cfg.claudeCaps ?? {}, join(dirname(process.env.REINS_CONFIG ?? DEFAULT_PATH), 'claude-spend.json'));
-    drivers.push(new ClaudeCodeDriver(cfg.accounts, undefined, caps));
+    claude = new ClaudeCodeDriver(cfg.accounts, undefined, caps);
+    drivers.push(claude);
   } else console.error(`unknown driver ${name}, skipping`);
 }
 
@@ -64,8 +66,16 @@ if (cfg.hermes.enabled) {
   setInterval(() => void refreshSpend(), 5 * 60_000).unref();
 }
 if (caps) caps.onChange = () => harness.inventoryChanged();
+// each account's real login, for the app's Accounts panel: checked off the
+// start path (the CLI takes a moment), then every 10 min and after a login
+const refreshLogins = async () => {
+  if (claude && await claude.refreshLogins().catch(() => false)) harness.inventoryChanged();
+};
+harness.onLogin = () => void refreshLogins();
+setInterval(() => void refreshLogins(), 10 * 60_000).unref();
 await harness.start();
 console.log(`reins harness up: socket=${sockPath} drivers=${wanted.join(',')}`);
+void refreshLogins();
 
 for (const sig of ['SIGINT', 'SIGTERM'] as const) {
   process.on(sig, () => { void harness.stop().then(() => process.exit(0)); });

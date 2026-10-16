@@ -113,4 +113,15 @@ class ClaudeAccountsTest {
         assertNull(io.nisfeb.reins.ui.claudeAccounts(null))
         assertNull(io.nisfeb.reins.ui.claudeAccounts(listOf(io.nisfeb.reins.reins.AgentDesc("echo", "echo", "Echo", "{}"))))
     }
+
+    @Test
+    fun loginsComeFromTheClaudeAgentsMeta() {
+        fun meta(m: String) = listOf(io.nisfeb.reins.reins.AgentDesc("claude-code", "claude-code", "Claude Code", m))
+        assertEquals(mapOf("claude1" to "a@x.io"),
+            io.nisfeb.reins.ui.claudeLogins(meta("""{"accounts":["claude1","claude2"],"logins":{"claude1":"a@x.io","claude2":7}}""")))
+        // an older harness (no logins), no agent, or bad meta: none
+        assertEquals(emptyMap(), io.nisfeb.reins.ui.claudeLogins(meta("""{"accounts":["claude1"]}""")))
+        assertEquals(emptyMap(), io.nisfeb.reins.ui.claudeLogins(null))
+        assertEquals(emptyMap(), io.nisfeb.reins.ui.claudeLogins(meta("not json")))
+    }
 }

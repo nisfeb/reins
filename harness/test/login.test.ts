@@ -62,3 +62,21 @@ test('a non-zero exit whose stdout still says loggedIn true counts as logged in'
   const r = await loginAndVerify('work', 'tok', '/c/work', { run, binary: '/fake/claude', path: p });
   assert.equal(r.loggedIn, true);
 });
+
+test('accountLogin reads the email of a logged-in account, with its token in the env', async () => {
+  const { accountLogin } = await import('../src/login.js');
+  const calls: any[] = [];
+  const run = fakeRun(JSON.stringify({ loggedIn: true, email: 'me@x.io' }), calls);
+  assert.equal(await accountLogin('/c/work', 'tok', { run, binary: '/fake/claude' }), 'me@x.io');
+  assert.equal(calls[0].opts.env.CLAUDE_CONFIG_DIR, '/c/work');
+  assert.equal(calls[0].opts.env.CLAUDE_CODE_OAUTH_TOKEN, 'tok');
+  // no stored token: the dir's own login, and no token key at all
+  const calls2: any[] = [];
+  await accountLogin('/c/work', undefined, { run: fakeRun('{}', calls2), binary: '/fake/claude' });
+  assert.equal(calls2[0].opts.env.CLAUDE_CODE_OAUTH_TOKEN, process.env.CLAUDE_CODE_OAUTH_TOKEN);
+  // logged out, garbage, a failing run, or no binary: null
+  assert.equal(await accountLogin('/c', undefined, { run: fakeRun(JSON.stringify({ loggedIn: false, email: 'me@x.io' })), binary: '/b' }), null);
+  assert.equal(await accountLogin('/c', undefined, { run: fakeRun('not json'), binary: '/b' }), null);
+  assert.equal(await accountLogin('/c', undefined, { run: async () => { throw new Error('boom'); }, binary: '/b' }), null);
+  assert.equal(await accountLogin('/c', undefined, { binary: null }), null);
+});
