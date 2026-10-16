@@ -2,6 +2,8 @@ package io.nisfeb.reins.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
@@ -148,6 +150,12 @@ fun NewSessionScreen(
                 } }
                 return@Column
             }
+            // the choices scroll; Start stays pinned below them, so a short
+            // window (or large text, or the keyboard up) can always finish
+            val useShell = shell && machine?.ship in shellMachines
+            val spend = dispatch.hermes.firstOrNull { it.ship == machine?.ship }
+            val useHermes = hermes && spend != null && !useShell
+            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
             Text("Machine", style = MaterialTheme.typography.titleSmall)
             p.machines.forEach { m ->
                 ChoiceRow(machine == m, "${shortShip(m.ship)}: ${m.reasons.joinToString(", ")}") { machine = m }
@@ -162,9 +170,6 @@ fun NewSessionScreen(
             }
             Spacer(Modifier.height(12.dp))
             Text("Agent", style = MaterialTheme.typography.titleSmall)
-            val spend = dispatch.hermes.firstOrNull { it.ship == machine?.ship }
-            val useShell = shell && machine?.ship in shellMachines
-            val useHermes = hermes && spend != null && !useShell
             ChoiceRow(!useHermes && !useShell, "Claude Code") { hermes = false; shell = false }
             if (spend != null) {
                 val label = spend.todayCents?.let { "Hermes (OpenRouter, ${dollars(it)} today)" } ?: "Hermes (OpenRouter, costs money)"
@@ -215,6 +220,7 @@ fun NewSessionScreen(
                         ChoiceRow(mode == value, label, fill = false) { mode = value; onModeChosen(value) }
                     }
                 }
+            }
             }
             Spacer(Modifier.height(16.dp))
             val m = machine
