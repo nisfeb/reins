@@ -89,6 +89,8 @@ sealed interface Screen {
     data object Backups : Screen
     data object About : Screen
     data class HarnessSettings(val ship: String) : Screen
+    /** A session's commits and diffs, read only (the host's changes agent). */
+    data class Changes(val sid: Sid, val host: String, val title: String) : Screen
     data class Agents(val ship: String) : Screen
     /** [scaffold]: the project a new-project session is making, or with [cleanup], undoing. */
     data class Session(
@@ -744,6 +746,55 @@ private fun LoggedIn(
             embedded = embedded,
         )
     }
+    // A session's changes: each look (the list, a commit, the working tree) is
+    // a short session of the host's changes agent in the session's cwd. Its
+    // result is kept here and its session forgotten once it ends, so none of
+    // them linger on the ship (the store already hides them from every list).
+    @Composable
+    fun ChangesContent(s: Screen.Changes) {
+        val sum = summaries.firstOrNull { it.sid == s.sid }
+        val cwd = sum?.cwd?.ifBlank { null } ?: startInfo[s.sid]?.cwd.orEmpty()
+        var listSid by remember(s.sid) { mutableStateOf<Sid?>(null) }
+        var diffSid by remember(s.sid) { mutableStateOf<Sid?>(null) }
+        var selected by remember(s.sid) { mutableStateOf<String?>(null) }
+        var list by remember(s.sid) { mutableStateOf<io.nisfeb.reins.reins.Look<io.nisfeb.reins.reins.ChangesList>>(io.nisfeb.reins.reins.Look.Loading) }
+        var diff by remember(s.sid) { mutableStateOf<io.nisfeb.reins.reins.Look<io.nisfeb.reins.reins.DiffText>?>(null) }
+        fun look(opts: String): Sid = store.startSession(s.host, io.nisfeb.reins.reins.CHANGES_AGENT, cwd, opts)
+        fun drop(sid: Sid?) { sid?.let { store.forget(it, s.host) } }
+        fun loadDiff(which: String) {
+            drop(diffSid)
+            diff = io.nisfeb.reins.reins.Look.Loading
+            diffSid = look(if (which == WORKTREE) io.nisfeb.reins.reins.changesOpts("worktree")
+                           else io.nisfeb.reins.reins.changesOpts("show", sha = which))
+        }
+        fun refresh() {
+            drop(listSid)
+            list = io.nisfeb.reins.reins.Look.Loading
+            listSid = look(io.nisfeb.reins.reins.changesOpts("list", of = s.sid, count = sum?.git?.commits ?: 0))
+            selected?.let(::loadDiff)
+        }
+        androidx.compose.runtime.LaunchedEffect(s.sid) { refresh() }
+        val listState = listSid?.let { sessions[it] }
+        androidx.compose.runtime.LaunchedEffect(listState) {
+            val l = io.nisfeb.reins.reins.changesListOf(listState)
+            if (listSid != null && l !is io.nisfeb.reins.reins.Look.Loading) { list = l; drop(listSid); listSid = null }
+        }
+        val diffState = diffSid?.let { sessions[it] }
+        androidx.compose.runtime.LaunchedEffect(diffState) {
+            val d = io.nisfeb.reins.reins.diffOf(diffState)
+            if (diffSid != null && d !is io.nisfeb.reins.reins.Look.Loading) { diff = d; drop(diffSid); diffSid = null }
+        }
+        ChangesScreen(
+            title = s.title,
+            list = list,
+            selected = selected,
+            diff = diff,
+            onSelect = { which -> selected = which; if (which == null) diff = null else loadDiff(which) },
+            onRefresh = ::refresh,
+            onBack = { pop() },
+            now = System.currentTimeMillis() / 1000,
+        )
+    }
     @Composable
     fun AccountsContent(embedded: Boolean) {
         androidx.compose.runtime.LaunchedEffect(Unit) { store.refreshUsage(); store.refreshSessions(); store.refreshLogins() }
@@ -923,6 +974,7 @@ private fun LoggedIn(
         is Screen.Fleet -> FleetContent(embedded = false)
         is Screen.Theme -> ThemeContent(embedded = false)
         is Screen.About -> AboutContent(embedded = false)
+        is Screen.Changes -> ChangesContent(s)
         is Screen.Keymap -> KeyboardContent(embedded = false)
         is Screen.NewProject -> NewProjectScreen(
             dispatch = dispatch,
@@ -1175,6 +1227,11 @@ private fun SessionPane(
             labelOf = labelOf,
         ),
         summary = summary,
+        // the session's commits and diffs, where its machine's harness can show them
+        onOpenChanges = if ((summary?.agentId ?: "claude-code") == "claude-code" && info != null && info.cwd.isNotBlank() &&
+            io.nisfeb.reins.reins.canShowChanges(inventoryByShip[s.host])) {
+            { onNavigate(Screen.Changes(s.sid, s.host, s.title)) }
+        } else null,
         onClear = info?.let { i ->
             {
                 // same project, machine, account, mode and model; a fresh conversation

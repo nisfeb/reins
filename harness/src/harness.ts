@@ -471,6 +471,9 @@ export class Harness {
     t.quiet.unref();
   }
 
+  // a live session's HEAD at its start, for the changes agent's commit list
+  gitStartOf(sid: Sid): string | undefined { return this.sessions.get(sidKey(sid))?.gitStart; }
+
   // F2: record the cwd HEAD sha at session start so commits made during the
   // session can be counted later. Fire-and-forget; a non-git cwd leaves it
   // unset and commits stay 0.

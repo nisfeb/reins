@@ -319,6 +319,8 @@ fun SessionScreen(
     capsLine: String? = null,
     /** The session's details, shown when its title is tapped; null makes the title inert. */
     details: List<DetailRow>? = null,
+    /** Opens the session's Changes panel (its commits and diffs); null hides the action. */
+    onOpenChanges: (() -> Unit)? = null,
     /** The session's summary, for the "Export report" action (P3); null hides that action. */
     summary: io.nisfeb.reins.reins.SessionSummary? = null,
     /** When this client saw a logged event (by seq) arrive live, ms; for the working row. */
@@ -558,6 +560,7 @@ fun SessionScreen(
                         fun markdown() = sessionMarkdown(title, details, state.log)
                         fun report() = summary?.let { sessionReport(it, state.log) }
                         val actions = buildList {
+                            onOpenChanges?.let { open -> add("Changes…" to { showDetails = false; open() }) }
                             add("Copy as markdown" to { clipboard.setText(androidx.compose.ui.text.AnnotatedString(markdown())) })
                             add("Save as file" to { shareOut.save(exportFileName(title), markdown()) })
                             add("Share session" to { shareOut.share(title, markdown()) })

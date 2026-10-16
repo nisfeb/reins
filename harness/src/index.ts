@@ -56,6 +56,10 @@ if (cfg.newProject) {
   const { BackupsDriver } = await import('./backups.js');
   drivers.push(new BackupsDriver(cfg.backups));
 }
+// always registered: the app's read-only Changes panel (a session's commits and diffs)
+const { ChangesDriver } = await import('./changes.js');
+const changes = new ChangesDriver();
+drivers.push(changes);
 if (cfg.hermes.enabled) {
   const { SpendTracker } = await import('./spend.js');
   const { HermesDriver } = await import('./drivers/hermes.js');
@@ -66,6 +70,7 @@ if (cfg.hermes.enabled) {
   setInterval(() => void refreshSpend(), 5 * 60_000).unref();
 }
 if (caps) caps.onChange = () => harness.inventoryChanged();
+changes.gitStartOf = of => harness.gitStartOf(of);
 // each account's real login, for the app's Accounts panel: checked off the
 // start path (the CLI takes a moment), then every 10 min and after a login
 const refreshLogins = async () => {

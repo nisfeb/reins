@@ -275,7 +275,9 @@ class ReinsStore(
     /** Load the ship's list and follow its running sessions, for notifications. */
     fun refreshSessions() {
         scope.launch {
-            runCatching { feed.sessions() }.onSuccess { list ->
+            runCatching { feed.sessions() }.onSuccess { all ->
+                // a pseudo-agent's short looks (the Changes panel) are no one's sessions
+                val list = all.filterNot { it.agentId in HIDDEN_AGENTS }
                 _summaries.value = list
                 // F3: a session raising its hand since the last list notifies once
                 val (raised, seen) = needsAttentionNotices(needsAttentionSeen, list, focused.value, notifyPrefs)
