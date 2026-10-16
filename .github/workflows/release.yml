@@ -1,9 +1,14 @@
 name: release
 
+# Run by hand only, from a v* tag ("Use workflow from" -> the tag, so
+# GITHUB_REF is refs/tags/v...). The tag trigger is off while Actions
+# billing is blocked: every tag push failed in seconds and left a red X on
+# the release. Restore it when billing returns:
+#   push:
+#     tags:
+#       - 'v*'
 on:
-  push:
-    tags:
-      - 'v*'
+  workflow_dispatch:
 
 # Default to read-only for every job. Only the `release` job below
 # re-escalates to contents: write so it can publish the GitHub

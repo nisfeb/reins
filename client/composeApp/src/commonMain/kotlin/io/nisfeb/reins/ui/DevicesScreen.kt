@@ -413,6 +413,19 @@ private fun MachinesPanel(
         items(devices, key = { it.ship }) { d ->
             DeviceRow(d, history[d.ship].orEmpty(), caps = capsOf(d.ship), alerts = alertsOf(d.ship), onClick = { onSelectDevice(d.ship) })
         }
+        // none in the cluster yet: say so, and how to add one, rather than a blank list
+        if (devices.isEmpty()) item {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 24.dp)) {
+                Text("No other devices yet", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "Add one by its ship name above. The ship needs the %reins desk and its harness running, " +
+                        "and must allow this ship.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+        }
     }
 }
 
