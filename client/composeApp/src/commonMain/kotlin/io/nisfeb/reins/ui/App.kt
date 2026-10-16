@@ -413,6 +413,7 @@ private fun LoggedIn(
             onDismiss = { handoffFor = null; store.clearHandoff() },
             // each target's own Claude accounts, from its inventory's claude-code meta
             accountsOf = { ship -> claudeAccounts(inventoryByShip[if (ship == ourPatp) ourPatp else ship]) },
+            labelOf = { h, a -> accountLabel(claudeLogins(inventoryByShip[h]), a) },
             onRestartSource = {
                 handoffFor = null; store.clearHandoff()
                 val st = sessions[hs.sid]
@@ -766,6 +767,9 @@ private fun LoggedIn(
         )
     }
 
+    // every account shown by its machine's login (email), not its config id
+    val accountLabelOf: (String, String) -> String = { h, a -> accountLabel(claudeLogins(inventoryByShip[h]), a) }
+    androidx.compose.runtime.CompositionLocalProvider(LocalAccountLabel provides accountLabelOf) {
     when (val s = screen) {
         is Screen.Workspace -> DesktopShell(
             workspace = workspace,
@@ -1018,6 +1022,7 @@ private fun LoggedIn(
             onPop = { pop() },
         )
     }
+    }
 }
 
 /**
@@ -1065,6 +1070,9 @@ private fun SessionPane(
     // the options the ship stored work after a restart and from any
     // device; what this device kept at start is the fallback
     val info = resumeInfo(summaries.firstOrNull { it.sid == s.sid }, startInfo[s.sid])
+    // this session's machine's accounts, named by their logins
+    val labelOf = LocalAccountLabel.current
+    val accountName: (String) -> String = { labelOf(s.host, it) }
     // the session last failed on an auth/login error
     val sessionLoggedOut = io.nisfeb.reins.reins.latestStatusDetail(st)
         ?.startsWith(io.nisfeb.reins.reins.LOGGED_OUT_PREFIX) == true
@@ -1124,8 +1132,8 @@ private fun SessionPane(
         // surface the switch prominently when this account is blocked (logged out / rate-limited)
         accountBlocked = info?.account?.let { acc ->
             when (io.nisfeb.reins.reins.accountStatus(acc, usage[s.host], sessionLoggedOut)) {
-                is io.nisfeb.reins.reins.AccountState.LoggedOut -> "Account \"${acc.ifBlank { "default" }}\" is logged out."
-                is io.nisfeb.reins.reins.AccountState.RateLimited -> "Account \"${acc.ifBlank { "default" }}\" is rate-limited."
+                is io.nisfeb.reins.reins.AccountState.LoggedOut -> "${accountName(acc)} is logged out on ${shortShip(s.host)}."
+                is io.nisfeb.reins.reins.AccountState.RateLimited -> "${accountName(acc)} is rate-limited."
                 else -> null
             }
         },
@@ -1134,6 +1142,7 @@ private fun SessionPane(
             { token -> store.login(info.host, info.account ?: "", token) }
         } else null,
         loginAccount = info?.account ?: "",
+        accountName = accountName,
         cwd = info?.cwd ?: "",
         capsLine = io.nisfeb.reins.reins.capsLine(io.nisfeb.reins.reins.claudeCaps(inventoryByShip[s.host])),
         focusComposer = focusComposerOnOpen(s.fresh, desktop = isEnterToSendSupported),
@@ -1147,6 +1156,7 @@ private fun SessionPane(
         details = sessionDetails(
             s.sid, summaries.firstOrNull { it.sid == s.sid }, startInfo[s.sid], st,
             devices, ourPatp, System.currentTimeMillis() / 1000,
+            labelOf = labelOf,
         ),
         summary = summary,
         onClear = info?.let { i ->

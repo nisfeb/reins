@@ -174,8 +174,11 @@ fun NewSessionScreen(
             if (!useHermes && !useShell) {
                 Spacer(Modifier.height(12.dp))
                 Text("Account", style = MaterialTheme.typography.titleSmall)
+                val labelOf = LocalAccountLabel.current
                 dispatch.accounts.forEach { a ->
-                    ChoiceRow(account == a.account, "${a.account}: ${a.reasons.joinToString(", ")}") { account = a.account }
+                    // named by its login on the chosen machine, where that machine says
+                    val name = machine?.ship?.let { labelOf(it, a.account) } ?: a.account.ifBlank { "default" }
+                    ChoiceRow(account == a.account, "$name: ${a.reasons.joinToString(", ")}") { account = a.account }
                 }
                 Spacer(Modifier.height(12.dp))
                 Text("Model", style = MaterialTheme.typography.titleSmall)

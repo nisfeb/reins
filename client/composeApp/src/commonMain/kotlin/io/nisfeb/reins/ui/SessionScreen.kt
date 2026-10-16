@@ -311,6 +311,8 @@ fun SessionScreen(
      */
     onLogin: ((token: String) -> Unit)? = null,
     loginAccount: String = "",
+    /** How an account on this session's machine is shown ([accountLabel]): its login, not its id. */
+    accountName: (String) -> String = { it.ifBlank { "default" } },
     /** The session's machine's spend against its daily cost cap, e.g. "$1.23 of $5.00 today"; null without one. */
     capsLine: String? = null,
     /** The session's details, shown when its title is tapped; null makes the title inert. */
@@ -567,7 +569,8 @@ fun SessionScreen(
                         SessionDetailsSheet(details, onDismiss = { showDetails = false }, actions = actions,
                             onHandoff = onHandoff, onRename = onRename, currentTitle = title,
                             switchAccounts = switchAccounts,
-                            onSwitchAccount = onSwitchAccount?.let { sw -> { acc -> showDetails = false; sw(acc) } })
+                            onSwitchAccount = onSwitchAccount?.let { sw -> { acc -> showDetails = false; sw(acc) } },
+                            accountName = accountName)
                     }
                     Column(
                         if (details == null) Modifier
@@ -631,7 +634,7 @@ fun SessionScreen(
                                 androidx.compose.material3.DropdownMenu(expanded = pick, onDismissRequest = { pick = false }) {
                                     switchAccounts.forEach { acc ->
                                         androidx.compose.material3.DropdownMenuItem(
-                                            text = { Text(acc.ifBlank { "default" }) },
+                                            text = { Text(accountName(acc)) },
                                             onClick = { pick = false; onSwitchAccount!!(acc) })
                                     }
                                 }
@@ -639,7 +642,7 @@ fun SessionScreen(
                         }
                     }
                     if (loggingIn && onLogin != null) LoginDialog(
-                        account = loginAccount.ifBlank { "default" },
+                        account = accountName(loginAccount),
                         onDismiss = { loggingIn = false },
                         onSubmit = { token -> onLogin(token); loggingIn = false },
                     )

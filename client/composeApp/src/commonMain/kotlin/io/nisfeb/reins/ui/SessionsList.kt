@@ -285,8 +285,8 @@ private fun GroupHeader(label: String) {
 }
 
 /** The second line: project, machine (short), account and mode, whichever are known. */
-fun sessionDetails(s: SessionSummary): String =
-    listOf(s.project, shortShip(s.host), s.account, s.mode.takeIf { it.isNotEmpty() }?.let(::modeLabel).orEmpty(),
+fun sessionDetails(s: SessionSummary, labelOf: (host: String, account: String) -> String = { _, a -> a }): String =
+    listOf(s.project, shortShip(s.host), s.account.ifEmpty { null }?.let { labelOf(s.host, it) }.orEmpty(), s.mode.takeIf { it.isNotEmpty() }?.let(::modeLabel).orEmpty(),
         // a running session: whether a turn is in flight, when known
         s.turn?.takeIf { s.status in io.nisfeb.reins.reins.RUNNING_STATUSES }?.name?.lowercase().orEmpty())
         .filter { it.isNotEmpty() }
@@ -326,7 +326,7 @@ private fun SessionRow(s: SessionSummary, now: Long, onOpen: (SessionSummary) ->
                 } else {
                     Text(s.displayTitle(), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
-                        sessionDetails(s), style = MaterialTheme.typography.bodySmall,
+                        sessionDetails(s, LocalAccountLabel.current), style = MaterialTheme.typography.bodySmall,
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }

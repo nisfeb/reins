@@ -138,7 +138,7 @@ private fun FleetRowView(row: FleetRow, onOpen: () -> Unit, onStop: () -> Unit) 
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             val meta = listOf(
                 row.project.ifBlank { null },
-                row.account.ifBlank { null },
+                row.account.ifBlank { null }?.let { LocalAccountLabel.current(row.host, it) },
                 row.model.ifBlank { null }?.let(::modelLabel),
                 "${row.events} event${if (row.events == 1L) "" else "s"}",
                 row.spend.ifBlank { null },

@@ -58,6 +58,7 @@ data class DetailRow(val label: String, val value: String, val copyable: Boolean
 fun sessionDetails(
     sid: Sid, summary: SessionSummary?, start: StartInfo?, state: SessionUiState?,
     devices: List<Device>, ourPatp: String, now: Long,
+    labelOf: (host: String, account: String) -> String = { _, a -> a },
 ): List<DetailRow> = buildList {
     fun add(label: String, value: String?, copyable: Boolean = false, level: HealthLevel? = null) {
         if (!value.isNullOrBlank()) add(DetailRow(label, value, copyable, level))
@@ -80,7 +81,9 @@ fun sessionDetails(
         }
     }
     add("Agent", summary?.agentId)
-    add("Account", summary?.account?.ifBlank { null } ?: start?.account)
+    (summary?.account?.ifBlank { null } ?: start?.account)?.let { acc ->
+        add("Account", host?.let { labelOf(it, acc) } ?: acc)
+    }
     add("Model", state?.model ?: start?.model)
     (state?.mode ?: summary?.mode?.ifBlank { null } ?: start?.mode)?.let { add("Permission mode", modeLabel(it)) }
     val status = state?.status?.ifBlank { null } ?: summary?.status
@@ -132,6 +135,8 @@ fun SessionDetailsSheet(
     switchAccounts: List<String> = emptyList(),
     /** Restart the session under the chosen account; null hides the control. */
     onSwitchAccount: ((String) -> Unit)? = null,
+    /** How an account on this session's machine is shown ([accountLabel]). */
+    accountName: (String) -> String = { it.ifBlank { "default" } },
 ) {
     val clipboard = LocalClipboardManager.current
     var renaming by remember { mutableStateOf(false) }
@@ -160,7 +165,7 @@ fun SessionDetailsSheet(
                     androidx.compose.material3.DropdownMenu(expanded = pick, onDismissRequest = { pick = false }) {
                         switchAccounts.forEach { acc ->
                             androidx.compose.material3.DropdownMenuItem(
-                                text = { Text(acc.ifBlank { "default" }) },
+                                text = { Text(accountName(acc)) },
                                 onClick = { pick = false; onSwitchAccount(acc) })
                         }
                     }

@@ -39,6 +39,8 @@ fun HandoffDialog(
     onDismiss: () -> Unit,
     /** A machine's own Claude accounts (from its inventory), null when not known. */
     accountsOf: (String) -> List<String>? = { null },
+    /** How an account on a machine is shown ([accountLabel]); the bare id by default. */
+    labelOf: (host: String, account: String) -> String = { _, a -> a.ifBlank { "default" } },
     /** Restart the source session after a failed handoff stopped it; null hides it. */
     onRestartSource: (() -> Unit)? = null,
 ) {
@@ -68,7 +70,7 @@ fun HandoffDialog(
                 accounts.forEach { a ->
                     Row(Modifier.fillMaxWidth().clickable(enabled = !running) { toAccount = a }, verticalAlignment = Alignment.CenterVertically) {
                         RadioButton(selected = toAccount == a, onClick = { toAccount = a }, enabled = !running)
-                        Text(a)
+                        Text(labelOf(toHost, a))
                     }
                 }
                 when (progress) {
