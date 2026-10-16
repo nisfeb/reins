@@ -367,6 +367,13 @@ class ReinsApi(
     override suspend fun logins(): Map<String, List<LoginResult>> =
         runCatching { parseLoginsAll(conn.channel.scry("reins", "/logins")) }.getOrDefault(emptyMap())
 
+    override suspend fun schedules(): List<Schedule>? =
+        runCatching { parseSchedules(conn.channel.scry("reins", "/schedules")) }.getOrNull()
+
+    override suspend fun scheduleDo(json: JsonObject) {
+        pokeAcked("reins", "reins-schedule", json)
+    }
+
     override suspend fun inventory(ship: String?): Pair<String, List<AgentDesc>> {
         val path = if (ship != null) "/inventory/$ship" else "/inventory"
         val inv = parseInventory(conn.channel.scry("reins", path))

@@ -1,0 +1,195 @@
+package io.nisfeb.reins.reins
+
+import io.nisfeb.reins.urbit.asBool
+import io.nisfeb.reins.urbit.asLong
+import io.nisfeb.reins.urbit.asStr
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+/**
+ * Scheduled runs (protocol 13): a saved prompt fired into a project on a
+ * cadence, each fire a fresh session. They live on our own ship, which fires
+ * them; the client lists (`/x/schedules`) and edits them (`reins-schedule`).
+ */
+
+/** When a schedule fires, in its own time zone. */
+sealed interface Cadence {
+    data class Hourly(val minute: Int) : Cadence
+    data class Daily(val hour: Int, val minute: Int) : Cadence
+    data class Every(val hours: Int) : Cadence
+    /** [day] 0 Sunday .. 6 Saturday. */
+    data class Weekly(val day: Int, val hour: Int, val minute: Int) : Cadence
+}
+
+/** What a schedule starts: an [agent] in [cwd] on [host], with start [opts] JSON and the first turn, [prompt]. */
+data class ScheduleTarget(val host: String, val agent: String, val cwd: String, val opts: String, val prompt: String)
+
+/** A schedule's last fire: when ([at], unix s), the session it started, and how it went. */
+data class ScheduleLast(val at: Long, val sid: Sid, val result: String)
+
+/**
+ * One schedule. [offsetMinutes] is its zone, minutes east of UTC (UTC-4 is
+ * -240); [next] when it fires next, unix seconds.
+ */
+data class Schedule(
+    val id: String,
+    val name: String,
+    val enabled: Boolean,
+    val target: ScheduleTarget,
+    val cadence: Cadence,
+    val offsetMinutes: Int,
+    val next: Long,
+    val last: ScheduleLast?,
+)
+
+/** A cadence's fields in range, as the desk checks them. */
+fun cadenceOk(c: Cadence): Boolean = when (c) {
+    is Cadence.Hourly -> c.minute in 0..59
+    is Cadence.Daily -> c.hour in 0..23 && c.minute in 0..59
+    is Cadence.Every -> c.hours in 1..168
+    is Cadence.Weekly -> c.day in 0..6 && c.hour in 0..23 && c.minute in 0..59
+}
+
+private val DAYS = listOf("Sundays", "Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays")
+private fun hm(h: Int, m: Int) = "${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}"
+
+/** "Daily at 09:00", "Every hour at :30", "Every 6 hours", "Mondays at 09:00". */
+fun cadenceLabel(c: Cadence): String = when (c) {
+    is Cadence.Hourly -> "Every hour at :${c.minute.toString().padStart(2, '0')}"
+    is Cadence.Daily -> "Daily at ${hm(c.hour, c.minute)}"
+    is Cadence.Every -> if (c.hours == 1) "Every hour" else "Every ${c.hours} hours"
+    is Cadence.Weekly -> "${DAYS[c.day]} at ${hm(c.hour, c.minute)}"
+}
+
+/** "UTC", "UTC-4", "UTC+5:30". */
+fun offsetLabel(minutes: Int): String {
+    if (minutes == 0) return "UTC"
+    val sign = if (minutes < 0) "-" else "+"
+    val a = kotlin.math.abs(minutes)
+    return "UTC$sign${a / 60}" + if (a % 60 != 0) ":${(a % 60).toString().padStart(2, '0')}" else ""
+}
+
+fun cadenceJson(c: Cadence): JsonObject = buildJsonObject {
+    when (c) {
+        is Cadence.Hourly -> { put("kind", "hourly"); put("minute", c.minute) }
+        is Cadence.Daily -> { put("kind", "daily"); put("hour", c.hour); put("minute", c.minute) }
+        is Cadence.Every -> { put("kind", "every"); put("hours", c.hours) }
+        is Cadence.Weekly -> { put("kind", "weekly"); put("day", c.day); put("hour", c.hour); put("minute", c.minute) }
+    }
+}
+
+private fun cadenceOf(o: JsonObject?): Cadence? {
+    o ?: return null
+    fun n(k: String) = o[k].asLong()?.toInt()
+    return when (o["kind"].asStr()) {
+        "hourly" -> n("minute")?.let { Cadence.Hourly(it) }
+        "daily" -> { val h = n("hour"); val m = n("minute"); if (h != null && m != null) Cadence.Daily(h, m) else null }
+        "every" -> n("hours")?.let { Cadence.Every(it) }
+        "weekly" -> { val d = n("day"); val h = n("hour"); val m = n("minute")
+            if (d != null && h != null && m != null) Cadence.Weekly(d, h, m) else null }
+        else -> null
+    }
+}
+
+/** `/x/schedules`, soonest first as the ship sends them; a malformed row is dropped. */
+fun parseSchedules(json: JsonElement): List<Schedule> = (json as? JsonArray).orEmpty().mapNotNull { e ->
+    val o = e as? JsonObject ?: return@mapNotNull null
+    val t = o["target"] as? JsonObject ?: return@mapNotNull null
+    val target = ScheduleTarget(
+        t["host"].asStr() ?: return@mapNotNull null, t["agent"].asStr().orEmpty(), t["cwd"].asStr().orEmpty(),
+        t["opts"].asStr().orEmpty(), t["prompt"].asStr().orEmpty(),
+    )
+    val last = (o["last"] as? JsonObject)?.let { l ->
+        val sid = (l["sid"] as? JsonObject)?.let { s ->
+            val c = s["controller"].asStr(); val k = s["key"].asStr()
+            if (c != null && k != null) Sid(c, k) else null
+        }
+        sid?.let { ScheduleLast(l["at"].asLong() ?: 0, it, l["result"].asStr().orEmpty()) }
+    }
+    Schedule(
+        id = o["id"].asStr() ?: return@mapNotNull null,
+        name = o["name"].asStr().orEmpty(),
+        enabled = o["enabled"].asBool() == true,
+        target = target,
+        cadence = cadenceOf(o["cadence"] as? JsonObject) ?: return@mapNotNull null,
+        offsetMinutes = ((o["tz"] as? JsonObject)?.get("offset").asLong() ?: 0).toInt(),
+        next = o["next"].asLong() ?: 0,
+        last = last,
+    )
+}
+
+private fun targetJson(t: ScheduleTarget) = buildJsonObject {
+    put("host", t.host); put("agent", t.agent); put("cwd", t.cwd); put("opts", t.opts); put("prompt", t.prompt)
+}
+
+/** `reins-schedule` add, or edit when [id] is set. */
+fun scheduleSave(id: String?, name: String, target: ScheduleTarget, cadence: Cadence, offsetMinutes: Int): JsonObject =
+    buildJsonObject {
+        put("action", if (id == null) "add" else "edit")
+        id?.let { put("id", it) }
+        put("name", name)
+        put("target", targetJson(target))
+        put("cadence", cadenceJson(cadence))
+        put("tz", buildJsonObject { put("offset", offsetMinutes) })
+    }
+
+fun scheduleRemove(id: String): JsonObject = buildJsonObject { put("action", "remove"); put("id", id) }
+fun scheduleToggle(id: String, enabled: Boolean): JsonObject =
+    buildJsonObject { put("action", "toggle"); put("id", id); put("enabled", enabled) }
+fun scheduleRunNow(id: String): JsonObject = buildJsonObject { put("action", "run-now"); put("id", id) }
+
+/** This device's offset from UTC now, in minutes east (DST as it stands today). */
+fun localOffsetMinutes(nowMs: Long = System.currentTimeMillis()): Int =
+    java.util.TimeZone.getDefault().getOffset(nowMs) / 60_000
+
+/**
+ * The add/edit form's state. [toSave] is the `reins-schedule` poke; [problem]
+ * says what is missing, null when it can be saved. Claude Code only for now.
+ */
+data class ScheduleDraft(
+    val id: String? = null,
+    val name: String = "",
+    val project: String = "",
+    val host: String = "",
+    val cwd: String = "",
+    val account: String? = null,
+    val model: String = "default",
+    val mode: String = DEFAULT_PERMISSION_MODE,
+    val cadence: Cadence = Cadence.Daily(9, 0),
+    val prompt: String = "",
+    val offsetMinutes: Int = localOffsetMinutes(),
+) {
+    val problem: String?
+        get() = when {
+            project.isBlank() || host.isBlank() || cwd.isBlank() -> "Pick a project and a machine"
+            prompt.isBlank() -> "Write the prompt it sends"
+            !cadenceOk(cadence) -> "That time is out of range"
+            else -> null
+        }
+
+    /** The start opts each fire uses: a fresh session, never a resume. */
+    fun opts(): String = startOpts(account, project.ifBlank { null }, model.takeIf { it != "default" }, null, mode)
+
+    fun toSave(): JsonObject = scheduleSave(
+        id, name.trim().ifBlank { project }, ScheduleTarget(host, "claude-code", cwd, opts(), prompt), cadence, offsetMinutes,
+    )
+}
+
+/** A schedule back into the form, its opts read for account, model, mode and project. */
+fun draftOf(s: Schedule): ScheduleDraft {
+    val o = runCatching { kotlinx.serialization.json.Json.parseToJsonElement(s.target.opts) as? JsonObject }.getOrNull()
+    return ScheduleDraft(
+        id = s.id, name = s.name, project = o?.get("project").asStr().orEmpty(),
+        host = s.target.host, cwd = s.target.cwd, account = o?.get("account").asStr(),
+        model = o?.get("model").asStr() ?: "default", mode = o?.get("permissionMode").asStr() ?: DEFAULT_PERMISSION_MODE,
+        cadence = s.cadence, prompt = s.target.prompt, offsetMinutes = s.offsetMinutes,
+    )
+}
+
+/** A unix time as this device shows it, e.g. "Sat 17 Oct 09:00". */
+fun localTime(unix: Long): String =
+    java.time.Instant.ofEpochSecond(unix).atZone(java.time.ZoneId.systemDefault())
+        .format(java.time.format.DateTimeFormatter.ofPattern("EEE d MMM HH:mm"))

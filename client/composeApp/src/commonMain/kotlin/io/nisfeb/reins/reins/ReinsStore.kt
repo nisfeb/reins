@@ -66,6 +66,11 @@ interface SessionFeed {
     /** Per-machine login-verification results (`/x/logins`, v0.2.34); none from an older desk. */
     suspend fun logins(): Map<String, List<LoginResult>> = emptyMap()
 
+    /** Our scheduled runs (`/x/schedules`, protocol 13); null from a desk that has none. */
+    suspend fun schedules(): List<Schedule>? = null
+    /** Poke `reins-schedule` (add, edit, remove, toggle, run-now). */
+    suspend fun scheduleDo(json: JsonObject) {}
+
     /**
      * Harness status + advertised agents. [ship] scopes to a remote harness;
      * null reads our own local inventory. Used by the UI to populate the agent
@@ -876,6 +881,22 @@ class ReinsStore(
 
     /** Per-machine login-verification results by ship (v0.2.34); the Accounts screen surfaces them. */
     val logins: StateFlow<Map<String, List<LoginResult>>> = _logins.asStateFlow()
+
+    private val _schedules = MutableStateFlow<List<Schedule>?>(null)
+    /** Our scheduled runs, as of the last [refreshSchedules]; null until read, or from an older desk. */
+    val schedules: StateFlow<List<Schedule>?> = _schedules.asStateFlow()
+
+    fun refreshSchedules() {
+        scope.launch { runCatching { feed.schedules() }.onSuccess { _schedules.value = it } }
+    }
+
+    /** Change our schedules ([scheduleSave] and the rest), then read them again. */
+    fun scheduleDo(json: JsonObject, label: String) {
+        launchPoke(label) {
+            feed.scheduleDo(json)
+            runCatching { feed.schedules() }.onSuccess { _schedules.value = it }
+        }
+    }
 
     fun refreshLogins() {
         scope.launch { runCatching { feed.logins() }.onSuccess { _logins.value = it } }

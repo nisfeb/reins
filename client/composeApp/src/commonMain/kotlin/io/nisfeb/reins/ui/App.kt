@@ -796,6 +796,23 @@ private fun LoggedIn(
         )
     }
     @Composable
+    fun SchedulesContent(embedded: Boolean) {
+        val schedules by store.schedules.collectAsState()
+        // the form's pickers: projects, their machines, accounts (as New session's)
+        androidx.compose.runtime.LaunchedEffect(Unit) { store.refreshSchedules(); store.refreshDispatch() }
+        SchedulesScreen(
+            schedules = schedules,
+            dispatch = dispatch,
+            onSave = { d -> store.scheduleDo(d.toSave(), "saving the schedule") },
+            onToggle = { s, on -> store.scheduleDo(io.nisfeb.reins.reins.scheduleToggle(s.id, on), "turning the schedule ${if (on) "on" else "off"}") },
+            onRunNow = { s -> store.scheduleDo(io.nisfeb.reins.reins.scheduleRunNow(s.id), "running the schedule"); store.refreshSessions() },
+            onRemove = { s -> store.scheduleDo(io.nisfeb.reins.reins.scheduleRemove(s.id), "deleting the schedule") },
+            onBack = { pop() },
+            now = System.currentTimeMillis() / 1000,
+            embedded = embedded,
+        )
+    }
+    @Composable
     fun AccountsContent(embedded: Boolean) {
         androidx.compose.runtime.LaunchedEffect(Unit) { store.refreshUsage(); store.refreshSessions(); store.refreshLogins() }
         // every machine the client knows: our own plus the reported devices.
@@ -909,6 +926,7 @@ private fun LoggedIn(
             val sections = buildList {
                 add(SettingsSection.Machines)
                 add(SettingsSection.Accounts)
+                add(SettingsSection.Schedules)
                 add(SettingsSection.Fleet)
                 add(SettingsSection.FleetUpdate)
                 add(SettingsSection.Theme)
@@ -930,6 +948,7 @@ private fun LoggedIn(
                 when (section) {
                     SettingsSection.Machines -> MachinesContent(embedded = true)
                     SettingsSection.Accounts -> AccountsContent(embedded = true)
+                    SettingsSection.Schedules -> SchedulesContent(embedded = true)
                     SettingsSection.Fleet -> FleetContent(embedded = true)
                     SettingsSection.FleetUpdate -> FleetUpdateContent(embedded = true)
                     SettingsSection.Theme -> ThemeContent(embedded = true)

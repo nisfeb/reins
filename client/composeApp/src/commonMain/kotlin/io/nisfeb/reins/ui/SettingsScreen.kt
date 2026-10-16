@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 enum class SettingsSection(val label: String) {
     Machines("Machines"),
     Accounts("Accounts"),
+    Schedules("Schedules"),
     Fleet("Fleet"),
     FleetUpdate("Fleet update"),
     Theme("Theme"),

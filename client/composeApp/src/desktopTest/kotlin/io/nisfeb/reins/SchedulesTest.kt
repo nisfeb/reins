@@ -1,0 +1,160 @@
+package io.nisfeb.reins
+
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.runDesktopComposeUiTest
+import io.nisfeb.reins.reins.AccountRank
+import io.nisfeb.reins.reins.Cadence
+import io.nisfeb.reins.reins.Dispatch
+import io.nisfeb.reins.reins.MachineRank
+import io.nisfeb.reins.reins.ProjectChoice
+import io.nisfeb.reins.reins.Schedule
+import io.nisfeb.reins.reins.ScheduleDraft
+import io.nisfeb.reins.reins.ScheduleLast
+import io.nisfeb.reins.reins.ScheduleTarget
+import io.nisfeb.reins.reins.Sid
+import io.nisfeb.reins.reins.cadenceJson
+import io.nisfeb.reins.reins.cadenceLabel
+import io.nisfeb.reins.reins.cadenceOk
+import io.nisfeb.reins.reins.draftOf
+import io.nisfeb.reins.reins.offsetLabel
+import io.nisfeb.reins.reins.parseSchedules
+import io.nisfeb.reins.reins.scheduleToggle
+import io.nisfeb.reins.ui.SchedulesScreen
+import io.nisfeb.reins.ui.relativeAhead
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** Scheduled runs on the client: the wire, the labels, the form's state, and the screen. */
+@OptIn(ExperimentalTestApi::class)
+class SchedulesTest {
+    private val wire = """
+        [{"id":"0v7","name":"feeds","enabled":true,
+          "target":{"host":"~nec","agent":"claude-code","cwd":"/w/p","opts":"{\"project\":\"p\",\"account\":\"claude2\",\"model\":\"opus\",\"permissionMode\":\"plan\"}","prompt":"check the feeds"},
+          "cadence":{"kind":"weekly","day":1,"hour":9,"minute":30},"tz":{"offset":-240},
+          "next":1792500000,"last":{"at":1792000000,"sid":{"controller":"~zod","key":"0v1"},"result":"started"}},
+         {"id":"0v8","name":"bad","enabled":true,"target":{"host":"~nec"},"cadence":{"kind":"cron"},"tz":{"offset":0},"next":1}]
+    """
+
+    @Test
+    fun theListParsesAndDropsAMalformedRow() {
+        val s = parseSchedules(Json.parseToJsonElement(wire))
+        assertEquals(1, s.size)
+        val f = s.single()
+        assertEquals(Cadence.Weekly(1, 9, 30), f.cadence)
+        assertEquals(-240, f.offsetMinutes)
+        assertEquals(ScheduleLast(1792000000, Sid("~zod", "0v1"), "started"), f.last)
+        assertEquals("check the feeds", f.target.prompt)
+    }
+
+    @Test
+    fun labels() {
+        assertEquals("Daily at 09:05", cadenceLabel(Cadence.Daily(9, 5)))
+        assertEquals("Every hour at :30", cadenceLabel(Cadence.Hourly(30)))
+        assertEquals("Every 6 hours", cadenceLabel(Cadence.Every(6)))
+        assertEquals("Every hour", cadenceLabel(Cadence.Every(1)))
+        assertEquals("Mondays at 09:30", cadenceLabel(Cadence.Weekly(1, 9, 30)))
+        assertEquals("UTC-4", offsetLabel(-240))
+        assertEquals("UTC+5:30", offsetLabel(330))
+        assertEquals("UTC", offsetLabel(0))
+        assertEquals("in 3h", relativeAhead(0, 3 * 3600 + 5))
+        assertEquals("in 2d", relativeAhead(0, 2 * 86_400 + 1))
+        assertEquals("now", relativeAhead(10, 5))
+    }
+
+    @Test
+    fun rangesMatchTheDesk() {
+        assertTrue(cadenceOk(Cadence.Daily(23, 59)))
+        assertEquals(false, cadenceOk(Cadence.Daily(24, 0)))
+        assertEquals(false, cadenceOk(Cadence.Hourly(60)))
+        assertEquals(false, cadenceOk(Cadence.Every(0)))
+        assertEquals(false, cadenceOk(Cadence.Every(169)))
+        assertEquals(false, cadenceOk(Cadence.Weekly(7, 0, 0)))
+        assertEquals(setOf("kind", "day", "hour", "minute"), cadenceJson(Cadence.Weekly(1, 9, 30)).keys)
+    }
+
+    @Test
+    fun aDraftSaysWhatItLacksAndSavesTheDesksShape() {
+        assertEquals("Pick a project and a machine", ScheduleDraft().problem)
+        val d = ScheduleDraft(project = "p", host = "~nec", cwd = "/w/p", account = "claude1", model = "opus",
+            mode = "plan", cadence = Cadence.Daily(9, 0), offsetMinutes = -240)
+        assertEquals("Write the prompt it sends", d.problem)
+        val ok = d.copy(prompt = "go")
+        assertNull(ok.problem)
+        val j = ok.toSave()
+        assertEquals("add", j["action"]!!.jsonPrimitive.content)
+        assertEquals("p", j["name"]!!.jsonPrimitive.content)          // a blank name takes the project's
+        val tg = j["target"] as JsonObject
+        assertEquals("claude-code", tg["agent"]!!.jsonPrimitive.content)
+        val opts = Json.parseToJsonElement(tg["opts"]!!.jsonPrimitive.content) as JsonObject
+        assertEquals(setOf("account", "project", "model", "permissionMode"), opts.keys)   // never a resume
+        assertEquals("-240", ((j["tz"] as JsonObject)["offset"]!!.jsonPrimitive.content))
+        // default model sends none, and an edit carries its id
+        val edit = ok.copy(id = "0v7", model = "default").toSave()
+        assertEquals("edit", edit["action"]!!.jsonPrimitive.content)
+        assertEquals("0v7", edit["id"]!!.jsonPrimitive.content)
+        assertEquals(false, "model" in (Json.parseToJsonElement((edit["target"] as JsonObject)["opts"]!!.jsonPrimitive.content) as JsonObject))
+        assertEquals("toggle", scheduleToggle("0v7", false)["action"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun aScheduleGoesBackIntoTheFormWhole() {
+        val d = draftOf(parseSchedules(Json.parseToJsonElement(wire)).single())
+        assertEquals(ScheduleDraft("0v7", "feeds", "p", "~nec", "/w/p", "claude2", "opus", "plan",
+            Cadence.Weekly(1, 9, 30), "check the feeds", -240), d)
+    }
+
+    private val dispatch = Dispatch(
+        projects = listOf(ProjectChoice("personal/feeds", listOf(MachineRank("~nec", "/n/feeds", "main", false, 0, 0, emptyList())))),
+        accounts = listOf(AccountRank("claude1", 0, false, emptyList())), hermes = emptyList(),
+    )
+
+    @Test
+    fun aDeskWithoutSchedulesSaysToUpdate() = runDesktopComposeUiTest(width = 900, height = 700) {
+        setContent { SchedulesScreen(null, dispatch, {}, { _, _ -> }, {}, {}, {}, now = 0, embedded = true) }
+        onNodeWithText("Update it", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun theListShowsEachAndTheirControlsWork() = runDesktopComposeUiTest(width = 900, height = 700) {
+        val s = parseSchedules(Json.parseToJsonElement(wire)).single()
+        val toggled = mutableListOf<Boolean>(); var ran = 0
+        setContent { SchedulesScreen(listOf(s), dispatch, {}, { _, on -> toggled += on }, { ran++ }, {}, {}, now = s.next - 7200, embedded = true) }
+        onNodeWithText("Mondays at 09:30 (UTC-4)").assertIsDisplayed()
+        onNodeWithText("in 2h", substring = true).assertIsDisplayed()
+        onNodeWithText("Last:", substring = true).assertIsDisplayed()
+        onNodeWithContentDescription("Turn off feeds").performClick()
+        onNodeWithText("Run now").performClick()
+        assertEquals(listOf(false), toggled)
+        assertEquals(1, ran)
+    }
+
+    @Test
+    fun addingOneThroughTheForm() = runDesktopComposeUiTest(width = 900, height = 900) {
+        var saved: ScheduleDraft? = null
+        setContent { SchedulesScreen(emptyList(), dispatch, { saved = it }, { _, _ -> }, {}, {}, {}, now = 0, embedded = true) }
+        onNodeWithText("No schedules yet.").assertIsDisplayed()
+        onNodeWithText("Add schedule").performClick()
+        onNodeWithText("Save").assertIsNotEnabled()
+        onNodeWithContentDescription("Project").performClick()
+        onNodeWithText("personal/feeds").performClick()
+        onNodeWithText("Prompt").performTextInput("check the feeds")
+        onNodeWithText("Save").performClick()
+        val d = assertNotNull(saved)
+        assertEquals("~nec", d.host)              // the project's machine, picked for it
+        assertEquals("/n/feeds", d.cwd)
+        assertEquals(Cadence.Daily(9, 0), d.cadence)
+        assertNull(d.problem)
+    }
+}
