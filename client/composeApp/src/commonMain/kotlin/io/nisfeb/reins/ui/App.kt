@@ -300,6 +300,7 @@ private fun LoggedIn(
                     }
                 }
             },
+            harnessSha = { ship -> store.harnessShaOf(ship) },
         )
     }
     val fleetSteps by fleetUpdater.steps.collectAsState()

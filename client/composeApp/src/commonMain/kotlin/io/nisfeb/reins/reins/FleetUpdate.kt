@@ -1,5 +1,6 @@
 package io.nisfeb.reins.reins
 
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -75,7 +76,12 @@ sealed interface StepState {
     data class Updating(val sid: Sid) : StepState
     /** Ready, waiting for the host's working sessions; the run moved on. */
     data class Pending(val why: String) : StepState
+    /** The update ended asking for a restart; waiting for the harness to come back on [target]. */
+    data class Restarting(val target: String?) : StepState
+    /** Back on the new code (or, with no way to check, the update said it restarts). */
     data object Done : StepState
+    /** Checkout and running harness both current: nothing done. */
+    data object UpToDate : StepState
     data class Failed(val why: String) : StepState
     data class Skipped(val why: String) : StepState
 }
@@ -86,8 +92,21 @@ fun fleetSummary(steps: List<Pair<String, StepState>>): String {
     val pending = steps.count { it.second is StepState.Pending }
     val failed = steps.count { it.second is StepState.Failed }
     val skipped = steps.count { it.second is StepState.Skipped }
-    return "$done updated, " + (if (pending > 0) "$pending pending, " else "") + "$failed failed, $skipped skipped"
+    val current = steps.count { it.second == StepState.UpToDate }
+    return "$done updated, " + (if (current > 0) "$current already current, " else "") +
+        (if (pending > 0) "$pending pending, " else "") + "$failed failed, $skipped skipped"
 }
+
+/**
+ * The commit a finished update restarts onto, from its detail: "updated
+ * a → b; restarting" or "restarting onto b (was running a)". Null when
+ * the update did not say it restarts.
+ */
+fun restartTarget(detail: String): String? =
+    Regex("→ ([0-9a-f]{7,40}); restarting").find(detail)?.groupValues?.get(1)
+        ?: Regex("^restarting onto ([0-9a-f]{7,40})").find(detail)?.groupValues?.get(1)
+
+private fun sameSha(a: String, b: String) = a.startsWith(b) || b.startsWith(a)
 
 /**
  * Updates a fleet's harnesses one host at a time through the existing
@@ -102,6 +121,15 @@ class FleetUpdater(
     private val status: (Sid) -> Flow<Pair<String, String>?>,
     /** How long one host's update may take before it counts as failed. */
     private val timeoutMs: Long = UPDATE_TIMEOUT_MS,
+    /**
+     * The sha a host's harness reports now, asked fresh. With it, a restart
+     * counts as done only once the host is back on the new commit; without
+     * it, the update's word is taken.
+     */
+    private val harnessSha: (suspend (ship: String) -> String?)? = null,
+    /** How long a restarted harness may take to come back. */
+    private val restartTimeoutMs: Long = RESTART_TIMEOUT_MS,
+    private val pollMs: Long = 5_000,
 ) {
     private val _running = MutableStateFlow(false)
     /** Whether a run is under way; only one at a time. */
@@ -143,14 +171,34 @@ class FleetUpdater(
             }
             set(m.ship, when {
                 end == null -> StepState.Failed("timed out")
-                end.first == "done" -> StepState.Done
+                end.first == "done" && end.second.startsWith("already up to date") -> StepState.UpToDate
+                end.first == "done" -> restarted(m.ship, restartTarget(end.second), m.sha)
                 end.first !in FINISHED -> StepState.Pending(end.second)
                 else -> StepState.Failed(end.second.ifBlank { end.first })
             })
         }
     }
 
+    /** Wait for [ship] to come back on [target] (or, not knowing it, off [was]). */
+    private suspend fun restarted(ship: String, target: String?, was: String?): StepState {
+        val ask = harnessSha ?: return StepState.Done
+        set(ship, StepState.Restarting(target))
+        var now: String? = null
+        val back = withTimeoutOrNull(restartTimeoutMs) {
+            while (true) {
+                val n = runCatching { ask(ship) }.getOrNull()
+                now = n ?: now
+                if (n != null && (if (target != null) sameSha(n, target) else was != null && !sameSha(n, was))) break
+                delay(pollMs)
+            }
+        }
+        return if (back != null) StepState.Done
+        else StepState.Failed("restart not confirmed: still running ${now ?: was ?: "an unknown version"}" +
+            (target?.let { ", not $it" } ?: ""))
+    }
+
     private companion object {
         val FINISHED = setOf("done", "failed", "killed", "orphaned", "unreachable")
+        const val RESTART_TIMEOUT_MS = 3 * 60_000L
     }
 }

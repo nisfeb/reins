@@ -282,6 +282,7 @@ export class Harness {
               busy: () => this.workingSessions(key),
               // stop sessions cleanly, then exit for systemd to restart us
               exit: () => { void this.stop().then(() => process.exit(0)); },
+              running: this.version?.sha || undefined,
               ...this.update,
             });
             this.sessions.set(key, { sid: req.sid, session });

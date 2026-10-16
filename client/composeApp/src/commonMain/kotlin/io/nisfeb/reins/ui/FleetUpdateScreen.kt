@@ -45,7 +45,7 @@ fun FleetUpdateScreen(
 ) {
     val byShip = steps.toMap()
     val started = steps.isNotEmpty()
-    val finished = started && steps.none { (_, s) -> s is StepState.Waiting || s is StepState.Updating }
+    val finished = started && steps.none { (_, s) -> s is StepState.Waiting || s is StepState.Updating || s is StepState.Restarting }
     val body: @Composable (PaddingValues) -> Unit = { padding ->
         LazyColumn(
             Modifier.fillMaxSize().padding(padding),
@@ -99,7 +99,9 @@ private fun MachineCard(m: MachinePlan, step: StepState?) {
                 val (text, bad) = when (it) {
                     StepState.Waiting -> "waiting" to false
                     is StepState.Updating -> "updating…" to false
+                    is StepState.Restarting -> "restarting" + (it.target?.let { t -> " onto $t" } ?: "") + "…" to false
                     StepState.Done -> "updated" to false
+                    StepState.UpToDate -> "already up to date" to false
                     is StepState.Pending -> "update pending: ${it.why.removePrefix("update ready; ").removePrefix("update merged; ")}" to false
                     is StepState.Failed -> "failed: ${it.why}" to true
                     is StepState.Skipped -> "skipped: ${it.why}" to false

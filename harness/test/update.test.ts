@@ -67,6 +67,32 @@ test('already up to date: nothing to do, no restart', async () => {
   assert.match(res.detail, /up to date/);
 });
 
+test('up to date but running older code: restarts onto the checkout', async () => {
+  const r = repos();
+  const head = git(r.checkout, 'rev-parse', '--short', 'HEAD');
+  const res = await updateHarness('plain', deps(r, { running: 'abc1234' }).d);
+  assert.equal(res.ok, true, res.detail);
+  assert.equal(res.restart, true);
+  assert.match(res.detail, new RegExp(`onto ${head}.*abc1234`));
+  // running what the checkout holds, short or full: nothing to do
+  for (const running of [head, git(r.checkout, 'rev-parse', 'HEAD')]) {
+    const same = await updateHarness('plain', deps(r, { running }).d);
+    assert.equal(same.restart, false);
+    assert.match(same.detail, /up to date/);
+  }
+});
+
+test('up to date but stale, when idle: waits for working sessions, then restarts', async () => {
+  const r = repos();
+  let n = 1;
+  const waits: string[] = [];
+  // the session finishes once the wait is reported
+  const res = await updateHarness('idle', deps(r, { running: 'abc1234', busy: () => n, pollMs: 5,
+    onWait: w => { waits.push(w); n = 0; } }).d);
+  assert.equal(res.restart, true, res.detail);
+  assert.match(waits[0] ?? '', /^update merged; waiting for 1 working session.*running abc1234/);
+});
+
 test('a non-fast-forward is refused and the checkout left alone', async () => {
   const r = repos();
   commit(r.dev, 'harness/src.ts', 'b\n', 'theirs');

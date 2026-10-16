@@ -22,6 +22,7 @@ export interface UpdateDeps {
   pollMs?: number;           // when idle: how often busy() is asked again
   giveUpMs?: number;         // when idle: how long to wait at most
   signal?: AbortSignal;      // when idle: cancels the wait
+  running?: string;          // the sha this process started from, short or full
 }
 // plain refuses while sessions work; force ends them with the restart;
 // idle gets the update ready, then restarts once none works
@@ -64,7 +65,24 @@ export async function updateHarness(mode: UpdateMode, d: UpdateDeps): Promise<Up
     say(`fetching origin master in ${d.checkout}`);
     await git(['fetch', 'origin', 'master'], 120_000);
     const target = await git(['rev-parse', 'origin/master']);
-    if (target === old) return { ok: true, restart: false, detail: `already up to date at ${short(old)}` };
+    if (target === old) {
+      // the checkout can be current while this process still runs older
+      // code: an earlier update merged and was never restarted, or the
+      // checkout was moved by hand. Restart onto it then, else nothing to do.
+      if (!d.running || old.startsWith(d.running) || d.running.startsWith(old)) {
+        return { ok: true, restart: false, detail: `already up to date at ${short(old)}` };
+      }
+      const stale = `checkout at ${short(old)}, but running ${short(d.running)}`;
+      say(`${stale}; restart pending`);
+      if (mode !== 'force' && d.busy() > 0) {
+        const waited = await waitIdle(d, mode === 'idle' ? (d.giveUpMs ?? GIVE_UP_MS) : null,
+          // worded as a merged update's wait, which the app knows as pending
+          n => `update merged; waiting for ${n} working session${n === 1 ? '' : 's'} to restart (${stale})`);
+        if (waited) return fail(`${stale}; not restarted (${waited.replace(/; nothing merged$/, '')})`);
+      }
+      if (d.signal?.aborted) return fail(`${stale}; cancelled, not restarted`);
+      return { ok: true, restart: true, detail: `restarting onto ${short(old)} (was running ${short(d.running)})` };
+    }
     try { await git(['merge-base', '--is-ancestor', 'HEAD', 'origin/master']); }
     catch { return fail(`origin/master (${short(target)}) is not a fast-forward of ${short(old)}; refused`); }
 
@@ -152,6 +170,7 @@ export interface UpdateSessionDeps {
   busy: () => number;
   exit: () => void;          // after a successful update: hand over to systemd
   exitDelayMs?: number;      // lets the final status reach the ship first
+  running?: string;          // the sha this process started from
   run?: Run;
   pollMs?: number;
   giveUpMs?: number;
@@ -194,7 +213,7 @@ export class UpdateSession implements DriverSession {
     const res = await updateHarness(mode, {
       checkout, harnessDir, busy: this.d.busy, run: this.d.run, say: l => this.out(l),
       onWait: w => { this.out(w); this.events.emit('status', { status: 'running', detail: w }); },
-      pollMs: this.d.pollMs, giveUpMs: this.d.giveUpMs, signal: this.abort.signal,
+      pollMs: this.d.pollMs, giveUpMs: this.d.giveUpMs, signal: this.abort.signal, running: this.d.running,
     });
     this.out(res.detail);
     const killed = this.abort.signal.aborted;

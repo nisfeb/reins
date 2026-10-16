@@ -807,6 +807,10 @@ class ReinsStore(
         launchPoke("stop", sid) { feed.do_(host, interrupt(sid)) }
     }
 
+    /** [ship]'s harness sha as the ship knows it now, the device list refreshed to ask. */
+    suspend fun harnessShaOf(ship: String): String? =
+        feed.deviceInfo().also { applyDevices(it) }.devices.firstOrNull { it.ship == ship }?.harnessVersion?.sha
+
     fun refreshDevices() {
         scope.launch { runCatching { feed.deviceInfo() }.onSuccess { applyDevices(it) } }
     }

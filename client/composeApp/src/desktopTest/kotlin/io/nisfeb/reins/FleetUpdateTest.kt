@@ -10,6 +10,7 @@ import io.nisfeb.reins.reins.StepState
 import io.nisfeb.reins.reins.UpdateMode
 import io.nisfeb.reins.reins.fleetPlan
 import io.nisfeb.reins.reins.fleetSummary
+import io.nisfeb.reins.reins.restartTarget
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -115,5 +116,35 @@ class FleetUpdateTest {
         gate.value = "done" to ""
         advanceUntilIdle()
         assertEquals(false, updater.running.value)
+    }
+
+    private fun finished(detail: String) = { _: Sid -> MutableStateFlow<Pair<String, String>?>("done" to detail) }
+
+    @Test
+    fun alreadyUpToDateIsNotUpdated() = runTest {
+        val updater = FleetUpdater(start = { _, _ -> Sid("~r", "0v1") }, status = finished("already up to date at aaa"))
+        updater.run(one("~fus"))
+        assertEquals(StepState.UpToDate, updater.steps.value.single().second)
+        assertEquals("0 updated, 1 already current, 0 failed, 0 skipped", fleetSummary(updater.steps.value))
+    }
+
+    @Test
+    fun aRestartCountsOnlyOnceTheHostIsBackOnTheNewCommit() = runTest {
+        assertEquals("ccc3333", restartTarget("updated aaa1111 → ccc3333; restarting"))
+        assertEquals("ccc3333", restartTarget("restarting onto ccc3333 (was running aaa1111)"))
+        assertEquals(null, restartTarget("already up to date at ccc3333"))
+        var reports = listOf("aaa", "aaa", "ccc3333")
+        val updater = FleetUpdater(start = { _, _ -> Sid("~r", "0v1") }, status = finished("restarting onto ccc3333 (was running aaa)"),
+            harnessSha = { reports.first().also { reports = reports.drop(1).ifEmpty { reports } } }, pollMs = 10)
+        updater.run(one("~fus"))
+        assertEquals(StepState.Done, updater.steps.value.single().second)
+    }
+
+    @Test
+    fun aRestartThatNeverLandsSaysSo() = runTest {
+        val updater = FleetUpdater(start = { _, _ -> Sid("~r", "0v1") }, status = finished("updated aaa → ccc3333; restarting"),
+            harnessSha = { "aaa" }, restartTimeoutMs = 1_000, pollMs = 10)
+        updater.run(one("~fus"))
+        assertEquals(StepState.Failed("restart not confirmed: still running aaa, not ccc3333"), updater.steps.value.single().second)
     }
 }
