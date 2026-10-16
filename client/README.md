@@ -36,7 +36,7 @@ export ANDROID_HOME=/home/sneagan/Android/Sdk
 | Run the desktop app | `./gradlew :composeApp:run` |
 | Build a desktop distributable | `./gradlew :composeApp:createDistributable` |
 | Unit + parser tests | `./gradlew :composeApp:desktopTest` |
-| Coverage gate (80% on client logic) | `./gradlew :composeApp:koverVerify` |
+| Coverage gate (80% on client logic) | `./gradlew :composeApp:koverVerifyDesktop` (plain `koverVerify` also compiles Android and needs `ANDROID_HOME`) |
 | Build the Android debug APK | `./gradlew :androidApp:assembleDebug` |
 
 The UI smoke tests use Compose's desktop UI test runtime, so they need a
