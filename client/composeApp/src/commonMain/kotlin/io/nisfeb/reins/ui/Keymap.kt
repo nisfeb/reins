@@ -19,6 +19,7 @@ import androidx.compose.ui.input.key.KeyEventType
 enum class KeyCommand(val label: String) {
     NewSession("New session"),
     NewProject("New project"),
+    NewTab("New tab"),
     ClosePane("Close pane"),
     NextPane("Next pane"),
     PrevPane("Previous pane"),
@@ -28,6 +29,7 @@ enum class KeyCommand(val label: String) {
     FocusComposer("Focus composer"),
     OpenSearch("Open search"),
     StopTurn("Stop turn / interrupt"),
+    ToggleSessions("Show / hide the session list"),
 }
 
 /**
@@ -121,6 +123,7 @@ data class Keymap(val bindings: Map<KeyCommand, KeyChord>) {
         private val DEFAULTS: Map<KeyCommand, KeyChord> = mapOf(
             KeyCommand.NewSession to KeyChord(Key.N, ctrl = true),
             KeyCommand.NewProject to KeyChord(Key.N, ctrl = true, shift = true),
+            KeyCommand.NewTab to KeyChord(Key.T, ctrl = true),
             KeyCommand.ClosePane to KeyChord(Key.W, ctrl = true),
             KeyCommand.NextPane to KeyChord(Key.RightBracket, ctrl = true),
             KeyCommand.PrevPane to KeyChord(Key.LeftBracket, ctrl = true),
@@ -130,6 +133,7 @@ data class Keymap(val bindings: Map<KeyCommand, KeyChord>) {
             KeyCommand.FocusComposer to KeyChord(Key.L, ctrl = true),
             KeyCommand.OpenSearch to KeyChord(Key.F, ctrl = true),
             KeyCommand.StopTurn to KeyChord(Key.Period, ctrl = true),
+            KeyCommand.ToggleSessions to KeyChord(Key.B, ctrl = true),
         )
 
         fun defaults(): Keymap = Keymap(DEFAULTS)

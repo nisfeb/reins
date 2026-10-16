@@ -94,6 +94,8 @@ fun SessionsList(
     onOpenResult: (Sid) -> Unit = {},
     /** A request to pull keyboard focus to the search field (Ctrl+F). */
     searchFocus: FocusRequester? = null,
+    /** Desktop: Shift+click opens a row's session in a new tab; null keeps every click [onOpen]. */
+    onOpenInNewTab: ((SessionSummary) -> Unit)? = null,
 ) {
     // desktop keeps the finished group collapsed until asked
     var showFinished by remember { mutableStateOf(!collapsibleFinished) }
@@ -150,7 +152,8 @@ fun SessionsList(
                 // an orphaned or unreachable one counts as live (it may come
                 // back): it can be restarted, never cleared
                 SessionRow(s, now, onOpen, preview = preview(s.sid), waiting = waiting(s.sid),
-                    activity = activity(s.sid), prominentProject = prominentProject, actions = {
+                    activity = activity(s.sid), prominentProject = prominentProject,
+                    onOpenInNewTab = onOpenInNewTab, actions = {
                     if (restartLabel(s.agentId, s.status) != null)
                         RowActions(s, onRestart = { onRestart(s) }, onClear = null,
                             onRemove = if (s.canRemove()) ({ confirmRemove = s }) else null)
@@ -172,7 +175,7 @@ fun SessionsList(
             if (showFinished) items(finished, key = { "f" + it.sid.key }) { s ->
                 val clearable = s.status in CLEARABLE_STATUSES
                 Swipeable(enabled = isTapToOpenMenuSupported && clearable, onSwiped = { clear(s) }) {
-                    SessionRow(s, now, onOpen, prominentProject = prominentProject, actions = {
+                    SessionRow(s, now, onOpen, prominentProject = prominentProject, onOpenInNewTab = onOpenInNewTab, actions = {
                         RowActions(s, onRestart = { onRestart(s) }, onClear = if (clearable) ({ clear(s) }) else null)
                     })
                 }
@@ -296,7 +299,10 @@ fun sessionDetails(s: SessionSummary, labelOf: (host: String, account: String) -
 private fun SessionRow(s: SessionSummary, now: Long, onOpen: (SessionSummary) -> Unit,
                        preview: String? = null, waiting: Boolean = false, activity: String? = null,
                        prominentProject: Boolean = false,
+                       onOpenInNewTab: ((SessionSummary) -> Unit)? = null,
                        actions: @Composable () -> Unit = {}) {
+    // whether Shift was held as this click's press began (desktop)
+    var shift by remember { mutableStateOf(false) }
     // waiting on input: a solid accent border. working: a breathing one. else still.
     val border = when {
         waiting -> BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
@@ -312,7 +318,8 @@ private fun SessionRow(s: SessionSummary, now: Long, onOpen: (SessionSummary) ->
     }
     Card(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
-            .clickable { onOpen(s) },
+            .onPressShift { shift = it }
+            .clickable { if (shift && onOpenInNewTab != null) onOpenInNewTab(s) else onOpen(s) },
         border = border,
     ) {
         Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {

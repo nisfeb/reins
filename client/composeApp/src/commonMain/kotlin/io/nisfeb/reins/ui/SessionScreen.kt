@@ -877,9 +877,11 @@ private fun Composer(
         runCatching { focus.requestFocus() }
         keyboard?.show()
     }
-    // Ctrl+L from the shell: pull focus here whenever the signal changes
+    // the shell's focus moved here (or Ctrl+L): pull the cursor in whenever the
+    // signal changes, after a frame so a pane that just appeared is placed
     LaunchedEffect(refocus) {
         if (refocus == null) return@LaunchedEffect
+        androidx.compose.runtime.withFrameNanos { }
         runCatching { focus.requestFocus() }
     }
     // Seeded from the kept draft on first composition for this session (and

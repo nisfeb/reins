@@ -110,7 +110,7 @@ class WorkspaceStateTest {
         val ws = WorkspaceState().open(a).open(b).openInNewTab(c)
         val collided = ws.swap(b, c) // tab0 becomes {a(ctlX,k), c(ctlY,k)}
         assertTrue(collided.hasDuplicateLeafKeys()) // bare keys collide
-        val sids = leafSids(collided.tabs[0].root)
+        val sids = leafSids(collided.tabs[0].root!!)
         assertEquals(sids.size, sids.toSet().size) // but the whole Sids are distinct
         assertEquals(sids.size, sids.map { "${it.controller}/${it.key}" }.toSet().size) // so composite keys are unique
     }

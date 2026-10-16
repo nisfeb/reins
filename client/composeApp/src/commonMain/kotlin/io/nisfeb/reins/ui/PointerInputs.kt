@@ -18,3 +18,10 @@ expect fun Modifier.onSecondaryClick(onClick: () -> Unit): Modifier
  * on Android, which has no pointer cursor.
  */
 expect fun Modifier.resizeCursor(horizontal: Boolean): Modifier
+
+/**
+ * Reports, on each primary press, whether Shift was held ([onPress]), without
+ * consuming anything, so a clickable on the same node still fires and can read
+ * it (Shift+click to open in a new tab). Desktop only; a no-op on Android.
+ */
+expect fun Modifier.onPressShift(onPress: (shift: Boolean) -> Unit): Modifier

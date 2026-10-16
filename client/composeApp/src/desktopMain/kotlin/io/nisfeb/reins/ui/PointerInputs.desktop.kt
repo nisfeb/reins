@@ -8,6 +8,7 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.isShiftPressed
 
 /**
  * Fires [onClick] on a right press. Ported from talon. It listens on the
@@ -41,3 +42,14 @@ actual fun Modifier.resizeCursor(horizontal: Boolean): Modifier =
             )
         )
     )
+
+// Initial pass: seen before the clickable below reads the same press
+actual fun Modifier.onPressShift(onPress: (shift: Boolean) -> Unit): Modifier =
+    this.pointerInput(onPress) {
+        awaitPointerEventScope {
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                if (event.type == PointerEventType.Press) onPress(event.keyboardModifiers.isShiftPressed)
+            }
+        }
+    }

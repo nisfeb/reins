@@ -35,10 +35,13 @@ data class Split(val dir: SplitDir, val ratio: Float, val first: PaneNode, val s
 /**
  * One tab: a layout [root] and which of its leaves has [focus]. An optional
  * user-given [name] overrides the generated label; null (the default, and the
- * shape of pre-rename saved JSON) means fall back to the generated one.
+ * shape of pre-rename saved JSON) means fall back to the generated one. A tab
+ * made empty (Ctrl+T) has neither [root] nor [focus] until a session opens in it.
  */
 @Serializable
-data class Tab(val root: PaneNode, val focus: Sid, val name: String? = null)
+data class Tab(val root: PaneNode? = null, val focus: Sid? = null, val name: String? = null) {
+    val isEmpty: Boolean get() = root == null
+}
 
 /** The whole workspace: [tabs] and the index of the active one. */
 @Serializable
@@ -51,7 +54,7 @@ data class WorkspaceState(val tabs: List<Tab> = emptyList(), val activeTab: Int 
     val focused: Sid? get() = active?.focus
 
     /** Every sid open in any tab. */
-    fun openSids(): Set<Sid> = tabs.flatMap { it.root.sids() }.toSet()
+    fun openSids(): Set<Sid> = tabs.flatMap { it.root?.sids().orEmpty() }.toSet()
 
     /**
      * True if any tab's tree holds two leaves whose [Sid.key] collide (the string
@@ -61,23 +64,25 @@ data class WorkspaceState(val tabs: List<Tab> = emptyList(), val activeTab: Int 
      * load so the invariant holds for anything rendered.
      */
     fun hasDuplicateLeafKeys(): Boolean =
-        tabs.any { t -> t.root.sids().let { it.map(Sid::key).toSet().size != it.size } }
+        tabs.any { t -> t.root?.sids().orEmpty().let { it.map(Sid::key).toSet().size != it.size } }
 
     /** The active tab's leaf sids, left-to-right / top-to-bottom, for keyboard focus by index. */
     fun activeSids(): List<Sid> = active?.root?.sids() ?: emptyList()
 
     /** Every open sid, in tab then in-tab order: the cycle order for jump-to-waiting. */
-    fun allSidsOrdered(): List<Sid> = tabs.flatMap { it.root.sids() }
+    fun allSidsOrdered(): List<Sid> = tabs.flatMap { it.root?.sids().orEmpty() }
 
     /**
      * Show [sid]: if it is already open, make its tab active and focus it;
      * otherwise tile it beside the active tab's focused pane, splitting in
-     * [dir], with the new pane focused. An empty workspace gets a first tab.
+     * [dir], with the new pane focused. An empty active tab takes it whole;
+     * an empty workspace gets a first tab.
      */
     fun open(sid: Sid, dir: SplitDir = SplitDir.Vertical): WorkspaceState {
         locate(sid)?.let { return focusAt(it, sid) }
         val a = active ?: return copy(tabs = tabs + Tab(Leaf(sid), sid), activeTab = tabs.size)
-        val grown = a.root.splitLeaf(a.focus, dir, Leaf(sid))
+        val root = a.root ?: return copy(tabs = tabs.replaceAt(activeTab, a.copy(root = Leaf(sid), focus = sid)))
+        val grown = root.splitLeaf(a.focus ?: root.firstLeaf(), dir, Leaf(sid))
         return copy(tabs = tabs.replaceAt(activeTab, a.copy(root = grown, focus = sid)))
     }
 
@@ -86,6 +91,9 @@ data class WorkspaceState(val tabs: List<Tab> = emptyList(), val activeTab: Int 
         locate(sid)?.let { return focusAt(it, sid) }
         return copy(tabs = tabs + Tab(Leaf(sid), sid), activeTab = tabs.size)
     }
+
+    /** Add an empty tab after the others and make it active; the next [open] fills it. */
+    fun newTab(): WorkspaceState = copy(tabs = tabs + Tab(), activeTab = tabs.size)
 
     /** Make the tab holding [sid] active and focus it; no-op if not open. */
     fun focus(sid: Sid): WorkspaceState = locate(sid)?.let { focusAt(it, sid) } ?: this
@@ -115,7 +123,7 @@ data class WorkspaceState(val tabs: List<Tab> = emptyList(), val activeTab: Int 
             is Split -> copy(first = first.swapped(), second = second.swapped())
         }
         return copy(tabs = tabs.map { t ->
-            t.copy(root = t.root.swapped(), focus = when (t.focus) { a -> b; b -> a; else -> t.focus })
+            t.copy(root = t.root?.swapped(), focus = when (t.focus) { a -> b; b -> a; else -> t.focus })
         })
     }
 
@@ -135,14 +143,14 @@ data class WorkspaceState(val tabs: List<Tab> = emptyList(), val activeTab: Int 
     fun close(sid: Sid): WorkspaceState {
         val tabIndex = locate(sid) ?: return this
         val tab = tabs[tabIndex]
-        val remaining = tab.root.removeLeaf(sid)
+        val remaining = tab.root?.removeLeaf(sid)
         val newTabs: List<Tab>
         val newActive: Int
         if (remaining == null) {
             newTabs = tabs.filterIndexed { i, _ -> i != tabIndex }
             newActive = (if (activeTab > tabIndex) activeTab - 1 else activeTab).coerceIn(0, maxOf(0, newTabs.size - 1))
         } else {
-            val focus = if (tab.focus == sid) remaining.firstLeaf() else tab.focus
+            val focus = if (tab.focus == sid || tab.focus == null) remaining.firstLeaf() else tab.focus
             newTabs = tabs.replaceAt(tabIndex, tab.copy(root = remaining, focus = focus))
             newActive = activeTab
         }
@@ -160,10 +168,10 @@ data class WorkspaceState(val tabs: List<Tab> = emptyList(), val activeTab: Int 
      */
     fun resize(tabIndex: Int, path: List<Int>, ratio: Float): WorkspaceState {
         val tab = tabs.getOrNull(tabIndex) ?: return this
-        return copy(tabs = tabs.replaceAt(tabIndex, tab.copy(root = tab.root.setRatio(path, ratio))))
+        return copy(tabs = tabs.replaceAt(tabIndex, tab.copy(root = tab.root?.setRatio(path, ratio))))
     }
 
-    private fun locate(sid: Sid): Int? = tabs.indexOfFirst { sid in it.root.sids() }.takeIf { it >= 0 }
+    private fun locate(sid: Sid): Int? = tabs.indexOfFirst { sid in it.root?.sids().orEmpty() }.takeIf { it >= 0 }
 
     private fun focusAt(tabIndex: Int, sid: Sid): WorkspaceState =
         copy(tabs = tabs.replaceAt(tabIndex, tabs[tabIndex].copy(focus = sid)), activeTab = tabIndex)
@@ -189,6 +197,7 @@ data class WorkspaceState(val tabs: List<Tab> = emptyList(), val activeTab: Int 
             if (!hasDuplicateLeafKeys()) return this
             val fixed = tabs.mapNotNull { t ->
                 val seen = HashSet<String>()
+                if (t.root == null) return@mapNotNull t   // an empty tab holds no keys
                 val root = t.root.dropDuplicateKeys(seen) ?: return@mapNotNull null
                 val focus = if (root.sids().contains(t.focus)) t.focus else root.firstLeaf()
                 t.copy(root = root, focus = focus)

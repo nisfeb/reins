@@ -351,6 +351,12 @@ private fun LoggedIn(
     var keymap by remember { mutableStateOf(Keymap.parse(prefs.get(KEYMAP_PREF))) }
     // which pane's composer a Ctrl+L focus request targets, bumped to re-fire
     var focusComposer by remember { mutableStateOf<Pair<Sid, Int>?>(null) }
+    // desktop: the cursor follows the workspace's focus. Whatever moves it (a
+    // pane or tab key, a click, opening a session) puts the cursor in that
+    // pane's composer, not just a border on the pane.
+    if (isDesktopWorkspace) androidx.compose.runtime.LaunchedEffect(workspace.activeTab, workspace.focused) {
+        workspace.focused?.let { focusComposer = it to ((focusComposer?.second ?: 0) + 1) }
+    }
 
     fun push(s: Screen) { backStack.add(s) }
     fun pop() { if (backStack.size > 1) backStack.removeAt(backStack.size - 1) }
@@ -833,8 +839,11 @@ private fun LoggedIn(
                     pipFor = ::pipFor,
                     restart = ::restart,
                     onHandoff = { handoffFor = it },
-                    // Ctrl+L: re-focus this pane's composer when the signal names it
+                    // the focused pane's composer takes the cursor when the signal
+                    // names it (focus moved here, or Ctrl+L); a pane merely appearing
+                    // (a tab switch shows them all) must not grab it
                     focusComposer = focusComposer?.takeIf { it.first == sid }?.second,
+                    focusOnOpen = false,
                     // clear/cleanup spawn a new session into the workspace; other
                     // navigations (New session from a scaffold) stay full-window overlays
                     onSpawn = { s, h, t -> navigateToSession(s, h, t, fresh = true) },
@@ -1055,6 +1064,8 @@ private fun SessionPane(
     onHandoff: (Screen.Session) -> Unit,
     /** Bumped (Ctrl+L) to pull focus to this pane's composer; null means no request. */
     focusComposer: Int? = null,
+    /** Whether the composer takes the cursor when the pane appears; null for the platform default. */
+    focusOnOpen: Boolean? = null,
     /** A session this one spawns (/clear, cleanup): where to open it. */
     onSpawn: (Sid, String, String) -> Unit,
     onNavigate: (Screen) -> Unit,
@@ -1145,7 +1156,7 @@ private fun SessionPane(
         accountName = accountName,
         cwd = info?.cwd ?: "",
         capsLine = io.nisfeb.reins.reins.capsLine(io.nisfeb.reins.reins.claudeCaps(inventoryByShip[s.host])),
-        focusComposer = focusComposerOnOpen(s.fresh, desktop = isEnterToSendSupported),
+        focusComposer = focusOnOpen ?: focusComposerOnOpen(s.fresh, desktop = isEnterToSendSupported),
         refocusComposer = focusComposer,
         textScale = textScale,
         onTextScale = onStepText,

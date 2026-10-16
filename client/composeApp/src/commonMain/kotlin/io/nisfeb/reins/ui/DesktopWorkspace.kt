@@ -189,9 +189,8 @@ fun DesktopShell(
     onFocusComposer: (Sid) -> Unit = {},
     pane: @Composable (Sid) -> Unit,
 ) {
-    // how the next opened session tiles the focused pane, and whether in a new tab
+    // how the next opened session tiles the focused pane
     var splitDir by remember { mutableStateOf(SplitDir.Vertical) }
-    var newTab by remember { mutableStateOf(false) }
     // keeps each pane's transcript scroll (and follow state) across close/reopen
     val paneState = rememberSaveableStateHolder()
     // Ctrl+F focuses the session pane's transcript-search field rather than toggling a panel
@@ -200,15 +199,22 @@ fun DesktopShell(
     val paneBounds = remember { mutableStateMapOf<Sid, Rect>() }
     // a pane drag in flight (grip being dragged), driving the ghost + drop highlight
     var paneDrag by remember { mutableStateOf<PaneDrag?>(null) }
+    // a click tiles it into the active tab (filling an empty one); Shift+click
+    // gives it a tab of its own
     fun openInto(sum: SessionSummary) {
         onOpenSession(sum)
-        onWorkspace(if (newTab) workspace.openInNewTab(sum.sid) else workspace.open(sum.sid, splitDir))
-        newTab = false
+        onWorkspace(workspace.open(sum.sid, splitDir))
+    }
+    fun openInNewTab(sum: SessionSummary) {
+        onOpenSession(sum)
+        onWorkspace(workspace.openInNewTab(sum.sid))
     }
     // Keyboard: the configurable [keymap] drives the global/navigation actions
-    // (new session/project, close/next/prev pane, next/prev tab, jump to waiting,
-    // focus composer, search, stop). Ctrl/Cmd + 1..9 stays a fixed family that
-    // focuses the Nth pane. Plain keys fall through to the focused pane's composer.
+    // (new session/project, new tab, close/next/prev pane, next/prev tab, jump
+    // to waiting, focus composer, search, stop, show/hide the session list).
+    // Ctrl/Cmd + 1..9 stays a fixed family that focuses the Nth pane. Moving
+    // focus to a pane also puts the cursor in its composer (the caller follows
+    // [WorkspaceState.focused]). Plain keys fall through to that composer.
     fun onShellKey(ev: KeyEvent): Boolean {
         if (ev.type != KeyEventType.KeyDown) return false
         // the fixed pane-number family, never rebindable
@@ -220,7 +226,10 @@ fun DesktopShell(
         when (keymap.match(ev)) {
             KeyCommand.NewSession -> onNewSession()
             KeyCommand.NewProject -> onNewProject()
+            KeyCommand.NewTab -> onWorkspace(workspace.newTab())
+            // an empty tab has no pane to close: close the tab itself
             KeyCommand.ClosePane -> workspace.focused?.let { onWorkspace(workspace.close(it)) }
+                ?: onWorkspace(workspace.closeTab(workspace.activeTab))
             KeyCommand.NextPane -> stepPane(workspace, +1)?.let { onWorkspace(workspace.focus(it)) }
             KeyCommand.PrevPane -> stepPane(workspace, -1)?.let { onWorkspace(workspace.focus(it)) }
             KeyCommand.NextTab -> stepTab(workspace, +1)?.let { onWorkspace(workspace.focusTab(it)) }
@@ -232,6 +241,7 @@ fun DesktopShell(
             KeyCommand.FocusComposer -> workspace.focused?.let(onFocusComposer)
             KeyCommand.OpenSearch -> runCatching { searchFocus.requestFocus() }
             KeyCommand.StopTurn -> workspace.focused?.let(onStopSession)
+            KeyCommand.ToggleSessions -> onTogglePane()
             null -> return false
         }
         return true
@@ -270,6 +280,7 @@ fun DesktopShell(
                         search = search,
                         onOpenResult = onOpenResult,
                         searchFocus = searchFocus,
+                        onOpenInNewTab = ::openInNewTab,
                     )
                 }
             }
@@ -277,7 +288,6 @@ fun DesktopShell(
                 TabStrip(
                     workspace = workspace, titleOf = titleOf,
                     splitDir = splitDir, onToggleSplitDir = { splitDir = if (splitDir == SplitDir.Vertical) SplitDir.Horizontal else SplitDir.Vertical },
-                    newTab = newTab, onToggleNewTab = { newTab = !newTab },
                     onFocusTab = { onWorkspace(workspace.focusTab(it)) },
                     onCloseTab = { onWorkspace(workspace.closeTab(it)) },
                     onRenameTab = { i, name -> onWorkspace(workspace.renameTab(i, name)) },
@@ -287,8 +297,17 @@ fun DesktopShell(
                 var boxOrigin by remember { mutableStateOf(Offset.Zero) }
                 Box(Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { boxOrigin = it.positionInWindow() }) {
                     val tab = workspace.active
-                    if (tab == null) {
-                        Text("Pick a session", Modifier.align(Alignment.Center), style = MaterialTheme.typography.bodyLarge)
+                    val root = tab?.root
+                    if (root == null) {
+                        // no tab yet, or an empty one (Ctrl+T): what fills it
+                        val hint = listOfNotNull(
+                            "Open a session from the list",
+                            keymap.chordFor(KeyCommand.NewSession)?.let { "or start one with ${it.label}" },
+                        ).joinToString(" ")
+                        Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(if (tab == null) "Pick a session" else "Empty tab", style = MaterialTheme.typography.bodyLarge)
+                            Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     } else {
                         val drag = paneDrag
                         // a drop may only target a pane currently in the active tab;
@@ -299,7 +318,7 @@ fun DesktopShell(
                         // the pane the drag would drop onto, for its highlight
                         val target = drag?.let { paneAt(paneBounds, it.at, exclude = it.sid, among = activeSids) }
                         WorkspacePanes(
-                            node = tab.root,
+                            node = root,
                             path = emptyList(),
                             focused = tab.focus,
                             paneState = paneState,
@@ -376,9 +395,9 @@ private fun SidePane(width: Float, onWidth: (Float) -> Unit, content: @Composabl
 
 /**
  * The workspace's tab bar: one chip per tab (its [name] or focused session's
- * title, tap to switch, double-click the label to rename it inline, ✕ to
- * close), plus the controls for the next open: the split direction (side by
- * side or stacked) and whether it lands in a new tab.
+ * title, "New tab" while empty; tap to switch, click the active one's label to
+ * rename it inline, ✕ to close), plus the split direction (side by side or
+ * stacked) for the next open. A new tab is Ctrl+T or Shift+click in the list.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -387,8 +406,6 @@ private fun TabStrip(
     titleOf: (Sid) -> String,
     splitDir: SplitDir,
     onToggleSplitDir: () -> Unit,
-    newTab: Boolean,
-    onToggleNewTab: () -> Unit,
     onFocusTab: (Int) -> Unit,
     onCloseTab: (Int) -> Unit,
     /** Commit tab [i]'s new name; a blank reverts it to the generated label. */
@@ -405,7 +422,7 @@ private fun TabStrip(
         ) {
             workspace.tabs.forEachIndexed { i, tab ->
                 val active = i == workspace.activeTab
-                val label = tab.name ?: titleOf(tab.focus)
+                val label = tab.name ?: tab.focus?.let(titleOf) ?: "New tab"
                 Box {
                     Surface(
                         color = if (active) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant,
@@ -452,12 +469,9 @@ private fun TabStrip(
                 }
             }
             Spacer(Modifier.weight(1f))
-            // next-open controls: tiling direction, and new-tab arm
+            // the next open's tiling direction
             TextButton(onClick = onToggleSplitDir) {
                 Text(if (splitDir == SplitDir.Vertical) "split →" else "split ↓", style = MaterialTheme.typography.labelMedium)
-            }
-            TextButton(onClick = onToggleNewTab) {
-                Text(if (newTab) "＋tab ✓" else "＋tab", style = MaterialTheme.typography.labelMedium)
             }
         }
     }
@@ -526,7 +540,7 @@ private fun RailButton(label: String, onClick: () -> Unit, icon: @Composable () 
 private fun WorkspacePanes(
     node: PaneNode,
     path: List<Int>,
-    focused: Sid,
+    focused: Sid?,
     paneState: SaveableStateHolder,
     paneBounds: MutableMap<Sid, Rect>,
     /** The active tab's current sids: the only panes a drop may resolve onto. */
