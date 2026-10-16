@@ -6,7 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runFile, type Run } from './reports.js';
 
-export const PROTOCOL = 13;
+export const PROTOCOL = 14;
 
 // harness/, whatever the working directory
 export const HARNESS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');

@@ -1728,4 +1728,57 @@
       !>  `json`(pairs:enjs:format ~[['kind' s+'weekly'] ['day' (numb:enjs:format 1)] ['hour' (numb:enjs:format 9)] ['minute' (numb:enjs:format 30)]])
     !>  (~(got by o) 'cadence')
   ==
+::  feature requests (protocol 14)
+++  req-json
+  |=  l=(list [@t json])
+  (de-request-do:reins (pairs:enjs:format l))
+++  run-json
+  ^-  json
+  %-  pairs:enjs:format
+  :~  ['host' s+'~nec']  ['agent' s+'claude-code']  ['cwd' s+'/w/p']  ['opts' s+'{"project":"p"}']  ==
+++  test-de-request-do
+  ;:  weld
+    %+  expect-eq  !>(`(unit request-do:sur)``[%add 'p' 'dark mode'])
+    !>((req-json ~[['action' s+'add'] ['app' s+'p'] ['text' s+'dark mode']]))
+    %+  expect-eq  !>(`(unit request-do:sur)``[%edit 0v7 'p' 'better'])
+    !>((req-json ~[['action' s+'edit'] ['id' s+'0v7'] ['app' s+'p'] ['text' s+'better']]))
+    %+  expect-eq  !>(`(unit request-do:sur)``[%start 0v7 [~nec %claude-code '/w/p' '{"project":"p"}']])
+    !>((req-json ~[['action' s+'start'] ['id' s+'0v7'] ['run' run-json]]))
+    %+  expect-eq  !>(`(unit request-do:sur)``[%move 0v7 &])
+    !>((req-json ~[['action' s+'move'] ['id' s+'0v7'] ['up' b+&]]))
+    %+  expect-eq  !>(`(unit request-do:sur)``[%stop 0v7])
+    !>((req-json ~[['action' s+'stop'] ['id' s+'0v7']]))
+    ::  empty text, an edit without its id, a run whose opts are no object
+    %+  expect-eq  !>(`(unit request-do:sur)`~)
+    !>((req-json ~[['action' s+'add'] ['app' s+'p'] ['text' s+'']]))
+    %+  expect-eq  !>(`(unit request-do:sur)`~)
+    !>((req-json ~[['action' s+'edit'] ['app' s+'p'] ['text' s+'x']]))
+    %+  expect-eq  !>(`(unit request-do:sur)`~)
+    !>  %-  req-json
+        :~  ['action' s+'start']  ['id' s+'0v7']
+            ['run' (pairs:enjs:format ~[['host' s+'~nec'] ['agent' s+'claude-code'] ['cwd' s+'/w'] ['opts' s+'nope']])]
+        ==
+  ==
+++  test-request-prompt-has-the-contract
+  =/  r=request:sur  [0v1 'p' 'add dark mode' %queued ~2026.1.1 ~ ~ ~ '']
+  =/  t=tape  (trip (request-prompt:reins r))
+  ;:  weld
+    (expect-eq !>(&) !>(=("add dark mode" (scag 13 t))))
+    (expect-eq !>(&) !>(?=(^ (find (trip done-token:reins) t))))
+  ==
+++  test-en-requests-orders-by-app-then-queue
+  =/  mk
+    |=  [id=@uv app=@t q=(unit @da) c=@da]
+    ^-  request:sur
+    [id app 'x' ?~(q %held %queued) c q ~ ~ '']
+  =/  j
+    %-  en-requests:reins
+    :~  (mk 0v1 'b' ~ ~2026.1.1)
+        (mk 0v2 'a' `~2026.1.5 ~2026.1.1)
+        (mk 0v3 'a' `~2026.1.3 ~2026.1.2)
+        (mk 0v4 'a' ~ ~2026.1.4)
+    ==
+  ?>  ?=([%a *] j)
+  =/  ids  (turn p.j |=(e=json ?>(?=([%o *] e) (~(got by p.e) 'id'))))
+  (expect-eq !>(`(list json)`~[s+'0v3' s+'0v2' s+'0v4' s+'0v1']) !>(ids))
 --

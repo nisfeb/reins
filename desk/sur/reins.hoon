@@ -274,6 +274,43 @@
       [%toggle id=@uv enabled=?]
       [%run-now id=@uv]
   ==
+::  feature requests (protocol 14): written now, run later. one is kept
+::  held (never run) until Start puts it in its app's queue; each app runs
+::  its queued requests one at a time, oldest Start first, each in a fresh
+::  session, the next starting when the one before finishes (it prints the
+::  done token, or its session ends). kept on the ship the client talks
+::  to, beside the schedules.
+::
+::    held     written, not started; editable
+::    queued   started, waiting for its app to be free; editable
+::    running  its session works on it
+::    done     it said it was done
+::    stopped  its session ended without saying so (failed, killed, stopped)
++$  request-status  ?(%held %queued %running %done %stopped)
+::  where a started request runs: as a task's assignee, in [cwd] there,
+::  with start opts (the client's JSON: account, model, mode, project)
++$  request-run  [host=ship agent=@ta cwd=@t opts=@t]
++$  request
+  $:  id=@uv
+      app=@t                                    ::  the project it is for
+      text=@t                                   ::  the feature request
+      status=request-status
+      created=@da
+      queued=(unit @da)                         ::  its place in the app's queue
+      run=(unit request-run)                    ::  where, from Start
+      sid=(unit sid)                            ::  its session, once running
+      note=@t                                   ::  how its last run went
+  ==
+::  client → own ship, mark %reins-request
++$  request-do
+  $%  [%add app=@t text=@t]
+      [%edit id=@uv app=@t text=@t]             ::  held or queued only
+      [%remove id=@uv]                          ::  not while running
+      [%start id=@uv run=request-run]           ::  held or stopped → queued
+      [%unqueue id=@uv]                         ::  queued → held
+      [%move id=@uv up=?]                       ::  swap places in its app's queue
+      [%stop id=@uv]                            ::  end a running one's session
+  ==
 ::  fact on /tasks, mark %reins-task-update
 +$  task-update
   $%  [%snapshot =task]

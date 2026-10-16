@@ -71,6 +71,11 @@ interface SessionFeed {
     /** Poke `reins-schedule` (add, edit, remove, toggle, run-now). */
     suspend fun scheduleDo(json: JsonObject) {}
 
+    /** Our feature requests (`/x/requests`, protocol 14); null from a desk that has none. */
+    suspend fun requests(): List<Request>? = null
+    /** Poke `reins-request` (add, edit, remove, start, unqueue, move, stop). */
+    suspend fun requestDo(json: JsonObject) {}
+
     /**
      * Harness status + advertised agents. [ship] scopes to a remote harness;
      * null reads our own local inventory. Used by the UI to populate the agent
@@ -891,6 +896,22 @@ class ReinsStore(
     private val _schedules = MutableStateFlow<List<Schedule>?>(null)
     /** Our scheduled runs, as of the last [refreshSchedules]; null until read, or from an older desk. */
     val schedules: StateFlow<List<Schedule>?> = _schedules.asStateFlow()
+
+    private val _requests = MutableStateFlow<List<Request>?>(null)
+    /** Our feature requests, as of the last [refreshRequests]; null until read, or from an older desk. */
+    val requests: StateFlow<List<Request>?> = _requests.asStateFlow()
+
+    fun refreshRequests() {
+        scope.launch { runCatching { feed.requests() }.onSuccess { _requests.value = it } }
+    }
+
+    /** Change our requests ([requestAdd] and the rest), then read them again. */
+    fun requestDo(json: JsonObject, label: String) {
+        launchPoke(label) {
+            feed.requestDo(json)
+            runCatching { feed.requests() }.onSuccess { _requests.value = it }
+        }
+    }
 
     fun refreshSchedules() {
         scope.launch { runCatching { feed.schedules() }.onSuccess { _schedules.value = it } }

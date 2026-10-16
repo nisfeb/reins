@@ -91,6 +91,8 @@ sealed interface Screen {
     data class HarnessSettings(val ship: String) : Screen
     /** A session's commits and diffs, read only (the host's changes agent). */
     data class Changes(val sid: Sid, val host: String, val title: String) : Screen
+    /** Feature requests: written now, started later, queued per app. */
+    data object Requests : Screen
     data class Agents(val ship: String) : Screen
     /** [scaffold]: the project a new-project session is making, or with [cleanup], undoing. */
     data class Session(
@@ -815,6 +817,34 @@ private fun LoggedIn(
         )
     }
     @Composable
+    fun RequestsContent() {
+        val requests by store.requests.collectAsState()
+        // apps and their machines for the forms, as New session's
+        androidx.compose.runtime.LaunchedEffect(Unit) { store.refreshRequests(); store.refreshDispatch() }
+        // a running one moves on its own: read them again now and then while open
+        androidx.compose.runtime.LaunchedEffect(Unit) {
+            while (true) { kotlinx.coroutines.delay(10_000); store.refreshRequests() }
+        }
+        RequestsScreen(
+            requests = requests,
+            dispatch = dispatch,
+            onAdd = { app, text -> store.requestDo(io.nisfeb.reins.reins.requestAdd(app, text), "saving the request") },
+            onEdit = { r, app, text -> store.requestDo(io.nisfeb.reins.reins.requestEdit(r.id, app, text), "saving the request") },
+            onStart = { r, run -> store.requestDo(io.nisfeb.reins.reins.requestStart(r.id, run), "starting the request"); store.refreshSessions() },
+            onUnqueue = { r -> store.requestDo(io.nisfeb.reins.reins.requestUnqueue(r.id), "unqueueing the request") },
+            onMove = { r, up -> store.requestDo(io.nisfeb.reins.reins.requestMove(r.id, up), "moving the request") },
+            onStop = { r -> store.requestDo(io.nisfeb.reins.reins.requestStop(r.id), "stopping the request") },
+            onRemove = { r -> store.requestDo(io.nisfeb.reins.reins.requestRemove(r.id), "deleting the request") },
+            onOpen = { r ->
+                val sid = r.sid ?: return@RequestsScreen
+                val host = r.run?.host ?: return@RequestsScreen
+                store.openExisting(sid)
+                navigateToSession(sid, host, r.text.lineSequence().first().take(60))
+            },
+            onBack = { pop() },
+        )
+    }
+    @Composable
     fun AccountsContent(embedded: Boolean) {
         androidx.compose.runtime.LaunchedEffect(Unit) { store.refreshUsage(); store.refreshSessions(); store.refreshLogins() }
         // every machine the client knows: our own plus the reported devices.
@@ -996,6 +1026,7 @@ private fun LoggedIn(
         is Screen.Theme -> ThemeContent(embedded = false)
         is Screen.About -> AboutContent(embedded = false)
         is Screen.Changes -> ChangesContent(s)
+        is Screen.Requests -> RequestsContent()
         is Screen.Keymap -> KeyboardContent(embedded = false)
         is Screen.NewProject -> NewProjectScreen(
             dispatch = dispatch,
@@ -1042,6 +1073,7 @@ private fun LoggedIn(
                 liveClock = true,
                 onSetTaskHost = { store.setTaskHost(it) },
                 onSetTick = { store.setTick(it) },
+                onOpenRequests = { push(Screen.Requests) },
                 onBack = { pop() },
                 dispatch = dispatch,
                 lastUsed = readLastUsed(prefs),

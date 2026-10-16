@@ -28,6 +28,7 @@
 /=  designate-mark  /mar/reins/designate
 /=  queue-mark  /mar/reins/queue
 /=  schedule-mark  /mar/reins/schedule
+/=  request-mark  /mar/reins/request
 |%
 ::  state-2-replica: structural copy of app/reins.hoon's state-2 (its mold is
 ::  internal), built here and fed to +on-load via the soft-cast path.
@@ -316,8 +317,43 @@
       own=host-report:sur
       reports=(map ship host-report:sur)
   ==
+::  state-14-replica: state-14 adds feature requests, right after the tag
++$  state-14-replica
+  $:  %14
+      requests=(map @uv request:sur)
+      schedules=(map @uv schedule:sur)
+      sched-timer=(unit @da)
+      spend=(map sid:sur sess-spend:sur)
+      history=(map ship (list sample:sur))
+      results=(map task-id:sur task-result:sur)
+      queues=(map sid:sur (list queued:sur))
+      delivering=(map sid:sur [=queued:sur acked=? worked=? lost=?])
+      injecting=(map sid:sur (list queued:sur))
+      turns=(map sid:sur [mark=?(%working %idle %unknown) at=@da])
+      designated-by=(unit ship)
+      moves=(map task-id:sur task-move:sur)
+      task-notes=(list [at=@da id=(unit task-id:sur) note=@t])
+      outbox=(map ship (list @ta))
+      waiting=(unit [host=ship dos=(list task-do:sur)])
+      versions=(map ship version-info:sur)
+      health=(map ship health:sur)
+      meta=(map sid:sur sess-meta:sur)
+      allow=(set ship)
+      harness=?(%up %down)
+      inventory=(list agent-desc:sur)
+      hosted=(map sid:sur session:sur)
+      devices=(map ship device:sur)
+      mirrored=(map sid:sur session:sur)
+      pending=(map @uv [ship=ship sid=(unit sid:sur) deadline=@da])
+      task-host=(unit ship)
+      tick=(unit @dr)
+      tasks=(map task-id:sur task:sur)
+      tick-timer=(unit @da)
+      own=host-report:sur
+      reports=(map ship host-report:sur)
+  ==
 ::  the agent's current state
-+$  state-now  state-13-replica
++$  state-now  state-14-replica
 ::  state-3-replica: state-3 as it was stored, with the old project shape.
 +$  state-3-replica
   $:  %3
@@ -1222,6 +1258,19 @@
   =/  st  (saved sav)
   ;<  ~  bind:m  (ex-equal !>(*(map sid:sur sess-spend:sur)) !>(spend.st))
   (ex-equal !>(`(unit session:sur)``ses) !>((~(get by hosted.st) s-sid)))
+::  state-13 -> state-14: no requests, the rest (schedules too) kept as is
+++  test-load-13-adds-no-requests
+  =/  st13=state-13-replica  *state-13-replica
+  =.  harness.st13  %up
+  =.  sched-timer.st13  `~2026.10.17
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *         bind:m  (do-init %reins reins-agent)
+  ;<  *         bind:m  (do-load reins-agent `!>(st13))
+  ;<  sav=vase  bind:m  get-save
+  =/  st  (saved sav)
+  ;<  ~  bind:m  (ex-equal !>(*(map @uv request:sur)) !>(requests.st))
+  (ex-equal !>(`?(%up %down)`%up) !>(harness.st))
 ::  state-12 -> state-13: no schedules and no timer, the rest kept as is
 ++  test-load-12-adds-no-schedules
   =/  ses=session:sur  [s-sid ~zod ~.echo '/tmp' %running `@da`~2024.1.1 ~ ~ 0]
@@ -4595,4 +4644,211 @@
   =/  j  !<(json q.u.u.res)
   ?>  ?=([%a *] j)
   (ex-equal !>(1) !>((lent p.j)))
+::  feature requests (protocol 14)
+::
+++  req-run  `request-run:sur`[~zod %claude-code '/w/p' '{"project":"p"}']
+++  req-state
+  |=  h=?(%up %down)
+  ^-  state-now
+  =/  st  *state-now
+  st(harness h)
+::  the requests, saved, as a list by text
+++  req-by-text
+  |=  [sav=vase t=@t]
+  ^-  request:sur
+  =/  hit  (skim ~(val by requests:(saved sav)) |=(r=request:sur =(t text.r)))
+  ?>  ?=([* ~] hit)
+  i.hit
+++  add-req
+  |=  [app=@t text=@t]
+  (do-poke %reins-request !>(`request-do:sur`[%add app text]))
+++  start-req
+  |=  id=@uv
+  (do-poke %reins-request !>(`request-do:sur`[%start id req-run]))
+++  test-request-mark-default-sample-validates
+  =/  vale  noun:~(grab request-mark *request-do:sur)
+  ;:  weld
+    (expect-eq:test !>(*request-do:sur) !>($:vale))
+    (expect-eq:test !>(%.n) !>(-:(mule |.((vale 42)))))
+  ==
+::  written, it is held: nothing runs, and /x/requests lists it
+++  test-request-add-is-held
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  *                bind:m  (do-load reins-agent `!>((req-state %up)))
+  ;<  caz=(list card)  bind:m  (add-req 'p' 'add dark mode')
+  ;<  sav=vase         bind:m  get-save
+  =/  r  (req-by-text sav 'add dark mode')
+  ;<  ~  bind:m  (ex-equal !>(`request-status:sur`%held) !>(status.r))
+  ;<  ~  bind:m  (ex-equal !>(|) !>((spits-act caz 'start')))
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/requests)
+  ?>  ?=([~ ~ *] res)
+  =/  j  !<(json q.u.u.res)
+  ?>  ?=([%a *] j)
+  (ex-equal !>(1) !>((lent p.j)))
+::  only our own client keeps requests
+++  test-request-from-a-stranger-fails
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((req-state %up)))
+  (ex-fail ((do-as ~nec) (add-req 'p' 'x')))
+::  started with its app free, it runs at once: a session, sent the request
+::  with the done contract
+++  test-request-start-runs-it
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  *                bind:m  (do-load reins-agent `!>((req-state %up)))
+  ;<  *                bind:m  (add-req 'p' 'one')
+  ;<  sav=vase         bind:m  get-save
+  ;<  caz=(list card)  bind:m  (start-req id:(req-by-text sav 'one'))
+  ;<  sav2=vase        bind:m  get-save
+  =/  r  (req-by-text sav2 'one')
+  ;<  ~  bind:m  (ex-equal !>(`request-status:sur`%running) !>(status.r))
+  ;<  ~  bind:m  (ex-equal !>(&) !>((spits-act caz 'start')))
+  ;<  ~  bind:m  (ex-equal !>(&) !>((spits-act caz 'send')))
+  ?>  ?=(^ sid.r)
+  (ex-equal !>(&) !>((~(has by hosted:(saved sav2)) u.sid.r)))
+::  a second for the same app waits; one for another app runs beside it
+++  test-request-queues-per-app
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  *                bind:m  (do-load reins-agent `!>((req-state %up)))
+  ;<  *                bind:m  (add-req 'p' 'one')
+  ;<  *                bind:m  (add-req 'p' 'two')
+  ;<  *                bind:m  (add-req 'q' 'other')
+  ;<  sav=vase         bind:m  get-save
+  ;<  *                bind:m  (start-req id:(req-by-text sav 'one'))
+  ;<  caz=(list card)  bind:m  (start-req id:(req-by-text sav 'two'))
+  ;<  ~                bind:m  (ex-equal !>(|) !>((spits-act caz 'start')))
+  ;<  c2=(list card)   bind:m  (start-req id:(req-by-text sav 'other'))
+  ;<  sav2=vase        bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(`request-status:sur`%queued) !>(status:(req-by-text sav2 'two')))
+  ;<  ~  bind:m  (ex-equal !>(`request-status:sur`%running) !>(status:(req-by-text sav2 'other')))
+  (ex-equal !>(&) !>((spits-act c2 'start')))
+::  the running one prints the done token: it is done, its session is
+::  ended, and the next for the app starts
+++  test-request-done-token-moves-the-queue
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  *                bind:m  (do-load reins-agent `!>((req-state %up)))
+  ;<  *                bind:m  (add-req 'p' 'one')
+  ;<  *                bind:m  (add-req 'p' 'two')
+  ;<  sav=vase         bind:m  get-save
+  ;<  *                bind:m  (start-req id:(req-by-text sav 'one'))
+  ;<  *                bind:m  (start-req id:(req-by-text sav 'two'))
+  ;<  sav2=vase        bind:m  get-save
+  =/  s1  (need sid:(req-by-text sav2 'one'))
+  =/  said  (en:json:html (pairs:enjs:format ~[['text' s+(crip "all set\0a{(trip done-token:lib)}")]]))
+  ;<  caz=(list card)  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s1 said)])
+  ;<  sav3=vase        bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(`request-status:sur`%done) !>(status:(req-by-text sav3 'one')))
+  ;<  ~  bind:m  (ex-equal !>(`request-status:sur`%running) !>(status:(req-by-text sav3 'two')))
+  ;<  ~  bind:m  (ex-equal !>(&) !>((spits-kill caz)))
+  (ex-equal !>(&) !>((spits-act caz 'start')))
+::  its session failing stops it, and the queue still moves
+++  test-request-failed-session-stops-and-moves-on
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  *                bind:m  (do-load reins-agent `!>((req-state %up)))
+  ;<  *                bind:m  (add-req 'p' 'one')
+  ;<  *                bind:m  (add-req 'p' 'two')
+  ;<  sav=vase         bind:m  get-save
+  ;<  *                bind:m  (start-req id:(req-by-text sav 'one'))
+  ;<  *                bind:m  (start-req id:(req-by-text sav 'two'))
+  ;<  sav2=vase        bind:m  get-save
+  =/  s1  (need sid:(req-by-text sav2 'one'))
+  ;<  caz=(list card)  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (status-env s1 'failed' 'boom')])
+  ;<  sav3=vase        bind:m  get-save
+  =/  one  (req-by-text sav3 'one')
+  ;<  ~  bind:m  (ex-equal !>(`request-status:sur`%stopped) !>(status.one))
+  ;<  ~  bind:m  (ex-equal !>('its session failed: boom') !>(note.one))
+  (ex-equal !>(`request-status:sur`%running) !>(status:(req-by-text sav3 'two')))
+::  the token quoted in a user turn (its own prompt) is not done
+++  test-request-token-in-a-user-turn-is-not-done
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *          bind:m  (do-init %reins reins-agent)
+  ;<  *          bind:m  (do-load reins-agent `!>((req-state %up)))
+  ;<  *          bind:m  (add-req 'p' 'one')
+  ;<  sav=vase   bind:m  get-save
+  ;<  *          bind:m  (start-req id:(req-by-text sav 'one'))
+  ;<  sav2=vase  bind:m  get-save
+  =/  s1  (need sid:(req-by-text sav2 'one'))
+  =/  quoted  (user-turn:lib (crip "say {(trip done-token:lib)} when done") 0)
+  ;<  *          bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s1 quoted)])
+  ;<  sav3=vase  bind:m  get-save
+  (ex-equal !>(`request-status:sur`%running) !>(status:(req-by-text sav3 'one')))
+::  held and queued ones can be edited; a running one can't
+++  test-request-edit
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *          bind:m  (do-init %reins reins-agent)
+  ;<  *          bind:m  (do-load reins-agent `!>((req-state %up)))
+  ;<  *          bind:m  (add-req 'p' 'one')
+  ;<  sav=vase   bind:m  get-save
+  =/  id  id:(req-by-text sav 'one')
+  ;<  *          bind:m  (do-poke %reins-request !>(`request-do:sur`[%edit id 'p' 'one, better']))
+  ;<  sav2=vase  bind:m  get-save
+  ;<  ~          bind:m  (ex-equal !>(`request-status:sur`%held) !>(status:(req-by-text sav2 'one, better')))
+  ;<  *          bind:m  (start-req id)
+  (ex-fail (do-poke %reins-request !>(`request-do:sur`[%edit id 'p' 'mid-run'])))
+::  moving one up its app's queue swaps it with the one before; unqueue
+::  puts one back to held
+++  test-request-move-and-unqueue
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *          bind:m  (do-init %reins reins-agent)
+  ;<  *          bind:m  (do-load reins-agent `!>((req-state %up)))
+  ;<  *          bind:m  (add-req 'p' 'run')
+  ;<  *          bind:m  (add-req 'p' 'a')
+  ;<  *          bind:m  (add-req 'p' 'b')
+  ;<  sav=vase   bind:m  get-save
+  ;<  *          bind:m  (start-req id:(req-by-text sav 'run'))
+  ;<  *          bind:m  (start-req id:(req-by-text sav 'a'))
+  ;<  ~          bind:m  (wait ~s1)
+  ;<  *          bind:m  (start-req id:(req-by-text sav 'b'))
+  ;<  *          bind:m  (do-poke %reins-request !>(`request-do:sur`[%move id:(req-by-text sav 'b') &]))
+  ;<  sav2=vase  bind:m  get-save
+  =/  a  (req-by-text sav2 'a')
+  =/  b  (req-by-text sav2 'b')
+  ;<  ~          bind:m  (ex-equal !>(&) !>((lth (need queued.b) (need queued.a))))
+  ;<  *          bind:m  (do-poke %reins-request !>(`request-do:sur`[%unqueue id.a]))
+  ;<  sav3=vase  bind:m  get-save
+  =/  a2  (req-by-text sav3 'a')
+  ;<  ~          bind:m  (ex-equal !>(`request-status:sur`%held) !>(status.a2))
+  (ex-equal !>(`(unit @da)`~) !>(queued.a2))
+::  with our harness down a start stays queued, said so, and the poke lives
+++  test-request-harness-down-waits
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *          bind:m  (do-init %reins reins-agent)
+  ;<  *          bind:m  (do-load reins-agent `!>((req-state %down)))
+  ;<  *          bind:m  (add-req 'p' 'one')
+  ;<  sav=vase   bind:m  get-save
+  ;<  *          bind:m  (start-req id:(req-by-text sav 'one'))
+  ;<  sav2=vase  bind:m  get-save
+  =/  r  (req-by-text sav2 'one')
+  ;<  ~          bind:m  (ex-equal !>(`request-status:sur`%queued) !>(status.r))
+  (ex-equal !>('waiting: the harness is down') !>(note.r))
+::  stop ends a running one's session
+++  test-request-stop-ends-its-session
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  *                bind:m  (do-load reins-agent `!>((req-state %up)))
+  ;<  *                bind:m  (add-req 'p' 'one')
+  ;<  sav=vase         bind:m  get-save
+  =/  id  id:(req-by-text sav 'one')
+  ;<  *                bind:m  (start-req id)
+  ;<  caz=(list card)  bind:m  (do-poke %reins-request !>(`request-do:sur`[%stop id]))
+  (ex-equal !>(&) !>((spits-kill caz)))
 --

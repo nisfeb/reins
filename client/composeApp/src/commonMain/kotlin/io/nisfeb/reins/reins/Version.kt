@@ -4,7 +4,7 @@ package io.nisfeb.reins.reins
 const val CLIENT_VERSION = "0.2.49"
 
 /** The desk protocol this client speaks: desk/lib/reins.hoon's ++protocol (a test checks). */
-const val CLIENT_PROTOCOL = 13L
+const val CLIENT_PROTOCOL = 14L
 
 /** What a harness says of itself: package version, checkout sha, and the desk protocol it expects. */
 data class HarnessVersion(val version: String, val sha: String, val protocol: Long)

@@ -374,6 +374,13 @@ class ReinsApi(
         pokeAcked("reins", "reins-schedule", json)
     }
 
+    override suspend fun requests(): List<Request>? =
+        runCatching { parseRequests(conn.channel.scry("reins", "/requests")) }.getOrNull()
+
+    override suspend fun requestDo(json: JsonObject) {
+        pokeAcked("reins", "reins-request", json)
+    }
+
     override suspend fun inventory(ship: String?): Pair<String, List<AgentDesc>> {
         val path = if (ship != null) "/inventory/$ship" else "/inventory"
         val inv = parseInventory(conn.channel.scry("reins", path))

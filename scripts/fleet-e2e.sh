@@ -107,7 +107,7 @@ if run "$curl_c" "$ctl" dispatchSuggestsAndStarts; then echo "PASS dispatchSugge
 echo "== LiveE2eTest.imageTurnEcho (log in to $c, 4 images of 400 KB)"
 if run "$curl_c" "$ctl" imageTurnEcho; then echo "PASS imageTurnEcho"; else echo "FAIL imageTurnEcho"; rc=1; fi
 # protocol 13: a quiet model switch, the Changes looks, a schedule run now
-for t in setModelQuiet changesLookEcho scheduleRunNowEcho; do
+for t in setModelQuiet changesLookEcho scheduleRunNowEcho requestQueueEcho; do
   echo "== LiveE2eTest.$t (log in to $c)"
   if run "$curl_c" "$ctl" $t; then echo "PASS $t"; else echo "FAIL $t"; rc=1; fi
 done

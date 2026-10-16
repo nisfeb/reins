@@ -116,6 +116,8 @@ fun TasksScreen(
     onDelete: (String) -> Unit,
     onSetTaskHost: (String?) -> Unit,
     onSetTick: (String?) -> Unit,
+    /** Opens the feature requests; null hides the action. */
+    onOpenRequests: (() -> Unit)? = null,
     onBack: () -> Unit,
     /** Projects and their checkouts per machine, for the project picker and the working directory. */
     dispatch: Dispatch? = null,
@@ -151,6 +153,8 @@ fun TasksScreen(
                     }
                 },
                 navigationIcon = { BackIcon(onClick = onBack) },
+                // feature requests: written now, started later, queued per app
+                actions = { onOpenRequests?.let { TextButton(onClick = it) { Text("Requests") } } },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = TermBg),
             )
         },

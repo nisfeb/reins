@@ -7,7 +7,7 @@
 /-  reins
 /+  lib=reins, default-agent, dbug
 |%
-+$  versioned-state  $%(state-0 state-1 state-2 state-3 state-4 state-5 state-6 state-7 state-8 state-9 state-10 state-11 state-12 state-13)
++$  versioned-state  $%(state-0 state-1 state-2 state-3 state-4 state-5 state-6 state-7 state-8 state-9 state-10 state-11 state-12 state-13 state-14)
 +$  state-0
   $:  %0
       allow=(set ship)
@@ -358,6 +358,42 @@
       own=host-report:reins
       reports=(map ship host-report:reins)
   ==
+::  state-14 (protocol 14), right after the tag: feature requests; empty
+::  on migration
++$  state-14
+  $:  %14
+      requests=(map @uv request:reins)
+      schedules=(map @uv schedule:reins)
+      sched-timer=(unit @da)
+      spend=(map sid:reins sess-spend:reins)
+      history=(map ship (list sample:reins))
+      results=(map task-id:reins task-result:reins)
+      queues=(map sid:reins (list queued:reins))
+      delivering=(map sid:reins [=queued:reins acked=? worked=? lost=?])
+      injecting=(map sid:reins (list queued:reins))
+      turns=(map sid:reins [mark=?(%working %idle %unknown) at=@da])
+      designated-by=(unit ship)
+      moves=(map task-id:reins task-move:reins)
+      task-notes=(list [at=@da id=(unit task-id:reins) note=@t])
+      outbox=(map ship (list @ta))
+      waiting=(unit [host=ship dos=(list task-do:reins)])
+      versions=(map ship version-info:reins)
+      health=(map ship health:reins)
+      meta=(map sid:reins sess-meta:reins)
+      allow=(set ship)
+      harness=?(%up %down)
+      inventory=(list agent-desc:reins)
+      hosted=(map sid:reins session:reins)
+      devices=(map ship device:reins)
+      mirrored=(map sid:reins session:reins)
+      pending=(map @uv [=ship sid=(unit sid:reins) deadline=@da])
+      task-host=(unit ship)
+      tick=(unit @dr)
+      tasks=(map task-id:reins task:reins)
+      tick-timer=(unit @da)
+      own=host-report:reins
+      reports=(map ship host-report:reins)
+  ==
 +$  card  card:agent:gall
 --
 %-  agent:dbug
@@ -379,7 +415,7 @@
 ::  from a harness %report of kind login. transient: it holds no token and
 ::  need not survive a reload (a fresh /login re-reports). /x/logins reads it.
 =|  logins=(map ship (map @t login-result:reins))
-=|  state-13
+=|  state-14
 =*  state  -
 ^-  agent:gall
 =<
@@ -403,8 +439,13 @@
     %-  (slog 'reins: state migration failed, reinitializing' ~)
     on-init
   =/  spin=(list card)  [%pass /lick %arvo %l %spin /'reins.sock']~
-  =/  was-9=?  ?=(?(%9 %10 %11 %12 %13) -.u.old)
+  =/  was-9=?  ?=(?(%9 %10 %11 %12 %13 %14) -.u.old)
   =.  state
+    ?:  ?=(%14 -.u.old)  u.old
+    ::  state-14 adds feature requests, none on migrate
+    :+  %14  ~
+    =<  +
+    ^-  state-13
     ?:  ?=(%13 -.u.old)  u.old
     ::  state-13 adds scheduled runs and their timer, none on migrate
     :^  %13  ~  ~
@@ -494,7 +535,7 @@
     `[sid.ses [%idle `@da`0]]
   =/  rewatch=(list card)
     ;:  weld
-      ?:(?=(?(%3 %4 %5 %6 %7 %8 %9 %10 %11 %12 %13) -.u.old) ~ (turn known watch-report:hc))
+      ?:(?=(?(%3 %4 %5 %6 %7 %8 %9 %10 %11 %12 %13 %14) -.u.old) ~ (turn known watch-report:hc))
       (turn (skim known |=(w=ship (lacks %hel w))) watch-health:hc)
       (turn (skim known |=(w=ship (lacks %ver w))) watch-version:hc)
       ::  a mirror cut off by a kick may still run on its host: watch again
@@ -565,6 +606,12 @@
     ::  our own schedules (protocol 13): only we keep or edit them
     ?>  =(our.bowl src.bowl)
     =^  cards  state  (handle-schedule:hc !<(schedule-do:reins vase))
+    [cards this]
+  ::
+      %reins-request
+    ::  our own feature requests (protocol 14)
+    ?>  =(our.bowl src.bowl)
+    =^  cards  state  (handle-request:hc !<(request-do:reins vase))
     [cards this]
   ==
 ::
@@ -690,6 +737,10 @@
       [%x %schedules ~]
     ::  our scheduled runs (protocol 13), soonest first
     ``json+!>((en-schedules:lib ~(val by schedules)))
+  ::
+      [%x %requests ~]
+    ::  our feature requests (protocol 14), by app and queue order
+    ``json+!>((en-requests:lib ~(val by requests)))
   ::
       [%x %logins ~]
     ::  the latest login-verification result per machine and account
@@ -1293,8 +1344,9 @@
   =.  state  state(hosted (~(put by hosted) s new), meta (touch-meta s e), spend (spend-into s e))
   =^  qc  state  (queue-on-event s e)
   =^  rc  state  (result-on-event s e)
+  =^  fc  state  (request-on-event s e)
   :_  state
-  [[%give %fact (sess-paths s) %reins-update !>(upd)] (weld qc rc)]
+  [[%give %fact (sess-paths s) %reins-update !>(upd)] :(weld qc rc fc)]
 ::  +keep-log: a shell session keeps only its last 200 entries, so what
 ::  was typed and printed there does not stay on the ship
 ::
@@ -1845,9 +1897,10 @@
   =^  dc  state  (check-task-done sid.upd event.upd)
   =^  qc  state  (queue-on-event sid.upd event.upd)
   =^  rc  state  (result-on-event sid.upd event.upd)
+  =^  fc  state  (request-on-event sid.upd event.upd)
   :_  state
   :-  [%give %fact (sess-paths sid.upd) %reins-update !>(upd)]
-  :(weld dc qc rc)
+  :(weld dc qc rc fc)
 ::  +session-of: a session we host or mirror
 ::
 ++  session-of
@@ -2988,4 +3041,140 @@
     %|  [~ (note state 'failed to start')]
     %&  [-.p.r (note +.p.r 'started')]
   ==
+::  feature requests (protocol 14)
+::
+::  +handle-request: our own client writes, edits, starts and orders its
+::  requests. a start queues it; its app's queue moves (+next-request)
+::
+++  handle-request
+  |=  rd=request-do:reins
+  ^-  (quip card _state)
+  =/  got
+    |=  id=@uv
+    ^-  request:reins
+    ~|  %no-such-request
+    (~(got by requests) id)
+  ?-    -.rd
+      %add
+    ::  unique even for two in one event's entropy: salted with what it is
+    =/  id=@uv  (sham [eny.bowl now.bowl %request app.rd text.rd ~(wyt by requests)])
+    =.  requests
+      (~(put by requests) id [id app.rd text.rd %held now.bowl ~ ~ ~ ''])
+    `state
+  ::
+      %edit
+    =/  r  (got id.rd)
+    ?.  ?=(?(%held %queued %stopped %done) status.r)  ~|  %request-running  !!
+    =.  requests  (~(put by requests) id.rd r(app app.rd, text text.rd))
+    `state
+  ::
+      %remove
+    =/  r  (got id.rd)
+    ?:  ?=(%running status.r)  ~|  %request-running  !!
+    =.  requests  (~(del by requests) id.rd)
+    `state
+  ::
+      %start
+    =/  r  (got id.rd)
+    ?.  ?=(?(%held %stopped %done) status.r)  ~|  %request-not-held  !!
+    =.  requests
+      (~(put by requests) id.rd r(status %queued, queued `now.bowl, run `run.rd, sid ~, note ''))
+    (next-request app.r)
+  ::
+      %unqueue
+    =/  r  (got id.rd)
+    ?.  ?=(%queued status.r)  ~|  %request-not-queued  !!
+    =.  requests  (~(put by requests) id.rd r(status %held, queued ~))
+    `state
+  ::
+      %move
+    ::  swap queue places with the next one up (or down) among its app's
+    ::  queued requests
+    =/  r  (got id.rd)
+    ?.  ?=(%queued status.r)  ~|  %request-not-queued  !!
+    ?>  ?=(^ queued.r)
+    =/  peers=(list request:reins)
+      %+  sort
+        %+  skim  ~(val by requests)
+        |=(o=request:reins &(=(app.o app.r) ?=(%queued status.o) ?=(^ queued.o)))
+      |=([a=request:reins b=request:reins] (lth (need queued.a) (need queued.b)))
+    =/  at=(unit @ud)  (find ~[r] peers)
+    ?~  at  `state
+    =/  to=(unit @ud)
+      ?:  up.rd  ?:(=(0 u.at) ~ `(dec u.at))
+      ?:(=(+(u.at) (lent peers)) ~ `+(u.at))
+    ?~  to  `state
+    =/  o  (snag u.to peers)
+    =.  requests  (~(put by requests) id.r r(queued queued.o))
+    =.  requests  (~(put by requests) id.o o(queued queued.r))
+    `state
+  ::
+      %stop
+    =/  r  (got id.rd)
+    ?.  ?=(%running status.r)  ~|  %request-not-running  !!
+    ?>  &(?=(^ sid.r) ?=(^ run.r))
+    ::  its session's end finishes it (+request-on-event) and moves the queue
+    (handle-do [host.u.run.r %end-session u.sid.r])
+  ==
+::  +next-request: if [app] has nothing running, start its first queued
+::  request: a fresh session there, sent the request (+request-prompt). a
+::  start that can't happen (our harness down, a crash) leaves it queued
+::  with a note, never takes the poke down with it
+::
+++  next-request
+  |=  app=@t
+  ^-  (quip card _state)
+  =/  mine  (skim ~(val by requests) |=(r=request:reins =(app app.r)))
+  ?:  (lien mine |=(r=request:reins ?=(%running status.r)))  `state
+  =/  waiting=(list request:reins)
+    %+  sort  (skim mine |=(r=request:reins &(?=(%queued status.r) ?=(^ queued.r) ?=(^ run.r))))
+    |=([a=request:reins b=request:reins] (lth (need queued.a) (need queued.b)))
+  ?~  waiting  `state
+  =/  r  i.waiting
+  =/  rn  (need run.r)
+  =/  s=sid:reins  [our.bowl (sham [eny.bowl now.bowl id.r])]
+  ?:  &(=(our.bowl host.rn) ?=(%down harness))
+    `state(requests (~(put by requests) id.r r(note 'waiting: the harness is down')))
+  =/  res
+    %-  mule
+    |.
+    ^-  (quip card _state)
+    =^  c1  state  (handle-do [host.rn %start-session s agent.rn cwd.rn opts.rn])
+    =^  c2  state  (handle-do [host.rn %send-turn s (request-prompt:lib r) ~])
+    [(weld c1 c2) state]
+  ?-  -.res
+    %|  `state(requests (~(put by requests) id.r r(note 'failed to start; still queued')))
+      %&
+    =/  st  +.p.res
+    [-.p.res st(requests (~(put by requests.st) id.r r(status %running, sid `s, note '')))]
+  ==
+::  +request-on-event: a running request's session said it is done (the
+::  done token in its output), or ended. either finishes it, ending the
+::  session when it said done, and its app's queue moves on
+::
+++  request-on-event
+  |=  [s=sid:reins e=event:reins]
+  ^-  (quip card _state)
+  =/  hit=(list request:reins)
+    (skim ~(val by requests) |=(r=request:reins &(?=(%running status.r) =(`s sid.r))))
+  ?~  hit  `state
+  =/  r  i.hit
+  ?:  ?=(%output -.e)
+    ?:  (is-user-turn:lib content.e)  `state
+    ?~  (find (trip done-token:lib) (trip content.e))  `state
+    =.  requests  (~(put by requests) id.r r(status %done, note 'done'))
+    =^  c1  state
+      ?~  run.r  `state
+      (handle-do [host.u.run.r %end-session s])
+    =^  c2  state  (next-request app.r)
+    [(weld c1 c2) state]
+  ?.  ?=([%status ?(%done %failed %killed) *] e)  `state
+  =/  why=@t
+    ?-  status.e
+      %done    'its session ended without saying it was done'
+      %failed  (crip "its session failed: {(trip detail.e)}")
+      %killed  'its session was stopped'
+    ==
+  =.  requests  (~(put by requests) id.r r(status %stopped, note why))
+  (next-request app.r)
 --

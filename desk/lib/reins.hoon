@@ -14,7 +14,7 @@
 ::  ship <-> harness or ship <-> client protocol. a harness reports the one
 ::  it expects; the client compares both with its own.
 ::
-++  protocol  13
+++  protocol  14
 ::
 ++  en-env
   |=  [id=@t kind=@t body=json]
@@ -1983,5 +1983,107 @@
           ['sid' (en-sid sid.u.last.sc)]
           ['result' s+result.u.last.sc]
       ==
+  ==
+::  feature requests (protocol 14)
+::
+::  +request-prompt: what a request's fresh session is sent: the request,
+::  then the completion contract the task loop uses (+done-token)
+::
+++  request-prompt
+  |=  r=request:reins
+  ^-  @t
+  %-  crip
+  ;:  weld
+    (trip text.r)
+    "\0a\0aThis is a reins feature request for "
+    (trip app.r)
+    ". When it is fully complete - and only then - output the exact token "
+    (trip done-token)
+    " on its own line. Never write that token in any other context."
+  ==
+::  +de-request-run: {host, agent, cwd, opts}; opts a JSON object
+::
+++  de-request-run
+  |=  j=(unit json)
+  ^-  (unit request-run:reins)
+  ?.  ?=([~ %o *] j)  ~
+  =/  m  p.u.j
+  =/  h   (biff (so-at m 'host') |=(t=@t (slaw %p t)))
+  =/  ag  (so-at m 'agent')
+  =/  cw  (so-at m 'cwd')
+  =/  op  (so-at m 'opts')
+  ?:  |(?=(~ h) ?=(~ ag) ?=(~ cw) ?=(~ op))  ~
+  ?.  &(!=('' u.cw) (lte (met 3 u.op) 4.096))  ~
+  ?.  ?=([~ %o *] (de:json:html u.op))  ~
+  ?.  ?&  (lte (met 3 u.ag) 32)  !=('' u.ag)
+          (levy (trip u.ag) |=(c=@tD |(&((gte c 'a') (lte c 'z')) =(c '-'))))
+      ==
+    ~
+  `[u.h `@ta`u.ag u.cw u.op]
+::  +de-request-do: the client's %reins-request poke JSON. an app is
+::  1..200 bytes, a request's text 1..32768
+::
+++  de-request-do
+  |=  jon=json
+  ^-  (unit request-do:reins)
+  ?.  ?=([%o *] jon)  ~
+  =/  m  p.jon
+  =/  act  (so-at m 'action')
+  ?~  act  ~
+  =/  id  (biff (so-at m 'id') |=(t=@t (slaw %uv t)))
+  =/  ok-app  |=(a=@t &(!=('' a) (lte (met 3 a) 200)))
+  =/  ok-text  |=(t=@t &(!=('' t) (lte (met 3 t) 32.768)))
+  ?+  u.act  ~
+      ?(%'add' %'edit')
+    =/  ap  (so-at m 'app')
+    =/  tx  (so-at m 'text')
+    ?:  |(?=(~ ap) ?=(~ tx))  ~
+    ?.  &((ok-app u.ap) (ok-text u.tx))  ~
+    ?:  =(%'add' u.act)  `[%add u.ap u.tx]
+    ?~  id  ~
+    `[%edit u.id u.ap u.tx]
+      %'start'
+    =/  rn  (de-request-run (~(get by m) 'run'))
+    ?:  |(?=(~ id) ?=(~ rn))  ~
+    `[%start u.id u.rn]
+      %'move'
+    =/  up  (bo-at m 'up')
+    ?:  |(?=(~ id) ?=(~ up))  ~
+    `[%move u.id u.up]
+      %'remove'   ?~(id ~ `[%remove u.id])
+      %'unqueue'  ?~(id ~ `[%unqueue u.id])
+      %'stop'     ?~(id ~ `[%stop u.id])
+  ==
+::  +en-requests: /x/requests, by app, then queue order (queued and running
+::  by when they were started), then newest written first
+::
+++  en-requests
+  |=  rs=(list request:reins)
+  ^-  json
+  :-  %a
+  %+  turn
+    %+  sort  rs
+    |=  [a=request:reins b=request:reins]
+    ?.  =(app.a app.b)  (aor app.a app.b)
+    ?:  &(?=(^ queued.a) ?=(^ queued.b))  (lth u.queued.a u.queued.b)
+    ?:  ?=(^ queued.a)  &
+    ?:  ?=(^ queued.b)  |
+    (gth created.a created.b)
+  |=  r=request:reins
+  %-  pairs:enjs:format
+  :~  ['id' s+(scot %uv id.r)]
+      ['app' s+app.r]
+      ['text' s+text.r]
+      ['status' s+status.r]
+      ['created' (numb:enjs:format (da-unix created.r))]
+      ['queued' ?~(queued.r ~ (numb:enjs:format (da-unix u.queued.r)))]
+      :-  'run'
+      ?~  run.r  ~
+      %-  pairs:enjs:format
+      :~  ['host' s+(scot %p host.u.run.r)]  ['agent' s+`@t`agent.u.run.r]
+          ['cwd' s+cwd.u.run.r]  ['opts' s+opts.u.run.r]
+      ==
+      ['sid' ?~(sid.r ~ (en-sid u.sid.r))]
+      ['note' s+note.r]
   ==
 --
