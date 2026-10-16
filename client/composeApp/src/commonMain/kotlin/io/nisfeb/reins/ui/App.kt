@@ -747,10 +747,15 @@ private fun LoggedIn(
             hosts = hosts,
             accountsOf = { claudeAccounts(inventoryByShip[it]).orEmpty() },
             usage = usage,
-            loggedOutOn = { h, a -> io.nisfeb.reins.reins.accountLoggedOut(a, h, summaries, sessions) },
+            // out when a session on it last failed logged-out, or when the
+            // machine checked its logins and this one isn't among them
+            loggedOutOn = { h, a ->
+                io.nisfeb.reins.reins.accountLoggedOut(a, h, summaries, sessions) ||
+                    claudeLogins(inventoryByShip[h])?.let { a !in it } == true
+            },
             // grouped by the real login where the machine reports it, so an id
             // mapped to different logins on two machines can't mix their limits
-            loginOf = { h, a -> claudeLogins(inventoryByShip[h])[a] },
+            loginOf = { h, a -> claudeLogins(inventoryByShip[h])?.get(a) },
         )
         AccountsScreen(
             accounts = entries,

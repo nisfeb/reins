@@ -119,9 +119,11 @@ class ClaudeAccountsTest {
         fun meta(m: String) = listOf(io.nisfeb.reins.reins.AgentDesc("claude-code", "claude-code", "Claude Code", m))
         assertEquals(mapOf("claude1" to "a@x.io"),
             io.nisfeb.reins.ui.claudeLogins(meta("""{"accounts":["claude1","claude2"],"logins":{"claude1":"a@x.io","claude2":7}}""")))
-        // an older harness (no logins), no agent, or bad meta: none
-        assertEquals(emptyMap(), io.nisfeb.reins.ui.claudeLogins(meta("""{"accounts":["claude1"]}""")))
-        assertEquals(emptyMap(), io.nisfeb.reins.ui.claudeLogins(null))
-        assertEquals(emptyMap(), io.nisfeb.reins.ui.claudeLogins(meta("not json")))
+        // checked, all logged out: empty, which is not the same as unknown
+        assertEquals(emptyMap(), io.nisfeb.reins.ui.claudeLogins(meta("""{"accounts":["claude1"],"logins":{}}""")))
+        // an older harness (no logins), no agent, or bad meta: unknown
+        assertNull(io.nisfeb.reins.ui.claudeLogins(meta("""{"accounts":["claude1"]}""")))
+        assertNull(io.nisfeb.reins.ui.claudeLogins(null))
+        assertNull(io.nisfeb.reins.ui.claudeLogins(meta("not json")))
     }
 }

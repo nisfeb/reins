@@ -68,6 +68,8 @@ class ClaudeCodeSession implements DriverSession {
   // tool calls by id, so a Write's result can diff against the old file
   private toolInputs = new Map<string, { name: string; input: any }>();
   private killed = false;
+  // set when the CLI answered a turn with authentication_failed: the reason
+  private authFailed: string | null = null;
   private preamble = '';
   private firstSent = false;
   private query: { setPermissionMode?: (m: any) => Promise<void>; setModel?: (m?: string) => Promise<void>; interrupt?: () => Promise<void> } | null = null;
@@ -201,6 +203,16 @@ class ClaudeCodeSession implements DriverSession {
           // a malformed message with non-array content must skip, not throw out
           // of the loop and fail the whole session
           const blocks = Array.isArray(message.message?.content) ? message.message.content : [];
+          // A logged-out account doesn't throw while the session is open: the
+          // CLI answers the turn with "Not logged in · Please run /login" and
+          // a successful result, and only throws once input closes. Close it
+          // now, so the session fails logged-out (below) instead of idling on
+          // an account that can't work, and the client offers a login.
+          if ((message as any).error === 'authentication_failed' && this.authFailed === null) {
+            const said = blocks.filter((b: any) => b?.type === 'text').map((b: any) => String(b.text)).join(' ').trim();
+            this.authFailed = said.replace(/\s+/g, ' ').slice(0, LOGGED_OUT_REASON_MAX) || 'authentication failed';
+            this.input.close();
+          }
           for (const block of blocks) {
             if (block.type === 'text') {
               // F3: pull out any [needs-attention: ...] line before forwarding
@@ -249,7 +261,9 @@ class ClaudeCodeSession implements DriverSession {
       }
       // input closed or generator finished
       this.events.emit('status',
-        this.killed ? { status: 'killed', detail: '' } : { status: 'done', detail: '' });
+        this.killed ? { status: 'killed', detail: '' }
+          : this.authFailed !== null ? { status: 'failed', detail: `logged-out: ${this.authFailed}` }
+          : { status: 'done', detail: '' });
     } catch (err) {
       if (this.killed) this.events.emit('status', { status: 'killed', detail: '' });
       else {
@@ -257,7 +271,7 @@ class ClaudeCodeSession implements DriverSession {
         // gets a detail that starts with the token `logged-out:` so the client
         // can tell it apart from any other failure and offer switching account.
         // Any other error keeps its plain string as before.
-        const reason = loggedOutReason(err);
+        const reason = loggedOutReason(err) ?? this.authFailed;
         if (reason !== null) {
           this.events.emit('status', { status: 'failed', detail: `logged-out: ${reason}` });
         } else if (this.startModel && modelUnsupported(err, this.startModel)) {
@@ -657,6 +671,9 @@ export class ClaudeCodeDriver implements Driver {
   readonly type = 'claude-code';
   // account id -> the email it is logged in as, when known
   private logins = new Map<string, string>();
+  // once checked, logins rides the meta even when empty: an id missing from
+  // it is logged out (an absent key means a harness that doesn't check)
+  private loginsChecked = false;
   constructor(private accounts: Account[], private queryFn: QueryFn = query, private caps: CapTracker | null = null,
               private tokenLookup: (account: string) => string | undefined = tokenFor,
               private loginLookup: (configDir: string, token: string | undefined) => Promise<string | null> = accountLogin) {}
@@ -666,7 +683,7 @@ export class ClaudeCodeDriver implements Driver {
     // from two logins (ids are per machine; a login is the actual account)
     return Promise.resolve([{ id: 'claude-code', type: 'claude-code', name: 'Claude Code',
       meta: JSON.stringify({ accounts: this.accounts.map(a => a.id),
-        ...(this.logins.size ? { logins: Object.fromEntries(this.logins) } : {}),
+        ...(this.loginsChecked ? { logins: Object.fromEntries(this.logins) } : {}),
         ...(this.caps?.enabled ? { caps: this.caps.snapshot() } : {}) }) }]);
   }
   // Re-check every account's login; true when any changed (the caller then
@@ -677,8 +694,10 @@ export class ClaudeCodeDriver implements Driver {
       const email = await this.loginLookup(a.configDir, this.tokenLookup(a.id)).catch(() => null);
       if (email) next.set(a.id, email);
     }
-    const changed = next.size !== this.logins.size || [...next].some(([k, v]) => this.logins.get(k) !== v);
+    const changed = !this.loginsChecked || next.size !== this.logins.size
+      || [...next].some(([k, v]) => this.logins.get(k) !== v);
     this.logins = next;
+    this.loginsChecked = true;
     return changed;
   }
   start(_sid: Sid, _agentId: string, cwd: string, opts: string): DriverSession {

@@ -667,13 +667,18 @@ test('a note in the start opts is logged once the session runs', async () => {
 });
 
 test('discover carries each account\'s real login once checked; a change is reported', async () => {
-  const who: Record<string, string | null> = { '/c/p': 'me@x.io', '/c/w': null };
+  const who: Record<string, string | null> = { '/c/p': null, '/c/w': null };
   const tokens: Record<string, string> = { work: 'tok-w' };
   const seen: [string, string | undefined][] = [];
   const d = new ClaudeCodeDriver(accounts, fakeQuery([]) as any, null, a => tokens[a],
     async (dir, tok) => { seen.push([dir, tok]); return who[dir]; });
   // nothing checked yet: no logins key at all
   assert.equal(JSON.parse((await d.discover())[0].meta!).logins, undefined);
+  // checked with every account logged out: an empty map, not no key
+  assert.equal(await d.refreshLogins(), true);
+  assert.deepEqual(JSON.parse((await d.discover())[0].meta!).logins, {});
+  who['/c/p'] = 'me@x.io';
+  seen.length = 0;
   assert.equal(await d.refreshLogins(), true);
   // the lookup got each config dir and that account's stored token
   assert.deepEqual(seen, [['/c/p', undefined], ['/c/w', 'tok-w']]);
@@ -684,3 +689,32 @@ test('discover carries each account\'s real login once checked; a change is repo
   assert.equal(await d.refreshLogins(), true);
   assert.deepEqual(JSON.parse((await d.discover())[0].meta!).logins, { personal: 'me@x.io', work: 'me@x.io' });
 });
+
+// as the live SDK does for a logged-out account (probed 2026-10-16): the turn
+// is answered, not thrown; the throw only comes once the input closes
+function loggedOutQuery(throwOnClose: boolean) {
+  return ({ prompt }: any) => (async function* () {
+    yield { type: 'system', subtype: 'init', session_id: 'sess-x' };
+    for await (const _m of prompt) {
+      yield { type: 'assistant', error: 'authentication_failed',
+              message: { content: [{ type: 'text', text: 'Not logged in · Please run /login' }] } };
+      yield { type: 'result', subtype: 'success', is_error: true, result: 'Not logged in · Please run /login' };
+    }
+    if (throwOnClose) throw new Error('Claude Code returned an error result: Not logged in · Please run /login');
+  })();
+}
+
+for (const throwOnClose of [true, false]) {
+  test(`a turn answered authentication_failed fails the session logged-out (${throwOnClose ? 'throws' : 'ends'} on close)`, async () => {
+    const s = new ClaudeCodeDriver(accounts, loggedOutQuery(throwOnClose) as any)
+      .start(sid, 'claude-code', '/tmp', JSON.stringify({ account: 'work' }));
+    const ev = collect(s);
+    s.send('hi');
+    await sleep(50);
+    const last = ev.filter(([k]) => k === 'status').at(-1)?.[1];
+    assert.equal(last?.status, 'failed');
+    assert.match(last?.detail, /^logged-out: .*Not logged in/);
+    // the CLI's own words still reached the transcript
+    assert.ok(ev.some(([k, e]) => k === 'output' && e.content.includes('Not logged in')));
+  });
+}

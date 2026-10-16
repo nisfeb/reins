@@ -97,11 +97,15 @@ fun HandoffDialog(
 }
 
 /** The accounts a machine's claude-code agent advertises in its meta, `{"accounts":[...]}`; null when unknown. */
-/** Each account id's login (email), as the machine's Claude agent reports it; empty when it doesn't. */
-fun claudeLogins(agents: List<io.nisfeb.reins.reins.AgentDesc>?): Map<String, String> {
-    val meta = agents?.firstOrNull { it.id == "claude-code" }?.meta ?: return emptyMap()
+/**
+ * Each logged-in account id's login (email), as the machine's Claude agent
+ * checked it; an id missing from the map is logged out there. null when the
+ * machine doesn't check (an older harness, or not checked yet).
+ */
+fun claudeLogins(agents: List<io.nisfeb.reins.reins.AgentDesc>?): Map<String, String>? {
+    val meta = agents?.firstOrNull { it.id == "claude-code" }?.meta ?: return null
     val o = runCatching { kotlinx.serialization.json.Json.parseToJsonElement(meta) as? kotlinx.serialization.json.JsonObject }.getOrNull()
-    val logins = o?.get("logins") as? kotlinx.serialization.json.JsonObject ?: return emptyMap()
+    val logins = o?.get("logins") as? kotlinx.serialization.json.JsonObject ?: return null
     return logins.mapNotNull { (id, v) ->
         (v as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content?.let { id to it }
     }.toMap()
