@@ -76,6 +76,11 @@ echo "== echo harness on $h"
 # The dispatch case needs an `e2e` account and one project (a git repo
 # named e2e under a temp root) in the harness config.
 tmp=$(mktemp -d); mkdir "$tmp/e2e"; git init -q "$tmp/e2e"
+# changesLookEcho reads this repo's latest commit through the changes agent
+ge() { git -C "$tmp/e2e" -c user.name=e2e -c user.email=e2e@x "$@"; }
+echo base >"$tmp/e2e/f.txt"; ge add f.txt; ge commit -qm base
+echo 'changed by e2e' >"$tmp/e2e/f.txt"; ge commit -qam 'e2e change'
+export REINS_E2E_REPO="$tmp/e2e"
 cat >"$tmp/harness.json" <<CFG
 {"accounts":[{"id":"e2e","configDir":"/tmp/reins-e2e-claude"}],"projectRoots":["$tmp"]}
 CFG
@@ -101,5 +106,10 @@ echo "== LiveE2eTest.dispatchSuggestsAndStarts (log in to $c, project $REINS_E2E
 if run "$curl_c" "$ctl" dispatchSuggestsAndStarts; then echo "PASS dispatchSuggestsAndStarts"; else echo "FAIL dispatchSuggestsAndStarts"; rc=1; fi
 echo "== LiveE2eTest.imageTurnEcho (log in to $c, 4 images of 400 KB)"
 if run "$curl_c" "$ctl" imageTurnEcho; then echo "PASS imageTurnEcho"; else echo "FAIL imageTurnEcho"; rc=1; fi
+# protocol 13: a quiet model switch, the Changes looks, a schedule run now
+for t in setModelQuiet changesLookEcho scheduleRunNowEcho; do
+  echo "== LiveE2eTest.$t (log in to $c)"
+  if run "$curl_c" "$ctl" $t; then echo "PASS $t"; else echo "FAIL $t"; rc=1; fi
+done
 echo "-- harness log (last 15 lines)"; tail -15 "$log"
 exit $rc

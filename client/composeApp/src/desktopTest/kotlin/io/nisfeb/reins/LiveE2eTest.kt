@@ -345,6 +345,106 @@ class LiveE2eTest {
         }
     }
 
+    /** Log in to the controller and hand [body] a live api + store, cleaned up after. */
+    private fun live(body: suspend (ReinsApi, ReinsStore, String) -> Unit) = runBlocking {
+        val session = UrbitSession(OkHttpClient(), FakeSessionStore())
+        val ship = session.login(zodUrl, zodCode).getOrThrow()
+        assertTrue(ship == controller, "expected to log in as $controller, got $ship")
+        val api = ReinsApi(session)
+        val store = ReinsStore(api, Dispatchers.IO.limitedParallelism(1), controller = ship)
+        try { body(api, store, ship) } finally { store.dispose(); api.close() }
+    }
+
+    /**
+     * The model switch (protocol 13) crosses both desks to the harness as a
+     * command, not a turn: the echo agent can't switch, so its note comes
+     * back, and no "/model" user turn is logged.
+     */
+    @Test
+    fun setModelQuiet() {
+        if (System.getenv("REINS_E2E") != "1") return
+        live { _, store, _ ->
+            store.refreshDevices()
+            withTimeout(30_000) { awaitUntil { store.devices.value.any { it.ship == host } } }
+            val sid = store.startSession(host, "echo", "/tmp")
+            withTimeout(30_000) { awaitUntil { store.sessions.value[sid]?.status?.isNotBlank() == true } }
+            store.setModel(sid, host, "opus")
+            assertNotNull(withTimeout(30_000) { awaitOutputContaining(store, sid, "cannot switch models") })
+            val users = store.sessions.value[sid]?.log.orEmpty()
+                .count { (_, e) -> (e as? SessionEvent.Output)?.content is OutputContent.User }
+            assertTrue(users == 0, "the switch logged $users user turns")
+            store.endSession(sid, host)
+        }
+    }
+
+    /**
+     * The Changes panel's looks, live: a commit made in the e2e repo on the
+     * host is listed by the changes agent (by count: an echo session's start
+     * HEAD is the commit before it) and its diff shows the file.
+     */
+    @Test
+    fun changesLookEcho() {
+        if (System.getenv("REINS_E2E") != "1") return
+        val repo = System.getenv("REINS_E2E_REPO") ?: error("REINS_E2E_REPO is not set")
+        live { _, store, _ ->
+            store.refreshDevices()
+            withTimeout(30_000) { awaitUntil { store.devices.value.any { it.ship == host } } }
+            val list = store.startSession(host, io.nisfeb.reins.reins.CHANGES_AGENT, repo,
+                io.nisfeb.reins.reins.changesOpts("list", count = 1))
+            val got = withTimeout(30_000) {
+                var l: io.nisfeb.reins.reins.Look<io.nisfeb.reins.reins.ChangesList> = io.nisfeb.reins.reins.Look.Loading
+                awaitUntil { l = io.nisfeb.reins.reins.changesListOf(store.sessions.value[list]); l !is io.nisfeb.reins.reins.Look.Loading }
+                l
+            }
+            assertTrue(got is io.nisfeb.reins.reins.Look.Ready, "list look: $got")
+            val commit = got.value.commits.firstOrNull()
+            assertTrue(commit?.subject == "e2e change", "commits: ${got.value.commits}")
+            store.forget(list, host)
+            val show = store.startSession(host, io.nisfeb.reins.reins.CHANGES_AGENT, repo,
+                io.nisfeb.reins.reins.changesOpts("show", sha = commit!!.sha))
+            val diff = withTimeout(30_000) {
+                var d: io.nisfeb.reins.reins.Look<io.nisfeb.reins.reins.DiffText> = io.nisfeb.reins.reins.Look.Loading
+                awaitUntil { d = io.nisfeb.reins.reins.diffOf(store.sessions.value[show]); d !is io.nisfeb.reins.reins.Look.Loading }
+                d
+            }
+            assertTrue(diff is io.nisfeb.reins.reins.Look.Ready && "+changed by e2e" in diff.value.text, "diff look: $diff")
+            store.forget(show, host)
+            // and the looks never show in the session list
+            store.refreshSessions()
+            delay(1_000)
+            assertTrue(store.summaries.value.none { it.agentId == io.nisfeb.reins.reins.CHANGES_AGENT })
+        }
+    }
+
+    /**
+     * A schedule on the controller (protocol 13), run now: it starts a fresh
+     * echo session on the host with its prompt, which comes back echoed.
+     * Then it is deleted.
+     */
+    @Test
+    fun scheduleRunNowEcho() {
+        if (System.getenv("REINS_E2E") != "1") return
+        live { api, store, _ ->
+            val target = io.nisfeb.reins.reins.ScheduleTarget(host, "echo", "/tmp", "{}", "scheduled hello")
+            api.scheduleDo(io.nisfeb.reins.reins.scheduleSave(null, "e2e", target, io.nisfeb.reins.reins.Cadence.Daily(9, 0), -240))
+            val sc = api.schedules().orEmpty().single { it.name == "e2e" }
+            assertTrue(sc.enabled && sc.next > System.currentTimeMillis() / 1000, "next: ${sc.next}")
+            val before = api.sessions().map { it.sid }.toSet()
+            api.scheduleDo(io.nisfeb.reins.reins.scheduleRunNow(sc.id))
+            val fired = api.schedules().orEmpty().single { it.id == sc.id }
+            assertTrue(fired.last?.result == "started", "last: ${fired.last}")
+            assertTrue(fired.next == sc.next, "run now moved next")
+            val sid = fired.last!!.sid
+            withTimeout(30_000) { awaitUntil { runBlocking { api.sessions() }.any { it.sid == sid } } }
+            assertTrue(sid !in before)
+            store.openExisting(sid)
+            assertNotNull(withTimeout(30_000) { awaitOutputContaining(store, sid, "echo: scheduled hello") })
+            store.endSession(sid, host)
+            api.scheduleDo(io.nisfeb.reins.reins.scheduleRemove(sc.id))
+            assertTrue(api.schedules().orEmpty().none { it.id == sc.id })
+        }
+    }
+
     /** Poll until [cond] holds; the caller wraps this in a bounded withTimeout. */
     private suspend fun awaitUntil(cond: () -> Boolean) {
         while (!cond()) delay(200)

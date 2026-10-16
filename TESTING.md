@@ -91,7 +91,7 @@ Changes in the working tree count, so it can run before a commit.
 
 ```sh
 scripts/hoon-test-kit/hoon-test.sh ~/fleet/piers/fus       # both Hoon suites on the ship
-scripts/fleet-e2e.sh                                       # the client's live e2e on ~fus and ~dux (3 cases)
+scripts/fleet-e2e.sh                                       # the client's live e2e on ~fus and ~dux (7 cases)
 python3 scripts/hoon-test-kit/hoon-mutate.py ~/fleet/piers/fus --since HEAD   # mutants no test kills
 python3 scripts/hoon-test-kit/hoon-mutate.py ~/fleet/piers/fus --ops branch,equal,flag
 $F reset reins compiled
