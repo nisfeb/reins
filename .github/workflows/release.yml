@@ -70,12 +70,12 @@ jobs:
             echo "have_keystore=true" >> $GITHUB_OUTPUT
           fi
 
-      - name: Set up JDK 17
+      - name: Set up JDK 25
         if: steps.chk.outputs.have_keystore == 'true'
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '25'
 
       # core-ktx 1.19.0 / lifecycle 2.11.0 need compileSdk 37, which the
       # runner image may not preinstall. Try the plain id first, fall back
@@ -114,7 +114,7 @@ jobs:
         if: steps.chk.outputs.have_keystore == 'true'
         env:
           RELEASE_KEYSTORE_PROPS: /home/runner/.config/reins/keystore.properties
-        run: ./gradlew :composeApp:assembleRelease
+        run: ./gradlew :androidApp:assembleRelease
 
       - name: Stage release artifacts
         if: steps.chk.outputs.have_keystore == 'true'
@@ -134,8 +134,8 @@ jobs:
           # :androidApp, not :composeApp — the Android application
           # moved to its own module so :composeApp could become a
           # KMP library (AGP 10 drops the old pairing).
-          APK_DIR=composeApp/build/outputs/apk/release
-          UNIVERSAL="$APK_DIR/composeApp-universal-release.apk"
+          APK_DIR=androidApp/build/outputs/apk/release
+          UNIVERSAL="$APK_DIR/androidApp-universal-release.apk"
           if [ ! -f "$UNIVERSAL" ]; then
             echo "::error::universal APK not found at $UNIVERSAL"
             ls -la "$APK_DIR"
@@ -150,7 +150,7 @@ jobs:
           ANDROID='{}'
           BASE="https://github.com/nisfeb/reins/releases/download/v$VERSION_NAME"
           for abi in arm64-v8a armeabi-v7a x86_64; do
-            SRC="$APK_DIR/composeApp-$abi-release.apk"
+            SRC="$APK_DIR/androidApp-$abi-release.apk"
             if [ -f "$SRC" ]; then
               DEST="reins-$VERSION_NAME-$abi.apk"
               cp "$SRC" "$DEST"
@@ -235,7 +235,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '25'
       # macOS only: generate icon.icns from icon.png so the .app and .dmg
       # get the reins logo instead of jpackage's default. Not committed.
       - name: Generate macOS icon

@@ -65,6 +65,9 @@ class DesktopShellTest {
         // clicking the row opens the store feed and tiles it into a pane
         onNodeWithText("fix the build").performClick()
         assertEquals("0v1.aaaaa", opened?.key)
+        // the clock is paused, so the workspace change needs a frame to
+        // recompose; Compose 1.11 no longer recomposes on the idle wait alone
+        mainClock.advanceTimeByFrame()
         onNodeWithText("PANE 0v1.aaaaa").assertIsDisplayed()
 
         // the rail's collapse button toggles the pane

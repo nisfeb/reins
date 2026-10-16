@@ -50,7 +50,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '25'
       # The Compose UI smoke tests need a display.
       - name: Unit and UI tests
         run: xvfb-run -a ./gradlew :composeApp:desktopTest --stacktrace

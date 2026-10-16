@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Empty on purpose: the activity, services, permissions and resources
+     all live in :composeApp's library manifest, which merges in here. -->
+<manifest />
