@@ -47,7 +47,7 @@ scripts/offline-tests.sh desk/tests/app/reins.hoon         # one suite
 python3 scripts/hoon-test-kit/offline-test.py desk/tests/lib/reins.hoon test-de-admin   # one arm
 node --test tools/jamcue.test.mjs                          # the jam/cue codec
 (cd harness && npm ci && npm test && npm run typecheck)    # the harness, 72 tests, fake ship
-JAVA_HOME=~/jdk-install/jdk-17.0.12+7 xvfb-run -a ./gradlew :composeApp:desktopTest   # in client/, 113 tests
+JAVA_HOME=<jdk-25> xvfb-run -a ./gradlew :composeApp:desktopTest   # in client/, 113 tests
 ```
 
 The Hoon suites run through `vere eval` with the kit's

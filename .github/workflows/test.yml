@@ -50,7 +50,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '25'
       # The Compose UI smoke tests need a display.
       - name: Unit and UI tests
         run: xvfb-run -a ./gradlew :composeApp:desktopTest --stacktrace
@@ -61,3 +61,24 @@ jobs:
           name: test-reports
           path: client/composeApp/build/reports/tests/
           if-no-files-found: ignore
+
+  # Release is the only other workflow that builds Android, and only on a
+  # tag; this catches a broken :androidApp before then.
+  android:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '25'
+      - name: Install Android SDK 35
+        run: |
+          SDKMGR="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMGR" --licenses >/dev/null 2>&1 || true
+          "$SDKMGR" "platforms;android-35"
+      - name: Build debug APK
+        run: ./gradlew :androidApp:assembleDebug --stacktrace

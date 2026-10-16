@@ -1,10 +1,9 @@
-import java.util.Properties
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
-    alias(libs.plugins.android.application)
+    alias(libs.plugins.android.kmp.library)
     alias(libs.plugins.compose.multiplatform)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
@@ -12,8 +11,21 @@ plugins {
 }
 
 kotlin {
-    androidTarget {
+    androidLibrary {
+        // Was `androidTarget` + a top-level android { } block. The
+        // application half (applicationId, signing, ABI splits) moved to
+        // :androidApp, which AGP 9 requires: com.android.application can
+        // no longer share a module with Kotlin Multiplatform.
+        namespace = "io.nisfeb.reins"
+        compileSdk = 35
+        minSdk = 26
         compilerOptions { jvmTarget.set(JvmTarget.JVM_17) }
+        // Off by default under this plugin, unlike com.android.library.
+        // Without it no R class is generated and the launcher icon, theme
+        // and notification icon stop resolving.
+        androidResources {
+            enable = true
+        }
     }
     jvm("desktop") {
         compilerOptions { jvmTarget.set(JvmTarget.JVM_17) }
@@ -98,75 +110,20 @@ kover {
 }
 
 // Single source of truth for the app version: gradle.properties, which
-// the release workflow also checks against the v* tag.
-val reinsVersionCode = (property("reins.versionCode") as String).toInt()
-val reinsVersionName = property("reins.versionName") as String
-
-// Release signing: RELEASE_KEYSTORE_PROPS names a properties file with
-// storeFile, storePassword, keyAlias and keyPassword (CI writes one from
-// repo secrets). Without it, release builds stay unsigned.
-val releaseKeystoreProps = System.getenv("RELEASE_KEYSTORE_PROPS")
-    ?.let { file(it) }?.takeIf { it.exists() }
-    ?.let { f -> Properties().apply { f.inputStream().use { load(it) } } }
-
-android {
-    namespace = "io.nisfeb.reins"
-    compileSdk = 35
-
-    defaultConfig {
-        applicationId = "io.nisfeb.reins"
-        minSdk = 26
-        targetSdk = 35
-        versionCode = reinsVersionCode
-        versionName = reinsVersionName
-    }
-
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
-    }
-
-    signingConfigs {
-        releaseKeystoreProps?.let { p ->
-            create("release") {
-                storeFile = file(p.getProperty("storeFile"))
-                storePassword = p.getProperty("storePassword")
-                keyAlias = p.getProperty("keyAlias")
-                keyPassword = p.getProperty("keyPassword")
-            }
-        }
-    }
-
-    // Per-ABI APKs plus a universal one, as talon ships: the universal
-    // APK stays the simple sideload, the splits are smaller downloads.
-    splits {
-        abi {
-            isEnable = true
-            reset()
-            include("arm64-v8a", "armeabi-v7a", "x86_64")
-            isUniversalApk = true
-        }
-    }
-
-    buildTypes {
-        getByName("release") {
-            isMinifyEnabled = false
-            if (releaseKeystoreProps != null) signingConfig = signingConfigs.getByName("release")
-        }
-    }
-
-    lint {
-        // Lint's NonNullableMutableLiveDataDetector crashes on this
-        // Kotlin/compose combo — skip lint on release builds; not
-        // shipping to Play Store.
-        checkReleaseBuilds = false
-        abortOnError = false
-    }
-}
+// the release workflow also checks against the v* tag. :androidApp reads
+// the same values for versionCode/versionName.
+val reinsVersionName = (property("reins.versionName") as String).trim()
 
 compose.desktop {
     application {
         mainClass = "io.nisfeb.reins.MainKt"
+
+        // Since JDK 24 the JVM warns whenever a library loads native code
+        // without leave, and a later JDK refuses: Skia (Skiko) does here.
+        jvmArgs += listOf("--enable-native-access=ALL-UNNAMED")
+        // Compact object headers (JEP 519, JDK 25): 8 bytes off every
+        // object's header, as talon runs with.
+        jvmArgs += listOf("-XX:+UseCompactObjectHeaders")
 
         // Disable the desktop release ProGuard pass. It chokes on OkHttp's
         // optional Android/Conscrypt/BouncyCastle branches (never run on

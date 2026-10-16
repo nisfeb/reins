@@ -9,9 +9,12 @@ cluster.
 It is the human-facing piece of [reins](../docs/superpowers/specs/2026-06-10-reins-design.md):
 client → Eyre → controller ship → ames → host ship → Lick → harness → agent.
 
-Single `composeApp` KMP module: shared Kotlin (`commonMain`) holds the Urbit
-plumbing, wire shapes, API client, store, and all UI; `desktopMain` and
-`androidMain` only supply entry points and a platform session store.
+The `composeApp` KMP module holds everything: shared Kotlin (`commonMain`)
+has the Urbit plumbing, wire shapes, API client, store, and all UI;
+`desktopMain` and `androidMain` only supply entry points and a platform
+session store. `androidApp` is a source-free Android application shell
+(applicationId, signing, ABI splits) around it, because AGP 9 doesn't allow
+`com.android.application` in a Kotlin Multiplatform module.
 
 ## Dev commands
 
@@ -22,19 +25,19 @@ cd client
 export ANDROID_HOME=/home/sneagan/Android/Sdk
 ```
 
-> **JDK note:** the unit/UI tests are configured to run on a full JDK. The
-> `:composeApp:run` desktop task needs a **non-headless** JDK plus a display to
-> render the window. `java-17-openjdk` works here, but if it is headless on
-> your box, point `JAVA_HOME` at the full JDK
-> `/home/sneagan/jdk-install/jdk-17.0.12+7` for `run`.
+> **JDK note:** the build needs **JDK 25** (Gradle 9.8, Kotlin 2.4, AGP 9).
+> Temurin 25 is a full JDK, which the unit/UI tests and the
+> `:composeApp:run` desktop task need (a headless JDK lacks the X11 AWT
+> toolkit). Point `JAVA_HOME` at it, and `REINS_UI_TEST_JDK` too if your
+> default `java` is a headless JDK.
 
 | Task | Command |
 | --- | --- |
-| Run the desktop app | `JAVA_HOME=/home/sneagan/jdk-install/jdk-17.0.12+7 ./gradlew :composeApp:run` |
-| Build a desktop distributable | `JAVA_HOME=/home/sneagan/jdk-install/jdk-17.0.12+7 ./gradlew :composeApp:createDistributable` |
+| Run the desktop app | `./gradlew :composeApp:run` |
+| Build a desktop distributable | `./gradlew :composeApp:createDistributable` |
 | Unit + parser tests | `./gradlew :composeApp:desktopTest` |
-| Coverage gate (80% on client logic) | `./gradlew :composeApp:koverVerify` |
-| Build the Android debug APK | `./gradlew :composeApp:assembleDebug` |
+| Coverage gate (80% on client logic) | `./gradlew :composeApp:koverVerifyDesktop` (plain `koverVerify` also compiles Android and needs `ANDROID_HOME`) |
+| Build the Android debug APK | `./gradlew :androidApp:assembleDebug` |
 
 The UI smoke tests use Compose's desktop UI test runtime, so they need a
 display. On a headless box run them under a virtual framebuffer, e.g.
@@ -63,10 +66,10 @@ at the dev fakezod). On this machine ~zod is `http://localhost:8080`.
 
 ```sh
 # build, then sideload
-./gradlew :composeApp:assembleDebug
-adb install composeApp/build/outputs/apk/debug/composeApp-debug.apk
+./gradlew :androidApp:assembleDebug
+adb install androidApp/build/outputs/apk/debug/androidApp-universal-debug.apk
 # or, with a device/emulator attached:
-./gradlew :composeApp:installDebug
+./gradlew :androidApp:installDebug
 ```
 
 ## Login

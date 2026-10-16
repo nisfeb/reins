@@ -73,7 +73,7 @@ host**, and a ship-side loop periodically prompts each task's assignee.
 
 - An Urbit ship (a fakezod is fine for dev) and its **pier** path.
 - **Node** (for the harness), see [`harness/README.md`](harness/README.md).
-- **JDK 17 + Android SDK** (for the client), see [`client/README.md`](client/README.md).
+- **JDK 25 + Android SDK** (for the client), see [`client/README.md`](client/README.md).
 
 ## Install the `%reins` agent on a ship
 
@@ -139,7 +139,7 @@ cd client
 # desktop (needs a non-headless JDK + display):
 JAVA_HOME=<full-jdk> ./gradlew :composeApp:run
 # Android debug APK:
-ANDROID_HOME=<sdk> ./gradlew :composeApp:assembleDebug
+ANDROID_HOME=<sdk> ./gradlew :androidApp:assembleDebug
 ```
 
 Log in with your ship's URL and `+code`, then browse devices, start sessions, or

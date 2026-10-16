@@ -22,3 +22,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "reins-client"
 include(":composeApp")
+include(":androidApp")
