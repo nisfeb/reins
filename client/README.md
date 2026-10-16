@@ -28,7 +28,8 @@ export ANDROID_HOME=/home/sneagan/Android/Sdk
 > **JDK note:** the build needs **JDK 25** (Gradle 9.8, Kotlin 2.4, AGP 9).
 > Temurin 25 is a full JDK, which the unit/UI tests and the
 > `:composeApp:run` desktop task need (a headless JDK lacks the X11 AWT
-> toolkit). Point `JAVA_HOME` at it, and `REINS_UI_TEST_JDK` too if your
+> toolkit). Point `JAVA_HOME` at it (here `~/jdk-install/jdk-25`, a symlink to
+> the current Temurin 25; the build refuses anything older), and `REINS_UI_TEST_JDK` too if your
 > default `java` is a headless JDK.
 
 | Task | Command |

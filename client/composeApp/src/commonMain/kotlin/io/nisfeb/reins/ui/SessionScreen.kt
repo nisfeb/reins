@@ -403,28 +403,34 @@ fun SessionScreen(
     // the view's own scrollToItem/scrollBy never does. Only a user scroll
     // that settles away from the bottom unpins the view.
     var userScrolled by remember { mutableStateOf(false) }
+    // A settled scroll, applied once: the user's mark is spent on it.
+    fun settle() {
+        val atEnd = !listState.canScrollForward
+        val e = if (userScrolled) FollowEvent.UserScrollSettled(atEnd) else FollowEvent.AutoScrollSettled(atEnd)
+        userScrolled = false
+        following = followAfter(following, e)
+        if (following) pill = false
+    }
     val userScroll = remember {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 if (available != Offset.Zero) userScrolled = true
                 return Offset.Zero
             }
-            // every drag ends in a fling, even one that never moved the list:
-            // with no scroll left to settle, the mark must not outlive it
+            // every drag ends in a fling, even one that never moved the list.
+            // With the scroll already at rest, settle it here: the collector
+            // below may see the rest before or after this, so it cannot be
+            // left to clear the mark (it would read a user scroll as the
+            // view's own, and never unpin).
             override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                if (!listState.isScrollInProgress) userScrolled = false
+                if (!listState.isScrollInProgress && userScrolled) settle()
                 return Velocity.Zero
             }
         }
     }
     LaunchedEffect(listState) {
         snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
-            if (scrolling) return@collect
-            val atEnd = !listState.canScrollForward
-            val e = if (userScrolled) FollowEvent.UserScrollSettled(atEnd) else FollowEvent.AutoScrollSettled(atEnd)
-            userScrolled = false
-            following = followAfter(following, e)
-            if (following) pill = false
+            if (!scrolling) settle()
         }
     }
     // While following, a resize (keyboard up or down, rotation, the composer

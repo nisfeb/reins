@@ -4,6 +4,7 @@ node_modules/
 client/.gradle/
 client/build/
 client/composeApp/build/
+client/androidApp/build/
 client/local.properties
 .superpowers/
 

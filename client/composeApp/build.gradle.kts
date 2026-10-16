@@ -76,7 +76,7 @@ kotlin {
 // rather than silently — they are not skipped.
 tasks.withType<Test>().configureEach {
     val fullJdk = System.getenv("REINS_UI_TEST_JDK")
-        ?: listOf("/home/sneagan/jdk-install/jdk-17.0.12+7")
+        ?: listOf(System.getProperty("user.home") + "/jdk-install/jdk-25")
             .firstOrNull { file("$it/lib/libawt_xawt.so").exists() }
     if (fullJdk != null && file("$fullJdk/bin/java").exists()) {
         executable = "$fullJdk/bin/java"

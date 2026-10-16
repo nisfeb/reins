@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # install-desktop.sh: build the desktop app and install it at ~/.local/share/reins-client
 set -euo pipefail
-export JAVA_HOME="${JAVA_HOME:-$HOME/jdk-install/jdk-17.0.12+7}"
+export JAVA_HOME="${JAVA_HOME:-$HOME/jdk-install/jdk-25}"
 cd "$(dirname "$0")/../client"
 ./gradlew -q :composeApp:createDistributable
 want=$(sed -n 's/^reins.versionName=//p' gradle.properties)
