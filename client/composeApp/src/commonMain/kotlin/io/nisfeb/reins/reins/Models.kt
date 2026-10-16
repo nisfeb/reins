@@ -171,12 +171,14 @@ sealed interface OutputContent {
         val diff: String? = null, val diffTruncated: Boolean = false,
     ) : OutputContent
     /**
-     * A subagent's state, `{"subagent":{id,type,description,status,activity,tokens?,durationMs?,summary?}}`:
+     * A subagent's state, `{"subagent":{id,type,description,status,activity,startedAt?,tokens?,durationMs?,summary?}}`:
      * sent on start, as it works and on finish; [status] is running, done, failed or stopped.
+     * [startedAt] is when its task started on the host (epoch ms); null from an older harness.
      */
     data class Subagent(
         val id: String, val type: String, val description: String, val status: String, val activity: String,
         val tokens: Long? = null, val durationMs: Long? = null, val summary: String? = null,
+        val startedAt: Long? = null,
     ) : OutputContent
     /** A note from the harness about the session itself, `{"note":"..."}` (e.g. resumed after a restart). */
     /** [action]: what the note offers, e.g. "override-cap" on a turn refused over a cost cap. */

@@ -791,8 +791,10 @@ fun SessionScreen(
             val alive = agents.isNotEmpty() || working
             val tick = rememberTicker(alive, clock)
             val frame = rememberSpinnerFrame(alive)
-            val agentSeen = remember { mutableMapOf<String, Long>() }
-            val agentStarts = agents.associate { a -> a.id to agentSeen.getOrPut(a.id) { subagentStart(clock(), a.durationMs) } }
+            // the host's start time when it says; else first sight here, kept
+            // across rebuilds of this screen (a tab switch) so it never restarts
+            val agentSeen = androidx.compose.runtime.saveable.rememberSaveable { HashMap<String, Long>() }
+            val agentStarts = agents.associate { a -> a.id to subagentStartOf(a, agentSeen, clock()) }
             // while it works, a Stop control to interrupt the turn + its subagents
             if (alive && onStop != null) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 Box(Modifier.weight(1f)) { AgentsStrip(agents, agentStarts, tick, frame) }

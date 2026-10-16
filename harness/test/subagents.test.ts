@@ -41,10 +41,16 @@ test('a subagent shows as start, activity and finish blocks, never its own strea
     { type: 'system', subtype: 'task_notification', task_id: 'a1', tool_use_id: 'tu1', status: 'completed',
       output_file: '/x', summary: 'Found it in parser.ts', usage: { total_tokens: 1234, tool_uses: 3, duration_ms: 72000 } },
   ]);
+  const t0 = Date.now();
   const subs = outs.filter(o => o.subagent).map(o => o.subagent);
-  assert.deepEqual(subs[0], { id: 'a1', type: 'Explore', description: 'Find the bug', status: 'running', activity: '' });
+  // every block carries when the task started here, the same each time, so a
+  // client's timer counts from it rather than from when it looked
+  const startedAt = subs[0].startedAt;
+  assert.ok(typeof startedAt === 'number' && startedAt <= t0 && t0 - startedAt < 10_000, String(startedAt));
+  assert.ok(subs.every(x => x.startedAt === startedAt));
+  assert.deepEqual(subs[0], { id: 'a1', type: 'Explore', description: 'Find the bug', status: 'running', activity: '', startedAt });
   assert.deepEqual(subs.at(-1), { id: 'a1', type: 'Explore', description: 'Find the bug', status: 'done',
-    activity: 'Grep TODO', tokens: 1234, durationMs: 72000, summary: 'Found it in parser.ts' });
+    activity: 'Grep TODO', tokens: 1234, durationMs: 72000, summary: 'Found it in parser.ts', startedAt });
   // the subagent's text, tool call and result never reach the log
   assert.ok(!outs.some(o => o.text));
   assert.ok(!outs.some(o => o.tool?.id === 's1' || o.toolResult?.id === 's1'));

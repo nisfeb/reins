@@ -7,6 +7,9 @@ type Status = 'running' | 'done' | 'failed' | 'stopped';
 interface Sub {
   id: string; type: string; description: string; status: Status; activity: string;
   tokens?: number; durationMs?: number; summary?: string;
+  // when its task started here (epoch ms): a client's timer counts from it,
+  // so reopening the session never restarts the count
+  startedAt: number;
   toolUseId?: string; lastEmit: number; timer: NodeJS.Timeout | null; summarized: boolean; lastSent: string;
 }
 
@@ -72,7 +75,7 @@ export class Subagents {
   private started(m: any): void {
     if (m.skip_transcript || this.subs.has(m.task_id)) return;
     const sub: Sub = { id: String(m.task_id), type: String(m.subagent_type ?? m.task_type ?? 'agent'),
-      description: String(m.description ?? ''), status: 'running', activity: '',
+      description: String(m.description ?? ''), status: 'running', activity: '', startedAt: Date.now(),
       ...(typeof m.tool_use_id === 'string' ? { toolUseId: m.tool_use_id } : {}),
       lastEmit: 0, timer: null, summarized: false, lastSent: '' };
     this.subs.set(sub.id, sub);
@@ -123,8 +126,8 @@ export class Subagents {
   // send the current state, unless it is what was last sent
   private now(sub: Sub): void {
     if (sub.timer) { clearTimeout(sub.timer); sub.timer = null; }
-    const { id, type, description, status, activity, tokens, durationMs, summary } = sub;
-    const payload = JSON.stringify({ subagent: { id, type, description, status, activity,
+    const { id, type, description, status, activity, tokens, durationMs, summary, startedAt } = sub;
+    const payload = JSON.stringify({ subagent: { id, type, description, status, activity, startedAt,
       ...(tokens !== undefined ? { tokens } : {}), ...(durationMs !== undefined ? { durationMs } : {}),
       ...(summary !== undefined ? { summary } : {}) } });
     if (payload === sub.lastSent) return;

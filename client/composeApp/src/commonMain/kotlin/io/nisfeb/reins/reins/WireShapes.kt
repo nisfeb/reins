@@ -256,7 +256,7 @@ private fun parseOutputContent(content: String): OutputContent {
         val id = a["id"].asStr(); val status = a["status"].asStr()
         if (id != null && status != null) return OutputContent.Subagent(
             id, a["type"].asStr() ?: "agent", a["description"].asStr() ?: "", status, a["activity"].asStr() ?: "",
-            a["tokens"].asLong(), a["durationMs"].asLong(), a["summary"].asStr(),
+            a["tokens"].asLong(), a["durationMs"].asLong(), a["summary"].asStr(), a["startedAt"].asLong(),
         )
     }
     (o["usage"] as? JsonObject)?.let { u ->

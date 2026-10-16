@@ -15,6 +15,7 @@ import io.nisfeb.reins.ui.fmtElapsed
 import io.nisfeb.reins.ui.inFlightTurn
 import io.nisfeb.reins.ui.showActivity
 import io.nisfeb.reins.ui.subagentStart
+import io.nisfeb.reins.ui.subagentStartOf
 import io.nisfeb.reins.ui.workingTimes
 import org.junit.Rule
 import org.junit.Test
@@ -115,4 +116,46 @@ class ActivityTest {
         // knowing nothing at all, the screen's opening is all there is
         assertEquals(9_000L, workingTimes(null, null, null, null, opened = 9_000).turnStartAt)
     }
+
+    @Test
+    fun aSubagentsStartIsTheHostsWhenItSaysElseFirstSightKept() {
+        val seen = HashMap<String, Long>()
+        val withStart = OutputContent.Subagent("a1", "general", "dig", "running", "", durationMs = 5_000, startedAt = 1_000)
+        assertEquals(1_000L, subagentStartOf(withStart, seen, now = 99_000))
+        assertTrue(seen.isEmpty())                                   // nothing to remember
+        val old = OutputContent.Subagent("a2", "general", "dig", "running", "", durationMs = 5_000)
+        assertEquals(95_000L, subagentStartOf(old, seen, now = 100_000))
+        // asked again later (the screen built again): the first answer stands
+        assertEquals(95_000L, subagentStartOf(old.copy(durationMs = 40_000), seen, now = 200_000))
+    }
+
+    @Test
+    fun theStartedAtFieldParses() {
+        val content = """{"subagent":{"id":"a1","type":"Explore","description":"d","status":"running","activity":"","startedAt":1792182648026}}"""
+        val e = io.nisfeb.reins.reins.parseEvent(kotlinx.serialization.json.buildJsonObject {
+            put("type", kotlinx.serialization.json.JsonPrimitive("output")); put("content", kotlinx.serialization.json.JsonPrimitive(content))
+        })
+        assertEquals(1792182648026L, ((e as SessionEvent.Output).content as OutputContent.Subagent).startedAt)
+    }
+
+    @Test
+    fun aSubagentsTimerCountsFromTheHostsStartNotFromWhenTheScreenOpened() = runComposeUiTest {
+        mainClock.autoAdvance = false
+        val now0 = mainClock.currentTime
+        // it started on the host 90 s before this screen first opens
+        val state = SessionUiState(status = "running", log = listOf(0L to user("go"),
+            1L to SessionEvent.Output(OutputContent.Subagent("a1", "general", "dig", "running", "reading", startedAt = now0 - 90_000))))
+        var shown by mutableStateOf(true)
+        setContent {
+            if (shown) SessionScreen(title = "t", state = state, onSend = {}, onAnswerPermission = { _, _ -> },
+                onEnd = {}, onBack = {}, clock = { mainClock.currentTime })
+        }
+        mainClock.advanceTimeByFrame()
+        onNodeWithText("dig · reading · 1:30", substring = true).assertExists()
+        // switched away for 20 s and back: a fresh screen, the count goes on
+        shown = false; mainClock.advanceTimeBy(20_000)
+        shown = true; mainClock.advanceTimeByFrame(); mainClock.advanceTimeByFrame()
+        onNodeWithText("dig · reading · 1:50", substring = true).assertExists()
+    }
 }
+

@@ -35,6 +35,15 @@ fun fmtElapsed(ms: Long): String {
  */
 fun subagentStart(seenAt: Long, durationMs: Long?): Long = seenAt - (durationMs ?: 0L)
 
+/**
+ * A running subagent's start for its timer: when its task started on the
+ * host, as the harness says ([OutputContent.Subagent.startedAt]); else the
+ * first sight here ([seen], kept across rebuilds of the screen), worked out
+ * once by [subagentStart] and remembered in [seen].
+ */
+fun subagentStartOf(a: OutputContent.Subagent, seen: MutableMap<String, Long>, now: Long): Long =
+    a.startedAt ?: seen.getOrPut(a.id) { subagentStart(now, a.durationMs) }
+
 /** The seq of the user turn still in flight (sent, its turn not yet ended), if any. */
 fun inFlightTurn(log: List<Pair<Long, SessionEvent>>): Long? {
     for ((seq, e) in log.asReversed()) {
