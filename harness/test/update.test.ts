@@ -94,6 +94,27 @@ test('up to date but stale, when idle: waits for working sessions, then restarts
   assert.match(waits[0] ?? '', /^update merged; waiting for 1 working session.*running abc1234/);
 });
 
+test('up to date but stale with node_modules gone: npm ci before the restart', async () => {
+  const r = repos();
+  rmSync(join(r.harnessDir, 'node_modules'), { recursive: true });
+  const calls: string[] = [];
+  const run: Run = (cmd, args, o) => { if (cmd === 'npm') { calls.push(args.join(' ')); return Promise.resolve({ stdout: '', stderr: '' }); } return runFile(cmd, args, o); };
+  const { lines, d } = deps(r, { run, running: 'abc1234' });
+  const res = await updateHarness('plain', d);
+  assert.equal(res.restart, true, res.detail);
+  assert.deepEqual(calls, ['ci']);
+  assert.ok(lines.some(l => /node_modules missing/.test(l)));
+  // npm failing or missing: no restart onto a harness that cannot load
+  const failing: Run = (cmd, args, o) => cmd === 'npm' ? Promise.reject(new Error('ERESOLVE')) : runFile(cmd, args, o);
+  const bad = await updateHarness('plain', deps(r, { run: failing, running: 'abc1234' }).d);
+  assert.equal(bad.restart, false);
+  assert.match(bad.detail, /npm ci failed.*not restarted/);
+  const gone: Run = (cmd, args, o) => cmd === 'npm' ? Promise.reject(Object.assign(new Error('spawn npm'), { code: 'ENOENT' })) : runFile(cmd, args, o);
+  const none = await updateHarness('plain', deps(r, { run: gone, running: 'abc1234' }).d);
+  assert.equal(none.restart, false);
+  assert.match(none.detail, /npm missing/);
+});
+
 test('a merge that takes node_modules away reinstalls it', async () => {
   const r = repos();
   commit(r.dev, 'harness/src.ts', 'b\n', 'three');

@@ -79,6 +79,17 @@ export async function updateHarness(mode: UpdateMode, d: UpdateDeps): Promise<Up
       }
       const stale = `checkout at ${short(old)}, but running ${short(d.running)}`;
       say(`${stale}; restart pending`);
+      // the restart loads node_modules, which may be gone as after a merge
+      if (!depsWhole(d.harnessDir)) {
+        say('node_modules missing: npm ci');
+        try {
+          await run('npm', ['ci'], { cwd: d.harnessDir, timeout: 600_000 });
+        } catch (e: any) {
+          if (e?.code === 'ENOENT') return fail(`${stale}; node_modules missing and npm missing, not restarted`);
+          return fail(`npm ci failed (${String(e?.stderr || e?.message || e).trim().split('\n')[0]}): ` +
+            `${stale}, not restarted; run npm ci in ${d.harnessDir}`);
+        }
+      }
       if (mode !== 'force' && d.busy() > 0) {
         const waited = await waitIdle(d, mode === 'idle' ? (d.giveUpMs ?? GIVE_UP_MS) : null,
           // worded as a merged update's wait, which the app knows as pending
