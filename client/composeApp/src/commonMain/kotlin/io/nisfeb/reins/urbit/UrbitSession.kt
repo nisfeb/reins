@@ -20,7 +20,7 @@ import java.util.concurrent.ConcurrentHashMap
  * Not thread-safe across login/logout, but concurrent channel use is fine.
  */
 class UrbitSession(
-    parentClient: OkHttpClient,
+    private val parentClient: OkHttpClient,
     private val store: SessionStore,
 ) {
 
@@ -96,10 +96,36 @@ class UrbitSession(
      */
     fun logout() {
         val s = shipName
+        val url = baseUrl
+        val cookies = url?.let { cookieJar.loadForRequest(it) }.orEmpty()
         baseUrl = null
         shipName = null
         cookieJar.clear()
         if (s != null) store.remove(s) else store.clearAll()
+        if (url != null && cookies.isNotEmpty()) endOnShip(url, cookies)
+    }
+
+    /**
+     * Ask the ship to end the session (and with it every channel it holds)
+     * by POSTing `/~/logout` with the cookie being dropped, so the login
+     * does not stay live there. Best-effort and off the caller's thread;
+     * it goes through a client with no cookie jar, so a new login to the
+     * same ship meanwhile is never the one ended.
+     */
+    private fun endOnShip(url: HttpUrl, cookies: List<Cookie>) {
+        val client = parentClient.newBuilder()
+            .followRedirects(false) // Eyre answers with a 303 to the login page
+            .callTimeout(LOGOUT_TIMEOUT_SECS, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+        val request = Request.Builder()
+            .url(url.newBuilder().addPathSegments("~/logout").build())
+            .header("Cookie", cookies.joinToString("; ") { "${it.name}=${it.value}" })
+            .post(FormBody.Builder().build())
+            .build()
+        client.newCall(request).enqueue(object : okhttp3.Callback {
+            override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {}
+            override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) { response.close() }
+        })
     }
 
     /**
@@ -146,6 +172,10 @@ class UrbitSession(
 
     /** Our patp in wire form, e.g. "~mister-botter-dozzod-nisfeb". */
     val ourPatp: String get() = shipName ?: error("not logged in")
+
+    private companion object {
+        const val LOGOUT_TIMEOUT_SECS = 10L
+    }
 }
 
 /**

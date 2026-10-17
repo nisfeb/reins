@@ -83,4 +83,20 @@ class UrbitSessionTest {
         assertEquals("~nec", session.ourPatp)
         assertEquals("~zod", store.activeShip())
     }
+
+    // Logging out ends the session on the ship too, not only here.
+    @Test fun logoutPostsToTheShip() {
+        server.enqueue(MockResponse().setResponseCode(303).addHeader("location", "/~/login"))
+        val store = FakeSessionStore()
+        val base = server.url("/").toString().trimEnd('/')
+        store.save(io.nisfeb.reins.urbit.SavedSession(base, "~zod", "urbauth-~zod", "0v1.abc", server.hostName))
+        val session = UrbitSession(OkHttpClient(), store)
+        session.tryRestore()
+        session.logout()
+        val req = server.takeRequest(5, java.util.concurrent.TimeUnit.SECONDS)!!
+        assertEquals("POST", req.method)
+        assertEquals("/~/logout", req.path)
+        assertEquals("urbauth-~zod=0v1.abc", req.getHeader("Cookie"))
+        assertEquals(null, store.activeShip())
+    }
 }
