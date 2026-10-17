@@ -195,7 +195,7 @@ fun DevicesScreen(
                 // rail gear: a plain back header, with only the desktop-unique actions
                 // (Alerts/Backups/Reports and the update link) left in the overflow.
                 TopAppBar(
-                    title = { Text("Devices") },
+                    title = { Text("Machines") },
                     navigationIcon = { BackIcon(onBack) },
                     modifier = Modifier.testTag("homeTopBar"),
                     actions = {
@@ -330,7 +330,7 @@ fun DevicesScreen(
             }
             TabRow(selectedTabIndex = tab) {
                 Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Sessions (${sessions.size})") })
-                Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Devices (${devices.size})") })
+                Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Machines (${devices.size})") })
             }
             if (tab == 0) {
                 SessionsList(sessions, onOpenSession, onClearSession, onClearFinished, onRestartSession)
@@ -418,7 +418,7 @@ private fun MachinesPanel(
         // none in the cluster yet: say so, and how to add one, rather than a blank list
         if (devices.isEmpty()) item {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 24.dp)) {
-                Text("No other devices yet", style = MaterialTheme.typography.titleSmall)
+                Text("No other machines yet", style = MaterialTheme.typography.titleSmall)
                 Text(
                     "Add one by its ship name above. The ship needs the %reins desk and its harness running, " +
                         "and must allow this ship.",

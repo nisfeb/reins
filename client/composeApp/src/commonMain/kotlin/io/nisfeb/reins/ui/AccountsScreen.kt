@@ -147,7 +147,7 @@ private fun MachineLoginRow(
             Text("Logged out", style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.error)
         } else {
-            Text("logged in ✓", style = MaterialTheme.typography.labelSmall,
+            Text("Logged in ✓", style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.primary)
         }
         // always offered: "logged in" is the best guess (a stored login can

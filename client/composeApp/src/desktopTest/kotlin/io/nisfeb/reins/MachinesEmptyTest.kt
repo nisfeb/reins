@@ -22,12 +22,12 @@ class MachinesEmptyTest {
     @Test
     fun noDevicesShowsTheEmptyState() = runComposeUiTest {
         setContent { screen(emptyList())() }
-        onNodeWithText("No other devices yet").assertIsDisplayed()
+        onNodeWithText("No other machines yet").assertIsDisplayed()
     }
 
     @Test
     fun aDeviceHidesIt() = runComposeUiTest {
         setContent { screen(listOf(Device("~nec", online = true, harness = "up")))() }
-        onNodeWithText("No other devices yet").assertDoesNotExist()
+        onNodeWithText("No other machines yet").assertDoesNotExist()
     }
 }

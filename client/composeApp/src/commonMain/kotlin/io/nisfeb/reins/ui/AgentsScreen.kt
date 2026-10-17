@@ -72,7 +72,7 @@ fun AgentsScreen(
         Column(modifier = Modifier.fillMaxSize().padding(padding).imeAbove(padding)) {
             if (agents == null) {
                 Text(
-                    "No agent inventory for this device yet. The harness reports " +
+                    "No agent inventory for this machine yet. The harness reports " +
                         "up/down only for remote ships, or the inventory hasn't arrived. " +
                         "Pull to refresh.",
                     style = MaterialTheme.typography.bodyMedium,

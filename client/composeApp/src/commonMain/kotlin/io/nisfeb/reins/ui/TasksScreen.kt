@@ -401,7 +401,7 @@ private fun AddTaskForm(
         Field(item, { item = it }, "item", Modifier.fillMaxWidth())
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
             Picker(
-                label = "device",
+                label = "machine",
                 selected = device,
                 options = deviceOptions,
                 modifier = Modifier.weight(1f),

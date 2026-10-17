@@ -109,7 +109,7 @@ class LoginTest {
         }
         // the global chip is OK, the machine line shows logged in, nothing says logged out
         onNodeWithText("OK").assertExists()
-        onNodeWithText("logged in ✓").assertExists()
+        onNodeWithText("Logged in ✓").assertExists()
         onNodeWithText("Logged out").assertDoesNotExist()
     }
 
@@ -126,7 +126,7 @@ class LoginTest {
         }
         // the account appears once; each machine gets its own login line
         onNodeWithText("work").assertExists()
-        onNodeWithText("logged in ✓").assertExists()
+        onNodeWithText("Logged in ✓").assertExists()
         onNodeWithText("Logged out").assertExists()
     }
 
@@ -170,7 +170,7 @@ class LoginTest {
             )
         }
         // the app may be wrong about "logged in" (an expired login): the action is there anyway
-        onNodeWithText("logged in ✓").assertExists()
+        onNodeWithText("Logged in ✓").assertExists()
         onNodeWithText("Log in again…").performClick()
         onNodeWithText("Setup token").performTextInput("tok")
         onNodeWithText("Log in").performClick()

@@ -49,8 +49,8 @@ class HomeTopBarTest {
         }
         fun settle() = repeat(60) { mainClock.advanceTimeByFrame() }
         // Desktop overlay (isDesktopWorkspace=true here): a Back arrow leaves to the
-        // workspace, the title reads "Devices", and the rail-duplicate actions are gone.
-        onNodeWithText("Devices").assertIsDisplayed()
+        // workspace, the title reads "Machines", and the rail-duplicate actions are gone.
+        onNodeWithText("Machines").assertIsDisplayed()
         onNodeWithContentDescription("Back").assertIsDisplayed()
         onNodeWithContentDescription("Settings").assertIsDisplayed()
         onNodeWithContentDescription("reins").assertDoesNotExist()
