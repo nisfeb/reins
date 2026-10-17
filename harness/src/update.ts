@@ -63,6 +63,15 @@ export async function updateHarness(mode: UpdateMode, d: UpdateDeps): Promise<Up
     return null;
   };
 
+  // whether harness/package-lock.json differs between two commits; null
+  // when either can't be resolved (a running sha this checkout lacks)
+  const lock = relative(d.checkout, `${d.harnessDir}/package-lock.json`);
+  const lockDiffers = async (a: string, b: string): Promise<boolean | null> => {
+    try { await git(['diff', '--quiet', a, b, '--', lock]); return false; }
+    catch (e: any) { return e?.code === 1 ? true : null; }
+  };
+  const runningIs = (sha: string) => !d.running || sha.startsWith(d.running) || d.running.startsWith(sha);
+
   try {
     const bad = await unfit();
     if (bad) return fail(bad);
@@ -74,18 +83,21 @@ export async function updateHarness(mode: UpdateMode, d: UpdateDeps): Promise<Up
       // the checkout can be current while this process still runs older
       // code: an earlier update merged and was never restarted, or the
       // checkout was moved by hand. Restart onto it then, else nothing to do.
-      if (!d.running || old.startsWith(d.running) || d.running.startsWith(old)) {
+      if (!d.running || runningIs(old)) {
         return { ok: true, restart: false, detail: `already up to date at ${short(old)}` };
       }
       const stale = `checkout at ${short(old)}, but running ${short(d.running)}`;
       say(`${stale}; restart pending`);
-      // the restart loads node_modules, which may be gone as after a merge
-      if (!depsWhole(d.harnessDir)) {
-        say('node_modules missing: npm ci');
+      // the restart loads node_modules, which may be gone as after a merge,
+      // or installed for the lockfile of the code running now
+      const gone = !depsWhole(d.harnessDir);
+      if (gone || await lockDiffers(d.running, old)) {
+        const why = gone ? 'node_modules missing' : 'dependencies changed since the running code';
+        say(`${why}: npm ci`);
         try {
           await run('npm', ['ci'], { cwd: d.harnessDir, timeout: 600_000 });
         } catch (e: any) {
-          if (e?.code === 'ENOENT') return fail(`${stale}; node_modules missing and npm missing, not restarted`);
+          if (e?.code === 'ENOENT') return fail(`${stale}; ${why} and npm missing, not restarted`);
           return fail(`npm ci failed (${errLine(e)}): ` +
             `${stale}, not restarted; run npm ci in ${d.harnessDir}`);
         }
@@ -102,10 +114,11 @@ export async function updateHarness(mode: UpdateMode, d: UpdateDeps): Promise<Up
     try { await git(['merge-base', '--is-ancestor', 'HEAD', 'origin/master']); }
     catch { return fail(`origin/master (${short(target)}) is not a fast-forward of ${short(old)}; refused`); }
 
-    const lock = relative(d.checkout, `${d.harnessDir}/package-lock.json`);
-    let lockChanged = false;
-    try { await git(['diff', '--quiet', old, target, '--', lock]); }
-    catch (e: any) { if (e?.code === 1) lockChanged = true; else throw e; }
+    // node_modules was installed for the running code, which may predate
+    // the checkout (an update merged and never restarted)
+    let lockChanged = await lockDiffers(old, target);
+    if (lockChanged === null) throw new Error(`cannot compare ${lock} between ${short(old)} and ${short(target)}`);
+    if (!lockChanged && d.running && !runningIs(old)) lockChanged = await lockDiffers(d.running, target) === true;
 
     // decide on npm before touching the checkout: no npm, no merge
     if (lockChanged) {

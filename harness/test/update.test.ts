@@ -115,6 +115,45 @@ test('up to date but stale with node_modules gone: npm ci before the restart', a
   assert.match(none.detail, /npm missing/);
 });
 
+test('up to date but stale with a lockfile changed since the running code: npm ci before the restart', async () => {
+  const r = repos();
+  const running = git(r.checkout, 'rev-parse', '--short', 'HEAD');
+  commit(r.dev, 'harness/package-lock.json', '{"v":2}\n', 'deps');
+  git(r.dev, 'push', '-q', 'origin', 'master');
+  git(r.checkout, 'pull', '-q', '--ff-only', 'origin', 'master');   // merged, never restarted
+  const calls: string[] = [];
+  const run: Run = (cmd, args, o) => { if (cmd === 'npm') { calls.push(args.join(' ')); return Promise.resolve({ stdout: '', stderr: '' }); } return runFile(cmd, args, o); };
+  const { lines, d } = deps(r, { run, running });
+  const res = await updateHarness('plain', d);
+  assert.equal(res.restart, true, res.detail);
+  assert.deepEqual(calls, ['ci']);
+  assert.ok(lines.some(l => /dependencies changed/.test(l)));
+  // the same lockfile as the running code: no npm
+  commit(r.dev, 'harness/src.ts', 'b\n', 'three');
+  git(r.dev, 'push', '-q', 'origin', 'master');
+  const mid = git(r.checkout, 'rev-parse', 'HEAD');
+  git(r.checkout, 'pull', '-q', '--ff-only', 'origin', 'master');
+  calls.length = 0;
+  const same = await updateHarness('plain', deps(r, { run, running: mid }).d);
+  assert.equal(same.restart, true, same.detail);
+  assert.deepEqual(calls, []);
+});
+
+test('a merge runs npm ci when the lockfile changed since the running code, though not since HEAD', async () => {
+  const r = repos();
+  const running = git(r.checkout, 'rev-parse', 'HEAD');
+  commit(r.dev, 'harness/package-lock.json', '{"v":2}\n', 'deps');
+  git(r.dev, 'push', '-q', 'origin', 'master');
+  git(r.checkout, 'pull', '-q', '--ff-only', 'origin', 'master');   // merged, never restarted
+  commit(r.dev, 'harness/src.ts', 'b\n', 'three');
+  git(r.dev, 'push', '-q', 'origin', 'master');
+  const calls: string[] = [];
+  const run: Run = async (cmd, args, o) => { if (cmd === 'npm') { calls.push(args.join(' ')); return { stdout: '10.0.0\n' }; } return runFile(cmd, args, o); };
+  const res = await updateHarness('plain', deps(r, { run, running }).d);
+  assert.equal(res.restart, true, res.detail);
+  assert.ok(calls.includes('ci'), calls.join(','));
+});
+
 test('a merge that takes node_modules away reinstalls it', async () => {
   const r = repos();
   commit(r.dev, 'harness/src.ts', 'b\n', 'three');
