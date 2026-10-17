@@ -10,11 +10,13 @@ import { EchoDriver } from './drivers/echo.js';
 import { loadConfig, DEFAULT_PATH } from './config.js';
 import type { Driver } from './driver.js';
 import { useEnvProxy } from './login.js';
+import { tokensBeside } from './tokens.js';
 
 // before any request: Node's fetch heeds HTTPS_PROXY only when told to
 useEnvProxy();
 
 const cfg = loadConfig(process.env.REINS_CONFIG);
+const cfgPath = process.env.REINS_CONFIG ?? DEFAULT_PATH;
 const pier = process.env.REINS_PIER ?? cfg.pier;
 const sockPath = process.env.REINS_SOCKET
   ?? (pier ? `${pier}/.urb/dev/reins/reins.sock` : null);
@@ -31,13 +33,13 @@ for (const name of wanted) {
     const { CapTracker } = await import('./caps.js');
     // cost caps, with the day's spend kept beside the config; always made,
     // so caps set later from the app's harness settings apply at once
-    caps = new CapTracker(cfg.claudeCaps ?? {}, join(dirname(process.env.REINS_CONFIG ?? DEFAULT_PATH), 'claude-spend.json'));
-    claude = new ClaudeCodeDriver(cfg.accounts, undefined, caps);
+    caps = new CapTracker(cfg.claudeCaps ?? {}, join(dirname(cfgPath), 'claude-spend.json'));
+    // the account tokens a login request stores beside harness.json
+    claude = new ClaudeCodeDriver(cfg.accounts, undefined, caps, tokensBeside(cfgPath));
     drivers.push(claude);
   } else console.error(`unknown driver ${name}, skipping`);
 }
 
-const cfgPath = process.env.REINS_CONFIG ?? DEFAULT_PATH;
 // running Claude sessions are kept here across a restart (or a crash)
 const harness = new Harness(sockPath, drivers, { cfg, cfgPath, pier, stateFile: join(dirname(cfgPath), 'harness-sessions.json'), legacyStateFile: join(dirname(cfgPath), 'sessions.json'), caps, worktrees: {} });
 // the line-mode shell, only when this machine opts in

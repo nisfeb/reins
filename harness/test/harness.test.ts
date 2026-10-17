@@ -664,3 +664,29 @@ test('a git report that lands after its session ended is dropped, not sent as ru
       'no running git status after the terminal one');
   } finally { release(); await harness.stop(); await ship.close(); }
 });
+
+test('a login stored beside a custom harness.json is the token sessions and login checks read', async () => {
+  const { waitFor } = await import('./wait.js');
+  const { ClaudeCodeDriver } = await import('../src/drivers/claude-code.js');
+  const { tokensBeside, tokenPath } = await import('../src/tokens.js');
+  const cfgDir = mkdtempSync(join(tmpdir(), 'reins-h-tokpath-'));
+  const cfgPath = join(cfgDir, 'custom.json');
+  assert.notEqual(tokenPath(cfgPath), tokenPath());
+  const accounts = [{ id: 'work', configDir: cfgDir }];
+  const cfg = { ...loadConfig('/nonexistent'), accounts };
+  const looked: Array<string | undefined> = [];
+  const claude = new ClaudeCodeDriver(accounts, (() => {}) as any, null, tokensBeside(cfgPath),
+    async (_dir, token) => { looked.push(token); return { loggedIn: !!token, email: null }; });
+  const ship = new FakeShip();
+  await ship.listen();
+  const harness = new Harness(ship.sockPath, [claude], { reconnectMs: 50, cfg, cfgPath, loginFn: fakeLogin(true) });
+  harness.onLogin = () => void claude.refreshLogins();
+  try {
+    await harness.start();
+    await waitFor(() => events(ship).some(e => e.type === 'hello'));
+    ship.sendReq('r1', { action: 'login', account: 'work', token: 'sk-ant-oat-custom' } as any);
+    await waitFor(() => looked.length > 0, 5_000, 'a login check');
+    assert.deepEqual(looked, ['sk-ant-oat-custom']);
+    assert.deepEqual(loadTokens(join(cfgDir, 'account-tokens.json')), { work: 'sk-ant-oat-custom' });
+  } finally { await harness.stop(); await ship.close(); }
+});

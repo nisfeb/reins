@@ -41,6 +41,14 @@ export function tokenFor(account: string, path: string = tokenPath()): string | 
   return loadTokens(path)[account] || undefined;
 }
 
+// The lookup of a harness whose harness.json is [cfgPath] (REINS_CONFIG):
+// the tokens beside it, where a login request stores them, so sessions and
+// login checks read the same file the login wrote.
+export function tokensBeside(cfgPath: string): (account: string) => string | undefined {
+  const path = tokenPath(cfgPath);
+  return account => tokenFor(account, path);
+}
+
 // Store [token] for [account], creating the file at mode 0600 if absent and
 // keeping every other account's token. Written to a temp file beside it,
 // synced and renamed over, so a crash leaves the old file or the new one.
