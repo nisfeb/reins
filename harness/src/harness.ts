@@ -512,17 +512,28 @@ export class Harness {
 
   // F2: record the cwd HEAD sha at session start so commits made during the
   // session can be counted later. Fire-and-forget; a non-git cwd leaves it
-  // unset and commits stay 0.
+  // unset and commits stay 0. A kept session keeps both snapshots, so a
+  // resume counts from when it really began, not from the restart (a record
+  // from an older harness has none: snapshot now, as for a new session).
   private recordGitStart(key: string): void {
     const live = this.sessions.get(key);
     if (!live?.cwd) return;
-    void gitHeadSha(live.cwd).then(sha => {
+    const kept = this.kept.get(key);
+    if (kept?.gitStart) live.gitStart = kept.gitStart;
+    else void gitHeadSha(live.cwd).then(sha => {
       const here = this.sessions.get(key);
-      if (here && sha) here.gitStart = sha;
+      if (here && sha) {
+        here.gitStart = sha;
+        this.kept.update(key, k => { k.gitStart = sha; });
+      }
     });
-    if (this.worktrees) void listWorktrees(live.cwd, this.worktrees.run).then(ws => {
+    if (kept?.worktreesAtStart) live.worktreesAtStart = new Set(kept.worktreesAtStart);
+    else if (this.worktrees) void listWorktrees(live.cwd, this.worktrees.run).then(ws => {
       const here = this.sessions.get(key);
-      if (here && ws.length) here.worktreesAtStart = new Set(ws.map(w => w.path));
+      if (here && ws.length) {
+        here.worktreesAtStart = new Set(ws.map(w => w.path));
+        this.kept.update(key, k => { k.worktreesAtStart = ws.map(w => w.path); });
+      }
     });
   }
 

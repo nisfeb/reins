@@ -185,6 +185,30 @@ test('a resumed session knows its cwd and its HEAD at the resume', async () => {
   await harness.stop(); await ship.close();
 });
 
+test('a resumed session counts from its first start, not from the restart', async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'reins-resume-git-'));
+  const g = (...a: string[]) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8',
+    env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } }).trim();
+  g('init', '-q'); g('commit', '-q', '--allow-empty', '-m', 'one');
+  const first = g('rev-parse', 'HEAD');
+  const file = join(stateDir(), 'sessions.json');
+  const { d } = claudeLike();
+  const h = await harnessWith(d, file, { worktrees: { run: async () => ({ stdout: `worktree ${repo}\nHEAD ${first}\nbranch refs/heads/main\n\n` }) } });
+  h.ship.sendReq('r1', { action: 'start', sid, agentId: 'claude-code', cwd: repo, opts: '{}' });
+  await sleep(150);
+  const kept = JSON.parse(readFileSync(file, 'utf8')).sessions[0];
+  assert.equal(kept.gitStart, first);
+  assert.deepEqual(kept.worktreesAtStart, [repo]);
+  // the session commits, then the harness restarts
+  g('commit', '-q', '--allow-empty', '-m', 'two');
+  writeFileSync(file, JSON.stringify({ sessions: [{ ...kept, claudeSession: 'cs-1' }] }));
+  await crash(h, file);
+  const h2 = await harnessWith(d, file);
+  await sleep(100);
+  assert.equal(h2.harness.gitStartOf(sid), first);
+  await h2.harness.stop(); await h2.ship.close();
+});
+
 test('a missing or broken state file starts with nothing kept', async () => {
   const dir = stateDir();
   const { d, started } = claudeLike();

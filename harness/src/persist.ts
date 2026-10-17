@@ -14,6 +14,8 @@ export interface Kept {
   inFlight: boolean;                 // a turn was running
   fleet?: { set: string; who: string };   // the fleet claim it holds
   attempts?: number;                 // resumes begun since it last reported in
+  gitStart?: string;                 // the cwd HEAD when the session began
+  worktreesAtStart?: string[];       // the cwd repo's worktrees then
 }
 
 export class KeptSessions {
