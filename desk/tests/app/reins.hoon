@@ -6011,4 +6011,78 @@
   ;<  ~  bind:m  (set-src ~zod)
   ;<  sav2=vase  bind:m  get-save
   (ex-equal !>(1) !>(next-seq:(~(got by mirrored:(saved sav2)) r1)))
+::  a hosted session's git state and attention go to its watchers as a
+::  side fact beside the status, and a new watcher gets them after the log
+++  test-host-sends-git-and-attention-beside-the-status
+  =/  g=git-state:sur  [branch='main' ahead=2 behind=1 dirty=3 commits=4]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m
+    (do-poke %reins-do !>(`do:sur`[~zod %start-session s-sid ~.echo '/tmp' opts-a]))
+  ;<  caz=(list card)  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (git-status-env s-sid g)])
+  =/  side=json  (en-side:lib s-sid `g ~)
+  ;<  ~  bind:m
+    %+  ex-equal  !>(&)
+    !>  %+  lien  caz
+        |=  c=card
+        ?.  ?=([%give %fact * %json *] c)  |
+        =(side !<(json q.cage.p.c))
+  ;<  caz2=(list card)  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (attention-status-env s-sid 'please review')])
+  ;<  ~  bind:m
+    %+  ex-equal  !>(&)
+    !>  %+  lien  caz2
+        |=  c=card
+        ?.  ?=([%give %fact * %json *] c)  |
+        =((en-side:lib s-sid ~ `'please review') !<(json q.cage.p.c))
+  ;<  caz3=(list card)  bind:m  (do-watch /session/~zod/0v2)
+  =/  last=card  (rear caz3)
+  ?>  ?=([%give %fact * %json *] last)
+  (ex-equal !>((en-side:lib s-sid `g `'please review')) !>(!<(json q.cage.p.last)))
+::  a controller keeps a mirror's git state and attention from its host's
+::  side facts, and its /x/sessions row shows them
+++  test-a-mirror-shows-its-hosts-git-and-attention
+  =/  r=sid:sur  [~zod `@uv`0v9]
+  =/  g=git-state:sur  [branch='dev' ahead=0 behind=0 dirty=1 commits=2]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %reins-do !>(`do:sur`[~nec %start-session r ~.echo '/tmp' '{}']))
+  ;<  *  bind:m
+    (do-agent /sess/~zod/0v9 [~nec %reins] %fact %json !>((en-side:lib r `g `'look')))
+  ;<  ~  bind:m  (set-src ~zod)
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/sessions)
+  =/  row  (session-row res r)
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``(en-git-state:lib g)) !>((~(get by row) 'git')))
+  =/  na  (~(get by row) 'needsAttention')
+  ?>  ?=([~ %o *] na)
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``[%s 'look']) !>((~(get by p.u.na) 'reason')))
+  ::  '' clears the attention, and a fact with no git keeps the git
+  ;<  *  bind:m
+    (do-agent /sess/~zod/0v9 [~nec %reins] %fact %json !>((en-side:lib r ~ `'')))
+  ;<  ~  bind:m  (set-src ~zod)
+  ;<  res2=(unit (unit cage))  bind:m  (get-peek /x/sessions)
+  =/  row2  (session-row res2 r)
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``~) !>((~(get by row2) 'needsAttention')))
+  (ex-equal !>(`(unit json)``(en-git-state:lib g)) !>((~(get by row2) 'git')))
+::  a queued message a remote host got no answer for needs attention on
+::  its controller, which holds that queue
+++  test-a-mirror-with-an-undelivered-message-needs-attention
+  =/  r=sid:sur  [~zod `@uv`0v9]
+  =/  ses=session:sur  [r ~nec ~.echo '/tmp' %running `@da`~2024.1.1 ~ ~ 0]
+  =/  q=queued:sur  [`@uv`0v7 'do the thing' ~ `@da`~2024.1.1 'c1']
+  =/  st=state-now  *state-now
+  =.  mirrored.st  (~(put by mirrored.st) r ses)
+  =.  delivering.st  (~(put by delivering.st) r [q acked=| worked=| lost=&])
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(st))
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/sessions)
+  =/  na  (~(get by (session-row res r)) 'needsAttention')
+  ?>  ?=([~ %o *] na)
+  (ex-equal !>(`(unit json)``[%s 'queued message undelivered']) !>((~(get by p.u.na) 'reason')))
 --

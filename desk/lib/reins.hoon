@@ -157,6 +157,31 @@
       ['dirty' (numb:enjs:format dirty.g)]
       ['commits' (numb:enjs:format commits.g)]
   ==
+::  +en-side: a hosted session's git state and needs-attention reason,
+::  host to its watchers beside its status:
+::  {"side":{"sid":..,"git":{..}|null,"attention":".."|null}}, null
+::  where the status carried none ('' attention clears it)
+::
+++  en-side
+  |=  [s=sid:reins g=(unit git-state:reins) a=(unit @t)]
+  ^-  json
+  %+  frond:enjs:format  'side'
+  %-  pairs:enjs:format
+  :~  ['sid' (en-sid s)]
+      ['git' ?~(g ~ (en-git-state u.g))]
+      ['attention' ?~(a ~ [%s u.a])]
+  ==
+::  +de-side: the side fact back; ~ when this JSON is not one
+::
+++  de-side
+  |=  jon=json
+  ^-  (unit [=sid:reins git=(unit git-state:reins) attention=(unit @t)])
+  ?.  ?=([%o *] jon)  ~
+  =/  sd  (~(get by p.jon) 'side')
+  ?.  ?=([~ %o *] sd)  ~
+  =/  s  (de-sid (fall (~(get by p.u.sd) 'sid') ~))
+  ?~  s  ~
+  `[u.s (de-git-state (fall (~(get by p.u.sd) 'git') ~)) (so-at p.u.sd 'attention')]
 ::  +de-h-event: parse a harness event body
 ::
 ++  de-h-event

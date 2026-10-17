@@ -710,12 +710,19 @@
     =/  ses  (session-of:hc s)
     ?~  ses  `this                  ::  start poke may still be in flight
     :_  this
-    %+  turn
-      %+  skim  (flop log.u.ses)    ::  replay backlog, ascending
-      |=([seq=@ud *] (gte seq u.fro))
-    |=  [seq=@ud e=event:reins]
-    ^-  card
-    [%give %fact ~ %reins-update !>(`update:reins`[s seq e])]
+    %+  weld
+      %+  turn
+        %+  skim  (flop log.u.ses)  ::  replay backlog, ascending
+        |=([seq=@ud *] (gte seq u.fro))
+      |=  [seq=@ud e=event:reins]
+      ^-  card
+      [%give %fact ~ %reins-update !>(`update:reins`[s seq e])]
+    ::  then its git state and attention, if we host it and know any
+    ^-  (list card)
+    =/  gi  (~(get by git-state) s)
+    =/  at  (~(get by attention) s)
+    ?.  ?&((~(has by hosted) s) |(?=(^ gi) ?=(^ at)))  ~
+    [%give %fact ~ %json !>((en-side:lib s gi at))]~
   ::
       [%tasks ~]
     ?>  (allowed:hc src.bowl)
@@ -951,6 +958,17 @@
       [%pass [%sess-retry i.t.wire i.t.t.wire ~] %arvo %b %wait (add now.bowl ~s2)]~
     ::
         %fact
+      ?:  =(%json p.cage.sign)
+        ::  a host's git state and attention for the session (+side-fact);
+        ::  other JSON on the feed (none from a host today) is not ours
+        =/  sd  (de-side:lib !<(json q.cage.sign))
+        ?~  sd  `this
+        ?.  (mirror-feed:hc s sid.u.sd)  `this
+        :-  ~
+        %_  this
+          git-state  (git-into:hc git-state s git.u.sd)
+          attention  (attention-into:hc attention s attention.u.sd)
+        ==
       ?.  =(%reins-update p.cage.sign)  `this
       =/  hup  !<(update:reins q.cage.sign)
       ?.  (mirror-feed:hc s sid.hup)  `this
@@ -1656,17 +1674,21 @@
   ::  F2: a %status event may carry the cwd git state; record it transiently
   ::  keyed by sid, but only for a session we host. an older harness omits it
   =?  git-state  ?=([%status *] u.hev)
-    ?~  git.u.hev  git-state
     ?.  (~(has by hosted) sid.u.hev)  git-state
-    (~(put by git-state) sid.u.hev u.git.u.hev)
+    (git-into git-state sid.u.hev git.u.hev)
   ::  F3: a %status event may carry an explicit needs-attention reason — set it
   ::  when non-empty, clear it (a turn started) when ''. only for a session we
   ::  host. an older harness omits the field entirely (unit stays ~)
   =?  attention  ?=([%status *] u.hev)
-    ?~  attention.u.hev  attention
     ?.  (~(has by hosted) sid.u.hev)  attention
-    ?:  =('' u.attention.u.hev)  (~(del by attention) sid.u.hev)
-    (~(put by attention) sid.u.hev u.attention.u.hev)
+    (attention-into attention sid.u.hev attention.u.hev)
+  ::  and both go to the session's watchers, its controller's mirror
+  ::  among them, beside the status (+side-fact)
+  =/  side=(list card)
+    ?.  ?=([%status *] u.hev)  ~
+    ?.  (~(has by hosted) sid.u.hev)  ~
+    ?:  &(?=(~ git.u.hev) ?=(~ attention.u.hev))  ~
+    [(side-fact sid.u.hev git.u.hev attention.u.hev)]~
   =^  cards=(list card)  state
     ^-  (quip card _state)
     ?-    -.u.hev
@@ -1716,7 +1738,8 @@
     (emit-event sid.u.hev [%permission-request [req-id tool input]:u.hev])
   ::
       %status
-    (emit-event sid.u.hev [%status [status detail]:u.hev])
+    =^  sc  state  (emit-event sid.u.hev [%status [status detail]:u.hev])
+    [(weld sc side) state]
   ::
       %error
     ((slog leaf+"reins: harness error {(trip msg.u.hev)}" ~) `state)
@@ -1927,15 +1950,43 @@
       (weld leave rc)
   ==
 ::  +live-git, +live-attention: the transient maps, which hold only
-::  sessions we host, without any we no longer do (one forgotten)
+::  sessions we host or mirror, without any we no longer do (one
+::  forgotten)
 ::
 ++  live-git
   ^+  git-state
-  (malt (skim ~(tap by git-state) |=([s=sid:reins *] (~(has by hosted) s))))
+  (malt (skim ~(tap by git-state) |=([s=sid:reins *] ?=(^ (session-of s)))))
 ::
 ++  live-attention
   ^+  attention
-  (malt (skim ~(tap by attention) |=([s=sid:reins *] (~(has by hosted) s))))
+  (malt (skim ~(tap by attention) |=([s=sid:reins *] ?=(^ (session-of s)))))
+::  +git-into: a session's git state as a status event or a side fact
+::  gave it; ~ (an older harness, or none to give) leaves it as it was
+::
+++  git-into
+  |=  [m=_git-state s=sid:reins g=(unit git-state:reins)]
+  ^+  git-state
+  ?~  g  m
+  (~(put by m) s u.g)
+::  +attention-into: a session's needs-attention reason set, or cleared
+::  by '' (a turn started); ~ leaves it as it was
+::
+++  attention-into
+  |=  [m=_attention s=sid:reins a=(unit @t)]
+  ^+  attention
+  ?~  a  m
+  ?:  =('' u.a)  (~(del by m) s)
+  (~(put by m) s u.a)
+::  +side-fact: a hosted session's git state and attention, to its
+::  watchers. a %json fact, not a mark of its own: a controller whose
+::  desk lacks a mark crashes on the fact (gall cannot validate it) and
+::  is kicked, while an older one ignores %json on a session feed (it
+::  takes only %reins-update), as our clients do (no seq)
+::
+++  side-fact
+  |=  [s=sid:reins g=(unit git-state:reins) a=(unit @t)]
+  ^-  card
+  [%give %fact (sess-paths s) %json !>((en-side:lib s g a))]
 ::  +forget-do: a client clears a session: ours to forget only if we
 ::  control it (a mirror is always ours). one we control on another host
 ::  is dropped there too. the host refuses to forget a live session, so
@@ -2265,8 +2316,8 @@
   ^-  (unit @t)
   ?^  ex=(~(get by attention) s)  `u.ex
   =/  cur  (~(get by hosted) s)
-  ?~  cur  ~
-  ?:  ?=(?(%failed %killed) status.u.cur)  `'turn failed'
+  ?:  ?&(?=(^ cur) ?=(?(%failed %killed) status.u.cur))  `'turn failed'
+  ::  held is ours as its controller, for a session we host or mirror
   ?.  =(~ (held s))  `'queued message undelivered'
   ~
 ::  +unlose: a lost delivery's message deleted or sent now from the queue:
