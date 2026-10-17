@@ -124,7 +124,7 @@ An **assignee** is `[device, agent, model]`. The device ship hosts the session, 
 
 **Tasks screen.** Log in → **Tasks**. The list is grouped by `project`. Each row shows the item, its assignee (`device · agent · model`) and status, with mark-done, cancel and delete. The **Add** form takes a project, an item, assignee pickers and a cwd (default `/tmp`). The pickers are a device dropdown from your devices, an agent dropdown from that device's inventory, and a model field. A small **task-host** control sets the host and an interval (`set-tick`, such as `~m30`, cleared to disarm). It shows the current host and whether the loop is armed, from `/x/task-host`.
 
-Under the hood: marks `reins-task-do` (mutations) and `reins-task-update` (facts), admin pokes `set-task-host` and `set-tick` on `reins-admin`, scries `/x/tasks` and `/x/task-host`, and subscription `/tasks`.
+Under the hood, mutations use the mark `reins-task-do` and facts use `reins-task-update`. The admin pokes are `set-task-host` and `set-tick` on `reins-admin`. The scries are `/x/tasks` and `/x/task-host`, and the subscription is `/tasks`.
 
 ### Gated task-loop e2e
 
