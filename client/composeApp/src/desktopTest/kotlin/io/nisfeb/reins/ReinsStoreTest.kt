@@ -1218,4 +1218,25 @@ class ReinsStoreTest {
         assertEquals(2, starts, "one retry, not two")
         store.dispose()
     }
+
+    @Test
+    fun forgettingAFollowedSessionUnsubscribesAndStartsItAfresh() = runTest {
+        val feed = FakeFeed()
+        val store = newStore(feed)
+        store.openExisting(sid)
+        advanceUntilIdle()
+        feed.feed.emit(SessionUpdate(sid, 0, output("a")))
+        feed.feed.emit(SessionUpdate(sid, 1, output("b")))
+        advanceUntilIdle()
+        store.forget(sid, "~tyr")
+        advanceUntilIdle()
+        assertTrue("closeSession" in feed.calls, "the cancelled follow still unsubscribes")
+        assertEquals(0, feed.feed.subscriptionCount.value)
+        // nothing of it is kept: opened again, it starts from the top
+        feed.calls.clear()
+        store.openExisting(sid)
+        advanceUntilIdle()
+        assertEquals(listOf("openSession", "sessionLog(0)"), feed.calls.filter { it.startsWith("open") || it.startsWith("sessionLog") })
+        store.dispose()
+    }
 }

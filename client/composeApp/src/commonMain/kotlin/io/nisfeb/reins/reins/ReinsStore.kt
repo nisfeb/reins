@@ -557,6 +557,18 @@ class ReinsStore(
      * from [nextExpected] so the facts missed while down land in order.
      */
     private suspend fun follow(sid: Sid, first: Flow<SessionUpdate>?) {
+        try {
+            followLoop(sid, first)
+        } finally {
+            // finished or dropped: let go of the subscription rather than
+            // hold it open forever, even when cancelled. On dispose the
+            // channel goes whole, so there is nothing to unsubscribe.
+            liveTimes.remove(sid)
+            if (!disposed) withContext(NonCancellable) { runCatching { feed.closeSession(sid) } }
+        }
+    }
+
+    private suspend fun followLoop(sid: Sid, first: Flow<SessionUpdate>?) {
         var flow: Flow<SessionUpdate>? = first
         var attempt = 0
         while (true) {
@@ -592,9 +604,6 @@ class ReinsStore(
             update(sid) { it.copy(reconnecting = true) }
             backoff(attempt++)
         }
-        // finished: drop the subscription rather than hold it open forever
-        liveTimes.remove(sid)
-        runCatching { feed.closeSession(sid) }
     }
 
     /** Thrown out of a session's collect to stop following it once it has finished. */
@@ -1016,7 +1025,20 @@ class ReinsStore(
         scope.launch {
             _summaries.update { it.filterNot { s -> s.sid in sids } }
             _sessions.update { it - sids }
-            sids.forEach { collectJobs.remove(it)?.cancel() }
+            _startInfo.update { it - sids }
+            _sentTurns.update { it - sids }
+            _turnSends.update { it - sids }
+            for (sid in sids) {
+                // cancelling the follow unsubscribes it (see [follow])
+                collectJobs.remove(sid)?.cancel()
+                nextExpected.remove(sid)
+                head.remove(sid)
+                quietBelow.remove(sid)
+                turnStart.remove(sid)
+                gaveUpBackfill.remove(sid)
+                startCommands.remove(sid)
+                liveTimes.remove(sid)
+            }
         }
     }
 
@@ -1269,8 +1291,12 @@ class ReinsStore(
     fun activityOf(sid: Sid): String? =
         _sessions.value[sid]?.log?.let { io.nisfeb.reins.ui.activityLabel(it) }
 
+    // Set by [dispose]: the follows then end without unsubscribing one by one.
+    @Volatile private var disposed = false
+
     /** Cancel the owning scope and all session-collect jobs. */
     fun dispose() {
+        disposed = true
         scope.cancel()
         liveTimes.clear()
     }
