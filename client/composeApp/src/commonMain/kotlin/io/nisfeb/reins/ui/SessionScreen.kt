@@ -59,6 +59,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -533,8 +534,12 @@ fun SessionScreen(
         scaleToast = null
     }
 
+    // a phone-width bar folds model, mode, Resume and End into one menu,
+    // so the title keeps the room
+    var barWidth by remember { mutableStateOf(0) }
+    val narrow = barWidth > 0 && with(androidx.compose.ui.platform.LocalDensity.current) { barWidth.toDp() } < 600.dp
     Scaffold(
-        modifier = Modifier.onPreviewKeyEvent { ev ->
+        modifier = Modifier.onSizeChanged { barWidth = it.width }.onPreviewKeyEvent { ev ->
             val ctrl = (ev.isCtrlPressed || ev.isMetaPressed) && !ev.isAltPressed
             val dir = when (ev.key) {
                 Key.Equals, Key.Plus, Key.NumPadAdd -> 1
@@ -600,10 +605,15 @@ fun SessionScreen(
                     // be picked even when the session started on the default, which emits
                     // no model output; "default" is the standing choice until one is set
                     // quietly where the ships can (protocol 13), else as a "/model" turn
-                    if (!shell) ModelChip(state.model ?: "default") { m -> onSetModel?.invoke(m) ?: send("/model $m", emptyList()) }
-                    state.mode?.let { ModeChip(it, onSetMode) }
-                    onResume?.let { TextButton(onClick = it) { Text("Resume") } }
-                    TextButton(onClick = onEnd) { Text("End") }
+                    val pickModel: ((String) -> Unit)? =
+                        if (shell) null else { m -> onSetModel?.invoke(m) ?: send("/model $m", emptyList()) }
+                    if (narrow) SessionMenu(state.model ?: "default", pickModel, state.mode, onSetMode, onResume, onEnd)
+                    else {
+                        pickModel?.let { ModelChip(state.model ?: "default", it) }
+                        state.mode?.let { ModeChip(it, onSetMode) }
+                        onResume?.let { TextButton(onClick = it) { Text("Resume") } }
+                        TextButton(onClick = onEnd) { Text("End") }
+                    }
                 },
             )
         },
@@ -1624,6 +1634,37 @@ private fun ModeChip(mode: String, onSetMode: (String) -> Unit) {
                     text = { Text(label) },
                     onClick = { open = false; if (value != mode) onSetMode(value) },
                 )
+            }
+        }
+    }
+}
+
+/**
+ * The top bar's controls on a narrow screen, behind one button: the model
+ * and mode (each opening its own list), Resume and End.
+ */
+@Composable
+private fun SessionMenu(model: String, onPickModel: ((String) -> Unit)?, mode: String?, onSetMode: (String) -> Unit,
+                        onResume: (() -> Unit)?, onEnd: () -> Unit) {
+    var open by remember { mutableStateOf<String?>(null) }   // "menu", "model" or "mode"
+    Box {
+        TextButton(onClick = { open = "menu" }, modifier = Modifier.semantics { contentDescription = "Session menu" }) {
+            Text("⋮", style = MaterialTheme.typography.titleMedium)
+        }
+        DropdownMenu(expanded = open == "menu", onDismissRequest = { open = null }) {
+            if (onPickModel != null) DropdownMenuItem(text = { Text("Model: ${modelLabel(model)}") }, onClick = { open = "model" })
+            if (mode != null) DropdownMenuItem(text = { Text("Mode: ${modeLabel(mode)}") }, onClick = { open = "mode" })
+            onResume?.let { r -> DropdownMenuItem(text = { Text("Resume") }, onClick = { open = null; r() }) }
+            DropdownMenuItem(text = { Text("End") }, onClick = { open = null; onEnd() })
+        }
+        DropdownMenu(expanded = open == "model", onDismissRequest = { open = null }) {
+            MODELS.forEach { (value, label) ->
+                DropdownMenuItem(text = { Text(label) }, onClick = { open = null; if (value != model) onPickModel?.invoke(value) })
+            }
+        }
+        DropdownMenu(expanded = open == "mode", onDismissRequest = { open = null }) {
+            PERMISSION_MODES.forEach { (value, label) ->
+                DropdownMenuItem(text = { Text(label) }, onClick = { open = null; if (value != mode) onSetMode(value) })
             }
         }
     }
