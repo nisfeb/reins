@@ -1186,7 +1186,9 @@ private fun SessionPane(
 ) {
     val st = sessions[s.sid]
     // the host's cost caps and spend: on entry, after each cap note, and every minute
-    val capNotes = st?.log?.count { (_, e) -> ((e as? io.nisfeb.reins.reins.SessionEvent.Output)?.content as? io.nisfeb.reins.reins.OutputContent.Note)?.text?.contains(" cap") == true } ?: 0
+    val capNotes = remember(st?.log) {
+        st?.log?.count { (_, e) -> ((e as? io.nisfeb.reins.reins.SessionEvent.Output)?.content as? io.nisfeb.reins.reins.OutputContent.Note)?.text?.contains(" cap") == true } ?: 0
+    }
     androidx.compose.runtime.LaunchedEffect(s.host, capNotes) { store.refreshInventoryIfStale(s.host, if (capNotes > 0) 0 else 60_000) }
     androidx.compose.runtime.LaunchedEffect(s.host) {
         while (true) { kotlinx.coroutines.delay(60_000); store.refreshInventoryIfStale(s.host) }

@@ -233,9 +233,11 @@ fun pinnedUserLine(userLines: List<Int>, firstVisibleIndex: Int, firstVisibleOff
 
 /** One transcript line: a logged event, a not-yet-logged echo, or the open permission prompt. */
 private sealed interface Line {
-    data class Event(val event: SessionEvent, val thumbs: List<PendingImage> = emptyList()) : Line
-    data class Sending(val text: String, val images: List<PendingImage>) : Line
-    data class Ask(val req: SessionEvent.PermissionRequest) : Line
+    /** The list item's key: stable while the line stays, unique in the transcript. */
+    val key: Any
+    data class Event(val event: SessionEvent, val thumbs: List<PendingImage> = emptyList(), override val key: Any) : Line
+    data class Sending(val text: String, val images: List<PendingImage>, override val key: Any) : Line
+    data class Ask(val req: SessionEvent.PermissionRequest, override val key: Any) : Line
 }
 
 /**
@@ -352,29 +354,38 @@ fun SessionScreen(
 ) = TerminalTheme {
     val echoes = remember { mutableStateListOf<Echo>() }
     // a send our ship queued shows in the queue, not as "sending"
-    val pending = pendingEchoes(state.log, echoes)
-        .filter { sendFor(it.text, turnSends)?.state != io.nisfeb.reins.reins.SendState.Queued }
+    // the transcript's derived data is rebuilt when its inputs change, not
+    // on every recomposition (a tick, a keystroke, a scroll)
+    val echoList = echoes.toList()
+    val pending = remember(state.log, echoList, turnSends) {
+        pendingEchoes(state.log, echoList)
+            .filter { sendFor(it.text, turnSends)?.state != io.nisfeb.reins.reins.SendState.Queued }
+    }
     val ask = state.pendingPermission
 
-    val thumbs = thumbsForLog(state.log, sentTurns)
-    val results = toolResults(state.log)
-    val called = toolIds(state.log)
-    val finishedAgents = finishedSubagentSeqs(state.log)
-    val lines: List<Line> = buildList {
+    val thumbs = remember(state.log, sentTurns) { thumbsForLog(state.log, sentTurns) }
+    val results = remember(state.log) { toolResults(state.log) }
+    val called = remember(state.log) { toolIds(state.log) }
+    val finishedAgents = remember(state.log) { finishedSubagentSeqs(state.log) }
+    val lines: List<Line> = remember(state.log, pending, ask, thumbs, called, finishedAgents) { buildList {
         var asked = false
+        // a seq logged twice still gets a key of its own
+        val seen = HashMap<Long, Int>()
         state.log.forEach { (seq, e) ->
             val c = (e as? SessionEvent.Output)?.content
             // results fold into their call; usage sums into the status line
             if ((c as? OutputContent.ToolResult)?.id in called || c is OutputContent.Usage || c is OutputContent.Commands) return@forEach
             // a subagent shows once, as its finished line; running ones sit in the strip
             if (c is OutputContent.Subagent && seq !in finishedAgents) return@forEach
+            val n = seen.merge(seq, 1, Int::plus)!!
+            val key: Any = if (n == 1) seq else "$seq#$n"
             if (e is SessionEvent.PermissionRequest && e.reqId == ask?.reqId) {
-                add(Line.Ask(e)); asked = true
-            } else add(Line.Event(e, thumbs[seq].orEmpty()))
+                add(Line.Ask(e, key)); asked = true
+            } else add(Line.Event(e, thumbs[seq].orEmpty(), key))
         }
-        pending.forEach { add(Line.Sending(it.text, it.images)) }
-        if (ask != null && !asked) add(Line.Ask(ask))
-    }
+        pending.forEachIndexed { i, it -> add(Line.Sending(it.text, it.images, "sending:$i")) }
+        if (ask != null && !asked) add(Line.Ask(ask, "ask"))
+    } }
     // A clock for the in-flight turns' labels: it ticks once when the next
     // unacked send passes 3 s and its "sending…" turns to "reconnecting…".
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
@@ -386,7 +397,7 @@ fun SessionScreen(
         now = System.currentTimeMillis()
     }
     // Shell-like history: this session's logged turns, then any still in flight.
-    val history = userTurns(state.log) + pending.map { it.text }
+    val history = remember(state.log, pending) { userTurns(state.log) + pending.map { it.text } }
 
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -477,14 +488,16 @@ fun SessionScreen(
     var query by remember { mutableStateOf("") }
     var hitIndex by remember { mutableStateOf(-1) }
     val expandedTools = remember { mutableStateListOf<String>() }
-    val expandedSet = expandedTools.toSet()
-    val hits = if (!searching || query.isBlank()) emptyList() else findHits(lines.map { line ->
-        when (line) {
-            is Line.Event -> searchText(line.event, results, expandedSet)
-            is Line.Sending -> "› ${line.text}"
-            is Line.Ask -> ""
-        }
-    }, query)
+    val expandedSet by remember { derivedStateOf { expandedTools.toSet() } }
+    val hits = remember(searching, query, lines, results, expandedSet) {
+        if (!searching || query.isBlank()) emptyList() else findHits(lines.map { line ->
+            when (line) {
+                is Line.Event -> searchText(line.event, results, expandedSet)
+                is Line.Sending -> "› ${line.text}"
+                is Line.Ask -> ""
+            }
+        }, query)
+    }
     LaunchedEffect(query, searching) { hitIndex = if (hits.isEmpty()) -1 else 0 }
     LaunchedEffect(hits.size) { if (hitIndex !in hits.indices) hitIndex = if (hits.isEmpty()) -1 else 0 }
     LaunchedEffect(hitIndex, searching, hits.size) {
@@ -699,7 +712,7 @@ fun SessionScreen(
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        itemsIndexed(lines) { i, line ->
+                        itemsIndexed(lines, key = { _, line -> line.key }) { i, line ->
                           val mark = if (searching && query.isNotBlank())
                               SearchMark(query, if (hits.getOrNull(hitIndex)?.line == i) currentHitStyle else hitStyle) else null
                           CompositionLocalProvider(LocalSearchMark provides mark, LocalShareOut provides shareOut) {
@@ -795,8 +808,10 @@ fun SessionScreen(
             }
             // signs of life: one ticker and one spinner clock, running only
             // while a subagent or a turn is, read only by the strip and the row
-            val agents = if (state.status !in setOf("done", "failed", "killed")) runningSubagents(state.log) else emptyList()
-            val inFlight = inFlightTurn(state.log) != null || pending.isNotEmpty()
+            val agents = remember(state.log, state.status) {
+                if (state.status !in setOf("done", "failed", "killed")) runningSubagents(state.log) else emptyList()
+            }
+            val inFlight = remember(state.log) { inFlightTurn(state.log) != null } || pending.isNotEmpty()
             val working = showActivity(inFlight, state.status, prompt = ask != null)
             val alive = agents.isNotEmpty() || working
             val tick = rememberTicker(alive, clock)
@@ -827,7 +842,9 @@ fun SessionScreen(
             // the per-tool label is scanned when the log grows, not on every tick
             val label = remember(state.log.size) { activityLabel(state.log) }
             if (working) ActivityRow(times.turnStartAt, times.lastOutputAt, tick, frame, label)
-            val replies = if (ask == null && pending.isEmpty()) sessionReplies(state.log) else emptyList()
+            val replies = remember(state.log, ask, pending) {
+                if (ask == null && pending.isEmpty()) sessionReplies(state.log) else emptyList()
+            }
             if (replies.isNotEmpty()) QuickReplies(replies) { send(it, emptyList()) }
             if (queued.isNotEmpty()) QueueChips(queued, onEditQueued, onDeleteQueued, onMoveQueued, onSendQueuedNow)
             Composer(
