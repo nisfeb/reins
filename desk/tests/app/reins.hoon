@@ -6303,4 +6303,22 @@
   ;<  res=(unit (unit cage))  bind:m  (get-peek /x/usage)
   %+  ex-equal  !>(&)
   !>(?=(^ (find "seven-day-overage-included" (trip (en:json:html !<(json q:(need (need res))))))))
+::  the task list is watched only by us, our owner and our designator:
+::  another allowed ship is refused
+++  test-tasks-watch-needs-the-owner-or-designator
+  =/  st  (state-with %up)
+  =.  task-host.st  ~
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(st))
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~nec]))
+  ;<  *  bind:m  ((do-as ~nec) (do-poke %reins-designate !>(`designate:sur`[%be-host ~])))
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~bus]))
+  ;<  ~  bind:m  (ex-fail ((do-as ~bus) (do-watch /tasks)))
+  ::  ~nec is no owner now (two are allowed), but it made us host
+  ;<  caz=(list card)  bind:m  ((do-as ~nec) (do-watch /tasks))
+  ;<  ~  bind:m  (ex-equal !>(&) !>(?=(^ caz)))
+  ;<  caz2=(list card)  bind:m  (do-watch /tasks)
+  (ex-equal !>(&) !>(?=(^ caz2)))
 --

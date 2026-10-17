@@ -725,7 +725,11 @@
     [%give %fact ~ %json !>((en-side:lib s gi at))]~
   ::
       [%tasks ~]
-    ?>  (allowed:hc src.bowl)
+    ::  the list, its items and its results: for us, our owner (who alone
+    ::  may make us task host) and the ship that did, the controllers our
+    ::  list is theirs to follow. /report and /health stay open to every
+    ::  allowed ship: fleet monitoring follows them
+    ?>  ?|((is-owner:hc src.bowl) =(designated-by `src.bowl))
     :_  this                        ::  replay every task as a snapshot
     %+  weld
       %+  turn  ~(val by tasks)
