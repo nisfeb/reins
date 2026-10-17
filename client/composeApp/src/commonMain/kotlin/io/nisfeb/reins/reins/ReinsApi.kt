@@ -671,7 +671,8 @@ data class ChannelStatus(
  */
 fun freshAnswerer(store: io.nisfeb.reins.urbit.SessionStore, http: okhttp3.OkHttpClient, ship: String): io.nisfeb.reins.ui.PermissionAnswerer? {
     val session = UrbitSession(http, store)
-    session.tryRestore(ship) ?: return null
+    // the app's active ship stays as it was
+    session.tryRestore(ship, activate = false) ?: return null
     return { sid, reqId, host, allow ->
         val api = ReinsApi(session, ackTimeoutMs = FRESH_ACK_TIMEOUT_MS)
         try {

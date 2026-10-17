@@ -83,6 +83,19 @@ class NotifyActionsTest {
     }
 
     @Test
+    fun theLiveAppAnswersOnlyAsItsOwnShip() {
+        val live: io.nisfeb.reins.ui.PermissionAnswerer = { _, _, _, _ -> }
+        val before = io.nisfeb.reins.ui.LiveAnswerer.current
+        try {
+            io.nisfeb.reins.ui.LiveAnswerer.current = "~zod" to live
+            assertTrue(io.nisfeb.reins.ui.LiveAnswerer.forShip("~zod") === live)
+            assertNull(io.nisfeb.reins.ui.LiveAnswerer.forShip("~nec"), "another ship's notification logs in as that ship")
+        } finally {
+            io.nisfeb.reins.ui.LiveAnswerer.current = before
+        }
+    }
+
+    @Test
     fun anAnswerTheAppAlreadyGaveIsNotSentAgain() = runTest {
         val gone: suspend (Sid, String, String, Boolean) -> Unit = { _, _, _, _ -> throw AlreadyAnswered() }
         assertEquals("Already answered", answerFromNotification(sid, "perm-3", "~bus", true, gone) { null })
@@ -105,6 +118,10 @@ class NotifyActionsTest {
         // no saved login for that ship: refuse rather than answer as another
         assertEquals(null, freshAnswerer(store, http, "~bus"))
         assertTrue(freshAnswerer(store, http, "~zod") != null)
+        // answering as one ship never switches the app to it
+        store.save(SavedSession("http://localhost:2", "~nec", "urbauth-~nec", "w", "localhost"), makeActive = false)
+        assertTrue(freshAnswerer(store, http, "~nec") != null)
+        assertEquals("~zod", store.activeShip())
     }
 
     @Test

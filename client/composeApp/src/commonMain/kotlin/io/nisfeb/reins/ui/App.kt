@@ -240,8 +240,8 @@ private fun LoggedIn(
     // a notification's Allow or Deny answers over this login's channel
     androidx.compose.runtime.DisposableEffect(Unit) {
         val answerer: PermissionAnswerer = { sid, reqId, host, allow -> store.answerPermissionNow(sid, reqId, host, allow) }
-        LiveAnswerer.current = answerer
-        onDispose { if (LiveAnswerer.current === answerer) LiveAnswerer.current = null }
+        LiveAnswerer.current = ourPatp to answerer
+        onDispose { if (LiveAnswerer.current?.second === answerer) LiveAnswerer.current = null }
     }
     androidx.compose.runtime.DisposableEffect(Unit) {
         onDispose {

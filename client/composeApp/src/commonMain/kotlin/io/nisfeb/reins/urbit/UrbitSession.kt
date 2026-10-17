@@ -109,9 +109,11 @@ class UrbitSession(
      * Doesn't verify the cookie with the server — call a cheap scry after
      * if you need that. For multi-ship builds, the active ship is
      * whichever one the user last switched to (falling back to the only
-     * ship if there's just one).
+     * ship if there's just one). [activate] false leaves the saved active
+     * ship alone, for a side login (a notification's answer) that must not
+     * switch the app to another ship.
      */
-    fun tryRestore(ship: String? = null): String? {
+    fun tryRestore(ship: String? = null, activate: Boolean = true): String? {
         val saved = if (ship != null) {
             store.all().firstOrNull { it.ship == ship }
         } else store.active()
@@ -129,7 +131,7 @@ class UrbitSession(
         cookieJar.saveFromResponse(url, listOf(cookie))
         baseUrl = url
         shipName = saved.ship
-        store.setActive(saved.ship)
+        if (activate) store.setActive(saved.ship)
         return saved.ship
     }
 

@@ -132,5 +132,9 @@ suspend fun answerFromNotification(
  * notification action answers over the live channel rather than a new one.
  */
 object LiveAnswerer {
-    @Volatile var current: PermissionAnswerer? = null
+    /** The logged-in ship and its answerer; null when none is logged in. */
+    @Volatile var current: Pair<String, PermissionAnswerer>? = null
+
+    /** The live answerer if it answers as [ship]; another ship's notification needs its own login. */
+    fun forShip(ship: String): PermissionAnswerer? = current?.takeIf { it.first == ship }?.second
 }

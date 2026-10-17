@@ -72,4 +72,15 @@ class UrbitSessionTest {
         assertEquals("/~/scry/reins/x/devices.json", scryReq.path)
         assertEquals("urbauth-~zod=0v1.abc", scryReq.getHeader("Cookie"))
     }
+
+    // A notification's answer logs in as its own ship without switching the app to it.
+    @Test fun aSideRestoreLeavesTheActiveShipAlone() {
+        val store = FakeSessionStore()
+        store.save(io.nisfeb.reins.urbit.SavedSession("http://localhost:1", "~zod", "urbauth-~zod", "a", "localhost"), makeActive = true)
+        store.save(io.nisfeb.reins.urbit.SavedSession("http://localhost:2", "~nec", "urbauth-~nec", "b", "localhost"), makeActive = false)
+        val session = UrbitSession(OkHttpClient(), store)
+        assertEquals("~nec", session.tryRestore("~nec", activate = false))
+        assertEquals("~nec", session.ourPatp)
+        assertEquals("~zod", store.activeShip())
+    }
 }

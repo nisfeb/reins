@@ -37,7 +37,8 @@ class PermissionActionReceiver : BroadcastReceiver() {
             try {
                 // well inside the ~30 s a receiver may run for
                 val outcome = withTimeoutOrNull(ANSWER_TIMEOUT_MS) {
-                    answerFromNotification(sid, reqId, host, allow, LiveAnswerer.current) {
+                    // the running app answers only as the ship the notification came from
+                    answerFromNotification(sid, reqId, host, allow, LiveAnswerer.forShip(ship)) {
                         // bounded calls, so the whole answer fits the receiver's time
                         freshAnswerer(AndroidSessionStore(app), freshHttp(), ship)
                     }
