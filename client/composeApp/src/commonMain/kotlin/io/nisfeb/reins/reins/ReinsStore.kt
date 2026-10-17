@@ -1394,7 +1394,7 @@ class ReinsStore(
             update(sid) {
                 it.copy(error = "log gap at ${nextExpected[sid]}; backfill gave up — reload to recover")
             }
-            println("ReinsStore: backfill for $sid stalled at ${nextExpected[sid]} (target $target)")
+            runCatching { onError(IllegalStateException("backfill for $sid stalled at ${nextExpected[sid]} (target $target)")) }
         }
     }
 

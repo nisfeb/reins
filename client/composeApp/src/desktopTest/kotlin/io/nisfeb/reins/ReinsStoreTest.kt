@@ -1282,4 +1282,18 @@ class ReinsStoreTest {
         assertTrue(feed.calls.none { it.startsWith("sessionLog(") && it != "sessionLog(0)" }, "${feed.calls}")
         store.dispose()
     }
+
+    @Test
+    fun aBackfillThatGivesUpGoesToTheErrorLog() = runTest {
+        val feed = FakeFeed() // the log never has the hole
+        val errors = mutableListOf<Throwable>()
+        val store = ReinsStore(feed, testDispatcher(), controller, onError = { errors += it })
+        store.openExisting(sid)
+        advanceUntilIdle()
+        feed.feed.emit(SessionUpdate(sid, 5, output("after a gap")))
+        advanceUntilIdle()
+        assertTrue(store.sessions.value[sid]!!.error.orEmpty().contains("backfill gave up"))
+        assertTrue(errors.any { "stalled" in it.message.orEmpty() }, "$errors")
+        store.dispose()
+    }
 }
