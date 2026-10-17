@@ -5059,4 +5059,19 @@
   ;<  sav2=vase  bind:m  get-save
   ;<  ~  bind:m  (ex-equal !>(`request-status:sur`%running) !>(status:(req-by-text sav2 'two')))
   (ex-equal !>(&) !>((spits-act caz 'start')))
+::  forgetting a session drops its spend too
+++  test-forget-drops-spend
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid '{"sessionSpend":{"usd":250000,"tokens":6200}}')])
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (status-env s-sid 'done' '')])
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(&) !>((~(has by spend:(saved sav)) s-sid)))
+  ;<  *  bind:m  (do-poke %reins-do !>(`do:sur`[~zod %forget-session s-sid]))
+  ;<  sav2=vase  bind:m  get-save
+  (ex-equal !>(|) !>((~(has by spend:(saved sav2)) s-sid)))
 --

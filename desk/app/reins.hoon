@@ -561,22 +561,22 @@
       %noun
     ?>  =(our.bowl src.bowl)
     =^  cards  state  (handle-admin:hc ;;(admin:reins q.vase))
-    [cards this]
+    [cards this(git-state live-git:hc, attention live-attention:hc)]
   ::
       %reins-admin
     ?>  =(our.bowl src.bowl)
     =^  cards  state  (handle-admin:hc !<(admin:reins vase))
-    [cards this]
+    [cards this(git-state live-git:hc, attention live-attention:hc)]
   ::
       %reins-command
     ?>  (allowed:hc src.bowl)
     =^  cards  state  (handle-command:hc src.bowl !<(command:reins vase))
-    [cards this]
+    [cards this(git-state live-git:hc, attention live-attention:hc)]
   ::
       %reins-do
     ?>  =(our.bowl src.bowl)
     =^  cards  state  (handle-do:hc !<(do:reins vase))
-    [cards this]
+    [cards this(git-state live-git:hc, attention live-attention:hc)]
   ::
       %reins-task-do
     ?>  =(our.bowl src.bowl)
@@ -1290,7 +1290,8 @@
     =^  cards  state
       ?^  error.sign  `state
       (handle-admin:hc [%forget-finished `sweep-age:hc])
-    [(weld cards arm-sweep:hc) this]
+    :_  this(git-state live-git:hc, attention live-attention:hc)
+    (weld cards arm-sweep:hc)
   ?:  ?=([%schedule ~] wire)
     ?.  ?=([%behn %wake *] sign)  `this
     =.  sched-timer  ~                        ::  consumed either way
@@ -1764,6 +1765,9 @@
   =.  delivering  (~(del by delivering) s)
   =.  injecting  (~(del by injecting) s)
   =.  turns  (~(del by turns) s)
+  ::  (its git-state and attention, kept outside state, are dropped by
+  ::  the poke that forgot it: +live-git)
+  =.  spend  (~(del by spend) s)
   ::  its (now empty) queue to our clients, before its paths are kicked
   =/  qf=card  (queue-fact s)
   =.  hosted  (~(del by hosted) s)
@@ -1780,6 +1784,16 @@
       [%give %fact ~[/sessions] %json !>(gone)]
       (weld leave rc)
   ==
+::  +live-git, +live-attention: the transient maps, which hold only
+::  sessions we host, without any we no longer do (one forgotten)
+::
+++  live-git
+  ^+  git-state
+  (malt (skim ~(tap by git-state) |=([s=sid:reins *] (~(has by hosted) s))))
+::
+++  live-attention
+  ^+  attention
+  (malt (skim ~(tap by attention) |=([s=sid:reins *] (~(has by hosted) s))))
 ::  +forget-do: a client clears a session: ours to forget only if we
 ::  control it (a mirror is always ours). one we control on another host
 ::  is dropped there too.
