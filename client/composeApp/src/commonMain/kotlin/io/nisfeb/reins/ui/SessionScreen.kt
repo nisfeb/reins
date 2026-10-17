@@ -1140,7 +1140,9 @@ private fun Composer(
             verticalAlignment = Alignment.Bottom,
         ) {
             GlyphButton(PaperclipGlyph, "Attach", enabled = true, tint = TermDim, onClick = pick)
-            Row(modifier = Modifier.weight(1f).heightIn(min = 32.dp).padding(horizontal = 4.dp),
+            // one line sits level with the buttons beside it, finger-sized or not
+            val lineMin = if (LocalTouchTargets.current) TOUCH_TARGET else 32.dp
+            Row(modifier = Modifier.weight(1f).heightIn(min = lineMin).padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text("› ", color = TermAccent, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
                 BasicTextField(

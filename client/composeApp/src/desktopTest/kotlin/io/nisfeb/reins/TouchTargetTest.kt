@@ -47,4 +47,17 @@ class TouchTargetTest {
         val b = onNodeWithContentDescription("Send").getBoundsInRoot()
         assertEquals(32.dp, b.bottom - b.top)
     }
+
+    private fun androidx.compose.ui.test.ComposeUiTest.assertTextLevelWithSend() {
+        val send = onNodeWithContentDescription("Send").getBoundsInRoot()
+        val text = onNode(androidx.compose.ui.test.hasSetTextAction()).getBoundsInRoot()
+        val off = (text.top + text.bottom) / 2 - (send.top + send.bottom) / 2
+        assertTrue(off.value in -1f..1f, "the composer line is ${off} off the Send button's middle")
+    }
+
+    @Test
+    fun aTouchComposerLineSitsLevelWithItsButtons() = composer(touch = true) { assertTextLevelWithSend() }
+
+    @Test
+    fun aPointerComposerLineSitsLevelWithItsButtons() = composer(touch = false) { assertTextLevelWithSend() }
 }
