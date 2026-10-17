@@ -114,12 +114,14 @@ fun NewSessionScreen(
         hermes = false
     }
 
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+    val narrow = maxWidth < NARROW_SCREEN
     Scaffold(topBar = {
         TopAppBar(title = { OneLine(project?.name ?: "New session") },
             navigationIcon = { BackIcon(onClick = { if (project != null) project = null else onBack() }) },
             actions = {
-                onNewProject?.let { TextButton(onClick = it) { Text("New project") } }
-                TextButton(onClick = onRefresh) { Text("Refresh") }
+                onNewProject?.let { BarAction(PlusGlyph, "New project", narrow, it) }
+                BarAction(RefreshGlyph, "Refresh", narrow, onRefresh)
             })
     }) { pad ->
         Column(Modifier.padding(pad).imeAbove(pad).padding(16.dp).fillMaxSize()) {
@@ -231,6 +233,7 @@ fun NewSessionScreen(
                 else { onProjectUsed(p.name); onStart(m.ship, "claude-code", m.path, startOpts(account, p.name, model.takeIf { it != "default" }, null, mode, effort.takeIf { it != "default" })) }
             }) { Text("Start") }
         }
+    }
     }
     confirm?.let { s ->
         val (msg, ok) = hermesPrompt(s)

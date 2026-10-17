@@ -18,7 +18,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -62,6 +61,7 @@ fun ChangesScreen(
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= TWO_PANE
+        val narrow = maxWidth < NARROW_SCREEN
         // on a phone a picked entry's diff takes the screen; back returns to the list
         val diffOnly = !wide && selected != null
         // and so does the system back, rather than leaving Changes altogether
@@ -70,7 +70,7 @@ fun ChangesScreen(
             TopAppBar(
                 title = { Text(if (diffOnly) label(selected!!) else "Changes · $title", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = { BackIcon(if (diffOnly) ({ onSelect(null) }) else onBack) },
-                actions = { TextButton(onClick = onRefresh) { Text("Refresh") } },
+                actions = { BarAction(RefreshGlyph, "Refresh", narrow, onRefresh) },
             )
         }) { pad ->
             Column(Modifier.fillMaxSize().padding(pad)) {

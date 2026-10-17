@@ -1,6 +1,7 @@
 package io.nisfeb.reins.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,7 +19,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -84,10 +84,12 @@ fun NewProjectScreen(
     val roots = ship?.let { rootsOf(it) }.orEmpty()
     LaunchedEffect(roots) { if (root == null || root !in roots) root = roots.firstOrNull() }
 
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+    val narrow = maxWidth < NARROW_SCREEN
     Scaffold(topBar = {
         TopAppBar(title = { Text("New project") },
             navigationIcon = { BackIcon(onClick = onBack) },
-            actions = { TextButton(onClick = onRefresh) { Text("Refresh") } })
+            actions = { BarAction(RefreshGlyph, "Refresh", narrow, onRefresh) })
     }) { pad ->
         Column(Modifier.padding(pad).imeAbove(pad).padding(16.dp).fillMaxSize()) {
             if (dispatch == null) { Text("Loading…"); return@Column }
@@ -159,6 +161,7 @@ fun NewProjectScreen(
                 if (target != null && ready) onStart(target, name, github, plain, if (plain) root else null)
             }) { Text("Start") }
         }
+    }
     }
 }
 
