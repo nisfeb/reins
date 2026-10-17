@@ -19,7 +19,12 @@
 #   5. runs LiveE2eTest.dispatchSuggestsAndStarts logged in to the controller
 #      (an e2e account and a temp git repo in the harness config; reads the
 #      suggestion for that project, starts an echo session on it),
-#   6. stops the harness (it is node; the ships keep running).
+#   6. runs, each logged in to the controller: imageTurnEcho (4 images of
+#      ~400 KB in one turn), setModelQuiet (a model switch as a command),
+#      changesLookEcho (the Changes agent lists a commit and its diff),
+#      scheduleRunNowEcho (a schedule run now) and requestQueueEcho (two
+#      feature requests run one at a time): 8 cases in all, each PASS/FAIL,
+#   7. stops the harness (it is node; the ships keep running).
 # Each ship's +code is read over conn.sock and handed to the test in its
 # environment, never printed.
 #
