@@ -3,7 +3,9 @@
 // never remove them; each holds a full build. When a session is ended on
 // purpose, the worktrees of its repo made while it ran are removed if
 // nothing would be lost: clean, their commits already on the main
-// worktree's HEAD, and no process working in them.
+// worktree's HEAD, and no process working in them. A worktree is only
+// known to be the session's if no other live session of the repo could
+// have made it: one that appeared after that session's start stays.
 import { readdirSync, readlinkSync } from 'node:fs';
 import { sep } from 'node:path';
 import { runFile, type Run } from './reports.js';
@@ -48,6 +50,9 @@ export interface ReapDeps {
   run?: Run;
   cwds?: () => string[] | null;   // where processes work now
   busy?: string[];                // other live sessions' cwds
+  // other live sessions: their cwd and their repo's worktrees at their
+  // start (undefined while not known)
+  others?: Array<{ cwd: string; before?: Set<string> }>;
   say?: (line: string) => void;
 }
 
@@ -63,6 +68,8 @@ export async function reapWorktrees(cwd: string, before: Set<string>, d: ReapDep
   if (!fresh.length) return [];
   const cwds = (d.cwds ?? processCwds)();
   if (cwds === null) return [];
+  // the other live sessions working in this repo
+  const peers = (d.others ?? []).filter(o => o.before?.has(main.path) || all.some(w => inside(o.cwd, w.path)));
   const removed: string[] = [];
   for (const w of fresh) {
     const why = await keep(w);
@@ -83,6 +90,7 @@ export async function reapWorktrees(cwd: string, before: Set<string>, d: ReapDep
   async function keep(w: Worktree): Promise<string | null> {
     if (inside(cwd, w.path) || (d.busy ?? []).some(c => inside(c, w.path))) return 'a session works in it';
     if (cwds!.some(c => inside(c, w.path))) return 'a process works in it';
+    if (peers.some(o => !o.before?.has(w.path))) return 'another session may have made it';
     let status: string;
     try { status = await git(run, w.path, ['status', '--porcelain']); } catch { return 'git status failed'; }
     if (status.trim()) return 'uncommitted changes';

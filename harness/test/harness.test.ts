@@ -547,5 +547,22 @@ test('ending a session removes the clean merged worktrees made while it ran', as
   for (let i = 0; i < 40 && existsSync(made); i++) await sleep(50);
   assert.equal(existsSync(made), false);
   assert.ok(existsSync(there));
+
+  // two sessions in the repo: ending the first keeps what the second,
+  // started later, may have made; ending the second then takes it
+  const one = { controller: '~zod', key: '0vwt1' }, two = { controller: '~zod', key: '0vwt2' };
+  ship.sendReq('r3', { action: 'start', sid: one, agentId: 'echo', cwd: main, opts: '{}' });
+  await sleep(200);
+  ship.sendReq('r4', { action: 'start', sid: two, agentId: 'echo', cwd: main, opts: '{}' });
+  await sleep(200);
+  const theirs = join(base, 'theirs');
+  git(main, 'worktree', 'add', '-q', '-b', 'theirs', theirs);
+  ship.sendReq('r5', { action: 'kill', sid: one });
+  await sleep(500);
+  assert.ok(existsSync(theirs));
+  ship.sendReq('r6', { action: 'kill', sid: two });
+  for (let i = 0; i < 40 && existsSync(theirs); i++) await sleep(50);
+  assert.equal(existsSync(theirs), false);
+  assert.ok(existsSync(there));
   await harness.stop(); await ship.close();
 });

@@ -516,9 +516,11 @@ export class Harness {
   // a session ended on purpose: its leftover worktrees go (fire-and-forget)
   private reapAfter(live: Live): void {
     if (!this.worktrees || !live.ending || !live.cwd || !live.worktreesAtStart) return;
-    const busy = [...this.sessions.values()].filter(l => l !== live && l.cwd).map(l => l.cwd!);
+    const others = [...this.sessions.values()].filter(l => l !== live && l.cwd);
+    const busy = others.map(l => l.cwd!);
     void reapWorktrees(live.cwd, live.worktreesAtStart, {
       run: this.worktrees.run, busy, cwds: this.worktrees.cwds, say: l => console.log(`[harness] ${l}`),
+      others: others.map(l => ({ cwd: l.cwd!, before: l.worktreesAtStart })),
     }).catch(() => {});
   }
 

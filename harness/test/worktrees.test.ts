@@ -76,6 +76,25 @@ test('anything that would lose work, or is in use, or was there before, stays', 
   assert.ok(lines.some(l => l.includes(other) && /session/.test(l)));
 });
 
+test('a worktree another live session of the repo may have made stays', async () => {
+  const r = await repo();
+  const early = r.add('early');                       // before the other session began
+  const late = r.add('late');                         // after: maybe the other's
+  const peer = { cwd: r.main, before: new Set([...r.before, early]) };
+  const lines: string[] = [];
+  const gone = await reapWorktrees(r.main, r.before, { cwds: nobody, others: [peer], say: l => lines.push(l) });
+  assert.deepEqual(gone, [early]);
+  assert.ok(existsSync(late));
+  assert.ok(lines.some(l => l.includes(late) && /another session/.test(l)));
+  // a session elsewhere, or of another repo, takes nothing
+  const elsewhere = { cwd: mkdtempSync(join(tmpdir(), 'reins-wt-')), before: new Set<string>() };
+  assert.deepEqual(await reapWorktrees(r.main, r.before, { cwds: nobody, others: [elsewhere] }), [late]);
+  // one of this repo whose start is not known yet keeps them all
+  const fresh = r.add('fresh');
+  assert.deepEqual(await reapWorktrees(r.main, r.before, { cwds: nobody, others: [{ cwd: r.main }] }), []);
+  assert.ok(existsSync(fresh));
+});
+
 test('the session\'s own worktree stays, and with no process list nothing goes', async () => {
   const r = await repo();
   const own = r.add('own');
