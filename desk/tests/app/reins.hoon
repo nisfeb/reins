@@ -352,8 +352,44 @@
       own=host-report:sur
       reports=(map ship host-report:sur)
   ==
+::  state-15-replica: state-15 adds each mirror's skew, right after the tag
++$  state-15-replica
+  $:  %15
+      skew=(map sid:sur @ud)
+      requests=(map @uv request:sur)
+      schedules=(map @uv schedule:sur)
+      sched-timer=(unit @da)
+      spend=(map sid:sur sess-spend:sur)
+      history=(map ship (list sample:sur))
+      results=(map task-id:sur task-result:sur)
+      queues=(map sid:sur (list queued:sur))
+      delivering=(map sid:sur [=queued:sur acked=? worked=? lost=?])
+      injecting=(map sid:sur (list queued:sur))
+      turns=(map sid:sur [mark=?(%working %idle %unknown) at=@da])
+      designated-by=(unit ship)
+      moves=(map task-id:sur task-move:sur)
+      task-notes=(list [at=@da id=(unit task-id:sur) note=@t])
+      outbox=(map ship (list @ta))
+      waiting=(unit [host=ship dos=(list task-do:sur)])
+      versions=(map ship version-info:sur)
+      health=(map ship health:sur)
+      meta=(map sid:sur sess-meta:sur)
+      allow=(set ship)
+      harness=?(%up %down)
+      inventory=(list agent-desc:sur)
+      hosted=(map sid:sur session:sur)
+      devices=(map ship device:sur)
+      mirrored=(map sid:sur session:sur)
+      pending=(map @uv [ship=ship sid=(unit sid:sur) deadline=@da])
+      task-host=(unit ship)
+      tick=(unit @dr)
+      tasks=(map task-id:sur task:sur)
+      tick-timer=(unit @da)
+      own=host-report:sur
+      reports=(map ship host-report:sur)
+  ==
 ::  the agent's current state
-+$  state-now  state-14-replica
++$  state-now  state-15-replica
 ::  state-3-replica: state-3 as it was stored, with the old project shape.
 +$  state-3-replica
   $:  %3
@@ -1258,6 +1294,18 @@
   =/  st  (saved sav)
   ;<  ~  bind:m  (ex-equal !>(*(map sid:sur sess-spend:sur)) !>(spend.st))
   (ex-equal !>(`(unit session:sur)``ses) !>((~(get by hosted.st) s-sid)))
+::  state-14 -> state-15: no skew, the rest kept as is
+++  test-load-14-adds-no-skew
+  =/  st14=state-14-replica  *state-14-replica
+  =.  harness.st14  %up
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *         bind:m  (do-init %reins reins-agent)
+  ;<  *         bind:m  (do-load reins-agent `!>(st14))
+  ;<  sav=vase  bind:m  get-save
+  =/  st  (saved sav)
+  ;<  ~  bind:m  (ex-equal !>(*(map sid:sur @ud)) !>(skew.st))
+  (ex-equal !>(`?(%up %down)`%up) !>(harness.st))
 ::  state-13 -> state-14: no requests, the rest (schedules too) kept as is
 ++  test-load-13-adds-no-requests
   =/  st13=state-13-replica  *state-13-replica
@@ -5094,7 +5142,7 @@
   ^-  sess-status:sur
   status:(~(got by mirrored:(saved sav)) s-sid)
 ::  a mirror a timeout failed is back when its host's facts come after
-::  all, the first one a replay by our count (the failure took a seq)
+::  all
 ++  test-unreachable-mirror-revived-by-a-late-fact
   %-  eval-mare
   =/  m  (mare ,~)
@@ -5175,4 +5223,43 @@
   ;<  ~  bind:m  (ex-equal !>(1) !>(-:(rear log.h)))
   ;<  caz=(list card)  bind:m  (do-watch /session/~zod/0v2/0)
   (ex-equal !>(5.000) !>((lent caz)))
+::  our own entry (an unreachable) takes a seq the host never had: the
+::  host's next event is still kept, after it, and a watch again asks
+::  the host from its own next seq
+++  test-host-event-after-our-own-entry-is-kept
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-mirror %starting)))
+  ;<  ~  bind:m
+    %-  jab-bowl
+    |=  b=bowl:gall
+    b(wex (~(put by wex.b) [/sess/~zod/0v2 ~zod %reins] [& /session/~zod/0v2]))
+  ;<  *  bind:m
+    (do-agent /sess/~zod/0v2 [~zod %reins] %fact %reins-update !>(`update:sur`[s-sid 0 %status %running '']))
+  ;<  *  bind:m  (do-arvo /timeout/(scot %uv req-key) [%behn %wake ~])
+  ;<  caz=(list card)  bind:m
+    (do-agent /sess/~zod/0v2 [~zod %reins] %fact %reins-update !>(`update:sur`[s-sid 1 %output '{"text":"hi"}']))
+  ;<  sav=vase  bind:m  get-save
+  =/  mi  (~(got by mirrored:(saved sav)) s-sid)
+  ;<  ~  bind:m  (ex-equal !>(3) !>(next-seq.mi))
+  ;<  ~  bind:m
+    (ex-equal !>(`[@ud event:sur]`[2 %output '{"text":"hi"}']) !>((snag 0 log.mi)))
+  ::  our clients get it at our seq, after the unreachable they saw
+  ;<  ~  bind:m
+    %+  ex-equal  !>(&)
+    !>  %+  lien  caz
+        |=  c=card
+        ?.  ?=([%give %fact * %reins-update *] c)  |
+        =(2 seq:!<(update:sur q.cage.p.c))
+  ;<  *  bind:m  (do-agent /sess/~zod/0v2 [~zod %reins] %kick ~)
+  ;<  ~  bind:m
+    %-  jab-bowl
+    |=  b=bowl:gall
+    b(wex (~(del by wex.b) [/sess/~zod/0v2 ~zod %reins]))
+  ;<  caz2=(list card)  bind:m  (do-arvo /sess-retry/~zod/0v2 [%behn %wake ~])
+  %+  ex-equal  !>(&)
+  !>  %+  lien  caz2
+      |=  c=card
+      =(c [%pass /sess/~zod/0v2 %agent [~zod %reins] %watch /session/~zod/0v2/2])
 --

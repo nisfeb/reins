@@ -7,7 +7,7 @@
 /-  reins
 /+  lib=reins, default-agent, dbug
 |%
-+$  versioned-state  $%(state-0 state-1 state-2 state-3 state-4 state-5 state-6 state-7 state-8 state-9 state-10 state-11 state-12 state-13 state-14)
++$  versioned-state  $%(state-0 state-1 state-2 state-3 state-4 state-5 state-6 state-7 state-8 state-9 state-10 state-11 state-12 state-13 state-14 state-15)
 +$  state-0
   $:  %0
       allow=(set ship)
@@ -394,6 +394,46 @@
       own=host-report:reins
       reports=(map ship host-report:reins)
   ==
+::  state-15, right after the tag: how many entries of each mirror's log
+::  are our own (an unreachable, a feed restored), not its host's. a
+::  mirror's seqs are its host's shifted by that many, so the host's
+::  next event never lands on a seq our own entry took; empty on
+::  migration
++$  state-15
+  $:  %15
+      skew=(map sid:reins @ud)
+      requests=(map @uv request:reins)
+      schedules=(map @uv schedule:reins)
+      sched-timer=(unit @da)
+      spend=(map sid:reins sess-spend:reins)
+      history=(map ship (list sample:reins))
+      results=(map task-id:reins task-result:reins)
+      queues=(map sid:reins (list queued:reins))
+      delivering=(map sid:reins [=queued:reins acked=? worked=? lost=?])
+      injecting=(map sid:reins (list queued:reins))
+      turns=(map sid:reins [mark=?(%working %idle %unknown) at=@da])
+      designated-by=(unit ship)
+      moves=(map task-id:reins task-move:reins)
+      task-notes=(list [at=@da id=(unit task-id:reins) note=@t])
+      outbox=(map ship (list @ta))
+      waiting=(unit [host=ship dos=(list task-do:reins)])
+      versions=(map ship version-info:reins)
+      health=(map ship health:reins)
+      meta=(map sid:reins sess-meta:reins)
+      allow=(set ship)
+      harness=?(%up %down)
+      inventory=(list agent-desc:reins)
+      hosted=(map sid:reins session:reins)
+      devices=(map ship device:reins)
+      mirrored=(map sid:reins session:reins)
+      pending=(map @uv [=ship sid=(unit sid:reins) deadline=@da])
+      task-host=(unit ship)
+      tick=(unit @dr)
+      tasks=(map task-id:reins task:reins)
+      tick-timer=(unit @da)
+      own=host-report:reins
+      reports=(map ship host-report:reins)
+  ==
 +$  card  card:agent:gall
 --
 %-  agent:dbug
@@ -415,7 +455,7 @@
 ::  from a harness %report of kind login. transient: it holds no token and
 ::  need not survive a reload (a fresh /login re-reports). /x/logins reads it.
 =|  logins=(map ship (map @t login-result:reins))
-=|  state-14
+=|  state-15
 =*  state  -
 ^-  agent:gall
 =<
@@ -439,8 +479,13 @@
     %-  (slog 'reins: state migration failed, reinitializing' ~)
     on-init
   =/  spin=(list card)  [%pass /lick %arvo %l %spin /'reins.sock']~
-  =/  was-9=?  ?=(?(%9 %10 %11 %12 %13 %14) -.u.old)
+  =/  was-9=?  ?=(?(%9 %10 %11 %12 %13 %14 %15) -.u.old)
   =.  state
+    ?:  ?=(%15 -.u.old)  u.old
+    ::  state-15 adds each mirror's skew, none on migrate
+    :+  %15  ~
+    =<  +
+    ^-  state-14
     ?:  ?=(%14 -.u.old)  u.old
     ::  state-14 adds feature requests, none on migrate
     :+  %14  ~
@@ -533,7 +578,7 @@
     `[sid.ses [%idle `@da`0]]
   =/  rewatch=(list card)
     ;:  weld
-      ?:(?=(?(%3 %4 %5 %6 %7 %8 %9 %10 %11 %12 %13 %14) -.u.old) ~ (turn known watch-report:hc))
+      ?:(?=(?(%3 %4 %5 %6 %7 %8 %9 %10 %11 %12 %13 %14 %15) -.u.old) ~ (turn known watch-report:hc))
       ^-  (list card)
       (zing (turn known |=(w=ship (watch-missing:hc w ~[%inv %hel %ver]))))
       ::  a mirror cut off by a kick may still run on its host: watch again,
@@ -1777,6 +1822,7 @@
   ::  (its git-state and attention, kept outside state, are dropped by
   ::  the poke that forgot it: +live-git)
   =.  spend  (~(del by spend) s)
+  =.  skew  (~(del by skew) s)
   ::  its (now empty) queue to our clients, before its paths are kicked
   =/  qf=card  (queue-fact s)
   =.  hosted  (~(del by hosted) s)
@@ -1945,10 +1991,12 @@
 ::  +mirror-event: controller side — apply a remote update + re-fact locally
 ::
 ++  mirror-event
-  |=  upd=update:reins
+  |=  hup=update:reins
   ^-  (quip card _state)
-  =/  cur  (~(get by mirrored) sid.upd)
+  =/  cur  (~(get by mirrored) sid.hup)
   ?~  cur  `state
+  ::  the host's seq, shifted past our own entries (+skew-of)
+  =/  upd=update:reins  hup(seq (add seq.hup (skew-of sid.hup)))
   ::  any fact proves the feed up: an unreachable mirror (one a timeout
   ::  failed before its host's late ack) is back at what it was before
   =/  was=sess-status:reins
@@ -1977,6 +2025,12 @@
   :_  state
   :-  [%give %fact (sess-paths sid.upd) %reins-update !>(upd)]
   :(weld dc qc rc fc)
+::  +skew-of: how many of a mirror's log entries are our own
+::
+++  skew-of
+  |=  s=sid:reins
+  ^-  @ud
+  (~(gut by skew) s 0)
 ::  +pre-unreachable: the status a mirror had before it went unreachable,
 ::  its newest other status logged; running when it has none (a mirror
 ::  logs none of its own until its host's first). a done or killed one
@@ -2346,9 +2400,11 @@
   |=  ses=session:reins
   ^-  card
   =/  s  sid.ses
+  ::  from the host's own seq: ours less the entries that are our own
+  =/  from=@ud  (sub next-seq.ses (min next-seq.ses (skew-of s)))
   =/  =path
-    ?:  =(0 next-seq.ses)  (sess-path s)
-    (weld (sess-path s) /(scot %ud next-seq.ses))
+    ?:  =(0 from)  (sess-path s)
+    (weld (sess-path s) /(scot %ud from))
   [%pass [%sess (scot %p controller.s) (scot %uv key.s) ~] %agent [host.ses %reins] %watch path]
 ::  +restore-mirror: a feed watched again after a kick: an unreachable
 ::  mirror runs again (its host's next facts say otherwise if it ended)
@@ -2363,7 +2419,11 @@
   =/  ev=event:reins  [%status %running 'feed restored']
   =/  new=session:reins
     u.cur(log [[seq ev] log.u.cur], next-seq +(seq), status %running)
-  :_  state(mirrored (~(put by mirrored) s new), meta (touch-meta s ev))
+  :_  %_  state
+        mirrored  (~(put by mirrored) s new)
+        meta      (touch-meta s ev)
+        skew      (~(put by skew) s +((skew-of s)))
+      ==
   [%give %fact (sess-paths s) %reins-update !>(`update:reins`[s seq ev])]~
 ::  +fail-mirror: mark a mirrored session unreachable locally
 ::
@@ -2413,7 +2473,11 @@
     %-  ~(urn by tasks)
     |=  [* t=task:reins]
     ?:(=(`s session.t) t(session ~) t)
-  :_  state(mirrored (~(put by mirrored) s new), meta (touch-meta s [%status %unreachable why]))
+  :_  %_  state
+        mirrored  (~(put by mirrored) s new)
+        meta      (touch-meta s [%status %unreachable why])
+        skew      (~(put by skew) s +((skew-of s)))
+      ==
   :-  [%give %fact (sess-paths s) %reins-update !>(upd)]
   task-cards
 ::  +check-task-done: completion contract — an %output event carrying
