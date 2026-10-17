@@ -182,4 +182,13 @@ class SchedulesTest {
         onNodeWithText("Save").performClick()
         assertEquals(Cadence.Daily(7, 0), assertNotNull(saved).cadence)
     }
+
+    @Test
+    fun anUnnamedScheduleIsCalledByItsProject() = runDesktopComposeUiTest(width = 900, height = 700) {
+        val s = parseSchedules(Json.parseToJsonElement(wire)).single().copy(name = "")
+        val project = draftOf(s).project
+        setContent { SchedulesScreen(listOf(s), dispatch, {}, { _, _ -> }, {}, {}, {}, now = s.next - 7200, embedded = true) }
+        onNodeWithText("Delete").performClick()
+        onNodeWithText("Delete \"$project\"?").assertIsDisplayed()
+    }
 }

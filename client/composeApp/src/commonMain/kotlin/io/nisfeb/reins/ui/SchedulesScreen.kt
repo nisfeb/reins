@@ -115,13 +115,16 @@ fun SchedulesScreen(
     removing?.let { s ->
         AlertDialog(
             onDismissRequest = { removing = null },
-            title = { Text("Delete \"${s.name}\"?") },
+            title = { Text("Delete \"${scheduleTitle(s)}\"?") },
             text = { Text("It stops firing. Sessions it already started stay.") },
             confirmButton = { TextButton(onClick = { onRemove(s); removing = null }) { Text("Delete") } },
             dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } },
         )
     }
 }
+
+/** What a schedule is called: its name, or its project when it has none. */
+private fun scheduleTitle(s: Schedule): String = s.name.ifBlank { draftOf(s).project }
 
 @Composable
 private fun ScheduleCard(
@@ -133,11 +136,11 @@ private fun ScheduleCard(
         Column(Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(s.name.ifBlank { opts.project }, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(scheduleTitle(s), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text("${cadenceLabel(s.cadence)} (${offsetLabel(s.offsetMinutes)})", style = MaterialTheme.typography.bodySmall)
                 }
                 Switch(checked = s.enabled, onCheckedChange = onToggle,
-                    modifier = Modifier.semantics { contentDescription = if (s.enabled) "Turn off ${s.name}" else "Turn on ${s.name}" })
+                    modifier = Modifier.semantics { contentDescription = if (s.enabled) "Turn off ${scheduleTitle(s)}" else "Turn on ${scheduleTitle(s)}" })
             }
             val where = listOfNotNull(
                 opts.project.ifBlank { null }, shortShip(s.target.host),
