@@ -1121,7 +1121,10 @@ private fun LoggedIn(
                 onBack = { pop() },
             )
         }
-        is Screen.Session -> SessionPane(
+        // keyed by sid, as the desktop's panes are: a /clear, Restart, handoff
+        // or notification tap swaps the session in place, and nothing the last
+        // one remembered (echoes, attached images, search) may carry over
+        is Screen.Session -> OneSession(s.sid) { SessionPane(
             s = s, store = store, ourPatp = ourPatp,
             sessions = sessions, summaries = summaries, startInfo = startInfo,
             inventoryByShip = inventoryByShip, devices = devices, usage = usage,
@@ -1135,10 +1138,14 @@ private fun LoggedIn(
             onSpawn = { sid, h, t -> navigateToSession(sid, h, t, fresh = true) },
             onNavigate = { push(it) },
             onPop = { pop() },
-        )
+        ) }
     }
     }
 }
+
+/** One session's screen, its composition keyed by [sid] so its remembered state dies with it. */
+@Composable
+internal fun OneSession(sid: Sid, content: @Composable () -> Unit) = key(sid) { content() }
 
 /**
  * One open session: the full session screen with its store wiring. Extracted
