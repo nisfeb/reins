@@ -91,15 +91,18 @@ export const NO_CAP = JSON.stringify({ text: 'this agent has no cost cap' });
 // A turn of exactly "/model <arg>" (surrounding space ignored) switches
 // the model instead of prompting: the ship relays it as an ordinary send,
 // so no new command. Only the SDK aliases or a full claude-* id reach
-// setModel; anything else gets a note.
+// setModel; anything else gets a note. As the desk's +model-ok: an alias,
+// or claude- then a lowercase letter or digit, then lowercase letters,
+// digits, '.' and '-', with an optional [1m], at most MODEL_MAX in all.
 const MODEL_OK = /^(default|opus|sonnet|haiku|claude-[a-z0-9][a-z0-9.\-]*(\[1m\])?)$/;
+export const MODEL_MAX = 64;
 export function isModel(x: unknown): x is string {
-  return typeof x === 'string' && MODEL_OK.test(x);
+  return typeof x === 'string' && x.length <= MODEL_MAX && MODEL_OK.test(x);
 }
 export function modelCommand(text: string): { model: string } | { note: string } | null {
   const m = /^\/model\s+(\S+)$/.exec(text.trim());
   if (!m) return null;
-  return MODEL_OK.test(m[1]) ? { model: m[1] }
+  return isModel(m[1]) ? { model: m[1] }
     : { note: JSON.stringify({ text: `unknown model ${m[1]}: use default, opus, sonnet, haiku or a claude-* id` }) };
 }
 

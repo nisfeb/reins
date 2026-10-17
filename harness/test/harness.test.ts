@@ -690,3 +690,17 @@ test('a login stored beside a custom harness.json is the token sessions and logi
     assert.deepEqual(loadTokens(join(cfgDir, 'account-tokens.json')), { work: 'sk-ant-oat-custom' });
   } finally { await harness.stop(); await ship.close(); }
 });
+
+test('a request that does not parse is answered with an error naming its session', async () => {
+  const { waitFor } = await import('./wait.js');
+  const { ship, harness } = await setup();
+  try {
+    ship.sendReq('bad1', { action: 'model', sid, model: 'claude-' + 'a'.repeat(80) });
+    ship.sendReq('bad2', { action: 'frobnicate' });
+    await waitFor(() => events(ship).filter(e => e.type === 'error').length >= 2);
+    const errs = events(ship).filter(e => e.type === 'error');
+    assert.deepEqual(errs.find(e => e.reqId === 'bad1').sid, sid);
+    assert.match(errs.find(e => e.reqId === 'bad1').msg, /bad request body/);
+    assert.equal(errs.find(e => e.reqId === 'bad2').sid, undefined);
+  } finally { await harness.stop(); await ship.close(); }
+});

@@ -3,7 +3,7 @@
 // is handled here.
 import { EventEmitter } from 'node:events';
 import { query, type SDKUserMessage, type PermissionResult } from '@anthropic-ai/claude-agent-sdk';
-import { ALWAYS_OFFER, ANSWERS_OFFER, allowedEnv, decodeAnswers, splitAlways, splitAnswers, type Driver, type DriverSession } from '../driver.js';
+import { ALWAYS_OFFER, ANSWERS_OFFER, allowedEnv, decodeAnswers, isModel, splitAlways, splitAnswers, type Driver, type DriverSession } from '../driver.js';
 import { isEffort, isMode, type AgentDescriptor, type Image, type Sid } from '../envelope.js';
 import type { Account } from '../config.js';
 import { tokenFor } from '../tokens.js';
@@ -119,7 +119,7 @@ class ClaudeCodeSession implements DriverSession {
       const oauthToken = this.tokenLookup(account.id);
       const mode = this.pendingMode ?? (isMode(opts.permissionMode) ? opts.permissionMode : 'default');
       this.pendingMode = null;
-      const model = this.pendingModel ?? (typeof opts.model === 'string' ? opts.model : null);
+      const model = this.pendingModel ?? (isModel(opts.model) ? opts.model : null);
       this.pendingModel = null;
       this.startModel = model && model !== 'default' ? model : null;
       // reasoning effort: start-only, the SDK's Query exposes no setter

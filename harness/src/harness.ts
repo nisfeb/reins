@@ -111,7 +111,11 @@ export class Harness {
     // after the hello: resumed sessions start once the ship can hear them
     this.connected = new Promise(res => this.client.once('connect', () => res()));
     this.client.on('request', (id: string, req: ShipRequest) => this.dispatch(id, req));
-    this.client.on('protocol-error', (msg: string) => console.error(`[harness] protocol error: ${msg}`));
+    // a request that did not parse is answered, so the ship is not left waiting
+    this.client.on('protocol-error', (msg: string, id?: string, sid?: Sid) => {
+      console.error(`[harness] protocol error: ${msg}${id ? ` (request ${id})` : ''}`);
+      if (id) this.error(id, `refused: ${msg}`, sid);
+    });
     this.client.on('connect-error', (msg: string) => console.error(`[harness] lick socket: ${msg} (retrying)`));
   }
 

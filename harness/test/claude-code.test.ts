@@ -790,3 +790,12 @@ test('sessions compact at 80% of the window unless the machine sets its own', as
   await sleep(20);
   assert.equal(seen[0].env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE, process.env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE ?? '80');
 });
+
+test('a start model that is not a model id is not passed to the SDK', async () => {
+  const seen: any[] = [];
+  const s = new ClaudeCodeDriver(accounts, modelQuery(seen, []) as any)
+    .start(sid, 'claude-code', '/tmp', JSON.stringify({ model: '--dangerously-x' }));
+  await sleep(20);
+  assert.equal(seen[0].model, undefined);
+  s.kill();
+});

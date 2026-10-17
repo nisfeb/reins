@@ -62,7 +62,9 @@ export type HarnessEvent =
 export type Decoded =
   | { id: string; req: ShipRequest }
   | { id: string; event: Record<string, unknown> }   // echoes/tests only; ship never sends events
-  | { error: string };
+  // id and sid, when the message got that far: the request to answer with
+  // an error event, and the session it named
+  | { error: string; id?: string; sid?: Sid };
 
 const MARK = 'reins';
 
@@ -142,9 +144,11 @@ export function decodeNoun(noun: Noun): Decoded | null {
   if (e.v !== 1) return { error: 'unsupported version' };
   if (typeof e.id !== 'string') return { error: 'missing id' };
   if (e.kind === 'event') return { id: e.id, event: (e.body ?? {}) as Record<string, unknown> };
-  if (e.kind !== 'req') return { error: 'bad kind' };
+  const named = e.body && typeof e.body === 'object' ? (e.body as Record<string, unknown>).sid : undefined;
+  const about = isSid(named) ? { sid: { controller: named.controller, key: named.key } } : {};
+  if (e.kind !== 'req') return { error: 'bad kind', id: e.id, ...about };
   const req = parseReq(e.body);
-  if (!req) return { error: 'bad request body' };
+  if (!req) return { error: 'bad request body', id: e.id, ...about };
   return { id: e.id, req };
 }
 

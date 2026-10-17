@@ -66,3 +66,21 @@ test('decodes a model request (protocol 13) for an alias or claude-* id only', (
     assert.ok(got && 'error' in got, String(model));
   }
 });
+
+test('a request that does not parse keeps its id and the sid it named', () => {
+  const sid = { controller: '~zod', key: '0v1' };
+  const bad = decodeMessage(shipFrame({ v: 1, id: 'r9', kind: 'req', body: { action: 'model', sid, model: 'gpt-5' } }));
+  assert.deepEqual(bad, { error: 'bad request body', id: 'r9', sid });
+  const nosid = decodeMessage(shipFrame({ v: 1, id: 'r8', kind: 'req', body: { action: 'frobnicate' } }));
+  assert.deepEqual(nosid, { error: 'bad request body', id: 'r8' });
+});
+
+test('model ids follow the desk: claude- and a letter or digit, lowercase, at most 64', async () => {
+  const { isModel, MODEL_MAX } = await import('../src/driver.js');
+  for (const ok of ['opus', 'default', 'claude-opus-4-1', 'claude-3.5-x', 'claude-opus-4-6[1m]',
+    'claude-' + 'a'.repeat(MODEL_MAX - 7)]) assert.equal(isModel(ok), true, ok);
+  for (const bad of ['claude-', 'claude--x', 'claude-.x', 'claude-Opus', 'claude-a b', 'gpt-5', 'claude-x[1m]x',
+    'claude-' + 'a'.repeat(MODEL_MAX - 6), 'claude-' + 'a'.repeat(MODEL_MAX - 10) + '[1m]', 5]) {
+    assert.equal(isModel(bad), false, String(bad));
+  }
+});

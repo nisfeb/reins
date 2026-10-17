@@ -73,7 +73,8 @@ export class LickClient extends EventEmitter {
         this.inbuf = f.rest;
         const got = decodeNoun(f.noun);
         if (!got) continue;
-        if ('error' in got) { this.emit('protocol-error', got.error); continue; }
+        // one with an id is answered (the harness sends an error event)
+        if ('error' in got) { this.emit('protocol-error', got.error, got.id, got.sid); continue; }
         if ('req' in got) this.emit('request', got.id, got.req satisfies ShipRequest);
         // kind:'event' from the ship is unexpected — ignore
       }
