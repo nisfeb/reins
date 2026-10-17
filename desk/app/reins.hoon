@@ -2729,7 +2729,7 @@
       ==
   :-  [%give %fact (sess-paths s) %reins-update !>(upd)]
   task-cards
-::  +check-task-done: completion contract — the agent's text carrying its
+::  +check-task-done: completion contract: the agent's text carrying its
 ::  task's own token (+said-done) from a session bound to an %open task
 ::  flips that task %done via the existing (tested) mutation path:
 ::  teardown + unbind + snapshot.
