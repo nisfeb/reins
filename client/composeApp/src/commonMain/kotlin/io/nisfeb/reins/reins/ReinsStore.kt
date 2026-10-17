@@ -1103,7 +1103,7 @@ class ReinsStore(
             _sessions.map { it[sid] }.first { s -> s != null && (ok(s.status) || s.status in FINISHED_STATUSES) }
         } ?: throw HandoffFailed("$step: no answer (its harness may need an update)")
         if (!ok(st.status)) {
-            val detail = st.log.lastOrNull { it.second is SessionEvent.Status }?.let { (it.second as SessionEvent.Status).detail }
+            val detail = latestStatus(st.log)?.detail
             throw HandoffFailed("$step: ${detail?.ifBlank { null } ?: st.status}")
         }
         return st.status

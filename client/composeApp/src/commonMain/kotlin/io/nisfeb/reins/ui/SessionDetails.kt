@@ -87,7 +87,7 @@ fun sessionDetails(
     add("Model", state?.model ?: start?.model)
     (state?.mode ?: summary?.mode?.ifBlank { null } ?: start?.mode)?.let { add("Permission mode", modeLabel(it)) }
     val status = state?.status?.ifBlank { null } ?: summary?.status
-    val detail = log.lastOrNull { it.second is SessionEvent.Status }?.let { (it.second as SessionEvent.Status).detail }
+    val detail = io.nisfeb.reins.reins.latestStatus(log)?.detail
     add("Status", listOfNotNull(status, detail?.ifBlank { null }).joinToString(" · "))
     // F3: the session is raising its hand — a loud red row with the reason
     add("Needs attention", summary?.needsAttention, level = HealthLevel.Red)

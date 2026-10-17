@@ -295,8 +295,7 @@ private fun LoggedIn(
                     // a poke the ship refused or never answered ends the step at once
                     st.error?.takeIf { st.status.isBlank() }?.let { return@map "failed" to it }
                     st.status.takeIf { it.isNotBlank() }?.let {
-                        it to ((st.log.lastOrNull { e -> e.second is io.nisfeb.reins.reins.SessionEvent.Status }?.second
-                            as? io.nisfeb.reins.reins.SessionEvent.Status)?.detail.orEmpty())
+                        it to (io.nisfeb.reins.reins.latestStatus(st.log)?.detail.orEmpty())
                     }
                 }
             },

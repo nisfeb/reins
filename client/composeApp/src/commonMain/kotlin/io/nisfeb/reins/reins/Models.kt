@@ -198,6 +198,11 @@ sealed interface OutputContent {
     data class Turn(val working: Boolean?) : OutputContent
     data class Raw(val json: String) : OutputContent
     /**
+     * The session's cumulative spend, `{"sessionSpend":{"usd","tokens"}}`, which
+     * the desk reads for its own totals. Shows no line.
+     */
+    data class Spend(val usd: Long, val tokens: Long) : OutputContent
+    /**
      * Every slash command the session has, `{"commands":[name | {name,description}]}`,
      * sent by the harness at start; feeds the composer's menu, not shown in the transcript.
      */
@@ -275,6 +280,20 @@ sealed interface SessionEvent {
     /** Any event whose shape we don't recognize. Carries the raw element for debugging. */
     data class Unknown(val raw: kotlinx.serialization.json.JsonElement) : SessionEvent
 }
+
+/**
+ * Status details an older desk logged as bare signals after every turn
+ * (`running/git`, `running/needs-attention`). They say nothing to the user,
+ * so they never show as lines and never stand for a session's latest status.
+ */
+val SIGNAL_STATUS_DETAILS: Set<String> = setOf("git", "needs-attention")
+
+/** Whether [e] is a signal-only status (see [SIGNAL_STATUS_DETAILS]). */
+fun isSignalStatus(e: SessionEvent): Boolean = e is SessionEvent.Status && e.detail in SIGNAL_STATUS_DETAILS
+
+/** The latest Status event in [log] that is not a signal; null when none. */
+fun latestStatus(log: List<Pair<Long, SessionEvent>>): SessionEvent.Status? =
+    log.lastOrNull { it.second is SessionEvent.Status && !isSignalStatus(it.second) }?.second as? SessionEvent.Status
 
 /** A `reins-update` fact: a sequenced event for a session. */
 data class SessionUpdate(val sid: Sid, val seq: Long, val event: SessionEvent)

@@ -76,7 +76,7 @@ fun harnessSettingsView(st: SessionUiState?): HarnessSettingsView {
         val raw = ((e as? SessionEvent.Output)?.content as? OutputContent.Raw)?.json ?: return@firstNotNullOfOrNull null
         (runCatching { Json.parseToJsonElement(raw) }.getOrNull() as? JsonObject)?.takeIf { "harnessConfig" in it }
     }
-    val detail = log.lastOrNull { it.second is SessionEvent.Status }?.let { (it.second as SessionEvent.Status).detail }
+    val detail = latestStatus(log)?.detail
     val why = listOfNotNull(st?.error, detail).joinToString(" ")
     if ("unknown agent" in why) return HarnessSettingsView(false, updateFirst = true)
     if (block != null) {

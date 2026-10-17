@@ -55,7 +55,7 @@ fun backupsView(st: SessionUiState?): BackupsView {
         (runCatching { Json.parseToJsonElement(raw) }.getOrNull() as? JsonObject)?.takeIf { "backups" in it }
     }
     val failed = st?.status == "failed"
-    val detail = log.lastOrNull { it.second is SessionEvent.Status }?.let { (it.second as SessionEvent.Status).detail }
+    val detail = io.nisfeb.reins.reins.latestStatus(log)?.detail
     if (block == null) {
         return if (failed) BackupsView(false, error = detail?.ifBlank { null } ?: "backups failed")
         else BackupsView(loading = true)

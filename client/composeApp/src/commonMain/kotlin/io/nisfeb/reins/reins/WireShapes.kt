@@ -272,6 +272,9 @@ private fun parseOutputContent(content: String): OutputContent {
                 ?: (c as? JsonObject)?.let { obj -> obj["name"].asStr()?.let { SessionCommand(it, obj["description"].asStr() ?: "") } }
         }.filter { it.name.isNotBlank() })
     }
+    (o["sessionSpend"] as? JsonObject)?.let { s ->
+        return OutputContent.Spend(s["usd"].asLong() ?: 0, s["tokens"].asLong() ?: 0)
+    }
     (o["toolResult"] as? JsonObject)?.let { r ->
         val id = r["id"].asStr(); val ok = r["ok"].asBool()
         if (id != null && ok != null) return OutputContent.ToolResult(

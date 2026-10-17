@@ -68,8 +68,9 @@ fun searchText(e: SessionEvent, results: Map<String, OutputContent.ToolResult>, 
         is OutputContent.Subagent -> subagentLine(c)
         is OutputContent.Usage -> ""
         is OutputContent.Commands -> "" // hidden from the transcript
+        is OutputContent.Spend -> ""
     }
-    is SessionEvent.Status -> "· ${e.detail.ifBlank { e.status }}"
+    is SessionEvent.Status -> if (io.nisfeb.reins.reins.isSignalStatus(e)) "" else "· ${e.detail.ifBlank { e.status }}"
     is SessionEvent.PermissionRequest -> ""
     is SessionEvent.Unknown -> ""
 }

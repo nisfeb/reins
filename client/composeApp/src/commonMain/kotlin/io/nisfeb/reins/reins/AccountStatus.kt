@@ -46,10 +46,9 @@ fun accountLoggedOut(
     }
 }
 
-/** The detail of the latest Status event in a session's log; null when none. */
+/** The detail of the latest (non-signal) Status event in a session's log; null when none. */
 fun latestStatusDetail(state: SessionUiState?): String? =
-    state?.log?.lastOrNull { it.second is SessionEvent.Status }
-        ?.let { (it.second as SessionEvent.Status).detail }
+    state?.log?.let { latestStatus(it)?.detail }
 
 /**
  * One machine that advertises an account: the [account] id it uses there (ids

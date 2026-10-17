@@ -60,8 +60,7 @@ private fun block(st: SessionUiState?, key: String): JsonObject? =
 private fun <T> look(st: SessionUiState?, key: String, parse: (JsonObject) -> T): Look<T> {
     block(st, key)?.let { return Look.Ready(parse(it)) }
     if (st?.status == "failed" || st?.status == "killed") {
-        val why = st.log.lastOrNull { it.second is SessionEvent.Status }
-            ?.let { (it.second as SessionEvent.Status).detail }?.ifBlank { null }
+        val why = latestStatus(st.log)?.detail?.ifBlank { null }
         return Look.Failed(why ?: "the look failed")
     }
     return Look.Loading

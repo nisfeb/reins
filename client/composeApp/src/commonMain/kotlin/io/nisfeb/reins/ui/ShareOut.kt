@@ -40,7 +40,8 @@ fun sessionMarkdown(title: String, details: List<DetailRow>, log: List<Pair<Long
                 is OutputContent.Note -> parts += "_${c.text}_"
                 is OutputContent.Shell -> parts += "```\n${c.text.trimEnd()}\n```"
                 is OutputContent.Subagent -> if (c.status != "running") parts += "_${subagentLine(c)}_"
-                is OutputContent.ToolResult, is OutputContent.Usage, is OutputContent.Raw, is OutputContent.Commands, is OutputContent.Turn -> {}
+                is OutputContent.ToolResult, is OutputContent.Usage, is OutputContent.Raw, is OutputContent.Commands, is OutputContent.Turn,
+                is OutputContent.Spend -> {}
             }
             is SessionEvent.PermissionRequest -> parts += "_asked to use ${e.tool}_"
             is SessionEvent.Status, is SessionEvent.Unknown -> {}
