@@ -42,8 +42,8 @@ const MAX_RESUMES = 3;
 // declared by reportsTurns) is taken at its word; for the others a send
 // opens a turn and a "turn …" status closes one, idle when none is open.
 // A turn silent for quietMs is marked unknown (still busy) until it moves
-// again; the session's end marks it idle. Pseudo-agents have no turns and
-// always count as busy.
+// again; the session's end marks it idle. Pseudo-agents (an update, a
+// handoff, the changes look) have no turns and never count as busy.
 type Mark = 'working' | 'idle' | 'unknown';
 interface Turns { reports: boolean; open: number; busy: boolean; mark: Mark; quiet: NodeJS.Timeout | null }
 // cwd and gitStart (the cwd HEAD sha at session start) let the harness report
