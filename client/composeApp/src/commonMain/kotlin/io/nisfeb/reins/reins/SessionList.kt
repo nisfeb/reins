@@ -99,11 +99,12 @@ fun groupSessions(all: List<SessionSummary>, query: String): Pair<List<SessionSu
 val FINISHED_STATUSES_ALL = setOf("done", "failed", "killed", "orphaned", "unreachable")
 
 /**
- * Statuses a session can be cleared from. Orphaned and unreachable are
- * not: they still count as live, so they are removed instead (see
- * [REMOVABLE_STATUSES]), which carries a warning the plain clear does not.
+ * Statuses a session can be cleared from: the finished ones. Orphaned and
+ * unreachable are not: they still count as live, so they are removed
+ * instead (see [REMOVABLE_STATUSES]), which carries a warning the plain
+ * clear does not.
  */
-val CLEARABLE_STATUSES = setOf("done", "failed", "killed")
+val CLEARABLE_STATUSES = FINISHED_STATUSES
 
 /**
  * Statuses a session can be removed from while it still counts as live.

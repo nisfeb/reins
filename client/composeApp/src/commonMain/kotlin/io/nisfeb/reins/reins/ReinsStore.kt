@@ -394,7 +394,7 @@ class ReinsStore(
             head[sid]?.let { fillHead(sid, it) }
             if (collectJobs[sid]?.isActive == true) return@launch
             nextExpected.getOrPut(sid) { 0L }
-            if (_sessions.value[sid]?.status in TERMINAL) { // finished: nothing to follow
+            if (_sessions.value[sid]?.status in FINISHED_STATUSES) { // finished: nothing to follow
                 catchUp(sid)
                 return@launch
             }
@@ -596,7 +596,7 @@ class ReinsStore(
                     if (u.seq >= (nextExpected[sid] ?: 0L)) attempt = 0
                     if (_sessions.value[sid]?.reconnecting == true) update(sid) { it.copy(reconnecting = false) }
                     applyUpdate(u)
-                    if (_sessions.value[sid]?.status in TERMINAL) throw Finished
+                    if (_sessions.value[sid]?.status in FINISHED_STATUSES) throw Finished
                 }
             } catch (c: CancellationException) {
                 throw c
@@ -615,7 +615,7 @@ class ReinsStore(
                 // the feed dropped or the retry failed; fall through to the backoff
             }
             flow = null
-            if (_sessions.value[sid]?.status in TERMINAL) break // nothing more will come
+            if (_sessions.value[sid]?.status in FINISHED_STATUSES) break // nothing more will come
             update(sid) { it.copy(reconnecting = true) }
             backoff(attempt++)
         }
@@ -1064,10 +1064,10 @@ class ReinsStore(
 
     private class HandoffFailed(message: String) : Exception(message)
 
-    /** Wait until [sid]'s status meets [ok]; a status in TERMINAL that does not fails the step with its detail. */
+    /** Wait until [sid]'s status meets [ok]; a finished status that does not fails the step with its detail. */
     private suspend fun awaitStatus(sid: Sid, step: String, timeoutMs: Long, ok: (String) -> Boolean): String {
         val st = withTimeoutOrNull(timeoutMs) {
-            _sessions.map { it[sid] }.first { s -> s != null && (ok(s.status) || s.status in TERMINAL) }
+            _sessions.map { it[sid] }.first { s -> s != null && (ok(s.status) || s.status in FINISHED_STATUSES) }
         } ?: throw HandoffFailed("$step: no answer (its harness may need an update)")
         if (!ok(st.status)) {
             val detail = st.log.lastOrNull { it.second is SessionEvent.Status }?.let { (it.second as SessionEvent.Status).detail }
@@ -1093,7 +1093,7 @@ class ReinsStore(
                 step("stopping it on ${shortShip(r.host)}")
                 feed.do_(r.host, endSession(r.sid))
                 stopped = true
-                awaitStatus(r.sid, "stopping it", STEP_MS) { it in TERMINAL }
+                awaitStatus(r.sid, "stopping it", STEP_MS) { it in FINISHED_STATUSES }
             }
             if (r.host == r.toHost) {
                 val what = "copying the transcript to ${r.toAccount}"
@@ -1147,9 +1147,9 @@ class ReinsStore(
             // the helpers' logs hold the transcript: clear them however it ended
             withContext(NonCancellable) {
                 for ((h, host) in helpers) {
-                    if (_sessions.value[h]?.status !in TERMINAL) {
+                    if (_sessions.value[h]?.status !in FINISHED_STATUSES) {
                         runCatching { feed.do_(host, endSession(h)) }
-                        withTimeoutOrNull(10_000) { _sessions.map { it[h]?.status }.first { it in TERMINAL } }
+                        withTimeoutOrNull(10_000) { _sessions.map { it[h]?.status }.first { it in FINISHED_STATUSES } }
                     }
                     forget(h, host)
                 }
@@ -1413,7 +1413,7 @@ class ReinsStore(
 
     private fun noteLive(sid: Sid, seq: Long, event: SessionEvent) {
         if (seq < (quietBelow[sid] ?: 0L)) return
-        if (event is SessionEvent.Status && event.status in TERMINAL) { liveTimes.remove(sid); return }
+        if (event is SessionEvent.Status && event.status in FINISHED_STATUSES) { liveTimes.remove(sid); return }
         val content = (event as? SessionEvent.Output)?.content ?: return
         val at = seq to clock()
         liveTimes.compute(sid) { _, t ->
@@ -1461,9 +1461,6 @@ class ReinsStore(
 
         // Longest wait between reconnect attempts after a feed drop.
         const val MAX_BACKOFF_MS = 30_000L
-
-        // Session statuses after which the host sends nothing more.
-        val TERMINAL = setOf("done", "failed", "killed")
 
         // how long one handoff step may take before it counts as unanswered
         const val STEP_MS = 120_000L

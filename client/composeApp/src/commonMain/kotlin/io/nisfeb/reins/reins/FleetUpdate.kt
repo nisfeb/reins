@@ -167,13 +167,13 @@ class FleetUpdater(
             val sid = start(m.ship, UpdateMode.WhenIdle)
             set(m.ship, StepState.Updating(sid))
             val end = withTimeoutOrNull(timeoutMs) {
-                status(sid).first { it != null && (it.first in FINISHED || it.second.startsWith(UPDATE_WAITING) || it.second.startsWith(UPDATE_MERGED_WAITING)) }
+                status(sid).first { it != null && (it.first in FINISHED_STATUSES_ALL || it.second.startsWith(UPDATE_WAITING) || it.second.startsWith(UPDATE_MERGED_WAITING)) }
             }
             set(m.ship, when {
                 end == null -> StepState.Failed("timed out")
                 end.first == "done" && end.second.startsWith("already up to date") -> StepState.UpToDate
                 end.first == "done" -> restarted(m.ship, restartTarget(end.second), m.sha)
-                end.first !in FINISHED -> StepState.Pending(end.second)
+                end.first !in FINISHED_STATUSES_ALL -> StepState.Pending(end.second)
                 else -> StepState.Failed(end.second.ifBlank { end.first })
             })
         }
@@ -198,7 +198,6 @@ class FleetUpdater(
     }
 
     private companion object {
-        val FINISHED = setOf("done", "failed", "killed", "orphaned", "unreachable")
         const val RESTART_TIMEOUT_MS = 3 * 60_000L
     }
 }
