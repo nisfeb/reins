@@ -1406,12 +1406,15 @@
   (~(put by meta) s m(active now.bowl))
 ::  +spend-into: an %output carrying {sessionSpend} sets the session's
 ::  cumulative spend; any other event leaves it as it was (an older
-::  harness never sends it, so spend stays zero)
+::  harness never sends it, so spend stays zero). the harness writes the
+::  block as an object of that one key, so an output not starting so is
+::  passed by without parsing its JSON (this runs on every output)
 ::
 ++  spend-into
   |=  [s=sid:reins e=event:reins]
   ^+  spend
   ?.  ?=(%output -.e)  spend
+  ?.  =('{"sessionSpend":' (end [3 16] content.e))  spend
   =/  sp  (turn-spend:lib content.e)
   ?~  sp  spend
   (~(put by spend) s u.sp)
@@ -2421,9 +2424,8 @@
   =/  th  task-host                          ::  local copy: don't pin state
   ?.  ?&(?=(^ th) =(our.bowl u.th))  `state
   ?.  ?=(%output -.e)  `state
-  ::  a logged user turn may quote the token (the loop's own prompt does)
-  ?:  (is-user-turn:lib content.e)  `state
-  ?~  (find (trip done-token:lib) (trip content.e))  `state
+  ::  this runs on every output: the cheap checks first, so most outputs
+  ::  (from no task's session, or without the token) never parse JSON
   =/  hit=(unit task:reins)
     =/  all  ~(val by tasks)
     |-  ^-  (unit task:reins)
@@ -2431,6 +2433,9 @@
     ?:  ?&(?=(%open status.i.all) =(`s session.i.all))  `i.all
     $(all t.all)
   ?~  hit  `state
+  ?~  (find (trip done-token:lib) (trip content.e))  `state
+  ::  a logged user turn may quote the token (the loop's own prompt does)
+  ?:  (is-user-turn:lib content.e)  `state
   ::  finishing it records the result (+handle-task-do)
   (handle-task-do our.bowl [%set-status id.u.hit %done])
 ::  +result-on-event: on the task host, a session bound to a task that
@@ -3306,8 +3311,8 @@
   ?~  hit  `state
   =/  r  i.hit
   ?:  ?=(%output -.e)
-    ?:  (is-user-turn:lib content.e)  `state
     ?~  (find (trip done-token:lib) (trip content.e))  `state
+    ?:  (is-user-turn:lib content.e)  `state
     =.  requests  (~(put by requests) id.r r(status %done, note 'done'))
     =^  c1  state
       ?~  run.r  `state
