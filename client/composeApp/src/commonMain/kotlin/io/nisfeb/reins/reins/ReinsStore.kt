@@ -843,8 +843,12 @@ class ReinsStore(
             try {
                 feed.do_(host, answerPermission(sid, reqId, allow))
             } catch (e: PokeUnconfirmed) {
+                // a later prompt (a parallel tool call's) is no sign this one
+                // was answered: the agent asks them all before it goes on
                 val after = (lastSeq ?: -1L) + 1
-                if (!confirm { feed.sessionLog(sid, after).any { it.seq >= after } }) throw e
+                if (!confirm {
+                        feed.sessionLog(sid, after).any { it.seq >= after && it.event !is SessionEvent.PermissionRequest }
+                    }) throw e
             }
         }
     }

@@ -1233,6 +1233,17 @@ class ReinsStoreTest {
     }
 
     @Test
+    fun anUnackedAnswerFollowedOnlyByAnotherPromptIsUnconfirmed() = runTest {
+        // a parallel tool call asks next: that settles nothing about r1
+        val store = unackedAnswer(listOf(
+            LogEntry(0, SessionEvent.PermissionRequest("r1", "Bash", "{}")),
+            LogEntry(1, SessionEvent.PermissionRequest("r2", "Edit", "{}")),
+        ))
+        assertTrue(store.sessions.value[sid]!!.error.orEmpty().contains("unconfirmed"), "${store.sessions.value[sid]}")
+        store.dispose()
+    }
+
+    @Test
     fun anUnconfirmedStartIsRetriedOnceHoweverOftenItIsTapped() = runTest {
         var starts = 0
         val feed = object : FakeFeed() {
