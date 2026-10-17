@@ -83,13 +83,16 @@ export class Harness {
   // ending a session removes the worktrees it left (index.ts turns it on;
   // tests give a fake git and process list)
   private worktrees: { run?: Run; cwds?: () => string[] | null } | null;
+  // runs git for a session's state reports (tests give a slow or fake one)
+  private gitRun?: Run;
   constructor(sockPath: string, private drivers: Driver[],
               opts: { reconnectMs?: number; cfg?: Config; cfgPath?: string; pier?: string;
                       update?: Partial<UpdateSessionDeps>; stateFile?: string; legacyStateFile?: string;
                       turnQuietMs?: number; caps?: CapTracker | null; projectsSoonMs?: number;
-                      loginFn?: typeof loginAndVerify;
+                      loginFn?: typeof loginAndVerify; gitRun?: Run;
                       worktrees?: { run?: Run; cwds?: () => string[] | null } | null } = {}) {
     this.worktrees = opts.worktrees ?? null;
+    this.gitRun = opts.gitRun;
     this.loginFn = opts.loginFn ?? loginAndVerify;
     this.caps = opts.caps ?? null;
     this.quietMs = opts.turnQuietMs ?? TURN_QUIET_MS;
@@ -530,18 +533,17 @@ export class Harness {
     if (!live?.cwd) return;
     const kept = this.kept.get(key);
     if (kept?.gitStart) live.gitStart = kept.gitStart;
-    else void gitHeadSha(live.cwd).then(sha => {
-      const here = this.sessions.get(key);
-      if (here && sha) {
-        here.gitStart = sha;
+    else void gitHeadSha(live.cwd, this.gitRun).then(sha => {
+      // the same session still: not ended, nor a new one under its sid
+      if (sha && this.sessions.get(key) === live) {
+        live.gitStart = sha;
         this.kept.update(key, k => { k.gitStart = sha; });
       }
     });
     if (kept?.worktreesAtStart) live.worktreesAtStart = new Set(kept.worktreesAtStart);
     else if (this.worktrees) void listWorktrees(live.cwd, this.worktrees.run).then(ws => {
-      const here = this.sessions.get(key);
-      if (here && ws.length) {
-        here.worktreesAtStart = new Set(ws.map(w => w.path));
+      if (ws.length && this.sessions.get(key) === live) {
+        live.worktreesAtStart = new Set(ws.map(w => w.path));
         this.kept.update(key, k => { k.worktreesAtStart = ws.map(w => w.path); });
       }
     });
@@ -561,12 +563,14 @@ export class Harness {
   // F2: report the cwd's git state for a session as a status event with the
   // git field set (status running, detail "git"). Session commits count from
   // gitStart (the HEAD at session start). Any git failure is swallowed
-  // (sessionGitState tolerates it). No-op for a non-git cwd or a session gone.
+  // (sessionGitState tolerates it). No-op for a non-git cwd or a session gone,
+  // also one that ended (or was replaced under its sid) while git ran: a
+  // running status after its terminal one would revive it on the ship.
   private async reportGit(key: string): Promise<void> {
     const live = this.sessions.get(key);
     if (!live?.cwd) return;
-    const gs = await sessionGitState(live.cwd, live.gitStart);
-    if (!gs) return;
+    const gs = await sessionGitState(live.cwd, live.gitStart, this.gitRun);
+    if (!gs || this.sessions.get(key) !== live) return;
     this.client.sendEvent({ type: 'status', sid: live.sid, status: 'running', detail: 'git', git: gs });
   }
 

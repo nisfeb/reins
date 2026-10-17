@@ -625,3 +625,38 @@ test('session ends rescan projects once, and only for agents; a pseudo-agent get
   assert.equal(projects(), before + 1);
   await harness.stop(); await ship.close();
 });
+
+test('a git report that lands after its session ended is dropped, not sent as running', async () => {
+  const { waitFor } = await import('./wait.js');
+  let release!: () => void;
+  const gate = new Promise<void>(r => { release = r; });
+  const asked: string[] = [];
+  const gitRun = async (_cmd: string, args: string[]) => {
+    const sub = args.slice(args.indexOf('-C') + 2).join(' ');
+    asked.push(sub);
+    if (sub === 'rev-parse HEAD') return { stdout: 'a'.repeat(40) + '\n' };
+    if (sub === 'rev-parse --abbrev-ref HEAD') return { stdout: 'main\n' };
+    if (sub.startsWith('status')) { await gate; return { stdout: '' }; }
+    throw new Error('no upstream');
+  };
+  let ev!: EventEmitter;
+  const d: Driver = { type: 'g', discover: async () => [{ id: 'g', type: 'g', name: 'G', meta: '{}' }],
+    start: () => { ev = new EventEmitter(); return { events: ev, send() {}, answerPermission() {}, kill() {} }; } };
+  const ship = new FakeShip();
+  await ship.listen();
+  const harness = new Harness(ship.sockPath, [d], { reconnectMs: 50, gitRun });
+  try {
+    await harness.start();
+    await waitFor(() => events(ship).some(e => e.type === 'hello'));
+    ship.sendReq('r1', { action: 'start', sid, agentId: 'g', cwd: '/repo', opts: '{}' });
+    await waitFor(() => ev && harness.gitStartOf(sid));
+    ev.emit('status', { status: 'running', detail: 'turn done' });
+    await waitFor(() => asked.some(a => a.startsWith('status')), 5_000, 'git status');
+    ev.emit('status', { status: 'done', detail: 'ended' });
+    await waitFor(() => events(ship).some(e => e.type === 'status' && e.status === 'done'));
+    release();
+    await sleep(100);
+    assert.ok(!events(ship).some(e => e.type === 'status' && e.detail === 'git'),
+      'no running git status after the terminal one');
+  } finally { release(); await harness.stop(); await ship.close(); }
+});
