@@ -606,6 +606,9 @@ class ReinsStore(
                     // backlog right before another kick must keep backing off
                     if (u.seq >= (nextExpected[sid] ?: 0L)) attempt = 0
                     if (_sessions.value[sid]?.reconnecting == true) update(sid) { it.copy(reconnecting = false) }
+                    // a feed refused before has come through: that error is stale
+                    if (_sessions.value[sid]?.error?.startsWith(FEED_REFUSED) == true)
+                        update(sid) { if (it.error?.startsWith(FEED_REFUSED) == true) it.copy(error = null) else it }
                     applyUpdate(u)
                     if (_sessions.value[sid]?.status in FINISHED_STATUSES) throw Finished
                 }
@@ -621,7 +624,7 @@ class ReinsStore(
             } catch (e: SubscribeRefused) {
                 // the base path itself refused: asking every 30 s will not change that
                 feedRefused[sid] = clock()
-                update(sid) { it.copy(reconnecting = false, error = "the ship refused this session's feed: ${e.message}") }
+                update(sid) { it.copy(reconnecting = false, error = "$FEED_REFUSED: ${e.message}") }
                 break
             } catch (_: Throwable) {
                 // the feed dropped or the retry failed; fall through to the backoff
@@ -1491,6 +1494,9 @@ class ReinsStore(
 
         // Longest wait between reconnect attempts after a feed drop.
         const val MAX_BACKOFF_MS = 30_000L
+
+        // The error a session whose feed the ship refused shows.
+        const val FEED_REFUSED = "the ship refused this session's feed"
 
         // How long a session whose feed the ship refused goes unfollowed.
         const val FEED_REFUSED_RETRY_MS = 5 * 60_000L

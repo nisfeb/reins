@@ -370,6 +370,30 @@ class ReinsStoreTest {
     }
 
     @Test
+    fun aRefusedFeedThatComesThroughClearsItsRefusal() = runTest {
+        var refuse = true
+        val feed = object : FakeFeed() {
+            override suspend fun sessions(): List<SessionSummary> = listOf(
+                SessionSummary(sid, "~tyr", "echo", "/w", "running", 0),
+            )
+            override suspend fun openSession(sid: Sid): Flow<SessionUpdate> =
+                if (refuse) flow { throw SubscribeRefused("not now") } else super.openSession(sid)
+        }
+        val store = newStore(feed)
+        store.refreshSessions()
+        advanceUntilIdle()
+        assertTrue(store.sessions.value[sid]!!.error.orEmpty().contains("refused this session's feed"))
+        refuse = false
+        store.reconnectNow()
+        store.refreshSessions()
+        advanceUntilIdle()
+        feed.feed.emit(SessionUpdate(sid, 0, output("hi")))
+        advanceUntilIdle()
+        assertNull(store.sessions.value[sid]!!.error)
+        store.dispose()
+    }
+
+    @Test
     fun followStopsAndUnsubscribesAtATerminalStatus() = runTest {
         val feed = FakeFeed()
         val store = newStore(feed)
