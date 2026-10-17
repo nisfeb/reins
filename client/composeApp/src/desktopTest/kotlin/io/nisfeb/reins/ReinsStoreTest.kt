@@ -1149,4 +1149,52 @@ class ReinsStoreTest {
         assertTrue(store.problem.value.orEmpty().contains("refused to be the task host"), store.problem.value)
         store.dispose()
     }
+
+    @Test
+    fun aRefusedAnswerBringsThePromptBack() = runTest {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val feed = object : FakeFeed() {
+            override suspend fun do_(host: String, command: JsonObject) {
+                gate.await()
+                throw io.nisfeb.reins.reins.PokeRefused("nope")
+            }
+        }
+        val store = newStore(feed)
+        store.openExisting(sid)
+        advanceUntilIdle()
+        val ask = SessionEvent.PermissionRequest("r1", "Bash", "{}")
+        feed.feed.emit(SessionUpdate(sid, 0, ask))
+        advanceUntilIdle()
+        store.answerPermission(sid, "r1", "~bus", true)
+        assertNull(store.sessions.value[sid]!!.pendingPermission, "cleared at once")
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(ask, store.sessions.value[sid]!!.pendingPermission, "back to be answered again")
+        assertTrue(store.sessions.value[sid]!!.error != null)
+        store.dispose()
+    }
+
+    @Test
+    fun aRefusedAnswerStaysClearedOnceTheSessionMovedOn() = runTest {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val feed = object : FakeFeed() {
+            override suspend fun do_(host: String, command: JsonObject) {
+                gate.await()
+                throw io.nisfeb.reins.reins.PokeRefused("nope")
+            }
+        }
+        val store = newStore(feed)
+        store.openExisting(sid)
+        advanceUntilIdle()
+        feed.feed.emit(SessionUpdate(sid, 0, SessionEvent.PermissionRequest("r1", "Bash", "{}")))
+        advanceUntilIdle()
+        store.answerPermission(sid, "r1", "~bus", true)
+        // answered elsewhere: the agent went on
+        feed.feed.emit(SessionUpdate(sid, 1, output("went on")))
+        advanceUntilIdle()
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertNull(store.sessions.value[sid]!!.pendingPermission)
+        store.dispose()
+    }
 }

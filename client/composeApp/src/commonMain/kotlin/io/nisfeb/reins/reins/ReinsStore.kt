@@ -229,8 +229,15 @@ class ReinsStore(
         else -> "$what failed: ${e.message ?: e::class.simpleName}"
     }
 
-    /** Run a poke, showing a rejection or a lost ack (on [sid]'s screen too) rather than throwing it. */
-    private fun launchPoke(what: String, sid: Sid? = null, block: suspend () -> Unit) {
+    /**
+     * Run a poke, showing a rejection or a lost ack (on [sid]'s screen too)
+     * rather than throwing it. [undo] rolls back what the caller assumed.
+     */
+    private fun launchPoke(
+        what: String, sid: Sid? = null,
+        undo: (SessionUiState) -> SessionUiState = { it },
+        block: suspend () -> Unit,
+    ) {
         scope.launch {
             try {
                 block()
@@ -239,7 +246,7 @@ class ReinsStore(
             } catch (e: Exception) {
                 val msg = describe(what, e)
                 _problem.value = msg
-                if (sid != null) update(sid) { it.copy(error = msg) }
+                if (sid != null) update(sid) { undo(it).copy(error = msg) }
             }
         }
     }
@@ -779,8 +786,16 @@ class ReinsStore(
 
     fun answerPermission(sid: Sid, reqId: String, host: String, allow: Boolean) {
         // Optimistically clear the prompt; the verdict travels to the host.
+        // Should it not get there, the prompt comes back to be answered again,
+        // unless the session has logged anything since (that settles it).
+        val before = _sessions.value[sid]
+        val prompt = before?.pendingPermission?.takeIf { it.reqId == reqId }
+        val lastSeq = before?.log?.lastOrNull()?.first
         update(sid) { it.copy(pendingPermission = null) }
-        launchPoke("answer", sid) { feed.do_(host, answerPermission(sid, reqId, allow)) }
+        launchPoke("answer", sid, undo = { st ->
+            if (prompt != null && st.pendingPermission == null && st.log.lastOrNull()?.first == lastSeq)
+                st.copy(pendingPermission = prompt) else st
+        }) { feed.do_(host, answerPermission(sid, reqId, allow)) }
     }
 
     /** Ask the host to switch [sid]'s permission mode; the agent reports it back. */
