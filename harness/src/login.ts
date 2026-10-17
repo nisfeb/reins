@@ -3,11 +3,12 @@
 // header, never on a command line, never logged, and is redacted from any
 // error text we surface.
 import { createHash } from 'node:crypto';
+import http from 'node:http';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { HARNESS_DIR } from './version.js';
 import { runFile, type Run } from './reports.js';
-import { storeToken, tokenPath } from './tokens.js';
+import { storeToken, tokenFor, tokenPath } from './tokens.js';
 
 // The bundled Claude CLI, preferring the glibc build and falling back to the
 // musl one; the directory name holds the SDK version, so it is resolved
@@ -83,7 +84,29 @@ export async function checkToken(
   if (typeof count === 'string') return { status: 'unknown', detail: `could not reach the API: ${count}` };
   if (count.ok) return { status: 'valid', email: null };
   if (count.status === 401 || count.status === 403) return { status: 'invalid', detail: `token refused (${count.status})` };
+  if (AUTH_PASSED.has(count.status)) return { status: 'valid', email: null };
   return { status: 'unknown', detail: `the API answered ${count.status}` };
+}
+
+// Answers to the token count that still mean the token was taken: the API
+// authenticates a request before it reads the body or counts it against a
+// rate limit, so a bad request (400, 413, 422), a model it no longer knows
+// (404, once CHECK_MODEL is retired) or a rate limit (429) all come after
+// the token passed. Only 401 and 403 refuse it; a 5xx says nothing either way.
+const AUTH_PASSED = new Set([400, 404, 413, 422, 429]);
+
+// Node's fetch ignores HTTPS_PROXY unless told to heed it, so on a machine
+// that reaches the API only through a proxy every check would fail to
+// connect. Turn on Node's own proxy support (no added dependency) when a
+// proxy is set and NODE_USE_ENV_PROXY has not already done so; a Node too
+// old to have it is left as it is. Returns whether it was turned on.
+export function useEnvProxy(
+  env: NodeJS.ProcessEnv = process.env,
+  set: ((env: NodeJS.ProcessEnv) => unknown) | null = (http as { setGlobalProxyFromEnv?: (env: NodeJS.ProcessEnv) => unknown }).setGlobalProxyFromEnv ?? null,
+): boolean {
+  if (!(env.HTTPS_PROXY || env.https_proxy) || env.NODE_USE_ENV_PROXY === '1' || typeof set !== 'function') return false;
+  set(env);
+  return true;
 }
 
 // Checks per token (keyed by its hash, never the token), so the Accounts
@@ -115,18 +138,25 @@ export function rememberCheck(token: string, check: TokenCheck, now: number = Da
 export function forgetChecks(): void { checks.clear(); }
 
 // Verify [token] with the API and store it for [account] only if the API
-// takes it: a refused token never replaces a working one, and neither does
-// one the API could not be asked about (the result says to try again).
-// Never throws and never logs the token.
+// takes it: a refused token never replaces a working one. One the API could
+// not be asked about (offline, or a proxy in the way) is stored only when
+// the account has no token yet, which it cannot make worse; else the old
+// one is kept and the result says to try again. Never throws and never
+// logs the token.
 export async function loginAndVerify(
   account: string, token: string, _configDir: string,
   opts: { fetch?: Fetch; path?: string } = {},
 ): Promise<LoginResult> {
+  const path = opts.path ?? tokenPath();
   const c = await checkToken(token, { fetch: opts.fetch });
   if (c.status === 'invalid') return { account, loggedIn: false, detail: `${c.detail}; token not stored` };
-  if (c.status === 'unknown') return { account, loggedIn: false, detail: `could not verify: ${c.detail}; token not stored, try again` };
-  try { storeToken(account, token, opts.path ?? tokenPath()); }
+  if (c.status === 'unknown' && tokenFor(account, path) !== undefined) {
+    return { account, loggedIn: false, detail: `could not verify: ${c.detail}; kept the stored token, try again` };
+  }
+  try { storeToken(account, token, path); }
   catch (e) { return { account, loggedIn: false, detail: `could not store token: ${redact(String(e), token)}` }; }
+  // unverified, it is not remembered as good: the next look asks again
+  if (c.status === 'unknown') return { account, loggedIn: false, detail: `stored, could not verify: ${c.detail}` };
   rememberCheck(token, c);
   return { account, loggedIn: true, email: c.email, detail: c.email ? `logged in as ${c.email}` : 'logged in' };
 }

@@ -9,6 +9,10 @@ import { Harness } from './harness.js';
 import { EchoDriver } from './drivers/echo.js';
 import { loadConfig, DEFAULT_PATH } from './config.js';
 import type { Driver } from './driver.js';
+import { useEnvProxy } from './login.js';
+
+// before any request: Node's fetch heeds HTTPS_PROXY only when told to
+useEnvProxy();
 
 const cfg = loadConfig(process.env.REINS_CONFIG);
 const pier = process.env.REINS_PIER ?? cfg.pier;

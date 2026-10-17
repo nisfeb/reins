@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { loginAndVerify, checkToken, accountLogin, forgetChecks } from '../src/login.js';
+import { loginAndVerify, checkToken, accountLogin, forgetChecks, useEnvProxy } from '../src/login.js';
 import { loadTokens } from '../src/tokens.js';
 
 const dir = () => mkdtempSync(join(tmpdir(), 'reins-login-'));
@@ -67,6 +67,40 @@ test('an API out of reach or erroring is unknown, never invalid, and the error i
   assert.equal((await checkToken('t', { fetch: hang, timeoutMs: 20 })).status, 'unknown');
 });
 
+test('a token count past auth (bad request, unknown model, rate limit) is valid; a 5xx is unknown', async () => {
+  for (const s of [400, 404, 413, 422, 429]) {
+    assert.deepEqual(await checkToken('t', { fetch: fakeApi({ [PROFILE]: 403, [COUNT]: s }) }), { status: 'valid', email: null }, `count ${s}`);
+  }
+  for (const s of [500, 502, 503, 529]) {
+    assert.equal((await checkToken('t', { fetch: fakeApi({ [PROFILE]: 403, [COUNT]: s }) })).status, 'unknown', `count ${s}`);
+  }
+});
+
+test('an unverifiable token is stored when the account has none, and says so', async () => {
+  forgetChecks();
+  const d = dir(), p = join(d, 'account-tokens.json');
+  const r = await loginAndVerify('work', 'maybe', '/c/work', { fetch: fakeApi({ [PROFILE]: new Error('offline') }), path: p });
+  assert.equal(r.loggedIn, false);
+  assert.match(r.detail, /^stored, could not verify: .*offline/);
+  assert.deepEqual(loadTokens(p), { work: 'maybe' });
+  // another account's token does not count as this one's
+  const r2 = await loginAndVerify('home', 'other', '/c/home', { fetch: fakeApi({ [PROFILE]: 500, [COUNT]: 503 }), path: p });
+  assert.match(r2.detail, /^stored, could not verify/);
+  assert.deepEqual(loadTokens(p), { work: 'maybe', home: 'other' });
+});
+
+test('useEnvProxy turns on Node proxy support only for a set proxy not already heeded', () => {
+  const calls: unknown[] = [];
+  const set = (env: NodeJS.ProcessEnv) => { calls.push(env); };
+  assert.equal(useEnvProxy({}, set), false);
+  assert.equal(useEnvProxy({ HTTPS_PROXY: 'http://p:3128', NODE_USE_ENV_PROXY: '1' }, set), false);
+  assert.equal(useEnvProxy({ HTTPS_PROXY: 'http://p:3128' }, null), false);
+  assert.equal(calls.length, 0);
+  const env = { https_proxy: 'http://p:3128' };
+  assert.equal(useEnvProxy(env, set), true);
+  assert.deepEqual(calls, [env]);
+});
+
 test('loginAndVerify stores a token the API takes (and says whose)', async () => {
   forgetChecks();
   const d = dir(), p = join(d, 'account-tokens.json');
@@ -88,7 +122,7 @@ test('a refused or unverifiable token never replaces a working one', async () =>
   assert.deepEqual(loadTokens(p), { work: 'good' });
   const down = await loginAndVerify('work', 'maybe', '/c/work', { fetch: fakeApi({ [PROFILE]: new Error('offline') }), path: p });
   assert.equal(down.loggedIn, false);
-  assert.match(down.detail, /could not verify.*not stored/);
+  assert.match(down.detail, /could not verify.*kept the stored token/);
   assert.deepEqual(loadTokens(p), { work: 'good' });
 });
 
