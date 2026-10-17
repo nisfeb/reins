@@ -187,7 +187,7 @@ test('a login request stores the account token (0600) and reports a login result
   const harness = new Harness(ship.sockPath, [new EchoDriver()], { reconnectMs: 50, cfg, cfgPath, loginFn: fakeLogin(true) });
   await harness.start();
   await sleep(150);
-  ship.sendReq('r1', { action: 'login', account: 'work', token: 'sk-ant-oat-secret' } as any);
+  ship.sendReq('r1', { action: 'login', account: 'work', token: '  sk-ant-oat-secret\n' } as any);
   await sleep(150);
   // the token landed in account-tokens.json beside harness.json
   assert.deepEqual(loadTokens(join(cfgDir, 'account-tokens.json')), { work: 'sk-ant-oat-secret' });
@@ -198,6 +198,31 @@ test('a login request stores the account token (0600) and reports a login result
   assert.equal(rep.body.loggedIn, true);
   // the report body never carries the token
   assert.equal(JSON.stringify(rep.body).includes('sk-ant-oat-secret'), false);
+  await harness.stop(); await ship.close();
+});
+
+test('a login token with a control character inside is refused before any check, never echoed', async () => {
+  const cfgDir = mkdtempSync(join(tmpdir(), 'reins-h-login3-'));
+  const cfgPath = join(cfgDir, 'harness.json');
+  const cfg = { ...loadConfig('/nonexistent'), accounts: [{ id: 'work', configDir: cfgDir }] };
+  const ship = new FakeShip();
+  await ship.listen();
+  let checked = 0;
+  const loginFn = async (account: string) => { checked++; return { account, loggedIn: true, detail: 'logged in' }; };
+  const harness = new Harness(ship.sockPath, [new EchoDriver()], { reconnectMs: 50, cfg, cfgPath, loginFn });
+  await harness.start();
+  await sleep(150);
+  ship.sendReq('r1', { action: 'login', account: 'work', token: 'FAKEabc\rdef\n' } as any);
+  await sleep(150);
+  const rep = events(ship).find(e => e.type === 'report' && e.kind === 'login');
+  assert.ok(rep);
+  assert.equal(rep.body.loggedIn, false);
+  assert.match(rep.body.detail, /control characters.*not stored/);
+  assert.equal(checked, 0);
+  const text = JSON.stringify(rep.body);
+  assert.equal(text.includes('FAKEabc'), false);
+  assert.equal(text.includes('def'), false);
+  assert.deepEqual(loadTokens(join(cfgDir, 'account-tokens.json')), {});
   await harness.stop(); await ship.close();
 });
 

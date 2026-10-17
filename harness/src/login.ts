@@ -28,9 +28,38 @@ export function claudeBinary(dir: string = HARNESS_DIR): string | null {
 export interface LoginResult { account: string; loggedIn: boolean; detail: string; email?: string | null }
 
 // Redact anything that looks like the token from a message, so an error that
-// echoes a request can never leak it.
-function redact(msg: string, token: string): string {
-  return token ? msg.split(token).join('[redacted]') : msg;
+// echoes a request can never leak it: the token as given, trimmed, and any
+// run of 12 or more of its characters (an error may quote it cut short, or
+// trimmed of what an HTTP header may not hold).
+export function redact(msg: string, token: string): string {
+  const hide = new Array<boolean>(msg.length).fill(false);
+  const mark = (sub: string) => {
+    if (!sub) return;
+    for (let at = msg.indexOf(sub); at !== -1; at = msg.indexOf(sub, at + 1)) hide.fill(true, at, at + sub.length);
+  };
+  mark(token);
+  mark(token.trim());
+  for (let i = 0; i + REDACT_RUN <= token.length; i++) {
+    for (let j = token.length; j - i >= REDACT_RUN; j--) mark(token.slice(i, j));
+  }
+  let out = '';
+  for (let i = 0; i < msg.length; i++) {
+    if (!hide[i]) out += msg[i];
+    else if (i === 0 || !hide[i - 1]) out += '[redacted]';
+  }
+  return out;
+}
+const REDACT_RUN = 12;
+
+// A setup-token is one unbroken run of printable characters. Trimmed of the
+// whitespace a paste brings; one with whitespace or a control character
+// inside is refused before it goes near a header, whose error would quote
+// it. Says why (never quoting the token), or the clean token.
+export function cleanToken(raw: string): { token: string } | { error: string } {
+  const token = raw.trim();
+  if (!token) return { error: 'empty token' };
+  if (/[\s\p{Cc}]/u.test(token)) return { error: 'token contains whitespace or control characters' };
+  return { token };
 }
 
 // What the API says of a token: it works (and whose it is, when the token
@@ -148,6 +177,9 @@ export async function loginAndVerify(
   opts: { fetch?: Fetch; path?: string } = {},
 ): Promise<LoginResult> {
   const path = opts.path ?? tokenPath();
+  const clean = cleanToken(token);
+  if ('error' in clean) return { account, loggedIn: false, detail: `${clean.error}; token not stored` };
+  token = clean.token;
   const c = await checkToken(token, { fetch: opts.fetch });
   if (c.status === 'invalid') return { account, loggedIn: false, detail: `${c.detail}; token not stored` };
   if (c.status === 'unknown' && tokenFor(account, path) !== undefined) {

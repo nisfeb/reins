@@ -16,7 +16,7 @@ import { UpdateSession, UPDATE_AGENT, type UpdateSessionDeps } from './update.js
 import { KeptSessions } from './persist.js';
 import { HANDOFF_AGENTS, handoffSession } from './handoff.js';
 import { HARNESS_CONFIG_AGENT, HARNESS_CONFIG_DESCRIPTOR, HarnessConfigSession, type Section } from './harness-config.js';
-import { loginAndVerify } from './login.js';
+import { cleanToken, loginAndVerify } from './login.js';
 import { tokenPath } from './tokens.js';
 import { DEFAULT_PATH } from './config.js';
 import type { ConfigSections } from './config.js';
@@ -444,8 +444,15 @@ export class Harness {
         body: { account, loggedIn: false, detail: `unknown account ${account}` } });
       return;
     }
+    // trimmed, and refused before any request when it cannot be a token
+    const clean = cleanToken(token);
+    if ('error' in clean) {
+      this.client.sendEvent({ type: 'report', kind: 'login',
+        body: { account, loggedIn: false, detail: `${clean.error}; token not stored` } });
+      return;
+    }
     const path = tokenPath(this.cfgPath ?? DEFAULT_PATH);
-    const result = await this.loginFn(account, token, acct.configDir, { path });
+    const result = await this.loginFn(account, clean.token, acct.configDir, { path });
     this.client.sendEvent({ type: 'report', kind: 'login' as any,
       body: { account: result.account, loggedIn: result.loggedIn, detail: result.detail } });
     this.onLogin?.();   // the account's login may have changed hands

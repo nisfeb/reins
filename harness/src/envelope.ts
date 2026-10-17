@@ -80,10 +80,11 @@ function parseImages(x: unknown): Image[] {
 function parseReq(body: unknown): ShipRequest | null {
   if (!body || typeof body !== 'object') return null;
   const b = body as Record<string, unknown>;
-  // login carries no sid: an account id and its setup-token
+  // login carries no sid: an account id and its setup-token, trimmed of the
+  // whitespace a paste brings
   if (b.action === 'login') {
     if (typeof b.account !== 'string' || typeof b.token !== 'string') return null;
-    return { action: 'login', account: b.account, token: b.token };
+    return { action: 'login', account: b.account, token: b.token.trim() };
   }
   if (!isSid(b.sid)) return null;
   // rebuild the sid so extra fields from the wire don't leak into events we echo back

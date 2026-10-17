@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { loginAndVerify, checkToken, accountLogin, forgetChecks, useEnvProxy } from '../src/login.js';
+import { loginAndVerify, checkToken, accountLogin, forgetChecks, useEnvProxy, cleanToken, redact } from '../src/login.js';
 import { loadTokens } from '../src/tokens.js';
 
 const dir = () => mkdtempSync(join(tmpdir(), 'reins-login-'));
@@ -99,6 +99,41 @@ test('useEnvProxy turns on Node proxy support only for a set proxy not already h
   const env = { https_proxy: 'http://p:3128' };
   assert.equal(useEnvProxy(env, set), true);
   assert.deepEqual(calls, [env]);
+});
+
+test('a token is trimmed, and one with whitespace or control characters inside is refused', () => {
+  assert.deepEqual(cleanToken('  sk-ant-oat-xyz\n'), { token: 'sk-ant-oat-xyz' });
+  for (const t of ['FAKEabc\rdef\n', 'a b', 'a\tb', 'a\u0000b', 'a\u007fb']) {
+    const r = cleanToken(t);
+    assert.ok('error' in r, JSON.stringify(t));
+  }
+  assert.ok('error' in cleanToken(' \n'));
+});
+
+test('loginAndVerify refuses a token with a control character before any request', async () => {
+  forgetChecks();
+  const d = dir(), p = join(d, 'account-tokens.json');
+  const calls: any[] = [];
+  const r = await loginAndVerify('work', 'FAKEabc\rdef\n', '/c/work', { fetch: fakeApi({ [PROFILE]: 200 }, calls), path: p });
+  assert.equal(r.loggedIn, false);
+  assert.equal(calls.length, 0);
+  const text = JSON.stringify(r);
+  assert.equal(text.includes('FAKEabc'), false);
+  assert.equal(text.includes('def'), false);
+  assert.deepEqual(loadTokens(p), {});
+  // a pasted token is stored trimmed
+  await loginAndVerify('work', ' sk-ant-oat-xyz\n', '/c/work', { fetch: fakeApi({ [PROFILE]: 200 }), path: p });
+  assert.deepEqual(loadTokens(p), { work: 'sk-ant-oat-xyz' });
+});
+
+test('redact hides the token trimmed, and any run of 12 or more of its characters', () => {
+  const tok = 'sk-ant-oat01-ABCDEFGHIJKLMNOP\n';
+  assert.equal(redact('bad header: sk-ant-oat01-ABCDEFGHIJKLMNOP', tok), 'bad header: [redacted]');
+  assert.equal(redact('cut: sk-ant-oat01-ABC...', tok), 'cut: [redacted]...');
+  assert.equal(redact('tail GHIJKLMNOP and DEFGHIJKLMNOP', tok), 'tail GHIJKLMNOP and [redacted]');
+  assert.equal(redact('x ' + tok + ' y', tok), 'x [redacted] y');
+  assert.equal(redact('short tok here', 'tok'), 'short [redacted] here');
+  assert.equal(redact('nothing', ''), 'nothing');
 });
 
 test('loginAndVerify stores a token the API takes (and says whose)', async () => {
