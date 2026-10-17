@@ -48,7 +48,7 @@ interface Turns { reports: boolean; open: number; busy: boolean; mark: Mark; qui
 // it on purpose (ending) removes the ones made since that lose nothing.
 interface Live {
   sid: Sid; session: DriverSession; turns?: Turns; cwd?: string; gitStart?: string;
-  worktreesAtStart?: Set<string>; ending?: boolean;
+  worktreesAtStart?: Set<string>; ending?: boolean; up?: boolean;
 }
 const TURN_QUIET_MS = 10 * 60_000;
 
@@ -547,6 +547,7 @@ export class Harness {
           return;
         }
         if (!terminal) this.stir(key);
+        if (status === 'running') { const l = this.sessions.get(key); if (l) l.up = true; }
         // a graceful stop ends kept sessions quietly: they come back on start
         // (idle: no turn of theirs is in flight any more)
         if (terminal && this.stopping && this.kept.get(key)) {
@@ -596,9 +597,14 @@ export class Harness {
 
   // A graceful stop (SIGTERM, a harness update): kept Claude sessions are
   // ended without a terminal status and stay in the state file; others
-  // are killed as before.
+  // are killed as before. A kept session that came up and is still here
+  // did not crash the harness on its resume, idle or not: its resumes
+  // count from nothing again.
   async stop(): Promise<void> {
     this.stopping = true;
+    for (const [key, l] of this.sessions) {
+      if (l.up && this.kept.get(key)?.attempts) this.kept.update(key, k => { delete k.attempts; });
+    }
     this.reporter.stop();
     for (const { session } of this.sessions.values()) session.kill();
     await this.client.stop();

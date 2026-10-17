@@ -19,7 +19,7 @@ function events(ship: FakeShip): any[] {
 
 // a stand-in for the Claude Code driver: records starts and sends, and
 // lets the test emit what the real one would
-function claudeLike() {
+function claudeLike(o: { silent?: boolean } = {}) {
   const started: { sid: any; cwd: string; opts: any; ev: EventEmitter; sent: string[]; killed: boolean }[] = [];
   const d: Driver = {
     type: 'claude-code',
@@ -28,12 +28,20 @@ function claudeLike() {
       const ev = new EventEmitter();
       const rec = { sid: s, cwd, opts: JSON.parse(opts), ev, sent: [] as string[], killed: false };
       started.push(rec);
-      queueMicrotask(() => ev.emit('status', { status: 'running', detail: '' }));
+      if (!o.silent) queueMicrotask(() => ev.emit('status', { status: 'running', detail: '' }));
       return { events: ev, send(t: string) { rec.sent.push(t); }, answerPermission() {},
         kill() { rec.killed = true; ev.emit('status', { status: 'killed', detail: '' }); } };
     },
   };
   return { d, started };
+}
+
+// a crash: the process dies, so the state file stays as it was (a
+// graceful stop would settle it)
+async function crash(h: { ship: FakeShip; harness: Harness }, file: string) {
+  const saved = readFileSync(file);
+  await h.harness.stop(); await h.ship.close();
+  writeFileSync(file, saved);
 }
 
 function stateDir() { return mkdtempSync(join(tmpdir(), 'reins-state-')); }
@@ -179,9 +187,9 @@ test('a session that never comes up is tried three times on resume, then dropped
   ] }));
   const { d, started } = claudeLike();   // starts, but never reports a session id or a turn
   for (let life = 0; life < 5; life++) {
-    const { ship, harness } = await harnessWith(d, file);
+    const h = await harnessWith(d, file);
     await sleep(60);
-    await harness.stop(); await ship.close();
+    await crash(h, file);
   }
   assert.equal(started.length, 3);
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).sessions, []);
@@ -234,11 +242,42 @@ test('a session that inits and then crashes the harness still gives up after thr
   ] }));
   const { d, started } = claudeLike();
   for (let life = 0; life < 5; life++) {
-    const { ship, harness } = await harnessWith(d, file);
+    const h = await harnessWith(d, file);
     await sleep(60);
     started.at(-1)?.ev.emit('output', { content: JSON.stringify({ claudeSession: `cs-9-${life}` }) });
     await sleep(20);
-    await harness.stop(); await ship.close();   // the crash: no turn output
+    await crash(h, file);   // no turn output
+  }
+  assert.equal(started.length, 3);
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).sessions, []);
+});
+
+test('an idle resumed session outlives any number of graceful restarts', async () => {
+  const file = join(stateDir(), 'sessions.json');
+  writeFileSync(file, JSON.stringify({ sessions: [
+    { sid, agentId: 'claude-code', cwd: '/w', opts: {}, claudeSession: 'cs-9', inFlight: false },
+  ] }));
+  const { d, started } = claudeLike();   // comes up, never takes a turn
+  for (let life = 0; life < 5; life++) {
+    const { ship, harness } = await harnessWith(d, file);
+    await sleep(60);
+    await harness.stop(); await ship.close();
+  }
+  assert.equal(started.length, 5);
+  const [k] = JSON.parse(readFileSync(file, 'utf8')).sessions;
+  assert.equal(k.attempts, undefined);
+});
+
+test('a resume that never comes up is dropped after three, graceful stops or not', async () => {
+  const file = join(stateDir(), 'sessions.json');
+  writeFileSync(file, JSON.stringify({ sessions: [
+    { sid, agentId: 'claude-code', cwd: '/w', opts: {}, claudeSession: 'cs-9', inFlight: false },
+  ] }));
+  const { d, started } = claudeLike({ silent: true });
+  for (let life = 0; life < 5; life++) {
+    const { ship, harness } = await harnessWith(d, file);
+    await sleep(60);
+    await harness.stop(); await ship.close();
   }
   assert.equal(started.length, 3);
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).sessions, []);
