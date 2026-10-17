@@ -260,14 +260,23 @@ class UrbitChannel internal constructor(
         return id
     }
 
-    /** Ask Eyre to drop this channel and every subscription on it. */
+    /**
+     * Ask Eyre to drop this channel and every subscription on it. Given up
+     * (timed out) while a PUT in flight holds it, it has sent nothing, so the
+     * channel stays live and a later delete goes.
+     */
     suspend fun delete() {
         val wait = synchronized(putLock) {
             if (closing) return
             closing = true
             if (putsInFlight == 0) null else CompletableDeferred<Unit>().also { drained = it }
         }
-        wait?.await()
+        try {
+            wait?.await()
+        } catch (e: CancellationException) {
+            synchronized(putLock) { closing = false; drained = null }
+            throw e
+        }
         putDelete()
     }
 

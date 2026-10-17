@@ -153,4 +153,30 @@ class UrbitSessionTest {
         poke.join(); delete.join()
         assertTrue("\"delete\"" in bodies[1], bodies.toString())
     }
+
+    // A delete given up while a slow ack held it sent nothing: a later one goes.
+    @Test fun aTimedOutDeleteCanBeTriedAgain() = kotlinx.coroutines.runBlocking {
+        val gate = java.util.concurrent.CountDownLatch(1)
+        val bodies = java.util.concurrent.CopyOnWriteArrayList<String>()
+        server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+            override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): MockResponse {
+                val body = request.body.readUtf8()
+                bodies += body
+                if ("\"ack\"" in body) gate.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                return MockResponse().setResponseCode(204)
+            }
+        }
+        val channel = io.nisfeb.reins.net.loggedInSession(server).openChannel()
+        val io = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO)
+        val ack = io.launch { channel.ack(1) }
+        while (bodies.isEmpty()) kotlinx.coroutines.delay(10)
+        assertEquals(null, kotlinx.coroutines.withTimeoutOrNull(300) { channel.delete() })
+        assertTrue(!channel.deleted, "still live")
+        gate.countDown()
+        ack.join()
+        channel.delete()
+        assertEquals(2, bodies.size, bodies.toString())
+        assertTrue("\"delete\"" in bodies[1], bodies.toString())
+        assertTrue(channel.deleted)
+    }
 }
