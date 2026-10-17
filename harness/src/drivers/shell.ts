@@ -209,10 +209,10 @@ class ShellSession implements DriverSession {
     this.pending = ''; this.dropped = 0;
   }
 
-  send(text: string, _images: Image[] = []): void {
-    if (this.over || !text.trim()) return;
+  send(text: string, _images: Image[] = []): boolean {
+    if (this.over || !text.trim()) return false;
     const why = turnProblem(text);
-    if (why) return this.note(`turn refused: ${why}`);
+    if (why) { this.note(`turn refused: ${why}`); return false; }
     const n = ++this.seq;
     const file = join(this.dir, `turn-${n}.sh`);
     writeFileSync(file, `${text}\n`, { mode: 0o600 });
@@ -221,6 +221,7 @@ class ShellSession implements DriverSession {
     }, this.timeoutS * 1000).unref());
     const w = `source '${file}' </dev/null; command rm -f '${file}'; builtin printf '\\n__REINS_%s_%s__\\n' ${this.token} ${n}\n`;
     if (this.ready) this.child.stdin!.write(w); else this.queued.push(w);
+    return true;
   }
 
   answerPermission(): void {}

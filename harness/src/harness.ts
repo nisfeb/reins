@@ -373,9 +373,9 @@ export class Harness {
             return this.client.sendEvent({ type: 'output', sid: req.sid, content: NO_MODELS });
           }
           this.kept.update(key, k => { k.inFlight = true; });
-          if (req.inject) live.session.send(req.text, req.images, { inject: true });
-          else live.session.send(req.text, req.images);
-          if (live.turns && !live.turns.reports) { live.turns.open++; this.turnBusy(key, true); }
+          const opened = req.inject ? live.session.send(req.text, req.images, { inject: true })
+            : live.session.send(req.text, req.images);
+          if (opened !== false && live.turns && !live.turns.reports) { live.turns.open++; this.turnBusy(key, true); }
           return;
         }
         case 'permission': {
@@ -469,6 +469,14 @@ export class Harness {
     this.stir(key);
   }
 
+  // an inferred turn ended (or never opened): idle once none is open
+  private closeTurn(key: string): void {
+    const t = this.sessions.get(key)?.turns;
+    if (!t || t.reports) return;
+    t.open = Math.max(0, t.open - 1);
+    if (t.open === 0) this.turnBusy(key, false);
+  }
+
   // the session moved: a busy turn is alive (again); restart its quiet clock
   private stir(key: string): void {
     const t = this.sessions.get(key)?.turns;
@@ -526,6 +534,7 @@ export class Harness {
 
   private attach(sid: Sid, key: string, session: DriverSession): void {
     session.events.on('turn', ({ working }: { working: boolean }) => this.turnBusy(key, working));
+    session.events.on('no-turn', () => this.closeTurn(key));
     for (const e of ['output', 'permission-request', 'usage'] as const) session.events.on(e, () => this.stir(key));
     session.events.on('output', ({ content }: { content: string }) => {
       this.client.sendEvent({ type: 'output', sid, content });
@@ -564,11 +573,7 @@ export class Harness {
         // an older desk ignores the git field. Fire-and-forget: a git failure
         // must never stall the turn.
         if (turnEnd) void this.reportGit(key);
-        const t = this.sessions.get(key)?.turns;
-        if (turnEnd && t && !t.reports) {
-          t.open = Math.max(0, t.open - 1);
-          if (t.open === 0) this.turnBusy(key, false);
-        }
+        if (turnEnd) this.closeTurn(key);
         if (turnEnd) this.kept.update(key, k => { k.inFlight = false; });
         if (terminal) {
           this.kept.remove(key);

@@ -122,7 +122,7 @@ export class BackupsSession implements DriverSession {
     }
   }
 
-  send(): void {}
+  send(): boolean { return false; }
   answerPermission(): void {}
   kill(): void {}
 }

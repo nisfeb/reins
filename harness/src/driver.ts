@@ -9,6 +9,8 @@ import type { AgentDescriptor, Image, Sid } from './envelope.js';
 //   'turn'               ({ working })                a turn starts or ends (optional:
 //                                                     without it a send starts a turn
 //                                                     and a "turn …" status ends it)
+//   'no-turn'            ()                           a send opened no turn after all
+//                                                     (a DeferredSession's queued send)
 //   exit semantics: after a terminal status (done/failed/killed) the session
 //   emits nothing further and the harness drops it from the live map.
 //   Drivers must not emit events before start() returns — defer initial
@@ -16,8 +18,9 @@ import type { AgentDescriptor, Image, Sid } from './envelope.js';
 export interface DriverSession {
   /** The session sends 'turn' events itself (else the harness infers turns). */
   readonly reportsTurns?: boolean;
-  // inject: into the running turn, not after it (a driver may ignore it)
-  send(text: string, images?: Image[], o?: { inject?: boolean }): void;
+  // inject: into the running turn, not after it (a driver may ignore it).
+  // false: no turn opened (refused, empty, not an agent), so none will end
+  send(text: string, images?: Image[], o?: { inject?: boolean }): boolean | void;
   answerPermission(reqId: string, verdict: 'allow' | 'deny'): void;
   kill(): void;
   // stop the current turn and its running subagents, keeping the session alive; absent when the agent can't

@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events';
 import { NO_MODES, NO_MODELS, NO_CAP, type DriverSession } from './driver.js';
 import type { Image } from './envelope.js';
 
-const EVENTS = ['output', 'permission-request', 'status', 'usage', 'turn'] as const;
+const EVENTS = ['output', 'permission-request', 'status', 'usage', 'turn', 'no-turn'] as const;
 
 export class DeferredSession implements DriverSession {
   readonly events = new EventEmitter();
@@ -24,8 +24,11 @@ export class DeferredSession implements DriverSession {
     });
   }
   private call(f: (s: DriverSession) => void) { if (this.real) f(this.real); else this.queue.push(f); }
-  send(text: string, images?: Image[], o?: { inject?: boolean }): void {
-    this.call(s => o ? s.send(text, images, o) : s.send(text, images));
+  // queued, it counts as a turn until the real session says otherwise
+  send(text: string, images?: Image[], o?: { inject?: boolean }): boolean | void {
+    const go = (s: DriverSession) => o ? s.send(text, images, o) : s.send(text, images);
+    if (this.real) return go(this.real);
+    this.queue.push(s => { if (go(s) === false) this.events.emit('no-turn'); });
   }
   answerPermission(reqId: string, verdict: 'allow' | 'deny'): void { this.call(s => s.answerPermission(reqId, verdict)); }
   setMode(mode: string): void {

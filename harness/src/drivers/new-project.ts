@@ -213,8 +213,9 @@ class NewProjectSession implements DriverSession {
     }
   }
 
-  send(_text: string): void {
+  send(_text: string): boolean {
     this.say('new-project takes no input; this session only shows its progress');
+    return false;
   }
   answerPermission(): void { /* never asks */ }
 

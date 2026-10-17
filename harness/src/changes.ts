@@ -113,7 +113,7 @@ export class ChangesSession implements DriverSession {
       this.end('failed', /not a git repository/i.test(msg) ? 'not a git repository' : `changes ${o.action} failed: ${msg}`);
     }
   }
-  send(): void {}
+  send(): boolean { return false; }
   answerPermission(): void {}
   kill(): void {}
 }

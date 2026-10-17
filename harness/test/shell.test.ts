@@ -105,6 +105,29 @@ test('the harness only advertises the shell when it is on', async () => {
   }
 });
 
+test('a send the shell refuses, or one with no text, leaves the session idle', async () => {
+  const ship = new FakeShip(); await ship.listen();
+  const harness = new Harness(ship.sockPath, [new ShellDriver(['~zod'])], { reconnectMs: 50 });
+  await harness.start(); await sleep(120);
+  ship.sendReq('r1', { action: 'start', sid: me, agentId: 'shell', cwd: tmp(), opts: ON, protocol: 10 });
+  await sleep(100);
+  ship.sendReq('r2', { action: 'send', sid: me, text: '', images: [{ mime: 'image/png', data: 'AA==' }] });
+  ship.sendReq('r3', { action: 'send', sid: me, text: 'echo one\u001b[2J', images: [] });
+  await sleep(100);
+  assert.equal(harness.workingSessions(), 0);
+  const marks = ship.received.filter((m: any) => m.event?.type === 'output' && m.event.sid.key === me.key)
+    .map((m: any) => JSON.parse(m.event.content).turn).filter(Boolean);
+  assert.deepEqual(marks, []);
+  // a real turn still opens and closes
+  ship.sendReq('r4', { action: 'send', sid: me, text: 'echo fine', images: [] });
+  await until(() => harness.workingSessions() === 0
+    && ship.received.some((m: any) => m.event?.content === '{"turn":"idle"}'));
+  assert.equal(harness.workingSessions(), 0);
+  ship.sendReq('r5', { action: 'kill', sid: me });
+  await sleep(100);
+  await harness.stop(); await ship.close();
+});
+
 test('a shell start needs the explicit shell flag, and a task never opens one', async () => {
   for (const opts of ['{}', JSON.stringify({ shell: true, task: '0v1' }), JSON.stringify({ shell: 'yes' })]) {
     const r = collect(new ShellDriver(['~zod']).start(me, 'shell', tmp(), opts));
