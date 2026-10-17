@@ -235,8 +235,11 @@ export class Harness {
         return Object.assign(() => {
           // counted before the start, so a crash inside it still counts
           this.kept.update(key, kk => { kk.attempts = (kk.attempts ?? 0) + 1; });
-          const s = driver.start(k.sid, k.agentId, k.cwd,
-            JSON.stringify({ ...opts, resume: k.claudeSession, ...(held ? { env: { FLEET_WHO: held.who } } : {}) }));
+          let s: DriverSession;
+          try {
+            s = driver.start(k.sid, k.agentId, k.cwd,
+              JSON.stringify({ ...opts, resume: k.claudeSession, ...(held ? { env: { FLEET_WHO: held.who } } : {}) }));
+          } catch (e) { abandon(); throw e; }
           queueMicrotask(() => s.events.emit('output', { content: JSON.stringify({ note }) }));
           if (held) this.releaseOnEnd(s, held.set, held.who);
           return s;

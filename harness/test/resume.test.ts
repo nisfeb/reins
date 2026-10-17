@@ -160,6 +160,31 @@ test('a resumed fleet session keeps its claim: no stale release, no claim again,
   } finally { delete process.env.FLEET_HOME; }
 });
 
+test('a resumed fleet session whose start throws releases its claim', async () => {
+  const s = stub();
+  const cfg = { ...loadConfig('/nonexistent'), fleet: { bin: s.bin, sets: { 'personal/reins': 'reins' } } };
+  process.env.FLEET_HOME = s.home;
+  try {
+    const file = join(stateDir(), 'sessions.json');
+    const { d, started } = claudeLike();
+    const one = await harnessWith(d, file, { cfg });
+    one.ship.sendReq('r1', { action: 'start', sid, agentId: 'claude-code', cwd: '/w',
+      opts: JSON.stringify({ project: 'personal/reins' }) });
+    await sleep(300);
+    const who = started[0].opts.env.FLEET_WHO;
+    assert.ok(who);
+    await one.harness.stop(); await one.ship.close();
+    assert.equal(readFileSync(join(s.home, 'claims', 'reins'), 'utf8').trim(), who);
+    // second life: the driver cannot start it
+    const broken: Driver = { ...d, start: () => { throw new Error('spawn failed'); } };
+    const two = await harnessWith(broken, file, { cfg });
+    await sleep(300);
+    const held = existsSync(join(s.home, 'claims', 'reins'));
+    await two.harness.stop(); await two.ship.close();
+    assert.equal(held, false);
+  } finally { delete process.env.FLEET_HOME; }
+});
+
 test('a session started as a resume is kept before its first turn, so a restart brings it back', async () => {
   const { d, started } = claudeLike();
   const file = join(stateDir(), 'sessions.json');
