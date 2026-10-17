@@ -59,6 +59,13 @@ class SchedulesTest {
     }
 
     @Test
+    fun aWeeklyRowWithADayOffTheWeekIsDropped() {
+        val bad = wire.replace("\"day\":1", "\"day\":9")
+        assertEquals(0, parseSchedules(Json.parseToJsonElement(bad)).size)
+        assertEquals("Day 9 at 09:30", cadenceLabel(Cadence.Weekly(9, 9, 30)))
+    }
+
+    @Test
     fun labels() {
         assertEquals("Daily at 09:05", cadenceLabel(Cadence.Daily(9, 5)))
         assertEquals("Every hour at :30", cadenceLabel(Cadence.Hourly(30)))

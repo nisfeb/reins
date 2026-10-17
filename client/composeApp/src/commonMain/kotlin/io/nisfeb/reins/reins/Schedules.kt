@@ -61,7 +61,7 @@ fun cadenceLabel(c: Cadence): String = when (c) {
     is Cadence.Hourly -> "Every hour at :${c.minute.toString().padStart(2, '0')}"
     is Cadence.Daily -> "Daily at ${hm(c.hour, c.minute)}"
     is Cadence.Every -> if (c.hours == 1) "Every hour" else "Every ${c.hours} hours"
-    is Cadence.Weekly -> "${DAYS[c.day]} at ${hm(c.hour, c.minute)}"
+    is Cadence.Weekly -> "${DAYS.getOrNull(c.day) ?: "Day ${c.day}"} at ${hm(c.hour, c.minute)}"
 }
 
 /** "UTC", "UTC-4", "UTC+5:30". */
@@ -89,7 +89,8 @@ private fun cadenceOf(o: JsonObject?): Cadence? {
         "daily" -> { val h = n("hour"); val m = n("minute"); if (h != null && m != null) Cadence.Daily(h, m) else null }
         "every" -> n("hours")?.let { Cadence.Every(it) }
         "weekly" -> { val d = n("day"); val h = n("hour"); val m = n("minute")
-            if (d != null && h != null && m != null) Cadence.Weekly(d, h, m) else null }
+            // a day off the week is malformed: the row is dropped, not crashed on
+            if (d != null && d in 0..6 && h != null && m != null) Cadence.Weekly(d, h, m) else null }
         else -> null
     }
 }
