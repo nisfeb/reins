@@ -100,4 +100,17 @@ export function modelCommand(text: string): { model: string } | { note: string }
     : { note: JSON.stringify({ text: `unknown model ${m[1]}: use default, opus, sonnet, haiku or a claude-* id` }) };
 }
 
+// opts.env is ship-controlled on the plain start path, so a driver takes
+// from it only the keys the harness itself injects (FLEET_WHO, on the
+// fleet and resume paths). An arbitrary env would let a controller
+// redirect an account token (ANTHROPIC_BASE_URL) or run code as the
+// harness user (NODE_OPTIONS, LD_PRELOAD).
+const ENV_ALLOW = new Set(['FLEET_WHO']);
+export function allowedEnv(raw: unknown): Record<string, string> {
+  const env: Record<string, string> = {};
+  if (!raw || typeof raw !== 'object') return env;
+  for (const [k, v] of Object.entries(raw)) if (ENV_ALLOW.has(k) && typeof v === 'string') env[k] = v;
+  return env;
+}
+
 export function sidKey(sid: Sid): string { return `${sid.controller}/${sid.key}`; }

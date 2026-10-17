@@ -28,6 +28,17 @@ test('a turn coalesces chunks into one output and ends with turn done', async ()
   s.kill();
 });
 
+test('opts.env is allow-listed: FLEET_WHO passes, other keys are dropped', async () => {
+  const s = new HermesDriver(process.execPath, ok, [fake]).start(sid, 'hermes', '/tmp',
+    JSON.stringify({ env: { FLEET_WHO: '~fus', REINS_EVIL: 'yes' } }));
+  const ev = collect(s);
+  s.send('showenv');
+  await sleep(400);
+  const outs = ev.filter(([k]) => k === 'output').map(([, e]) => JSON.parse(e.content).text);
+  assert.deepEqual(outs, ['hello showenv env ~fus/undefined']);
+  s.kill();
+});
+
 test('permission requests map to reins verdicts', async () => {
   const s = new HermesDriver(process.execPath, ok, [fake]).start(sid, 'hermes', '/tmp', '{}');
   const ev = collect(s);
@@ -70,10 +81,14 @@ test('kill before the deferred spawn never starts the child', async () => {
 });
 
 test('child exiting mid-turn ends the session and later sends do not hang', async () => {
-  const s = new HermesDriver(process.execPath, ok, [fake]).start(sid, 'hermes', '/tmp', JSON.stringify({ env: { FAKE_EXIT: '1' } }));
+  // the child inherits the harness env (opts.env cannot carry this)
+  process.env.FAKE_EXIT = '1';
+  const s = new HermesDriver(process.execPath, ok, [fake]).start(sid, 'hermes', '/tmp', '{}');
   const ev = collect(s);
-  s.send('there');
-  await sleep(500);
+  try {
+    s.send('there');
+    await sleep(500);
+  } finally { delete process.env.FAKE_EXIT; }
   const st = ev.filter(([k]) => k === 'status').map(([, e]) => e.status);
   assert.deepEqual(st, ['running', 'failed']);
   s.send('again');

@@ -4,7 +4,7 @@
 import { EventEmitter } from 'node:events';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { ALWAYS_OFFER, splitAlways, type Driver, type DriverSession } from '../driver.js';
+import { ALWAYS_OFFER, allowedEnv, splitAlways, type Driver, type DriverSession } from '../driver.js';
 import type { AgentDescriptor, Image, Sid } from '../envelope.js';
 
 interface Spend { check(): string | null; refresh(): Promise<void> }
@@ -39,7 +39,8 @@ class HermesSession implements DriverSession {
       if (this.dead) return;
       const refusal = spend.check();
       if (refusal) { this.dead = true; return this.finish('failed', refusal); }
-      const env = { ...process.env, ...((o.env && typeof o.env === 'object') ? o.env as Record<string, string> : {}) };
+      // ship-controlled: only the harness's own keys pass (see allowedEnv)
+      const env = { ...process.env, ...allowedEnv(o.env) };
       const child = spawn(bin, args, { cwd: cwd || process.cwd(), env, stdio: ['pipe', 'pipe', 'inherit'] });
       this.child = child;
       child.on('error', e => { this.finish('failed', String(e)); this.failPending(e); });

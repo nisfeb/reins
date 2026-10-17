@@ -21,6 +21,7 @@ rl.on('line', async line => {
     const imgs = m.params.prompt.filter(b => b.type === 'image')
       .map(b => ` [image ${b.mimeType} ${b.data}]`).join('');
     chunk('hel'); chunk(`lo ${text}${imgs}`);
+    if (text.includes('showenv')) chunk(` env ${process.env.FLEET_WHO}/${process.env.REINS_EVIL}`);
     if (process.env.FAKE_EXIT === '1') process.exit(3);
     if (text.includes('permit')) {
       const id = nextId++;

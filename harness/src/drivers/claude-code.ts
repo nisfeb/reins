@@ -3,7 +3,7 @@
 // is handled here.
 import { EventEmitter } from 'node:events';
 import { query, type SDKUserMessage, type PermissionResult } from '@anthropic-ai/claude-agent-sdk';
-import { ALWAYS_OFFER, ANSWERS_OFFER, decodeAnswers, splitAlways, splitAnswers, type Driver, type DriverSession } from '../driver.js';
+import { ALWAYS_OFFER, ANSWERS_OFFER, allowedEnv, decodeAnswers, splitAlways, splitAnswers, type Driver, type DriverSession } from '../driver.js';
 import { isEffort, isMode, type AgentDescriptor, type Image, type Sid } from '../envelope.js';
 import type { Account } from '../config.js';
 import { tokenFor } from '../tokens.js';
@@ -15,10 +15,6 @@ import { Subagents } from '../subagents.js';
 type QueryFn = typeof query;
 
 const PERMISSION_TIMEOUT_MS = 10 * 60 * 1000;   // spec: default 10 min → deny
-
-// env keys a start command may inject (only what the harness sets itself); see
-// the allow-list at session start — a ship must not set arbitrary child env.
-const ENV_ALLOW = new Set(['FLEET_WHO']);
 
 class AsyncQueue<T> implements AsyncIterable<T> {
   private items: T[] = [];
@@ -111,15 +107,8 @@ class ClaudeCodeSession implements DriverSession {
         this.events.emit('status', { status: 'failed', detail: `unknown account ${accountId}` });
         return;
       }
-      // opts.env is ship-controlled on the plain start path, so allow-list it to
-      // the one key the harness itself injects (FLEET_WHO, on the fleet/resume
-      // paths). An arbitrary env would let a controller redirect the account
-      // token (ANTHROPIC_BASE_URL) or run code as the harness user (NODE_OPTIONS,
-      // LD_PRELOAD); CLAUDE_CONFIG_DIR and the OAuth token are already protected
-      // by spread order below, but everything else was not.
-      const rawEnv = (opts.env && typeof opts.env === 'object') ? opts.env as Record<string, string> : {};
-      const extraEnv: Record<string, string> = {};
-      for (const [k, v] of Object.entries(rawEnv)) if (ENV_ALLOW.has(k) && typeof v === 'string') extraEnv[k] = v;
+      // ship-controlled: only the harness's own keys pass (see allowedEnv)
+      const extraEnv = allowedEnv(opts.env);
       // a stored setup-token for this account logs the SDK in headlessly; the
       // token is a secret, so it rides the env and is never logged or echoed
       const oauthToken = this.tokenLookup(account.id);
