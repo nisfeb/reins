@@ -77,7 +77,7 @@ fun FleetScreen(
             @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
             TopAppBar(
                 title = { Text("Fleet") },
-                navigationIcon = { TextButton(onClick = onBack) { Text("‹ Back") } },
+                navigationIcon = { BackIcon(onBack) },
                 actions = { TextButton(onClick = onRefresh) { Text("Refresh") } },
             )
         },

@@ -7,6 +7,7 @@ import io.nisfeb.reins.reins.Sid
 import io.nisfeb.reins.reins.TurnState
 import io.nisfeb.reins.reins.fleetRows
 import io.nisfeb.reins.reins.sessionModel
+import androidx.compose.ui.test.performClick
 import org.junit.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -99,5 +100,15 @@ class FleetGridTest {
         val rows = fleetRows(all) { if (it.key == "a") "editing Foo.kt" else null }.single().rows
         assertEquals("editing Foo.kt", rows.first { it.sid.key == "a" }.activity)
         assertNull(rows.first { it.sid.key == "b" }.activity)
+    }
+
+    @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
+    @Test
+    fun fleetBacksOutWithTheSameArrowAsEveryScreen() = androidx.compose.ui.test.runDesktopComposeUiTest(width = 400, height = 800) {
+        var backs = 0
+        setContent { io.nisfeb.reins.ui.FleetScreen(emptyList(), { _, _ -> }, { _, _ -> }, onBack = { backs++ }) }
+        assertEquals(0, onAllNodes(androidx.compose.ui.test.hasText("Back", substring = true)).fetchSemanticsNodes().size)
+        onNode(androidx.compose.ui.test.hasContentDescription("Back")).performClick()
+        assertEquals(1, backs)
     }
 }
