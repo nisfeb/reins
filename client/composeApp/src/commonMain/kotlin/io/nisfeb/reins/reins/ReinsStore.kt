@@ -303,7 +303,9 @@ class ReinsStore(
                 val (raised, seen) = needsAttentionNotices(needsAttentionSeen, list, focused.value, notifyPrefs)
                 needsAttentionSeen = seen
                 raised.forEach { _notices.tryEmit(it) }
-                toFollow(list, collectJobs.filterValues { it.isActive }.keys).forEach { followLive(it) }
+                // a feed the ship refused stays unasked while it is listed
+                feedRefused.retainAll(list.map { it.sid }.toSet())
+                toFollow(list, collectJobs.filterValues { it.isActive }.keys + feedRefused).forEach { followLive(it) }
             }
         }
     }
@@ -324,6 +326,10 @@ class ReinsStore(
             follow(sid, runCatching { openFrom(sid, nextExpected[sid] ?: 0L) }.getOrNull())
         }
     }
+
+    // Sessions whose base path the ship refused: [refreshSessions] does not
+    // follow them again while they are listed. Confined to [scope].
+    private val feedRefused = mutableSetOf<Sid>()
 
     // An older ship nacked the /from session path: use the base path from
     // now on (it replays the whole log; seq dedupe drops what we hold).
@@ -452,6 +458,7 @@ class ReinsStore(
         // thread (threading contract); the sid is returned synchronously.
         scope.launch {
             nextExpected[sid] = 0L
+            feedRefused -= sid
             val o = runCatching { Json.parseToJsonElement(opts) as? JsonObject }.getOrNull()
             _startInfo.update { it +
                 (sid to StartInfo(
@@ -609,6 +616,7 @@ class ReinsStore(
                 continue
             } catch (e: SubscribeRefused) {
                 // the base path itself refused: asking every 30 s will not change that
+                feedRefused += sid
                 update(sid) { it.copy(reconnecting = false, error = "the ship refused this session's feed: ${e.message}") }
                 break
             } catch (_: Throwable) {

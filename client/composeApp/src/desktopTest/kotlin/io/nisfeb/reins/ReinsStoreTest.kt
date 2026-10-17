@@ -1275,6 +1275,32 @@ class ReinsStoreTest {
     }
 
     @Test
+    fun aRefusedFeedIsNotFollowedAgainWhileListed() = runTest {
+        var opens = 0
+        var listed = true
+        val feed = object : FakeFeed() {
+            override suspend fun openSession(sid: Sid): Flow<SessionUpdate> {
+                opens++
+                return flow { throw SubscribeRefused("no such session") }
+            }
+            override suspend fun openSessionFrom(sid: Sid, from: Long): Flow<SessionUpdate> =
+                flow { throw SubscribeRefused("no /from path") }
+            override suspend fun sessions(): List<SessionSummary> =
+                if (listed) listOf(SessionSummary(sid, "~tyr", "echo", "/w", "running", 2)) else emptyList()
+        }
+        val store = newStore(feed)
+        repeat(3) { store.refreshSessions(); advanceUntilIdle() }
+        assertEquals(1, opens, "refused once, not asked again on each refresh")
+        // gone from the list and back: asked afresh
+        listed = false
+        store.refreshSessions(); advanceUntilIdle()
+        listed = true
+        store.refreshSessions(); advanceUntilIdle()
+        assertEquals(2, opens)
+        store.dispose()
+    }
+
+    @Test
     fun aRefusedBasePathStopsTheFollowAndSaysSo() = runTest {
         var opens = 0
         val feed = object : FakeFeed() {
