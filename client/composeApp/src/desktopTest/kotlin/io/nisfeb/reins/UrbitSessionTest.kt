@@ -128,4 +128,29 @@ class UrbitSessionTest {
         channel.delete() // once only
         assertEquals(2, bodies.size, bodies.toString())
     }
+
+    // A poke, subscribe or unsubscribe in flight would make the channel
+    // again were it to land after the delete, so the delete waits for it.
+    @Test fun theDeleteWaitsForAPokeInFlight() = kotlinx.coroutines.runBlocking {
+        val gate = java.util.concurrent.CountDownLatch(1)
+        val bodies = java.util.concurrent.CopyOnWriteArrayList<String>()
+        server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+            override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): MockResponse {
+                val body = request.body.readUtf8()
+                bodies += body
+                if ("\"poke\"" in body) gate.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                return MockResponse().setResponseCode(204)
+            }
+        }
+        val channel = io.nisfeb.reins.net.loggedInSession(server).openChannel()
+        val io = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO)
+        val poke = io.launch { channel.poke("reins", "reins-do", kotlinx.serialization.json.JsonObject(emptyMap())) }
+        while (bodies.isEmpty()) kotlinx.coroutines.delay(10)
+        val delete = io.launch { channel.delete() }
+        kotlinx.coroutines.delay(300)
+        assertEquals(1, bodies.size, "the delete waits for the poke in flight")
+        gate.countDown()
+        poke.join(); delete.join()
+        assertTrue("\"delete\"" in bodies[1], bodies.toString())
+    }
 }

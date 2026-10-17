@@ -1,14 +1,13 @@
 package io.nisfeb.reins.urbit
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
@@ -71,12 +70,15 @@ class UrbitChannel internal constructor(
      * no longer has would make it again, an orphan nothing reads, so none
      * goes after: a late ack is skipped, anything else throws.
      */
-    val deleted: Boolean get() = closing.get()
-    private val closing = java.util.concurrent.atomic.AtomicBoolean(false)
+    val deleted: Boolean get() = closing
 
-    // An ack PUT in flight finishes before the delete goes, so it cannot
-    // land after it and make the channel again.
-    private val endLock = Mutex()
+    // Every PUT but the delete's own registers here before it goes and the
+    // delete waits until none is in flight, so none can land after it and
+    // make the channel again. PUTs still run side by side.
+    private val putLock = Any()
+    @Volatile private var closing = false
+    private var putsInFlight = 0
+    private var drained: CompletableDeferred<Unit>? = null
 
     /** When this channel was made, epoch ms. */
     val createdAt: Long = System.currentTimeMillis()
@@ -260,8 +262,13 @@ class UrbitChannel internal constructor(
 
     /** Ask Eyre to drop this channel and every subscription on it. */
     suspend fun delete() {
-        if (!closing.compareAndSet(false, true)) return
-        endLock.withLock { putDelete() }
+        val wait = synchronized(putLock) {
+            if (closing) return
+            closing = true
+            if (putsInFlight == 0) null else CompletableDeferred<Unit>().also { drained = it }
+        }
+        wait?.await()
+        putDelete()
     }
 
     private suspend fun putDelete() {
@@ -273,15 +280,18 @@ class UrbitChannel internal constructor(
     }
 
     /** Ack every event up to [eventId]; nothing once the channel is deleted. */
-    suspend fun ack(eventId: Long) = endLock.withLock {
-        if (deleted) return@withLock
+    suspend fun ack(eventId: Long) {
+        if (deleted) return
         val id = nextRequestId()
         val msg = buildJsonObject {
             put("id", id)
             put("action", "ack")
             put("event-id", eventId)
         }
-        put(buildJsonArray { add(msg) })
+        try {
+            put(buildJsonArray { add(msg) })
+        } catch (_: ChannelDeleted) {
+        }
     }
 
     /**
@@ -342,10 +352,23 @@ class UrbitChannel internal constructor(
 
     /**
      * PUT a batch of channel actions. Runs on Dispatchers.IO. Throws
-     * [ChannelDeleted] once [delete] has run, unless this is its own PUT.
+     * [ChannelDeleted] once [delete] has begun, unless this is its own PUT;
+     * one already in flight holds the delete until it is done.
      */
-    private suspend fun put(messages: JsonArray, ending: Boolean = false) = withContext(Dispatchers.IO) {
-        if (deleted && !ending) throw ChannelDeleted()
+    private suspend fun put(messages: JsonArray, ending: Boolean = false) {
+        if (ending) return send(messages)
+        synchronized(putLock) {
+            if (closing) throw ChannelDeleted()
+            putsInFlight++
+        }
+        try {
+            send(messages)
+        } finally {
+            synchronized(putLock) { if (--putsInFlight == 0) drained?.complete(Unit) }
+        }
+    }
+
+    private suspend fun send(messages: JsonArray) = withContext(Dispatchers.IO) {
         val request = Request.Builder()
             .url(channelUrl)
             .put(messages.toString().toRequestBody(JSON_MEDIA_TYPE))
