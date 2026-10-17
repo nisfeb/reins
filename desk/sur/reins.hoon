@@ -136,7 +136,12 @@
 ::  last: time of the HEAD commit (*@da when unknown)
 +$  project-info
   [name=@t path=@t branch=@t dirty=? ahead=@ud behind=@ud last=@da]
-+$  window  ?(%five-hour %seven-day %seven-day-opus %seven-day-sonnet)
+::  seven-day-overage-included (v0.2.54) never rides a %reins-report: an
+::  older desk's mark could not read it (+report-for-old:lib)
++$  window
+  $?  %five-hour  %seven-day  %seven-day-opus  %seven-day-sonnet
+      %seven-day-overage-included
+  ==
 +$  rate-status  ?(%allowed %allowed-warning %rejected)
 +$  usage-window  [=window util=@ud resets=@da status=rate-status]
 +$  account-usage  [account=@t windows=(list usage-window) at=@da]

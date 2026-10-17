@@ -709,6 +709,111 @@
     %'seven_day'         `%seven-day
     %'seven_day_opus'    `%seven-day-opus
     %'seven_day_sonnet'  `%seven-day-sonnet
+    %'seven_day_overage_included'  `%seven-day-overage-included
+  ==
+::  +en-window, +en-rate-status: the harness's names back, for the
+::  windows fact (+en-windows-fact)
+::
+++  en-window
+  |=  w=window:reins
+  ^-  @t
+  ?-  w
+    %five-hour                   'five_hour'
+    %seven-day                   'seven_day'
+    %seven-day-opus              'seven_day_opus'
+    %seven-day-sonnet            'seven_day_sonnet'
+    %seven-day-overage-included  'seven_day_overage_included'
+  ==
+::
+++  en-rate-status
+  |=  s=rate-status:reins
+  ^-  @t
+  ?-  s
+    %allowed          'allowed'
+    %allowed-warning  'allowed_warning'
+    %rejected         'rejected'
+  ==
+::  +old-window: a window every desk's report mark reads (before v0.2.54)
+::
+++  old-window
+  |=  w=window:reins
+  ^-  ?
+  !?=(%seven-day-overage-included w)
+::  +report-for-old: a report as a %reins-report fact carries it, with
+::  only the windows an older desk's mark reads: one it could not read
+::  would crash its gall on the fact and kick its feed. the others go
+::  beside it as a %json windows fact (+en-windows-fact)
+::
+++  report-for-old
+  |=  hr=host-report:reins
+  ^-  host-report:reins
+  %=    hr
+      usage
+    %-  ~(run by usage.hr)
+    |=  au=account-usage:reins
+    au(windows (skim windows.au |=(w=usage-window:reins (old-window window.w))))
+  ==
+::  +en-windows-fact: the windows +report-for-old leaves out, as
+::  {"type":"windows","ship":..,"usage":[{account,at,windows:[..]}]} in
+::  the harness's own names; ~ when there are none. an older desk takes
+::  a %json /report fact only of type login, so ignores it
+::
+++  en-windows-fact
+  |=  [who=ship hr=host-report:reins]
+  ^-  (unit json)
+  =/  aus=(list json)
+    %+  murn  ~(val by usage.hr)
+    |=  au=account-usage:reins
+    =/  ws  (skip windows.au |=(w=usage-window:reins (old-window window.w)))
+    ?~  ws  ~
+    :-  ~
+    %-  pairs:enjs:format
+    :~  ['account' s+account.au]
+        ['at' (numb:enjs:format (da-unix at.au))]
+        :-  'windows'
+        :-  %a
+        %+  turn  `(list usage-window:reins)`ws
+        |=  w=usage-window:reins
+        %-  pairs:enjs:format
+        :~  ['window' s+(en-window window.w)]
+            ['utilization' (numb:enjs:format util.w)]
+            ['resetsAt' (numb:enjs:format (da-unix resets.w))]
+            ['status' s+(en-rate-status status.w)]
+        ==
+    ==
+  ?~  aus  ~
+  :-  ~
+  %-  pairs:enjs:format
+  :~  ['type' s+'windows']
+      ['ship' s+(scot %p who)]
+      ['usage' [%a aus]]
+  ==
+::  +de-windows-fact: that fact back: the ship and its accounts' windows
+::
+++  de-windows-fact
+  |=  jon=json
+  ^-  (unit [ship (list account-usage:reins)])
+  ?.  ?=([%o *] jon)  ~
+  ?.  =(`'windows' (so-at p.jon 'type'))  ~
+  =/  sh  (biff (so-at p.jon 'ship') (cury slaw %p))
+  =/  us  (~(get by p.jon) 'usage')
+  ?.  &(?=(^ sh) ?=([~ %a *] us))  ~
+  `[u.sh (murn p.u.us de-usage)]
+::  +merge-windows: a report with an account's windows from the windows
+::  fact: its old ones as the report gave them, these beside them. an
+::  account the report has not is left out
+::
+++  merge-windows
+  |=  [hr=host-report:reins aus=(list account-usage:reins)]
+  ^-  host-report:reins
+  %=    hr
+      usage
+    %+  roll  aus
+    |=  [au=account-usage:reins acc=_usage.hr]
+    =/  cur  (~(get by acc) account.au)
+    ?~  cur  acc
+    =/  kept  (skim windows.u.cur |=(w=usage-window:reins (old-window window.w)))
+    (~(put by acc) account.au u.cur(windows (weld kept windows.au)))
   ==
 ::
 ++  de-rate-status

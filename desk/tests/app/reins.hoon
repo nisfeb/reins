@@ -6249,4 +6249,58 @@
     (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid (said-text done-token:lib))])
   ;<  sav=vase  bind:m  get-save
   (ex-equal !>(`task-status:sur`%done) !>((saved-status sav)))
+::  the overage window reaches a controller beside the report, never in
+::  it (an older desk's report mark could not read it), and shows there
+++  test-overage-window-crosses-beside-the-report
+  =/  w=json
+    %-  pairs:enjs:format
+    :~  ['window' s+'seven_day_overage_included']  ['utilization' (numb:enjs:format 12)]
+        ['resetsAt' (numb:enjs:format 86.400)]  ['status' s+'allowed']
+    ==
+  =/  body=json
+    %-  pairs:enjs:format
+    :~  ['account' s+'work']  ['at' (numb:enjs:format 60)]
+        ['windows' [%a ~[w]]]
+    ==
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  caz=(list card)  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (report-env 'usage' body)])
+  =/  rep=(list host-report:sur)
+    %+  murn  caz
+    |=  c=card
+    ?.  ?=([%give %fact * %reins-report *] c)  ~
+    `!<(host-report:sur q.cage.p.c)
+  =/  jos=(list json)
+    %+  murn  caz
+    |=  c=card
+    ?.  ?=([%give %fact * %json *] c)  ~
+    `!<(json q.cage.p.c)
+  ?>  ?=([* ~] rep)
+  ?>  ?=([* ~] jos)
+  ;<  ~  bind:m
+    (ex-equal !>(`(list usage-window:sur)`~) !>(windows:(~(got by usage.i.rep) 'work')))
+  ::  a controller takes both
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
+  ;<  *  bind:m  (do-agent /rep/~nec [~nec %reins] %fact %reins-report !>(i.rep))
+  ::  (as ~nec would send it: a fact naming another ship is dropped)
+  =/  full  (merge-windows:lib i.rep +:(need (de-windows-fact:lib i.jos)))
+  =/  nec-wf  (need (en-windows-fact:lib ~nec full))
+  ;<  *  bind:m  (do-agent /rep/~nec [~nec %reins] %fact %json !>((need (en-windows-fact:lib ~zod full))))
+  ;<  sav0=vase  bind:m  get-save
+  ;<  ~  bind:m
+    %+  ex-equal  !>(`(list usage-window:sur)`~)
+    !>(windows:(~(got by usage:(~(got by reports:(saved sav0)) ~nec)) 'work'))
+  ;<  *  bind:m  (do-agent /rep/~nec [~nec %reins] %fact %json !>(nec-wf))
+  ;<  ~  bind:m  (set-src ~zod)
+  ;<  sav=vase  bind:m  get-save
+  =/  hr  (~(got by reports:(saved sav)) ~nec)
+  ;<  ~  bind:m
+    %+  ex-equal  !>(`(list window:sur)`~[%seven-day-overage-included])
+    !>((turn windows:(~(got by usage.hr) 'work') |=(u=usage-window:sur window.u)))
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/usage)
+  %+  ex-equal  !>(&)
+  !>(?=(^ (find "seven-day-overage-included" (trip (en:json:html !<(json q:(need (need res))))))))
 --

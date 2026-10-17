@@ -746,8 +746,7 @@
   ::
       [%report ~]
     ?>  (allowed:hc src.bowl)
-    :_  this
-    [%give %fact ~ %reins-report !>(own-report:hc)]~
+    [(report-cards:hc ~) this]
   ::
       [%health ~]
     ?>  (allowed:hc src.bowl)
@@ -1213,7 +1212,15 @@
       ::  a /report fact is a host-report, or a %json login-verification
       ::  result (secret-free): mirror the latter into our logins map
       ?:  =(%json p.cage.sign)
-        =/  lr  (de-login-fact:lib !<(json q.cage.sign))
+        =/  jon  !<(json q.cage.sign)
+        ::  the windows its report could not carry (+report-cards), its own
+        =/  wf  (de-windows-fact:lib jon)
+        ?^  wf
+          ?.  =(-.u.wf u.who)  `this
+          =/  hr  (~(get by reports) u.who)
+          ?~  hr  `this
+          `this(reports (~(put by reports) u.who (merge-windows:lib u.hr +.u.wf)))
+        =/  lr  (de-login-fact:lib jon)
         ?~  lr  `this
         =/  who-m  -.u.lr
         ::  a device reports only its own login result; it may not assert another
@@ -1585,6 +1592,17 @@
 ++  own-report
   ^-  host-report:reins
   own(agents inventory)
+::  +report-cards: our report to /report watchers: as every desk's mark
+::  reads it, then the windows an older one could not, as %json
+::
+++  report-cards
+  |=  paths=(list path)
+  ^-  (list card)
+  =/  hr  own-report
+  :-  [%give %fact paths %reins-report !>((report-for-old:lib hr))]
+  =/  wf  (en-windows-fact:lib our.bowl hr)
+  ?~  wf  ~
+  [%give %fact paths %json !>(u.wf)]~
 ::  +watch-report: subscribe to a device's /report
 ::
 ++  watch-report
@@ -1765,7 +1783,8 @@
     =?  history  ?=(^ hl)
       (sample-into our.bowl (sample-of:lib u.hl usage.own now.bowl))
     :_  state
-    :-  [%give %fact ~[/report] %reins-report !>(own-report)]
+    %+  weld  (report-cards ~[/report])
+    ^-  (list card)
     ?~  hl  ~
     [%give %fact ~[/health] %reins-health !>(u.hl)]~
     ==

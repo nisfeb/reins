@@ -783,6 +783,32 @@
     !>  `[%usage 'work' ~[[%five-hour 40 (add ~1970.1.1 ~d1) %allowed-warning]] (add ~1970.1.1 ~m1)]
     !>  (de-report:reins 'usage' body)
 ::
+::  the overage window parses, is shown to clients hyphenated as the
+::  others are, never rides a %reins-report, and crosses as a windows fact
+++  test-overage-window
+  =/  ov=usage-window:sur  [%seven-day-overage-included 12 (add ~1970.1.1 ~d1) %allowed]
+  =/  fh=usage-window:sur  [%five-hour 40 (add ~1970.1.1 ~d1) %allowed-warning]
+  =/  au=account-usage:sur  ['work' ~[fh ov] (add ~1970.1.1 ~m1)]
+  =/  hr=host-report:sur  [~ ~ ~ (my ~[['work' au]]) ~ ~2026.1.1]
+  =/  old  (report-for-old:reins hr)
+  =/  wf  (en-windows-fact:reins ~zod hr)
+  =/  back  (biff wf de-windows-fact:reins)
+  =/  us=json  (en-usage:reins (my ~[[~nec hr]]))
+  ;:  weld
+    %+  expect-eq  !>(`(unit window:sur)``%seven-day-overage-included)
+    !>((de-window:reins 'seven_day_overage_included'))
+    %+  expect-eq  !>(~[fh])
+    !>(windows:(~(got by usage.old) 'work'))
+    %+  expect-eq  !>(`(unit json)`~)
+    !>((en-windows-fact:reins ~zod old))
+    %+  expect-eq  !>(`(unit [ship (list account-usage:sur)])``[~zod ~[['work' ~[ov] (add ~1970.1.1 ~m1)]]])
+    !>(back)
+    %+  expect-eq  !>(hr)
+    !>((merge-windows:reins old +:(need back)))
+    %+  expect-eq  !>(&)
+    !>(?=(^ (find "\"window\":\"seven-day-overage-included\"" (trip (en:json:html us)))))
+  ==
+::
 ++  test-de-report-spend-null-remaining
   =/  body=json
     %-  pairs:enjs:format
