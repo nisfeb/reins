@@ -10,6 +10,7 @@ import io.nisfeb.reins.reins.Sid
 import io.nisfeb.reins.reins.UsageWindow
 import io.nisfeb.reins.reins.accountLoggedOut
 import io.nisfeb.reins.reins.accountStatus
+import io.nisfeb.reins.ui.usageWindowLabel
 import org.junit.Test
 import kotlin.test.assertEquals
 
@@ -30,6 +31,25 @@ class AccountStatusTest {
             UsageWindow("five-hour", 100, 1_700_000_000, "rejected"),
             UsageWindow("seven-day", 40, 1_700_009_999, "allowed"))
         assertEquals(AccountState.RateLimited(1_700_000_000), accountStatus("work", u, loggedOut = false))
+    }
+
+    @Test
+    fun aRejectedOverageWindowIsRateLimited() {
+        for (name in listOf("seven-day-overage-included", "seven_day_overage_included")) {
+            val u = usage("work",
+                UsageWindow("five-hour", 20, 1_700_000_000, "allowed"),
+                UsageWindow(name, 100, 1_700_500_000, "rejected"))
+            assertEquals(AccountState.RateLimited(1_700_500_000), accountStatus("work", u, loggedOut = false))
+        }
+    }
+
+    @Test
+    fun windowLabelsReadHyphenatedOrUnderscored() {
+        assertEquals("Weekly · Extra usage", usageWindowLabel("seven-day-overage-included"))
+        assertEquals("Weekly · Extra usage", usageWindowLabel("seven_day_overage_included"))
+        assertEquals("Session (5h)", usageWindowLabel("five_hour"))
+        assertEquals("Weekly · Opus", usageWindowLabel("seven-day-opus"))
+        assertEquals("some_new_window", usageWindowLabel("some_new_window"))
     }
 
     @Test

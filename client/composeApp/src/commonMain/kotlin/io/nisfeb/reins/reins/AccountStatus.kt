@@ -26,6 +26,7 @@ const val LOGGED_OUT_PREFIX = "logged-out:"
 fun accountStatus(id: String, usage: DeviceUsage?, loggedOut: Boolean): AccountState {
     if (loggedOut) return AccountState.LoggedOut
     val windows = usage?.accounts.orEmpty().firstOrNull { it.account == id }?.windows.orEmpty()
+    // any window counts, whatever its name (seven-day-overage-included too)
     val rejected = windows.firstOrNull { it.status == "rejected" }
     return if (rejected != null) AccountState.RateLimited(rejected.resets.takeIf { it > 0 }) else AccountState.OK
 }

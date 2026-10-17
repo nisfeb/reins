@@ -35,7 +35,8 @@ data class Sample(val at: Long, val diskFreeMb: Long, val memFreeMb: Long, val u
 
 /**
  * Claude provider usage, from `/x/usage`. [UsageWindow] is one rate-limit
- * window ([window] is five-hour, seven-day, seven-day-opus or seven-day-sonnet;
+ * window ([window] is five-hour, seven-day, seven-day-opus, seven-day-sonnet or
+ * seven-day-overage-included;
  * [util] percent 0-100; [resets] unix seconds; [status] allowed, allowed-warning
  * or rejected). [SpendInfo] is today's spend against a cap, in cents.
  */

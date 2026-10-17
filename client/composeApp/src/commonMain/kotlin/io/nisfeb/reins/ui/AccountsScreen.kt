@@ -38,12 +38,17 @@ import io.nisfeb.reins.reins.SpendInfo
 import io.nisfeb.reins.reins.UsageWindow
 import io.nisfeb.reins.reins.shortShip
 
-/** The window's human label, mirroring Claude Code's own: a 5-hour "session" and 7-day "weekly". */
-fun usageWindowLabel(window: String): String = when (window) {
+/**
+ * The window's human label, mirroring Claude Code's own: a 5-hour "session"
+ * and 7-day "weekly". The desk sends hyphenated names; the SDK's underscored
+ * ones read the same, should one come through as it is.
+ */
+fun usageWindowLabel(window: String): String = when (window.replace('_', '-')) {
     "five-hour" -> "Session (5h)"
     "seven-day" -> "Weekly (7d)"
     "seven-day-opus" -> "Weekly · Opus"
     "seven-day-sonnet" -> "Weekly · Sonnet"
+    "seven-day-overage-included" -> "Weekly · Extra usage"
     else -> window
 }
 
