@@ -169,11 +169,11 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { loadTokens, storeToken } from '../src/tokens.js';
 
-// a fast login verifier stub: stores the token (as the real one does) and
-// returns a fixed verdict, so the test never runs the bundled binary
+// a fast login verifier stub: stores a token that works (as the real one
+// does) and returns a fixed verdict, so the test never runs the bundled binary
 function fakeLogin(ok: boolean) {
   return async (account: string, token: string, _configDir: string, o: any) => {
-    storeToken(account, token, o.path);
+    if (ok) storeToken(account, token, o.path);
     return { account, loggedIn: ok, detail: ok ? 'logged in' : 'still logged out' };
   };
 }

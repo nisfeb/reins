@@ -270,7 +270,7 @@ export class Harness {
   }
 
   private dispatch(id: string, req: ShipRequest): void {
-    // login carries no sid: store the account's setup-token and verify it,
+    // login carries no sid: verify the account's setup-token and store it,
     // off the sid-keyed path. Never logs the token (loginAndVerify redacts).
     if (req.action === 'login') { void this.handleLogin(req.account, req.token); return; }
     const key = sidKey(req.sid);
@@ -417,10 +417,11 @@ export class Harness {
     }
   }
 
-  // Store a Claude setup-token for [account] and verify it, then report the
-  // result (kind 'login') so the client can show success or failure. The
-  // token is a secret: it is never logged here, and loginAndVerify redacts it
-  // from any error. An unknown account still stores nothing and reports out.
+  // Verify a Claude setup-token for [account], storing it if it works, then
+  // report the result (kind 'login') so the client can show success or
+  // failure. The token is a secret: it is never logged here, and
+  // loginAndVerify redacts it from any error. An unknown account still
+  // stores nothing and reports out.
   private async handleLogin(account: string, token: string): Promise<void> {
     const acct = this.accounts.find(a => a.id === account);
     if (!acct) {

@@ -34,9 +34,23 @@ test('loginAndVerify parses loggedIn false as still logged out', async () => {
   const run = fakeRun(JSON.stringify({ loggedIn: false }));
   const r = await loginAndVerify('work', 'bad-token', '/c/work', { run, binary: '/fake/claude', path: p });
   assert.equal(r.loggedIn, false);
-  assert.match(r.detail, /logged out/);
-  // the token is still stored (the user may fix it elsewhere); only the verdict is false
-  assert.deepEqual(loadTokens(p), { work: 'bad-token' });
+  assert.match(r.detail, /logged out.*not stored/);
+  // a token that does not work is never stored
+  assert.deepEqual(loadTokens(p), {});
+});
+
+test('a bad token never replaces a working one', async () => {
+  const d = dir(), p = join(d, 'account-tokens.json');
+  await loginAndVerify('work', 'good', '/c/work', { run: fakeRun(JSON.stringify({ loggedIn: true })), binary: '/fake/claude', path: p });
+  const calls: any[] = [];
+  const r = await loginAndVerify('work', 'bad', '/c/work', { run: fakeRun(JSON.stringify({ loggedIn: false }), calls), binary: '/fake/claude', path: p });
+  assert.equal(r.loggedIn, false);
+  // verified with the new token, in the env only
+  assert.equal(calls[0].opts.env.CLAUDE_CODE_OAUTH_TOKEN, 'bad');
+  assert.deepEqual(loadTokens(p), { work: 'good' });
+  const failing = async () => { throw new Error('boom'); };
+  await loginAndVerify('work', 'worse', '/c/work', { run: failing, binary: '/fake/claude', path: p });
+  assert.deepEqual(loadTokens(p), { work: 'good' });
 });
 
 test('a verify failure redacts the token from the error detail', async () => {
@@ -46,6 +60,7 @@ test('a verify failure redacts the token from the error detail', async () => {
   assert.equal(r.loggedIn, false);
   assert.equal(r.detail.includes('sk-ant-oat-leak'), false);
   assert.match(r.detail, /\[redacted\]/);
+  assert.deepEqual(loadTokens(p), {});
 });
 
 test('no bundled binary reports unverified but still stored', async () => {
@@ -61,6 +76,7 @@ test('a non-zero exit whose stdout still says loggedIn true counts as logged in'
   const run = async () => { const e: any = new Error('exit 1'); e.stdout = JSON.stringify({ loggedIn: true }); throw e; };
   const r = await loginAndVerify('work', 'tok', '/c/work', { run, binary: '/fake/claude', path: p });
   assert.equal(r.loggedIn, true);
+  assert.deepEqual(loadTokens(p), { work: 'tok' });
 });
 
 test('accountLogin reads the email of a logged-in account, with its token in the env', async () => {

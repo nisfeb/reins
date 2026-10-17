@@ -1,5 +1,5 @@
-// Account login: store a Claude setup-token and verify it by running the
-// bundled `claude auth status --json`. A token is a SECRET: it is passed to
+// Account login: verify a Claude setup-token by running the bundled
+// `claude auth status --json`, and store it once it works. A token is a SECRET: it is passed to
 // the verify step through the env, never on the command line, never logged,
 // and redacted from any error text we surface.
 import { existsSync } from 'node:fs';
@@ -31,38 +31,45 @@ function redact(msg: string, token: string): string {
   return token ? msg.split(token).join('[redacted]') : msg;
 }
 
-// Store [token] for [account], then verify it with `claude auth status --json`
-// under this account's CLAUDE_CONFIG_DIR and the token in the env. Parses the
-// JSON's `loggedIn`. Never throws and never logs the token.
+// Verify [token] with `claude auth status --json` under this account's
+// CLAUDE_CONFIG_DIR and the token in the env, then store it for [account]
+// only if that says loggedIn: a bad token never replaces a working one.
+// With no bundled claude binary there is nothing to verify with, so the
+// token is stored unverified (else such a harness could never log in) and
+// the result says so. Never throws and never logs the token.
 export async function loginAndVerify(
   account: string, token: string, configDir: string,
   opts: { run?: Run; binary?: string | null; path?: string } = {},
 ): Promise<LoginResult> {
-  try { storeToken(account, token, opts.path ?? tokenPath()); }
-  catch (e) { return { account, loggedIn: false, detail: `could not store token: ${redact(String(e), token)}` }; }
-
+  const store = (r: LoginResult): LoginResult => {
+    try { storeToken(account, token, opts.path ?? tokenPath()); return r; }
+    catch (e) { return { account, loggedIn: false, detail: `could not store token: ${redact(String(e), token)}` }; }
+  };
   const bin = opts.binary !== undefined ? opts.binary : claudeBinary();
-  if (!bin) return { account, loggedIn: false, detail: 'no bundled claude binary found; token stored, unverified' };
+  if (!bin) return store({ account, loggedIn: false, detail: 'no bundled claude binary found; token stored, unverified' });
 
   const run = opts.run ?? runFile;
+  let out: string;
+  let err: unknown = null;
   try {
-    const { stdout } = await run(bin, ['auth', 'status', '--json'], {
+    ({ stdout: out } = await run(bin, ['auth', 'status', '--json'], {
       timeout: 30_000,
       env: { ...process.env, CLAUDE_CONFIG_DIR: configDir, CLAUDE_CODE_OAUTH_TOKEN: token },
-    });
-    const parsed = JSON.parse(stdout) as { loggedIn?: unknown; authMethod?: unknown };
-    const loggedIn = parsed.loggedIn === true;
-    const method = typeof parsed.authMethod === 'string' ? parsed.authMethod : '';
-    return { account, loggedIn, detail: loggedIn ? (method || 'logged in') : 'still logged out' };
+    }));
   } catch (e: any) {
     // a non-zero exit carries stdout on e.stdout; try to parse it before failing
-    const out = typeof e?.stdout === 'string' ? e.stdout : '';
-    try {
-      const parsed = JSON.parse(out) as { loggedIn?: unknown };
-      if (parsed.loggedIn === true) return { account, loggedIn: true, detail: 'logged in' };
-    } catch { /* not JSON */ }
-    return { account, loggedIn: false, detail: `verify failed: ${redact(String(e?.message ?? e), token)}` };
+    out = typeof e?.stdout === 'string' ? e.stdout : '';
+    err = e;
   }
+  let parsed: { loggedIn?: unknown; authMethod?: unknown } | null = null;
+  try { parsed = JSON.parse(out); } catch { /* not JSON */ }
+  if (parsed?.loggedIn === true) {
+    const method = typeof parsed.authMethod === 'string' && !err ? parsed.authMethod : '';
+    return store({ account, loggedIn: true, detail: method || 'logged in' });
+  }
+  const kept = '; token not stored';
+  if (err) return { account, loggedIn: false, detail: `verify failed: ${redact(String((err as any)?.message ?? err), token)}${kept}` };
+  return { account, loggedIn: false, detail: `still logged out${kept}` };
 }
 
 // Whether an account is logged in, and as whom, from `claude auth status
