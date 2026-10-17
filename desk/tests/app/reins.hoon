@@ -5088,4 +5088,16 @@
   ;<  ~  bind:m  (ex-fail ((do-as ~nec) (do-poke %reins-command !>(login))))
   ;<  caz2=(list card)  bind:m  (do-poke %reins-do !>(`do:sur`[~zod login]))
   (ex-equal !>(&) !>((lien caz2 |=(c=card ?=([%pass * %arvo %l %spit *] c)))))
+::  a reload does not watch an unreachable mirror's feed it still holds
+++  test-reload-skips-a-held-mirror-feed
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  ~  bind:m
+    %-  jab-bowl
+    |=  b=bowl:gall
+    b(wex (~(put by wex.b) [/sess/~zod/0v2 ~zod %reins] [& /session/~zod/0v2]))
+  ;<  caz=(list card)  bind:m  (do-load reins-agent `!>((state-with-mirror %unreachable)))
+  %+  ex-equal  !>(|)
+  !>  (lien caz |=(c=card ?=([%pass [%sess *] %agent * %watch *] c)))
 --

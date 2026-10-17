@@ -536,10 +536,13 @@
       ?:(?=(?(%3 %4 %5 %6 %7 %8 %9 %10 %11 %12 %13 %14) -.u.old) ~ (turn known watch-report:hc))
       ^-  (list card)
       (zing (turn known |=(w=ship (watch-missing:hc w ~[%inv %hel %ver]))))
-      ::  a mirror cut off by a kick may still run on its host: watch again
+      ::  a mirror cut off by a kick may still run on its host: watch again,
+      ::  unless its feed is still held (a second watch is not unique)
       %+  murn  ~(val by mirrored)
       |=  ses=session:reins
       ?.  ?=(%unreachable status.ses)  ~
+      =/  w=wire  [%sess (scot %p controller.sid.ses) (scot %uv key.sid.ses) ~]
+      ?:  (~(has by wex.bowl) [w host.ses %reins])  ~
       `(rewatch-mirror:hc ses)
     ==
   ::  re-arm the periodic loop across the upgrade. for %0/%2 this rests the
