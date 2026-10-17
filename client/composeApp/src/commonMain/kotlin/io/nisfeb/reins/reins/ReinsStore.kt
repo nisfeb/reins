@@ -167,6 +167,9 @@ data class StartInfo(
     val agent: String? = null,
 )
 
+/** How often the Devices screen may fetch health history: the ship's sampling interval. */
+const val HISTORY_MAX_AGE_MS = 300_000L
+
 /** The Claude session id to resume, only when the start is known and the session is dead. */
 fun resumeOffer(info: StartInfo?, status: String, log: List<Pair<Long, SessionEvent>>): String? =
     if (info != null && status in setOf("orphaned", "failed")) claudeSessionId(log) else null
@@ -177,11 +180,11 @@ fun resumeOffer(info: StartInfo?, status: String, log: List<Pair<Long, SessionEv
  * [dispose] cancels it and every session-collect job.
  *
  * Threading contract (F3): the injected [dispatcher] MUST be single-threaded
- * (production passes a `Dispatchers.IO.limitedParallelism(1)`-style single
- * thread; tests pass the runTest StandardTestDispatcher). All mutation of the
- * cross-session maps [nextExpected], [collectJobs] and [gaveUpBackfill] is
- * confined to coroutines launched on [scope], so those plain HashMaps are never
- * touched concurrently. Do NOT pass a multithreaded dispatcher.
+ * (each platform passes a single-thread executor's dispatcher; tests pass
+ * the runTest StandardTestDispatcher). All mutation of the cross-session
+ * maps [nextExpected], [collectJobs] and [gaveUpBackfill] is confined to
+ * coroutines launched on [scope], so those plain HashMaps are never touched
+ * concurrently. Do NOT pass a multithreaded dispatcher.
  *
  * Seq bookkeeping per session: [nextExpected] tracks the next contiguous seq.
  * In-order facts (seq == next) append; duplicates (seq < next) are dropped;
@@ -191,9 +194,6 @@ fun resumeOffer(info: StartInfo?, status: String, log: List<Pair<Long, SessionEv
  * progress the session latches [gaveUpBackfill] so later facts neither
  * re-scry-storm nor append out of order, and is marked degraded (F5).
  */
-/** How often the Devices screen may fetch health history: the ship's sampling interval. */
-const val HISTORY_MAX_AGE_MS = 300_000L
-
 class ReinsStore(
     private val feed: SessionFeed,
     private val dispatcher: CoroutineDispatcher,
@@ -902,12 +902,6 @@ class ReinsStore(
         }
     }
 
-    /**
-     * Pull the harness status + agent list for [ship] (null = our local
-     * machine) into [inventoryByShip]. The key is the ship's patp, or
-     * [controller] when [ship] is null. Best-effort: a malformed/unreachable
-     * inventory leaves the prior value untouched.
-     */
     // when each machine's inventory was last asked for, ms; confined to the UI thread
     private val inventoryAsked = mutableMapOf<String, Long>()
 
@@ -1002,6 +996,12 @@ class ReinsStore(
         }
     }
 
+    /**
+     * Pull the harness status + agent list for [ship] (null = our local
+     * machine) into [inventoryByShip]. The key is the ship's patp, or
+     * [controller] when [ship] is null. Best-effort: a malformed/unreachable
+     * inventory leaves the prior value untouched.
+     */
     fun refreshInventory(ship: String? = null) {
         scope.launch {
             runCatching { feed.inventory(ship) }.onSuccess { (_, agents) ->
@@ -1012,13 +1012,6 @@ class ReinsStore(
 
     // -- tasks (Task 4) -----------------------------------------------------
 
-    /**
-     * Subscribe to `/tasks`, seed [tasks]/[taskHost] from the scries, then
-     * collect the feed. Subscribe FIRST (the subscribe replays the full task
-     * set, and snapshots are idempotent by id) so no update is lost in the gap
-     * between seeding and collecting. Idempotent: a second call is a no-op while
-     * a collect is live. Mutations stay confined to the single-threaded [scope].
-     */
     private var forgottenJob: Job? = null
 
     /** Follow the ship's forgotten sessions, so a clear from any client drops them here. */
@@ -1183,6 +1176,13 @@ class ReinsStore(
         _sessions.value[sid]?.log?.let { claudeSessionId(it) }
             ?: runCatching { claudeSessionId(feed.sessionLog(sid, 0L).map { it.seq to it.event }) }.getOrNull()
 
+    /**
+     * Subscribe to `/tasks`, seed [tasks]/[taskHost] from the scries, then
+     * collect the feed. Subscribe FIRST (the subscribe replays the full task
+     * set, and snapshots are idempotent by id) so no update is lost in the gap
+     * between seeding and collecting. Idempotent: a second call is a no-op while
+     * a collect is live. Mutations stay confined to the single-threaded [scope].
+     */
     fun connectTasks() {
         if (taskCollectJob != null) return
         taskCollectJob = scope.launch {
@@ -1249,16 +1249,14 @@ class ReinsStore(
         }
     }
 
-    // Designate the host / arm the tick. Optimistically reflected. We deliberately
-    // do NOT scry-to-reconcile after the poke: `poke` is fire-and-forget (it
-    // doesn't await the %poke-ack) and `taskHost()` reads already-committed state,
-    // so a follow-up scry races ahead of the poke and reads the PRE-poke value —
-    // reverting every set, even accepted ones. The honest consequence: a NACKED
-    // admin poke leaves the UI optimistically wrong until the next reconnect
+    // Designate the host / arm the tick. Optimistically reflected, and the
+    // host and tick are not read back after: the poke awaits its ack, so an
+    // accepted set stands as made. A NACKED admin poke shows as a problem
+    // (launchPoke) but leaves the optimistic value until the next reconnect
     // re-seeds taskHost (the /tasks feed carries no host/tick facts). Rare in
-    // practice — the host picker only offers known ships and the tick hint
-    // matches the @dr parser — but real; surfacing Eyre poke-acks through
-    // UrbitChannel is the upgrade path if it bites.
+    // practice: the host picker only offers known ships and the tick hint
+    // matches the @dr parser. A remote host's later refusal is read back by
+    // [recheckTaskHost], its problems and unmoved tasks only.
     //
     // The optimistic writes run on the CALLER thread while the reconnect loop
     // seeds _taskHost on the store scope — `update` (CAS) keeps the
@@ -1352,11 +1350,6 @@ class ReinsStore(
     }
 
     /**
-     * Fetch missing entries to close the gap up to (but excluding) [target].
-     * Capped to avoid an infinite loop if the host keeps returning a still-gapped
-     * log (e.g. entries genuinely pruned); on exhaustion we log and give up.
-     */
-    /**
      * The ship answers a log read with every entry it has from the asked seq
      * on, so one that starts later has dropped the older ones (a shell
      * session keeps only its tail): carry on from its oldest. True on a skip.
@@ -1368,6 +1361,11 @@ class ReinsStore(
         return true
     }
 
+    /**
+     * Fetch missing entries to close the gap up to (but excluding) [target].
+     * Capped to avoid an infinite loop if the host keeps returning a still-gapped
+     * log (e.g. entries genuinely pruned); on exhaustion we log and give up.
+     */
     private suspend fun backfill(sid: Sid, from: Long, target: Long) {
         var attempts = 0
         while ((nextExpected[sid] ?: 0L) < target && attempts < MAX_BACKFILL_ATTEMPTS) {
