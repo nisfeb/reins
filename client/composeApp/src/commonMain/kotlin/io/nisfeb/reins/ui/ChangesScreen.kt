@@ -64,6 +64,8 @@ fun ChangesScreen(
         val wide = maxWidth >= TWO_PANE
         // on a phone a picked entry's diff takes the screen; back returns to the list
         val diffOnly = !wide && selected != null
+        // and so does the system back, rather than leaving Changes altogether
+        PlatformBackHandler(enabled = diffOnly) { onSelect(null) }
         Scaffold(topBar = {
             TopAppBar(
                 title = { Text(if (diffOnly) label(selected!!) else "Changes · $title", maxLines = 1, overflow = TextOverflow.Ellipsis) },
