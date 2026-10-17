@@ -7,7 +7,7 @@
 import { EventEmitter } from 'node:events';
 import type { Driver, DriverSession } from './driver.js';
 import type { AgentDescriptor, Sid } from './envelope.js';
-import { runFile, type Run } from './reports.js';
+import { errLine, runFile, type Run } from './reports.js';
 
 export const BACKUPS_AGENT = 'backups';
 
@@ -118,7 +118,7 @@ export class BackupsSession implements DriverSession {
       this.out({ pruned: doomed, backups: backups.filter(b => !doomed.includes(b.name)) });
       this.end('done', doomed.length ? `pruned ${doomed.length}` : 'nothing to prune');
     } catch (e: any) {
-      this.end('failed', `backups ${action} failed: ${String(e?.stderr || e?.message || e).trim().split('\n')[0]}`);
+      this.end('failed', `backups ${action} failed: ${errLine(e)}`);
     }
   }
 

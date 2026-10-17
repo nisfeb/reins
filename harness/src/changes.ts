@@ -10,7 +10,7 @@
 import { EventEmitter } from 'node:events';
 import type { Driver, DriverSession } from './driver.js';
 import type { AgentDescriptor, Sid } from './envelope.js';
-import { runFile, type Run } from './reports.js';
+import { errLine, runFile, type Run } from './reports.js';
 
 export const CHANGES_AGENT = 'changes';
 
@@ -109,7 +109,7 @@ export class ChangesSession implements DriverSession {
       }
       return this.end('failed', `unknown changes action ${JSON.stringify(o.action)}`);
     } catch (e: any) {
-      const msg = String(e?.stderr || e?.message || e).trim().split('\n')[0];
+      const msg = errLine(e);
       this.end('failed', /not a git repository/i.test(msg) ? 'not a git repository' : `changes ${o.action} failed: ${msg}`);
     }
   }

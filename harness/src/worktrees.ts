@@ -8,7 +8,7 @@
 // have made it: one that appeared after that session's start stays.
 import { readdirSync, readlinkSync } from 'node:fs';
 import { sep } from 'node:path';
-import { runFile, type Run } from './reports.js';
+import { errLine, runFile, type Run } from './reports.js';
 
 export interface Worktree { path: string; head: string; branch?: string }
 
@@ -77,7 +77,7 @@ export async function reapWorktrees(cwd: string, before: Set<string>, d: ReapDep
     try {
       await git(run, main.path, ['worktree', 'remove', w.path]);
     } catch (e: any) {
-      say(`kept worktree ${w.path}: ${String(e?.stderr || e?.message || e).trim().split('\n')[0]}`);
+      say(`kept worktree ${w.path}: ${errLine(e)}`);
       continue;
     }
     removed.push(w.path);

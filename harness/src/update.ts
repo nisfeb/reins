@@ -8,7 +8,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { join, relative } from 'node:path';
 import { lstatSync } from 'node:fs';
 import type { DriverSession } from './driver.js';
-import { runFile, type Run } from './reports.js';
+import { errLine, runFile, type Run } from './reports.js';
 import { HARNESS_DIR } from './version.js';
 
 export const UPDATE_AGENT = 'update-harness';
@@ -86,7 +86,7 @@ export async function updateHarness(mode: UpdateMode, d: UpdateDeps): Promise<Up
           await run('npm', ['ci'], { cwd: d.harnessDir, timeout: 600_000 });
         } catch (e: any) {
           if (e?.code === 'ENOENT') return fail(`${stale}; node_modules missing and npm missing, not restarted`);
-          return fail(`npm ci failed (${String(e?.stderr || e?.message || e).trim().split('\n')[0]}): ` +
+          return fail(`npm ci failed (${errLine(e)}): ` +
             `${stale}, not restarted; run npm ci in ${d.harnessDir}`);
         }
       }
@@ -142,7 +142,7 @@ export async function updateHarness(mode: UpdateMode, d: UpdateDeps): Promise<Up
       try {
         await run('npm', ['ci'], { cwd: d.harnessDir, timeout: 600_000 });
       } catch (e: any) {
-        return fail(`npm ci failed after the merge (${String(e?.stderr || e?.message || e).trim().split('\n')[0]}): ` +
+        return fail(`npm ci failed after the merge (${errLine(e)}): ` +
           `${merged}, node_modules is likely wiped and the harness was not restarted; run npm ci in ${d.harnessDir}`);
       }
     }
@@ -156,7 +156,7 @@ export async function updateHarness(mode: UpdateMode, d: UpdateDeps): Promise<Up
     if (d.signal?.aborted) return fail(`${merged}; cancelled, not restarted`);
     return { ok: true, restart: true, detail: `updated ${short(old)} → ${short(target)}; restarting` };
   } catch (e: any) {
-    return fail(`update failed: ${String(e?.stderr || e?.message || e).trim().split('\n')[0]}`);
+    return fail(`update failed: ${errLine(e)}`);
   }
 }
 

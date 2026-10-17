@@ -21,6 +21,8 @@ export type Run = (cmd: string, args: string[], opts?: { timeout?: number; cwd?:
   => Promise<{ stdout: string; stderr?: string }>;
 export const runFile: Run = (cmd, args, opts = {}) =>
   execFileP(cmd, args, { encoding: 'utf8', timeout: opts.timeout ?? 30_000, cwd: opts.cwd, env: opts.env });
+// a failed run's first line of stderr, else of its message
+export const errLine = (e: any): string => String(e?.stderr || e?.message || e).trim().split('\n')[0];
 
 // The pier's size in MB from du; 0 without a pier or when du fails. A pier
 // is often reached through a ~/piers symlink, which du would measure as

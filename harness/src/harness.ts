@@ -214,7 +214,7 @@ export class Harness {
     void this.connected.then(() => {
       for (const k of all) this.client.sendEvent({ type: 'output', sid: k.sid, content: JSON.stringify({ turn: 'idle' }) });
     });
-    for (const k of this.kept.all()) {
+    for (const k of all) {
       const key = sidKey(k.sid);
       const driver = this.agentIndex.get(k.agentId);
       // a session that crashes the harness on resume, or never comes up, is
