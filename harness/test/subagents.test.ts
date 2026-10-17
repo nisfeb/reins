@@ -106,3 +106,23 @@ test('a killed session stops its running subagents with a final block', async ()
   assert.deepEqual(subs.map(x => x.status), ['running', 'stopped']);
   assert.equal(order.at(-1), 'killed', order.join(','));   // nothing after the terminal status
 });
+
+test('a summarized subagent is dropped; its late stream is still consumed', async () => {
+  const { Subagents } = await import('../src/subagents.js');
+  const sent: any[] = [];
+  const subs = new Subagents(c => sent.push(JSON.parse(c).subagent));
+  for (let i = 0; i < 50; i++) {
+    subs.handle({ ...started, task_id: `a${i}`, tool_use_id: `tu${i}` });
+    subs.handle({ type: 'system', subtype: 'task_notification', task_id: `a${i}`, status: 'completed', summary: 'ok' });
+  }
+  assert.equal((subs as any).subs.size, 0);
+  assert.equal((subs as any).byToolUse.size, 0);
+  assert.equal(subs.handle({ ...sub([{ type: 'text', text: 'late' }]), parent_tool_use_id: 'tu3' }), true);
+  assert.equal(subs.anyRunning(), false);
+  // one still running is found by its tool use, and keeps the session working
+  subs.handle({ ...started, task_id: 'live', tool_use_id: 'tuL' });
+  subs.handle({ ...sub([{ type: 'tool_use', id: 'x', name: 'Grep', input: { pattern: 'p' } }]), parent_tool_use_id: 'tuL' });
+  assert.equal(subs.anyRunning(), true);
+  subs.stopAll();
+  assert.equal(sent.filter(s => s.id === 'live').at(-1).status, 'stopped');
+});

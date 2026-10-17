@@ -28,7 +28,9 @@ function toolActivity(name: string, input: any): string {
 }
 
 export class Subagents {
+  // the ones not yet over: a subagent goes once its final summary is sent
   private subs = new Map<string, Sub>();
+  private byToolUse = new Map<string, Sub>();
   constructor(private emit: (content: string) => void, private onChange: () => void = () => {}) {}
 
   // any subagent still running: the session counts as working while so
@@ -49,7 +51,7 @@ export class Subagents {
       }
     }
     if ((m?.type === 'assistant' || m?.type === 'user') && typeof m.parent_tool_use_id === 'string') {
-      const sub = [...this.subs.values()].find(s => s.toolUseId === m.parent_tool_use_id);
+      const sub = this.byToolUse.get(m.parent_tool_use_id);
       if (sub && m.type === 'assistant' && Array.isArray(m.message?.content)) {
         for (const b of m.message.content) {
           if (b?.type === 'tool_use') sub.activity = toolActivity(String(b.name), b.input);
@@ -79,6 +81,7 @@ export class Subagents {
       ...(typeof m.tool_use_id === 'string' ? { toolUseId: m.tool_use_id } : {}),
       lastEmit: 0, timer: null, summarized: false, lastSent: '' };
     this.subs.set(sub.id, sub);
+    if (sub.toolUseId) this.byToolUse.set(sub.toolUseId, sub);
     this.now(sub);
   }
 
@@ -107,6 +110,9 @@ export class Subagents {
     if (typeof m.summary === 'string' && m.summary) sub.summary = m.summary;
     sub.summarized = true;
     this.now(sub);
+    // nothing more comes for it: its later stream messages are still consumed
+    this.subs.delete(sub.id);
+    if (sub.toolUseId) this.byToolUse.delete(sub.toolUseId);
   }
 
   private usage(sub: Sub, u: any): void {
