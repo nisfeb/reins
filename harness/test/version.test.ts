@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { PROTOCOL, packageVersion, checkoutSha, harnessVersion, HARNESS_DIR } from '../src/version.js';
+import { PROTOCOL, packageVersion, releaseVersion, checkoutSha, harnessVersion, HARNESS_DIR } from '../src/version.js';
+import { mkdirSync } from 'node:fs';
 import { FakeShip } from './fake-ship.js';
 import { Harness } from '../src/harness.js';
 import { EchoDriver } from '../src/drivers/echo.js';
@@ -33,7 +34,9 @@ test('checkoutSha is the short HEAD sha; "" outside a repo', async () => {
 test('harnessVersion carries the protocol the desk must speak', async () => {
   const v = await harnessVersion();
   assert.equal(v.protocol, PROTOCOL);
-  assert.equal(v.version, JSON.parse(readFileSync(join(HARNESS_DIR, 'package.json'), 'utf8')).version);
+  // the release, as the client's gradle.properties names it
+  const props = readFileSync(join(HARNESS_DIR, '..', 'client', 'gradle.properties'), 'utf8');
+  assert.equal(v.version, /^reins\.versionName=(.+)$/m.exec(props)![1]);
   assert.equal(typeof v.sha, 'string');
 });
 
@@ -53,4 +56,16 @@ test('hello reports the harness version', async () => {
   const hello: any = ship.received.filter((m: any) => 'event' in m).map((m: any) => m.event).find((e: any) => e.type === 'hello');
   assert.deepEqual(hello.harness, await harnessVersion());
   await harness.stop(); await ship.close();
+});
+
+test('the version is the release in client/gradle.properties, else package.json', async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'reins-ver-'));
+  const dir = join(repo, 'harness');
+  mkdirSync(dir); mkdirSync(join(repo, 'client'));
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'x', version: '0.1.0' }));
+  assert.equal(releaseVersion(dir), '');
+  assert.equal((await harnessVersion(dir)).version, '0.1.0');
+  writeFileSync(join(repo, 'client', 'gradle.properties'), 'reins.versionCode=65\nreins.versionName=0.2.53\nother=1\n');
+  assert.equal(releaseVersion(dir), '0.2.53');
+  assert.equal((await harnessVersion(dir)).version, '0.2.53');
 });

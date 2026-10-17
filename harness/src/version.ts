@@ -20,6 +20,16 @@ export function packageVersion(dir: string = HARNESS_DIR): string {
   } catch { return ''; }
 }
 
+// The release this checkout is: client/gradle.properties' reins.versionName,
+// which every release bumps (the harness ships in the same repo, and its
+// package.json version is never bumped); '' when there is none.
+export function releaseVersion(dir: string = HARNESS_DIR): string {
+  try {
+    const m = /^reins\.versionName\s*=\s*(\S+)\s*$/m.exec(readFileSync(join(dir, '..', 'client', 'gradle.properties'), 'utf8'));
+    return m ? m[1] : '';
+  } catch { return ''; }
+}
+
 export async function checkoutSha(dir: string = HARNESS_DIR, run: Run = runFile): Promise<string> {
   try {
     const { stdout } = await run('git', ['-C', dir, 'rev-parse', '--short', 'HEAD'], { timeout: 10_000 });
@@ -28,5 +38,6 @@ export async function checkoutSha(dir: string = HARNESS_DIR, run: Run = runFile)
 }
 
 export async function harnessVersion(dir: string = HARNESS_DIR): Promise<HarnessVersion> {
-  return { version: packageVersion(dir), sha: await checkoutSha(dir), protocol: PROTOCOL };
+  // read once, at start: the version of the code this process runs
+  return { version: releaseVersion(dir) || packageVersion(dir), sha: await checkoutSha(dir), protocol: PROTOCOL };
 }
