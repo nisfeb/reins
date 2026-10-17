@@ -2519,7 +2519,8 @@
     (weld (sess-path s) /(scot %ud from))
   [%pass [%sess (scot %p controller.s) (scot %uv key.s) ~] %agent [host.ses %reins] %watch path]
 ::  +restore-mirror: a feed watched again after a kick: an unreachable
-::  mirror runs again (its host's next facts say otherwise if it ended)
+::  mirror goes back to the status it had before. a host that already
+::  ended sends nothing new to say so, so not always %running
 ::
 ++  restore-mirror
   |=  s=sid:reins
@@ -2527,7 +2528,7 @@
   =/  cur  (~(get by mirrored) s)
   ?~  cur  `state
   ?.  ?=(%unreachable status.u.cur)  `state
-  (restored s %running)
+  (restored s (pre-unreachable log.u.cur))
 ::  +restored: log and fact our own 'feed restored' status for a mirror,
 ::  now at st: an entry its host never had, so one more of skew
 ::

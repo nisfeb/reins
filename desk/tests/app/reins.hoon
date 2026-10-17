@@ -706,6 +706,27 @@
   =/  st  ((soft state-now) q.sav)
   ?~  st  !!
   (ex-equal !>(`sess-status:sur`%running) !>(status:(~(got by mirrored.u.st) s-sid)))
+::  a mirror whose host ended it, then failed by a timeout, comes back
+::  ended on a re-watch, not running: the host has nothing new to send
+++  test-restored-mirror-keeps-its-ended-status
+  =/  ended=state-2-replica
+    =/  st  (state-with-mirror %unreachable)
+    =/  ses  (~(got by mirrored.st) s-sid)
+    =.  log.ses
+      :~  [1 %status %unreachable 'host unreachable (timeout)']
+          [0 %status %done 'done']
+      ==
+    =.  next-seq.ses  2
+    st(mirrored (~(put by mirrored.st) s-sid ses))
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(ended))
+  ;<  *  bind:m  (do-agent /sess/~zod/0v2 [~zod %reins] %watch-ack ~)
+  ;<  sav=vase  bind:m  get-save
+  =/  st  ((soft state-now) q.sav)
+  ?~  st  !!
+  (ex-equal !>(`sess-status:sur`%done) !>(status:(~(got by mirrored.u.st) s-sid)))
 ::  a task bound to a LOCAL session that terminally died (harness restart →
 ::  %failed) is re-driven: the tick re-mints a fresh session instead of
 ::  nudging the corpse forever. the saved binding must change.
