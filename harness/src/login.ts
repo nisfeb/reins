@@ -1,7 +1,8 @@
-// Account login: verify a Claude setup-token by running the bundled
-// `claude auth status --json`, and store it once it works. A token is a SECRET: it is passed to
-// the verify step through the env, never on the command line, never logged,
-// and redacted from any error text we surface.
+// Account login: verify a Claude setup-token against the API, and store it
+// once it works. A token is a SECRET: it only ever goes in an Authorization
+// header, never on a command line, never logged, and is redacted from any
+// error text we surface.
+import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { HARNESS_DIR } from './version.js';
@@ -23,74 +24,137 @@ export function claudeBinary(dir: string = HARNESS_DIR): string | null {
   return null;
 }
 
-export interface LoginResult { account: string; loggedIn: boolean; detail: string }
+export interface LoginResult { account: string; loggedIn: boolean; detail: string; email?: string | null }
 
 // Redact anything that looks like the token from a message, so an error that
-// echoes the env or argv can never leak it.
+// echoes a request can never leak it.
 function redact(msg: string, token: string): string {
   return token ? msg.split(token).join('[redacted]') : msg;
 }
 
-// Verify [token] with `claude auth status --json` under this account's
-// CLAUDE_CONFIG_DIR and the token in the env, then store it for [account]
-// only if that says loggedIn: a bad token never replaces a working one.
-// With no bundled claude binary there is nothing to verify with, so the
-// token is stored unverified (else such a harness could never log in) and
-// the result says so. Never throws and never logs the token.
-export async function loginAndVerify(
-  account: string, token: string, configDir: string,
-  opts: { run?: Run; binary?: string | null; path?: string } = {},
-): Promise<LoginResult> {
-  const store = (r: LoginResult): LoginResult => {
-    try { storeToken(account, token, opts.path ?? tokenPath()); return r; }
-    catch (e) { return { account, loggedIn: false, detail: `could not store token: ${redact(String(e), token)}` }; }
-  };
-  const bin = opts.binary !== undefined ? opts.binary : claudeBinary();
-  if (!bin) return store({ account, loggedIn: false, detail: 'no bundled claude binary found; token stored, unverified' });
+// What the API says of a token: it works (and whose it is, when the token
+// may read the profile), it is refused, or the API could not be asked.
+export type TokenCheck =
+  | { status: 'valid'; email: string | null }
+  | { status: 'invalid'; detail: string }
+  | { status: 'unknown'; detail: string };
+export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
-  const run = opts.run ?? runFile;
-  let out: string;
-  let err: unknown = null;
-  try {
-    ({ stdout: out } = await run(bin, ['auth', 'status', '--json'], {
-      timeout: 30_000,
-      env: { ...process.env, CLAUDE_CONFIG_DIR: configDir, CLAUDE_CODE_OAUTH_TOKEN: token },
-    }));
-  } catch (e: any) {
-    // a non-zero exit carries stdout on e.stdout; try to parse it before failing
-    out = typeof e?.stdout === 'string' ? e.stdout : '';
-    err = e;
+// `claude auth status` can't be asked: with CLAUDE_CODE_OAUTH_TOKEN set it
+// says loggedIn without any request, so a bad token looks good. Instead ask
+// the API as the CLI does. First its profile endpoint, which a full login
+// token may read and which names the account; a setup-token is scoped to
+// inference only and is refused there, so then a token count, which the CLI
+// makes with the same credentials as a turn but costs no usage.
+const API = 'https://api.anthropic.com';
+const OAUTH_BETA = 'oauth-2025-04-20';
+const CHECK_MODEL = 'claude-haiku-4-5';
+const CHECK_TIMEOUT_MS = 15_000;
+
+export async function checkToken(
+  token: string, opts: { fetch?: Fetch; timeoutMs?: number; base?: string } = {},
+): Promise<TokenCheck> {
+  const f = opts.fetch ?? ((url, init) => fetch(url, init));
+  const base = opts.base ?? API;
+  const timeout = opts.timeoutMs ?? CHECK_TIMEOUT_MS;
+  const ask = async (path: string, init: RequestInit): Promise<Response | string> => {
+    try { return await f(base + path, { ...init, signal: AbortSignal.timeout(timeout) }); }
+    catch (e: any) { return redact(String(e?.message ?? e), token); }
+  };
+  const auth = { Authorization: `Bearer ${token}`, 'anthropic-beta': OAUTH_BETA };
+
+  const profile = await ask('/api/oauth/profile', { method: 'GET', headers: { ...auth, 'Cache-Control': 'no-cache' } });
+  if (typeof profile === 'string') return { status: 'unknown', detail: `could not reach the API: ${profile}` };
+  if (profile.ok) {
+    let email: string | null = null;
+    try {
+      const body = await profile.json() as { account?: { email_address?: unknown } };
+      if (typeof body?.account?.email_address === 'string' && body.account.email_address) email = body.account.email_address;
+    } catch { /* logged in, just nameless */ }
+    return { status: 'valid', email };
   }
-  let parsed: { loggedIn?: unknown; authMethod?: unknown } | null = null;
-  try { parsed = JSON.parse(out); } catch { /* not JSON */ }
-  if (parsed?.loggedIn === true) {
-    const method = typeof parsed.authMethod === 'string' && !err ? parsed.authMethod : '';
-    return store({ account, loggedIn: true, detail: method || 'logged in' });
-  }
-  const kept = '; token not stored';
-  if (err) return { account, loggedIn: false, detail: `verify failed: ${redact(String((err as any)?.message ?? err), token)}${kept}` };
-  return { account, loggedIn: false, detail: `still logged out${kept}` };
+
+  // anything but a yes may only mean the token can't read profiles
+  const count = await ask('/v1/messages/count_tokens?beta=true', {
+    method: 'POST',
+    headers: { ...auth, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+    body: JSON.stringify({ model: CHECK_MODEL, messages: [{ role: 'user', content: 'hi' }] }),
+  });
+  if (typeof count === 'string') return { status: 'unknown', detail: `could not reach the API: ${count}` };
+  if (count.ok) return { status: 'valid', email: null };
+  if (count.status === 401 || count.status === 403) return { status: 'invalid', detail: `token refused (${count.status})` };
+  return { status: 'unknown', detail: `the API answered ${count.status}` };
 }
 
-// Whether an account is logged in, and as whom, from `claude auth status
-// --json` under its CLAUDE_CONFIG_DIR (and its stored setup-token, which wins
-// over the dir's own login, as it does for a session). Lets clients group by
-// the real login rather than the account id, which two machines may map to
-// different logins. A setup-token login is logged in with no email: a token
-// can't say whose it is. null when the check can't run or fails.
+// Checks per token (keyed by its hash, never the token), so the Accounts
+// panel's refresh does not ask the API each time. An unverifiable answer is
+// kept for less long, to try again soon without hammering an API that is down.
+const VERDICT_MS = 5 * 60_000;
+const UNKNOWN_MS = 60_000;
+const checks = new Map<string, { at: number; check: Promise<TokenCheck> }>();
+const hash = (token: string) => createHash('sha256').update(token).digest('hex');
+
+export function cachedCheck(
+  token: string, opts: { fetch?: Fetch; now?: () => number } = {},
+): Promise<TokenCheck> {
+  const now = (opts.now ?? Date.now)();
+  const key = hash(token);
+  const hit = checks.get(key);
+  if (hit && now - hit.at < VERDICT_MS) return hit.check;
+  const check = checkToken(token, { fetch: opts.fetch });
+  checks.set(key, { at: now, check });
+  void check.then(c => {
+    // an unknown answer ages out sooner: as if asked earlier
+    if (c.status === 'unknown' && checks.get(key)?.check === check) checks.set(key, { at: now - (VERDICT_MS - UNKNOWN_MS), check });
+  });
+  return check;
+}
+export function rememberCheck(token: string, check: TokenCheck, now: number = Date.now()): void {
+  checks.set(hash(token), { at: now, check: Promise.resolve(check) });
+}
+export function forgetChecks(): void { checks.clear(); }
+
+// Verify [token] with the API and store it for [account] only if the API
+// takes it: a refused token never replaces a working one, and neither does
+// one the API could not be asked about (the result says to try again).
+// Never throws and never logs the token.
+export async function loginAndVerify(
+  account: string, token: string, _configDir: string,
+  opts: { fetch?: Fetch; path?: string } = {},
+): Promise<LoginResult> {
+  const c = await checkToken(token, { fetch: opts.fetch });
+  if (c.status === 'invalid') return { account, loggedIn: false, detail: `${c.detail}; token not stored` };
+  if (c.status === 'unknown') return { account, loggedIn: false, detail: `could not verify: ${c.detail}; token not stored, try again` };
+  try { storeToken(account, token, opts.path ?? tokenPath()); }
+  catch (e) { return { account, loggedIn: false, detail: `could not store token: ${redact(String(e), token)}` }; }
+  rememberCheck(token, c);
+  return { account, loggedIn: true, email: c.email, detail: c.email ? `logged in as ${c.email}` : 'logged in' };
+}
+
+// Whether an account is logged in, and as whom. With a stored setup-token
+// (which wins over the dir's own login, as it does for a session) the API is
+// asked, through the cache; else `claude auth status --json` under its
+// CLAUDE_CONFIG_DIR. Lets clients group by the real login rather than the
+// account id, which two machines may map to different logins. A token that
+// may not read its profile is logged in with no email. null when the check
+// can't run or the API can't be asked: unknown, not logged out.
 export interface AccountLogin { loggedIn: boolean; email: string | null }
 export async function accountLogin(
   configDir: string, token: string | undefined,
-  opts: { run?: Run; binary?: string | null } = {},
+  opts: { run?: Run; binary?: string | null; fetch?: Fetch; now?: () => number } = {},
 ): Promise<AccountLogin | null> {
+  if (token) {
+    const c = await cachedCheck(token, { fetch: opts.fetch, now: opts.now });
+    if (c.status === 'unknown') return null;
+    return c.status === 'valid' ? { loggedIn: true, email: c.email } : { loggedIn: false, email: null };
+  }
   const bin = opts.binary !== undefined ? opts.binary : claudeBinary();
   if (!bin) return null;
   const run = opts.run ?? runFile;
   let stdout: string;
   try {
     ({ stdout } = await run(bin, ['auth', 'status', '--json'], {
-      timeout: 30_000,
-      env: { ...process.env, CLAUDE_CONFIG_DIR: configDir, ...(token ? { CLAUDE_CODE_OAUTH_TOKEN: token } : {}) },
+      timeout: 30_000, env: { ...process.env, CLAUDE_CONFIG_DIR: configDir },
     }));
   } catch (e: any) {
     stdout = typeof e?.stdout === 'string' ? e.stdout : '';

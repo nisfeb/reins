@@ -752,6 +752,21 @@ test('the CLI\'s own email beats the configured one; a failed check counts as ou
   assert.deepEqual(JSON.parse((await d.discover())[0].meta!).logins, { a: 'real@x.io' });
 });
 
+test('a login that could not be checked stays as last seen; never seen is out', async () => {
+  const accts = [{ id: 'a', configDir: '/c/a' }, { id: 'b', configDir: '/c/b' }];
+  let answer: { loggedIn: boolean; email: string | null } | null = { loggedIn: true, email: 'a@x.io' };
+  const d = new ClaudeCodeDriver(accts, fakeQuery([]) as any, null, () => 'tok',
+    async dir => dir === '/c/a' ? answer : null);
+  await d.refreshLogins();
+  assert.deepEqual(JSON.parse((await d.discover())[0].meta!).logins, { a: 'a@x.io' });
+  answer = null;   // the API out of reach
+  assert.equal(await d.refreshLogins(), false);
+  assert.deepEqual(JSON.parse((await d.discover())[0].meta!).logins, { a: 'a@x.io' });
+  answer = { loggedIn: false, email: null };
+  assert.equal(await d.refreshLogins(), true);
+  assert.deepEqual(JSON.parse((await d.discover())[0].meta!).logins, {});
+});
+
 test('sessions compact at 80% of the window unless the machine sets its own', async () => {
   const { autocompactEnv } = await import('../src/drivers/claude-code.js');
   assert.deepEqual(autocompactEnv({}), { CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: '80' });

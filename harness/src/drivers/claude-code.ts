@@ -701,13 +701,16 @@ export class ClaudeCodeDriver implements Driver {
         ...(this.caps?.enabled ? { caps: this.caps.snapshot() } : {}) }) }]);
   }
   // Re-check every account's login; true when any changed (the caller then
-  // re-sends the inventory). One account's failure only drops its own entry.
+  // re-sends the inventory). A check that could not be made (the API out of
+  // reach) keeps the account as it was last seen; never seen counts as out.
   async refreshLogins(): Promise<boolean> {
     const next = new Map<string, string>();
     for (const a of this.accounts) {
       const r = await this.loginLookup(a.configDir, this.tokenLookup(a.id)).catch(() => null);
-      // the CLI's own word on who, else the configured email, else unknown
+      const was = this.logins.get(a.id);
+      // the login's own word on who, else the configured email, else unknown
       if (r?.loggedIn) next.set(a.id, r.email ?? a.email ?? '');
+      else if (r === null && was !== undefined) next.set(a.id, was);
     }
     const changed = !this.loginsChecked || next.size !== this.logins.size
       || [...next].some(([k, v]) => this.logins.get(k) !== v);

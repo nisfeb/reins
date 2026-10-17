@@ -1,98 +1,142 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { loginAndVerify } from '../src/login.js';
+import { loginAndVerify, checkToken, accountLogin, forgetChecks } from '../src/login.js';
 import { loadTokens } from '../src/tokens.js';
 
 const dir = () => mkdtempSync(join(tmpdir(), 'reins-login-'));
+
+// a stubbed API: answers by path, recording each request
+type Answer = number | { status: number; body?: unknown } | Error;
+function fakeApi(answers: Record<string, Answer>, calls: { url: string; init: RequestInit }[] = []) {
+  return async (url: string, init: RequestInit) => {
+    calls.push({ url, init });
+    const path = new URL(url).pathname;
+    const a = answers[path] ?? 404;
+    if (a instanceof Error) throw a;
+    const { status, body } = typeof a === 'number' ? { status: a, body: {} } : a;
+    return new Response(JSON.stringify(body ?? {}), { status });
+  };
+}
+const PROFILE = '/api/oauth/profile', COUNT = '/v1/messages/count_tokens';
+const headers = (c: { init: RequestInit }) => c.init.headers as Record<string, string>;
 
 // a stubbed `claude auth status --json` run: records what it was called with
 function fakeRun(stdout: string, calls: any[] = []) {
   return async (cmd: string, args: string[], opts: any) => { calls.push({ cmd, args, opts }); return { stdout }; };
 }
 
-test('loginAndVerify stores the token (0600 file) and parses loggedIn true', async () => {
-  const d = dir(), p = join(d, 'account-tokens.json');
+test('checkToken reads the profile: valid and named by its email, the token only in the header', async () => {
   const calls: any[] = [];
-  const run = fakeRun(JSON.stringify({ loggedIn: true, authMethod: 'oauth' }), calls);
-  const r = await loginAndVerify('work', 'sk-ant-oat-xyz', '/c/work', { run, binary: '/fake/claude', path: p });
+  const f = fakeApi({ [PROFILE]: { status: 200, body: { account: { email_address: 'me@x.io' } } } }, calls);
+  assert.deepEqual(await checkToken('sk-ant-oat-xyz', { fetch: f }), { status: 'valid', email: 'me@x.io' });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, 'https://api.anthropic.com/api/oauth/profile');
+  assert.equal(headers(calls[0]).Authorization, 'Bearer sk-ant-oat-xyz');
+  assert.equal(headers(calls[0])['anthropic-beta'], 'oauth-2025-04-20');
+  assert.equal(calls[0].url.includes('sk-ant-oat-xyz'), false);
+});
+
+test('a setup-token refused the profile is checked with a token count', async () => {
+  const calls: any[] = [];
+  const f = fakeApi({ [PROFILE]: 403, [COUNT]: 200 }, calls);
+  assert.deepEqual(await checkToken('tok', { fetch: f }), { status: 'valid', email: null });
+  assert.equal(calls[1].init.method, 'POST');
+  assert.equal(headers(calls[1]).Authorization, 'Bearer tok');
+  assert.equal(headers(calls[1])['anthropic-version'], '2023-06-01');
+  // refused by both: invalid
+  for (const s of [401, 403]) {
+    const r = await checkToken('bad', { fetch: fakeApi({ [PROFILE]: 401, [COUNT]: s }) });
+    assert.equal(r.status, 'invalid');
+  }
+});
+
+test('an API out of reach or erroring is unknown, never invalid, and the error is redacted', async () => {
+  const down = fakeApi({ [PROFILE]: new Error('connect failed for sk-ant-oat-leak') });
+  const r = await checkToken('sk-ant-oat-leak', { fetch: down });
+  assert.equal(r.status, 'unknown');
+  assert.equal((r as any).detail.includes('sk-ant-oat-leak'), false);
+  assert.match((r as any).detail, /\[redacted\]/);
+  assert.equal((await checkToken('t', { fetch: fakeApi({ [PROFILE]: 403, [COUNT]: new Error('timeout') }) })).status, 'unknown');
+  assert.equal((await checkToken('t', { fetch: fakeApi({ [PROFILE]: 500, [COUNT]: 529 }) })).status, 'unknown');
+  // a hang times out
+  const hang = (_u: string, init: RequestInit) => new Promise<Response>((_, rej) =>
+    init.signal!.addEventListener('abort', () => rej(new Error('aborted'))));
+  assert.equal((await checkToken('t', { fetch: hang, timeoutMs: 20 })).status, 'unknown');
+});
+
+test('loginAndVerify stores a token the API takes (and says whose)', async () => {
+  forgetChecks();
+  const d = dir(), p = join(d, 'account-tokens.json');
+  const f = fakeApi({ [PROFILE]: { status: 200, body: { account: { email_address: 'me@x.io' } } } });
+  const r = await loginAndVerify('work', 'sk-ant-oat-xyz', '/c/work', { fetch: f, path: p });
   assert.equal(r.loggedIn, true);
-  assert.equal(r.account, 'work');
-  // the token was stored
+  assert.equal(r.email, 'me@x.io');
+  assert.match(r.detail, /me@x\.io/);
   assert.deepEqual(loadTokens(p), { work: 'sk-ant-oat-xyz' });
-  // verification got the account's config dir and the token in the env, never argv
-  assert.deepEqual(calls[0].args, ['auth', 'status', '--json']);
-  assert.equal(calls[0].opts.env.CLAUDE_CONFIG_DIR, '/c/work');
-  assert.equal(calls[0].opts.env.CLAUDE_CODE_OAUTH_TOKEN, 'sk-ant-oat-xyz');
-  assert.equal(calls[0].args.join(' ').includes('sk-ant-oat-xyz'), false);
 });
 
-test('loginAndVerify parses loggedIn false as still logged out', async () => {
+test('a refused or unverifiable token never replaces a working one', async () => {
+  forgetChecks();
   const d = dir(), p = join(d, 'account-tokens.json');
-  const run = fakeRun(JSON.stringify({ loggedIn: false }));
-  const r = await loginAndVerify('work', 'bad-token', '/c/work', { run, binary: '/fake/claude', path: p });
-  assert.equal(r.loggedIn, false);
-  assert.match(r.detail, /logged out.*not stored/);
-  // a token that does not work is never stored
-  assert.deepEqual(loadTokens(p), {});
+  await loginAndVerify('work', 'good', '/c/work', { fetch: fakeApi({ [PROFILE]: 200 }), path: p });
+  const bad = await loginAndVerify('work', 'bad', '/c/work', { fetch: fakeApi({ [PROFILE]: 401, [COUNT]: 401 }), path: p });
+  assert.equal(bad.loggedIn, false);
+  assert.match(bad.detail, /refused.*not stored/);
+  assert.deepEqual(loadTokens(p), { work: 'good' });
+  const down = await loginAndVerify('work', 'maybe', '/c/work', { fetch: fakeApi({ [PROFILE]: new Error('offline') }), path: p });
+  assert.equal(down.loggedIn, false);
+  assert.match(down.detail, /could not verify.*not stored/);
+  assert.deepEqual(loadTokens(p), { work: 'good' });
 });
 
-test('a bad token never replaces a working one', async () => {
-  const d = dir(), p = join(d, 'account-tokens.json');
-  await loginAndVerify('work', 'good', '/c/work', { run: fakeRun(JSON.stringify({ loggedIn: true })), binary: '/fake/claude', path: p });
+test('accountLogin asks the API for a stored token, cached per token', async () => {
+  forgetChecks();
   const calls: any[] = [];
-  const r = await loginAndVerify('work', 'bad', '/c/work', { run: fakeRun(JSON.stringify({ loggedIn: false }), calls), binary: '/fake/claude', path: p });
-  assert.equal(r.loggedIn, false);
-  // verified with the new token, in the env only
-  assert.equal(calls[0].opts.env.CLAUDE_CODE_OAUTH_TOKEN, 'bad');
-  assert.deepEqual(loadTokens(p), { work: 'good' });
-  const failing = async () => { throw new Error('boom'); };
-  await loginAndVerify('work', 'worse', '/c/work', { run: failing, binary: '/fake/claude', path: p });
-  assert.deepEqual(loadTokens(p), { work: 'good' });
+  const f = fakeApi({ [PROFILE]: { status: 200, body: { account: { email_address: 'me@x.io' } } } }, calls);
+  let t = 1_000_000;
+  const now = () => t;
+  assert.deepEqual(await accountLogin('/c', 'tok', { fetch: f, now }), { loggedIn: true, email: 'me@x.io' });
+  assert.deepEqual(await accountLogin('/c', 'tok', { fetch: f, now }), { loggedIn: true, email: 'me@x.io' });
+  assert.equal(calls.length, 1);
+  // another token is its own check
+  await accountLogin('/c', 'tok2', { fetch: f, now });
+  assert.equal(calls.length, 2);
+  // a few minutes on, asked again
+  t += 6 * 60_000;
+  await accountLogin('/c', 'tok', { fetch: f, now });
+  assert.equal(calls.length, 3);
+  // refused: out; out of reach: unknown (null), retried sooner
+  assert.deepEqual(await accountLogin('/c', 'bad', { fetch: fakeApi({ [PROFILE]: 401, [COUNT]: 401 }), now }), { loggedIn: false, email: null });
+  const dcalls: any[] = [];
+  const down = fakeApi({ [PROFILE]: new Error('offline') }, dcalls);
+  assert.equal(await accountLogin('/c', 'flaky', { fetch: down, now }), null);
+  await new Promise(r => setImmediate(r));
+  t += 30_000;
+  await accountLogin('/c', 'flaky', { fetch: down, now });
+  assert.equal(dcalls.length, 1);
+  t += 31_000;
+  await accountLogin('/c', 'flaky', { fetch: down, now });
+  assert.equal(dcalls.length, 2);
 });
 
-test('a verify failure redacts the token from the error detail', async () => {
+test('a login seeds the cache, so the panel needs no second check', async () => {
+  forgetChecks();
   const d = dir(), p = join(d, 'account-tokens.json');
-  const run = async () => { throw new Error('boom with sk-ant-oat-leak in it'); };
-  const r = await loginAndVerify('work', 'sk-ant-oat-leak', '/c/work', { run, binary: '/fake/claude', path: p });
-  assert.equal(r.loggedIn, false);
-  assert.equal(r.detail.includes('sk-ant-oat-leak'), false);
-  assert.match(r.detail, /\[redacted\]/);
-  assert.deepEqual(loadTokens(p), {});
+  await loginAndVerify('work', 'fresh', '/c', { fetch: fakeApi({ [PROFILE]: { status: 200, body: { account: { email_address: 'a@x.io' } } } }), path: p });
+  const calls: any[] = [];
+  assert.deepEqual(await accountLogin('/c', 'fresh', { fetch: fakeApi({}, calls) }), { loggedIn: true, email: 'a@x.io' });
+  assert.equal(calls.length, 0);
 });
 
-test('no bundled binary reports unverified but still stored', async () => {
-  const d = dir(), p = join(d, 'account-tokens.json');
-  const r = await loginAndVerify('work', 'tok', '/c/work', { binary: null, path: p });
-  assert.equal(r.loggedIn, false);
-  assert.match(r.detail, /unverified/);
-  assert.deepEqual(loadTokens(p), { work: 'tok' });
-});
-
-test('a non-zero exit whose stdout still says loggedIn true counts as logged in', async () => {
-  const d = dir(), p = join(d, 'account-tokens.json');
-  const run = async () => { const e: any = new Error('exit 1'); e.stdout = JSON.stringify({ loggedIn: true }); throw e; };
-  const r = await loginAndVerify('work', 'tok', '/c/work', { run, binary: '/fake/claude', path: p });
-  assert.equal(r.loggedIn, true);
-  assert.deepEqual(loadTokens(p), { work: 'tok' });
-});
-
-test('accountLogin reads the email of a logged-in account, with its token in the env', async () => {
-  const { accountLogin } = await import('../src/login.js');
+test('accountLogin with no stored token reads the dir\'s own login from the CLI', async () => {
   const calls: any[] = [];
   const run = fakeRun(JSON.stringify({ loggedIn: true, email: 'me@x.io' }), calls);
-  assert.deepEqual(await accountLogin('/c/work', 'tok', { run, binary: '/fake/claude' }), { loggedIn: true, email: 'me@x.io' });
+  assert.deepEqual(await accountLogin('/c/work', undefined, { run, binary: '/fake/claude' }), { loggedIn: true, email: 'me@x.io' });
+  assert.deepEqual(calls[0].args, ['auth', 'status', '--json']);
   assert.equal(calls[0].opts.env.CLAUDE_CONFIG_DIR, '/c/work');
-  assert.equal(calls[0].opts.env.CLAUDE_CODE_OAUTH_TOKEN, 'tok');
-  // no stored token: the dir's own login, and no token key at all
-  const calls2: any[] = [];
-  await accountLogin('/c/work', undefined, { run: fakeRun('{}', calls2), binary: '/fake/claude' });
-  assert.equal(calls2[0].opts.env.CLAUDE_CODE_OAUTH_TOKEN, process.env.CLAUDE_CODE_OAUTH_TOKEN);
-  // a setup-token login: in, with no email to say whose
-  assert.deepEqual(await accountLogin('/c', 'tok', { run: fakeRun(JSON.stringify({ loggedIn: true, authMethod: 'oauth_token' })), binary: '/b' }),
-    { loggedIn: true, email: null });
   // logged out: out, and no email even if one is printed
   assert.deepEqual(await accountLogin('/c', undefined, { run: fakeRun(JSON.stringify({ loggedIn: false, email: 'me@x.io' })), binary: '/b' }),
     { loggedIn: false, email: null });
