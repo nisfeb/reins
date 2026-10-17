@@ -572,7 +572,7 @@ fun SessionScreen(
     // a phone-width bar folds model, mode, Resume and End into one menu,
     // so the title keeps the room
     var barWidth by remember { mutableStateOf(0) }
-    val narrow = barWidth > 0 && with(androidx.compose.ui.platform.LocalDensity.current) { barWidth.toDp() } < 600.dp
+    val narrow = barWidth > 0 && with(androidx.compose.ui.platform.LocalDensity.current) { barWidth.toDp() } < NARROW_SCREEN
     Scaffold(
         modifier = Modifier.onSizeChanged { barWidth = it.width }.onPreviewKeyEvent { ev ->
             val ctrl = (ev.isCtrlPressed || ev.isMetaPressed) && !ev.isAltPressed
