@@ -45,6 +45,7 @@ import io.nisfeb.reins.reins.modeLabel
 import io.nisfeb.reins.reins.modelLabel
 import io.nisfeb.reins.reins.queuePlace
 import io.nisfeb.reins.reins.requestRun
+import io.nisfeb.reins.reins.requestTooLong
 import io.nisfeb.reins.reins.requestsByApp
 import io.nisfeb.reins.reins.shortShip
 
@@ -190,6 +191,7 @@ private fun RequestCard(
 private fun WriteForm(r: Request?, dispatch: Dispatch?, onCancel: () -> Unit, onSave: (app: String, text: String) -> Unit) {
     var app by remember { mutableStateOf(r?.app ?: "") }
     var text by remember { mutableStateOf(r?.text ?: "") }
+    val tooLong = requestTooLong(app, text.trim())
     FormDialog(
         changed = app != (r?.app ?: "") || text != (r?.text ?: ""),
         onCancel = onCancel,
@@ -200,10 +202,13 @@ private fun WriteForm(r: Request?, dispatch: Dispatch?, onCancel: () -> Unit, on
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(text, { text = it }, label = { Text("What should it do?") }, minLines = 5,
                     modifier = Modifier.fillMaxWidth())
+                tooLong?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(top = 4.dp)) }
             }
         },
         confirmButton = {
-            TextButton(onClick = { onSave(app, text.trim()) }, enabled = app.isNotBlank() && text.isNotBlank()) { Text("Save") }
+            TextButton(onClick = { onSave(app, text.trim()) },
+                enabled = app.isNotBlank() && text.isNotBlank() && tooLong == null) { Text("Save") }
         },
     )
 }

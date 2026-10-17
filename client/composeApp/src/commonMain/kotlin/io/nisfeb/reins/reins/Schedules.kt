@@ -146,6 +146,18 @@ fun scheduleRunNow(id: String): JsonObject = buildJsonObject { put("action", "ru
 fun localOffsetMinutes(nowMs: Long = System.currentTimeMillis()): Int =
     java.util.TimeZone.getDefault().getOffset(nowMs) / 60_000
 
+/** The desk's limits on a schedule (lib/reins +de-schedule-do), in UTF-8 bytes. */
+const val SCHEDULE_NAME_MAX_BYTES = 200
+const val SCHEDULE_PROMPT_MAX_BYTES = 32_768
+const val SCHEDULE_OPTS_MAX_BYTES = 4_096
+
+/** [s]'s length as the desk measures a cord: UTF-8 bytes. */
+fun utf8Bytes(s: String): Int = s.encodeToByteArray().size
+
+/** "The prompt is too long (40000 of 32768 bytes)" when [s] passes [max] bytes; else null. */
+fun tooLong(what: String, s: String, max: Int): String? =
+    utf8Bytes(s).takeIf { it > max }?.let { "$what is too long ($it of $max bytes)" }
+
 /**
  * The add/edit form's state. [toSave] is the `reins-schedule` poke; [problem]
  * says what is missing, null when it can be saved. Claude Code only for now.
@@ -168,14 +180,18 @@ data class ScheduleDraft(
             project.isBlank() || host.isBlank() || cwd.isBlank() -> "Pick a project and a machine"
             prompt.isBlank() -> "Write the prompt it sends"
             !cadenceOk(cadence) -> "That time is out of range"
-            else -> null
+            else -> tooLong("The name", savedName(), SCHEDULE_NAME_MAX_BYTES)
+                ?: tooLong("The prompt", prompt, SCHEDULE_PROMPT_MAX_BYTES)
+                ?: tooLong("The session setup", opts(), SCHEDULE_OPTS_MAX_BYTES)
         }
 
     /** The start opts each fire uses: a fresh session, never a resume. */
     fun opts(): String = startOpts(account, project.ifBlank { null }, model.takeIf { it != "default" }, null, mode)
 
+    private fun savedName() = name.trim().ifBlank { project }
+
     fun toSave(): JsonObject = scheduleSave(
-        id, name.trim().ifBlank { project }, ScheduleTarget(host, "claude-code", cwd, opts(), prompt), cadence, offsetMinutes,
+        id, savedName(), ScheduleTarget(host, "claude-code", cwd, opts(), prompt), cadence, offsetMinutes,
     )
 }
 

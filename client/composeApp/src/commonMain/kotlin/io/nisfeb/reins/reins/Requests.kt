@@ -77,6 +77,14 @@ fun queuePlace(r: Request, all: List<Request>): Int? {
         .sortedBy { it.queued }.indexOfFirst { it.id == r.id } + 1
 }
 
+/** The desk's limits on a request (lib/reins +de-request-do), in UTF-8 bytes. */
+const val REQUEST_APP_MAX_BYTES = 200
+const val REQUEST_TEXT_MAX_BYTES = 32_768
+
+/** Why the desk would refuse a request with this [app] and [text] for length; null when it fits. */
+fun requestTooLong(app: String, text: String): String? =
+    tooLong("The app name", app, REQUEST_APP_MAX_BYTES) ?: tooLong("The request", text, REQUEST_TEXT_MAX_BYTES)
+
 fun requestAdd(app: String, text: String): JsonObject =
     buildJsonObject { put("action", "add"); put("app", app); put("text", text) }
 fun requestEdit(id: String, app: String, text: String): JsonObject =
