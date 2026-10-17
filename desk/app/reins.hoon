@@ -1374,14 +1374,19 @@
   =^  fc  state  (request-on-event s e)
   :_  state
   [[%give %fact (sess-paths s) %reins-update !>(upd)] :(weld qc rc fc)]
-::  +keep-log: a shell session keeps only its last 200 entries, so what
-::  was typed and printed there does not stay on the ship
+::  +keep-log: a session keeps its newest 5.000 entries, so a long one
+::  cannot grow the ship's state without end; a shell keeps only its last
+::  200, so what was typed and printed there does not stay on the ship.
+::  5.000 is many hours of turns, and every reader copes with a log that
+::  starts later than seq 0: a watch or /log read from an older seq gets
+::  what is left, the client's backfill skips to the oldest kept, the
+::  turn state reads only the newest 500 and the turn mark is kept apart
+::  (+queue-on-event)
 ::
 ++  keep-log
   |=  [agent=@ta l=(list [@ud event:reins])]
   ^+  l
-  ?.  =(%shell agent)  l
-  (scag 200 l)
+  (scag ?:(=(%shell agent) 200 5.000) l)
 ::  +touch-meta: a session moved now; one without meta gains empty values.
 ::  the first logged user turn becomes its title (only parsed while the
 ::  title is still empty).

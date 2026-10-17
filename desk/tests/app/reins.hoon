@@ -2743,7 +2743,7 @@
   ;<  ~  bind:m  (ex-equal !>(250) !>(next-seq.h))
   ;<  ~  bind:m  (ex-equal !>(249) !>(seq:(snag 0 log.h)))
   (ex-equal !>(200) !>((lent log.mi)))
-::  other sessions keep their whole log
+::  other sessions keep their whole log, up to 5.000 entries
 ++  test-other-logs-are-kept-whole
   %-  eval-mare
   =/  m  (mare ,~)
@@ -5154,4 +5154,25 @@
   ;<  caz=(list card)  bind:m  (do-load reins-agent `!>((state-with-mirror %unreachable)))
   %+  ex-equal  !>(|)
   !>  (lien caz |=(c=card ?=([%pass [%sess *] %agent * %watch *] c)))
+::  a long session keeps only its newest 5.000 entries, and a watch from
+::  an older seq gets what is left
+++  test-long-log-keeps-its-newest-5000
+  =/  st  (state-with-hosted %running ~zod)
+  =/  ses  (~(got by hosted.st) s-sid)
+  =/  log=(list [@ud event:sur])
+    (turn (gulf 1 5.000) |=(n=@ud [(sub 5.000 n) [%output '{"text":"x"}']]))
+  =.  hosted.st  (~(put by hosted.st) s-sid ses(log log, next-seq 5.000))
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(st))
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid '{"text":"y"}')])
+  ;<  sav=vase  bind:m  get-save
+  =/  h  (~(got by hosted:(saved sav)) s-sid)
+  ;<  ~  bind:m  (ex-equal !>(5.000) !>((lent log.h)))
+  ;<  ~  bind:m  (ex-equal !>(5.000) !>(-:(snag 0 log.h)))
+  ;<  ~  bind:m  (ex-equal !>(1) !>(-:(rear log.h)))
+  ;<  caz=(list card)  bind:m  (do-watch /session/~zod/0v2/0)
+  (ex-equal !>(5.000) !>((lent caz)))
 --
