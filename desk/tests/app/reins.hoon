@@ -5088,6 +5088,60 @@
   ;<  ~  bind:m  (ex-fail ((do-as ~nec) (do-poke %reins-command !>(login))))
   ;<  caz2=(list card)  bind:m  (do-poke %reins-do !>(`do:sur`[~zod login]))
   (ex-equal !>(&) !>((lien caz2 |=(c=card ?=([%pass * %arvo %l %spit *] c)))))
+::  the mirror in state-with-mirror, as saved
+++  mirror-status
+  |=  sav=vase
+  ^-  sess-status:sur
+  status:(~(got by mirrored:(saved sav)) s-sid)
+::  a mirror a timeout failed is back when its host's facts come after
+::  all, the first one a replay by our count (the failure took a seq)
+++  test-unreachable-mirror-revived-by-a-late-fact
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-mirror %starting)))
+  ;<  ~  bind:m
+    %-  jab-bowl
+    |=  b=bowl:gall
+    b(wex (~(put by wex.b) [/sess/~zod/0v2 ~zod %reins] [& /session/~zod/0v2]))
+  ;<  *  bind:m
+    (do-agent /sess/~zod/0v2 [~zod %reins] %fact %reins-update !>(`update:sur`[s-sid 0 %status %running '']))
+  ;<  *  bind:m  (do-arvo /timeout/(scot %uv req-key) [%behn %wake ~])
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(`sess-status:sur`%unreachable) !>((mirror-status sav)))
+  ;<  *  bind:m
+    (do-agent /sess/~zod/0v2 [~zod %reins] %fact %reins-update !>(`update:sur`[s-sid 1 %output '{"text":"hi"}']))
+  ;<  sav2=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(`sess-status:sur`%running) !>((mirror-status sav2)))
+  ::  and one with no status of its own yet runs on its first fact
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-mirror %unreachable)))
+  ;<  *  bind:m
+    (do-agent /sess/~zod/0v2 [~zod %reins] %fact %reins-update !>(`update:sur`[s-sid 0 %output '{"text":"hi"}']))
+  ;<  sav3=vase  bind:m  get-save
+  (ex-equal !>(`sess-status:sur`%running) !>((mirror-status sav3)))
+::  a done session's mirror that went unreachable is done again on a
+::  fact, never running
+++  test-unreachable-done-mirror-is-not-revived
+  =/  st  (state-with-mirror %unreachable)
+  =/  ses  (~(got by mirrored.st) s-sid)
+  =/  ses
+    %_  ses
+      log  ~[[1 %status %unreachable 'host unreachable (timeout)'] [0 %status %done '']]
+      next-seq  2
+    ==
+  =.  mirrored.st  (~(put by mirrored.st) s-sid ses)
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(st))
+  ;<  *  bind:m
+    (do-agent /sess/~zod/0v2 [~zod %reins] %fact %reins-update !>(`update:sur`[s-sid 1 %output '{"text":"bye"}']))
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(`sess-status:sur`%done) !>((mirror-status sav)))
+  ;<  *  bind:m
+    (do-agent /sess/~zod/0v2 [~zod %reins] %fact %reins-update !>(`update:sur`[s-sid 2 %status %running '']))
+  ;<  sav2=vase  bind:m  get-save
+  (ex-equal !>(`sess-status:sur`%done) !>((mirror-status sav2)))
 ::  a reload does not watch an unreachable mirror's feed it still holds
 ++  test-reload-skips-a-held-mirror-feed
   %-  eval-mare

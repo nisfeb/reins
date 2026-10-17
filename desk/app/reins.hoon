@@ -1943,14 +1943,21 @@
   ^-  (quip card _state)
   =/  cur  (~(get by mirrored) sid.upd)
   ?~  cur  `state
-  ?:  (lth seq.upd next-seq.u.cur)  `state  ::  replay: already have it
+  ::  any fact proves the feed up: an unreachable mirror (one a timeout
+  ::  failed before its host's late ack) is back at what it was before
+  =/  was=sess-status:reins
+    ?.  ?=(%unreachable status.u.cur)  status.u.cur
+    (pre-unreachable log.u.cur)
+  ?:  (lth seq.upd next-seq.u.cur)          ::  replay: already have it
+    ?:  =(was status.u.cur)  `state
+    `state(mirrored (~(put by mirrored) sid.upd u.cur(status was)))
   %-  ?.  (gth seq.upd next-seq.u.cur)  same
       (slog 'reins: seq gap on mirror' ~)
   =/  new=session:reins
     %_  u.cur
       log       (keep-log agent-id.u.cur [[seq.upd (kept-event:lib agent-id.u.cur event.upd)] log.u.cur])
       next-seq  +(seq.upd)
-      status    (revived status.u.cur event.upd)
+      status    (revived was event.upd)
     ==
   =.  mirrored  (~(put by mirrored) sid.upd new)
   =.  meta  (touch-meta sid.upd event.upd)
@@ -1964,6 +1971,19 @@
   :_  state
   :-  [%give %fact (sess-paths sid.upd) %reins-update !>(upd)]
   :(weld dc qc rc fc)
+::  +pre-unreachable: the status a mirror had before it went unreachable,
+::  its newest other status logged; running when it has none (a mirror
+::  logs none of its own until its host's first). a done or killed one
+::  stays ended
+::
+++  pre-unreachable
+  |=  log=(list [@ud e=event:reins])
+  ^-  sess-status:reins
+  |-
+  ?~  log  %running
+  =/  e  e.i.log
+  ?.  ?&(?=(%status -.e) !?=(%unreachable status.e))  $(log t.log)
+  status.e
 ::  +session-of: a session we host or mirror
 ::
 ++  session-of
