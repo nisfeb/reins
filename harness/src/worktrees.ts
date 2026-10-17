@@ -1,0 +1,96 @@
+// Worktrees a session leaves behind. Agents make git worktrees (Claude
+// Code's own under .claude/worktrees, or `git worktree add` anywhere) and
+// never remove them; each holds a full build. When a session is ended on
+// purpose, the worktrees of its repo made while it ran are removed if
+// nothing would be lost: clean, their commits already on the main
+// worktree's HEAD, and no process working in them.
+import { readdirSync, readlinkSync } from 'node:fs';
+import { sep } from 'node:path';
+import { runFile, type Run } from './reports.js';
+
+export interface Worktree { path: string; head: string; branch?: string }
+
+const git = (run: Run, cwd: string, args: string[]) =>
+  run('git', ['-C', cwd, '-c', 'core.fsmonitor=false', ...args], { timeout: 30_000 }).then(r => r.stdout);
+
+// every worktree of [cwd]'s repo, the main one first; [] outside git
+export async function listWorktrees(cwd: string, run: Run = runFile): Promise<Worktree[]> {
+  let out: string;
+  try { out = await git(run, cwd, ['worktree', 'list', '--porcelain']); } catch { return []; }
+  const all: Worktree[] = [];
+  for (const block of out.split('\n\n')) {
+    const w: Partial<Worktree> = {};
+    for (const line of block.split('\n')) {
+      if (line.startsWith('worktree ')) w.path = line.slice(9);
+      else if (line.startsWith('HEAD ')) w.head = line.slice(5);
+      else if (line.startsWith('branch refs/heads/')) w.branch = line.slice(18);
+    }
+    if (w.path && w.head) all.push(w as Worktree);
+  }
+  return all;
+}
+
+const inside = (dir: string, root: string) => dir === root || dir.startsWith(root + sep);
+
+// the working directories of every process we can see; null where /proc is
+// not there to ask (then nothing counts as unused)
+export function processCwds(): string[] | null {
+  let pids: string[];
+  try { pids = readdirSync('/proc').filter(p => /^\d+$/.test(p)); } catch { return null; }
+  const cwds: string[] = [];
+  for (const p of pids) {
+    try { cwds.push(readlinkSync(`/proc/${p}/cwd`)); } catch { /* gone, or not ours */ }
+  }
+  return cwds;
+}
+
+export interface ReapDeps {
+  run?: Run;
+  cwds?: () => string[] | null;   // where processes work now
+  busy?: string[];                // other live sessions' cwds
+  say?: (line: string) => void;
+}
+
+// Remove the worktrees of [cwd]'s repo not in [before] (the paths at the
+// session's start) that lose nothing. Returns the paths removed.
+export async function reapWorktrees(cwd: string, before: Set<string>, d: ReapDeps = {}): Promise<string[]> {
+  const run = d.run ?? runFile;
+  const say = d.say ?? (() => {});
+  const all = await listWorktrees(cwd, run);
+  if (all.length < 2) return [];
+  const main = all[0];
+  const fresh = all.slice(1).filter(w => !before.has(w.path));
+  if (!fresh.length) return [];
+  const cwds = (d.cwds ?? processCwds)();
+  if (cwds === null) return [];
+  const removed: string[] = [];
+  for (const w of fresh) {
+    const why = await keep(w);
+    if (why) { say(`kept worktree ${w.path}: ${why}`); continue; }
+    try {
+      await git(run, main.path, ['worktree', 'remove', w.path]);
+    } catch (e: any) {
+      say(`kept worktree ${w.path}: ${String(e?.stderr || e?.message || e).trim().split('\n')[0]}`);
+      continue;
+    }
+    removed.push(w.path);
+    say(`removed worktree ${w.path}`);
+    // its branch goes too when git agrees it is merged (-d, never -D)
+    if (w.branch) { try { await git(run, main.path, ['branch', '-d', w.branch]); } catch { /* kept */ } }
+  }
+  return removed;
+
+  async function keep(w: Worktree): Promise<string | null> {
+    if (inside(cwd, w.path) || (d.busy ?? []).some(c => inside(c, w.path))) return 'a session works in it';
+    if (cwds!.some(c => inside(c, w.path))) return 'a process works in it';
+    let status: string;
+    try { status = await git(run, w.path, ['status', '--porcelain']); } catch { return 'git status failed'; }
+    if (status.trim()) return 'uncommitted changes';
+    if (w.head === main.head) return null;
+    try { await git(run, main.path, ['merge-base', '--is-ancestor', w.head, main.head]); return null; }
+    catch { /* not an ancestor: maybe cherry-picked */ }
+    let cherry: string;
+    try { cherry = await git(run, main.path, ['cherry', main.head, w.head]); } catch { return 'not merged'; }
+    return cherry.split('\n').some(l => l.startsWith('+')) ? 'commits not on the main checkout' : null;
+  }
+}

@@ -520,3 +520,32 @@ test('"/override-cap" goes to the session, and a fresh inventory goes out on req
   assert.equal(inv.agents[0].meta, '{"caps":2}');
   await harness.stop(); await ship.close();
 });
+
+test('ending a session removes the clean merged worktrees made while it ran', async () => {
+  const { mkdtempSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { execFileSync } = await import('node:child_process');
+  const env = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
+  const git = (dir: string, ...a: string[]) => execFileSync('git', ['-C', dir, ...a], { env, encoding: 'utf8' });
+  const base = mkdtempSync(join(tmpdir(), 'reins-wt-'));
+  const main = join(base, 'main');
+  execFileSync('git', ['init', '-q', '-b', 'master', main]);
+  writeFileSync(join(main, 'a'), '1\n'); git(main, 'add', '.'); git(main, 'commit', '-q', '-m', 'a');
+  const there = join(base, 'there');
+  git(main, 'worktree', 'add', '-q', '-b', 'there', there);   // before the session: stays
+
+  const ship = new FakeShip();
+  await ship.listen();
+  const harness = new Harness(ship.sockPath, [new EchoDriver()], { reconnectMs: 50, worktrees: { cwds: () => [] } });
+  await harness.start();
+  await sleep(150);
+  ship.sendReq('r1', { action: 'start', sid, agentId: 'echo', cwd: main, opts: '{}' });
+  await sleep(200);
+  const made = join(base, 'made');
+  git(main, 'worktree', 'add', '-q', '-b', 'made', made);
+  ship.sendReq('r2', { action: 'kill', sid });
+  for (let i = 0; i < 40 && existsSync(made); i++) await sleep(50);
+  assert.equal(existsSync(made), false);
+  assert.ok(existsSync(there));
+  await harness.stop(); await ship.close();
+});

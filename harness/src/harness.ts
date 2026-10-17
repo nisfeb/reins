@@ -4,7 +4,8 @@ import { SHELL_AGENT, SHELL_PROTOCOL, refusedShell } from './drivers/shell.js';
 import { LickClient } from './lick-client.js';
 import { sidKey, NO_MODES, NO_MODELS, NO_CAP, modelCommand, type Driver, type DriverSession } from './driver.js';
 import { Reporter, type RateLimitInfo } from './reporter.js';
-import { sessionGitState, gitHeadSha } from './reports.js';
+import { sessionGitState, gitHeadSha, type Run } from './reports.js';
+import { listWorktrees, reapWorktrees } from './worktrees.js';
 import { addFleetSet, loadConfig, type Config } from './config.js';
 import { basename } from 'node:path';
 import { Fleet, holderTag } from './fleet.js';
@@ -43,7 +44,12 @@ interface Turns { reports: boolean; open: number; busy: boolean; mark: Mark; qui
 // cwd and gitStart (the cwd HEAD sha at session start) let the harness report
 // the cwd's git state at turn end (F2). gitStart is resolved lazily on the
 // first turn end and cached; absent for a non-git cwd.
-interface Live { sid: Sid; session: DriverSession; turns?: Turns; cwd?: string; gitStart?: string }
+// worktreesAtStart: the cwd repo's worktrees when the session began; ending
+// it on purpose (ending) removes the ones made since that lose nothing.
+interface Live {
+  sid: Sid; session: DriverSession; turns?: Turns; cwd?: string; gitStart?: string;
+  worktreesAtStart?: Set<string>; ending?: boolean;
+}
 const TURN_QUIET_MS = 10 * 60_000;
 
 export class Harness {
@@ -69,11 +75,16 @@ export class Harness {
   // the account-login verifier; injectable so tests need not run the real
   // bundled claude binary (slow, non-deterministic). Defaults to loginAndVerify.
   private loginFn: typeof loginAndVerify;
+  // ending a session removes the worktrees it left (index.ts turns it on;
+  // tests give a fake git and process list)
+  private worktrees: { run?: Run; cwds?: () => string[] | null } | null;
   constructor(sockPath: string, private drivers: Driver[],
               opts: { reconnectMs?: number; cfg?: Config; cfgPath?: string; pier?: string;
                       update?: Partial<UpdateSessionDeps>; stateFile?: string; legacyStateFile?: string;
                       turnQuietMs?: number; caps?: CapTracker | null;
-                      loginFn?: typeof loginAndVerify } = {}) {
+                      loginFn?: typeof loginAndVerify;
+                      worktrees?: { run?: Run; cwds?: () => string[] | null } | null } = {}) {
+    this.worktrees = opts.worktrees ?? null;
     this.loginFn = opts.loginFn ?? loginAndVerify;
     this.caps = opts.caps ?? null;
     this.quietMs = opts.turnQuietMs ?? TURN_QUIET_MS;
@@ -376,6 +387,7 @@ export class Harness {
           const live = this.sessions.get(key);
           if (!live) return this.error(id, `unknown session ${key}`);
           this.kept.remove(key);   // ended on purpose: never resumed
+          live.ending = true;
           return live.session.kill();
         }
         case 'interrupt': {
@@ -485,6 +497,19 @@ export class Harness {
       const here = this.sessions.get(key);
       if (here && sha) here.gitStart = sha;
     });
+    if (this.worktrees) void listWorktrees(live.cwd, this.worktrees.run).then(ws => {
+      const here = this.sessions.get(key);
+      if (here && ws.length) here.worktreesAtStart = new Set(ws.map(w => w.path));
+    });
+  }
+
+  // a session ended on purpose: its leftover worktrees go (fire-and-forget)
+  private reapAfter(live: Live): void {
+    if (!this.worktrees || !live.ending || !live.cwd || !live.worktreesAtStart) return;
+    const busy = [...this.sessions.values()].filter(l => l !== live && l.cwd).map(l => l.cwd!);
+    void reapWorktrees(live.cwd, live.worktreesAtStart, {
+      run: this.worktrees.run, busy, cwds: this.worktrees.cwds, say: l => console.log(`[harness] ${l}`),
+    }).catch(() => {});
   }
 
   // F2: report the cwd's git state for a session as a status event with the
@@ -546,6 +571,8 @@ export class Harness {
         if (turnEnd) this.kept.update(key, k => { k.inFlight = false; });
         if (terminal) {
           this.kept.remove(key);
+          const live = this.sessions.get(key);
+          if (live) this.reapAfter(live);
           this.sessions.delete(key);
           void this.reporter.sendProjects();
           session.events.removeAllListeners();   // terminal: drop listeners so a misbehaving session can't emit further
