@@ -59,8 +59,12 @@ fun taskResultText(text: String): String {
     return if (lines.size > RESULT_LINES) shown + "…" else shown
 }
 
-/** The token an agent writes when its task is complete (lib/reins +done-token). */
-const val DONE_TOKEN = "%%reins-task-done%%"
+/**
+ * The token an agent writes when its task is complete (lib/reins
+ * +done-token): each task and request has its own, %%reins-task-done-<hex>%%,
+ * and tasks from before that use the bare %%reins-task-done%%.
+ */
+val DONE_TOKEN = Regex("%%reins-task-done(-[0-9a-f]+)?%%")
 
 /** A permission request's summary in a notification is clipped to this many characters. */
 const val NOTIFY_PERMISSION_MAX = 300

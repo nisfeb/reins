@@ -58,6 +58,8 @@ class TaskResultTest {
             taskResultText("**Fixed** the bug.\n\nAll tests pass.\n%%reins-task-done%%"))
         assertEquals("1\n2\n3\n4…", taskResultText("1\n2\n3\n4\n5\n6"))
         assertEquals("", taskResultText("%%reins-task-done%%"))
+        // each task's own token goes too
+        assertEquals("Done.", taskResultText("Done.\n%%reins-task-done-0a1b2c3d4e5f%%"))
     }
 
     private fun task(result: TaskResult?) = Task("0v1", "reins", "ship the screen",
