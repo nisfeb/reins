@@ -6085,4 +6085,41 @@
   =/  na  (~(get by (session-row res r)) 'needsAttention')
   ?>  ?=([~ %o *] na)
   (ex-equal !>(`(unit json)``[%s 'queued message undelivered']) !>((~(get by p.u.na) 'reason')))
+::  a late git or attention status never revives an ended session, hosted
+::  or mirrored, nor moves its finish
+++  test-a-signal-status-never-revives-a-session
+  =/  ses=session:sur  [s-sid ~zod ~.echo '/tmp' %failed `@da`~2024.1.1 `~2024.1.2 ~ 0]
+  =/  r=sid:sur  [~zod `@uv`0v9]
+  =/  mi=session:sur  [r ~nec ~.echo '/tmp' %failed `@da`~2024.1.1 ~ ~ 0]
+  =/  g=git-state:sur  [branch='main' ahead=0 behind=0 dirty=0 commits=0]
+  =/  st=state-now  *state-now
+  =.  harness.st  %up
+  =.  hosted.st  (~(put by hosted.st) s-sid ses)
+  =.  mirrored.st  (~(put by mirrored.st) r mi)
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(st))
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (git-status-env s-sid g)])
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (attention-status-env s-sid 'look')])
+  ;<  ~  bind:m
+    %-  jab-bowl
+    |=  b=bowl:gall
+    b(wex (~(put by wex.b) [/sess/~zod/0v9 ~nec %reins] [& /session/~zod/0v9]))
+  ;<  *  bind:m
+    (do-agent /sess/~zod/0v9 [~nec %reins] %fact %reins-update !>(`update:sur`[r 0 %status %running 'git']))
+  ;<  *  bind:m
+    (do-agent /sess/~zod/0v9 [~nec %reins] %fact %reins-update !>(`update:sur`[r 1 %status %running 'needs-attention']))
+  ;<  ~  bind:m  (set-src ~zod)
+  ;<  sav=vase  bind:m  get-save
+  =/  sv  (saved sav)
+  =/  h  (~(got by hosted.sv) s-sid)
+  ;<  ~  bind:m  (ex-equal !>(`sess-status:sur`%failed) !>(status.h))
+  ;<  ~  bind:m  (ex-equal !>(`(unit @da)``~2024.1.2) !>(finished.h))
+  =/  mm  (~(got by mirrored.sv) r)
+  ;<  ~  bind:m  (ex-equal !>(`sess-status:sur`%failed) !>(status.mm))
+  ::  the mirror still takes its host's seqs
+  (ex-equal !>(2) !>(next-seq.mm))
 --

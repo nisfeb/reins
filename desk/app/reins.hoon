@@ -1897,12 +1897,15 @@
   ?=(?(%done %failed %killed) st)
 ::  +revived: the status a session takes from event e. a running or
 ::  starting status brings back only a failed or orphaned session (one its
-::  harness resumed); a done or killed one stays ended.
+::  harness resumed); a done or killed one stays ended. a status that only
+::  carries git state or attention (+signal-status) moves nothing: its
+::  running is no word on the session
 ::
 ++  revived
   |=  [cur=sess-status:reins e=event:reins]
   ^-  sess-status:reins
   ?.  ?=(%status -.e)  cur
+  ?:  (signal-status:lib e)  cur
   ?:  &(?=(?(%running %starting) status.e) ?=(?(%done %killed) cur))  cur
   status.e
 ::  +forget: drop a session we hold, hosted or mirrored: kick its

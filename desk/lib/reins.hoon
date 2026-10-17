@@ -157,6 +157,16 @@
       ['dirty' (numb:enjs:format dirty.g)]
       ['commits' (numb:enjs:format commits.g)]
   ==
+::  +signal-status: a status the harness sends only to carry a session's
+::  git state ('git') or its needs-attention reason ('needs-attention').
+::  its status is always running, whatever the session's: it never moves
+::  the session's status, and is no transcript entry
+::
+++  signal-status
+  |=  e=event:reins
+  ^-  ?
+  ?.  ?=(%status -.e)  |
+  |(=('git' detail.e) =('needs-attention' detail.e))
 ::  +en-side: a hosted session's git state and needs-attention reason,
 ::  host to its watchers beside its status:
 ::  {"side":{"sid":..,"git":{..}|null,"attention":".."|null}}, null
