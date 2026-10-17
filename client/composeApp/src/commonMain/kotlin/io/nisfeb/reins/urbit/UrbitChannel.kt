@@ -1,5 +1,6 @@
 package io.nisfeb.reins.urbit
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
@@ -7,6 +8,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -107,9 +109,17 @@ class UrbitChannel internal constructor(
      * reconnect) never drop events due to downstream backpressure —
      * the writes in applyEvent are slow enough that the default
      * rendezvous/buffered channel would shed events under load.
+     *
+     * Acks are this flow's own job: every event id read off the stream,
+     * one that fails to parse included, is acked by [ackLoop], coalesced
+     * (Eyre's ack is cumulative: it drops every event up to the id) and
+     * off the delivery path, so a slow or failed ack PUT neither holds up
+     * nor ends the stream.
      */
     fun events(): Flow<UrbitEvent> = channelFlow {
         val inbox = Channel<UrbitEvent>(Channel.UNLIMITED)
+        val seen = AtomicLong(0)
+        val ackWake = Channel<Unit>(Channel.CONFLATED)
         val request = Request.Builder()
             .url(channelUrl)
             .header("Accept", "text/event-stream")
@@ -121,6 +131,8 @@ class UrbitChannel internal constructor(
                 lastActivityAt = System.currentTimeMillis()
             }
             override fun onEvent(source: EventSource, id: String?, type: String?, data: String) {
+                // noted before parsing: an event we cannot read is acked all the same
+                id?.toLongOrNull()?.let { n -> seen.accumulateAndGet(n, ::maxOf); ackWake.trySend(Unit) }
                 val element = runCatching { json.parseToJsonElement(data) }.getOrNull() ?: return
                 // inbox is UNLIMITED so trySend only fails after close,
                 // at which point the whole flow is shutting down anyway.
@@ -140,6 +152,7 @@ class UrbitChannel internal constructor(
             for (event in inbox) send(event)
             close()
         }
+        launch { ackLoop(seen, ackWake) }
         awaitClose {
             // es.cancel() stops new events at the SSE source.
             // inbox.close() terminates the forwarder's for-loop.
@@ -156,6 +169,30 @@ class UrbitChannel internal constructor(
             streamOpen = false
             inbox.close()
             forwarder.cancel()
+        }
+    }
+
+    /**
+     * Ack the newest event id in [seen] whenever [wake] fires, after letting
+     * a burst gather for up to [ACK_INTERVAL_MS] or [ACK_EVERY] events.
+     * Eyre kicks a subscription only once 50 of its events sit unacked for
+     * 30 s, so this stays well inside that. A failed ack is tried again a
+     * beat later, with whatever id is newest then.
+     */
+    private suspend fun ackLoop(seen: AtomicLong, wake: Channel<Unit>) {
+        var acked = 0L
+        for (u in wake) {
+            withTimeoutOrNull(ACK_INTERVAL_MS) { while (seen.get() - acked < ACK_EVERY) wake.receive() }
+            val id = seen.get()
+            if (id <= acked) continue
+            try {
+                ack(id)
+                acked = id
+            } catch (c: CancellationException) {
+                throw c
+            } catch (_: Exception) {
+                wake.trySend(Unit)
+            }
         }
     }
 
@@ -304,6 +341,11 @@ class UrbitChannel internal constructor(
         private val JSON_MEDIA_TYPE = "application/json".toMediaType()
         private const val RPC_TIMEOUT_SECS = 30L
         private const val SSE_READ_TIMEOUT_SECS = 60L
+
+        // An ack goes at most this long after an event, or sooner once
+        // this many are waiting.
+        private const val ACK_INTERVAL_MS = 1_000L
+        private const val ACK_EVERY = 20L
     }
 }
 

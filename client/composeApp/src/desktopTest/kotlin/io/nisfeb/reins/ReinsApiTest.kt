@@ -250,6 +250,69 @@ class ReinsApiTest {
         }
     }
 
+    // Acks go off the delivery path, coalesced to the newest id (Eyre's ack
+    // is cumulative), and one the ship fails does not end the stream.
+    @Test
+    fun acksAreCoalescedAndAFailedOneDoesNotKillTheStream() = runBlocking {
+        val sid = Sid("~zod", "0v3.abcde.fghij")
+        fun fact(seq: Int) = """{"id":1,"response":"diff","mark":"reins-update","json":{""" +
+            """"sid":{"controller":"~zod","key":"0v3.abcde.fghij"},""" +
+            """"seq":$seq,"event":{"type":"status","status":"running","detail":""}}}"""
+        val ackIds = java.util.concurrent.CopyOnWriteArrayList<Long>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                if (request.method == "GET") {
+                    val events = (0..2).joinToString("") { "id: ${it + 1}\ndata: ${fact(it)}\n\n" }
+                    MockResponse().setHeader("Content-Type", "text/event-stream").setBody(events + ":\n".repeat(40_000))
+                        .throttleBody(2048, 100, java.util.concurrent.TimeUnit.MILLISECONDS)
+                } else {
+                    val msg = soleMessage(request.body.readUtf8())
+                    if (msg["action"]?.jsonPrimitive?.content == "ack") {
+                        ackIds.add(msg["event-id"]!!.jsonPrimitive.content.toLong())
+                        MockResponse().setResponseCode(500) // every ack fails
+                    } else MockResponse().setResponseCode(204)
+                }
+        }
+        val got = java.util.concurrent.CopyOnWriteArrayList<Long>()
+        // collecting all along: the stream (and its acks) runs while someone reads it
+        val collector = launch { runCatching { api.openSession(sid).collect { got.add(it.seq) } } }
+        try {
+            withTimeout(5_000) { while (ackIds.size < 2) delay(10) }
+            assertEquals(listOf(0L, 1L, 2L), got.toList(), "the failed acks did not end the stream")
+            assertTrue(ackIds.all { it == 3L }, "one ack for the burst, its newest id, retried: $ackIds")
+        } finally {
+            collector.cancelAndJoin()
+            api.close()
+        }
+    }
+
+    // An event the client cannot read is acked all the same, or it would
+    // sit unacked on the ship until the subscription is kicked.
+    @Test
+    fun anUnreadableEventIsStillAcked() = runBlocking {
+        val sid = Sid("~zod", "0v3.abcde.fghij")
+        val ackIds = java.util.concurrent.CopyOnWriteArrayList<Long>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                if (request.method == "GET") {
+                    MockResponse().setHeader("Content-Type", "text/event-stream").setBody("id: 4\ndata: {not json\n\n" + ":\n".repeat(2000))
+                        .throttleBody(256, 100, java.util.concurrent.TimeUnit.MILLISECONDS)
+                } else {
+                    val msg = soleMessage(request.body.readUtf8())
+                    if (msg["action"]?.jsonPrimitive?.content == "ack") ackIds.add(msg["event-id"]!!.jsonPrimitive.content.toLong())
+                    MockResponse().setResponseCode(204)
+                }
+        }
+        val collector = launch { runCatching { api.openSession(sid).first() } }
+        try {
+            withTimeout(5_000) { while (ackIds.isEmpty()) delay(10) }
+            assertEquals(listOf(4L), ackIds.toList())
+        } finally {
+            collector.cancelAndJoin()
+            api.close()
+        }
+    }
+
     // An older ship nacks the /from path: Eyre sends a subscribe response
     // with err for our id, which must surface as SubscribeRefused.
     @Test
@@ -294,9 +357,11 @@ class ReinsApiTest {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse =
                 if (request.method == "GET") {
+                    // held open a while: acks go a beat after the event
                     MockResponse()
                         .setHeader("Content-Type", "text/event-stream")
-                        .setBody("id: 7\ndata: $fact\n\n")
+                        .setBody("id: 7\ndata: $fact\n\n" + ":\n".repeat(2000))
+                        .throttleBody(256, 100, java.util.concurrent.TimeUnit.MILLISECONDS)
                 } else {
                     val body = request.body.readUtf8()
                     if ("\"action\":\"ack\"" in body) acks.incrementAndGet()

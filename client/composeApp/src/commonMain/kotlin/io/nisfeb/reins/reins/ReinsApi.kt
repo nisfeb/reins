@@ -50,9 +50,9 @@ import java.io.IOException
  * so N followed sessions do not each fully parse every fact.
  *
  * Shared SSE (F1): all [openSession] flows fan out from ONE upstream
- * collection of [UrbitChannel.events]. That single collection acks each event
- * exactly once (in [Conn.events]'s `onEach`), so N concurrent sessions do not
- * produce N firehoses or N-fold acks. The upstream is started lazily by the
+ * collection of [UrbitChannel.events], which acks what it reads (coalesced,
+ * off the delivery path), so N concurrent sessions do not produce N
+ * firehoses or N-fold acks. The upstream is started lazily by the
  * first subscriber and (per [SharingStarted.WhileSubscribed]) torn down when
  * the last one leaves. [close] cancels the scope that owns the shared flow.
  */
@@ -99,15 +99,14 @@ class ReinsApi(
 
         /**
          * The single, shared event stream, multicast to every collector via
-         * [shareIn]. The lone upstream collector acks each event exactly
-         * once (in [onEach], before fan-out) — acking must NOT happen
-         * per-session or each event would be acked once per subscriber. SSE
+         * [shareIn]. Its lone upstream collection is the only one, so the
+         * channel's own acks (see [UrbitChannel.events]) go once per event,
+         * never once per subscriber; an ack that fails does not end it. SSE
          * failure, a clean server close, or this channel's replacement is
          * emitted as [StreamEvent.Dead], after which the stream stops.
          */
         val events: SharedFlow<StreamEvent> = merge(
             channel.events()
-                .onEach { event -> event.id?.let { channel.ack(it) } }
                 .map<UrbitEvent, StreamEvent> { StreamEvent.Fact(it.body) }
                 .onCompletion { cause -> if (cause == null) emit(StreamEvent.Dead(null)) }
                 .catch { emit(StreamEvent.Dead(it)) },
@@ -475,7 +474,7 @@ class ReinsApi(
      * (the controller's on-watch backlog replay depends on that ordering).
      *
      * The returned flow filters the SHARED event stream (F1) by [sid]; it never
-     * opens its own SSE connection and never acks (the shared collector does).
+     * opens its own SSE connection and never acks (the channel does).
      */
     override suspend fun openSession(sid: Sid): Flow<SessionUpdate> = openSessionFrom(sid, 0)
 
