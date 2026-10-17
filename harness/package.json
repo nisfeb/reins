@@ -7,7 +7,7 @@
     "node": ">=20"
   },
   "scripts": {
-    "test": "node --import tsx --test test/*.test.ts",
+    "test": "node test/run.mjs",
     "typecheck": "tsc --noEmit",
     "start": "node --import tsx src/index.ts"
   },
