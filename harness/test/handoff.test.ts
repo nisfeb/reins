@@ -174,17 +174,30 @@ test('symlinks are refused on import and skipped on export', () => {
   assert.throws(() => writeBundle(b, dst, tcwd, cwd, SID), /symlink/);
 });
 
-test('an existing transcript is only replaced when it is the same session, and is backed up first', () => {
+test('an existing transcript is replaced only by one that keeps all of it', () => {
   const cwd = tmp();
-  const src = account(cwd, [{ type: 'user', cwd, sessionId: SID, message: 'new' }]);
-  const b = readBundle(src, cwd, SID);
-  const dst = account(cwd, [{ type: 'user', cwd, sessionId: SID, message: 'old' }]);
-  writeBundle(b, dst, cwd, cwd, SID);
-  const main = join(dst, 'projects', projectSlug(cwd), `${SID}.jsonl`);
-  assert.match(readFileSync(main, 'utf8'), /new/);
-  assert.match(readFileSync(`${main}.bak`, 'utf8'), /old/);
+  const old = [{ type: 'user', cwd, sessionId: SID, message: 'old' }];
+  const grown = [...old, { type: 'assistant', cwd, sessionId: SID, message: 'new' }];
+  const main = (dir: string) => join(dir, 'projects', projectSlug(cwd), `${SID}.jsonl`);
+  // handed back after it went on elsewhere: it grows, nothing lost
+  const dst = account(cwd, old);
+  writeBundle(readBundle(account(cwd, grown), cwd, SID), dst, cwd, cwd, SID);
+  assert.match(readFileSync(main(dst), 'utf8'), /new/);
+  // the same again: left as it is
+  writeBundle(readBundle(account(cwd, grown), cwd, SID), dst, cwd, cwd, SID);
+  assert.match(readFileSync(main(dst), 'utf8'), /new/);
+  // an older copy, or another history, over it: refused, nothing written
+  const before = readFileSync(main(dst), 'utf8');
+  const sideBefore = readFileSync(join(dst, 'projects', projectSlug(cwd), SID, 'subagents', 'agent-a1.jsonl'), 'utf8');
+  for (const lines of [old, [{ type: 'user', cwd, sessionId: SID, message: 'forked' }]]) {
+    const src = account(cwd, lines);
+    wfs(join(src, 'projects', projectSlug(cwd), SID, 'subagents', 'agent-a1.jsonl'), 'changed\n');
+    assert.throws(() => writeBundle(readBundle(src, cwd, SID), dst, cwd, cwd, SID), /holds what the handoff does not/);
+    assert.equal(readFileSync(main(dst), 'utf8'), before);
+    assert.equal(readFileSync(join(dst, 'projects', projectSlug(cwd), SID, 'subagents', 'agent-a1.jsonl'), 'utf8'), sideBefore);
+  }
   const other = account(cwd, [{ type: 'user', cwd, sessionId: 'someone-else', message: 'theirs' }]);
-  assert.throws(() => writeBundle(b, other, cwd, cwd, SID), /another session/);
+  assert.throws(() => writeBundle(readBundle(account(cwd, grown), cwd, SID), other, cwd, cwd, SID), /another session/);
 });
 
 test('export checks the size before reading, import caps chunk count, size and length', async () => {
@@ -232,14 +245,15 @@ test('sidecar files travel as bytes', () => {
   assert.deepEqual(readFileSync(join(dst, 'projects', projectSlug(tcwd), SID, 'blob.bin')), bin);
 });
 
-test('a symlinked .bak is refused rather than written through', () => {
+test('a symlinked transcript is refused rather than written through', () => {
   const cwd = tmp();
-  const src = account(cwd, [{ type: 'user', cwd, sessionId: SID }]);
+  const src = account(cwd, [{ type: 'user', cwd, sessionId: SID }, { type: 'assistant', cwd, sessionId: SID }]);
   const b = readBundle(src, cwd, SID);
-  const dst = account(cwd, [{ type: 'user', cwd, sessionId: SID }]);
-  const main = join(dst, 'projects', projectSlug(cwd), `${SID}.jsonl`);
+  const dst = tmp();
+  const proj = join(dst, 'projects', projectSlug(cwd));
+  mkdirSync(proj, { recursive: true });
   const victim = join(tmp(), 'victim.txt'); wfs(victim, 'keep me');
-  symlinkSync(victim, `${main}.bak`);
+  symlinkSync(victim, join(proj, `${SID}.jsonl`));
   assert.throws(() => writeBundle(b, dst, cwd, cwd, SID), /symlink/);
   assert.equal(readFileSync(victim, 'utf8'), 'keep me');
 });

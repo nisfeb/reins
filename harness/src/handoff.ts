@@ -9,7 +9,7 @@
 //   handoff-copy    the same on one machine, between two accounts
 import { EventEmitter } from 'node:events';
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import type { DriverSession } from './driver.js';
 import type { Account } from './config.js';
@@ -81,10 +81,32 @@ function sessionOf(path: string): string | null {
   return null;
 }
 
+// a line as compared: its JSON re-serialized (so key spacing does not
+// count), else as it is
+function canon(line: string): string {
+  try { return JSON.stringify(JSON.parse(line)); } catch { return line; }
+}
+
+/**
+ * Whether [next] keeps all of [had]: a .jsonl's lines all there first, in
+ * order (each compared as JSON), any other file's bytes all there first.
+ * A transcript handed back after it went on elsewhere grows; one that went
+ * on here, or another history, does not.
+ */
+function keepsAll(had: Buffer, next: Buffer, jsonl: boolean): boolean {
+  if (!jsonl) return next.length >= had.length && next.subarray(0, had.length).equals(had);
+  const lines = (b: Buffer) => b.toString('utf8').split('\n').filter(l => l.trim()).map(canon);
+  const a = lines(had), b = lines(next);
+  return a.length <= b.length && a.every((l, i) => l === b[i]);
+}
+
 /**
  * Write [b] under an account dir for project [cwd]; files count. Only the
  * session's own transcript and its directory are written, through no
- * symlink; an existing transcript of the same session is kept as .bak.
+ * symlink. An existing file is never lost: it is replaced only by one that
+ * holds all of it and more (the same session handed back after it went
+ * on), left as it is when the same, and else the whole import is refused
+ * before anything is written.
  */
 export function writeBundle(b: Bundle, configDir: string, cwd: string, srcCwd: string, claudeSession: string): number {
   if (!ID.test(claudeSession)) throw new Error(`bad session id ${claudeSession}`);
@@ -110,16 +132,29 @@ export function writeBundle(b: Bundle, configDir: string, cwd: string, srcCwd: s
   if (existsSync(main)) {
     const had = sessionOf(main);
     if (had && had !== claudeSession) throw new Error(`refused: ${main} holds another session (${had})`);
-    if (isLink(`${main}.bak`)) throw new Error(`refused: ${main}.bak is a symlink`);
-    copyFileSync(main, `${main}.bak`);
   }
-  for (const f of b.files) {
+  // every file as it will land, checked against what is there before any is written
+  const out = b.files.map(f => {
     const p = join(proj, f.rel);
     checkLinks(p);
+    const jsonl = f.rel.endsWith('.jsonl');
+    const raw = Buffer.from(f.data, 'base64');
+    const bytes = jsonl ? Buffer.from(translate(raw.toString('utf8'), srcCwd, cwd)) : raw;
+    let same = false;
+    if (existsSync(p)) {
+      const had = readFileSync(p);
+      if (!keepsAll(had, bytes, jsonl)) {
+        throw new Error(`refused: ${p} holds what the handoff does not (it went on here, or is another history); nothing written`);
+      }
+      same = had.equals(bytes);
+    }
+    return { p, bytes, same };
+  });
+  for (const { p, bytes, same } of out) {
+    if (same) continue;
     mkdirSync(dirname(p), { recursive: true });
     checkLinks(p);
-    const bytes = Buffer.from(f.data, 'base64');
-    writeFileSync(p, f.rel.endsWith('.jsonl') ? translate(bytes.toString('utf8'), srcCwd, cwd) : bytes, { mode: 0o600 });
+    writeFileSync(p, bytes, { mode: 0o600 });
   }
   return b.files.length;
 }
