@@ -2329,7 +2329,7 @@
     %+  ex-equal  !>(&)
     !>  %+  lien  caz
         |=  c=card
-        ?.  ?=([%pass [%forget ~] %agent [%~nec %reins] %poke %reins-command *] c)  |
+        ?.  ?=([%pass [%forget *] %agent [%~nec %reins] %poke %reins-command *] c)  |
         =/  cg=cage  +>+>+.c
         =(`command:sur`[%forget-session r] !<(command:sur q.cg))
   (ex-equal !>(&) !>((lien caz |=(c=card ?=([%pass [%sess *] %agent [%~nec %reins] %leave ~] c)))))
@@ -2459,7 +2459,7 @@
     %+  ex-equal  !>(&)
     !>  %+  lien  caz
         |=  c=card
-        ?.  ?=([%pass [%forget ~] %agent [%~nec %reins] %poke %reins-command *] c)  |
+        ?.  ?=([%pass [%forget *] %agent [%~nec %reins] %poke %reins-command *] c)  |
         =/  cg=cage  +>+>+.c
         =(`command:sur`[%forget-session r] !<(command:sur q.cg))
   (ex-equal !>(&) !>((lien caz |=(c=card ?=([%pass [%sess *] %agent [%~nec %reins] %leave ~] c)))))
@@ -5322,4 +5322,68 @@
   =/  mi  (~(got by mirrored:(saved sav)) s-sid)
   ;<  ~  bind:m  (ex-equal !>(`sess-status:sur`%running) !>(status.mi))
   (ex-equal !>(3) !>(next-seq.mi))
+::  the command a card pokes on a wire to ~nec, if it does
+++  poked-nec
+  |=  [caz=(list card) =wire]
+  ^-  (unit command:sur)
+  =/  f
+    %+  murn  caz
+    |=  c=card
+    ?.  ?=([%pass * %agent [%~nec %reins] %poke %reins-command *] c)  ~
+    ?.  =(wire p.c)  ~
+    =/  cg=cage  +>+>+.c
+    `!<(command:sur q.cg)
+  ?~(f ~ `i.f)
+::  forgetting a live remote session ends it on its host first: the
+::  host refuses to forget one still running, so its refusal is asked
+::  again after a pause, until the end has landed
+++  test-forget-a-live-remote-mirror-ends-it-first
+  =/  r=sid:sur  [~zod `@uv`0v9]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m  (do-poke %reins-do !>(`do:sur`[~nec %start-session r ~.echo '/tmp' '{}']))
+  ;<  *  bind:m
+    (do-agent /sess/~zod/0v9 [~nec %reins] %fact %reins-update !>(`update:sur`[r 0 %status %running '']))
+  ;<  *  bind:m  (set-src ~zod)     ::  the fact left src at ~nec
+  ;<  caz=(list card)  bind:m  (do-poke %reins-do !>(`do:sur`[~nec %forget-session r]))
+  ;<  ~  bind:m
+    (ex-equal !>(`(unit command:sur)``[%end-session r]) !>((poked-nec caz /forget-end)))
+  ;<  ~  bind:m
+    %+  ex-equal  !>(`(unit command:sur)``[%forget-session r])
+    !>((poked-nec caz /forget/~nec/~zod/0v9/0))
+  ::  the host still runs it: ask again in a while
+  ;<  caz2=(list card)  bind:m
+    (do-agent /forget/~nec/~zod/0v9/0 [~nec %reins] %poke-ack `[leaf+"%session-live"]~)
+  ;<  ~  bind:m
+    %+  ex-equal  !>(&)
+    !>  %+  lien  caz2
+        |=  c=card
+        ?.  ?=([%pass * %arvo %b %wait *] c)  |
+        =(/forget-retry/~nec/~zod/0v9/0 p.c)
+  ;<  caz3=(list card)  bind:m  (do-arvo /forget-retry/~nec/~zod/0v9/0 [%behn %wake ~])
+  ;<  ~  bind:m
+    %+  ex-equal  !>(`(unit command:sur)``[%forget-session r])
+    !>((poked-nec caz3 /forget/~nec/~zod/0v9/1))
+  ::  any other refusal, or the last ask, is not asked again
+  ;<  caz4=(list card)  bind:m
+    (do-agent /forget/~nec/~zod/0v9/1 [~nec %reins] %poke-ack `[leaf+"nope"]~)
+  ;<  ~  bind:m  (ex-equal !>(`(list card)`~) !>(caz4))
+  ;<  caz5=(list card)  bind:m
+    (do-agent /forget/~nec/~zod/0v9/11 [~nec %reins] %poke-ack `[leaf+"%session-live"]~)
+  (ex-equal !>(`(list card)`~) !>(caz5))
+::  a finished one needs no end: the host lets it go at once
+++  test-forget-a-finished-remote-mirror-sends-no-end
+  =/  r=sid:sur  [~zod `@uv`0v9]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m  (do-poke %reins-do !>(`do:sur`[~nec %start-session r ~.echo '/tmp' '{}']))
+  ;<  *  bind:m
+    (do-agent /sess/~zod/0v9 [~nec %reins] %fact %reins-update !>(`update:sur`[r 0 %status %done '']))
+  ;<  *  bind:m  (set-src ~zod)
+  ;<  caz=(list card)  bind:m  (do-poke %reins-do !>(`do:sur`[~nec %forget-session r]))
+  (ex-equal !>(`(unit command:sur)`~) !>((poked-nec caz /forget-end)))
 --

@@ -1092,13 +1092,33 @@
     `this(task-notes (add-note:hc (slaw %uv i.t.wire) why))
   ::
       [%forget ~]
-    ::  ack for asking a host to drop a session we forgot. an older host
-    ::  nacks the unknown command; our copy is gone either way.
+    ::  ack for asking a host to drop a session we forgot (before the
+    ::  wire named it). an older host nacks the unknown command; our copy
+    ::  is gone either way.
     ?+    -.sign  `this
         %poke-ack
       ?~  p.sign  `this
       ((slog leaf+"reins: host kept a forgotten session" ~) `this)
     ==
+  ::
+      [%forget @ @ @ @ ~]
+    ::  as above, for the nth ask. a host refuses a session still live
+    ::  (its end, sent with the first ask, has not landed yet): ask again
+    ::  after a pause, a few times
+    ?.  ?=(%poke-ack -.sign)  `this
+    ?~  p.sign  `this
+    =/  n  (slaw %ud i.t.t.t.t.wire)
+    =/  live=?
+      (lien u.p.sign |=(t=tank ?=(^ (find "session-live" ~(ram re t)))))
+    ?.  &(live ?=(^ n) (lth +(u.n) max-forget-asks:hc))
+      ((slog leaf+"reins: host kept a forgotten session" ~) `this)
+    :_  this
+    [%pass [%forget-retry t.wire] %arvo %b %wait (add now.bowl ~s5)]~
+  ::
+      [%forget-end ~]
+    ::  ack for ending a live session we forgot: the forget asks after it
+    ::  say whether the host let it go
+    `this
   ::
       [%reap ~]
     ::  ack for a best-effort orphan reap (fail-mirror unbind sends %end-session
@@ -1270,6 +1290,14 @@
     ?:  |(?=(~ who) ?=(~ key) ?=(~ id))  `this
     =^  cards  state  (deliver-timeout:hc [u.who u.key] u.id)
     [cards this]
+  ?:  ?=([%forget-retry @ @ @ @ ~] wire)
+    ?.  ?=([%behn %wake *] sign)  `this
+    =/  host  (slaw %p i.t.wire)
+    =/  who  (slaw %p i.t.t.wire)
+    =/  key  (slaw %uv i.t.t.t.wire)
+    =/  n  (slaw %ud i.t.t.t.t.wire)
+    ?:  |(?=(~ host) ?=(~ who) ?=(~ key) ?=(~ n))  `this
+    [[(ask-forget:hc u.host [u.who u.key] +(u.n))]~ this]
   ?:  ?=([%sess-retry @ @ ~] wire)
     ?.  ?=([%behn %wake *] sign)  `this
     =/  who  (slaw %p i.t.wire)
@@ -1851,20 +1879,37 @@
   (malt (skim ~(tap by attention) |=([s=sid:reins *] (~(has by hosted) s))))
 ::  +forget-do: a client clears a session: ours to forget only if we
 ::  control it (a mirror is always ours). one we control on another host
-::  is dropped there too.
+::  is dropped there too. the host refuses to forget a live session, so
+::  one our mirror has not seen finish is ended there first; until its
+::  end lands the host refuses the forget, which we ask again (/forget)
 ::
 ++  forget-do
   |=  [host=ship s=sid:reins]
   ^-  (quip card _state)
   ?.  |(=(controller.s our.bowl) (~(has by mirrored) s))
     ~|(%not-our-session !!)
-  =/  remote=(unit ship)  ?~(m=(~(get by mirrored) s) ~ `host.u.m)
+  =/  mi  (~(get by mirrored) s)
   =^  cards  state  (forget s)
-  ?~  remote  [cards state]
-  ?:  =(u.remote our.bowl)  [cards state]
-  :_  state
-  %+  snoc  cards
-  [%pass /forget %agent [u.remote %reins] %poke %reins-command !>(`command:reins`[%forget-session s])]
+  ?~  mi  [cards state]
+  ?:  =(host.u.mi our.bowl)  [cards state]
+  =/  end=(list card)
+    ?:  (finished status.u.mi)  ~
+    :_  ~
+    :*  %pass  /forget-end  %agent  [host.u.mi %reins]
+        %poke  %reins-command  !>(`command:reins`[%end-session s])
+    ==
+  [:(weld cards end ~[(ask-forget host.u.mi s 0)]) state]
+::  +ask-forget: ask a session's host to forget it, the nth time
+::
+++  ask-forget
+  |=  [host=ship s=sid:reins n=@ud]
+  ^-  card
+  =/  =wire  /forget/(scot %p host)/(scot %p controller.s)/(scot %uv key.s)/(scot %ud n)
+  [%pass wire %agent [host %reins] %poke %reins-command !>(`command:reins`[%forget-session s])]
+::  +max-forget-asks: how many times a host is asked to forget a session
+::  it still runs, ~s5 apart, before we give up and say so
+::
+++  max-forget-asks  12
 ::  +handle-command: host role — a command for a session we host
 ::
 ++  handle-command
