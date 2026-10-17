@@ -659,6 +659,12 @@ test('loggedOutReason classifies strings and caps the reason', () => {
   assert.ok(loggedOutReason('Please re-auth your credentials') !== null);
   assert.equal(loggedOutReason('out of disk'), null);
   assert.equal(loggedOutReason(new Error('network timeout')), null);
+  // near misses: a port, an MCP server's OAuth, words that only contain a sign
+  for (const msg of ['connect ECONNREFUSED 127.0.0.1:4010', 'MCP server github: OAuth token expired',
+    'mcp server linear needs credentials', 'oauth discovery failed for https://x', 'loginctl not found',
+    'failed to write credentials.json', 'request 14012 timed out', 'error in login shell profile']) {
+    assert.equal(loggedOutReason(new Error(msg)), null, msg);
+  }
   const long = 'login failed ' + 'x'.repeat(500);
   const r = loggedOutReason(new Error(long));
   assert.ok(r !== null && r.length <= 200);

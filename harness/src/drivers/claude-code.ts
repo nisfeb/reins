@@ -553,13 +553,19 @@ class ClaudeCodeSession implements DriverSession {
 const RESULT_MAX_BYTES = 4096;
 const INPUT_STRING_MAX = 2048;
 
-// Phrases (case-insensitive) that mark a run failure as an auth/login problem
-// rather than anything else. A match means the account is not usable until it
-// logs in again.
+// Phrases (case-insensitive, whole words) that mark a run failure as an
+// auth/login problem rather than anything else. A match means the account is
+// not usable until it logs in again. Bare words such as "oauth" or a 401
+// inside a number would also catch a port or an MCP server's own login.
 const LOGGED_OUT_SIGNS = [
-  'not logged in', 'log in', 'login', 'authenticate', 'authentication',
-  'unauthorized', '401', 'invalid api key', 'credentials', 'oauth', 're-auth',
+  /\bnot logged in\b/, /\b(please|must|need to) (log ?in|re-?authenticate)\b/,
+  /\blog ?in (failed|required|expired)\b/, /\bre-?auth\b/,
+  /\bauthentication[ _](failed|required|error)\b/, /\bfailed to authenticate\b/,
+  /\bunauthori[sz]ed\b/, /\b401\b/, /\binvalid api key\b/,
+  /\boauth token (expired|invalid|revoked)\b/, /\b(invalid|expired|missing) credentials\b/,
 ];
+// an MCP server's auth trouble is that server's, not the account's
+const NOT_THE_ACCOUNT = /\bmcp\b/;
 // If the error looks like an auth/login failure, return a short reason (the
 // error's own text, trimmed and capped); otherwise null. Used to prefix a
 // failed status detail with `logged-out:`.
@@ -567,7 +573,7 @@ const LOGGED_OUT_REASON_MAX = 200;
 export function loggedOutReason(err: unknown): string | null {
   const msg = String((err as any)?.message ?? err ?? '');
   const low = msg.toLowerCase();
-  if (!LOGGED_OUT_SIGNS.some(s => low.includes(s))) return null;
+  if (NOT_THE_ACCOUNT.test(low) || !LOGGED_OUT_SIGNS.some(s => s.test(low))) return null;
   const reason = msg.trim().replace(/\s+/g, ' ').slice(0, LOGGED_OUT_REASON_MAX);
   return reason || 'authentication required';
 }
