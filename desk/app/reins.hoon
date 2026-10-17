@@ -515,12 +515,10 @@
     ==
     [~ +.s4]
   ::  older states never watched /report: subscribe on every known device.
-  ::  /health and /version are re-watched on any reload wherever they are
-  ::  not held, so health shows after an upgrade without waiting for a hello
+  ::  /inventory, /health and /version are re-watched on any reload
+  ::  wherever they are not held, so health shows after an upgrade without
+  ::  waiting for a hello, and a device whose kick fell in a reload is back
   =/  known  ~(tap in ~(key by devices))
-  =/  lacks
-    |=  [tag=@ta who=ship]
-    !(~(has by wex.bowl) [[tag (scot %p who) ~] who %reins])
   ::  state 9 is new: each session's turn mark, read from its log once
   =?  turns  !was-9
     %-  ~(gas by *(map sid:reins [mark=?(%working %idle %unknown) at=@da]))
@@ -536,8 +534,8 @@
   =/  rewatch=(list card)
     ;:  weld
       ?:(?=(?(%3 %4 %5 %6 %7 %8 %9 %10 %11 %12 %13 %14) -.u.old) ~ (turn known watch-report:hc))
-      (turn (skim known |=(w=ship (lacks %hel w))) watch-health:hc)
-      (turn (skim known |=(w=ship (lacks %ver w))) watch-version:hc)
+      ^-  (list card)
+      (zing (turn known |=(w=ship (watch-missing:hc w ~[%inv %hel %ver]))))
       ::  a mirror cut off by a kick may still run on its host: watch again
       %+  murn  ~(val by mirrored)
       |=  ses=session:reins
@@ -935,8 +933,10 @@
       ::  permanent loss. re-subscribe and keep the current mirror until the
       ::  re-watch either replays a fresh list or its watch-ack nacks (clearing
       ::  above). blanking on every kick stranded controllers on an empty list.
+      ::  after a pause, as the device feeds: a host that keeps kicking (one
+      ::  crashing on our watch, say) cannot make us loop
       :_  this
-      [%pass [%tasks (scot %p u.th) ~] %agent [u.th %reins] %watch /tasks]~
+      [%pass [%tasks-retry i.t.wire ~] %arvo %b %wait (add now.bowl ~s10)]~
     ::
         %fact
       ?:  =(%json p.cage.sign)
@@ -966,7 +966,7 @@
       ((slog 'reins: task host sends no schedule (older desk)' ~) `this)
         %kick
       :_  this
-      [%pass wire %agent [u.th %reins] %watch /task-tick]~
+      [%pass [%task-tick-retry i.t.wire ~] %arvo %b %wait (add now.bowl ~s10)]~
         %fact
       ?.  =(%json p.cage.sign)  `this
       =/  t  (de-tick:lib !<(json q.cage.sign))
@@ -1072,18 +1072,14 @@
       =.  devices  (~(put by devices) u.who [%.y harness.inv])
       ::  a nacked /rep watch (device on an old desk) is never retried by
       ::  itself; an inventory fact proves the device is up, so try again
-      :_  this
-      %+  weld
-        ?:  (~(has by wex.bowl) [[%rep (scot %p u.who) ~] u.who %reins])  ~
-        ~[(watch-report:hc u.who)]
-      %+  weld
-        ?:  (~(has by wex.bowl) [[%hel (scot %p u.who) ~] u.who %reins])  ~
-        ~[(watch-health:hc u.who)]
-      ?:  (~(has by wex.bowl) [[%ver (scot %p u.who) ~] u.who %reins])  ~
-      ~[(watch-version:hc u.who)]
+      [(watch-missing:hc u.who ~[%rep %hel %ver]) this]
     ::
         %kick
-      `this(devices (~(put by devices) u.who [%.n %unknown]))
+      ::  as the other feeds: unknown until it answers again, and watched
+      ::  again after a pause, so a peer that keeps kicking cannot loop us
+      ?.  (~(has by devices) u.who)  `this
+      :_  this(devices (~(put by devices) u.who [%.n %unknown]))
+      [%pass [%inv-retry i.t.wire ~] %arvo %b %wait (add now.bowl ~s10)]~
     ::
         %watch-ack
       ?~  p.sign  `this
@@ -1238,6 +1234,25 @@
     ?:  (finished:hc status.u.cur)  `this
     ?:  (~(has by wex.bowl) [[%sess i.t.wire i.t.t.wire ~] host.u.cur %reins])  `this
     [[(rewatch-mirror:hc u.cur)]~ this]
+  ?:  ?=([%inv-retry @ ~] wire)
+    ?.  ?=([%behn %wake *] sign)  `this
+    =/  who  (slaw %p i.t.wire)
+    ?~  who  `this
+    ?.  (~(has by devices) u.who)  `this    ::  disallowed meanwhile
+    [(watch-missing:hc u.who ~[%inv]) this]
+  ?:  ?=([%tasks-retry @ ~] wire)
+    ::  a kicked task feed, watched again if it is still our host's
+    ?.  ?=([%behn %wake *] sign)  `this
+    =/  who  (slaw %p i.t.wire)
+    ?.  ?&(?=(^ who) =(task-host who))  `this
+    ?:  (~(has by wex.bowl) [[%tasks i.t.wire ~] u.who %reins])  `this
+    [[%pass [%tasks i.t.wire ~] %agent [u.who %reins] %watch /tasks]~ this]
+  ?:  ?=([%task-tick-retry @ ~] wire)
+    ?.  ?=([%behn %wake *] sign)  `this
+    =/  who  (slaw %p i.t.wire)
+    ?.  ?&(?=(^ who) =(task-host who))  `this
+    ?:  (~(has by wex.bowl) [[%task-tick i.t.wire ~] u.who %reins])  `this
+    [[%pass [%task-tick i.t.wire ~] %agent [u.who %reins] %watch /task-tick]~ this]
   ?:  ?=([%rep-retry @ ~] wire)
     ?.  ?=([%behn %wake *] sign)  `this
     =/  who  (slaw %p i.t.wire)
@@ -1434,6 +1449,26 @@
   |=  who=ship
   ^-  card
   [%pass [%ver (scot %p who) ~] %agent [who %reins] %watch /version]
+::  +watch-feed: subscribe to one of a device's feeds, by its wire tag
+::
+++  watch-feed
+  |=  [tag=?(%inv %rep %hel %ver) who=ship]
+  ^-  card
+  ?-  tag
+    %inv  [%pass [%inv (scot %p who) ~] %agent [who %reins] %watch /inventory]
+    %rep  (watch-report who)
+    %hel  (watch-health who)
+    %ver  (watch-version who)
+  ==
+::  +watch-missing: watch each of these feeds of a device we do not hold
+::
+++  watch-missing
+  |=  [who=ship tags=(list ?(%inv %rep %hel %ver))]
+  ^-  (list card)
+  %+  murn  tags
+  |=  tag=?(%inv %rep %hel %ver)
+  ?:  (~(has by wex.bowl) [[tag (scot %p who) ~] who %reins])  ~
+  `(watch-feed tag who)
 ::  +own-version: our desk protocol (always this desk's) and our harness's
 ::  version as its last hello gave it
 ::
@@ -1602,17 +1637,7 @@
   ::
       %watch-device
     ::  idempotent re-sync: a known device gets back any watch it lost
-    =/  who  (scot %p ship.act)
-    =/  inv=card
-      [%pass [%inv who ~] %agent [ship.act %reins] %watch /inventory]
-    =/  cards=(list card)
-      %+  weld
-        ?:((~(has by wex.bowl) [[%inv who ~] ship.act %reins]) ~ ~[inv])
-      %+  weld
-        ?:((~(has by wex.bowl) [[%rep who ~] ship.act %reins]) ~ ~[(watch-report ship.act)])
-      %+  weld
-        ?:((~(has by wex.bowl) [[%hel who ~] ship.act %reins]) ~ ~[(watch-health ship.act)])
-      ?:((~(has by wex.bowl) [[%ver who ~] ship.act %reins]) ~ ~[(watch-version ship.act)])
+    =/  cards=(list card)  (watch-missing ship.act ~[%inv %rep %hel %ver])
     ?:  (~(has by devices) ship.act)  [cards state]
     [cards state(devices (~(put by devices) ship.act [%.n %unknown]))]
   ::

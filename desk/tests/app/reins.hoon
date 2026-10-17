@@ -2931,7 +2931,8 @@
   ;<  res=(unit (unit cage))  bind:m  (get-peek /x/task-host)
   (ex-equal !>(`(unit json)``~) !>((~(get by (json-obj res)) 'nextTick')))
 ::  a controller watches its host's schedule on designation, after a kick
-::  and after its own reload (the schedule is not saved, so it is re-sent)
+::  (once a pause is over) and after its own reload (the schedule is not
+::  saved, so it is re-sent)
 ++  test-controller-watches-the-tick
   %-  eval-mare
   =/  m  (mare ,~)
@@ -2939,7 +2940,12 @@
   ;<  caz=(list card)  bind:m  (do-poke %reins-admin !>(`admin:sur`[%set-task-host `~nec]))
   ;<  ~  bind:m  (ex-equal !>(&) !>((lien caz watches-tick-nec)))
   ;<  caz2=(list card)  bind:m  (do-agent /task-tick/~nec [~nec %reins] %kick ~)
-  ;<  ~  bind:m  (ex-equal !>(&) !>((lien caz2 watches-tick-nec)))
+  ;<  ~  bind:m  (ex-equal !>(|) !>((lien caz2 watches-tick-nec)))
+  ;<  ~  bind:m
+    %+  ex-equal  !>(&)
+    !>  (lien caz2 |=(c=card &(?=([%pass * %arvo %b %wait *] c) =(/task-tick-retry/~nec p.c))))
+  ;<  caz4=(list card)  bind:m  (do-arvo /task-tick-retry/~nec [%behn %wake ~])
+  ;<  ~  bind:m  (ex-equal !>(&) !>((lien caz4 watches-tick-nec)))
   ;<  sav=vase  bind:m  get-save
   ;<  caz3=(list card)  bind:m  (do-load reins-agent `sav)
   (ex-equal !>(&) !>((lien caz3 watches-tick-nec)))
@@ -4895,4 +4901,63 @@
   ;<  *                bind:m  (start-req id)
   ;<  caz=(list card)  bind:m  (do-poke %reins-request !>(`request-do:sur`[%stop id]))
   (ex-equal !>(&) !>((spits-kill caz)))
+::  review fixes (v0.2.53)
+::
+::  is a card the /inv/~nec watch of ~nec's /inventory?
+++  watches-inv-nec
+  |=  c=card
+  ^-  ?
+  ?.  ?=([%pass * %agent [@ %reins] %watch [%inventory ~]] c)  |
+  &(=([%inv '~nec' ~] p.c) =(~nec ship.q.c))
+::  a device we watch, ~nec
+++  state-with-device
+  ^-  state-2-replica
+  =/  st  (state-with %up)
+  st(devices (malt ~[[~nec [& %up]]]))
+::  a kicked /inventory feed marks the device unknown and is watched
+::  again after a pause, as /report, /health and /version are
+++  test-inventory-kick-rewatches-after-a-pause
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(state-with-device))
+  ;<  caz=(list card)  bind:m  (do-agent /inv/~nec [~nec %reins] %kick ~)
+  ;<  ~  bind:m  (ex-equal !>(|) !>((lien caz watches-inv-nec)))
+  ;<  ~  bind:m
+    %+  ex-equal  !>(&)
+    !>  (lien caz |=(c=card &(?=([%pass * %arvo %b %wait *] c) =(/inv-retry/~nec p.c))))
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~  bind:m
+    (ex-equal !>(`(unit device:sur)``[| %unknown]) !>((~(get by devices:(saved sav)) ~nec)))
+  ;<  caz2=(list card)  bind:m  (do-arvo /inv-retry/~nec [%behn %wake ~])
+  (ex-equal !>(&) !>((lien caz2 watches-inv-nec)))
+::  a kicked /tasks feed is watched again after a pause, and only while
+::  that ship is still our task host
+++  test-tasks-kick-rewatches-after-a-pause
+  =/  watches-tasks
+    |=  c=card
+    ^-  ?
+    &(?=([%pass * %agent [@ %reins] %watch [%tasks ~]] c) =(/tasks/~nec p.c))
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %reins-admin !>(`admin:sur`[%set-task-host `~nec]))
+  ;<  caz=(list card)  bind:m  (do-agent /tasks/~nec [~nec %reins] %kick ~)
+  ;<  ~  bind:m  (ex-equal !>(|) !>((lien caz watches-tasks)))
+  ;<  ~  bind:m
+    %+  ex-equal  !>(&)
+    !>  (lien caz |=(c=card &(?=([%pass * %arvo %b %wait *] c) =(/tasks-retry/~nec p.c))))
+  ;<  caz2=(list card)  bind:m  (do-arvo /tasks-retry/~nec [%behn %wake ~])
+  ;<  ~  bind:m  (ex-equal !>(&) !>((lien caz2 watches-tasks)))
+  ;<  ~  bind:m  (set-src ~zod)
+  ;<  *  bind:m  (do-poke %reins-admin !>(`admin:sur`[%set-task-host `~bus]))
+  ;<  caz3=(list card)  bind:m  (do-arvo /tasks-retry/~nec [%behn %wake ~])
+  (ex-equal !>(|) !>((lien caz3 watches-tasks)))
+::  a reload re-watches a device's missing /inventory too
+++  test-load-rewatches-missing-inventory
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  caz=(list card)  bind:m  (do-load reins-agent `!>(state-with-device))
+  (ex-equal !>(&) !>((lien caz watches-inv-nec)))
 --
