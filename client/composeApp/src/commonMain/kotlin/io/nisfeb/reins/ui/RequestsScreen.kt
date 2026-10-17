@@ -1,7 +1,6 @@
 package io.nisfeb.reins.ui
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -17,10 +16,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -245,18 +241,4 @@ private fun StartForm(r: Request, dispatch: Dispatch?, onCancel: () -> Unit, onS
         },
         dismissButton = { TextButton(onClick = onCancel) { Text("Cancel") } },
     )
-}
-
-@Composable
-private fun Choice(label: String, current: String, options: List<String>, show: (String) -> String = { it }, onPick: (String) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    Column(Modifier.padding(vertical = 2.dp)) {
-        Text(label, style = MaterialTheme.typography.labelMedium)
-        Box {
-            OutlinedButton(onClick = { open = true }, modifier = Modifier.semantics { contentDescription = label }) { Text(current) }
-            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                options.forEach { o -> DropdownMenuItem(text = { Text(show(o)) }, onClick = { open = false; onPick(o) }) }
-            }
-        }
-    }
 }

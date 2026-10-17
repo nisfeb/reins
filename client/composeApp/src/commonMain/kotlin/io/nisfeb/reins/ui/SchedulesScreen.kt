@@ -1,7 +1,6 @@
 package io.nisfeb.reins.ui
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -19,11 +18,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
@@ -203,22 +199,22 @@ private fun ScheduleForm(start: ScheduleDraft, dispatch: Dispatch?, onCancel: ()
                 OutlinedTextField(d.name, { d = d.copy(name = it) }, label = { Text("Name") }, singleLine = true,
                     modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
-                Picker("Project", d.project.ifBlank { "Pick a project" }, dispatch?.projects.orEmpty().map { it.name }) { name ->
+                Choice("Project", d.project.ifBlank { "Pick a project" }, dispatch?.projects.orEmpty().map { it.name }) { name ->
                     val m = dispatch?.projects?.firstOrNull { it.name == name }?.machines?.firstOrNull()
                     d = d.copy(project = name, host = m?.ship.orEmpty(), cwd = m?.path.orEmpty())
                 }
                 if (project != null) {
-                    Picker("Machine", if (d.host.isBlank()) "Pick a machine" else shortShip(d.host),
+                    Choice("Machine", if (d.host.isBlank()) "Pick a machine" else shortShip(d.host),
                         project.machines.map { it.ship }, show = ::shortShip) { ship ->
                         val m = project.machines.first { it.ship == ship }
                         d = d.copy(host = m.ship, cwd = m.path)
                     }
                 }
                 val accounts = dispatch?.accounts.orEmpty().map { it.account }
-                if (accounts.isNotEmpty()) Picker("Account", d.account?.let { a -> d.host.ifBlank { null }?.let { labelOf(it, a) } ?: a } ?: "Default",
+                if (accounts.isNotEmpty()) Choice("Account", d.account?.let { a -> d.host.ifBlank { null }?.let { labelOf(it, a) } ?: a } ?: "Default",
                     accounts, show = { a -> d.host.ifBlank { null }?.let { labelOf(it, a) } ?: a }) { d = d.copy(account = it) }
-                Picker("Model", modelLabel(d.model), MODELS.map { it.first }, show = ::modelLabel) { d = d.copy(model = it) }
-                Picker("Permission mode", modeLabel(d.mode), PERMISSION_MODES.map { it.first }, show = ::modeLabel) { d = d.copy(mode = it) }
+                Choice("Model", modelLabel(d.model), MODELS.map { it.first }, show = ::modelLabel) { d = d.copy(model = it) }
+                Choice("Permission mode", modeLabel(d.mode), PERMISSION_MODES.map { it.first }, show = ::modeLabel) { d = d.copy(mode = it) }
                 Spacer(Modifier.height(8.dp))
                 Text("When", style = MaterialTheme.typography.titleSmall)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -260,7 +256,7 @@ private fun CadenceFields(c: Cadence, onBlank: (label: String, blank: Boolean) -
             is Cadence.Hourly -> Field("Minute", c.minute) { onChange(c.copy(minute = it)) }
             is Cadence.Every -> Field("Hours", c.hours) { onChange(c.copy(hours = it)) }
             is Cadence.Weekly -> {
-                Picker("Day", WEEKDAYS[c.day.coerceIn(0, 6)], (0..6).map { it.toString() },
+                Choice("Day", WEEKDAYS[c.day.coerceIn(0, 6)], (0..6).map { it.toString() },
                     show = { WEEKDAYS[it.toInt()] }) { onChange(c.copy(day = it.toInt())) }
                 Field("Hour", c.hour) { onChange(c.copy(hour = it)) }
                 Field("Minute", c.minute) { onChange(c.copy(minute = it)) }
@@ -282,19 +278,4 @@ private fun NumberField(label: String, value: Int, onBlank: (Boolean) -> Unit, o
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         modifier = Modifier.width(96.dp).padding(end = 8.dp),
     )
-}
-
-/** A labelled dropdown over [options]; [show] names each. */
-@Composable
-private fun Picker(label: String, current: String, options: List<String>, show: (String) -> String = { it }, onPick: (String) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    Column(Modifier.padding(vertical = 2.dp)) {
-        Text(label, style = MaterialTheme.typography.labelMedium)
-        Box {
-            OutlinedButton(onClick = { open = true }, modifier = Modifier.semantics { contentDescription = label }) { Text(current) }
-            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                options.forEach { o -> DropdownMenuItem(text = { Text(show(o)) }, onClick = { open = false; onPick(o) }) }
-            }
-        }
-    }
 }
