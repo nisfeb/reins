@@ -5,12 +5,13 @@
 // the working tree's. Nothing here writes to the repo, pushes or reverts.
 //
 // The cwd is the controller's, as for any session it starts. git is run so
-// that a repo's own config can't run code through it: no fsmonitor, no
-// external diff driver, no textconv, no pager.
+// hardened (git.ts) so that a repo's own config can't run code through
+// it, with no external diff driver or textconv for diffs.
 import { EventEmitter } from 'node:events';
 import type { Driver, DriverSession } from './driver.js';
 import type { AgentDescriptor, Sid } from './envelope.js';
 import { errLine, runFile, type Run } from './reports.js';
+import { git } from './git.js';
 
 export const CHANGES_AGENT = 'changes';
 
@@ -20,7 +21,6 @@ export const DIFF_MAX = 200_000;
 export const LIST_MAX = 100;
 
 const SHA = /^[0-9a-f]{7,40}$/;
-const SAFE = ['-c', 'core.fsmonitor=false', '-c', 'core.pager=cat', '-c', 'diff.external=', '--no-pager'];
 
 export interface Commit { sha: string; subject: string; author: string; at: number }
 export interface ChangesList { commits: Commit[]; since: 'start' | 'count'; dirty: string[] }
@@ -68,8 +68,7 @@ export class ChangesSession implements DriverSession {
   private out(o: unknown) { this.events.emit('output', { content: JSON.stringify(o) }); }
   private end(status: 'done' | 'failed', detail: string) { this.events.emit('status', { status, detail }); }
   private async git(args: string[]): Promise<string> {
-    return (await this.run('git', [...SAFE, '-C', this.cwd, ...args],
-      { timeout: 30_000, env: { ...process.env, GIT_PAGER: 'cat', GIT_EXTERNAL_DIFF: '' } })).stdout;
+    return git(this.cwd, args, { timeout: 30_000 }, this.run);
   }
   private async go(o: Opts) {
     if (!this.cwd) return this.end('failed', 'no directory to look in');
@@ -84,7 +83,7 @@ export class ChangesSession implements DriverSession {
         const commits = range.length || n > 0
           ? parseLog(await this.git(['log', fmt, `--max-count=${LIST_MAX}`, ...(range.length ? range : [`-n${n}`, 'HEAD'])]))
           : [];
-        const dirty = parseStatus(await this.git(['status', '--porcelain']));
+        const dirty = parseStatus(await this.git(['status', '--porcelain', '--ignore-submodules=dirty']));
         const list: ChangesList = { commits, since: range.length ? 'start' : 'count', dirty };
         this.out({ changes: list });
         return this.end('done', `${commits.length} commits, ${dirty.length} changed files`);
@@ -99,7 +98,7 @@ export class ChangesSession implements DriverSession {
       }
       if (o.action === 'worktree') {
         // staged and unstaged against HEAD; untracked files are named in the status
-        const status = parseStatus(await this.git(['status', '--porcelain']));
+        const status = parseStatus(await this.git(['status', '--porcelain', '--ignore-submodules=dirty']));
         let raw = '';
         try { raw = await this.git(['diff', '--no-ext-diff', '--no-textconv', '--no-color', '--stat', '--patch', 'HEAD']); }
         catch { raw = await this.git(['diff', '--no-ext-diff', '--no-textconv', '--no-color', '--stat', '--patch']); }   // no commits yet

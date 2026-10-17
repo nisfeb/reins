@@ -5,6 +5,7 @@ import { basename, join, relative } from 'node:path';
 import { execFile } from 'node:child_process';
 import { realpath } from 'node:fs/promises';
 import { promisify } from 'node:util';
+import { git as hardGit } from './git.js';
 
 const execFileP = promisify(execFile);
 
@@ -98,7 +99,7 @@ export interface GitState { branch: string; ahead: number; behind: number; dirty
 
 // The cwd HEAD sha, or undefined when there is none (no git, no commits).
 export async function gitHeadSha(cwd: string, run: Run = runFile): Promise<string | undefined> {
-  try { return (await run('git', ['-C', cwd, 'rev-parse', 'HEAD'], { timeout: 10_000 })).stdout.trim() || undefined; }
+  try { return (await hardGit(cwd, ['rev-parse', 'HEAD'], { timeout: 10_000 }, run)).trim() || undefined; }
   catch { return undefined; }
 }
 
@@ -108,7 +109,7 @@ export async function gitHeadSha(cwd: string, run: Run = runFile): Promise<strin
 // failure tolerated, so a half-set-up repo still reports what it can.
 export async function sessionGitState(cwd: string, startSha?: string, run: Run = runFile): Promise<GitState | null> {
   const git = async (args: string[]): Promise<string | null> => {
-    try { return (await run('git', ['-C', cwd, ...args], { timeout: 10_000 })).stdout; }
+    try { return await hardGit(cwd, args, { timeout: 10_000 }, run); }
     catch { return null; }
   };
   const branchOut = await git(['rev-parse', '--abbrev-ref', 'HEAD']);
@@ -121,7 +122,7 @@ export async function sessionGitState(cwd: string, startSha?: string, run: Run =
     const m = ab.trim().match(/^(\d+)\s+(\d+)$/);
     if (m) { behind = Number(m[1]); ahead = Number(m[2]); }
   }
-  const status = await git(['status', '--porcelain']);
+  const status = await git(['status', '--porcelain', '--ignore-submodules=dirty']);
   const dirty = status ? status.split('\n').filter(l => l.length > 0).length : 0;
   let commits = 0;
   if (startSha) {
@@ -145,7 +146,7 @@ function findRepos(dir: string, depth: number, out: string[], isRoot = false): v
   }
 }
 
-export async function scanProjects(roots: string[]): Promise<ProjectInfo[]> {
+export async function scanProjects(roots: string[], run: Run = runFile): Promise<ProjectInfo[]> {
   const out: ProjectInfo[] = [];
   for (const root of roots) {
     if (!existsSync(root)) continue;
@@ -154,12 +155,12 @@ export async function scanProjects(roots: string[]): Promise<ProjectInfo[]> {
     for (const path of repos) {
       let st = { branch: '', dirty: false, ahead: 0, behind: 0 };
       try {
-        const { stdout } = await runFile('git', ['-C', path, 'status', '--porcelain=v2', '--branch'], { timeout: 10_000 });
-        st = parseGitStatus(stdout);
+        st = parseGitStatus(await hardGit(path, ['status', '--porcelain=v2', '--branch', '--ignore-submodules=dirty'],
+          { timeout: 10_000 }, run));
       } catch { /* report the repo with blank status */ }
       let lastCommit = 0;
       try {
-        const { stdout } = await runFile('git', ['-C', path, 'log', '-1', '--format=%ct'], { timeout: 10_000 });
+        const stdout = await hardGit(path, ['log', '-1', '--format=%ct'], { timeout: 10_000 }, run);
         lastCommit = Number.parseInt(stdout.trim(), 10) || 0;
       } catch { /* no commits yet */ }
       out.push({ name: `${basename(root)}/${relative(root, path)}`, path, ...st, lastCommit });

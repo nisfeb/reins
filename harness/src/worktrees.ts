@@ -9,11 +9,14 @@
 import { readdirSync, readlinkSync } from 'node:fs';
 import { sep } from 'node:path';
 import { errLine, runFile, type Run } from './reports.js';
+import { git as hardGit } from './git.js';
 
 export interface Worktree { path: string; head: string; branch?: string }
 
-const git = (run: Run, cwd: string, args: string[]) =>
-  run('git', ['-C', cwd, '-c', 'core.fsmonitor=false', ...args], { timeout: 30_000 }).then(r => r.stdout);
+// hardened (git.ts): the repo is the agent's; [also] are other worktrees
+// whose config a git started here reads (worktree remove's status)
+const git = (run: Run, cwd: string, args: string[], also?: string[]) =>
+  hardGit(cwd, args, { timeout: 30_000, also }, run);
 
 // every worktree of [cwd]'s repo, the main one first; [] outside git
 export async function listWorktrees(cwd: string, run: Run = runFile): Promise<Worktree[]> {
@@ -75,7 +78,7 @@ export async function reapWorktrees(cwd: string, before: Set<string>, d: ReapDep
     const why = await keep(w);
     if (why) { say(`kept worktree ${w.path}: ${why}`); continue; }
     try {
-      await git(run, main.path, ['worktree', 'remove', w.path]);
+      await git(run, main.path, ['worktree', 'remove', w.path], [w.path]);
     } catch (e: any) {
       say(`kept worktree ${w.path}: ${errLine(e)}`);
       continue;
@@ -91,6 +94,12 @@ export async function reapWorktrees(cwd: string, before: Set<string>, d: ReapDep
     if (inside(cwd, w.path) || (d.busy ?? []).some(c => inside(c, w.path))) return 'a session works in it';
     if (cwds!.some(c => inside(c, w.path))) return 'a process works in it';
     if (peers.some(o => !o.before?.has(w.path))) return 'another session may have made it';
+    // git would refuse to remove one with submodules, after a status of
+    // its own that looks inside them, where the submodules' filters are
+    // not blanked: never get that far
+    let staged: string;
+    try { staged = await git(run, w.path, ['ls-files', '--stage']); } catch { return 'git ls-files failed'; }
+    if (staged.split('\n').some(l => l.startsWith('160000 '))) return 'it has submodules';
     let status: string;
     try { status = await git(run, w.path, ['status', '--porcelain']); } catch { return 'git status failed'; }
     if (status.trim()) return 'uncommitted changes';

@@ -9,6 +9,7 @@ import { join, relative } from 'node:path';
 import { lstatSync } from 'node:fs';
 import type { DriverSession } from './driver.js';
 import { errLine, runFile, type Run } from './reports.js';
+import { git as hardGit } from './git.js';
 import { HARNESS_DIR } from './version.js';
 
 export const UPDATE_AGENT = 'update-harness';
@@ -44,8 +45,9 @@ const GIVE_UP_MS = 2 * 60 * 60_000;
 export async function updateHarness(mode: UpdateMode, d: UpdateDeps): Promise<UpdateResult> {
   const run = d.run ?? runFile;
   const say = d.say ?? (() => {});
+  // the harness's own checkout, not an agent's, hardened all the same
   const git = (args: string[], timeout = 30_000) =>
-    run('git', ['-C', d.checkout, ...args], { timeout, env: GIT_ENV }).then(r => r.stdout.trim());
+    hardGit(d.checkout, args, { timeout, env: GIT_ENV }, run).then(r => r.trim());
   const fail = (detail: string): UpdateResult => ({ ok: false, restart: false, detail });
 
   const busy = d.busy();
@@ -234,7 +236,7 @@ export class UpdateSession implements DriverSession {
     const harnessDir = this.d.harnessDir ?? HARNESS_DIR;
     let checkout = this.d.checkout;
     if (!checkout) {
-      try { checkout = (await run('git', ['-C', harnessDir, 'rev-parse', '--show-toplevel'])).stdout.trim(); }
+      try { checkout = (await hardGit(harnessDir, ['rev-parse', '--show-toplevel'], {}, run)).trim(); }
       catch { checkout = undefined; }
     }
     if (!checkout) {
