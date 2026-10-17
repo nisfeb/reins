@@ -4,15 +4,14 @@
 // fleet set and rescans projects (hooks.onCreated); opts.github then makes
 // a private nisfeb repo over https, never ssh (that key is another account).
 import { EventEmitter } from 'node:events';
-import { spawn, execFile, type ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { promisify } from 'node:util';
 import type { Driver, DriverSession } from '../driver.js';
+import { runFile as run } from '../reports.js';
 import type { AgentDescriptor, Sid } from '../envelope.js';
 
-const run = promisify(execFile);
 export const NAME_RE = /^[a-z][a-z0-9-]*$/;
 const GITHUB_USER = 'nisfeb';
 // a plain project is committed under this identity, set repo-local so the

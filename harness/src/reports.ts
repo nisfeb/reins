@@ -154,14 +154,12 @@ export async function scanProjects(roots: string[]): Promise<ProjectInfo[]> {
     for (const path of repos) {
       let st = { branch: '', dirty: false, ahead: 0, behind: 0 };
       try {
-        const { stdout } = await execFileP('git', ['-C', path, 'status', '--porcelain=v2', '--branch'],
-          { encoding: 'utf8', timeout: 10_000 });
+        const { stdout } = await runFile('git', ['-C', path, 'status', '--porcelain=v2', '--branch'], { timeout: 10_000 });
         st = parseGitStatus(stdout);
       } catch { /* report the repo with blank status */ }
       let lastCommit = 0;
       try {
-        const { stdout } = await execFileP('git', ['-C', path, 'log', '-1', '--format=%ct'],
-          { encoding: 'utf8', timeout: 10_000 });
+        const { stdout } = await runFile('git', ['-C', path, 'log', '-1', '--format=%ct'], { timeout: 10_000 });
         lastCommit = Number.parseInt(stdout.trim(), 10) || 0;
       } catch { /* no commits yet */ }
       out.push({ name: `${basename(root)}/${relative(root, path)}`, path, ...st, lastCommit });

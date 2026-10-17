@@ -1,13 +1,11 @@
 // hoon-development fleet sets: claim and reset a project's set for a
 // session, release it after. Never passes --force.
-import { execFile } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
-import { promisify } from 'node:util';
+import { runFile as run } from './reports.js';
 
-const run = promisify(execFile);
 export interface FleetSet { set: string; ships: Array<{ ship: string; port: number }> }
 
 // A harness's name in claim holders: its pier's ship, a comet cut to its
