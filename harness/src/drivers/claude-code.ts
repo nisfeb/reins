@@ -101,6 +101,11 @@ class ClaudeCodeSession implements DriverSession {
     // synchronous constructor call chain.
     await Promise.resolve();
     try {
+      // never the harness's own directory (its checkout, under systemd)
+      if (!cwd) {
+        this.events.emit('status', { status: 'failed', detail: 'no directory to work in' });
+        return;
+      }
       const accountId = typeof opts.account === 'string' ? opts.account : this.accounts[0]?.id;
       const account = this.accounts.find(a => a.id === accountId);
       if (!account) {
@@ -122,7 +127,7 @@ class ClaudeCodeSession implements DriverSession {
       const response = this.queryFn({
         prompt: this.input,
         options: {
-          cwd: cwd || process.cwd(),
+          cwd,
           // the user's Claude Code prompt, CLAUDE.md, plugins and MCP, like the CLI
           systemPrompt: { type: 'preset', preset: 'claude_code' },
           settingSources: ['user', 'project', 'local'],

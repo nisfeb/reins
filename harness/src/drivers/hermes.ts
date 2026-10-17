@@ -39,16 +39,18 @@ class HermesSession implements DriverSession {
       if (this.dead) return;
       const refusal = spend.check();
       if (refusal) { this.dead = true; return this.finish('failed', refusal); }
+      // never the harness's own directory (its checkout, under systemd)
+      if (!cwd) { this.dead = true; return this.finish('failed', 'no directory to work in'); }
       // ship-controlled: only the harness's own keys pass (see allowedEnv)
       const env = { ...process.env, ...allowedEnv(o.env) };
-      const child = spawn(bin, args, { cwd: cwd || process.cwd(), env, stdio: ['pipe', 'pipe', 'inherit'] });
+      const child = spawn(bin, args, { cwd, env, stdio: ['pipe', 'pipe', 'inherit'] });
       this.child = child;
       child.on('error', e => { this.finish('failed', String(e)); this.failPending(e); });
       child.on('exit', code => { this.finish(code === 0 || this.dead ? 'done' : 'failed', `hermes exited ${code}`); this.failPending(new Error(`hermes exited ${code}`)); });
       createInterface({ input: child.stdout! }).on('line', l => this.onLine(l));
       this.events.emit('status', { status: 'running', detail: '' });
       const session = this.rpc('initialize', { protocolVersion: 1, clientCapabilities: {} })
-        .then(() => this.rpc('session/new', { cwd: cwd || process.cwd(), mcpServers: [] }))
+        .then(() => this.rpc('session/new', { cwd, mcpServers: [] }))
         .then(r => r.sessionId as string);
       session.catch(e => this.finish('failed', `acp setup: ${e}`));
       this.setSession(session);

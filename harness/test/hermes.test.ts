@@ -72,6 +72,13 @@ test('kill emits exactly one terminal status', async () => {
   assert.equal(terminal[0][1].status, 'killed');
 });
 
+test('an empty cwd fails the start without spawning', async () => {
+  const s = new HermesDriver('/nonexistent/hermes', ok).start(sid, 'hermes', '', '{}');
+  const ev = collect(s);
+  await sleep(20);
+  assert.deepEqual(ev.map(([, e]) => [e.status, e.detail]), [['failed', 'no directory to work in']]);
+});
+
 test('kill before the deferred spawn never starts the child', async () => {
   const s = new HermesDriver('/nonexistent/hermes', ok).start(sid, 'hermes', '/tmp', '{}');
   const ev = collect(s);

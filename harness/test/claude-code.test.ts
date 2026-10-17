@@ -137,6 +137,15 @@ test('a failing or missing usage call is ignored', async () => {
   assert.ok(!ev.some(([k]) => k === 'usage'));
 });
 
+test('an empty cwd fails the session without starting claude', async () => {
+  const seen: any[] = [];
+  const s = new ClaudeCodeDriver(accounts, fakeQuery(seen) as any).start(sid, 'claude-code', '', '{}');
+  const ev = collect(s);
+  await sleep(20);
+  assert.ok(ev.some(([k, e]) => k === 'status' && e.status === 'failed' && /no directory/.test(e.detail)));
+  assert.equal(seen.length, 0);
+});
+
 test('unknown account fails the session', async () => {
   const d = new ClaudeCodeDriver(accounts, fakeQuery([]) as any);
   const s = d.start(sid, 'claude-code', '/tmp', JSON.stringify({ account: 'nope' }));
