@@ -121,19 +121,38 @@ import androidx.compose.ui.layout.ContentScale
 
 /**
  * A turn the user sent from this screen, shown dim until the host logs it.
- * [seenAtSend] counts the same text already logged or pending when it was
- * sent, so an earlier identical turn ("yes") does not clear a new echo.
+ * [afterSeq] is the newest log seq when it was sent: only a turn logged
+ * after it can clear the echo, so an earlier identical turn ("yes"), or
+ * one the client's log trim has dropped, never does.
  */
-data class Echo(val text: String, val seenAtSend: Int, val images: List<PendingImage> = emptyList())
+data class Echo(val text: String, val afterSeq: Long, val images: List<PendingImage> = emptyList())
 
 /** The user's turns as the host logged them, in log order. */
 private fun userTurns(log: List<Pair<Long, SessionEvent>>): List<String> =
     log.mapNotNull { ((it.second as? SessionEvent.Output)?.content as? OutputContent.User)?.text }
 
-/** The echoes whose logged turn has not arrived yet. */
+/** The newest seq in [log], or -1 for an empty one. */
+fun lastSeq(log: List<Pair<Long, SessionEvent>>): Long = log.maxOfOrNull { it.first } ?: -1L
+
+/**
+ * The echoes whose logged turn has not arrived yet. Each echo, oldest
+ * first, claims the first unclaimed logged turn with its text after its
+ * [Echo.afterSeq]; a kept echo's [Echo.afterSeq] moves past the turns
+ * an earlier identical echo claimed, so dropping the matched echoes
+ * leaves the rest still waiting for turns of their own.
+ */
 fun pendingEchoes(log: List<Pair<Long, SessionEvent>>, echoes: List<Echo>): List<Echo> {
-    val turns = userTurns(log)
-    return echoes.filter { e -> turns.count { it == e.text } <= e.seenAtSend }
+    val turns = log.mapNotNull { (seq, e) ->
+        ((e as? SessionEvent.Output)?.content as? OutputContent.User)?.text?.let { seq to it }
+    }
+    val claimed = HashSet<Int>()
+    val claimedTo = HashMap<String, Long>()
+    return echoes.mapNotNull { e ->
+        val after = maxOf(e.afterSeq, claimedTo[e.text] ?: Long.MIN_VALUE)
+        val i = turns.indices.firstOrNull { it !in claimed && turns[it].second == e.text && turns[it].first > after }
+        if (i == null) e.copy(afterSeq = after)
+        else { claimed += i; claimedTo[e.text] = turns[i].first; null }
+    }
 }
 
 /** What to do when the transcript grows. */
@@ -348,8 +367,16 @@ fun SessionScreen(
     // the transcript's derived data is rebuilt when its inputs change, not
     // on every recomposition (a tick, a keystroke, a scroll)
     val echoList = echoes.toList()
-    val pending = remember(state.log, echoList, turnSends) {
-        pendingEchoes(state.log, echoList)
+    val waiting = remember(state.log, echoList) { pendingEchoes(state.log, echoList) }
+    // an echo leaves once its turn is logged, so a later log trim cannot
+    // bring it back as "sending"
+    LaunchedEffect(waiting) {
+        val now = echoes.toList()
+        val kept = pendingEchoes(state.log, now)
+        if (kept != now) { echoes.clear(); echoes.addAll(kept) }
+    }
+    val pending = remember(waiting, turnSends) {
+        waiting
             .filter { sendFor(it.text, turnSends)?.state != io.nisfeb.reins.reins.SendState.Queued }
     }
     val ask = state.pendingPermission
@@ -511,7 +538,7 @@ fun SessionScreen(
     fun send(text: String, images: List<PendingImage>, now: Boolean = false) {
         val t = text.trim()
         if (t.isEmpty() && images.isEmpty()) return
-        echoes.add(Echo(t, userTurns(state.log).count { it == t } + pending.count { it.text == t }, images))
+        echoes.add(Echo(t, lastSeq(state.log), images))
         val sendNow = onSendNow
         if (now && sendNow != null) sendNow(t, images) else onSendWithImages(t, images)
         following = true

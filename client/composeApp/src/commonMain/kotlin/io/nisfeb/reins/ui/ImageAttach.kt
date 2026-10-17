@@ -63,16 +63,18 @@ fun addImages(current: List<PendingImage>, new: List<PendingImage>): Pair<List<P
 
 /**
  * The ship logs only an image count, so the thumbnails come from what this
- * client sent: each logged turn with images takes the first unclaimed sent
- * turn with the same text. Keyed by log seq.
+ * client sent: matched from the newest end, each logged turn with images
+ * takes the last unclaimed sent turn with the same text. Both lists drop
+ * their oldest entries, so pairing from the end keeps a trimmed log from
+ * handing a newer turn an older turn's images. Keyed by log seq.
  */
 fun thumbsForLog(log: List<Pair<Long, SessionEvent>>, sent: List<SentTurn>): Map<Long, List<PendingImage>> {
     val left = sent.toMutableList()
     val out = mutableMapOf<Long, List<PendingImage>>()
-    for ((seq, e) in log) {
+    for ((seq, e) in log.asReversed()) {
         val u = (e as? SessionEvent.Output)?.content as? OutputContent.User ?: continue
         if (u.images == 0) continue
-        val i = left.indexOfFirst { it.text == u.text }
+        val i = left.indexOfLast { it.text == u.text }
         if (i >= 0) out[seq] = left.removeAt(i).images
     }
     return out

@@ -55,10 +55,48 @@ class TerminalSessionTest {
     fun echoesLeaveOnlyWhenTheirOwnLoggedTurnArrives() {
         // "yes" was already said once before this echo was sent.
         val before = logOf(user("yes"))
-        val echoes = listOf(Echo("yes", seenAtSend = 1), Echo("go", seenAtSend = 0))
+        val echoes = listOf(Echo("yes", afterSeq = 0), Echo("go", afterSeq = 0))
         assertEquals(echoes, pendingEchoes(before, echoes))
         val after = logOf(user("yes"), text("ok"), user("yes"))
         assertEquals(listOf(Echo("go", 0)), pendingEchoes(after, echoes))
+    }
+
+    @Test
+    fun twoIdenticalEchoesEachWaitForATurnOfTheirOwn() {
+        val echoes = listOf(Echo("yes", afterSeq = 0), Echo("yes", afterSeq = 0))
+        val one = logOf(user("x"), user("yes"))
+        val left = pendingEchoes(one, echoes)
+        // the second still waits, and only for a turn after the one the first took
+        assertEquals(listOf(Echo("yes", afterSeq = 1)), left)
+        assertEquals(left, pendingEchoes(one, left))
+        assertEquals(emptyList(), pendingEchoes(logOf(user("x"), user("yes"), user("yes")), left))
+    }
+
+    @Test
+    fun aTrimmedLogDoesNotBringBackAnEcho() {
+        // "yes" said at seq 0, sent again from here after seq 1, logged at seq 2
+        val echo = Echo("yes", afterSeq = 1)
+        assertEquals(emptyList(), pendingEchoes(logOf(user("yes"), text("ok"), user("yes")), listOf(echo)))
+        // the client's trim drops seq 0: the echo's own turn still clears it
+        val trimmed = listOf(1L to text("ok"), 2L to user("yes"))
+        assertEquals(emptyList(), pendingEchoes(trimmed, listOf(echo)))
+    }
+
+    @Test
+    fun aMatchedEchoIsDroppedSoATrimCannotResurrectIt() = runComposeUiTest {
+        var state by mutableStateOf(SessionUiState(log = logOf(user("yes"), text("ok"))))
+        setContent { SessionScreen("t", state, {}, { _, _ -> }, {}, {}) }
+        onNode(hasSetTextAction()).performTextInput("yes")
+        onNode(androidx.compose.ui.test.hasContentDescription("Send")).performClick()
+        waitForIdle()
+        assertEquals(1, onAllNodes(androidx.compose.ui.test.hasText("sending", substring = true), useUnmergedTree = true).fetchSemanticsNodes().size)
+        state = SessionUiState(log = logOf(user("yes"), text("ok"), user("yes")))
+        waitForIdle()
+        assertEquals(0, onAllNodes(androidx.compose.ui.test.hasText("sending", substring = true), useUnmergedTree = true).fetchSemanticsNodes().size)
+        // the trim drops the earlier "yes", and with it every "yes" but one
+        state = SessionUiState(log = listOf(1L to text("ok"), 2L to user("yes")))
+        waitForIdle()
+        assertEquals(0, onAllNodes(androidx.compose.ui.test.hasText("sending", substring = true), useUnmergedTree = true).fetchSemanticsNodes().size)
     }
 
     @Test

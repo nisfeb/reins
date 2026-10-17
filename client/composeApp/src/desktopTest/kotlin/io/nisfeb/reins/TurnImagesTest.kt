@@ -178,6 +178,21 @@ class TurnImagesTest {
     }
 
     @Test
+    fun aTrimmedLogKeepsEachTurnsOwnThumbnails() {
+        val a = PendingImage("image/png", byteArrayOf(1))
+        val b = PendingImage("image/png", byteArrayOf(2))
+        val c = PendingImage("image/png", byteArrayOf(3))
+        val sent = listOf(SentTurn("look", listOf(a)), SentTurn("look", listOf(b)), SentTurn("look", listOf(c)))
+        // the trim dropped the first "look" (sent with a)
+        val log = listOf(
+            7L to SessionEvent.Output(OutputContent.Text("reply")),
+            8L to SessionEvent.Output(OutputContent.User("look", 1)),
+            9L to SessionEvent.Output(OutputContent.User("look", 1)),
+        )
+        assertEquals(mapOf(8L to listOf(b), 9L to listOf(c)), thumbsForLog(log, sent))
+    }
+
+    @Test
     fun storeSendsImagesAndKeepsThemForTheLog() = runTest {
         val pokes = mutableListOf<JsonObject>()
         val feed = object : SessionFeed {
