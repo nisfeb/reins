@@ -6,6 +6,9 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import io.nisfeb.reins.reins.AgentDesc
@@ -138,9 +141,28 @@ class ChangesTest {
             val s = io.nisfeb.reins.ui.theme.talonColors(dark)
             val p = io.nisfeb.reins.ui.terminalPalette(s)
             for (c in listOf(p.add, p.remove)) {
-                val ratio = io.nisfeb.reins.ui.theme.contrast(c, s.surface)
+                val ratio = io.nisfeb.reins.ui.theme.contrast(c, p.bg)
                 kotlin.test.assertTrue(ratio >= 4.5f, "dark=$dark: $ratio")
             }
         }
+    }
+
+    @Test
+    fun theDiffPanePaintsTheBackgroundItsColoursWereCheckedOn() = runDesktopComposeUiTest(width = 400, height = 800) {
+        // a custom theme whose surface is far from its background
+        val scheme = androidx.compose.material3.darkColorScheme(
+            background = androidx.compose.ui.graphics.Color(0xFF101010),
+            surface = androidx.compose.ui.graphics.Color(0xFF9A9A9A))
+        setContent {
+            androidx.compose.material3.MaterialTheme(colorScheme = scheme) {
+                ChangesScreen("t", list, selected = "c".repeat(40), diff = Look.Ready(DiffText("+x\n", false)),
+                    onSelect = {}, onRefresh = {}, onBack = {}, now = 0)
+            }
+        }
+        val b = onNodeWithText("+x").fetchSemanticsNode().boundsInRoot
+        val px = onRoot().captureToImage().toPixelMap()[(b.right - 4).toInt(), b.center.y.toInt()]
+        assertEquals(io.nisfeb.reins.ui.terminalPalette(scheme).bg, px)
+        val ratio = io.nisfeb.reins.ui.theme.contrast(io.nisfeb.reins.ui.terminalPalette(scheme).add, px)
+        assertTrue(ratio >= 4.5f, "add on the pane: $ratio")
     }
 }

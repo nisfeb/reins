@@ -155,7 +155,8 @@ private fun DiffPane(diff: Look<DiffText>?, modifier: Modifier) {
             val scheme = MaterialTheme.colorScheme
             val p = remember(scheme) { terminalPalette(scheme) }
             SelectionContainer(modifier) {
-                LazyColumn(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+                // the palette's background: its diff colours are checked against it
+                LazyColumn(Modifier.fillMaxSize().background(p.bg)) {
                     if (d.status.isNotEmpty()) items(d.status) { s ->
                         Text(s, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.padding(horizontal = 12.dp))
