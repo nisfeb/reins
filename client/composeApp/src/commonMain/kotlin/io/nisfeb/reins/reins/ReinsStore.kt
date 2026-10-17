@@ -303,9 +303,11 @@ class ReinsStore(
                 val (raised, seen) = needsAttentionNotices(needsAttentionSeen, list, focused.value, notifyPrefs)
                 needsAttentionSeen = seen
                 raised.forEach { _notices.tryEmit(it) }
-                // a feed the ship refused stays unasked while it is listed
-                feedRefused.retainAll(list.map { it.sid }.toSet())
-                toFollow(list, collectJobs.filterValues { it.isActive }.keys + feedRefused).forEach { followLive(it) }
+                // a feed the ship refused stays unasked while it is listed, for a while
+                val now = clock()
+                feedRefused.keys.retainAll(list.map { it.sid }.toSet())
+                feedRefused.values.removeAll { now - it >= FEED_REFUSED_RETRY_MS }
+                toFollow(list, collectJobs.filterValues { it.isActive }.keys + feedRefused.keys).forEach { followLive(it) }
             }
         }
     }
@@ -327,9 +329,11 @@ class ReinsStore(
         }
     }
 
-    // Sessions whose base path the ship refused: [refreshSessions] does not
-    // follow them again while they are listed. Confined to [scope].
-    private val feedRefused = mutableSetOf<Sid>()
+    // Sessions whose base path the ship refused, and when: [refreshSessions]
+    // does not follow them again while they are listed, until
+    // [FEED_REFUSED_RETRY_MS] has passed or [reconnectNow] runs (a refusal
+    // may have been passing). Confined to [scope].
+    private val feedRefused = mutableMapOf<Sid, Long>()
 
     // An older ship nacked the /from session path: use the base path from
     // now on (it replays the whole log; seq dedupe drops what we hold).
@@ -616,7 +620,7 @@ class ReinsStore(
                 continue
             } catch (e: SubscribeRefused) {
                 // the base path itself refused: asking every 30 s will not change that
-                feedRefused += sid
+                feedRefused[sid] = clock()
                 update(sid) { it.copy(reconnecting = false, error = "the ship refused this session's feed: ${e.message}") }
                 break
             } catch (_: Throwable) {
@@ -657,9 +661,13 @@ class ReinsStore(
         withTimeoutOrNull(ms) { wake.first { it != seen } }
     }
 
-    /** Retry every dropped feed now instead of waiting out its backoff (app resume). */
+    /**
+     * Retry every dropped feed now instead of waiting out its backoff (app
+     * resume, a fresh channel); a refused one, at the next [refreshSessions].
+     */
     fun reconnectNow() {
         wake.update { it + 1 }
+        scope.launch { feedRefused.clear() }
     }
 
     // Per-session composer draft: typed-but-unsent text kept here so it
@@ -1483,6 +1491,9 @@ class ReinsStore(
 
         // Longest wait between reconnect attempts after a feed drop.
         const val MAX_BACKOFF_MS = 30_000L
+
+        // How long a session whose feed the ship refused goes unfollowed.
+        const val FEED_REFUSED_RETRY_MS = 5 * 60_000L
 
         // how long one handoff step may take before it counts as unanswered
         const val STEP_MS = 120_000L

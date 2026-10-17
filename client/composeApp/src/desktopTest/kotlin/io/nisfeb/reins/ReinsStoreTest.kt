@@ -335,6 +335,40 @@ class ReinsStoreTest {
         store.dispose()
     }
 
+    // one refusal may have been passing: the feed is asked again after a
+    // while, or at once on a reconnect
+    @Test
+    fun aRefusedFeedIsAskedAgainLaterOrOnReconnect() = runTest {
+        var now = 1_000L
+        val feed = object : FakeFeed() {
+            override suspend fun sessions(): List<SessionSummary> = listOf(
+                SessionSummary(sid, "~tyr", "echo", "/w", "running", 0),
+            )
+            override suspend fun openSession(sid: Sid): Flow<SessionUpdate> {
+                calls.add("openSession")
+                return flow { throw SubscribeRefused("not now") }
+            }
+        }
+        val store = ReinsStore(feed, testDispatcher(), controller, clock = { now })
+        fun opens() = feed.calls.count { it.startsWith("open") }
+        store.refreshSessions()
+        advanceUntilIdle()
+        assertEquals(1, opens())
+        now += 60_000
+        store.refreshSessions()
+        advanceUntilIdle()
+        assertEquals(1, opens(), "not asked again at once")
+        now += 5 * 60_000
+        store.refreshSessions()
+        advanceUntilIdle()
+        assertEquals(2, opens(), "asked again once the refusal is old")
+        store.reconnectNow()
+        store.refreshSessions()
+        advanceUntilIdle()
+        assertEquals(3, opens(), "and on a reconnect")
+        store.dispose()
+    }
+
     @Test
     fun followStopsAndUnsubscribesAtATerminalStatus() = runTest {
         val feed = FakeFeed()
