@@ -115,7 +115,7 @@ class UrbitSessionTest {
         val channel = io.nisfeb.reins.net.loggedInSession(server).openChannel()
         val io = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO)
         val ack = io.launch { channel.ack(1) }
-        while (bodies.isEmpty()) kotlinx.coroutines.delay(10)
+        kotlinx.coroutines.withTimeout(5_000) { while (bodies.isEmpty()) kotlinx.coroutines.delay(10) } // fails, never hangs
         val delete = io.launch { channel.delete() }
         kotlinx.coroutines.delay(300)
         assertEquals(1, bodies.size, "the delete waits for the ack in flight")
@@ -145,7 +145,7 @@ class UrbitSessionTest {
         val channel = io.nisfeb.reins.net.loggedInSession(server).openChannel()
         val io = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO)
         val poke = io.launch { channel.poke("reins", "reins-do", kotlinx.serialization.json.JsonObject(emptyMap())) }
-        while (bodies.isEmpty()) kotlinx.coroutines.delay(10)
+        kotlinx.coroutines.withTimeout(5_000) { while (bodies.isEmpty()) kotlinx.coroutines.delay(10) } // fails, never hangs
         val delete = io.launch { channel.delete() }
         kotlinx.coroutines.delay(300)
         assertEquals(1, bodies.size, "the delete waits for the poke in flight")
@@ -169,7 +169,7 @@ class UrbitSessionTest {
         val channel = io.nisfeb.reins.net.loggedInSession(server).openChannel()
         val io = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO)
         val ack = io.launch { channel.ack(1) }
-        while (bodies.isEmpty()) kotlinx.coroutines.delay(10)
+        kotlinx.coroutines.withTimeout(5_000) { while (bodies.isEmpty()) kotlinx.coroutines.delay(10) } // fails, never hangs
         assertEquals(null, kotlinx.coroutines.withTimeoutOrNull(300) { channel.delete() })
         assertTrue(!channel.deleted, "still live")
         gate.countDown()

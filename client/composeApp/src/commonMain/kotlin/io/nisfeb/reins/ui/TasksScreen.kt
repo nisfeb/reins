@@ -131,12 +131,14 @@ fun TasksScreen(
     onRunNow: (String) -> Unit = {},
     /** Move the run times on every half minute (the app); off by default so tests stay idle. */
     liveClock: Boolean = false,
+    /** Now, in unix seconds; a test fixes it. */
+    clock: () -> Long = { System.currentTimeMillis() / 1000 },
 ) = TerminalTheme {
     val deviceOptions = listOf(ourPatp) + devices.map { it.ship }
     // the clock the run times count from, moving on its own
-    var now by remember { mutableStateOf(System.currentTimeMillis() / 1000) }
+    var now by remember { mutableStateOf(clock()) }
     LaunchedEffect(liveClock) {
-        while (liveClock) { kotlinx.coroutines.delay(30_000); now = System.currentTimeMillis() / 1000 }
+        while (liveClock) { kotlinx.coroutines.delay(30_000); now = clock() }
     }
     val tickSecs = drSeconds(taskHost?.tick)
     val nextTick = nextTickAt(taskHost?.nextTick, tickSecs, now)

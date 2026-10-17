@@ -29,7 +29,8 @@ class ClearSessionsTest {
     @get:Rule
     val timeout: Timeout = Timeout.seconds(60)
 
-    private val now = System.currentTimeMillis() / 1000
+    // a fixed clock, for the rows and the list alike
+    private val now = 1_790_000_000L
     private fun row(key: String, status: String, agent: String = "claude-code", title: String = "t-$key") =
         SessionSummary(Sid("~zod", key), "~zod", agent, "/w", status, 3, title = title, active = now)
 
@@ -57,7 +58,7 @@ class ClearSessionsTest {
     fun clearingARowWaitsForUndo() = runComposeUiTest {
         val cleared = mutableListOf<String>()
         setContent {
-            SessionsList(listOf(row("0v1", "running"), row("0v2", "done")), {},
+            SessionsList(listOf(row("0v1", "running"), row("0v2", "done")), {}, clock = { now },
                 onClear = { cleared.add(it.sid.key) })
         }
         mainClock.autoAdvance = false   // the undo window runs on the test clock
@@ -82,7 +83,7 @@ class ClearSessionsTest {
 
     @Test
     fun liveRowsHaveNoActions() = runComposeUiTest {
-        setContent { SessionsList(listOf(row("0v1", "running")), {}) }
+        setContent { SessionsList(listOf(row("0v1", "running")), {}, clock = { now }) }
         assertEquals(0, onAllNodesWithContentDescription("Session actions").fetchSemanticsNodes().size)
     }
 
@@ -90,7 +91,7 @@ class ClearSessionsTest {
     fun clearFinishedAsksFirst() = runComposeUiTest {
         var asked = 0
         setContent {
-            SessionsList(listOf(row("0v1", "running"), row("0v2", "failed")), {},
+            SessionsList(listOf(row("0v1", "running"), row("0v2", "failed")), {}, clock = { now },
                 onClearFinished = { asked++ })
         }
         onNodeWithText("Clear finished").performClick()
@@ -104,7 +105,7 @@ class ClearSessionsTest {
     fun aFinishedRowOffersRestartOrStartAgain() = runComposeUiTest {
         val restarted = mutableListOf<String>()
         setContent {
-            SessionsList(listOf(row("0v2", "done"), row("0v3", "killed", agent = "hermes")), {},
+            SessionsList(listOf(row("0v2", "done"), row("0v3", "killed", agent = "hermes")), {}, clock = { now },
                 onRestart = { restarted.add(it.sid.key) })
         }
         onAllNodesWithContentDescription("Session actions")[0].performClick()
@@ -127,7 +128,7 @@ class ClearSessionsTest {
 
     @Test
     fun anOrphanedOrUnreachableRowCanRestartButNotClear() = runComposeUiTest {
-        setContent { SessionsList(listOf(row("0v4", "orphaned"), row("0v5", "unreachable")), {}) }
+        setContent { SessionsList(listOf(row("0v4", "orphaned"), row("0v5", "unreachable")), {}, clock = { now }) }
         onAllNodesWithContentDescription("Session actions")[0].performClick()
         onNodeWithText("Restart").assertIsDisplayed()
         onNodeWithText("Clear").assertDoesNotExist()
@@ -135,7 +136,7 @@ class ClearSessionsTest {
 
     @Test
     fun clearFinishedCountsOnlyWhatItClears() = runComposeUiTest {
-        setContent { SessionsList(listOf(row("0v2", "done"), row("0v4", "orphaned")), {}) }
+        setContent { SessionsList(listOf(row("0v2", "done"), row("0v4", "orphaned")), {}, clock = { now }) }
         onNodeWithText("Clear finished").performClick()
         onNodeWithText("Clear 1 finished session?", substring = true).assertIsDisplayed()
         onNodeWithText("Clear all").performClick()
@@ -148,7 +149,7 @@ class ClearSessionsTest {
         val cleared = mutableListOf<String>()
         var showing by androidx.compose.runtime.mutableStateOf(true)
         setContent {
-            if (showing) SessionsList(listOf(row("0v2", "done")), {}, onClear = { cleared.add(it.sid.key) })
+            if (showing) SessionsList(listOf(row("0v2", "done")), {}, clock = { now }, onClear = { cleared.add(it.sid.key) })
         }
         mainClock.autoAdvance = false
         onAllNodesWithContentDescription("Session actions")[0].performClick()

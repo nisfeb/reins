@@ -7,6 +7,15 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+/** Waits for [ok] on the speech worker's thread, failing after [ms] rather than racing a fixed sleep. */
+private fun waitUntil(what: String, ms: Long = 5_000, ok: () -> Boolean) {
+    val end = System.nanoTime() + ms * 1_000_000
+    while (!ok()) {
+        if (System.nanoTime() > end) throw AssertionError("timed out waiting for $what")
+        Thread.sleep(5)
+    }
+}
+
 class SpeechCommandTest {
     private val evil = "hello\"; Remove-Item -Recurse C:\\ ; \$(rm -rf ~) `whoami`"
 
@@ -17,11 +26,11 @@ class SpeechCommandTest {
             "Linux" to setOf("espeak-ng", "spd-say"), "Linux" to setOf("espeak"), "Linux" to setOf("spd-say"),
         )) {
             val cmd = speechCommand(os) { it in tools }!!
-            val started = mutableListOf<List<String>>()
+            val started = java.util.Collections.synchronizedList(mutableListOf<List<String>>())
             val stdin = StringBuilder()
             val speech = CommandSpeech(cmd) { argv -> started.add(argv); FakeProc(stdin) }
             speech.speak(evil)
-            Thread.sleep(100)
+            waitUntil("$os to take the text") { started.isNotEmpty() && synchronized(stdin) { stdin.toString() } == evil }
             assertTrue(started.isNotEmpty(), os)
             assertTrue(started.all { argv -> argv.none { a -> a.contains("hello") || a.contains("rm -rf") } }, "$os: ${started}")
             assertEquals(evil, stdin.toString(), os)
@@ -44,11 +53,11 @@ class SpeechCommandTest {
     @Test
     fun stoppingSpeechDispatcherAlsoCancelsItsQueue() {
         val cmd = speechCommand("Linux") { it == "spd-say" }!!
-        val started = mutableListOf<List<String>>()
+        val started = java.util.Collections.synchronizedList(mutableListOf<List<String>>())
         val speech = CommandSpeech(cmd) { argv -> started.add(argv); FakeProc(StringBuilder()) }
         speech.speak("hi")
         speech.stop()
-        Thread.sleep(50)
+        waitUntil("spd-say -S") { started.toList().any { it == listOf("spd-say", "-S") } }
         assertTrue(started.any { it == listOf("spd-say", "-S") }, started.toString())
     }
 
@@ -67,7 +76,7 @@ class SpeechCommandTest {
         // the worker is inside start(); proc is not set yet
         speech.stop()
         release.countDown()
-        Thread.sleep(100)
+        waitUntil("the raced process to be killed") { procs.size == 1 && procs[0].destroyed && !speech.speaking.value }
         assertEquals(1, procs.size)
         assertTrue(procs[0].destroyed, "the process a stop raced must be killed")
         assertEquals(false, speech.speaking.value)
@@ -85,9 +94,9 @@ class SpeechCommandTest {
                 .also { if (name == "S") it.outputStream.close() }
         }
         speech.speak("one")
-        Thread.sleep(50)
+        waitUntil("the first speech to start") { "start e" in log.toList() }
         speech.speak("two")
-        Thread.sleep(300)
+        waitUntil("the second speech to start") { log.toList().let { l -> l.lastIndexOf("start e") > l.indexOf("start e") } }
         val s = log.indexOf("start S")
         val doneS = log.indexOf("done S")
         val second = log.lastIndexOf("start e")

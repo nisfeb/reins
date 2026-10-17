@@ -23,7 +23,9 @@ class TaskTimesTooltipTest {
     @get:Rule
     val timeout: Timeout = Timeout.seconds(60)
 
-    private val ran = System.currentTimeMillis() / 1000 - 2 * 3_600
+    // a fixed clock, so the relative time never crosses a boundary mid-test
+    private val now = 1_790_000_000L
+    private val ran = now - 2 * 3_600
     private val task = Task("0v1", "reins", "ship the screen", Assignee("~tyr", "claude-code", ""), "/tmp", "done",
         "~2026.6.29", "~zod", null, null, lastRun = ran)
 
@@ -32,7 +34,7 @@ class TaskTimesTooltipTest {
             tasks = mapOf("0v1" to task), devices = emptyList(), inventoryByShip = emptyMap(),
             taskHost = null, tasksError = null, ourPatp = "~zod",
             onAdd = { _, _, _, _ -> }, onMarkDone = {}, onCancel = {}, onDelete = {},
-            onSetTaskHost = {}, onSetTick = {}, onBack = {},
+            onSetTaskHost = {}, onSetTick = {}, onBack = {}, clock = { now },
         )
     }
 

@@ -68,6 +68,8 @@ class ChannelReconnectTest {
     @Volatile private var log = "[]"
     /** The /sessions scry's answer. */
     @Volatile private var sessions = "[]"
+    /** How many times the /sessions scry was asked. */
+    private val sessionScries = java.util.concurrent.atomic.AtomicInteger()
     /** The SSE body for a channel, when a test wants it to end or kick. */
     @Volatile private var stream: (Int) -> String? = { null }
 
@@ -79,6 +81,7 @@ class ChannelReconnectTest {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val path = request.path.orEmpty()
+                if (path.endsWith("/sessions.json")) sessionScries.incrementAndGet()
                 if (path.startsWith("/~/scry/")) return MockResponse().setBody(when {
                     "/log/" in path -> log
                     path.endsWith("/sessions.json") -> sessions
@@ -246,7 +249,9 @@ class ChannelReconnectTest {
         acks = { it > 0 }
         val s = store.startSession("~bus", "claude-code", "/tmp")
         sessions = """[{"sid":{"controller":"${s.controller}","key":"${s.key}"},"host":"~bus","agentId":"a1","cwd":"/tmp","status":"running","events":0}]"""
-        delay(3_000)
+        // the unacked start looks for itself in the list, and finds itself
+        withTimeout(10_000) { while (sessionScries.get() == 0) delay(20) }
+        delay(100) // its answer lands
         val st = store.sessions.value[s]
         assertNotNull(st)
         assertNull(st.error, "it started")

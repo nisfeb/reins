@@ -96,6 +96,8 @@ fun SessionsList(
     searchFocus: FocusRequester? = null,
     /** Desktop: Shift+click opens a row's session in a new tab; null keeps every click [onOpen]. */
     onOpenInNewTab: ((SessionSummary) -> Unit)? = null,
+    /** Now, in unix seconds; a test fixes it. */
+    clock: () -> Long = { System.currentTimeMillis() / 1000 },
 ) {
     // desktop keeps the finished group collapsed until asked
     var showFinished by remember { mutableStateOf(!collapsibleFinished) }
@@ -122,7 +124,7 @@ fun SessionsList(
         undoable = s
     }
     val (live, finished) = groupSessions(sessions.filter { it.sid !in hidden }, query)
-    val now = System.currentTimeMillis() / 1000
+    val now = clock()
     // transcript sessions that the name filter did not already surface, so one
     // session never shows twice; only when transcript search is wired and asked
     val transcriptHits = if (search != null && query.isNotBlank()) {
