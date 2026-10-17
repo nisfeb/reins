@@ -20,8 +20,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -29,10 +29,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.nisfeb.reins.reins.ChangesList
-import io.nisfeb.reins.reins.DiffLine
 import io.nisfeb.reins.reins.DiffText
 import io.nisfeb.reins.reins.Look
-import io.nisfeb.reins.reins.diffLineKind
 
 /** The list entry for uncommitted changes; a commit's entry is its sha. */
 const val WORKTREE = "worktree"
@@ -153,9 +151,9 @@ private fun DiffPane(diff: Look<DiffText>?, modifier: Modifier) {
         is Look.Failed -> Text(diff.reason, modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
         is Look.Ready -> {
             val d = diff.value
-            val lines = d.text.lines().let { if (it.lastOrNull()?.isEmpty() == true) it.dropLast(1) else it }
-            val added = Color(0xFF2E7D32)
-            val removed = MaterialTheme.colorScheme.error
+            val lines = remember(d.text) { diffLines(d.text) }
+            val scheme = MaterialTheme.colorScheme
+            val p = remember(scheme) { terminalPalette(scheme) }
             SelectionContainer(modifier) {
                 LazyColumn(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
                     if (d.status.isNotEmpty()) items(d.status) { s ->
@@ -164,20 +162,7 @@ private fun DiffPane(diff: Look<DiffText>?, modifier: Modifier) {
                     }
                     if (lines.isEmpty()) item { Hint("No changes") }
                     items(lines) { line ->
-                        val kind = diffLineKind(line)
-                        Text(
-                            line.ifEmpty { " " },
-                            fontFamily = FontFamily.Monospace,
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = if (kind == DiffLine.File) FontWeight.SemiBold else FontWeight.Normal,
-                            color = when (kind) {
-                                DiffLine.Added -> added
-                                DiffLine.Removed -> removed
-                                DiffLine.Hunk -> MaterialTheme.colorScheme.primary
-                                else -> MaterialTheme.colorScheme.onSurface
-                            },
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                        )
+                        DiffLineText(line, p, Modifier.fillMaxWidth().padding(horizontal = 12.dp))
                     }
                     if (d.truncated) item {
                         Text("… cut here: the diff is longer than the panel shows", style = MaterialTheme.typography.labelSmall,

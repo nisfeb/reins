@@ -130,4 +130,17 @@ class ChangesTest {
         assertEquals(listOf("c".repeat(40), null), picked)
         onNodeWithText("Commits this session").assertIsDisplayed()
     }
+
+    @Test
+    fun diffLinesDropTheTrailingNewlineAndReadInBothThemes() {
+        assertEquals(listOf("+a", "-b"), io.nisfeb.reins.ui.diffLines("+a\n-b\n"))
+        for (dark in listOf(false, true)) {
+            val s = io.nisfeb.reins.ui.theme.talonColors(dark)
+            val p = io.nisfeb.reins.ui.terminalPalette(s)
+            for (c in listOf(p.add, p.remove)) {
+                val ratio = io.nisfeb.reins.ui.theme.contrast(c, s.surface)
+                kotlin.test.assertTrue(ratio >= 4.5f, "dark=$dark: $ratio")
+            }
+        }
+    }
 }

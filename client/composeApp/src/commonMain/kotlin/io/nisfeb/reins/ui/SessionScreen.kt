@@ -193,15 +193,6 @@ fun toolHeader(name: String, input: String): String {
     return "● $name $short"
 }
 
-enum class DiffKind { Add, Remove, Hunk, Context }
-
-fun diffKind(line: String): DiffKind = when {
-    line.startsWith("@@") -> DiffKind.Hunk
-    line.startsWith("+") -> DiffKind.Add
-    line.startsWith("-") -> DiffKind.Remove
-    else -> DiffKind.Context
-}
-
 /** Each tool call's result in [log], by tool id, so the call's line can fold it in. */
 fun toolResults(log: List<Pair<Long, SessionEvent>>): Map<String, OutputContent.ToolResult> =
     log.mapNotNull { ((it.second as? SessionEvent.Output)?.content as? OutputContent.ToolResult) }.associateBy { it.id }
@@ -1645,18 +1636,13 @@ private fun SubagentLine(a: OutputContent.Subagent) {
     }
 }
 
-/** A unified diff, a line at a time: + green, - red, @@ dim. */
+/** A unified diff, a line at a time, as the Changes panel shows one. */
 @Composable
 private fun DiffView(diff: String, truncated: Boolean) {
-    diff.lines().forEach { line ->
-        val color = when (diffKind(line)) {
-            DiffKind.Add -> TermAdd
-            DiffKind.Remove -> TermRemove
-            DiffKind.Hunk -> TermDim
-            DiffKind.Context -> TermFg
-        }
-        Text(line, color = color, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
-    }
+    val lines = remember(diff) { diffLines(diff) }
+    val scheme = MaterialTheme.colorScheme
+    val p = remember(scheme) { terminalPalette(scheme) }
+    lines.forEach { DiffLineText(it, p) }
     if (truncated) DimLine("… diff truncated")
 }
 

@@ -10,9 +10,9 @@ import io.nisfeb.reins.reins.OutputContent
 import io.nisfeb.reins.reins.SessionEvent
 import io.nisfeb.reins.reins.SessionUiState
 import io.nisfeb.reins.reins.parseEvent
-import io.nisfeb.reins.ui.DiffKind
+import io.nisfeb.reins.reins.DiffLine
 import io.nisfeb.reins.ui.SessionScreen
-import io.nisfeb.reins.ui.diffKind
+import io.nisfeb.reins.reins.diffLineKind
 import io.nisfeb.reins.ui.toolHeader
 import io.nisfeb.reins.ui.toolResults
 import kotlinx.serialization.json.buildJsonObject
@@ -62,8 +62,8 @@ class ToolBlocksTest {
 
     @Test
     fun diffLinesAreClassified() {
-        assertEquals(listOf(DiffKind.Hunk, DiffKind.Remove, DiffKind.Add, DiffKind.Context),
-            listOf("@@ -1 +1 @@", "-a", "+b", " c").map(::diffKind))
+        assertEquals(listOf(DiffLine.Hunk, DiffLine.Removed, DiffLine.Added, DiffLine.Context),
+            listOf("@@ -1 +1 @@", "-a", "+b", " c").map(::diffLineKind))
     }
 
     @Test
