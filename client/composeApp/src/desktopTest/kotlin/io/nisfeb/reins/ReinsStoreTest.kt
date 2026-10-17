@@ -1197,4 +1197,25 @@ class ReinsStoreTest {
         assertNull(store.sessions.value[sid]!!.pendingPermission)
         store.dispose()
     }
+
+    @Test
+    fun anUnconfirmedStartIsRetriedOnceHoweverOftenItIsTapped() = runTest {
+        var starts = 0
+        val feed = object : FakeFeed() {
+            override suspend fun do_(host: String, command: JsonObject) {
+                starts++
+                throw io.nisfeb.reins.reins.PokeUnconfirmed("no ack")
+            }
+        }
+        val store = ReinsStore(feed, testDispatcher(), controller, confirmDelaysMs = listOf(1))
+        val s = store.startSession("~bus", "claude-code", "/tmp")
+        advanceUntilIdle()
+        assertTrue(store.sessions.value[s]!!.startUnconfirmed)
+        assertEquals(1, starts)
+        store.retryStart(s)
+        store.retryStart(s)
+        advanceUntilIdle()
+        assertEquals(2, starts, "one retry, not two")
+        store.dispose()
+    }
 }

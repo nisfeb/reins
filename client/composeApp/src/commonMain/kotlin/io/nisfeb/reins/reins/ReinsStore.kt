@@ -494,11 +494,20 @@ class ReinsStore(
         update(sid) { it.copy(error = null) }
     }
 
-    /** Send an unconfirmed start again, at the user's word. */
+    /**
+     * Send an unconfirmed start again, at the user's word. Only once per
+     * unconfirmed start: a double tap must not send two (a second start
+     * resets the ship's mirror), so the flag is taken atomically.
+     */
     fun retryStart(sid: Sid) {
         val (host, command) = startCommands[sid] ?: return
-        update(sid) { it.copy(startUnconfirmed = false, error = null) }
-        scope.launch { pokeStart(sid, host, command) }
+        var took = false
+        _sessions.update { cur ->
+            val st = cur[sid]
+            took = st?.startUnconfirmed == true
+            if (st == null || !took) cur else cur + (sid to st.copy(startUnconfirmed = false, error = null))
+        }
+        if (took) scope.launch { pokeStart(sid, host, command) }
     }
 
     /** Look for something on the ship after each of [confirmDelaysMs]; true once found. */
