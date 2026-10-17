@@ -1815,10 +1815,16 @@
 ++  handle-command
   |=  [from=ship cmd=command:reins]
   ^-  (quip card _state)
+  ::  the machine's owner: this ship, or its only allowed ship. from is
+  ::  src.bowl (or our.bowl locally), never anything in the command.
+  =/  owner=?  |(=(our.bowl from) =(allow (sy ~[from])))
   ::  login carries no sid: forward the setup-token straight to the local
   ::  harness over lick. the token is a secret: never stored in state, never
   ::  scried, never logged. the harness verifies it and reports the result.
+  ::  it changes the machine's accounts: only the owner
   ?:  ?=(%login -.cmd)
+    ?.  owner
+      ~|  %owner-only  !!
     ?.  ?=(%up harness)
       ~|  %harness-down  !!
     [[(spit-req (en-harness-req:lib cmd)) ~] state]
@@ -1842,9 +1848,6 @@
   ?-    -.cmd
       %start-session
     ?<  (~(has by hosted) sid.cmd)
-    ::  the machine's owner: this ship, or its only allowed ship. from is
-    ::  src.bowl (or our.bowl locally), never anything in the opts.
-    =/  owner=?  |(=(our.bowl from) =(allow (sy ~[from])))
     ::  a forced update ends every controller's sessions here: only the
     ::  owner may force one
     ?.  |(!(update-forced:lib agent-id.cmd opts.cmd) owner)

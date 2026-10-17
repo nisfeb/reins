@@ -5074,4 +5074,18 @@
   ;<  *  bind:m  (do-poke %reins-do !>(`do:sur`[~zod %forget-session s-sid]))
   ;<  sav2=vase  bind:m  get-save
   (ex-equal !>(|) !>((~(has by spend:(saved sav2)) s-sid)))
+::  a login changes the machine's accounts: only its owner may send one
+++  test-login-only-from-the-owner
+  =/  login=command:sur  [%login 'work' 'sk-ant-oat-xyz']
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~nec]))
+  ;<  caz=(list card)  bind:m  ((do-as ~nec) (do-poke %reins-command !>(login)))
+  ;<  ~  bind:m  (ex-equal !>(&) !>((lien caz |=(c=card ?=([%pass * %arvo %l %spit *] c)))))
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~bus]))
+  ;<  ~  bind:m  (ex-fail ((do-as ~nec) (do-poke %reins-command !>(login))))
+  ;<  caz2=(list card)  bind:m  (do-poke %reins-do !>(`do:sur`[~zod login]))
+  (ex-equal !>(&) !>((lien caz2 |=(c=card ?=([%pass * %arvo %l %spit *] c)))))
 --
