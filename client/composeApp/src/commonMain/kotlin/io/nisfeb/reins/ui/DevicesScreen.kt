@@ -186,6 +186,8 @@ fun DevicesScreen(
         return
     }
 
+    // held out here: the overflow menu closes as its item is tapped
+    val confirmLogout = rememberConfirmedLogout { onLogout?.invoke() }
     Scaffold(
         topBar = {
             if (isDesktopWorkspace) {
@@ -275,8 +277,8 @@ fun DevicesScreen(
                             onOpenAbout?.let { open ->
                                 DropdownMenuItem(text = { Text("About") }, onClick = { menuOpen = false; open() })
                             }
-                            onLogout?.let { logout ->
-                                DropdownMenuItem(text = { Text("Logout") }, onClick = { menuOpen = false; logout() })
+                            if (onLogout != null) {
+                                DropdownMenuItem(text = { Text("Log out") }, onClick = { menuOpen = false; confirmLogout() })
                             }
                         }
                     }

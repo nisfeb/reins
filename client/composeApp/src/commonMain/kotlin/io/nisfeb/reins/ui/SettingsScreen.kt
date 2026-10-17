@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -22,6 +23,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -65,6 +70,7 @@ fun SettingsScreen(
     onBack: () -> Unit,
     content: @Composable (SettingsSection) -> Unit,
 ) {
+    val logout = rememberConfirmedLogout(onLogout)
     Scaffold(
         topBar = {
             TopAppBar(
@@ -75,7 +81,7 @@ fun SettingsScreen(
     ) { padding ->
         if (isDesktopWorkspace) {
             Row(Modifier.fillMaxSize().padding(padding)) {
-                SettingsNav(sections, selected, onSelect, onAlerts, onLogout)
+                SettingsNav(sections, selected, onSelect, onAlerts, logout)
                 HorizontalDivider(
                     Modifier.fillMaxHeight().width(1.dp),
                     color = MaterialTheme.colorScheme.outlineVariant,
@@ -84,12 +90,30 @@ fun SettingsScreen(
             }
         } else {
             Column(Modifier.fillMaxSize().padding(padding)) {
-                SettingsTabs(sections, selected, onSelect, onAlerts, onLogout)
+                SettingsTabs(sections, selected, onSelect, onAlerts, logout)
                 HorizontalDivider()
                 Box(Modifier.weight(1f).fillMaxWidth()) { content(selected) }
             }
         }
     }
+}
+
+/**
+ * [onLogout] behind a confirmation: the returned action asks first and logs
+ * out only on a yes, so a stray tap (say on the phone's scrolling tab strip)
+ * never drops the ship's login.
+ */
+@Composable
+fun rememberConfirmedLogout(onLogout: () -> Unit): () -> Unit {
+    var asking by remember { mutableStateOf(false) }
+    if (asking) AlertDialog(
+        onDismissRequest = { asking = false },
+        title = { Text("Log out?") },
+        text = { Text("This device forgets the ship's login. Logging in again needs its +code.") },
+        confirmButton = { TextButton(onClick = { asking = false; onLogout() }) { Text("Log out") } },
+        dismissButton = { TextButton(onClick = { asking = false }) { Text("Cancel") } },
+    )
+    return { asking = true }
 }
 
 /** The desktop left nav: the sections as a selectable list, Alerts and Log out at the foot. */

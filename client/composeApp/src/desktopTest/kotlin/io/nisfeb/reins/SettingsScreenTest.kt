@@ -3,6 +3,7 @@ package io.nisfeb.reins
 import androidx.compose.material3.Text
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
@@ -55,7 +56,18 @@ class SettingsScreenTest {
         // the pinned actions fire
         onNodeWithText("Alerts").performClick()
         assertEquals(true, alerts)
+        // Log out asks first: Cancel keeps the login, the dialog's Log out drops it
         onNodeWithText("Log out").performClick()
+        mainClock.advanceTimeBy(500)
+        assertEquals(false, loggedOut)
+        onNodeWithText("Log out?").assertIsDisplayed()
+        onNodeWithText("Cancel").performClick()
+        mainClock.advanceTimeBy(500)
+        assertEquals(false, loggedOut)
+        onNodeWithText("Log out?").assertDoesNotExist()
+        onNodeWithText("Log out").performClick()
+        mainClock.advanceTimeBy(500)
+        onAllNodesWithText("Log out")[1].performClick()
         assertEquals(true, loggedOut)
     }
 }

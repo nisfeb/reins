@@ -68,7 +68,7 @@ class HomeTopBarTest {
         onNodeWithContentDescription("Settings").performClick()
         settle()
         onNodeWithText("Alerts").assertIsDisplayed()
-        for (t in listOf("Theme", "Logout")) onNodeWithText(t).assertDoesNotExist()
+        for (t in listOf("Theme", "Log out")) onNodeWithText(t).assertDoesNotExist()
         onNodeWithText("Alerts").performClick()
         settle()
         assertTrue("alerts" in hits, "alerts: $hits")
