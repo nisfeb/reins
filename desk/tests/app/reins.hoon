@@ -5981,4 +5981,34 @@
   ::  and the state it had is still there
   ;<  sav=vase  bind:m  get-save
   (ex-equal !>(2) !>(~(wyt by hosted:(saved sav))))
+::  a fact on a mirror's feed applies only to that session, and only
+::  from its host: one naming another session, or from another ship, is
+::  dropped
+++  test-a-mirror-takes-facts-only-for-itself-from-its-host
+  =/  r1=sid:sur  [~zod `@uv`0v9]
+  =/  r2=sid:sur  [~zod `@uv`0v8]
+  =/  ev=event:sur  [%output '{"text":"forged"}']
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %reins-do !>(`do:sur`[~nec %start-session r1 ~.echo '/tmp' '{}']))
+  ;<  *  bind:m  (do-poke %reins-do !>(`do:sur`[~nec %start-session r2 ~.echo '/tmp' '{}']))
+  ::  ~nec, on r1's feed, about r2
+  ;<  *  bind:m  (do-agent /sess/~zod/0v9 [~nec %reins] %fact %reins-update !>(`update:sur`[r2 0 ev]))
+  ::  ~bus, on r1's feed, about r1
+  ;<  ~  bind:m
+    %-  jab-bowl
+    |=  b=bowl:gall
+    b(wex (~(put by wex.b) [/sess/~zod/0v9 ~bus %reins] [& /session/~zod/0v9]))
+  ;<  *  bind:m  (do-agent /sess/~zod/0v9 [~bus %reins] %fact %reins-update !>(`update:sur`[r1 0 ev]))
+  ;<  ~  bind:m  (set-src ~zod)
+  ;<  sav=vase  bind:m  get-save
+  =/  st  (saved sav)
+  ;<  ~  bind:m  (ex-equal !>(0) !>(next-seq:(~(got by mirrored.st) r1)))
+  ;<  ~  bind:m  (ex-equal !>(0) !>(next-seq:(~(got by mirrored.st) r2)))
+  ::  and its host's own fact still applies
+  ;<  *  bind:m  (do-agent /sess/~zod/0v9 [~nec %reins] %fact %reins-update !>(`update:sur`[r1 0 ev]))
+  ;<  ~  bind:m  (set-src ~zod)
+  ;<  sav2=vase  bind:m  get-save
+  (ex-equal !>(1) !>(next-seq:(~(got by mirrored:(saved sav2)) r1)))
 --

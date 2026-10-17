@@ -952,7 +952,9 @@
     ::
         %fact
       ?.  =(%reins-update p.cage.sign)  `this
-      =^  cards  state  (mirror-event:hc !<(update:reins q.cage.sign))
+      =/  hup  !<(update:reins q.cage.sign)
+      ?.  (mirror-feed:hc s sid.hup)  `this
+      =^  cards  state  (mirror-event:hc hup)
       [cards this]
     ::
         %poke-ack  `this
@@ -2092,6 +2094,19 @@
       %agent  [host.d %reins]
       %watch  (sess-path s)
   ==
+::  +mirror-feed: is a fact on a mirror's feed, the [%sess who key] wire
+::  for [s], about the session [about] it names, ours to apply? only one
+::  for that very session, from the ship that hosts it: a fact that names
+::  another session, or comes from another ship, is dropped
+::
+++  mirror-feed
+  |=  [s=sid:reins about=sid:reins]
+  ^-  ?
+  =/  cur  (~(get by mirrored) s)
+  ?~  cur  |
+  ?:  &(=(about s) =(src.bowl host.u.cur))  &
+  %-  (slog leaf+"reins: a fact on {(trip (scot %uv key.s))}'s feed from {(scow %p src.bowl)} names another session or host; dropped" ~)
+  |
 ::  +mirror-event: controller side — apply a remote update + re-fact locally
 ::
 ++  mirror-event
