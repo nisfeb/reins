@@ -2872,6 +2872,80 @@
   ;<  ~  bind:m  (ex-equal !>((drove caz)) !>(|))
   ;<  ~  bind:m  (ex-equal !>((re-armed caz)) !>(&))
   (ex-fail (do-poke %reins-task-do !>(`task-do:sur`[%prompt-now `@uv`0v1])))
+::  a task drives only a coding agent: never a helper (an update, a
+::  handoff, harness settings, a new project)
+++  test-a-task-may-not-use-a-helper-agent
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  ~  bind:m  (ex-fail (do-poke %reins-task-do !>(`task-do:sur`[%add 'p' 'x' [~zod ~.update-harness ''] '/tmp'])))
+  ;<  ~  bind:m  (ex-fail (do-poke %reins-task-do !>(`task-do:sur`[%add 'p' 'x' [~zod ~.handoff-claude ''] '/tmp'])))
+  ;<  ~  bind:m  (ex-fail (do-poke %reins-task-do !>(`task-do:sur`[%add 'p' 'x' [~zod ~.harness-config ''] '/tmp'])))
+  ;<  ~  bind:m  (ex-fail (do-poke %reins-task-do !>(`task-do:sur`[%add 'p' 'x' [~zod ~.new-project ''] '/tmp'])))
+  ;<  *  bind:m  (do-poke %reins-task-do !>(`task-do:sur`[%add 'p' 'x' [~zod ~.claude-code ''] '/tmp']))
+  ;<  sav=vase  bind:m  get-save
+  (ex-equal !>(2) !>(~(wyt by (saved-tasks sav))))
+::  nor is one moved here for a helper taken
+++  test-a-moved-task-may-not-use-a-helper-agent
+  =/  t  a-task
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~nec]))
+  ;<  *  bind:m  ((do-as ~nec) (do-poke %reins-designate !>(`designate:sur`[%be-host ~])))
+  (ex-fail ((do-as ~nec) (do-poke %reins-task !>(`task-do:sur`[%move t(assignee [~zod ~.update-harness ''])]))))
+::  a helper's task already in the list (from an older desk) is skipped
+++  test-the-loop-skips-a-helper-task
+  =/  st  (state-with %up)
+  =/  t  a-task
+  =.  tasks.st  (~(put by *(map task-id:sur task:sur)) `@uv`0v1 t(assignee [~zod ~.update-harness '']))
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(st))
+  ;<  caz=(list card)  bind:m  (do-arvo /tick [%behn %wake ~])
+  ;<  ~  bind:m  (ex-equal !>((drove caz)) !>(|))
+  (ex-equal !>((re-armed caz)) !>(&))
+::  only the owner (our only allowed ship) may make us task host: with
+::  two allowed, neither can
+++  test-only-the-owner-makes-us-task-host
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~nec]))
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~bus]))
+  ;<  ~  bind:m  (ex-fail ((do-as ~nec) (do-poke %reins-designate !>(`designate:sur`[%be-host `~m5]))))
+  ;<  *  bind:m  (do-poke %noun !>([%disallow ~bus]))
+  ;<  *  bind:m  ((do-as ~nec) (do-poke %reins-designate !>(`designate:sur`[%be-host `~m5])))
+  ;<  sav=vase  bind:m  get-save
+  (ex-equal !>(`(unit ship)``~zod) !>(task-host:(saved sav)))
+::  another allowed ship (not the owner) tasks only us or itself, and
+::  changes only such tasks: never a third machine through us
+++  test-a-remote-task-needs-its-device
+  =/  st  (state-with %up)
+  =/  t  a-task
+  =.  tasks.st
+    (~(put by tasks.st) `@uv`0v2 t(id `@uv`0v2, assignee [~bus ~.echo '']))
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(st))
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~nec]))
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~bus]))
+  =/  mk  |=(dev=ship `task-do:sur`[%add 'p' (scot %p dev) [dev ~.echo ''] '/tmp'])
+  ;<  ~  bind:m  (ex-fail ((do-as ~nec) (do-poke %reins-task !>((mk ~bus)))))
+  ;<  ~  bind:m  (ex-fail ((do-as ~nec) (do-poke %reins-task !>(`task-do:sur`[%set-status `@uv`0v2 %cancelled]))))
+  ;<  ~  bind:m  (ex-fail ((do-as ~nec) (do-poke %reins-task !>(`task-do:sur`[%delete `@uv`0v2]))))
+  ;<  ~  bind:m  (ex-fail ((do-as ~nec) (do-poke %reins-task !>(`task-do:sur`[%prompt-now `@uv`0v2]))))
+  ;<  *  bind:m  ((do-as ~nec) (do-poke %reins-task !>((mk ~nec))))
+  ;<  *  bind:m  ((do-as ~nec) (do-poke %reins-task !>((mk ~zod))))
+  ;<  *  bind:m  ((do-as ~nec) (do-poke %reins-task !>(`task-do:sur`[%set-status `@uv`0v1 %done])))
+  ::  the device's own ship may change its task, and so may we
+  ;<  *  bind:m  ((do-as ~bus) (do-poke %reins-task !>(`task-do:sur`[%set-status `@uv`0v2 %cancelled])))
+  ;<  *  bind:m  (do-poke %reins-task-do !>(`task-do:sur`[%delete `@uv`0v2]))
+  ;<  sav=vase  bind:m  get-save
+  (ex-equal !>(3) !>(~(wyt by (saved-tasks sav))))
 ::  a task's start says it is one, and gives the desk's protocol
 ++  test-a-task-start-is-marked
   %-  eval-mare
@@ -3203,8 +3277,8 @@
   =/  m  (mare ,~)
   ;<  *  bind:m  (do-init %reins reins-agent)
   ;<  *  bind:m  (do-poke %noun !>([%allow ~nec]))
-  ;<  *  bind:m  (do-poke %noun !>([%allow ~bus]))
   ;<  *  bind:m  ((do-as ~nec) (do-poke %reins-designate !>(`designate:sur`[%be-host `~m5])))
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~bus]))
   ;<  *  bind:m  ((do-as ~bus) (do-poke %reins-designate !>(`designate:sur`[%stand-down ~])))
   ;<  sav=vase  bind:m  get-save
   ;<  ~  bind:m  (ex-equal !>(`(unit ship)``~zod) !>(task-host:(saved sav)))
@@ -3475,8 +3549,8 @@
   =/  m  (mare ,~)
   ;<  *  bind:m  (do-init %reins reins-agent)
   ;<  *  bind:m  (do-poke %noun !>([%allow ~nec]))
-  ;<  *  bind:m  (do-poke %noun !>([%allow ~bus]))
   ;<  *  bind:m  ((do-as ~nec) (do-poke %reins-designate !>(`designate:sur`[%be-host ~])))
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~bus]))
   (ex-fail ((do-as ~bus) (do-poke %reins-designate !>(`designate:sur`[%set-tick `~h1]))))
 ::  a list moving away is removed for our clients; one taken is shown
 ++  test-moves-tell-our-clients

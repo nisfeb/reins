@@ -1247,6 +1247,14 @@
 ::  it (substring — output events are raw JSON blobs) and flips the task %done.
 ::
 ++  done-token  '%%reins-task-done%%'
+::  +task-agent: may a task drive this agent? only the coding agents (and
+::  the echo test agent): never the shell, an update, a handoff, harness
+::  settings, changes, backups or a new project
+::
+++  task-agent
+  |=  a=@ta
+  ^-  ?
+  (~(has in (silt `(list @ta)`~[%claude-code %hermes %echo])) a)
 ::  +task-first-prompt: the full instruction sent when the loop mints a
 ::  session for a task: the item plus the completion contract.
 ::

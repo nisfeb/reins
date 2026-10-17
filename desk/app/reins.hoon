@@ -1420,6 +1420,26 @@
   |=  who=ship
   ^-  ?
   |(=(our.bowl who) (~(has in allow) who))
+::  +is-owner: the machine's owner: this ship, or its only allowed ship.
+::  who is src.bowl (or our.bowl locally), never anything in a poke
+::
+++  is-owner
+  |=  who=ship
+  ^-  ?
+  |(=(our.bowl who) =(allow (sy ~[who])))
+::  +task-ok: may [from] add or change a task for [dev]? a task drives
+::  its device with our standing there, so another ship may only target
+::  us (it is allowed here) or itself; our owner and the ship that made
+::  us task host (an owner, see %reins-designate) may target any
+::
+++  task-ok
+  |=  [from=ship dev=ship]
+  ^-  ?
+  ?|  (is-owner from)
+      =(designated-by `from)
+      =(dev our.bowl)
+      =(dev from)
+  ==
 ::  +sess-path: subscription path for a session
 ::
 ++  sess-path
@@ -1954,7 +1974,7 @@
   ^-  (quip card _state)
   ::  the machine's owner: this ship, or its only allowed ship. from is
   ::  src.bowl (or our.bowl locally), never anything in the command.
-  =/  owner=?  |(=(our.bowl from) =(allow (sy ~[from])))
+  =/  owner=?  (is-owner from)
   ::  login carries no sid: forward the setup-token straight to the local
   ::  harness over lick. the token is a secret: never stored in state, never
   ::  scried, never logged. the harness verifies it and reports the result.
@@ -2677,8 +2697,11 @@
     ::  host only: the authoritative list and its loop live here, so a non-host
     ::  must not accrue stray tasks
     ?.  =(task-host `our.bowl)  ~|('reins: not the task host' !!)
-    ::  a task's item and nudges are prompts: never commands for a shell
+    ::  a task's item and nudges are prompts: never commands for a shell,
+    ::  nor for a helper (an update, a handoff, settings)
     ?:  =(%shell agent.assignee.act)  ~|('reins: a task may not use the shell' !!)
+    ?.  (task-agent:lib agent.assignee.act)  ~|('reins: a task may not use that agent' !!)
+    ?.  (task-ok from device.assignee.act)  ~|('reins: not your device to task' !!)
     =/  id=task-id:reins  (sham [eny.bowl now.bowl project.act item.act])
     =/  new=task:reins
       :*  id
@@ -2699,6 +2722,7 @@
     ?.  =(task-host `our.bowl)  ~|('reins: not the task host' !!)
     =/  cur  (~(get by tasks) id.act)
     ?~  cur  ~|('reins: no such task' !!)    ::  unknown id → nack
+    ?.  (task-ok from device.assignee.u.cur)  ~|('reins: not your device to task' !!)
     ::  finishing a task with a live session tears it down AND unbinds it, so a
     ::  re-opened task re-mints a fresh session next tick (not a dead sid) and a
     ::  later %delete won't re-issue end-session for an already-ended session.
@@ -2721,6 +2745,8 @@
     ::  a task moving here on a host change: only to a host, never a shell
     ?.  =(task-host `our.bowl)  ~|('reins: not the task host' !!)
     ?:  =(%shell agent.assignee.task.act)  ~|('reins: a task may not use the shell' !!)
+    ?.  (task-agent:lib agent.assignee.task.act)  ~|('reins: a task may not use that agent' !!)
+    ?.  (task-ok from device.assignee.task.act)  ~|('reins: not your device to task' !!)
     ::  a repeat replaces it
     =/  t=task:reins  task.act(session ~)             ::  our loop starts it afresh
     :_  state(tasks (~(put by tasks) id.t t))
@@ -2733,6 +2759,7 @@
     ?~  cur  ~|('reins: no such task' !!)
     ?.  ?=(%open status.u.cur)  ~|('reins: task is not open' !!)
     ?:  =(%shell agent.assignee.u.cur)  ~|('reins: a task may not use the shell' !!)
+    ?.  (task-ok from device.assignee.u.cur)  ~|('reins: not your device to task' !!)
     ::  a double tap (or two clients) must not prompt twice: 30 s apart at least
     ?:  ?&  ?=(^ last-prompted.u.cur)
             (gte now.bowl u.last-prompted.u.cur)
@@ -2745,6 +2772,7 @@
     ?.  =(task-host `our.bowl)  ~|('reins: not the task host' !!)
     =/  cur  (~(get by tasks) id.act)
     ?~  cur  ~|('reins: no such task' !!)
+    ?.  (task-ok from device.assignee.u.cur)  ~|('reins: not your device to task' !!)
     =.  tasks  (~(del by tasks) id.act)
     =.  results  (~(del by results) id.act)
     ::  deleting a task with a live session → tear the session down
@@ -2778,7 +2806,7 @@
   |=  act=task-do:reins
   ^-  (quip card _state)
   ?~  task-host  ~|('reins: no task-host set' !!)
-  ?<  ?&(?=(%add -.act) =(%shell agent.assignee.act))   ::  see handle-task-do
+  ?<  ?&(?=(%add -.act) !(task-agent:lib agent.assignee.act))   ::  see handle-task-do
   ?:  =(u.task-host our.bowl)
     (handle-task-do our.bowl act)           ::  we own the list
   ::  a new host that has not agreed yet would take it as a non-host and
@@ -3014,6 +3042,10 @@
   ^-  (quip card _state)
   ?-    -.d
       %be-host
+    ::  a host drives sessions on other machines with our standing there:
+    ::  only our owner may make us one (its designation then lets it stand
+    ::  us down and set our tick, +task-ok)
+    ?.  (is-owner from)  ~|('reins: only the owner may make us task host' !!)
     =/  own=?  ?&(=(task-host `our.bowl) ?=(~ designated-by))
     =^  c1  state  become-host
     =?  tick  ?&(?=(^ tick.d) !own)  tick.d
@@ -3146,7 +3178,7 @@
         ::  only covers the local-harness-down crash — broader per-task
         ::  failure isolation can come later if other crash sources appear.
         ?!  ?&(=(our.bowl device.assignee.t) ?=(%down harness))
-        !=(%shell agent.assignee.t)            ::  never driven (+prompt-task)
+        (task-agent:lib agent.assignee.t)      ::  never driven (+prompt-task)
         ?|  ?=(~ last-prompted.t)
             ::  guard the sub underflow: a future last-prompted (clock skew /
             ::  a stamp minted on another ship) is treated as not-yet-due, never
@@ -3173,6 +3205,9 @@
   ::  a shell task (from a desk before 0.2.11) is never driven
   ?:  =(%shell agent.assignee.t)
     ((slog leaf+"reins: task {<id.t>} uses the shell, skipped" ~) `state)
+  ::  nor one for a helper (from a desk before the agent list)
+  ?.  (task-agent:lib agent.assignee.t)
+    ((slog leaf+"reins: task {<id.t>} uses agent {<agent.assignee.t>}, skipped" ~) `state)
   =/  host=ship  device.assignee.t
   ::  a bound session that has terminally died (harness restart marks hosted
   ::  sessions %failed; a remote host facts %failed/%killed) must not be nudged
