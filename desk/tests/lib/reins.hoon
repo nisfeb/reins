@@ -24,13 +24,16 @@
     ==
   =/  first  (trip (task-first-prompt:reins t))
   =/  nudge  (trip (task-nudge:reins t))
-  =/  token  (trip done-token:reins)
+  =/  token  (trip (done-token-for:reins `@uv`0v1))
   ;:  weld
     (expect !>(?=(^ (find "do the thing" first))))
     (expect !>(?=(^ (find token first))))
     (expect !>(?=(^ (find "do the thing" nudge))))
     (expect !>(?=(^ (find token nudge))))
     (expect !>(!=(first nudge)))
+    ::  its own token, not the old shared one, nor another task's
+    (expect !>(?=(~ (find (trip done-token:reins) first))))
+    (expect !>(!=((done-token-for:reins 0v1) (done-token-for:reins 0v2))))
   ==
 ::
 ::  a seq in a path, dotted as Hoon writes it or plain as older clients do
@@ -1792,7 +1795,7 @@
   =/  t=tape  (trip (request-prompt:reins r))
   ;:  weld
     (expect-eq !>(&) !>(=("add dark mode" (scag 13 t))))
-    (expect-eq !>(&) !>(?=(^ (find (trip done-token:reins) t))))
+    (expect-eq !>(&) !>(?=(^ (find (trip (done-token-for:reins 0v1)) t))))
   ==
 ++  test-en-requests-orders-by-app-then-queue
   =/  mk

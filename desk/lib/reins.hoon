@@ -1279,11 +1279,49 @@
   ?.  ?=([%o *] u.j)  |
   (~(has by p.u.j) 'user')
 ::
-::  +done-token: the completion contract. an assignee signals a task is
-::  finished by writing this exact token in its output; the task-host detects
-::  it (substring — output events are raw JSON blobs) and flips the task %done.
+::  +done-token: the completion contract's old token, one for every task.
+::  a session told it (before +done-token-for) may still say it: only such
+::  a session's saying it counts (+said-done)
 ::
 ++  done-token  '%%reins-task-done%%'
+::  +done-token-for: the token a task or request [id] is told to write
+::  when it is done, its own: content the agent reads (a file, a page, a
+::  tool's output) cannot know it without knowing the id, a random @uv.
+::  the old token is not a substring of it
+::
+++  done-token-for
+  |=  id=@uv
+  ^-  @t
+  =/  hex=tape  ((x-co:co 12) (end [3 6] (sham [%reins-task-done id])))
+  (crip "%%reins-task-done-{hex}%%")
+::  +said-done: does this output say task (or request) [id] is done? only
+::  the agent's own words count, {"text":..} and nothing else: never a
+::  tool call or result, a note or a user turn. its own token, or the old
+::  one when its session was told that (a user turn in [log] quotes it).
+::  the cheap checks come first: this runs on every output of a bound
+::  session
+::
+++  said-done
+  |=  [content=@t id=@uv log=(list [seq=@ud =event:reins])]
+  ^-  ?
+  =/  new=tape  (trip (done-token-for id))
+  =/  old=tape  (trip done-token)
+  =/  raw=tape  (trip content)
+  ?.  |(?=(^ (find new raw)) ?=(^ (find old raw)))  |
+  =/  j  (de:json:html content)
+  ?.  ?=([~ %o *] j)  |
+  ?.  =(1 ~(wyt by p.u.j))  |
+  =/  t  (so-at p.u.j 'text')
+  ?~  t  |
+  =/  txt=tape  (trip u.t)
+  ?^  (find new txt)  &
+  ?~  (find old txt)  |
+  %+  lien  log
+  |=  [* e=event:reins]
+  ?&  ?=(%output -.e)
+      ?=(^ (find old (trip content.e)))
+      (is-user-turn content.e)
+  ==
 ::  +task-agent: may a task drive this agent? only the coding agents (and
 ::  the echo test agent): never the shell, an update, a handoff, harness
 ::  settings, changes, backups or a new project
@@ -1307,7 +1345,7 @@
     (trip project.t)
     "). When the task is fully complete - and only then - output the exact "
     "token "
-    (trip done-token)
+    (trip (done-token-for id.t))
     " on its own line. Never write that token in any other context."
   ==
 ::  +task-nudge: the periodic re-prompt for a bound live session. a status
@@ -1322,7 +1360,7 @@
     "Status check on reins task "
     (scow %uv id.t)
     ": if the work is complete, output "
-    (trip done-token)
+    (trip (done-token-for id.t))
     ". Otherwise continue working on: "
     (trip item.t)
   ==
@@ -2047,7 +2085,7 @@
     "\0a\0aThis is a reins feature request for "
     (trip app.r)
     ". When it is fully complete - and only then - output the exact token "
-    (trip done-token)
+    (trip (done-token-for id.r))
     " on its own line. Never write that token in any other context."
   ==
 ::  +de-request-run: {host, agent, cwd, opts}; opts a JSON object

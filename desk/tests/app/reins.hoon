@@ -776,7 +776,7 @@
   ;<  *                bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
   ;<  caz=(list card)  bind:m
     %+  do-arvo  /lick
-    [%lick %soak /'reins.sock' %reins (output-env s-sid (cat 3 'all wrapped up ' done-token:lib))]
+    [%lick %soak /'reins.sock' %reins (output-env s-sid (said-text (cat 3 'all wrapped up ' (done-token-for:lib `@uv`0v1))))]
   ;<  ~                bind:m  (ex-equal !>((faced-task-update caz)) !>(&))
   ;<  sav=vase         bind:m  get-save
   ;<  ~                bind:m  (ex-equal !>((saved-status sav)) !>(%done))
@@ -802,7 +802,7 @@
   ;<  *                bind:m  (do-load reins-agent `!>((state-with-hosted %running ~tyr)))
   ;<  caz=(list card)  bind:m
     %+  do-arvo  /lick
-    [%lick %soak /'reins.sock' %reins (output-env s-sid (cat 3 'done: ' done-token:lib))]
+    [%lick %soak /'reins.sock' %reins (output-env s-sid (said-text (cat 3 'done: ' (done-token-for:lib `@uv`0v1))))]
   ;<  sav=vase         bind:m  get-save
   ;<  ~                bind:m  (ex-equal !>((saved-status sav)) !>(%open))
   (ex-equal !>((saved-binding sav)) !>(`s-sid))
@@ -814,7 +814,7 @@
   ;<  *                bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
   ;<  caz=(list card)  bind:m
     %+  do-arvo  /lick
-    [%lick %soak /'reins.sock' %reins (output-env [~zod `@uv`0v9] (cat 3 'noise ' done-token:lib))]
+    [%lick %soak /'reins.sock' %reins (output-env [~zod `@uv`0v9] (said-text (cat 3 'noise ' (done-token-for:lib `@uv`0v1))))]
   ;<  sav=vase         bind:m  get-save
   (ex-equal !>((saved-status sav)) !>(%open))
 ::  completion contract, REMOTE path: the tick mints + binds a session on a
@@ -830,7 +830,7 @@
   =/  s  (saved-binding sav)
   ?>  ?=(^ s)                                 ::  tick bound a fresh remote sid
   =/  wir=wire  [%sess (scot %p controller.u.s) (scot %uv key.u.s) ~]
-  =/  upd=update:sur  [u.s 0 [%output (cat 3 'shipped ' done-token:lib)]]
+  =/  upd=update:sur  [u.s 0 [%output (said-text (cat 3 'shipped ' (done-token-for:lib `@uv`0v1)))]]
   ;<  caz=(list card)  bind:m
     (do-agent wir [~tyr %reins] %fact %reins-update !>(upd))
   ;<  ~                bind:m  (ex-equal !>((faced-task-update caz)) !>(&))
@@ -1084,7 +1084,7 @@
   =/  s  (saved-binding sav)
   ?>  ?=(^ s)
   =/  wir=wire  [%sess (scot %p controller.u.s) (scot %uv key.u.s) ~]
-  =/  turn=@t  (en:json:html [%o (malt ~[['user' [%s (cat 3 'when done output ' done-token:lib)]]])])
+  =/  turn=@t  (en:json:html [%o (malt ~[['user' [%s (cat 3 'when done output ' (done-token-for:lib `@uv`0v1))]]])])
   =/  upd=update:sur  [u.s 0 [%output turn]]
   ;<  caz=(list card)  bind:m
     (do-agent wir [~tyr %reins] %fact %reins-update !>(upd))
@@ -4386,7 +4386,7 @@
   (ex-equal !>(`(unit [@t @t])``['failed' 'I fixed the bug.']) !>((scry-result res)))
 ::  the done token makes the result done; the kill that follows is not it
 ++  test-a-done-token-leaves-a-done-result
-  =/  said  (cat 3 'shipped it ' done-token:lib)
+  =/  said  (cat 3 'shipped it ' (done-token-for:lib `@uv`0v1))
   %-  eval-mare
   =/  m  (mare ,~)
   ;<  *  bind:m  (do-init %reins reins-agent)
@@ -4939,7 +4939,8 @@
   ;<  *                bind:m  (start-req id:(req-by-text sav 'two'))
   ;<  sav2=vase        bind:m  get-save
   =/  s1  (need sid:(req-by-text sav2 'one'))
-  =/  said  (en:json:html (pairs:enjs:format ~[['text' s+(crip "all set\0a{(trip done-token:lib)}")]]))
+  =/  tok  (done-token-for:lib id:(req-by-text sav2 'one'))
+  =/  said  (en:json:html (pairs:enjs:format ~[['text' s+(crip "all set\0a{(trip tok)}")]]))
   ;<  caz=(list card)  bind:m
     (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s1 said)])
   ;<  sav3=vase        bind:m  get-save
@@ -4978,7 +4979,7 @@
   ;<  *          bind:m  (start-req id:(req-by-text sav 'one'))
   ;<  sav2=vase  bind:m  get-save
   =/  s1  (need sid:(req-by-text sav2 'one'))
-  =/  quoted  (user-turn:lib (crip "say {(trip done-token:lib)} when done") 0)
+  =/  quoted  (user-turn:lib (crip "say {(trip (done-token-for:lib id:(req-by-text sav2 'one')))} when done") 0)
   ;<  *          bind:m
     (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s1 quoted)])
   ;<  sav3=vase  bind:m  get-save
@@ -6200,4 +6201,52 @@
     (do-arvo /lick [%lick %soak /'reins.sock' %reins (error-env `s-sid 'duplicate session')])
   ;<  sav=vase  bind:m  get-save
   (ex-equal !>(`sess-status:sur`%running) !>(status:(~(got by hosted:(saved sav)) s-sid)))
+::  an agent's text as the harness sends it
+++  said-text
+  |=  t=@t
+  ^-  @t
+  (en:json:html (pairs:enjs:format ~[['text' s+t]]))
+::  the done token counts only as the task's own, in the agent's text:
+::  never the old shared token from a session not told it, another
+::  task's token, or a tool's result carrying it
+++  test-only-the-tasks-own-token-in-agent-text-is-done
+  =/  mine  (done-token-for:lib `@uv`0v1)
+  =/  tool=@t
+    %-  en:json:html
+    (pairs:enjs:format ~[['toolResult' (pairs:enjs:format ~[['text' s+mine]])]])
+  =/  try
+    |=  c=@t
+    =/  m  (mare ,task-status:sur)
+    ^-  form:m
+    ;<  *  bind:m  (do-init %reins reins-agent)
+    ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+    ;<  *  bind:m  (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid c)])
+    ;<  sav=vase  bind:m  get-save
+    (pure:m (saved-status sav))
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  a=task-status:sur  bind:m  (try (said-text (cat 3 'done ' done-token:lib)))
+  ;<  ~  bind:m  (ex-equal !>(`task-status:sur`%open) !>(a))
+  ;<  b=task-status:sur  bind:m  (try (said-text (done-token-for:lib `@uv`0v2)))
+  ;<  ~  bind:m  (ex-equal !>(`task-status:sur`%open) !>(b))
+  ;<  c=task-status:sur  bind:m  (try tool)
+  ;<  ~  bind:m  (ex-equal !>(`task-status:sur`%open) !>(c))
+  ;<  d=task-status:sur  bind:m  (try (said-text (cat 3 'ok ' mine)))
+  (ex-equal !>(`task-status:sur`%done) !>(d))
+::  a session told the old shared token (a task from before its own) is
+::  still done when its agent writes it
+++  test-the-old-token-counts-for-a-session-told-it
+  =/  st  (state-with-hosted %running ~zod)
+  =/  ses  (~(got by hosted.st) s-sid)
+  =.  log.ses  ~[[0 %output (user-turn:lib (cat 3 'when done write ' done-token:lib) 0)]]
+  =.  next-seq.ses  1
+  =.  hosted.st  (~(put by hosted.st) s-sid ses)
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(st))
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid (said-text done-token:lib))])
+  ;<  sav=vase  bind:m  get-save
+  (ex-equal !>(`task-status:sur`%done) !>((saved-status sav)))
 --

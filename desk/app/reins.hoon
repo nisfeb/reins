@@ -2706,16 +2706,16 @@
       ==
   :-  [%give %fact (sess-paths s) %reins-update !>(upd)]
   task-cards
-::  +check-task-done: completion contract — an %output event carrying
-::  +done-token from a session bound to an %open task flips that task %done
-::  via the existing (tested) mutation path: teardown + unbind + snapshot.
+::  +check-task-done: completion contract — the agent's text carrying its
+::  task's own token (+said-done) from a session bound to an %open task
+::  flips that task %done via the existing (tested) mutation path:
+::  teardown + unbind + snapshot.
 ::
 ::    host-only: the assignee device sees the same output for sessions it
 ::    hosts, and may mirror the task list, but mutations belong to the host
 ::    (which observes remote assignees' output through its session mirror).
-::    substring match — output events are raw JSON blobs, so line-anchoring
-::    is unreliable. ponytail: an agent that ECHOES the token completes the
-::    task early; prompt wording guards it, an MCP tool is the upgrade path.
+::    ponytail: an agent that ECHOES the token completes the task early;
+::    prompt wording guards it, an MCP tool is the upgrade path.
 ::
 ++  check-task-done
   |=  [s=sid:reins e=event:reins]
@@ -2732,9 +2732,10 @@
     ?:  ?&(?=(%open status.i.all) =(`s session.i.all))  `i.all
     $(all t.all)
   ?~  hit  `state
-  ?~  (find (trip done-token:lib) (trip content.e))  `state
-  ::  a logged user turn may quote the token (the loop's own prompt does)
-  ?:  (is-user-turn:lib content.e)  `state
+  ::  its own token in the agent's own words (a user turn, the loop's own
+  ::  prompt, quotes it; a tool result may hold anything)
+  =/  ses  (session-of s)
+  ?.  (said-done:lib content.e id.u.hit ?~(ses ~ log.u.ses))  `state
   ::  finishing it records the result (+handle-task-do)
   (handle-task-do our.bowl [%set-status id.u.hit %done])
 ::  +result-on-event: on the task host, a session bound to a task that
@@ -3621,8 +3622,8 @@
   ?~  hit  `state
   =/  r  i.hit
   ?:  ?=(%output -.e)
-    ?~  (find (trip done-token:lib) (trip content.e))  `state
-    ?:  (is-user-turn:lib content.e)  `state
+    =/  ses  (session-of s)
+    ?.  (said-done:lib content.e id.r ?~(ses ~ log.u.ses))  `state
     =.  requests  (~(put by requests) id.r r(status %done, note 'done'))
     =^  c1  state
       ?~  run.r  `state
