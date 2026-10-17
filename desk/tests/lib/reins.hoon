@@ -1046,6 +1046,12 @@
     !>((de-command:reins (set-model-json 'claude-opus-5-5')))
     %+  expect-eq  !>(`(unit command:sur)``[%set-model [~zod 0v1] 'claude-sonnet-4-5[1m]'])
     !>((de-command:reins (set-model-json 'claude-sonnet-4-5[1m]')))
+    %+  expect-eq  !>(`(unit command:sur)``[%set-model [~zod 0v1] 'claude-3.5'])
+    !>((de-command:reins (set-model-json 'claude-3.5')))
+    ::  64 bytes is the most
+    =/  long  (crip (weld "claude-" (reap 57 'a')))
+    %+  expect-eq  !>(`(unit command:sur)``[%set-model [~zod 0v1] long])
+    !>((de-command:reins (set-model-json long)))
   ==
 ++  test-de-command-set-model-invalid
   ;:  weld
@@ -1061,6 +1067,11 @@
     !>((de-command:reins (set-model-json 'claude-[1m]')))
     %+  expect-eq  !>(`(unit command:sur)`~)
     !>((de-command:reins (set-model-json (crip (weld "claude-" (reap 60 'a'))))))
+    ::  the first after claude- is a letter or digit (as the harness)
+    %+  expect-eq  !>(`(unit command:sur)`~)
+    !>((de-command:reins (set-model-json 'claude-.opus')))
+    %+  expect-eq  !>(`(unit command:sur)`~)
+    !>((de-command:reins (set-model-json 'claude--opus')))
     %+  missing-each
       :~  ['action' [%s 'set-model']]  ['sid' [%o (malt sid-fields)]]
           ['model' [%s 'opus']]

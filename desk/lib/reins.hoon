@@ -559,7 +559,8 @@
   ;;(command:reins n)
 ::  +model-ok: a model the harness may be asked to switch to: an alias
 ::  (default, opus, sonnet, haiku) or a claude-* id, at most 64 bytes of
-::  lowercase letters, digits, '.', '-', and a trailing [1m]. the harness
+::  lowercase letters, digits, '.', '-', the first after claude- a letter
+::  or digit, and a trailing [1m]. the harness
 ::  checks it again; this keeps junk off the wire
 ::
 ++  model-ok
@@ -572,6 +573,8 @@
   ::  the id after claude-, less a trailing [1m] (the 1M-context variant)
   =/  id=tape  (slag 7 ?:(&((gth n 11) =("[1m]" (slag (sub n 4) t))) (scag (sub n 4) t) t))
   ?~  id  |
+  ::  it starts with a letter or digit: never '.' or '-' (as the harness)
+  ?:  |(=(i.id '.') =(i.id '-'))  |
   %+  levy  `tape`id
   |=(c=@tD |(&((gte c 'a') (lte c 'z')) &((gte c '0') (lte c '9')) =(c '.') =(c '-')))
 ::  +modes: the permission modes reins offers (never bypass or dontAsk)
