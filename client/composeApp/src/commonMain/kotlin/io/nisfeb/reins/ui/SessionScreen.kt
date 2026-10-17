@@ -526,6 +526,10 @@ fun SessionScreen(
         following = true
     }
 
+    // a model picked from the top bar or the composer's /model: switched
+    // quietly where both desks can, else sent as a "/model x" turn
+    fun pickModel(m: String) { onSetModel?.invoke(m) ?: send("/model $m", emptyList()) }
+
     // Back puts the keyboard away and lets go of the composer first, so the
     // keyboard's inset animation never plays over the screen underneath.
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
@@ -618,11 +622,10 @@ fun SessionScreen(
                     // be picked even when the session started on the default, which emits
                     // no model output; "default" is the standing choice until one is set
                     // quietly where the ships can (protocol 13), else as a "/model" turn
-                    val pickModel: ((String) -> Unit)? =
-                        if (shell) null else { m -> onSetModel?.invoke(m) ?: send("/model $m", emptyList()) }
-                    if (narrow) SessionMenu(state.model ?: "default", pickModel, state.mode, onSetMode, onResume, onEnd)
+                    val modelPick: ((String) -> Unit)? = if (shell) null else ::pickModel
+                    if (narrow) SessionMenu(state.model ?: "default", modelPick, state.mode, onSetMode, onResume, onEnd)
                     else {
-                        pickModel?.let { ModelChip(state.model ?: "default", it) }
+                        modelPick?.let { ModelChip(state.model ?: "default", it) }
                         state.mode?.let { ModeChip(it, onSetMode) }
                         onResume?.let { TextButton(onClick = it) { Text("Resume") } }
                         TextButton(onClick = onEnd) { Text("End") }
@@ -855,6 +858,7 @@ fun SessionScreen(
                     remember(state.log.size) { sessionCommands(state.log) },
                 ),
                 onSetMode = onSetMode,
+                onPickModel = ::pickModel,
                 onClear = onClear ?: {},
                 onSend = { t, i -> send(t, i) },
                 onSendNow = if (onSendNow != null) { t, i -> send(t, i, now = true) } else null,
@@ -891,6 +895,7 @@ private fun Composer(
     ask: SessionEvent.PermissionRequest?,
     commands: List<SlashItem>,
     onSetMode: (String) -> Unit,
+    onPickModel: (String) -> Unit,
     onClear: () -> Unit,
     onSend: (String, List<PendingImage>) -> Unit,
     onSendNow: ((String, List<PendingImage>) -> Unit)? = null,
@@ -1061,7 +1066,7 @@ private fun Composer(
                     DropdownMenuItem(text = { Text(label) }, onClick = {
                         val p = picker
                         picker = null
-                        if (p == Slash.Model) onSend("/model $value", emptyList()) else onSetMode(value)
+                        if (p == Slash.Model) onPickModel(value) else onSetMode(value)
                     })
                 }
             }
