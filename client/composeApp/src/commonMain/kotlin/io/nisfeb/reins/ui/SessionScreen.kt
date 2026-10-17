@@ -1076,7 +1076,25 @@ private fun Composer(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 images.forEachIndexed { i, img ->
-                    Box {
+                    val remove = { images = images.filterIndexed { j, _ -> j != i }; notice = null }
+                    if (LocalTouchTargets.current) {
+                        // a finger-sized target centred on the thumbnail's corner:
+                        // the item grows by half of it up and to the right, so the
+                        // target stays inside the item and off the next thumbnail
+                        Box(Modifier.size(48.dp + TOUCH_TARGET / 2)) {
+                            Box(Modifier.align(Alignment.BottomStart)) { Thumb(img, 48, "Attached image ${i + 1}") }
+                            Box(
+                                Modifier.align(Alignment.TopEnd).size(TOUCH_TARGET)
+                                    .semantics { contentDescription = "Remove image ${i + 1}" }
+                                    .clickable(onClick = remove),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text("×", color = TermBright, style = MaterialTheme.typography.labelMedium,
+                                    modifier = Modifier.clip(CornerSharp).background(TermBg.copy(alpha = 0.7f))
+                                        .padding(horizontal = 6.dp))
+                            }
+                        }
+                    } else Box {
                         Thumb(img, 48, "Attached image ${i + 1}")
                         Text(
                             "×", color = TermBright, style = MaterialTheme.typography.labelSmall,
@@ -1085,7 +1103,7 @@ private fun Composer(
                                 .semantics { contentDescription = "Remove image ${i + 1}" }
                                 .clip(CornerSharp)
                                 .background(TermBg.copy(alpha = 0.7f))
-                                .clickable { images = images.filterIndexed { j, _ -> j != i }; notice = null }
+                                .clickable(onClick = remove)
                                 .padding(horizontal = 4.dp),
                         )
                     }
@@ -1166,14 +1184,24 @@ private fun SearchBar(query: String, onQuery: (String) -> Unit, count: String, o
 /** Sends a turn from inside the transcript (a note's action); null outside a session screen. */
 val LocalSendTurn = androidx.compose.runtime.staticCompositionLocalOf<((String) -> Unit)?> { null }
 
-/** A compact icon button, 32dp square, sized with the text scale's body line. */
+/** The smallest tap target for a finger. */
+private val TOUCH_TARGET = 48.dp
+
+/**
+ * Whether controls are sized for a finger (Android) rather than a pointer
+ * (desktop, where the composer stays compact). A local so a test can ask
+ * for either.
+ */
+val LocalTouchTargets = androidx.compose.runtime.staticCompositionLocalOf { !isDesktopWorkspace }
+
+/** A compact icon button: 32dp square for a pointer, 48dp for a finger, the glyph 20dp either way. */
 @Composable
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 private fun GlyphButton(glyph: androidx.compose.ui.graphics.vector.ImageVector, label: String, enabled: Boolean,
                         tint: Color, onClick: () -> Unit, onLongClick: (() -> Unit)? = null) {
     IconTooltip(label) {
     Box(
-        modifier = Modifier.size(32.dp).clip(CornerSharp)
+        modifier = Modifier.size(if (LocalTouchTargets.current) TOUCH_TARGET else 32.dp).clip(CornerSharp)
             .combinedClickable(enabled = enabled, onClick = onClick, onLongClick = onLongClick)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
