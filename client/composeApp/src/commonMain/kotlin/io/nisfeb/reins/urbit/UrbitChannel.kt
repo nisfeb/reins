@@ -210,8 +210,14 @@ class UrbitChannel internal constructor(
         }
     }
 
-    suspend fun subscribe(app: String, path: String, onShip: String = ship): Long {
+    /**
+     * Subscribe to [app]'s [path] and return the subscription's id. [onId]
+     * hears the id before the PUT goes, so a caller cancelled while it is
+     * in flight (it may still land) can unsubscribe all the same.
+     */
+    suspend fun subscribe(app: String, path: String, onShip: String = ship, onId: (Long) -> Unit = {}): Long {
         val id = nextRequestId()
+        onId(id)
         val msg = buildJsonObject {
             put("id", id)
             put("action", "subscribe")

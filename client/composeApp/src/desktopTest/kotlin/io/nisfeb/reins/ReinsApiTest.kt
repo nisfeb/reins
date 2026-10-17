@@ -714,4 +714,33 @@ class ReinsApiTest {
         val arr = Json.parseToJsonElement(body) as JsonArray
         return arr.single() as JsonObject
     }
+    // a follow cancelled while its subscribe PUT is in flight (it lands all
+    // the same) drops the subscription instead of leaking it on the ship
+    @Test
+    fun aSubscribeCancelledInFlightIsDropped() = runBlocking {
+        val gate = java.util.concurrent.CountDownLatch(1)
+        val puts = java.util.concurrent.CopyOnWriteArrayList<JsonObject>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.method != "PUT") return MockResponse().setResponseCode(404)
+                val msg = (Json.parseToJsonElement(request.body.readUtf8()) as JsonArray)[0] as JsonObject
+                puts += msg
+                if (msg["action"]?.jsonPrimitive?.content == "subscribe") gate.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                return MockResponse().setResponseCode(204)
+            }
+        }
+        val sid = Sid("~zod", "0v3.abcde.fghij")
+        val follow = launch(kotlinx.coroutines.Dispatchers.IO) { api.openSession(sid) }
+        withTimeout(5_000) { while (puts.isEmpty()) delay(10) }
+        follow.cancel()
+        gate.countDown()
+        follow.join()
+        val subId = puts[0]["id"]!!.jsonPrimitive.content
+        withTimeout(5_000) { while (puts.size < 2) delay(10) }
+        assertEquals("unsubscribe", puts[1]["action"]!!.jsonPrimitive.content)
+        assertEquals(subId, puts[1]["subscription"]!!.jsonPrimitive.content)
+        api.closeSession(sid) // already dropped: nothing more
+        delay(100)
+        assertEquals(2, puts.size, "$puts")
+    }
 }

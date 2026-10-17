@@ -7,6 +7,7 @@ import io.nisfeb.reins.urbit.UrbitSession
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -138,8 +139,8 @@ class ReinsApi(
             // dedups any fact a collector thus sees twice.
             .shareIn(apiScope, SharingStarted.WhileSubscribed(replayExpirationMillis = 0), replay = 64)
 
-        suspend fun subscribe(app: String, path: String): Long =
-            channel.subscribe(app, path).also { subs.add(it) }
+        suspend fun subscribe(app: String, path: String, onId: (Long) -> Unit = {}): Long =
+            channel.subscribe(app, path) { subs.add(it); onId(it) }
 
         suspend fun unsubscribe(id: Long) {
             subs.remove(id)
@@ -485,8 +486,15 @@ class ReinsApi(
         sessionSubIds.remove(sid)?.let { dropSub(it) }
         val c = conn
         val path = "/session/${sid.controller}/${sid.key}" + if (from > 0) "/${udText(from)}" else ""
-        val subId = c.subscribe("reins", path)
-        sessionSubIds[sid] = c to subId
+        // noted before the PUT goes: cancelled while it is in flight (it
+        // may still land), the subscription is dropped, not leaked
+        var sub: Pair<Conn, Long>? = null
+        val subId = try {
+            c.subscribe("reins", path) { id -> sub = (c to id).also { sessionSubIds[sid] = it } }
+        } catch (e: CancellationException) {
+            sub?.let { s -> withContext(NonCancellable) { if (sessionSubIds.remove(sid, s)) dropSub(s) } }
+            throw e
+        }
         return liveFacts(c)
             .mapNotNull { body ->
                 // another subscription's frame: skipped before any decoding
