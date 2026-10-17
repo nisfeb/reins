@@ -198,6 +198,13 @@ test('export checks the size before reading, import caps chunk count, size and l
   const tooMany = new ImportSession(JSON.stringify({ account: 'a', cwd, claudeSession: SID, n: 10_000, sha256: 'x' }), [{ id: 'a', configDir: tmp() }]);
   const r2 = collect(tooMany); await sleep(30);
   assert.match(r2.st.at(-1).detail, /too many chunks/);
+  // a huge or odd count is refused before anything is allocated for it
+  for (const [n, why] of [[2 ** 32, /too many chunks/], [1e15, /too many chunks/], [2.5, /no chunks/], [-3, /no chunks/], ['x', /no chunks/]] as const) {
+    let bad!: ImportSession;
+    assert.doesNotThrow(() => { bad = new ImportSession(JSON.stringify({ account: 'a', cwd, claudeSession: SID, n, sha256: 'x' }), [{ id: 'a', configDir: tmp() }]); });
+    const rb = collect(bad); await sleep(10);
+    assert.match(rb.st.at(-1).detail, why, String(n));
+  }
   const one = new ImportSession(JSON.stringify({ account: 'a', cwd, claudeSession: SID, n: 1, sha256: 'x' }), [{ id: 'a', configDir: tmp() }]);
   const r3 = collect(one); await sleep(10);
   one.send('A'.repeat(CHUNK_CHARS + 1));

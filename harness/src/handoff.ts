@@ -189,13 +189,14 @@ export class ImportSession extends OneShot {
   constructor(opts: string, private accounts: Account[]) {
     super();
     this.o = parse(opts);
-    this.pieces = new Array(Math.max(0, Number(this.o.n) || 0)).fill(undefined);
+    // checked before anything is allocated for it
+    const n = Number(this.o.n);
     const cwd = String(this.o.cwd ?? '');
     this.refusal = !cwd || !existsSync(cwd) ? `project missing on this machine: ${cwd}`
-      : !this.pieces.length ? 'no chunks expected'
-      : this.pieces.length > MAX_CHUNKS ? `too many chunks (${this.pieces.length}, at most ${MAX_CHUNKS})`
+      : !Number.isInteger(n) || n < 1 ? 'no chunks expected'
+      : n > MAX_CHUNKS ? `too many chunks (${n}, at most ${MAX_CHUNKS})`
       : !ID.test(String(this.o.claudeSession ?? '')) ? 'bad session id' : null;
-    if (this.refusal) this.pieces = [];
+    this.pieces = this.refusal ? [] : new Array(n).fill(undefined);
     queueMicrotask(() => {
       if (this.refusal) return this.end('failed', this.refusal);
       if (!this.over) this.events.emit('status', { status: 'running', detail: `waiting for ${this.pieces.length} chunks` });
