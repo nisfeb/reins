@@ -1,9 +1,18 @@
-// reins harness entry point. Config via env:
+// reins harness entry point. Config via env (harness/README.md has the
+// full table):
 //   REINS_SOCKET  full socket path (wins), or
 //   REINS_PIER    pier path → <pier>/.urb/dev/reins/reins.sock (falls back to pier in harness.json)
-//   REINS_CONFIG  config file path (default ~/.config/reins/harness.json)
-//   REINS_DRIVERS comma list (default: echo,claude-code); hermes and
-//                 new-project come from harness.json
+//   REINS_CONFIG  config file path (default ~/.config/reins/harness.json);
+//                 the files kept beside it move with it
+//   REINS_DRIVERS comma list (default: echo,claude-code); hermes, the
+//                 shell, new-project, backups and changes come from
+//                 harness.json or are always registered
+//   REINS_ECHO_USAGE=1  the echo driver emits fake usage (fleet e2e)
+//   FLEET_HOME    the fleet CLI's home (default ~/fleet), read by fleet.ts
+//   HTTPS_PROXY   heeded through Node's own proxy support (useEnvProxy);
+//                 NODE_USE_ENV_PROXY=1 means Node already does
+//   CLAUDE_AUTOCOMPACT_PCT_OVERRIDE  passed to Claude sessions, set to 80
+//                 when unset (drivers/claude-code.ts)
 import { dirname, join } from 'node:path';
 import { Harness } from './harness.js';
 import { EchoDriver } from './drivers/echo.js';

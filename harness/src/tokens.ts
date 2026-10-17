@@ -10,9 +10,10 @@ import { dirname, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { DEFAULT_PATH } from './config.js';
 
-// account-tokens.json sits in the same directory as harness.json, so the
-// same ~/.config/reins holds both. A caller with a non-default harness.json
-// path keeps its tokens beside it.
+// account-tokens.json sits in the same directory as the harness.json in
+// use: ~/.config/reins by default, or beside the file REINS_CONFIG names.
+// Every reader and writer passes that config path, so a token stored
+// through a custom config is the one its sessions read.
 export function tokenPath(cfgPath: string = DEFAULT_PATH): string {
   return join(dirname(cfgPath), 'account-tokens.json');
 }

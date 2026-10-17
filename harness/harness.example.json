@@ -2,7 +2,7 @@
   "pier": "~/gw/comet",
   "accounts": [
     { "id": "personal", "configDir": "~/.claude" },
-    { "id": "work", "configDir": "~/.claude-work" }
+    { "id": "work", "configDir": "~/.claude-work", "email": "you@example.com" }
   ],
   "projectRoots": ["~/software/personal", "~/software/groundwire"],
   "fleet": {
@@ -10,5 +10,9 @@
     "sets": { "personal/lattice": "lattice-dev", "personal/reins": "reins" }
   },
   "hermes": { "enabled": false, "bin": "hermes", "dailyCapUsd": 5, "openrouterKey": "" },
-  "newProject": { "bin": "~/software/personal/hoon-development/new-project", "root": "~/software/personal" }
+  "newProject": { "bin": "~/software/personal/hoon-development/new-project", "root": "~/software/personal" },
+  "claudeCaps": { "perDayUsd": 5, "perSessionUsd": 1, "warnPct": 80 },
+  "backups": { "sshTarget": "user@host", "sshPort": 22, "glob": "~/reins-bak-*", "keep": 5 },
+  "shell": false,
+  "shellControllers": []
 }
