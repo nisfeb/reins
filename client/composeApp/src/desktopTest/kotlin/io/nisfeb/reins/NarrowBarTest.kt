@@ -12,6 +12,7 @@ import androidx.compose.ui.test.runDesktopComposeUiTest
 import io.nisfeb.reins.reins.ChangesList
 import io.nisfeb.reins.reins.Dispatch
 import io.nisfeb.reins.reins.Look
+import io.nisfeb.reins.ui.AgentsScreen
 import io.nisfeb.reins.ui.ChangesScreen
 import io.nisfeb.reins.ui.NewProjectScreen
 import io.nisfeb.reins.ui.NewSessionScreen
@@ -56,5 +57,28 @@ class NarrowBarTest {
         waitForIdle()
         assertEquals(0, onAllNodes(hasText("Refresh")).fetchSemanticsNodes().size)
         onNodeWithContentDescription("Refresh").assertIsDisplayed()
+    }
+
+    @Test
+    fun aMachineShowsItsHarnessActionsAsIconsOnAPhone() = runDesktopComposeUiTest(width = 400, height = 800) {
+        val hits = mutableListOf<String>()
+        setContent {
+            AgentsScreen("~nec", emptyList(), {}, { _, _ -> }, {},
+                onUpdateHarness = { hits += "update" }, onOpenSettings = { hits += "settings" })
+        }
+        assertEquals(0, onAllNodes(hasText("Harness settings")).fetchSemanticsNodes().size)
+        assertEquals(0, onAllNodes(hasText("Update harness")).fetchSemanticsNodes().size)
+        onNodeWithText("~nec").assertIsDisplayed()
+        onNodeWithContentDescription("Harness settings").performClick()
+        onNodeWithContentDescription("Update harness").performClick()
+        onNodeWithText("Update harness on ~nec?").assertIsDisplayed()
+        assertEquals(listOf("settings"), hits)
+    }
+
+    @Test
+    fun aWideMachineScreenKeepsItsHarnessLabels() = runDesktopComposeUiTest(width = 1000, height = 800) {
+        setContent { AgentsScreen("~nec", emptyList(), {}, { _, _ -> }, {}, onUpdateHarness = {}, onOpenSettings = {}) }
+        onNodeWithText("Harness settings").assertIsDisplayed()
+        onNodeWithText("Update harness").assertIsDisplayed()
     }
 }

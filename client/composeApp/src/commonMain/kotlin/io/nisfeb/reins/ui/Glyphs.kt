@@ -60,3 +60,6 @@ val SearchGlyph: ImageVector = glyph("Search",
 /** Material's bar_chart: three vertical bars of rising height. */
 val BarChartGlyph: ImageVector = glyph("BarChart",
     "M5,9.2h3V19H5V9.2zM10.6,5h2.8v14h-2.8V5zM16.2,13H19v6h-2.8V13z")
+
+/** Material's upgrade: an up arrow over a bar. */
+val UpgradeGlyph: ImageVector = glyph("Upgrade", "M16,18v2H8v-2H16zM11,7.99V16h2V7.99h3L12,4L8,7.99H11z")

@@ -1,6 +1,7 @@
 package io.nisfeb.reins.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -53,17 +54,17 @@ fun AgentsScreen(
 
     LaunchedEffect(deviceShip) { onRefresh() }
 
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+    val narrow = maxWidth < NARROW_SCREEN
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { OneLine(io.nisfeb.reins.reins.shortShip(deviceShip)) },
                 navigationIcon = { BackIcon(onClick = onBack) },
                 actions = {
-                    if (onOpenSettings != null) {
-                        TextButton(onClick = onOpenSettings) { Text("Harness settings") }
-                    }
+                    onOpenSettings?.let { BarAction(SettingsGlyph, "Harness settings", narrow, it) }
                     if (onUpdateHarness != null) {
-                        TextButton(onClick = { confirmUpdate = true }) { Text("Update harness") }
+                        BarAction(UpgradeGlyph, "Update harness", narrow) { confirmUpdate = true }
                     }
                 },
             )
@@ -93,6 +94,7 @@ fun AgentsScreen(
                 }
             }
         }
+    }
     }
 
     if (confirmUpdate && onUpdateHarness != null) {
