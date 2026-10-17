@@ -562,9 +562,11 @@ const LOGGED_OUT_SIGNS = [
   /\blog ?in (failed|required|expired)\b/, /\bre-?auth\b/,
   /\bauthentication[ _](failed|required|error)\b/, /\bfailed to authenticate\b/,
   /\bunauthori[sz]ed\b/, /\b401\b/, /\binvalid api key\b/,
-  /\boauth token (expired|invalid|revoked)\b/, /\b(invalid|expired|missing) credentials\b/,
+  /\boauth token (has |is |was )?(expired|invalid|revoked)\b/, /\b(invalid|expired|missing) credentials\b/,
+  /please run \/login/i, /invalid auth token/i,
 ];
-// an MCP server's auth trouble is that server's, not the account's
+// an MCP server's auth trouble is that server's, not the account's: a sign
+// on a line naming MCP is passed over, one on another line still counts
 const NOT_THE_ACCOUNT = /\bmcp\b/;
 // If the error looks like an auth/login failure, return a short reason (the
 // error's own text, trimmed and capped); otherwise null. Used to prefix a
@@ -573,7 +575,8 @@ const LOGGED_OUT_REASON_MAX = 200;
 export function loggedOutReason(err: unknown): string | null {
   const msg = String((err as any)?.message ?? err ?? '');
   const low = msg.toLowerCase();
-  if (NOT_THE_ACCOUNT.test(low) || !LOGGED_OUT_SIGNS.some(s => s.test(low))) return null;
+  const signed = low.split('\n').some(line => !NOT_THE_ACCOUNT.test(line) && LOGGED_OUT_SIGNS.some(s => s.test(line)));
+  if (!signed) return null;
   const reason = msg.trim().replace(/\s+/g, ' ').slice(0, LOGGED_OUT_REASON_MAX);
   return reason || 'authentication required';
 }

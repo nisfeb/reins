@@ -670,6 +670,17 @@ test('loggedOutReason classifies strings and caps the reason', () => {
   assert.ok(r !== null && r.length <= 200);
 });
 
+test('loggedOutReason vetoes MCP per line and knows the CLI\'s own phrasings', () => {
+  for (const msg of ['Not logged in · Please run /login', 'API Error: 401 Invalid auth token',
+    'OAuth token has expired', 'The OAuth token is invalid', 'OAuth token was revoked']) {
+    assert.notEqual(loggedOutReason(new Error(msg)), null, msg);
+  }
+  // an MCP line elsewhere does not hide the account's own trouble
+  assert.notEqual(loggedOutReason(new Error('mcp server github: connected\nNot logged in · Please run /login')), null);
+  // nor does an account sign elsewhere make an MCP server's trouble the account's
+  assert.equal(loggedOutReason(new Error('MCP server linear: OAuth token has expired\nrun finished')), null);
+});
+
 test('a note in the start opts is logged once the session runs', async () => {
   const seen: any[] = [];
   const s = new ClaudeCodeDriver(accounts, fakeQuery(seen) as any).start(sid, 'claude-code', '/tmp',
