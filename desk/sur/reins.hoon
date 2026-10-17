@@ -119,7 +119,9 @@
       [%output =sid content=@t]
       [%permission-request =sid req-id=@t tool=@t input=@t]
       [%status =sid status=sess-status detail=@t git=(unit git-state) attention=(unit @t)]
-      [%error req-id=@t msg=@t]
+      ::  sid (optional): the session the error is about, as a refused
+      ::  start; an older harness never sends it
+      [%error req-id=@t msg=@t sid=(unit sid)]
       [%report =report]
   ==
 ::  fact on /inventory, mark %reins-inventory

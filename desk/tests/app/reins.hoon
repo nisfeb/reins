@@ -6153,4 +6153,51 @@
   ;<  ~  bind:m
     (ex-equal !>(`*`(~(got by meta.before) s-sid)) !>(`*`(~(got by meta.after) s-sid)))
   (ex-equal !>(`*`(~(get by turns.before) s-sid)) !>(`*`(~(get by turns.after) s-sid)))
+::  a harness error about a session we host that is still starting fails
+::  it with the error, logged and facted; one without a sid, or about a
+::  running session, changes nothing
+++  error-env
+  |=  [s=(unit sid:sur) msg=@t]
+  ^-  @t
+  %-  en:json:html
+  %-  pairs:enjs:format
+  :~  ['v' [%n '1']]  ['id' s+'er']  ['kind' s+'event']
+      :-  'body'
+      %-  pairs:enjs:format
+      %+  weld
+        ^-  (list [@t json])
+        ~[['type' s+'error'] ['reqId' s+'r1'] ['msg' s+msg]]
+      ?~(s ~ ~[['sid' (en-sid:lib u.s)]])
+  ==
+++  test-a-harness-error-fails-a-starting-session
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m
+    (do-poke %reins-do !>(`do:sur`[~zod %start-session s-sid ~.echo '/tmp' opts-a]))
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (error-env ~ 'no sid')])
+  ;<  sav0=vase  bind:m  get-save
+  ;<  ~  bind:m
+    (ex-equal !>(`sess-status:sur`%starting) !>(status:(~(got by hosted:(saved sav0)) s-sid)))
+  ;<  caz=(list card)  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (error-env `s-sid 'unknown agent')])
+  ;<  sav=vase  bind:m  get-save
+  =/  ses  (~(got by hosted:(saved sav)) s-sid)
+  ;<  ~  bind:m  (ex-equal !>(`sess-status:sur`%failed) !>(status.ses))
+  ;<  ~  bind:m
+    (ex-equal !>(`(list [@ud event:sur])`~[[0 %status %failed 'unknown agent']]) !>(log.ses))
+  %+  ex-equal  !>(&)
+  !>  %+  lien  caz
+      |=(c=card ?=([%give %fact * %reins-update *] c))
+++  test-a-harness-error-leaves-a-running-session
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (error-env `s-sid 'duplicate session')])
+  ;<  sav=vase  bind:m  get-save
+  (ex-equal !>(`sess-status:sur`%running) !>(status:(~(got by hosted:(saved sav)) s-sid)))
 --

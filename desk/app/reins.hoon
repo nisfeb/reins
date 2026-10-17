@@ -1746,7 +1746,14 @@
     [(weld sc side) state]
   ::
       %error
-    ((slog leaf+"reins: harness error {(trip msg.u.hev)}" ~) `state)
+    %-  (slog leaf+"reins: harness error {(trip msg.u.hev)}" ~)
+    ::  one about a session we host that never started (a duplicate, an
+    ::  unknown agent, a refused start) fails it, so its controller and
+    ::  clients see why instead of a start that never ends
+    ?~  sid.u.hev  `state
+    =/  cur  (~(get by hosted) u.sid.u.hev)
+    ?.  ?&(?=(^ cur) ?=(%starting status.u.cur))  `state
+    (emit-event u.sid.u.hev [%status %failed msg.u.hev])
   ::
       %report
     ::  a login-verification result is handled outside this =^ block (it

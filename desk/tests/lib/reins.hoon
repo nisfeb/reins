@@ -76,6 +76,21 @@
     !>  `(unit h-event:reins)``[%output [~zod 0v1] '{"text":"hi"}']
     !>  (de-h-event:reins body)
 ::
+:: an error event's sid is optional: with one it names the session,
+::  without one (an older harness) it names none
+++  test-de-h-event-error-sid
+  =/  mk
+    |=  extra=(list [@t json])
+    ^-  json
+    [%o (malt (weld ~[['type' [%s 'error']] ['reqId' [%s 'r1']] ['msg' [%s 'unknown agent']]] extra))]
+  ;:  weld
+    %+  expect-eq
+      !>  `(unit h-event:reins)``[%error 'r1' 'unknown agent' `[~zod 0v1]]
+      !>  (de-h-event:reins (mk ~[['sid' (en-sid:reins [~zod 0v1])]]))
+    %+  expect-eq
+      !>  `(unit h-event:reins)``[%error 'r1' 'unknown agent' ~]
+      !>  (de-h-event:reins (mk ~))
+  ==
 ::  F2: a %status event parses its optional git object; absent → ~
 ++  test-de-h-event-status-git
   =/  git=json

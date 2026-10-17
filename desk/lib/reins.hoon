@@ -253,7 +253,9 @@
     `[%status (need s) u.sta (fall (so-at m 'detail') '') git att]
   ::
       %'error'
-    `[%error (fall (so-at m 'reqId') '') (fall (so-at m 'msg') '')]
+    ::  sid is optional: absent, or not a sid, the error names no session
+    =/  s  (de-sid (fall (~(get by m) 'sid') ~))
+    `[%error (fall (so-at m 'reqId') '') (fall (so-at m 'msg') '') s]
   ::
       %'report'
     =/  ki  (so-at m 'kind')
