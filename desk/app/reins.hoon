@@ -761,6 +761,7 @@
       (~(get by spend) sid.s)
       (~(get by git-state) sid.s)
       (needs-of:hc sid.s)
+      (turn-mark:hc sid.s)
     ==
   ::
       [%x %queue ~]
@@ -2041,6 +2042,17 @@
   ?~  d  ~
   ?.  lost.u.d  ~
   `id.queued.u.d
+::  +turn-mark: a session's last turn mark from its harness, for its
+::  /x/sessions row; ~ for one with none but the idle a first run is
+::  taken as (at 0, see +queue-on-event), whose row reads its log
+::
+++  turn-mark
+  |=  s=sid:reins
+  ^-  (unit ?(%working %idle %unknown))
+  =/  t  (~(get by turns) s)
+  ?~  t  ~
+  ?:  =(`@da`0 at.u.t)  ~
+  `mark.u.t
 ::  +needs-of: a session's needs-attention reason (F3), or ~ when none is
 ::  warranted. the explicit reason the agent raised (transient attention map)
 ::  wins; else derived, storage-free: a failed or killed last turn, or a queued

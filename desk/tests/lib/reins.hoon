@@ -1212,8 +1212,8 @@
     ==
   =/  m=sess-meta:sur  ['proj' 'work' 'auto' '{}' (add ~1970.1.1 ~s250) 'fix it']
   =/  g=git-state:sur  [branch='main' ahead=2 behind=0 dirty=3 commits=1]
-  =/  row  (en-session:reins s `m `[usd=420.000 tokens=15.000] `g `'review this')
-  =/  bare  (en-session:reins s ~ ~ ~ ~)
+  =/  row  (en-session:reins s `m `[usd=420.000 tokens=15.000] `g `'review this' ~)
+  =/  bare  (en-session:reins s ~ ~ ~ ~ ~)
   ?>  ?=([%o *] row)
   ?>  ?=([%o *] bare)
   =/  sp  (~(get by p.row) 'spend')
@@ -1256,6 +1256,19 @@
     (expect-eq !>(`[%s 'review this']) !>((~(get by p.u.na) 'reason')))
     ::  without a reason the row carries JSON null
     (expect-eq !>(`~) !>((~(get by p.bare) 'needsAttention')))
+  ==
+::  +en-session: a row's working comes from the turn mark it is given,
+::  without reading the log; with none it reads the log
+++  test-en-session-working-from-the-mark
+  =/  s=session:sur
+    :*  [~zod 0v1]  ~nec  ~.claude-code  '/p'  %running  ~1970.1.1  ~
+        ~[[0 %output '{"turn":"working"}']]  1
+    ==
+  =/  wk  |=(j=json ?>(?=([%o *] j) (~(get by p.j) 'working')))
+  ;:  weld
+    (expect-eq !>(`b+|) !>((wk (en-session:reins s ~ ~ ~ ~ `%idle))))
+    (expect-eq !>(`~) !>((wk (en-session:reins s ~ ~ ~ ~ `%unknown))))
+    (expect-eq !>(`b+&) !>((wk (en-session:reins s ~ ~ ~ ~ ~))))
   ==
 ::  +turn-spend: a {sessionSpend} output block parses to the cumulative
 ::  spend; any other output (an older harness) parses to ~

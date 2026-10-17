@@ -1722,6 +1722,7 @@
           sp=(unit sess-spend:reins)
           gi=(unit git-state:reins)
           na=(unit @t)
+          tm=(unit ?(%working %idle %unknown))
       ==
   ^-  json
   =/  mt=sess-meta:reins  (fall m [*@t *@t *@t *@t created.s *@t])
@@ -1752,10 +1753,13 @@
       ==
       ::  a turn in flight: true, false, or null when unknown (an older
       ::  harness says nothing, or a turn went silent: take it as working)
-      ::  or the session is not running (no scan then)
+      ::  or the session is not running (no scan then). tm is its last
+      ::  turn mark as the agent keeps it, so a row need not scan the log;
+      ::  without one the log is read (+turn-state)
       :-  'working'
       ?.  ?=(?(%running %starting) status.s)  ~
-      (fall (bind (turn-state log.s) |=(w=? b+w)) ~)
+      ?~  tm  (fall (bind (turn-state log.s) |=(w=? b+w)) ~)
+      ?-(u.tm %working b+&, %idle b+|, %unknown ~)
       ::  the cwd's git state (F2, read-only): branch, ahead/behind, dirty
       ::  count, session commits; null when the harness is too old to report
       ::  it or the cwd is not a git work tree
