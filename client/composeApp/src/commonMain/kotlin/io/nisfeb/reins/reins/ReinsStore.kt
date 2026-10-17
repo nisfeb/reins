@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.buildJsonObject
@@ -326,9 +327,18 @@ class ReinsStore(
     // now on (it replays the whole log; seq dedupe drops what we hold).
     @Volatile private var fromRefused = false
 
-    /** Subscribe to [sid] from seq [from], or on the base path when that was refused. */
+    /**
+     * Subscribe to [sid] from seq [from], or on the base path when that was
+     * refused. A refusal of the /from path surfaces as [FromPathRefused], so
+     * [follow] can tell it from the base path's own.
+     */
     private suspend fun openFrom(sid: Sid, from: Long): Flow<SessionUpdate> =
-        if (from > 0 && !fromRefused) feed.openSessionFrom(sid, from) else feed.openSession(sid)
+        if (from > 0 && !fromRefused) {
+            feed.openSessionFrom(sid, from).catch { e -> throw if (e is SubscribeRefused) FromPathRefused(e) else e }
+        } else feed.openSession(sid)
+
+    /** The ship refused a session's /from path: an older desk, so the base path is next. */
+    private class FromPathRefused(cause: SubscribeRefused) : Exception(cause)
 
     // Per session followed from its current end: the first seq held, so
     // opening it later fetches the history before. Confined to [scope].
@@ -590,12 +600,15 @@ class ReinsStore(
                 throw c
             } catch (_: Finished) {
                 break
-            } catch (_: SubscribeRefused) {
-                if (!fromRefused) { // an older ship: retry at once on the base path
-                    fromRefused = true
-                    flow = null
-                    continue
-                }
+            } catch (_: FromPathRefused) {
+                // an older ship: retry at once on the base path
+                fromRefused = true
+                flow = null
+                continue
+            } catch (e: SubscribeRefused) {
+                // the base path itself refused: asking every 30 s will not change that
+                update(sid) { it.copy(reconnecting = false, error = "the ship refused this session's feed: ${e.message}") }
+                break
             } catch (_: Throwable) {
                 // the feed dropped or the retry failed; fall through to the backoff
             }

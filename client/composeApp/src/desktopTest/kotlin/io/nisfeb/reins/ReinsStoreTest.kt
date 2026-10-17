@@ -1239,4 +1239,23 @@ class ReinsStoreTest {
         assertEquals(listOf("openSession", "sessionLog(0)"), feed.calls.filter { it.startsWith("open") || it.startsWith("sessionLog") })
         store.dispose()
     }
+
+    @Test
+    fun aRefusedBasePathStopsTheFollowAndSaysSo() = runTest {
+        var opens = 0
+        val feed = object : FakeFeed() {
+            override suspend fun openSession(sid: Sid): Flow<SessionUpdate> {
+                opens++
+                return flow { throw SubscribeRefused("no such session") }
+            }
+        }
+        val store = newStore(feed)
+        store.openExisting(sid)
+        advanceTimeBy(300_000); runCurrent()
+        assertEquals(1, opens, "no retry loop on a refusal")
+        val st = store.sessions.value[sid]!!
+        assertTrue(st.error.orEmpty().contains("refused"), st.error)
+        assertEquals(false, st.reconnecting)
+        store.dispose()
+    }
 }
