@@ -5428,4 +5428,36 @@
   !>  %+  lien  caz
       |=  c=card
       =(c [%pass /sess/~zod/0v2 %agent [~zod %reins] %watch /session/~zod/0v2/3])
+::  a login another machine refuses is a failed result for its account
+::  there, as the Accounts screen reads /x/logins
+++  test-refused-remote-login-is-a-failed-result
+  =/  login=command:sur  [%login 'work' 'sk-ant-oat-xyz']
+  =/  w=wire  /login/~nec/(scot %t 'work')
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  caz=(list card)  bind:m  (do-poke %reins-do !>(`do:sur`[~nec login]))
+  ;<  ~  bind:m
+    %+  ex-equal  !>(&)
+    !>  %+  lien  caz
+        |=  c=card
+        ?.  ?=([%pass * %agent [%~nec %reins] %poke *] c)  |
+        =(w p.c)
+  ;<  *  bind:m
+    (do-agent w [~nec %reins] %poke-ack `~[leaf+"/app/reins" leaf+"%owner-only"])
+  ;<  b=bowl:gall  bind:m  get-bowl
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/logins)
+  ;<  ~  bind:m
+    %+  ex-equal
+      !>  %-  en-logins:lib
+          %-  my
+          :~  :-  ~nec
+              %-  my
+              :~  ['work' ['work' | 'refused: only the machine\'s owner may log in' now.b]]
+          ==  ==
+    !>(!<(json q:(need (need res))))
+  ::  an ack is no result: the harness reports one
+  ;<  caz2=(list card)  bind:m  (do-agent w [~nec %reins] %poke-ack ~)
+  (ex-equal !>(`(list card)`~) !>(caz2))
 --

@@ -1124,6 +1124,24 @@
     :_  this
     [%pass [%forget-retry t.wire] %arvo %b %wait (add now.bowl ~s5)]~
   ::
+      [%login @ @ ~]
+    ::  a host's refusal of a login (only its owner may send one, and
+    ::  its harness must be up) is that account's result there, so the
+    ::  Accounts screen shows it failed
+    ?.  ?=(%poke-ack -.sign)  `this
+    ?~  p.sign  `this
+    =/  host  (slaw %p i.t.wire)
+    =/  account  (slaw %t i.t.t.wire)
+    ?:  |(?=(~ host) ?=(~ account))  `this
+    =/  txt=tape  (zing (turn u.p.sign |=(t=tank ~(ram re t))))
+    =/  why=@t
+      ?^  (find "owner-only" txt)  'refused: only the machine\'s owner may log in'
+      ?^  (find "harness-down" txt)  'refused: the harness is down'
+      'refused by the host'
+    =/  lr=login-result:reins  [u.account | why now.bowl]
+    =/  mine  (~(gut by logins) u.host *(map @t login-result:reins))
+    `this(logins (~(put by logins) u.host (~(put by mine) u.account lr)))
+  ::
       [%forget-end ~]
     ::  ack for ending a live session we forgot: the forget asks after it
     ::  say whether the host let it go
@@ -1999,12 +2017,14 @@
   |=  d=do:reins
   ^-  (quip card _state)
   ?:  ?=(%forget-session -.cmd.d)  (forget-do host.d sid.cmd.d)
-  ::  login has no session: handle locally, or poke the host (fire and forget;
-  ::  its result comes back as a fact on the host's /report)
+  ::  login has no session: handle locally, or poke the host (its result
+  ::  comes back as a fact on the host's /report, a refusal as a nack on
+  ::  /login, which names the host and account)
   ?:  ?=(%login -.cmd.d)
     ?:  =(host.d our.bowl)  (handle-command our.bowl cmd.d)
     :_  state
-    [%pass /login %agent [host.d %reins] %poke %reins-command !>(cmd.d)]~
+    =/  =wire  /login/(scot %p host.d)/(scot %t account.cmd.d)
+    [%pass wire %agent [host.d %reins] %poke %reins-command !>(cmd.d)]~
   ?:  =(host.d our.bowl)
     (handle-command our.bowl cmd.d)        ::  local machine: host directly
   ::  remote: mirror bookkeeping + subscribe-then-poke + timeout
