@@ -195,7 +195,7 @@ const val HISTORY_MAX_AGE_MS = 300_000L
 
 class ReinsStore(
     private val feed: SessionFeed,
-    dispatcher: CoroutineDispatcher,
+    private val dispatcher: CoroutineDispatcher,
     /** Our patp; the controller half of every minted [Sid]. */
     private val controller: String,
     /** Milliseconds now; injected so tests can drive the turn-length rule. */
@@ -840,9 +840,16 @@ class ReinsStore(
         launchPoke("stop", sid) { feed.do_(host, interrupt(sid)) }
     }
 
-    /** [ship]'s harness sha as the ship knows it now, the device list refreshed to ask. */
-    suspend fun harnessShaOf(ship: String): String? =
-        feed.deviceInfo().also { applyDevices(it) }.devices.firstOrNull { it.ship == ship }?.harnessVersion?.sha
+    /**
+     * [ship]'s harness sha as the ship knows it now, the device list
+     * refreshed to ask. Callable from any thread: the list is taken on the
+     * store's own, where [applyDevices]'s alert maps live.
+     */
+    suspend fun harnessShaOf(ship: String): String? {
+        val info = feed.deviceInfo()
+        withContext(dispatcher) { applyDevices(info) }
+        return info.devices.firstOrNull { it.ship == ship }?.harnessVersion?.sha
+    }
 
     fun refreshDevices() {
         scope.launch { runCatching { feed.deviceInfo() }.onSuccess { applyDevices(it) } }
