@@ -313,6 +313,25 @@ class ReinsApiTest {
         }
     }
 
+    // Tearing the client down asks Eyre to drop the channel, not only our end.
+    @Test
+    fun disposeDeletesTheChannel() = runBlocking {
+        val puts = java.util.concurrent.CopyOnWriteArrayList<String>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                if (request.method == "GET") {
+                    MockResponse().setHeader("Content-Type", "text/event-stream").setBody(":\n".repeat(2000))
+                        .throttleBody(256, 100, java.util.concurrent.TimeUnit.MILLISECONDS)
+                } else {
+                    puts.add(request.body.readUtf8())
+                    MockResponse().setResponseCode(204)
+                }
+        }
+        api.openSession(Sid("~zod", "0v3.abcde.fghij")) // the subscribe creates the channel
+        api.dispose()
+        withTimeout(5_000) { while (puts.none { "\"action\":\"delete\"" in it }) delay(10) }
+    }
+
     // An older ship nacks the /from path: Eyre sends a subscribe response
     // with err for our id, which must surface as SubscribeRefused.
     @Test

@@ -246,7 +246,7 @@ private fun LoggedIn(
     androidx.compose.runtime.DisposableEffect(Unit) {
         onDispose {
             store.dispose()
-            api.close()
+            api.dispose() // the channel goes too, not only our end of it
         }
     }
     // Follow talon's synced theme settings on the ship for this login.

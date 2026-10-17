@@ -606,6 +606,18 @@ class ReinsApi(
     fun close() {
         apiScope.cancel()
     }
+
+    /**
+     * Teardown without waiting: [close] at once, then ask Eyre in the
+     * background, for at most [timeoutMs], to drop the live channel and
+     * every subscription on it, rather than leave them until it times the
+     * channel out.
+     */
+    fun dispose(timeoutMs: Long = FRESH_DELETE_TIMEOUT_MS) {
+        val c = current?.channel?.takeIf { it.created }
+        close()
+        if (c != null) CoroutineScope(Dispatchers.IO).launch { withTimeoutOrNull(timeoutMs) { runCatching { c.delete() } } }
+    }
 }
 
 /** How long a poke waits for Eyre's ack before its channel is presumed dead. */

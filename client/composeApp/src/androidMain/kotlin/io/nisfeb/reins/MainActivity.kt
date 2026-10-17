@@ -23,15 +23,27 @@ import java.util.concurrent.Executors
 /** Prefs key: the notification permission has been asked for once. */
 private const val NOTIFY_ASKED = "notifyAsked"
 
-class MainActivity : ComponentActivity() {
+/**
+ * What outlives any one activity, made once per process: the HTTP client
+ * and the store's thread. An activity recreated anyway (the manifest's
+ * configChanges keep most changes in place) reuses them rather than
+ * leaving a thread and a connection pool behind each time.
+ */
+private object ProcessScoped {
+    val http = OkHttpClient()
 
-    private val http = OkHttpClient()
-
-    // Single-threaded dispatcher for ReinsStore (F3). A daemon thread so it
-    // doesn't keep the process alive past the activity.
-    private val storeDispatcher = Executors.newSingleThreadExecutor { r ->
+    // Single-threaded dispatcher for ReinsStore (F3), shared by every store
+    // this process makes (one at a time). A daemon thread, so it never
+    // keeps the process alive; nothing to shut down.
+    val storeDispatcher = Executors.newSingleThreadExecutor { r ->
         Thread(r, "reins-store").apply { isDaemon = true }
     }.asCoroutineDispatcher()
+}
+
+class MainActivity : ComponentActivity() {
+
+    private val http = ProcessScoped.http
+    private val storeDispatcher = ProcessScoped.storeDispatcher
 
     // Each ON_RESUME, so the store retries dropped feeds without waiting.
     private val resumed = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
