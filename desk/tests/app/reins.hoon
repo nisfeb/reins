@@ -5481,4 +5481,430 @@
   ::  an ack is no result: the harness reports one
   ;<  caz2=(list card)  bind:m  (do-agent w [~nec %reins] %poke-ack ~)
   (ex-equal !>(`(list card)`~) !>(caz2))
+::  frozen states: what older desks saved, as they saved it. every mold
+::  here is a COPY of the sur and app types as they stood at that state,
+::  never derived from today's sur, so a change to a sur type that an
+::  older state stores breaks these loads (as it would break a real
+::  ship's upgrade) instead of passing with the replicas above, which
+::  move with the types. do not edit these to make a test pass: add a
+::  migration instead.
++$  z-sid  [controller=ship key=@uv]
++$  z-agent-desc  [id=@ta typ=@t name=@t meta=@t]
++$  z-image  [mime=@t data=@t]
++$  z-status  ?(%starting %running %done %failed %killed %orphaned %unreachable)
++$  z-event
+  $%  [%output content=@t]
+      [%permission-request req-id=@t tool=@t input=@t]
+      [%status status=z-status detail=@t]
+  ==
++$  z-session
+  $:  sid=z-sid
+      host=ship
+      agent-id=@ta
+      cwd=@t
+      status=z-status
+      created=@da
+      finished=(unit @da)
+      log=(list [seq=@ud event=z-event])
+      next-seq=@ud
+  ==
++$  z-meta  [project=@t account=@t mode=@t opts=@t active=@da title=@t]
++$  z-device  [online=? harness=?(%up %down %unknown)]
++$  z-harness-ver  [version=@t sha=@t protocol=@ud]
++$  z-version-info  [protocol=@ud harness=(unit z-harness-ver)]
++$  z-machine
+  $:  cores=@ud  load1=@ud  mem-total=@ud  mem-free=@ud
+      disk-free=@ud  live=@ud  accounts=(list @t)
+  ==
++$  z-project  [name=@t path=@t branch=@t dirty=? ahead=@ud behind=@ud last=@da]
++$  z-window  ?(%five-hour %seven-day %seven-day-opus %seven-day-sonnet)
++$  z-rate  ?(%allowed %allowed-warning %rejected)
++$  z-usage-window  [window=z-window util=@ud resets=@da status=z-rate]
++$  z-account-usage  [account=@t windows=(list z-usage-window) at=@da]
++$  z-spend  [today=@ud cap=@ud remaining=(unit @ud)]
++$  z-host-report
+  $:  agents=(list z-agent-desc)
+      machine=(unit z-machine)
+      projects=(list z-project)
+      usage=(map @t z-account-usage)
+      spend=(unit z-spend)
+      at=@da
+  ==
++$  z-health
+  $:  disk-free=@ud  load1=@ud  mem-free=@ud  mem-total=@ud
+      pier=@ud  uptime=@ud  comet=@t  at=@da
+  ==
++$  z-sample  [at=@da disk-free=@ud mem-free=@ud usage=(unit @ud)]
++$  z-assignee  [device=ship agent=@ta model=@t]
++$  z-task-status  ?(%open %done %cancelled)
++$  z-task
+  $:  id=@uv
+      project=@t
+      item=@t
+      assignee=z-assignee
+      cwd=@t
+      status=z-task-status
+      created=@da
+      creator=ship
+      last-prompted=(unit @da)
+      session=(unit z-sid)
+  ==
++$  z-task-do
+  $%  [%add project=@t item=@t assignee=z-assignee cwd=@t]
+      [%set-status id=@uv status=z-task-status]
+      [%delete id=@uv]
+      [%prompt-now id=@uv]
+      [%move task=z-task]
+  ==
++$  z-task-move  [to=ship from=(unit ship) task=z-task why=(unit @t)]
++$  z-task-result  [sid=z-sid status=?(%done %failed %killed %cancelled) text=@t at=@da]
++$  z-queued  [id=@uv text=@t images=(list z-image) at=@da cid=@t]
++$  z-sess-spend  [usd=@ud tokens=@ud]
++$  z-cadence
+  $%  [%hourly minute=@ud]
+      [%daily hour=@ud minute=@ud]
+      [%every hours=@ud]
+      [%weekly day=@ud hour=@ud minute=@ud]
+  ==
++$  z-tz  [east=? mins=@ud]
++$  z-sched-target  [host=ship agent=@ta cwd=@t opts=@t prompt=@t]
++$  z-schedule
+  $:  id=@uv
+      name=@t
+      enabled=?
+      target=z-sched-target
+      cadence=z-cadence
+      tz=z-tz
+      next=@da
+      last=(unit [at=@da sid=z-sid result=@t])
+  ==
++$  z-request-run  [host=ship agent=@ta cwd=@t opts=@t]
++$  z-request
+  $:  id=@uv
+      app=@t
+      text=@t
+      status=?(%held %queued %running %done %stopped)
+      created=@da
+      queued=(unit @da)
+      run=(unit z-request-run)
+      sid=(unit z-sid)
+      note=@t
+  ==
++$  z-pending  (map @uv [ship=ship sid=(unit z-sid) deadline=@da])
++$  z-turn  [mark=?(%working %idle %unknown) at=@da]
++$  z-state-0
+  $:  %0
+      allow=(set ship)
+      harness=?(%up %down)
+      inventory=(list z-agent-desc)
+      hosted=(map z-sid z-session)
+      devices=(map ship z-device)
+      mirrored=(map z-sid z-session)
+      pending=z-pending
+  ==
++$  z-state-1
+  $:  %1
+      allow=(set ship)
+      harness=?(%up %down)
+      inventory=(list z-agent-desc)
+      hosted=(map z-sid z-session)
+      devices=(map ship z-device)
+      mirrored=(map z-sid z-session)
+      pending=z-pending
+      task-host=(unit ship)
+      tick=(unit @dr)
+      tasks=(map @uv z-task)
+  ==
++$  z-state-13
+  $:  %13
+      schedules=(map @uv z-schedule)
+      sched-timer=(unit @da)
+      spend=(map z-sid z-sess-spend)
+      history=(map ship (list z-sample))
+      results=(map @uv z-task-result)
+      queues=(map z-sid (list z-queued))
+      delivering=(map z-sid [queued=z-queued acked=? worked=? lost=?])
+      injecting=(map z-sid (list z-queued))
+      turns=(map z-sid z-turn)
+      designated-by=(unit ship)
+      moves=(map @uv z-task-move)
+      task-notes=(list [at=@da id=(unit @uv) note=@t])
+      outbox=(map ship (list @ta))
+      waiting=(unit [host=ship dos=(list z-task-do)])
+      versions=(map ship z-version-info)
+      health=(map ship z-health)
+      meta=(map z-sid z-meta)
+      allow=(set ship)
+      harness=?(%up %down)
+      inventory=(list z-agent-desc)
+      hosted=(map z-sid z-session)
+      devices=(map ship z-device)
+      mirrored=(map z-sid z-session)
+      pending=z-pending
+      task-host=(unit ship)
+      tick=(unit @dr)
+      tasks=(map @uv z-task)
+      tick-timer=(unit @da)
+      own=z-host-report
+      reports=(map ship z-host-report)
+  ==
++$  z-state-14  [%14 requests=(map @uv z-request) rest=z-tail-13]
++$  z-state-15  [%15 skew=(map z-sid @ud) requests=(map @uv z-request) rest=z-tail-13]
+::  state-13 less its tag: the tail every later state keeps as is
++$  z-tail-13
+  $:  schedules=(map @uv z-schedule)
+      sched-timer=(unit @da)
+      spend=(map z-sid z-sess-spend)
+      history=(map ship (list z-sample))
+      results=(map @uv z-task-result)
+      queues=(map z-sid (list z-queued))
+      delivering=(map z-sid [queued=z-queued acked=? worked=? lost=?])
+      injecting=(map z-sid (list z-queued))
+      turns=(map z-sid z-turn)
+      designated-by=(unit ship)
+      moves=(map @uv z-task-move)
+      task-notes=(list [at=@da id=(unit @uv) note=@t])
+      outbox=(map ship (list @ta))
+      waiting=(unit [host=ship dos=(list z-task-do)])
+      versions=(map ship z-version-info)
+      health=(map ship z-health)
+      meta=(map z-sid z-meta)
+      allow=(set ship)
+      harness=?(%up %down)
+      inventory=(list z-agent-desc)
+      hosted=(map z-sid z-session)
+      devices=(map ship z-device)
+      mirrored=(map z-sid z-session)
+      pending=z-pending
+      task-host=(unit ship)
+      tick=(unit @dr)
+      tasks=(map @uv z-task)
+      tick-timer=(unit @da)
+      own=z-host-report
+      reports=(map ship z-host-report)
+  ==
+::  the frozen fixture's sessions: two we host (one running with a task
+::  bound, one a remote controller's, done), two we mirror (one running,
+::  one unreachable whose trailing entry is our own, so skew 1)
+++  z-h1  ^-  z-sid  [~zod `@uv`0v11]
+++  z-h2  ^-  z-sid  [~nec `@uv`0v12]
+++  z-m1  ^-  z-sid  [~zod `@uv`0v21]
+++  z-m2  ^-  z-sid  [~zod `@uv`0v22]
+++  z-hosted
+  ^-  (map z-sid z-session)
+  %-  my
+  :~  :-  z-h1
+      :*  z-h1  ~zod  ~.claude-code  '/home/u/proj'  %running  ~2026.10.1  ~
+          :~  [3 %output '{"text":"working on it"}']
+              [2 %permission-request 'r1' 'Bash' '{"command":"ls"}']
+              [1 %output '{"user":"fix the bug","images":0}']
+              [0 %status %running '']
+          ==
+          4
+      ==
+      :-  z-h2
+      :*  z-h2  ~zod  ~.echo  '/tmp'  %done  ~2026.10.2  `~2026.10.3
+          :~  [2 %status %done 'finished']
+              [1 %output '{"text":"echo: hi"}']
+              [0 %status %running '']
+          ==
+          3
+      ==
+  ==
+++  z-mirrored
+  ^-  (map z-sid z-session)
+  %-  my
+  :~  :-  z-m1
+      :*  z-m1  ~nec  ~.claude-code  '/home/n/app'  %running  ~2026.10.4  ~
+          :~  [2 %output '{"turn":"idle"}']
+              [1 %output '{"text":"hello"}']
+              [0 %status %running '']
+          ==
+          3
+      ==
+      :-  z-m2
+      :*  z-m2  ~bus  ~.claude-code  '/srv/b'  %unreachable  ~2026.10.5  ~
+          :~  [2 %status %unreachable 'host unreachable (timeout)']
+              [1 %output '{"text":"x"}']
+              [0 %status %running '']
+          ==
+          3
+      ==
+  ==
+++  z-task-1
+  ^-  z-task
+  :*  `@uv`0v31  'proj'  'fix the bug'  [~zod ~.claude-code 'opus']  '/home/u/proj'
+      %open  ~2026.9.30  ~zod  `~2026.10.1  `z-h1
+  ==
+++  z-task-2
+  ^-  z-task
+  :*  `@uv`0v32  'app'  'write docs'  [~nec ~.claude-code '']  '/home/n/app'
+      %done  ~2026.9.29  ~nec  ~  ~
+  ==
+++  z-report
+  ^-  z-host-report
+  :*  ~[[~.claude-code 'claude-code' 'Claude Code' '{}']]
+      `[8 279 16.000 8.000 100.000 1 ~['default']]
+      ~[['proj' '/home/u/proj' 'master' | 1 0 ~2026.9.1]]
+      %-  my
+      :~  :-  'default'
+          ['default' ~[[%five-hour 42 ~2026.10.6 %allowed] [%seven-day-opus 90 ~2026.10.9 %allowed-warning]] ~2026.10.5]
+      ==
+      `[120 1.000 `880]
+      ~2026.10.5
+  ==
+++  z-tail
+  ^-  z-tail-13
+  :*  %-  my
+      :~  :-  `@uv`0v41
+          :*  `@uv`0v41  'nightly'  &
+              [~zod ~.claude-code '/home/u/proj' '{"model":"opus"}' 'run the tests']
+              [%daily 3 0]  [| 240]  ~2026.10.18
+              `[~2026.10.17 [~zod `@uv`0v42] 'started']
+      ==  ==
+      `~2026.10.18
+      (my ~[[z-h1 [1.234 5.000]]])
+      (my ~[[~nec ~[[~2026.10.5 90.000 7.000 `42] [~2026.10.4..23.55.00 91.000 7.100 ~]]]])
+      (my ~[[`@uv`0v32 [z-m1 %done 'all done' ~2026.10.4]]])
+      (my ~[[z-h1 ~[[`@uv`0v51 'and the tests' ~ ~2026.10.1 'c1']]]])
+      (my ~[[z-m1 [[`@uv`0v52 'next' ~[['image/png' 'aGk=']] ~2026.10.4 'c2'] & & |]]])
+      ~
+      (my ~[[z-h1 [%working ~2026.10.1]] [z-m1 [%idle ~2026.10.4]]])
+      ~
+      %-  my
+      :~  :-  `@uv`0v33
+          [~nec ~ [`@uv`0v33 'p' 'moving' [~bus ~.echo ''] '/' %open ~2026.9.1 ~zod ~ ~] `'refused']
+      ==
+      ~[[~2026.10.2 `0v33 'a task was not moved']]
+      (my ~[[~nec ~[%be]]])
+      ~
+      (my ~[[~zod [14 `['0.2.53' 'abc1234' 14]]] [~nec [13 ~]]])
+      (my ~[[~nec [100.000 150 7.000 16.000 2.000 3.600 'active' ~2026.10.5]]])
+      %-  my
+      :~  [z-h1 ['proj' 'default' 'auto' '{"model":"opus"}' ~2026.10.1 'fix the bug']]
+          [z-m1 ['app' 'default' 'default' '{}' ~2026.10.4 'hello']]
+      ==
+      (sy ~[~nec ~bus])
+      %up
+      ~[[~.claude-code 'claude-code' 'Claude Code' '{}'] [~.echo 'echo' 'Echo Agent' '{}']]
+      z-hosted
+      (my ~[[~nec [& %up]] [~bus [| %unknown]]])
+      z-mirrored
+      (my ~[[`@uv`0v61 [~bus `z-m2 ~2026.10.5]]])
+      `~zod
+      `~m30
+      (my ~[[`@uv`0v31 z-task-1] [`@uv`0v32 z-task-2]])
+      `~2026.10.17..12.00.00
+      z-report
+      (my ~[[~nec z-report]])
+  ==
+++  z-requests
+  ^-  (map @uv z-request)
+  %-  my
+  :~  [`@uv`0v71 [`@uv`0v71 'proj' 'dark mode' %held ~2026.10.1 ~ ~ ~ '']]
+      :-  `@uv`0v72
+      :*  `@uv`0v72  'proj'  'export csv'  %running  ~2026.10.2  `~2026.10.2
+          `[~zod ~.claude-code '/home/u/proj' '{}']  `z-h1  ''
+      ==
+  ==
+++  z-15  ^-  z-state-15  [%15 (my ~[[z-m2 1]]) z-requests z-tail]
+++  z-14  ^-  z-state-14  [%14 z-requests z-tail]
+++  z-13  ^-  z-state-13  [%13 z-tail]
+++  z-1
+  ^-  z-state-1
+  =/  t  z-tail
+  :*  %1  allow.t  harness.t  inventory.t  hosted.t  devices.t  mirrored.t
+      pending.t  task-host.t  tick.t  tasks.t
+  ==
+++  z-0
+  ^-  z-state-0
+  =/  t  z-tail
+  [%0 allow.t harness.t inventory.t hosted.t devices.t mirrored.t pending.t]
+::  load a frozen state and return what the agent saves
+++  z-load
+  |=  old=vase
+  =/  m  (mare ,vase)
+  ^-  form:m
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `old)
+  get-save
+::  a saved state with its two timers as the fixture had them: a load
+::  re-arms both, which is all it may change of a current state
+++  z-untimed
+  |=  st=state-now
+  ^-  *
+  =/  t=z-tail-13  z-tail
+  st(tick-timer tick-timer.t, sched-timer sched-timer.t)
+::  the frozen state-15, loaded, is kept whole
+++  test-frozen-load-15-keeps-everything
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  sav=vase  bind:m  (z-load !>(z-15))
+  =/  st  (saved sav)
+  ;<  ~  bind:m  (ex-equal !>(2) !>(~(wyt by hosted.st)))
+  ;<  ~  bind:m  (ex-equal !>(2) !>(~(wyt by mirrored.st)))
+  ;<  ~  bind:m  (ex-equal !>(2) !>(~(wyt by tasks.st)))
+  ;<  ~  bind:m  (ex-equal !>(2) !>(~(wyt by requests.st)))
+  ;<  ~  bind:m
+    (ex-equal !>(`sess-status:sur`%unreachable) !>(status:(~(got by mirrored.st) z-m2)))
+  ;<  ~  bind:m
+    (ex-equal !>(4) !>((lent log:(~(got by hosted.st) z-h1))))
+  (ex-equal !>(`*`z-15) !>((z-untimed st)))
+::  the frozen state-14 gains only the skew its mirrors' logs give
+++  test-frozen-load-14-keeps-everything
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  sav=vase  bind:m  (z-load !>(z-14))
+  =/  st  (saved sav)
+  ;<  ~  bind:m  (ex-equal !>(`(map sid:sur @ud)`(my ~[[z-m2 1]])) !>(skew.st))
+  (ex-equal !>(`*`z-15) !>((z-untimed st)))
+::  the frozen state-13 gains no requests and its mirrors' skew
+++  test-frozen-load-13-keeps-everything
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  sav=vase  bind:m  (z-load !>(z-13))
+  =/  st  (saved sav)
+  ;<  ~  bind:m  (ex-equal !>(0) !>(~(wyt by requests.st)))
+  =/  want  z-15
+  (ex-equal !>(`*`want(requests ~)) !>((z-untimed st)))
+::  the first states keep their sessions, devices and tasks; their turn
+::  marks come from the logs
+++  test-frozen-load-1-keeps-sessions-and-tasks
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  sav=vase  bind:m  (z-load !>(z-1))
+  =/  st  (saved sav)
+  =/  t  z-tail
+  ;<  ~  bind:m  (ex-equal !>(`*`hosted.t) !>(`*`hosted.st))
+  ;<  ~  bind:m  (ex-equal !>(`*`mirrored.t) !>(`*`mirrored.st))
+  ;<  ~  bind:m  (ex-equal !>(`*`devices.t) !>(`*`devices.st))
+  ;<  ~  bind:m  (ex-equal !>(`*`tasks.t) !>(`*`tasks.st))
+  ;<  ~  bind:m  (ex-equal !>(`*`pending.t) !>(`*`pending.st))
+  ;<  ~  bind:m  (ex-equal !>(`*`allow.t) !>(`*`allow.st))
+  ;<  ~  bind:m  (ex-equal !>(`(unit ship)``~zod) !>(task-host.st))
+  ;<  ~  bind:m  (ex-equal !>(`(unit @dr)``~m30) !>(tick.st))
+  ;<  ~  bind:m  (ex-equal !>(`(map sid:sur @ud)`(my ~[[z-m2 1]])) !>(skew.st))
+  (ex-equal !>(`(unit [?(%working %idle %unknown) @da])``[%idle `@da`0]) !>((~(get by turns.st) z-m1)))
+++  test-frozen-load-0-keeps-sessions
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  sav=vase  bind:m  (z-load !>(z-0))
+  =/  st  (saved sav)
+  =/  t  z-tail
+  ;<  ~  bind:m  (ex-equal !>(`*`hosted.t) !>(`*`hosted.st))
+  ;<  ~  bind:m  (ex-equal !>(`*`mirrored.t) !>(`*`mirrored.st))
+  ;<  ~  bind:m  (ex-equal !>(`*`devices.t) !>(`*`devices.st))
+  (ex-equal !>(`*`pending.t) !>(`*`pending.st))
+::  a saved state no build can read is never replaced by a fresh one:
+::  the load crashes, so gall keeps the old agent and its state
+++  test-load-of-unknown-state-crashes
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(z-15))
+  ;<  ~  bind:m  (ex-fail (do-load reins-agent `!>([%15 %not-a-state])))
+  ;<  ~  bind:m  (ex-fail (do-load reins-agent `!>([%99 ~])))
+  ::  and the state it had is still there
+  ;<  sav=vase  bind:m  get-save
+  (ex-equal !>(2) !>(~(wyt by hosted:(saved sav))))
 --

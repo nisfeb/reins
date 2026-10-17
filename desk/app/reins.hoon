@@ -475,9 +475,13 @@
   |=  old-vase=vase
   ^-  (quip card _this)
   =/  old  ((soft versioned-state) q.old-vase)
+  ::  a state we cannot read is never thrown away: crash, so gall refuses
+  ::  the upgrade and keeps the old agent with every session, device and
+  ::  task it holds, and the next build can read it
   ?~  old
-    %-  (slog 'reins: state migration failed, reinitializing' ~)
-    on-init
+    ~|  'reins: saved state does not fit any known state; upgrade refused'
+    ~|  %reins-state-migration-failed
+    !!
   =/  spin=(list card)  [%pass /lick %arvo %l %spin /'reins.sock']~
   =/  was-9=?  ?=(?(%9 %10 %11 %12 %13 %14 %15) -.u.old)
   =.  state
