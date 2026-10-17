@@ -1738,7 +1738,11 @@
     (emit-event sid.u.hev [%permission-request [req-id tool input]:u.hev])
   ::
       %status
-    =^  sc  state  (emit-event sid.u.hev [%status [status detail]:u.hev])
+    =/  ev=event:reins  [%status [status detail]:u.hev]
+    ::  one that only carries git state or attention is no transcript
+    ::  entry: what it carries is kept above and goes out as a side fact
+    ?:  (signal-status:lib ev)  [side state]
+    =^  sc  state  (emit-event sid.u.hev ev)
     [(weld sc side) state]
   ::
       %error

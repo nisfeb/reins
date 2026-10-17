@@ -6122,4 +6122,35 @@
   ;<  ~  bind:m  (ex-equal !>(`sess-status:sur`%failed) !>(status.mm))
   ::  the mirror still takes its host's seqs
   (ex-equal !>(2) !>(next-seq.mm))
+::  a git or attention status is no transcript entry on its host: no
+::  seq, no update fact, the session not touched, its turn mark as it was
+++  test-a-signal-status-is-not-logged
+  =/  g=git-state:sur  [branch='main' ahead=0 behind=0 dirty=0 commits=0]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m
+    (do-poke %reins-do !>(`do:sur`[~zod %start-session s-sid ~.echo '/tmp' opts-a]))
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (status-env s-sid 'running' '')])
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid '{"turn":"working"}')])
+  ;<  sav0=vase  bind:m  get-save
+  =/  before  (saved sav0)
+  ;<  caz=(list card)  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (git-status-env s-sid g)])
+  ;<  caz2=(list card)  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (attention-status-env s-sid 'look')])
+  ;<  ~  bind:m
+    %+  ex-equal  !>(|)
+    !>  %+  lien  (weld caz caz2)
+        |=(c=card ?=([%give %fact * %reins-update *] c))
+  ;<  sav=vase  bind:m  get-save
+  =/  after  (saved sav)
+  ;<  ~  bind:m
+    (ex-equal !>(`*`(~(got by hosted.before) s-sid)) !>(`*`(~(got by hosted.after) s-sid)))
+  ;<  ~  bind:m
+    (ex-equal !>(`*`(~(got by meta.before) s-sid)) !>(`*`(~(got by meta.after) s-sid)))
+  (ex-equal !>(`*`(~(get by turns.before) s-sid)) !>(`*`(~(get by turns.after) s-sid)))
 --
