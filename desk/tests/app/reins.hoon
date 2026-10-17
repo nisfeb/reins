@@ -4960,4 +4960,35 @@
   ;<  *  bind:m  (do-init %reins reins-agent)
   ;<  caz=(list card)  bind:m  (do-load reins-agent `!>(state-with-device))
   (ex-equal !>(&) !>((lien caz watches-inv-nec)))
+::  finishing or deleting a task whose local session is gone, or whose
+::  harness is down, does not crash on ending it: the change still lands
+++  test-task-change-with-an-unendable-session
+  =/  gone  (state-with %up)
+  =/  gone  gone(tasks (~(put by tasks.gone) `@uv`0v1 bound-task))
+  =/  down  (state-with-hosted %running ~zod)
+  =/  down  down(harness %down)
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(gone))
+  ;<  *  bind:m  (do-poke %reins-task-do !>(`task-do:sur`[%set-status `@uv`0v1 %done]))
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>((saved-status sav)) !>(%done))
+  ;<  *  bind:m  (do-load reins-agent `!>(gone))
+  ;<  *  bind:m  (do-poke %reins-task-do !>(`task-do:sur`[%delete `@uv`0v1]))
+  ;<  sav2=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(|) !>((~(has by tasks:(saved sav2)) `@uv`0v1)))
+  ;<  *  bind:m  (do-load reins-agent `!>(down))
+  ;<  caz=(list card)  bind:m  (do-poke %reins-task-do !>(`task-do:sur`[%delete `@uv`0v1]))
+  ;<  ~  bind:m  (ex-equal !>(|) !>((spits-kill caz)))
+  ;<  sav3=vase  bind:m  get-save
+  (ex-equal !>(|) !>((~(has by tasks:(saved sav3)) `@uv`0v1)))
+::  with the harness up and the session there, deleting still ends it
+++  test-task-delete-ends-a-live-local-session
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  caz=(list card)  bind:m  (do-poke %reins-task-do !>(`task-do:sur`[%delete `@uv`0v1]))
+  (ex-equal !>(&) !>((spits-kill caz)))
 --

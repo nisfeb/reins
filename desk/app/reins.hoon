@@ -2454,7 +2454,7 @@
       (put-result id.act u.session.u.cur status.act)
     =^  ec  state
       ?:  ?&(done ?=(^ session.u.cur))
-        (handle-do [device.assignee.u.cur %end-session u.session.u.cur])
+        (end-task-session device.assignee.u.cur u.session.u.cur)
       `state
     [:(weld rc ec [(emit-task [%snapshot new])]~) state]
   ::
@@ -2491,7 +2491,7 @@
     ::  deleting a task with a live session → tear the session down
     =^  ec  state
       ?~  session.u.cur  `state
-      (handle-do [device.assignee.u.cur %end-session u.session.u.cur])
+      (end-task-session device.assignee.u.cur u.session.u.cur)
     [(weld ec [(emit-task [%removed id.act])]~) state]
   ==
 ::  +task-status: a task as the tasks scry shows it: with its next run
@@ -2810,14 +2810,23 @@
   |-
   ?~  all  [(weld gone ends) state]
   =/  s  session.i.all
-  ?.  ?&  ?=(^ s)
-          =(controller.u.s our.bowl)
-          ?|  !=(device.assignee.i.all our.bowl)
-              ?&(=(%up harness) (~(has by hosted) u.s))
-      ==  ==
-    $(all t.all)
-  =^  c  state  (handle-do [device.assignee.i.all %end-session u.s])
+  ?~  s  $(all t.all)
+  =^  c  state  (end-task-session device.assignee.i.all u.s)
   $(all t.all, ends (weld ends c))
+::  +end-task-session: end a task's session where we can: one we control,
+::  on another device, or on ours while our harness is up and still hosts
+::  it. one we cannot end is gone, or went with our harness, and ending it
+::  would crash (%no-such-session, %harness-down) and fail the task change
+::
+++  end-task-session
+  |=  [dev=ship s=sid:reins]
+  ^-  (quip card _state)
+  ?.  ?&  =(controller.s our.bowl)
+          ?|  !=(dev our.bowl)
+              ?&(=(%up harness) (~(has by hosted) s))
+      ==  ==
+    `state
+  (handle-do [dev %end-session s])
 ::  +give-tick: tell our controllers our schedule (/task-tick)
 ::
 ++  give-tick
