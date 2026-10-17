@@ -207,6 +207,25 @@ class ChannelReconnectTest {
         assertEquals(1, pokes("end-session"))
     }
 
+    // a poke whose channel was replaced after it picked it, before its PUT,
+    // never went: it goes on the new channel, even one not safe to resend
+    @Test
+    fun aPokeThatRacedItsChannelsReplacementGoesOnTheNewOne() = withApi { api ->
+        stream = { if (it == 0) "" else null }
+        var staged = false
+        api.beforePoke = {
+            if (!staged) {
+                staged = true
+                // the channel the poke picked dies and is replaced under it
+                runCatching { withTimeout(5_000) { api.openTasks().first() } }
+                withTimeout(5_000) { while (!deleted(0)) delay(20) }
+            }
+        }
+        api.do_("~bus", endSession(sid))
+        assertEquals(0, pokes(0, "end-session"))
+        assertEquals(1, pokes(1, "end-session"))
+    }
+
     @Test
     fun theAllowlist() {
         assertTrue(idempotentPoke("reins", "reins-do", buildJsonObject { put("host", "~b"); put("command", setMode(sid, "plan")) }))

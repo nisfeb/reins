@@ -1,5 +1,6 @@
 package io.nisfeb.reins.reins
 
+import io.nisfeb.reins.urbit.ChannelDeleted
 import io.nisfeb.reins.urbit.SettingsLink
 import io.nisfeb.reins.urbit.UrbitChannel
 import io.nisfeb.reins.urbit.UrbitEvent
@@ -268,7 +269,8 @@ class ReinsApi(
      * Poke once on [c] and wait for Eyre's ack: true when acked, false when
      * none came within [ackTimeoutMs] of the PUT finishing (or the stream
      * died first, or the PUT failed). A nack throws [PokeRefused]: the ship
-     * got it and said no.
+     * got it and said no. A channel deleted before the PUT went (replaced
+     * since [c] was picked) throws [ChannelDeleted]: nothing was sent.
      */
     private suspend fun pokeOnce(c: Conn, app: String, mark: String, json: JsonElement): Boolean =
         withContext(Dispatchers.IO) {
@@ -292,6 +294,8 @@ class ReinsApi(
                         c.channel.poke(app, mark, json)
                     } catch (e: CancellationException) {
                         throw e
+                    } catch (e: ChannelDeleted) {
+                        throw e // nothing went: the caller may send it elsewhere
                     } catch (e: Exception) {
                         return@coroutineScope false
                     }
@@ -317,16 +321,33 @@ class ReinsApi(
      * channel and drops only the facts, so no ack mostly means it landed:
      * only an [idempotentPoke] is sent again, on the new channel. Anything
      * else throws [PokeUnconfirmed] for the caller to check or offer a retry.
+     * A poke that raced its channel's replacement and so never went is sent
+     * once on the new channel, whatever it is.
      */
-    private suspend fun pokeAcked(app: String, mark: String, json: JsonElement) {
+    private suspend fun pokeAcked(app: String, mark: String, json: JsonElement, raced: Boolean = false) {
         val first = conn
-        if (pokeOnce(first, app, mark, json)) return
+        beforePoke()
+        val acked = try {
+            pokeOnce(first, app, mark, json)
+        } catch (e: ChannelDeleted) {
+            if (raced || conn === first) throw e // torn down, not replaced
+            return pokeAcked(app, mark, json, raced = true)
+        }
+        if (acked) return
         replace(first)
         if (!idempotentPoke(app, mark, json)) throw PokeUnconfirmed("$mark: no ack")
         val second = conn
-        if (second !== first && pokeOnce(second, app, mark, json)) return
+        val again = second !== first && try {
+            pokeOnce(second, app, mark, json)
+        } catch (_: ChannelDeleted) {
+            false
+        }
+        if (again) return
         throw PokeUnconfirmed("$mark: no ack after a reconnect")
     }
+
+    /** Runs once a poke has picked its channel, before it goes; tests stage races here. */
+    internal var beforePoke: suspend () -> Unit = {}
 
     /**
      * Is [body] Eyre's `{"id":N,"response":"quit"}` frame for subscription
