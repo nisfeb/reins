@@ -5242,16 +5242,17 @@
     (do-agent /sess/~zod/0v2 [~zod %reins] %fact %reins-update !>(`update:sur`[s-sid 1 %output '{"text":"hi"}']))
   ;<  sav=vase  bind:m  get-save
   =/  mi  (~(got by mirrored:(saved sav)) s-sid)
-  ;<  ~  bind:m  (ex-equal !>(3) !>(next-seq.mi))
+  ::  the fact revived it, so our own feed restored came first
+  ;<  ~  bind:m  (ex-equal !>(4) !>(next-seq.mi))
   ;<  ~  bind:m
-    (ex-equal !>(`[@ud event:sur]`[2 %output '{"text":"hi"}']) !>((snag 0 log.mi)))
-  ::  our clients get it at our seq, after the unreachable they saw
+    (ex-equal !>(`[@ud event:sur]`[3 %output '{"text":"hi"}']) !>((snag 0 log.mi)))
+  ::  our clients get it at our seq, after the entries they saw
   ;<  ~  bind:m
     %+  ex-equal  !>(&)
     !>  %+  lien  caz
         |=  c=card
         ?.  ?=([%give %fact * %reins-update *] c)  |
-        =(2 seq:!<(update:sur q.cage.p.c))
+        =(3 seq:!<(update:sur q.cage.p.c))
   ;<  *  bind:m  (do-agent /sess/~zod/0v2 [~zod %reins] %kick ~)
   ;<  ~  bind:m
     %-  jab-bowl
@@ -5262,4 +5263,63 @@
   !>  %+  lien  caz2
       |=  c=card
       =(c [%pass /sess/~zod/0v2 %agent [~zod %reins] %watch /session/~zod/0v2/2])
+::  the updates a list of cards facts, in order
+++  facted-updates
+  |=  caz=(list card)
+  ^-  (list update:sur)
+  %+  murn  caz
+  |=  c=card
+  ?.  ?=([%give %fact * %reins-update *] c)  ~
+  `!<(update:sur q.cage.p.c)
+::  a fact that revives an unreachable mirror tells our clients so: our
+::  own feed restored entry, at the status it had, before the host's
+::  event, which lands one seq further on
+++  test-revived-mirror-facts-its-feed-restored
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-mirror %starting)))
+  ;<  ~  bind:m
+    %-  jab-bowl
+    |=  b=bowl:gall
+    b(wex (~(put by wex.b) [/sess/~zod/0v2 ~zod %reins] [& /session/~zod/0v2]))
+  ;<  *  bind:m
+    (do-agent /sess/~zod/0v2 [~zod %reins] %fact %reins-update !>(`update:sur`[s-sid 0 %status %running '']))
+  ;<  *  bind:m  (do-arvo /timeout/(scot %uv req-key) [%behn %wake ~])
+  ;<  caz=(list card)  bind:m
+    (do-agent /sess/~zod/0v2 [~zod %reins] %fact %reins-update !>(`update:sur`[s-sid 1 %output '{"text":"hi"}']))
+  ;<  ~  bind:m
+    %+  ex-equal
+      !>  ^-  (list update:sur)
+          :~  [s-sid 2 %status %running 'feed restored']
+              [s-sid 3 %output '{"text":"hi"}']
+          ==
+    !>((facted-updates caz))
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(`sess-status:sur`%running) !>((mirror-status sav)))
+  (ex-equal !>(2) !>((~(got by skew:(saved sav)) s-sid)))
+::  so does a replayed fact, though the host's event is not kept again
+++  test-replay-revives-with-feed-restored
+  =/  st  (state-with-mirror %unreachable)
+  =/  ses  (~(got by mirrored.st) s-sid)
+  =/  ses
+    %_  ses
+      log  ~[[1 %status %unreachable 'host unreachable (timeout)'] [0 %status %running '']]
+      next-seq  2
+    ==
+  =.  mirrored.st  (~(put by mirrored.st) s-sid ses)
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(st))
+  ;<  caz=(list card)  bind:m
+    (do-agent /sess/~zod/0v2 [~zod %reins] %fact %reins-update !>(`update:sur`[s-sid 0 %status %running '']))
+  ;<  ~  bind:m
+    %+  ex-equal
+      !>(`(list update:sur)`~[[s-sid 2 %status %running 'feed restored']])
+    !>((facted-updates caz))
+  ;<  sav=vase  bind:m  get-save
+  =/  mi  (~(got by mirrored:(saved sav)) s-sid)
+  ;<  ~  bind:m  (ex-equal !>(`sess-status:sur`%running) !>(status.mi))
+  (ex-equal !>(3) !>(next-seq.mi))
 --

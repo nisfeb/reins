@@ -1993,25 +1993,27 @@
 ++  mirror-event
   |=  hup=update:reins
   ^-  (quip card _state)
-  =/  cur  (~(get by mirrored) sid.hup)
-  ?~  cur  `state
+  =/  old  (~(get by mirrored) sid.hup)
+  ?~  old  `state
+  ::  any fact proves the feed up: an unreachable mirror (one a timeout
+  ::  failed before its host's late ack) is back at what it was before,
+  ::  told to our clients by an entry of our own, as +restore-mirror
+  ::  does, which shifts the host's event one further
+  =^  oc=(list card)  state
+    ?.  ?=(%unreachable status.u.old)  `state
+    (restored sid.hup (pre-unreachable log.u.old))
+  =/  cur=session:reins  (~(got by mirrored) sid.hup)
   ::  the host's seq, shifted past our own entries (+skew-of)
   =/  upd=update:reins  hup(seq (add seq.hup (skew-of sid.hup)))
-  ::  any fact proves the feed up: an unreachable mirror (one a timeout
-  ::  failed before its host's late ack) is back at what it was before
-  =/  was=sess-status:reins
-    ?.  ?=(%unreachable status.u.cur)  status.u.cur
-    (pre-unreachable log.u.cur)
-  ?:  (lth seq.upd next-seq.u.cur)          ::  replay: already have it
-    ?:  =(was status.u.cur)  `state
-    `state(mirrored (~(put by mirrored) sid.upd u.cur(status was)))
-  %-  ?.  (gth seq.upd next-seq.u.cur)  same
+  ?:  (lth seq.upd next-seq.cur)            ::  replay: already have it
+    [oc state]
+  %-  ?.  (gth seq.upd next-seq.cur)  same
       (slog 'reins: seq gap on mirror' ~)
   =/  new=session:reins
-    %_  u.cur
-      log       (keep-log agent-id.u.cur [[seq.upd (kept-event:lib agent-id.u.cur event.upd)] log.u.cur])
+    %_  cur
+      log       (keep-log agent-id.cur [[seq.upd (kept-event:lib agent-id.cur event.upd)] log.cur])
       next-seq  +(seq.upd)
-      status    (revived was event.upd)
+      status    (revived status.cur event.upd)
     ==
   =.  mirrored  (~(put by mirrored) sid.upd new)
   =.  meta  (touch-meta sid.upd event.upd)
@@ -2023,6 +2025,8 @@
   =^  rc  state  (result-on-event sid.upd event.upd)
   =^  fc  state  (request-on-event sid.upd event.upd)
   :_  state
+  %+  weld  oc
+  ^-  (list card)
   :-  [%give %fact (sess-paths sid.upd) %reins-update !>(upd)]
   :(weld dc qc rc fc)
 ::  +skew-of: how many of a mirror's log entries are our own
@@ -2415,10 +2419,19 @@
   =/  cur  (~(get by mirrored) s)
   ?~  cur  `state
   ?.  ?=(%unreachable status.u.cur)  `state
+  (restored s %running)
+::  +restored: log and fact our own 'feed restored' status for a mirror,
+::  now at st: an entry its host never had, so one more of skew
+::
+++  restored
+  |=  [s=sid:reins st=sess-status:reins]
+  ^-  (quip card _state)
+  =/  cur  (~(get by mirrored) s)
+  ?~  cur  `state
   =/  seq  next-seq.u.cur
-  =/  ev=event:reins  [%status %running 'feed restored']
+  =/  ev=event:reins  [%status st 'feed restored']
   =/  new=session:reins
-    u.cur(log [[seq ev] log.u.cur], next-seq +(seq), status %running)
+    u.cur(log [[seq ev] log.u.cur], next-seq +(seq), status st)
   :_  %_  state
         mirrored  (~(put by mirrored) s new)
         meta      (touch-meta s ev)
