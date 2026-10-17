@@ -235,7 +235,9 @@ export class Harness {
           return s;
         };
       }), driver.reportsTurns === true);
-      this.sessions.set(key, { sid: k.sid, session, turns: this.newTurns(session) });   // resumed with no prompt: idle
+      // resumed with no prompt: idle
+      this.sessions.set(key, { sid: k.sid, session, turns: this.newTurns(session), cwd: k.cwd || undefined });
+      this.recordGitStart(key);
       this.attach(k.sid, key, session);
     }
   }

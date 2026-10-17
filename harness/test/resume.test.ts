@@ -10,6 +10,7 @@ import { stub } from './fleet-stub.js';
 import { Harness } from '../src/harness.js';
 import { loadConfig } from '../src/config.js';
 import type { Driver } from '../src/driver.js';
+import { execFileSync } from 'node:child_process';
 
 const sid = { controller: '~zod', key: '0v9' };
 
@@ -165,6 +166,22 @@ test('a session started as a resume is kept before its first turn, so a restart 
   assert.equal(started.length, 1);
   const saved = JSON.parse(readFileSync(file, 'utf8'));
   assert.equal(saved.sessions[0].claudeSession, 'cs-old');
+  await harness.stop(); await ship.close();
+});
+
+test('a resumed session knows its cwd and its HEAD at the resume', async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'reins-resume-git-'));
+  const g = (...a: string[]) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8',
+    env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } }).trim();
+  g('init', '-q'); g('commit', '-q', '--allow-empty', '-m', 'one');
+  const file = join(stateDir(), 'sessions.json');
+  writeFileSync(file, JSON.stringify({ sessions: [
+    { sid, agentId: 'claude-code', cwd: repo, opts: {}, claudeSession: 'cs-9', inFlight: false },
+  ] }));
+  const { d } = claudeLike();
+  const { ship, harness } = await harnessWith(d, file);
+  await sleep(100);
+  assert.equal(harness.gitStartOf(sid), g('rev-parse', 'HEAD'));
   await harness.stop(); await ship.close();
 });
 
