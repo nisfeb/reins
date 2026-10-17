@@ -70,7 +70,7 @@ fun HarnessSettingsScreen(
         },
     ) { padding ->
         Column(
-            Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(12.dp),
+            Modifier.fillMaxSize().padding(padding).imeAbove(padding).verticalScroll(rememberScrollState()).padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(ship, style = MaterialTheme.typography.titleSmall)
