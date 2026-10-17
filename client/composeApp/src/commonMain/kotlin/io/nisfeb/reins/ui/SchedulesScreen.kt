@@ -219,7 +219,9 @@ private fun ScheduleForm(start: ScheduleDraft, dispatch: Dispatch?, onCancel: ()
                 Text("When", style = MaterialTheme.typography.titleSmall)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     KINDS.forEachIndexed { i, k ->
-                        FilterChip(selected = kindOf(d.cadence) == i, onClick = {
+                        FilterChip(selected = kindOf(d.cadence) == i, onClick = onClick@{
+                            // the picked kind again keeps its fields, blank ones too
+                            if (kindOf(d.cadence) == i) return@onClick
                             blank = emptySet()
                             d = d.copy(cadence = when (i) {
                                 0 -> Cadence.Daily(9, 0); 1 -> Cadence.Hourly(0); 2 -> Cadence.Every(6); else -> Cadence.Weekly(1, 9, 0)

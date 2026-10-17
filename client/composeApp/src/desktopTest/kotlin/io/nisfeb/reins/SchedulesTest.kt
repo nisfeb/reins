@@ -184,6 +184,21 @@ class SchedulesTest {
     }
 
     @Test
+    fun theSameCadenceAgainKeepsABlankNumberHoldingSave() = runDesktopComposeUiTest(width = 900, height = 900) {
+        var saved: ScheduleDraft? = null
+        setContent { SchedulesScreen(emptyList(), dispatch, { saved = it }, { _, _ -> }, {}, {}, {}, now = 0, embedded = true) }
+        onNodeWithText("Add schedule").performClick()
+        onNodeWithContentDescription("Project").performClick()
+        onNodeWithText("personal/feeds").performClick()
+        onNodeWithText("Prompt").performTextInput("check the feeds")
+        onNodeWithText("Hour").performTextClearance()
+        onNodeWithText("Daily").performClick()
+        onNodeWithText("Hour needs a number").assertIsDisplayed()
+        onNodeWithText("Save").assertIsNotEnabled()
+        assertNull(saved)
+    }
+
+    @Test
     fun anUnnamedScheduleIsCalledByItsProject() = runDesktopComposeUiTest(width = 900, height = 700) {
         val s = parseSchedules(Json.parseToJsonElement(wire)).single().copy(name = "")
         val project = draftOf(s).project
