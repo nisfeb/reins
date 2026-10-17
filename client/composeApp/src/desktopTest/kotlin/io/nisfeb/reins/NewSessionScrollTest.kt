@@ -39,3 +39,21 @@ class NewSessionScrollTest {
         assertTrue(started)
     }
 }
+
+/** The New project form scrolls the same way: Start never hides under the keyboard or a short window. */
+@OptIn(ExperimentalTestApi::class)
+class NewProjectScrollTest {
+    private val dispatch = Dispatch(
+        projects = emptyList(), accounts = emptyList(), hermes = emptyList(),
+        scaffold = listOf(io.nisfeb.reins.reins.ScaffoldHost("~fus", 2_000), io.nisfeb.reins.reins.ScaffoldHost("~dux", 9_000),
+            io.nisfeb.reins.reins.ScaffoldHost("~nec", null), io.nisfeb.reins.reins.ScaffoldHost("~bud", 100)),
+    )
+
+    @Test
+    fun aShortWindowKeepsStartInViewAndScrollsTheRest() = runDesktopComposeUiTest(width = 360, height = 320) {
+        setContent { io.nisfeb.reins.ui.NewProjectScreen(dispatch, {}, { _, _, _, _, _ -> }, {}) }
+        onNodeWithText("Start").assertIsDisplayed()
+        onNodeWithText("Push a private repo to GitHub (nisfeb)").performScrollTo().assertIsDisplayed()
+        onNodeWithText("Start").assertIsDisplayed()
+    }
+}

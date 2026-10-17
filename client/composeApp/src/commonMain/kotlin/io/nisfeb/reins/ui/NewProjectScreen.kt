@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -90,6 +92,9 @@ fun NewProjectScreen(
         Column(Modifier.padding(pad).imeAbove(pad).padding(16.dp).fillMaxSize()) {
             if (dispatch == null) { Text("Loading…"); return@Column }
             val error = projectNameError(name, dispatch.projects.map { it.name })
+            // the choices scroll; Start stays pinned below them, so the
+            // keyboard (or a short window, or large text) never hides it
+            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
             OutlinedTextField(
                 name, { name = it.trim() },
                 label = { Text("Project name") },
@@ -145,6 +150,7 @@ fun NewProjectScreen(
                 if (plain) "Makes a directory with a git repo and one commit, nothing else."
                 else "Takes 8-10 minutes: a repo, a desk, a fleet set built from the platform, and tests.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             Spacer(Modifier.height(16.dp))
             val target = ship
             // a plain project also needs a root to put it under
