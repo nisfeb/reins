@@ -2325,6 +2325,50 @@
   ;<  *  bind:m  (do-poke %reins-admin !>(`admin:sur`[%forget-finished `~d1]))
   ;<  sav2=vase  bind:m  get-save
   (ex-equal !>(|) !>((~(has by hosted:(saved sav2)) s-sid)))
+::  the daily sweep: a /sweep timer at the next midnight, rested first so
+::  reloads never stack them
+++  sweeps
+  |=  [caz=(list card) d=@da]
+  ?&  (lien caz |=(c=card =(c [%pass /sweep %arvo %b %rest d])))
+      (lien caz |=(c=card =(c [%pass /sweep %arvo %b %wait d])))
+  ==
+++  test-sweep-armed-on-load
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  caz=(list card)  bind:m  (do-init %reins reins-agent)
+  ;<  ~  bind:m  (ex-equal !>(&) !>((lien caz |=(c=card ?=([%pass [%sweep ~] %arvo %b %wait *] c)))))
+  ;<  ~  bind:m  at-ten
+  ;<  caz2=(list card)  bind:m  (do-load reins-agent `!>((state-with-hosted %done ~zod)))
+  (ex-equal !>(&) !>((sweeps caz2 ~2026.10.17)))
+::  at its wake it forgets finished sessions idle 30 days, and waits a day
+++  test-sweep-forgets-old-finished-and-rearms
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %done ~zod)))
+  ;<  ~  bind:m  (at ~2026.10.17)
+  ;<  caz=(list card)  bind:m  (do-arvo /sweep [%behn %wake ~])
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(|) !>((~(has by hosted:(saved sav)) s-sid)))
+  ;<  ~  bind:m  (ex-equal !>(&) !>((forgot-fact caz s-sid)))
+  (ex-equal !>(&) !>((sweeps caz ~2026.10.18)))
+::  one active within the 30 days stays, and so does a live one
+++  test-sweep-spares-recent-and-live
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %done ~zod)))
+  ;<  ~  bind:m  (at ~2026.10.1)
+  ;<  *  bind:m  (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid '{"text":"hi"}')])
+  ;<  ~  bind:m  (at ~2026.10.17)
+  ;<  *  bind:m  (do-arvo /sweep [%behn %wake ~])
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(&) !>((~(has by hosted:(saved sav)) s-sid)))
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  ~  bind:m  (at ~2027.1.1)
+  ;<  *  bind:m  (do-arvo /sweep [%behn %wake ~])
+  ;<  sav2=vase  bind:m  get-save
+  (ex-equal !>(&) !>((~(has by hosted:(saved sav2)) s-sid)))
 ++  test-command-mark-takes-forget-session
   =/  vale  noun:~(grab command-mark *command:sur)
   %+  expect-eq:test

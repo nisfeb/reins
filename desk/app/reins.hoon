@@ -427,7 +427,7 @@
 ++  on-init
   ^-  (quip card _this)
   :_  this
-  [%pass /lick %arvo %l %spin /'reins.sock']~
+  [[%pass /lick %arvo %l %spin /'reins.sock'] arm-sweep:hc]
 ::
 ++  on-save  !>(state)
 ::
@@ -554,7 +554,7 @@
   =^  tcards  state  arm-tick:hc
   ::  and the schedules' timer: a reload starts none, so wait afresh
   =^  scards  state  arm-sched:hc
-  [:(weld spin rewatch tcards scards watch-tick:hc) this]
+  [:(weld spin rewatch tcards scards watch-tick:hc arm-sweep:hc) this]
 ::
 ++  on-poke
   |=  [=mark =vase]
@@ -1268,6 +1268,14 @@
       ((slog 'reins: tick wake error, re-arming' ~) [cards this])
     =^  cards  state  tick-wake:hc
     [cards this]
+  ?:  ?=([%sweep ~] wire)
+    ?.  ?=([%behn %wake *] sign)  `this
+    ::  forget finished sessions idle past +sweep-age, then wait for
+    ::  tomorrow's (a wake error skips today's, never the loop)
+    =^  cards  state
+      ?^  error.sign  `state
+      (handle-admin:hc [%forget-finished `sweep-age:hc])
+    [(weld cards arm-sweep:hc) this]
   ?:  ?=([%schedule ~] wire)
     ?.  ?=([%behn %wake *] sign)  `this
     =.  sched-timer  ~                        ::  consumed either way
@@ -2978,6 +2986,21 @@
     =^  cards  state  (fire-sched u.old |)
     =^  more  state  arm-sched
     [(weld cards more) state]
+  ==
+::  +sweep-age: a finished session idle this long is forgotten, its log
+::  with it. Claude Code deletes a transcript after 30 days, so by then
+::  the session could not be resumed anyway.
+::
+++  sweep-age  ~d30
+::  +arm-sweep: the daily /sweep timer, at the next midnight UTC. the
+::  deadline is fixed by the day, so resting it first leaves one timer
+::  however many loads arm it
+::
+++  arm-sweep
+  ^-  (list card)
+  =/  at=@da  (add (sub now.bowl (mod now.bowl ~d1)) ~d1)
+  :~  [%pass /sweep %arvo %b %rest at]
+      [%pass /sweep %arvo %b %wait at]
   ==
 ::  +arm-sched: one behn timer, for the soonest enabled schedule; none when
 ::  there is none. rests the one before. never in the past: a ~s1 floor, as
