@@ -304,9 +304,9 @@
 ::  client → own ship, mark %reins-request
 +$  request-do
   $%  [%add app=@t text=@t]
-      [%edit id=@uv app=@t text=@t]             ::  held or queued only
+      [%edit id=@uv app=@t text=@t]             ::  any but running
       [%remove id=@uv]                          ::  not while running
-      [%start id=@uv run=request-run]           ::  held or stopped → queued
+      [%start id=@uv run=request-run]           ::  held, stopped or done → queued
       [%unqueue id=@uv]                         ::  queued → held
       [%move id=@uv up=?]                       ::  swap places in its app's queue
       [%stop id=@uv]                            ::  end a running one's session
