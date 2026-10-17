@@ -10,6 +10,8 @@ import io.nisfeb.reins.ui.noticeContent
 import io.nisfeb.reins.ui.notificationAnswer
 import io.nisfeb.reins.ui.AlreadyAnswered
 import io.nisfeb.reins.ui.noticePublicText
+import io.nisfeb.reins.ui.NOTIFY_PERMISSION_MAX
+import io.nisfeb.reins.ui.permissionSummary
 import io.nisfeb.reins.ui.settledPermissions
 import io.nisfeb.reins.reins.freshAnswerer
 import io.nisfeb.reins.net.FakeSessionStore
@@ -37,9 +39,10 @@ class NotifyActionsTest {
 
     @Test
     fun aPermissionNoticeOffersAllowAndDenyAQuestionDoesNot() {
-        val c = noticeContent(Notice.Permission(sid, "Bash", "perm-3+always"), "reins · personal/reins", "ran the tests", host = "~bus", ship = "~zod")
+        val c = noticeContent(Notice.Permission(sid, "Bash", "perm-3+always", """{"command":"npm test"}"""),
+            "reins · personal/reins", "ran the tests", host = "~bus", ship = "~zod")
         assertEquals("reins · personal/reins", c.title)
-        assertEquals("Wants to use Bash", c.body)
+        assertEquals("Run: npm test", c.body)
         assertEquals("ran the tests", c.detail)
         assertEquals("perm-3+always", c.ask?.reqId)
         assertEquals("~bus", c.ask?.host)
@@ -47,7 +50,7 @@ class NotifyActionsTest {
         // AskUserQuestion opens the app to answer
         assertNull(noticeContent(Notice.Permission(sid, "AskUserQuestion", "perm-4+answers"), "t", null, "~bus", "~zod").ask)
         // no host known: nowhere to send an answer
-        assertNull(noticeContent(Notice.Permission(sid, "Bash", "perm-3"), "t", null, null, "~zod").ask)
+        assertNull(noticeContent(Notice.Permission(sid, "Bash", "perm-3", """{"command":"ls"}"""), "t", null, null, "~zod").ask)
         // other notices carry the last line too, and no actions
         val done = noticeContent(Notice.TurnDone(sid, "turn done"), "t", "all green", "~bus", "~zod")
         assertEquals("Turn done", done.body)
@@ -102,10 +105,37 @@ class NotifyActionsTest {
     }
 
     @Test
+    fun aPermissionNoticeSaysWhatItWouldDo() {
+        assertEquals("Run: cd /tmp ⏎ rm -rf build", permissionSummary("Bash", """{"command":"cd /tmp\n  rm -rf build"}"""))
+        assertEquals("Edit /home/a/x.kt", permissionSummary("Edit", """{"file_path":"/home/a/x.kt","old_string":"a","new_string":"b"}"""))
+        assertEquals("Write /home/a/y.kt (2 lines)", permissionSummary("Write", """{"file_path":"/home/a/y.kt","content":"a\nb\n"}"""))
+        assertNull(permissionSummary("Bash", "{}"))
+        val long = permissionSummary("Bash", """{"command":"${"x".repeat(400)}"}""")!!
+        assertTrue(long.length <= NOTIFY_PERMISSION_MAX && long.endsWith("…"), long)
+    }
+
+    @Test
+    fun aBashRequestItCannotShowWholeOnlyOpensTheSession() {
+        fun ask(input: String) = noticeContent(Notice.Permission(sid, "Bash", "perm-5", input), "t", "last", "~bus", "~zod")
+        assertEquals("perm-5", ask("""{"command":"make"}""").ask?.reqId)
+        // no command: says only the tool, no Allow
+        val none = ask("{}")
+        assertEquals("Wants to use Bash", none.body)
+        assertNull(none.ask)
+        assertTrue(none.permission)
+        // a command too long to show: no Allow
+        assertNull(ask("""{"command":"${"y".repeat(400)}"}""").ask)
+        // an edit shows its path and can be answered
+        val edit = noticeContent(Notice.Permission(sid, "Edit", "perm-6", """{"file_path":"/a/b.kt"}"""), "t", null, "~bus", "~zod")
+        assertEquals("Edit /a/b.kt", edit.body)
+        assertEquals("perm-6", edit.ask?.reqId)
+    }
+
+    @Test
     fun theLockScreenSeesNoDetail() {
         // the public version names no tool and no output
         assertEquals("reins" to "Permission requested",
-            noticePublicText(noticeContent(Notice.Permission(sid, "Bash", "perm-3"), "t", "secret line", "~bus", "~zod")))
+            noticePublicText(noticeContent(Notice.Permission(sid, "Bash", "perm-3", """{"command":"cat secret"}"""), "t", "secret line", "~bus", "~zod")))
         assertEquals("reins" to "Session update",
             noticePublicText(noticeContent(Notice.TurnDone(sid, "turn done"), "t", "secret line", "~bus", "~zod")))
     }

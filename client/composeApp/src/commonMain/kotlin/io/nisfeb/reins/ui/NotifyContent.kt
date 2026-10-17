@@ -62,17 +62,44 @@ fun taskResultText(text: String): String {
 /** The token an agent writes when its task is complete (lib/reins +done-token). */
 const val DONE_TOKEN = "%%reins-task-done%%"
 
+/** A permission request's summary in a notification is clipped to this many characters. */
+const val NOTIFY_PERMISSION_MAX = 300
+
 /**
- * A notice as a notification. A permission request offers Allow and Deny
- * when its [host] is known, except an AskUserQuestion, which is answered
- * in the app.
+ * What a permission request for [tool] would do, as one line for its
+ * notification: `Run: <command>` for Bash, else the request's prompt title
+ * (`Edit <path>`, `Fetch <url>`, ...). Null when there is nothing to show
+ * (a Bash request with no command). A command too long to show whole is
+ * clipped with "…"; see [permissionShownWhole].
+ */
+fun permissionSummary(tool: String, input: String): String? {
+    val p = toolPrompt(tool, input)
+    val line = if (tool == "Bash") p.code?.takeIf { it.isNotBlank() }?.let { "Run: ${oneLine(it)}" } ?: return null
+        else p.title
+    return if (line.length <= NOTIFY_PERMISSION_MAX) line else line.take(NOTIFY_PERMISSION_MAX - 1).trimEnd() + "…"
+}
+
+/** Whether [permissionSummary] shows the whole request; a Bash command it clips or lacks is not. */
+fun permissionShownWhole(tool: String, input: String): Boolean =
+    tool != "Bash" || permissionSummary(tool, input)?.endsWith("…") == false
+
+private fun oneLine(s: String) = s.trim().lines().joinToString(" ⏎ ") { it.trim() }
+
+/**
+ * A notice as a notification. A permission request says what it would do
+ * (see [permissionSummary]) and offers Allow and Deny when its [host] is
+ * known, except an AskUserQuestion, which is answered in the app, and a Bash
+ * request whose command it cannot show whole, which only opens the session.
  */
 fun noticeContent(n: Notice, title: String, lastLine: String?, host: String?, ship: String): NoticeContent {
-    val (t, body) = noticeText(n, title)
-    val ask = (n as? Notice.Permission)
+    val (t, text) = noticeText(n, title)
+    val perm = n as? Notice.Permission
+    val body = perm?.let { permissionSummary(it.tool, it.input) } ?: text
+    val ask = perm
         ?.takeIf { it.tool != "AskUserQuestion" && it.reqId.isNotBlank() && host != null }
+        ?.takeIf { permissionShownWhole(it.tool, it.input) }
         ?.let { PermissionAsk(it.sid, it.reqId, host!!, ship) }
-    return NoticeContent(n.sid, t, body, lastLine, ask, permission = n is Notice.Permission)
+    return NoticeContent(n.sid, t, body, lastLine, ask, permission = perm != null)
 }
 
 /** What a locked screen shows instead: no tool, no output. */

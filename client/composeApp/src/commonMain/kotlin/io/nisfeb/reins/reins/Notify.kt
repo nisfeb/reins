@@ -5,8 +5,12 @@ import io.nisfeb.reins.urbit.Prefs
 /** Something worth a system notification: for one session, or a machine (no sid). */
 sealed interface Notice {
     val sid: Sid?
-    /** [reqId] as the harness offered it, for answering from the notification. */
-    data class Permission(override val sid: Sid, val tool: String, val reqId: String = "") : Notice
+    /**
+     * [reqId] as the harness offered it, for answering from the notification;
+     * [input] is the request's raw JSON input, summarized so the user sees what
+     * they would allow.
+     */
+    data class Permission(override val sid: Sid, val tool: String, val reqId: String = "", val input: String = "") : Notice
     /** A turn ended; [detail] is the harness's "turn done" / "turn failed: …". */
     data class TurnDone(override val sid: Sid, val detail: String) : Notice
     data class Ended(override val sid: Sid, val status: String) : Notice
@@ -79,7 +83,7 @@ fun noticeFor(
     if (sid == focused) return null
     return when {
         event is SessionEvent.PermissionRequest ->
-            if (prefs.permission) Notice.Permission(sid, event.tool, event.reqId) else null
+            if (prefs.permission) Notice.Permission(sid, event.tool, event.reqId, event.input) else null
         // a kill is the user's own doing, so it never notifies
         event is SessionEvent.Status && event.status in FINISHED_STATUSES && event.status != "killed" ->
             if (prefs.ended) Notice.Ended(sid, event.status) else null

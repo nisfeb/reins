@@ -255,7 +255,7 @@ class ReinsStoreTest {
         feed.feed.emit(SessionUpdate(sid, 3, SessionEvent.Status("running", "turn done")))
         feed.feed.emit(SessionUpdate(sid, 4, SessionEvent.PermissionRequest("r", "Edit", "{}")))
         advanceUntilIdle()
-        assertEquals(listOf(Notice.TurnDone(sid, "turn done"), Notice.Permission(sid, "Edit", "r")), got)
+        assertEquals(listOf(Notice.TurnDone(sid, "turn done"), Notice.Permission(sid, "Edit", "r", "{}")), got)
         // the open, focused session stays quiet
         store.focused.value = sid
         feed.feed.emit(SessionUpdate(sid, 5, SessionEvent.Status("done", "")))

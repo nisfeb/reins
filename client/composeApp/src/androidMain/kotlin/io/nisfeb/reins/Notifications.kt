@@ -155,13 +155,15 @@ const val EXTRA_TITLE = "title"
 const val EXTRA_SHIP = "ship"
 
 /**
- * The broadcast an Allow or Deny sends: immutable, and unique per request
- * and verdict by its data URI, so one never stands in for another.
+ * The broadcast an Allow or Deny sends: immutable, and unique per request,
+ * ship and verdict by its data URI and request code, so one never stands
+ * in for another. FLAG_UPDATE_CURRENT replaces the extras should a code
+ * still collide, so a stale request is never the one answered.
  */
 private fun answerIntent(ctx: Context, ask: PermissionAsk, title: String, allow: Boolean): PendingIntent {
     val i = Intent(ctx, PermissionActionReceiver::class.java).apply {
         data = android.net.Uri.Builder().scheme("reins-answer").authority(ask.sid.controller)
-            .appendPath(ask.sid.key).appendPath(ask.reqId).appendPath(allow.toString()).build()
+            .appendPath(ask.ship).appendPath(ask.sid.key).appendPath(ask.reqId).appendPath(allow.toString()).build()
         putExtra(EXTRA_SHIP, ask.ship)
         putExtra(EXTRA_CONTROLLER, ask.sid.controller)
         putExtra(EXTRA_KEY, ask.sid.key)
@@ -170,6 +172,6 @@ private fun answerIntent(ctx: Context, ask: PermissionAsk, title: String, allow:
         putExtra(EXTRA_ALLOW, allow)
         putExtra(EXTRA_TITLE, title)
     }
-    val code = "${ask.sid.controller}/${ask.sid.key}/${ask.reqId}/$allow".hashCode()
-    return PendingIntent.getBroadcast(ctx, code, i, PendingIntent.FLAG_IMMUTABLE)
+    val code = "${ask.ship}/${ask.sid.controller}/${ask.sid.key}/${ask.reqId}/$allow".hashCode()
+    return PendingIntent.getBroadcast(ctx, code, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 }
