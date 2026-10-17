@@ -6,6 +6,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import io.nisfeb.reins.reins.AccountRank
@@ -163,5 +164,22 @@ class SchedulesTest {
         assertEquals("/n/feeds", d.cwd)
         assertEquals(Cadence.Daily(9, 0), d.cadence)
         assertNull(d.problem)
+    }
+
+    @Test
+    fun aClearedNumberHoldsSaveUntilRefilled() = runDesktopComposeUiTest(width = 900, height = 900) {
+        var saved: ScheduleDraft? = null
+        setContent { SchedulesScreen(emptyList(), dispatch, { saved = it }, { _, _ -> }, {}, {}, {}, now = 0, embedded = true) }
+        onNodeWithText("Add schedule").performClick()
+        onNodeWithContentDescription("Project").performClick()
+        onNodeWithText("personal/feeds").performClick()
+        onNodeWithText("Prompt").performTextInput("check the feeds")
+        // cleared, the hour shows blank: Save must not quietly use the old 9
+        onNodeWithText("Hour").performTextClearance()
+        onNodeWithText("Hour needs a number").assertIsDisplayed()
+        onNodeWithText("Save").assertIsNotEnabled()
+        onNodeWithText("Hour").performTextInput("7")
+        onNodeWithText("Save").performClick()
+        assertEquals(Cadence.Daily(7, 0), assertNotNull(saved).cadence)
     }
 }

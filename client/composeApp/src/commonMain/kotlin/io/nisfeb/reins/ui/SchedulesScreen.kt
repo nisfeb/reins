@@ -185,6 +185,10 @@ private val WEEKDAYS = listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
 @Composable
 private fun ScheduleForm(start: ScheduleDraft, dispatch: Dispatch?, onCancel: () -> Unit, onSave: (ScheduleDraft) -> Unit) {
     var d by remember { mutableStateOf(start) }
+    // number fields cleared and not refilled: the cadence still holds their
+    // old values, so Save waits for a number rather than quietly using those
+    var blank by remember { mutableStateOf(emptySet<String>()) }
+    val problem = d.problem ?: blank.firstOrNull()?.let { "$it needs a number" }
     val labelOf = LocalAccountLabel.current
     val project = dispatch?.projects?.firstOrNull { it.name == d.project }
     AlertDialog(
@@ -216,52 +220,62 @@ private fun ScheduleForm(start: ScheduleDraft, dispatch: Dispatch?, onCancel: ()
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     KINDS.forEachIndexed { i, k ->
                         FilterChip(selected = kindOf(d.cadence) == i, onClick = {
+                            blank = emptySet()
                             d = d.copy(cadence = when (i) {
                                 0 -> Cadence.Daily(9, 0); 1 -> Cadence.Hourly(0); 2 -> Cadence.Every(6); else -> Cadence.Weekly(1, 9, 0)
                             })
                         }, label = { Text(k) })
                     }
                 }
-                CadenceFields(d.cadence) { d = d.copy(cadence = it) }
+                CadenceFields(d.cadence, onBlank = { label, b -> blank = if (b) blank + label else blank - label }) {
+                    d = d.copy(cadence = it)
+                }
                 Text("Times are ${offsetLabel(d.offsetMinutes)}" + if (d.id == null) " (this device's zone)" else "",
                     style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(d.prompt, { d = d.copy(prompt = it) }, label = { Text("Prompt") }, minLines = 3,
                     modifier = Modifier.fillMaxWidth())
-                d.problem?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall) }
+                problem?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall) }
             }
         },
-        confirmButton = { TextButton(onClick = { onSave(d) }, enabled = d.problem == null) { Text("Save") } },
+        confirmButton = { TextButton(onClick = { onSave(d) }, enabled = problem == null) { Text("Save") } },
         dismissButton = { TextButton(onClick = onCancel) { Text("Cancel") } },
     )
 }
 
 @Composable
-private fun CadenceFields(c: Cadence, onChange: (Cadence) -> Unit) {
+private fun CadenceFields(c: Cadence, onBlank: (label: String, blank: Boolean) -> Unit, onChange: (Cadence) -> Unit) {
+    // each field reports when it is left empty, by its label
+    @Composable
+    fun Field(label: String, value: Int, onValue: (Int) -> Unit) = NumberField(label, value, { onBlank(label, it) }, onValue)
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
         when (c) {
             is Cadence.Daily -> {
-                NumberField("Hour", c.hour) { onChange(c.copy(hour = it)) }
-                NumberField("Minute", c.minute) { onChange(c.copy(minute = it)) }
+                Field("Hour", c.hour) { onChange(c.copy(hour = it)) }
+                Field("Minute", c.minute) { onChange(c.copy(minute = it)) }
             }
-            is Cadence.Hourly -> NumberField("Minute", c.minute) { onChange(c.copy(minute = it)) }
-            is Cadence.Every -> NumberField("Hours", c.hours) { onChange(c.copy(hours = it)) }
+            is Cadence.Hourly -> Field("Minute", c.minute) { onChange(c.copy(minute = it)) }
+            is Cadence.Every -> Field("Hours", c.hours) { onChange(c.copy(hours = it)) }
             is Cadence.Weekly -> {
                 Picker("Day", WEEKDAYS[c.day.coerceIn(0, 6)], (0..6).map { it.toString() },
                     show = { WEEKDAYS[it.toInt()] }) { onChange(c.copy(day = it.toInt())) }
-                NumberField("Hour", c.hour) { onChange(c.copy(hour = it)) }
-                NumberField("Minute", c.minute) { onChange(c.copy(minute = it)) }
+                Field("Hour", c.hour) { onChange(c.copy(hour = it)) }
+                Field("Minute", c.minute) { onChange(c.copy(minute = it)) }
             }
         }
     }
 }
 
 @Composable
-private fun NumberField(label: String, value: Int, onValue: (Int) -> Unit) {
+private fun NumberField(label: String, value: Int, onBlank: (Boolean) -> Unit, onValue: (Int) -> Unit) {
     var text by remember(value) { mutableStateOf(value.toString()) }
     OutlinedTextField(
-        text, { t -> text = t.filter(Char::isDigit).take(3); text.toIntOrNull()?.let(onValue) },
-        label = { Text(label) }, singleLine = true,
+        text, { t ->
+            text = t.filter(Char::isDigit).take(3)
+            onBlank(text.isEmpty())
+            text.toIntOrNull()?.let(onValue)
+        },
+        label = { Text(label) }, singleLine = true, isError = text.isEmpty(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         modifier = Modifier.width(96.dp).padding(end = 8.dp),
     )
