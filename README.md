@@ -1,17 +1,29 @@
 # reins
 
-Command AI coding agents running across a cluster of your Urbit ships. A ship
-runs the `%reins` Gall agent as the source of truth; a local harness bridges it
-to AI CLI drivers (Claude Code, etc.); a desktop/mobile client drives it all
-over Eyre. Sessions and a shared task list sync across every authorized ship.
+Command AI coding agents running across a cluster of your Urbit ships. A ship runs the `%reins` Gall agent as the source of truth. A local harness bridges it to AI CLI drivers such as Claude Code. A desktop and mobile client drives it all over Eyre. Sessions and a shared task list sync across every authorized ship.
 
 ## The three pieces
 
 | Component | What it is | Lives in | Setup |
 |-----------|-----------|----------|-------|
 | **Agent** (`%reins`) | Gall agent on the ship. Owns sessions, the device list, and the synced task list. Talks to the harness over a **lick** socket, to other ships over **ames**, and to the client over **Eyre**. | [`desk/`](desk/) | below |
-| **Harness** | Node daemon that connects to the agent's lick socket and runs the actual AI drivers (`echo`, `claude-code`), relaying spawn/send/output. | [`harness/`](harness/) | [`harness/README.md`](harness/README.md) |
-| **Client** | Compose Multiplatform app (desktop + Android). Logs into your ship over Eyre, browses devices/agents, runs sessions, manages tasks. | [`client/`](client/) | [`client/README.md`](client/README.md) |
+| **Harness** | Node daemon that connects to the agent's lick socket and runs the actual AI drivers (`echo`, `claude-code`), relaying spawn, send and output. | [`harness/`](harness/) | [`harness/README.md`](harness/README.md) |
+| **Client** | Compose Multiplatform app (desktop and Android). Logs into your ship over Eyre, browses devices and agents, runs sessions, manages tasks. | [`client/`](client/) | [`client/README.md`](client/README.md) |
+
+## Features
+
+- **Sessions** on any agent of any machine in the cluster, with permission prompts, images in a turn, slash commands, and model and mode switches. The desktop app opens sessions in panes and tabs.
+- **Task manager**: a synced task list whose host prompts each task's assignee on a timer until the task is done.
+- **Schedules**: a saved prompt fired into a project on a cadence (hourly, daily, every N hours or weekly). Each run is a fresh session. Schedules live on your own ship.
+- **Feature requests**: write a request now and run it later. Start puts it in its app's queue, and each app runs its queued requests one at a time, each in a fresh session.
+- **Fleet dispatch**: New Session suggests the machine and Claude account to use for a project. See [Fleet dispatch](#fleet-dispatch).
+- **Changes panel**: a read-only view of a session's commits and diffs, read from the host's checkout.
+- **Fleet update**: Update all updates every host's harness in turn. A single machine updates from its own screen. See [Remote update](harness/README.md#remote-update).
+- **Accounts**: each machine's Claude logins, usage windows and setup-token login.
+- **Session handoff** between machines or accounts, **cost caps** for Claude sessions, an optional **line-mode shell**, desk **backups**, and a **new project** scaffold. These are described in [`harness/README.md`](harness/README.md).
+- **Log limits**: a session keeps its newest 5000 log events, on the ship and in the app. A shell session keeps 200 on the ship. When the app trims a log, it keeps the slash menu, the session's usage total and its latest status.
+- **Forget sweep**: once a day the ship forgets finished sessions that have been idle for 30 days, with their logs.
+- **Keyboard shortcuts** on desktop, listed in [`client/README.md`](client/README.md#keyboard-shortcuts).
 
 ### Network architecture
 
@@ -52,12 +64,7 @@ flowchart TB
     k2 -.->|HTTPS| api
 ```
 
-The master ship aggregates every authorized device over **ames**, which routes
-through each ship's sponsor and punches through NAT, so devices need no public
-IP or port-forwarding. The client only ever speaks **Eyre** to one ship. On a
-device, the `%reins` agent reaches its local **harness** over a **lick** socket
-(`<pier>/.urb/dev/reins/reins.sock`), and the harness spawns the AI CLI under
-the selected account. Any ship can be both master and device at once.
+The master ship aggregates every authorized device over **ames**. Ames routes through each ship's sponsor and punches through NAT, so devices need no public IP or port-forwarding. The client only ever speaks **Eyre** to one ship. On a device, the `%reins` agent reaches its local **harness** over a **lick** socket at `<pier>/.urb/dev/reins/reins.sock`. The harness spawns the AI CLI under the selected account. Any ship can be both master and device at once.
 
 For the quick single-machine case it collapses to one line:
 
@@ -65,20 +72,21 @@ For the quick single-machine case it collapses to one line:
 client ──Eyre──▶ %reins agent ──lick──▶ harness ──▶ AI driver (claude-code / echo)
 ```
 
-A single ship can run everything (agent + harness on the same machine, client
-pointed at it). Multiple ships form a cluster: one is designated the **task
-host**, and a ship-side loop periodically prompts each task's assignee.
+A single ship can run everything, with agent and harness on the same machine and the client pointed at it. Multiple ships form a cluster. One is designated the **task host**, and a ship-side loop periodically prompts each task's assignee.
+
+## Security
+
+A ship you allow can start agents on your machines, and those agents run as your Unix user. Allowing a ship into the cluster therefore grants it full access to your user account on every machine whose harness it can reach. Allow only ships you own.
 
 ## Prerequisites
 
-- An Urbit ship (a fakezod is fine for dev) and its **pier** path.
-- **Node** (for the harness), see [`harness/README.md`](harness/README.md).
-- **JDK 25 + Android SDK** (for the client), see [`client/README.md`](client/README.md).
+- An Urbit ship and its **pier** path. A fakezod is fine for dev.
+- **Node** for the harness. See [`harness/README.md`](harness/README.md).
+- **JDK 25 and the Android SDK** for the client. See [`client/README.md`](client/README.md).
 
 ## Install the `%reins` agent on a ship
 
-The desk is self-contained. It carries its own `lib/` (`default-agent`,
-`dbug`, …) and `mar/` marks, so there's nothing to copy from `%base`.
+The desk is self-contained. It carries its own `lib/` (`default-agent`, `dbug`, and others) and `mar/` marks, so there is nothing to copy from `%base`.
 
 In the ship's **dojo**, create and mount the desk:
 
@@ -100,15 +108,11 @@ Back in the **dojo**, commit and install:
 |install our %reins
 ```
 
-`|commit` surfaces any build errors; a clean commit means it compiled. Repeat on
-every ship that should join the cluster. All of them run the same agent, and
-they authorize each other via the client's device list (or `:reins &reins-admin
-[%allow ~othership]`).
+`|commit` surfaces any build errors. A clean commit means it compiled. Repeat on every ship that should join the cluster. All of them run the same agent. They authorize each other through the client's device list, or with `:reins &reins-admin [%allow ~othership]`.
 
-> **Author's shortcut:** [`deploy.sh`](deploy.sh) automates the rsync + commit
-> (and optional `--install`) but is hardcoded to this repo's `~zod`/`~tyr`
-> fakezod piers and drives the dojo over **tmux** panes. Use the manual flow
-> above for any other ship; adapt `deploy.sh` if you want the shortcut.
+Updating a running ship's desk is covered in [`RELEASING.md`](RELEASING.md#deploying-the-desk).
+
+> **Author's shortcut:** [`deploy.sh`](deploy.sh) automates the rsync and commit, with an optional `--install`. It is hardcoded to this repo's `~zod` and `~tyr` fakezod piers and drives the dojo over **tmux** panes. Use the manual flow above for any other ship, or adapt `deploy.sh`.
 
 ### Run the agent tests
 
@@ -118,10 +122,11 @@ In the dojo, after a commit:
 -test /=reins=/tests ~
 ```
 
+[`TESTING.md`](TESTING.md) covers every suite.
+
 ## Start the harness
 
-Point the harness at the same pier so it finds the agent's lick socket
-(`<pier>/.urb/dev/reins/reins.sock`):
+Point the harness at the same pier so it finds the agent's lick socket (`<pier>/.urb/dev/reins/reins.sock`):
 
 ```
 cd harness
@@ -129,8 +134,7 @@ npm install
 REINS_PIER=<pier> npm start
 ```
 
-Drivers default to `echo,claude-code`. Full env vars, the systemd user unit, and
-driver details are in [`harness/README.md`](harness/README.md).
+Drivers default to `echo,claude-code`. Full env vars, the config file, the systemd user unit, and driver details are in [`harness/README.md`](harness/README.md).
 
 ## Run the client
 
@@ -142,33 +146,23 @@ JAVA_HOME=<full-jdk> ./gradlew :composeApp:run
 ANDROID_HOME=<sdk> ./gradlew :androidApp:assembleDebug
 ```
 
-Log in with your ship's URL and `+code`, then browse devices, start sessions, or
-open the task board. Login, usage, the task manager, and the live e2e tests are
-covered in [`client/README.md`](client/README.md).
+Log in with your ship's URL and `+code`, then browse devices, start sessions, or open the task board. Login, usage, the task manager, and the live e2e tests are covered in [`client/README.md`](client/README.md).
 
 ## Task manager
 
-The task host owns a list of action items, each with a **project**, an **item**,
-and an **assignee** (`device · agent · model`). The list syncs to every
-authorized ship over ames. On a global **tick** interval the host runs a behn
-loop that prompts each open task's assignee to work. Designate the host and arm
-the tick from the client's task board (the tick is an Urbit `@dr`, e.g. `~m30`).
+The task host owns a list of action items. Each has a **project**, an **item**, and an **assignee** (`device · agent · model`). The list syncs to every authorized ship over ames. On a global **tick** interval the host runs a behn loop that prompts each open task's assignee to work. Designate the host and arm the tick from the client's task board. The tick is an Urbit `@dr`, such as `~m30`.
 
-**Completion contract:** the first prompt tells the agent to output the exact
-token `%%reins-task-done%%` when the task is fully complete. The host watches
-the bound session's output (locally over lick, remotely via its session mirror)
-and flips the task to `done` (tearing the session down) the moment the token
-appears. Later ticks send a short status-check nudge rather than re-issuing the
-full instruction. Detection is a substring match, so an agent that *quotes* the
-token completes the task early; if that bites, the upgrade path is a structured
-report (MCP tool) instead of a token.
+**Completion contract:** the first prompt tells the agent the exact token to output when the task is fully complete. The host watches the bound session's output, locally over lick or remotely through its session mirror. It flips the task to `done` and tears the session down the moment the token appears. Later ticks send a short status-check nudge rather than re-issuing the full instruction. Detection is a substring match, so an agent that *quotes* the token completes the task early.
 
 ### Fleet dispatch
 
-Pick a project in **New Session** and reins suggests where to run it. The controller ship merges the reports that each machine's harness sends: free cores, load, memory and disk for the machines, and the usage windows of each Claude account. Machines that hold the project are ranked by free resources, with a clean and current checkout ahead of a dirty or behind one. Accounts are ranked by the usage they have left, and an account that is rate limited or has stale data sorts last. The top machine and account are preselected and you can change either. Hermes (OpenRouter) is a costly option that asks for a confirmation and respects a daily cap. When the project has a hoon-development fleet set, the harness claims and resets it for the session and releases it after. Setup is in [`harness/README.md`](harness/README.md).
+Pick a project in **New Session** and reins suggests where to run it. The controller ship merges the reports that each machine's harness sends. Those hold free cores, load, memory and disk for the machines, and the usage windows of each Claude account. Machines that hold the project are ranked by free resources, with a clean and current checkout ahead of a dirty or behind one. Accounts are ranked by the usage they have left, and an account that is rate limited or has stale data sorts last. The top machine and account are preselected and you can change either. Hermes (OpenRouter) is a costly option that asks for a confirmation and respects a daily cap. When the project has a hoon-development fleet set, the harness claims and resets it for the session and releases it after. Setup is in [`harness/README.md`](harness/README.md).
 
 ## Docs
 
-- Design spec: [`docs/superpowers/specs/2026-06-10-reins-design.md`](docs/superpowers/specs/2026-06-10-reins-design.md)
+- Releasing and deploying: [`RELEASING.md`](RELEASING.md)
+- Testing: [`TESTING.md`](TESTING.md)
+- Original design spec, historical: [`docs/superpowers/specs/2026-06-10-reins-design.md`](docs/superpowers/specs/2026-06-10-reins-design.md). It describes the state-2 era. The desk is now at state 15 and protocol 14.
 - Fleet dispatch spec: [`docs/superpowers/specs/2026-10-12-reins-fleet-dispatch-design.md`](docs/superpowers/specs/2026-10-12-reins-fleet-dispatch-design.md)
+- Later specs (turn images, desktop workspace, device provisioning, scheduled runs): [`docs/superpowers/specs/`](docs/superpowers/specs/)
 - Build plans (historical, detailed): [`docs/superpowers/plans/`](docs/superpowers/plans/)

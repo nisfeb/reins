@@ -1,20 +1,53 @@
 # reins client
 
-A Kotlin Compose Multiplatform app (Android + desktop JVM) for commanding the
-AI agents running across a reins cluster. Log into your ship, browse the
-devices it watches and their agents, then run conversational sessions —
-complete with permission dialogs — against any agent on any machine in the
-cluster.
+A Kotlin Compose Multiplatform app (Android and desktop JVM) for commanding the AI agents running across a reins cluster. Log into your ship, browse the machines it watches and their agents, then run conversational sessions against any agent on any machine in the cluster, with permission dialogs.
 
-It is the human-facing piece of [reins](../docs/superpowers/specs/2026-06-10-reins-design.md):
-client → Eyre → controller ship → ames → host ship → Lick → harness → agent.
+It is the human-facing piece of reins: client → Eyre → controller ship → ames → host ship → lick → harness → agent.
 
-The `composeApp` KMP module holds everything: shared Kotlin (`commonMain`)
-has the Urbit plumbing, wire shapes, API client, store, and all UI;
-`desktopMain` and `androidMain` only supply entry points and a platform
-session store. `androidApp` is a source-free Android application shell
-(applicationId, signing, ABI splits) around it, because AGP 9 doesn't allow
-`com.android.application` in a Kotlin Multiplatform module.
+The `composeApp` KMP module holds everything. Shared Kotlin (`commonMain`) has the Urbit plumbing, wire shapes, API client, store, and all UI. `desktopMain` and `androidMain` only supply entry points and a platform session store. `androidApp` is a source-free Android application shell around it, holding the applicationId, signing and ABI splits. It exists because AGP 9 does not allow `com.android.application` in a Kotlin Multiplatform module.
+
+## Features
+
+- Sessions on any agent of any machine, with permission prompts, images (paste with Ctrl+V or attach), slash commands, prompt history and model switches.
+- A desktop workspace of tabs and panes, with rebindable keyboard shortcuts.
+- Tasks, schedules and feature requests, each on its own screen.
+- New Session suggests a machine and account for a project (fleet dispatch).
+- The Changes panel, a read-only view of a session's commits and diffs.
+- Machines: each machine's agents, health and harness version. **Update harness** updates one machine, and **Update all** in the Machines menu updates every host's harness in turn.
+- Accounts: each machine's Claude logins and usage, and the setup-token login.
+- Harness settings (cost caps, backups, the line-mode shell), backups, session handoff and a new-project scaffold.
+- An update-needed banner when the ship's desk, a machine's desk or a harness speaks another protocol than `CLIENT_PROTOCOL`.
+- A once-a-day check for a newer release, which links to its GitHub page. See [`../RELEASING.md`](../RELEASING.md#the-in-app-update-check).
+- A session keeps its newest 5000 log events in the app. The ship keeps 5000 too, and 200 for a shell session. Once a day the ship forgets finished sessions idle for 30 days.
+
+## Keyboard shortcuts
+
+Desktop only. Ctrl means Ctrl or Cmd. The global shortcuts can be rebound in Settings → Keyboard, and these are their defaults.
+
+| Shortcut | Action |
+| --- | --- |
+| Ctrl+N | New session |
+| Ctrl+Shift+N | New project |
+| Ctrl+T | New tab |
+| Ctrl+W | Close pane (an empty tab closes the tab) |
+| Ctrl+] / Ctrl+[ | Next / previous pane |
+| Ctrl+Shift+] / Ctrl+Shift+[ | Next / previous tab |
+| Ctrl+J | Jump to the next session waiting on you |
+| Ctrl+L | Focus the composer |
+| Ctrl+F | Open search |
+| Ctrl+. | Stop the turn |
+| Ctrl+B | Show or hide the session list |
+
+These are fixed:
+
+| Shortcut | Action |
+| --- | --- |
+| Ctrl+1 to Ctrl+9 | Focus the Nth pane |
+| Shift+click a session | Open it in a new tab |
+| Enter / Shift+Enter | Send / new line, where Enter-to-send is on |
+| Up / Down at the composer's start or end | Walk the prompt history |
+| Alt+A / Alt+D | Allow / deny the pending permission prompt |
+| Ctrl+V with an image on the clipboard | Attach the image |
 
 ## Dev commands
 
@@ -25,12 +58,7 @@ cd client
 export ANDROID_HOME=/home/sneagan/Android/Sdk
 ```
 
-> **JDK note:** the build needs **JDK 25** (Gradle 9.8, Kotlin 2.4, AGP 9).
-> Temurin 25 is a full JDK, which the unit/UI tests and the
-> `:composeApp:run` desktop task need (a headless JDK lacks the X11 AWT
-> toolkit). Point `JAVA_HOME` at it (here `~/jdk-install/jdk-25`, a symlink to
-> the current Temurin 25; the build refuses anything older), and `REINS_UI_TEST_JDK` too if your
-> default `java` is a headless JDK.
+> **JDK note:** the build needs **JDK 25** (Gradle 9.8, Kotlin 2.4, AGP 9). Temurin 25 is a full JDK, which the unit and UI tests and the `:composeApp:run` desktop task need. A headless JDK lacks the X11 AWT toolkit. Point `JAVA_HOME` at it. Here that is `~/jdk-install/jdk-25`, a symlink to the current Temurin 25. The build refuses anything older. Set `REINS_UI_TEST_JDK` too if your default `java` is a headless JDK.
 
 | Task | Command |
 | --- | --- |
@@ -40,14 +68,15 @@ export ANDROID_HOME=/home/sneagan/Android/Sdk
 | Coverage gate (80% on client logic) | `./gradlew :composeApp:koverVerifyDesktop` (plain `koverVerify` also compiles Android and needs `ANDROID_HOME`) |
 | Build the Android debug APK | `./gradlew :androidApp:assembleDebug` |
 
-The UI smoke tests use Compose's desktop UI test runtime, so they need a
-display. On a headless box run them under a virtual framebuffer, e.g.
-`xvfb-run ./gradlew :composeApp:desktopTest`.
+The UI smoke tests use Compose's desktop UI test runtime, so they need a display. On a headless box run them under a virtual framebuffer, such as `xvfb-run ./gradlew :composeApp:desktopTest`.
+
+Release builds (signed APK, AppImage) are in [`../RELEASING.md`](../RELEASING.md).
 
 ### Live cluster e2e
 
-`LiveE2eTest` drives the whole stack against real ships and is gated off by
-default. It needs the harness running against the host ship (~tyr) first:
+`LiveE2eTest` drives the whole stack against real ships and is gated off unless `REINS_E2E=1`. The usual way to run it is `scripts/fleet-e2e.sh` on the `reins` fleet set, which sets everything up. See [`../TESTING.md`](../TESTING.md#ship-tests).
+
+To run it by hand against this machine's old ~zod/~tyr pair, start the harness against the host ship (~tyr) first:
 
 ```sh
 # 1. start the harness against ~tyr
@@ -56,12 +85,11 @@ REINS_PIER=/home/sneagan/software/tyr REINS_DRIVERS=echo npm start &
 
 # 2. run the gated e2e (logs into ~zod, drives an echo session on ~tyr)
 cd ../client
-REINS_E2E=1 REINS_ZOD_URL=http://localhost:8080 \
-  ./gradlew :composeApp:desktopTest --tests '*LiveE2eTest*'
+REINS_E2E=1 REINS_ZOD_URL=http://localhost:8081 \
+  ./gradlew :composeApp:desktopTest --tests '*LiveE2eTest.fullStackEchoSession'
 ```
 
-`REINS_ZOD_URL` overrides the controller ship's HTTP endpoint (default points
-at the dev fakezod). On this machine ~zod is `http://localhost:8080`.
+`REINS_ZOD_URL` is the logged-in ship's HTTP endpoint and `REINS_ZOD_CODE` its `+code`. `REINS_CONTROLLER` and `REINS_HOST` name the controller and host ships, with defaults `~zod` and `~tyr`. On this machine ~tyr is `http://localhost:8080` and ~zod is `http://localhost:8081`. The test's default URL is `http://localhost:8080` and its default code is the fakezod code, so set the URL, the code, or both for the ship you log in to.
 
 ## Android install
 
@@ -75,63 +103,32 @@ adb install androidApp/build/outputs/apk/debug/androidApp-universal-debug.apk
 
 ## Login
 
-On the login screen enter your **ship URL** and your **+code**. For the dev
-fakezod (~zod) on this machine:
+On the login screen enter your **ship URL** and your **+code**. The login screen starts at `http://localhost:8081`. For the dev fakezod (~zod) on this machine:
 
-- URL: `http://localhost:8080`
+- URL: `http://localhost:8081`
 - +code: `lidlut-tabwed-pillex-ridrup`
 
-(Get a real ship's code from its dojo with `+code`.)
+~tyr is at `http://localhost:8080`. Get a real ship's code from its dojo with `+code`.
 
 ## How to use
 
-Log in → **Devices** → add `~tyr` if it isn't already listed → tap it → pick the
-`echo` agent → start a new session (cwd defaults to `/tmp`) → chat, and answer
-the permission prompt when it appears.
+Log in → **Machines** → add `~tyr` if it is not already listed → tap it → pick the `echo` agent → start a new session (cwd defaults to `/tmp`) → chat, and answer the permission prompt when it appears.
 
 ## Task Manager
 
-A synced action-item list across the cluster. One designated **task-host** ship
-owns the canonical list; every authorized ship subscribes to its `/tasks` feed
-and routes mutations (add / mark-done / delete) to it as allow-gated pokes. The
-task-host runs a ship-side **behn loop** that, on a global **tick** interval,
-prompts each open task's assignee in one persistent reins session (start once,
-then a short status-check nudge each tick) until the task completes — which
-ends that session.
+A synced action-item list across the cluster. One designated **task-host** ship owns the canonical list. Every authorized ship subscribes to its `/tasks` feed and routes mutations (add, mark-done, delete) to it as allow-gated pokes. The task host runs a ship-side **behn loop** that prompts each open task's assignee on a global **tick** interval. It uses one persistent reins session per task, started once and then nudged with a short status check each tick, until the task completes. Completion ends that session.
 
-**Completion contract:** the first prompt instructs the agent to output the
-exact token `%%reins-task-done%%` when the work is finished. The host detects
-the token in the session's output and flips the task to `done` on its own; you
-can still mark done / cancel manually at any time. Substring detection means an
-agent that quotes the token completes the task early (the echo driver does this
-by design — the gated e2e below leans on it).
+**Completion contract:** the first prompt tells the agent the exact token to output when the work is finished. The host detects the token in the session's output and flips the task to `done` on its own. You can still mark done or cancel manually at any time. Substring detection means an agent that quotes the token completes the task early. The echo driver does this by design, and the gated e2e below leans on it.
 
-An **assignee** is `[device, agent, model]`: the device ship hosts the session,
-the agent is its agent-id, the model rides the session `opts`. So a task is just
-a session the loop drives for you.
+An **assignee** is `[device, agent, model]`. The device ship hosts the session, the agent is its agent id, and the model rides the session `opts`. A task is therefore a session the loop drives for you.
 
-**Tasks screen.** Log in → **Tasks**. The list is grouped by `project`; each row
-shows the item, its assignee (`device · agent · model`) and status, with
-mark-done / cancel / delete. The **Add** form takes a project, an item, assignee
-pickers (device dropdown from your devices, agent dropdown from that device's
-inventory, a model field) and a cwd (default `/tmp`). A small **task-host**
-control sets this ship or a peer as the host and an interval (`set-tick`, e.g.
-`~m30`; clear to disarm); it shows the current host + armed/disarmed from
-`/x/task-host`.
+**Tasks screen.** Log in → **Tasks**. The list is grouped by `project`. Each row shows the item, its assignee (`device · agent · model`) and status, with mark-done, cancel and delete. The **Add** form takes a project, an item, assignee pickers and a cwd (default `/tmp`). The pickers are a device dropdown from your devices, an agent dropdown from that device's inventory, and a model field. A small **task-host** control sets the host and an interval (`set-tick`, such as `~m30`, cleared to disarm). It shows the current host and whether the loop is armed, from `/x/task-host`.
 
-Under the hood: marks `reins-task-do` (mutations) and `reins-task-update`
-(facts); admin pokes `set-task-host` / `set-tick` on `reins-admin`; scries
-`/x/tasks` and `/x/task-host`; subscription `/tasks`.
+Under the hood: marks `reins-task-do` (mutations) and `reins-task-update` (facts), admin pokes `set-task-host` and `set-tick` on `reins-admin`, scries `/x/tasks` and `/x/task-host`, and subscription `/tasks`.
 
 ### Gated task-loop e2e
 
-`LiveE2eTest.taskLoopEcho` drives the whole single-ship task stack — `setTaskHost`
-→ `setTick("~s5")` → `addTask(... echo ...)` → poll until the loop binds a
-session and the echo harness echoes the wrapped prompt → poll until the task
-**self-completes** off the echoed `%%reins-task-done%%` token (no manual
-`markDone`) and the session is torn down → disarm. It is gated off by default
-and runs against the **logged-in ship**, which must be both the task host and the
-echo harness's ship:
+`LiveE2eTest.taskLoopEcho` drives the whole single-ship task stack. It sets the task host, arms the tick at `~s5` and adds an echo task. It polls until the loop binds a session and the echo harness echoes the wrapped prompt. Then it polls until the task **self-completes** off the echoed done token, with no manual `markDone`, and the session is torn down. Last it disarms. It is gated off by default and runs against the **logged-in ship**, which must be both the task host and the echo harness's ship:
 
 ```sh
 # 1. echo harness up against the host ship (here ~tyr's socket)
@@ -145,25 +142,17 @@ REINS_E2E=1 REINS_ZOD_URL=http://localhost:8080 REINS_ZOD_CODE=<+code> \
   ./gradlew :composeApp:desktopTest --tests '*LiveE2eTest.taskLoopEcho'
 ```
 
-`REINS_ZOD_URL` is the controller ship's HTTP endpoint and `REINS_ZOD_CODE`
-its login `+code` (defaults to the fakezod code). On this machine
-`http://localhost:8080` is `~tyr`, whose code you get from its dojo with
-`+code`.
+On this machine `http://localhost:8080` is `~tyr`. Get its code from its dojo with `+code`.
 
 ### Manual two-ship task mirror
 
-The cross-ship leg (ship A adds a task → ship B mirrors it over ames) needs reins
-installed on a **second** ship and is not automated here. To verify by hand:
+The cross-ship leg, where ship A adds a task and ship B mirrors it over ames, needs reins installed on a **second** ship and is not automated here. To verify by hand:
 
 1. Install `%reins` on both ships and start each one's echo harness.
-2. On each ship `allow` the other (Devices → add the peer, or poke `reins-admin`
-   `[%allow ~other]`).
-3. Pick one ship as host on **both**: `setTaskHost(~host)` (the host designates
-   itself; the peer subscribes to the host's `/tasks`).
-4. On the **non-host** ship, add a task; confirm it appears on the host (and
-   vice-versa) via the Tasks screen or `/x/tasks`. This is the same
-   subscribe/replay/fact-over-ames path the session feature already uses.
+2. On each ship, `allow` the other. Use Machines → add the peer, or poke `reins-admin` with `[%allow ~other]`.
+3. Pick one ship as host on **both** with `setTaskHost(~host)`. The host designates itself, and the peer subscribes to the host's `/tasks`.
+4. On the **non-host** ship, add a task. Confirm it appears on the host, and the reverse, through the Tasks screen or `/x/tasks`. This is the same subscribe, replay and fact-over-ames path the session feature already uses.
 
 ## More
 
-Full design and protocol: [`../docs/superpowers/specs/2026-06-10-reins-design.md`](../docs/superpowers/specs/2026-06-10-reins-design.md).
+The original design and protocol spec is [`../docs/superpowers/specs/2026-06-10-reins-design.md`](../docs/superpowers/specs/2026-06-10-reins-design.md). It is historical. It describes the state-2 era, and the desk is now at state 15 and protocol 14.
