@@ -32,11 +32,14 @@ test('newt frame round-trip', () => {
 
 test('perf smoke: 200KB string cord round-trips through frame/deframe in under 2s', () => {
   const big = 'reins perf smoke '.repeat(12_000).slice(0, 200_000);   // 200KB
-  const t0 = performance.now();
+  // CPU time, not wall time: a loaded machine (parallel runs) slows the
+  // clock, not the work; a quadratic codec still blows the bound
+  const t0 = process.cpuUsage();
   const cord = stringToCord(big);
   const buf = frame([stringToCord('reins'), cord]);
   const got = deframe(buf);
-  const elapsed = performance.now() - t0;
+  const used = process.cpuUsage(t0);
+  const elapsed = (used.user + used.system) / 1000;
   assert.ok(got !== null);
   const [, out] = got.noun as [bigint, bigint];
   assert.equal(cordToString(out), big);

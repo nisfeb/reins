@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { FakeShip } from './fake-ship.js';
+import { waitFor } from './wait.js';
 import { Harness } from '../src/harness.js';
 import { EchoDriver } from '../src/drivers/echo.js';
 import type { Driver } from '../src/driver.js';
@@ -16,12 +17,16 @@ async function setup() {
   await ship.listen();
   const harness = new Harness(ship.sockPath, [new EchoDriver()], { reconnectMs: 50 });
   await harness.start();
-  await sleep(150);
+  await hello(ship);
   return { ship, harness };
 }
 function events(ship: FakeShip): any[] {
   return ship.received.filter((m: any) => 'event' in m).map((m: any) => m.event);
 }
+const hello = (ship: FakeShip) => waitFor(() => events(ship).some(e => e.type === 'hello'), 5_000, 'hello');
+const has = (ship: FakeShip, f: (e: any) => boolean, what?: string) => waitFor(() => events(ship).some(f), 5_000, what);
+const running = (ship: FakeShip, key = sid.key) => has(ship, e => e.type === 'status' && e.status === 'running' && e.sid.key === key, `${key} running`);
+const errored = (ship: FakeShip, reqId: string) => has(ship, e => e.type === 'error' && e.reqId === reqId, `error ${reqId}`);
 
 test('sends hello with echo inventory on connect', async () => {
   const { ship, harness } = await setup();
@@ -37,15 +42,11 @@ test('sends hello with echo inventory on connect', async () => {
 test('start → status running; send → output; kill → killed and removed from live', async () => {
   const { ship, harness } = await setup();
   ship.sendReq('r1', { action: 'start', sid, agentId: 'echo', cwd: '/tmp', opts: '{}' });
-  await sleep(100);
+  await running(ship);
   ship.sendReq('r2', { action: 'send', sid, text: 'yo' });
-  await sleep(100);
-  const evs = events(ship);
-  assert.ok(evs.some(e => e.type === 'status' && e.status === 'running' && e.sid.key === '0v9'));
-  assert.ok(evs.some(e => e.type === 'output' && e.content.includes('echo: yo')));
+  await has(ship, e => e.type === 'output' && e.content.includes('echo: yo'));
   ship.sendReq('r3', { action: 'kill', sid });
-  await sleep(100);
-  assert.ok(events(ship).some(e => e.type === 'status' && e.status === 'killed'));
+  await has(ship, e => e.type === 'status' && e.status === 'killed');
   assert.deepEqual(harness.liveSids(), []);
   await harness.stop(); await ship.close();
 });
@@ -54,11 +55,11 @@ test('unknown agentId / unknown sid / duplicate start → error events', async (
   const { ship, harness } = await setup();
   ship.sendReq('rA', { action: 'start', sid, agentId: 'nope', cwd: '', opts: '{}' });
   ship.sendReq('rB', { action: 'send', sid: { controller: '~zod', key: '0v77' }, text: 'x' });
-  await sleep(100);
+  await errored(ship, 'rA'); await errored(ship, 'rB');
   ship.sendReq('rC', { action: 'start', sid, agentId: 'echo', cwd: '/tmp', opts: '{}' });
-  await sleep(100);
+  await running(ship);
   ship.sendReq('rD', { action: 'start', sid, agentId: 'echo', cwd: '/tmp', opts: '{}' });  // same sid again
-  await sleep(100);
+  await errored(ship, 'rD');
   const errs = events(ship).filter(e => e.type === 'error');
   assert.ok(errs.some(e => e.reqId === 'rA'));
   assert.ok(errs.some(e => e.reqId === 'rB'));
@@ -80,30 +81,28 @@ test('driver start() throw → error event; daemon answers the next request', as
   };
   const harness = new Harness(ship.sockPath, [new EchoDriver(), bad], { reconnectMs: 50 });
   await harness.start();
-  await sleep(150);
+  await hello(ship);
   ship.sendReq('rX', { action: 'start', sid, agentId: 'bad', cwd: '', opts: '{}' });
-  await sleep(100);
+  await errored(ship, 'rX');
   assert.ok(events(ship).some(e => e.type === 'error' && e.reqId === 'rX' && e.sid?.key === sid.key));
   // daemon still alive: a subsequent request is served
   ship.sendReq('rY', { action: 'start', sid, agentId: 'echo', cwd: '/tmp', opts: '{}' });
-  await sleep(100);
-  assert.ok(events(ship).some(e => e.type === 'status' && e.status === 'running' && e.sid.key === '0v9'));
+  await running(ship);
   await harness.stop(); await ship.close();
 });
 
 test('permission relay e2e: request fields reach the ship; verdict relays back', async () => {
   const { ship, harness } = await setup();
   ship.sendReq('r1', { action: 'start', sid, agentId: 'echo', cwd: '/tmp', opts: '{}' });
-  await sleep(100);
+  await running(ship);
   ship.sendReq('r2', { action: 'send', sid, text: 'please permit this' });
-  await sleep(100);
+  await has(ship, e => e.type === 'permission-request');
   const perm = events(ship).find(e => e.type === 'permission-request');
   assert.deepEqual(perm, {
     type: 'permission-request', sid, reqId: 'perm-1', tool: 'dangerous-tool', input: '{"arg":1}',
   });
   ship.sendReq('r3', { action: 'permission', sid, reqId: 'perm-1', verdict: 'allow' });
-  await sleep(100);
-  assert.ok(events(ship).some(e => e.type === 'output' && e.content.includes('permission allow received')));
+  await has(ship, e => e.type === 'output' && e.content.includes('permission allow received'));
   await harness.stop(); await ship.close();
 });
 
@@ -118,11 +117,11 @@ test('turn end in a git cwd reports git state on a status event (F2)', async () 
   const { ship, harness } = await setup();
   try {
     ship.sendReq('r1', { action: 'start', sid, agentId: 'echo', cwd: dir, opts: '{}' });
-    await sleep(150);                      // let recordGitStart snapshot HEAD
+    await waitFor(() => harness.gitStartOf(sid), 5_000, 'the start snapshot');
     // dirty the tree, then end a turn: the git status event should carry it
     writeFileSync(join(dir, 'b.txt'), 'two\n');
     ship.sendReq('r2', { action: 'send', sid, text: 'yo' });
-    await sleep(200);
+    await has(ship, e => e.type === 'status' && e.detail === 'git' && e.git, 'the git status');
     const git = events(ship).find(e => e.type === 'status' && e.detail === 'git' && e.git);
     assert.ok(git, 'a status event carries the git field');
     assert.equal(git.git.branch, 'main');
@@ -142,9 +141,10 @@ test('turn end in a non-git cwd emits no git status event (F2)', async () => {
   const { ship, harness } = await setup();
   try {
     ship.sendReq('r1', { action: 'start', sid, agentId: 'echo', cwd: dir, opts: '{}' });
-    await sleep(100);
+    await running(ship);
     ship.sendReq('r2', { action: 'send', sid, text: 'yo' });
-    await sleep(200);
+    await has(ship, e => e.type === 'status' && e.detail === 'turn done');
+    await sleep(200);   // a git report would follow the turn's end
     assert.ok(!events(ship).some(e => e.type === 'status' && e.detail === 'git'),
       'no git status event for a non-git cwd');
     // the ordinary turn-end status still goes out
@@ -158,9 +158,9 @@ test('turn end in a non-git cwd emits no git status event (F2)', async () => {
 test('hello after reconnect lists live sessions', async () => {
   const { ship, harness } = await setup();
   ship.sendReq('r1', { action: 'start', sid, agentId: 'echo', cwd: '/tmp', opts: '{}' });
-  await sleep(100);
+  await waitFor(() => harness.liveSids().length === 1);
   ship.dropConnection();
-  await sleep(300);                       // client reconnects
+  await waitFor(() => events(ship).filter(e => e.type === 'hello').length >= 2, 5_000, 'a second hello');   // client reconnects
   const hellos = events(ship).filter(e => e.type === 'hello');
   assert.ok(hellos.length >= 2);
   assert.deepEqual(hellos.at(-1).live, [sid]);
@@ -190,9 +190,9 @@ test('a login request stores the account token (0600) and reports a login result
   await ship.listen();
   const harness = new Harness(ship.sockPath, [new EchoDriver()], { reconnectMs: 50, cfg, cfgPath, loginFn: fakeLogin(true) });
   await harness.start();
-  await sleep(150);
+  await hello(ship);
   ship.sendReq('r1', { action: 'login', account: 'work', token: '  sk-ant-oat-secret\n' } as any);
-  await sleep(150);
+  await has(ship, e => e.type === 'report' && e.kind === 'login');
   // the token landed in account-tokens.json beside harness.json
   assert.deepEqual(loadTokens(join(cfgDir, 'account-tokens.json')), { work: 'sk-ant-oat-secret' });
   // a login report came back, naming the account, with the verdict
@@ -215,9 +215,9 @@ test('a login token with a control character inside is refused before any check,
   const loginFn = async (account: string) => { checked++; return { account, loggedIn: true, detail: 'logged in' }; };
   const harness = new Harness(ship.sockPath, [new EchoDriver()], { reconnectMs: 50, cfg, cfgPath, loginFn });
   await harness.start();
-  await sleep(150);
+  await hello(ship);
   ship.sendReq('r1', { action: 'login', account: 'work', token: 'FAKEabc\rdef\n' } as any);
-  await sleep(150);
+  await has(ship, e => e.type === 'report' && e.kind === 'login');
   const rep = events(ship).find(e => e.type === 'report' && e.kind === 'login');
   assert.ok(rep);
   assert.equal(rep.body.loggedIn, false);
@@ -239,9 +239,9 @@ test('a login for an unknown account reports logged out and stores nothing', asy
   // loginFn would never be reached for an unknown account; still inject it
   const harness = new Harness(ship.sockPath, [new EchoDriver()], { reconnectMs: 50, cfg, cfgPath, loginFn: fakeLogin(true) });
   await harness.start();
-  await sleep(150);
+  await hello(ship);
   ship.sendReq('r1', { action: 'login', account: 'ghost', token: 'sk' } as any);
-  await sleep(150);
+  await has(ship, e => e.type === 'report' && e.kind === 'login');
   const rep = events(ship).find(e => e.type === 'report' && e.kind === 'login');
   assert.ok(rep);
   assert.equal(rep.body.loggedIn, false);
@@ -257,17 +257,16 @@ test('a project with a fleet set gets a claim, a note, and a release', async () 
   await ship.listen();
   const harness = new Harness(ship.sockPath, [new EchoDriver()], { reconnectMs: 50, cfg });
   await harness.start();
-  await sleep(150);
+  await hello(ship);
   ship.sendReq('r1', { action: 'start', sid, agentId: 'echo', cwd: '/tmp', opts: '{"project":"personal/reins"}' });
   ship.sendReq('r2', { action: 'send', sid, text: 'yo' });
-  await sleep(300);
+  await has(ship, e => e.type === 'output' && e.content.includes('echo: yo'), 'the echo');
   const outs = events(ship).filter(e => e.type === 'output').map(e => e.content);
   const note = outs.findIndex(c => c.includes('fleet set reins:'));
   const echo = outs.findIndex(c => c.includes('echo: yo'));
   assert.ok(note >= 0 && echo > note);
   ship.sendReq('r3', { action: 'kill', sid });
-  await sleep(150);
-  assert.equal(s.log().at(-1), 'release reins');
+  await waitFor(() => s.log().at(-1) === 'release reins', 5_000, 'the release');
   delete process.env.FLEET_HOME;
   await harness.stop(); await ship.close();
 });
@@ -280,7 +279,7 @@ async function fleetSetup(drivers: Driver[], o: Parameters<typeof stub>[0] = {})
   await ship.listen();
   const harness = new Harness(ship.sockPath, drivers, { reconnectMs: 50, cfg, pier: '/piers/zod' });
   await harness.start();
-  await sleep(150);
+  await hello(ship);
   return { s, ship, harness, done: async () => { delete process.env.FLEET_HOME; await harness.stop(); await ship.close(); } };
 }
 const fleetStart = { action: 'start', sid, agentId: 'echo', cwd: '/tmp', opts: '{"project":"personal/reins"}' };
@@ -304,7 +303,7 @@ test('driver gets FLEET_WHO and the fleet note as preamble', async () => {
   const r = recorder();
   const f = await fleetSetup([r.d]);
   f.ship.sendReq('r1', fleetStart);
-  await sleep(200);
+  await waitFor(() => r.seen.length > 0, 5_000, 'the start');
   assert.equal(r.seen[0].env.FLEET_WHO, 'reins-zod-9');
   assert.match(r.seen[0].preamble, /fleet set reins:/);
   await f.done();
@@ -314,7 +313,7 @@ test('a busy set still starts the session with the busy note and no release', as
   const r = recorder();
   const f = await fleetSetup([r.d], { busy: true });
   f.ship.sendReq('r1', fleetStart);
-  await sleep(200);
+  await waitFor(() => r.seen.length > 0 && events(f.ship).some(e => e.type === 'output'), 5_000, 'the start');
   const outs = events(f.ship).filter(e => e.type === 'output').map(e => e.content);
   assert.match(outs[0], /busy/);
   assert.deepEqual(r.seen[0].env, {});
@@ -326,10 +325,8 @@ test('kill while prepare runs releases the claim afterwards, never starting the 
   const r = recorder();
   const f = await fleetSetup([r.d], { claimDelay: 0.3 });
   f.ship.sendReq('r1', fleetStart);
-  await sleep(50);
-  f.ship.sendReq('r2', { action: 'kill', sid });
-  await sleep(700);
-  assert.equal(f.s.log().at(-1), 'release reins');
+  f.ship.sendReq('r2', { action: 'kill', sid });   // after the start, while its claim is prepared
+  await waitFor(() => f.s.log().at(-1) === 'release reins', 5_000, 'the release');
   assert.equal(r.seen.length, 0);
   await f.done();
 });
@@ -355,9 +352,8 @@ test('a driver whose start throws fails the session and releases the claim', asy
     start: () => { throw new Error('kaboom'); } };
   const f = await fleetSetup([d]);
   f.ship.sendReq('r1', fleetStart);
-  await sleep(300);
-  assert.ok(events(f.ship).some(e => e.type === 'status' && e.status === 'failed'));
-  assert.equal(f.s.log().at(-1), 'release reins');
+  await has(f.ship, e => e.type === 'status' && e.status === 'failed');
+  await waitFor(() => f.s.log().at(-1) === 'release reins', 5_000, 'the release');
   await f.done();
 });
 
@@ -365,7 +361,8 @@ test('two terminal statuses release once', async () => {
   const r = recorder(ev => { ev.emit('status', { status: 'done', detail: '' }); ev.emit('status', { status: 'killed', detail: '' }); });
   const f = await fleetSetup([r.d]);
   f.ship.sendReq('r1', fleetStart);
-  await sleep(300);
+  await waitFor(() => f.s.log().some(l => l.startsWith('release')), 5_000, 'the release');
+  await sleep(200);   // no second one follows
   assert.equal(f.s.log().filter(l => l.startsWith('release')).length, 1);
   await f.done();
 });
@@ -373,8 +370,7 @@ test('two terminal statuses release once', async () => {
 test('non-object opts JSON is treated as empty', async () => {
   const f = await fleetSetup([new EchoDriver()]);
   f.ship.sendReq('r1', { ...fleetStart, opts: 'null' });
-  await sleep(150);
-  assert.ok(events(f.ship).some(e => e.type === 'status' && e.status === 'running'));
+  await has(f.ship, e => e.type === 'status' && e.status === 'running');
   await f.done();
 });
 
@@ -390,17 +386,16 @@ test('mode → setMode on the session; no setMode → a note; unknown sid → er
   };
   const harness = new Harness(ship.sockPath, [new EchoDriver(), moded], { reconnectMs: 50 });
   await harness.start();
-  await sleep(150);
+  await hello(ship);
   const other = { controller: '~zod', key: '0v10' };
   ship.sendReq('m1', { action: 'start', sid, agentId: 'moded', cwd: '/tmp', opts: '{}' });
   ship.sendReq('m2', { action: 'start', sid: other, agentId: 'echo', cwd: '/tmp', opts: '{}' });
-  await sleep(100);
+  await waitFor(() => harness.liveSids().length === 2);
   ship.sendReq('m3', { action: 'mode', sid, mode: 'plan' });
-  await sleep(100);
+  await waitFor(() => modes.length > 0);
   assert.deepEqual(modes, ['plan']);
   ship.sendReq('m4', { action: 'mode', sid: { controller: '~zod', key: '0v77' }, mode: 'plan' });
-  await sleep(100);
-  assert.ok(events(ship).some(e => e.type === 'error' && e.reqId === 'm4'));
+  await errored(ship, 'm4');
   await harness.stop(); await ship.close();
 
   // a session without setMode: the harness answers with a note
@@ -413,13 +408,12 @@ test('mode → setMode on the session; no setMode → a note; unknown sid → er
   };
   const h2 = new Harness(ship2.sockPath, [plain], { reconnectMs: 50 });
   await h2.start();
-  await sleep(150);
+  await hello(ship2);
   ship2.sendReq('p1', { action: 'start', sid, agentId: 'plain', cwd: '/tmp', opts: '{}' });
-  await sleep(100);
+  await waitFor(() => h2.liveSids().length === 1);
   ship2.sendReq('p2', { action: 'mode', sid, mode: 'auto' });
-  await sleep(100);
-  assert.ok(events(ship2).some(e => e.type === 'output' && e.sid.key === '0v9'
-    && e.content === JSON.stringify({ text: 'this agent has no permission modes' })));
+  await has(ship2, e => e.type === 'output' && e.sid.key === '0v9'
+    && e.content === JSON.stringify({ text: 'this agent has no permission modes' }));
   await h2.stop(); await ship2.close();
 });
 
@@ -440,20 +434,19 @@ test('model (protocol 13) → setModel on the session, no user turn; no setModel
   };
   const harness = new Harness(ship.sockPath, [modeled, plain], { reconnectMs: 50 });
   await harness.start();
-  await sleep(150);
+  await hello(ship);
   const other = { controller: '~zod', key: '0v11' };
   ship.sendReq('s1', { action: 'start', sid, agentId: 'modeled', cwd: '/tmp', opts: '{}' });
   ship.sendReq('s2', { action: 'start', sid: other, agentId: 'plain', cwd: '/tmp', opts: '{}' });
-  await sleep(100);
+  await waitFor(() => harness.liveSids().length === 2);
   ship.sendReq('m1', { action: 'model', sid, model: 'opus' });
-  await sleep(100);
+  await waitFor(() => models.length > 0);
   assert.deepEqual(models, ['opus']);
   assert.deepEqual(sent, []);   // a switch, not a turn
   ship.sendReq('m2', { action: 'model', sid: other, model: 'opus' });
   ship.sendReq('m3', { action: 'model', sid: { controller: '~zod', key: '0v77' }, model: 'opus' });
-  await sleep(100);
-  assert.ok(events(ship).some(e => e.type === 'output' && e.sid.key === '0v11' && e.content.includes('model')));
-  assert.ok(events(ship).some(e => e.type === 'error' && e.reqId === 'm3'));
+  await has(ship, e => e.type === 'output' && e.sid.key === '0v11' && e.content.includes('model'));
+  await errored(ship, 'm3');
   await harness.stop(); await ship.close();
 });
 
@@ -471,15 +464,15 @@ test('a "/model x" turn switches the model; without setModel it gets a note', as
   };
   const harness = new Harness(ship.sockPath, [modelled], { reconnectMs: 50 });
   await harness.start();
-  await sleep(150);
+  await hello(ship);
   const other = { controller: '~zod', key: '0v10' };
   ship.sendReq('a', { action: 'start', sid, agentId: 'modelled', cwd: '/tmp', opts: '{}' });
   ship.sendReq('b', { action: 'start', sid: other, agentId: 'plain', cwd: '/tmp', opts: '{}' });
-  await sleep(100);
+  await waitFor(() => harness.liveSids().length === 2);
   ship.sendReq('c', { action: 'send', sid, text: '/model sonnet' });
   ship.sendReq('d', { action: 'send', sid, text: '/models are cool' });
   ship.sendReq('e', { action: 'send', sid: other, text: '/model opus' });
-  await sleep(100);
+  await has(ship, e => e.type === 'output' && e.sid.key === '0v10');
   assert.deepEqual(models, ['sonnet']);
   assert.deepEqual(sent, ['/models are cool']);
   assert.ok(events(ship).some(e => e.type === 'output' && e.sid.key === '0v10'
@@ -494,11 +487,10 @@ test('a fleet session passes /model through, even before the driver session exis
       setModel: (m: string) => { models.push(m); } }) };
   const f = await fleetSetup([d], { claimDelay: 0.3 });
   f.ship.sendReq('r1', fleetStart);
-  await sleep(50);
   f.ship.sendReq('r2', { action: 'send', sid, text: '/model haiku' });   // prepare still running
-  await sleep(600);
+  await waitFor(() => models.length === 1, 5_000, 'the queued switch');
   f.ship.sendReq('r3', { action: 'send', sid, text: '/model opus' });
-  await sleep(100);
+  await waitFor(() => models.length === 2);
   assert.deepEqual(models, ['haiku', 'opus']);
   await f.done();
 });
@@ -513,12 +505,13 @@ test('/model takes only known aliases or claude-* ids, trimmed; others get a not
       setModel: (m: string) => { models.push(m); } }) };
   const harness = new Harness(ship.sockPath, [d], { reconnectMs: 50 });
   await harness.start();
-  await sleep(150);
+  await hello(ship);
   ship.sendReq('a', { action: 'start', sid, agentId: 'm', cwd: '/tmp', opts: '{}' });
-  await sleep(100);
+  await waitFor(() => harness.liveSids().length === 1);
   for (const [i, t] of ['  /model sonnet ', '/model claude-opus-4-1-20250805', '/model default',
     '/model gpt-5', '/model ../../etc'].entries()) ship.sendReq(`s${i}`, { action: 'send', sid, text: t });
-  await sleep(150);
+  await waitFor(() => models.length === 3
+    && events(ship).filter(e => e.type === 'output' && e.content.includes('unknown model')).length === 2);
   assert.deepEqual(models, ['sonnet', 'claude-opus-4-1-20250805', 'default']);
   assert.deepEqual(sent, []);
   const notes = events(ship).filter(e => e.type === 'output' && e.content.includes('unknown model'));
@@ -537,16 +530,16 @@ test('"/override-cap" goes to the session, and a fresh inventory goes out on req
       overrideCap: () => { overrides++; } }) };
   const harness = new Harness(ship.sockPath, [d], { reconnectMs: 50 });
   await harness.start();
-  await sleep(150);
+  await hello(ship);
   ship.sendReq('a', { action: 'start', sid, agentId: 'm', cwd: '/tmp', opts: '{}' });
-  await sleep(50);
+  await waitFor(() => harness.liveSids().length === 1);
   ship.sendReq('b', { action: 'send', sid, text: '  /override-cap ' });
-  await sleep(50);
+  await waitFor(() => overrides > 0);
   assert.equal(overrides, 1);
   assert.deepEqual(sent, []);
   meta = '{"caps":2}';
   await harness.refreshInventory();
-  await sleep(50);
+  await has(ship, e => e.type === 'inventory');
   const inv = events(ship).filter(e => e.type === 'inventory').at(-1);
   assert.equal(inv.agents[0].meta, '{"caps":2}');
   await harness.stop(); await ship.close();
@@ -567,33 +560,40 @@ test('ending a session removes the clean merged worktrees made while it ran', as
 
   const ship = new FakeShip();
   await ship.listen();
-  const harness = new Harness(ship.sockPath, [new EchoDriver()], { reconnectMs: 50, worktrees: { cwds: () => [] } });
+  // counts the worktree lists done: one at each start, one at each reap
+  const { runFile } = await import('../src/reports.js');
+  let listed = 0;
+  const run: typeof runFile = async (cmd, args, o) => {
+    const r = await runFile(cmd, args, o);
+    if (args.includes('worktree') && args.includes('list')) listed++;
+    return r;
+  };
+  const harness = new Harness(ship.sockPath, [new EchoDriver()], { reconnectMs: 50, worktrees: { cwds: () => [], run } });
   await harness.start();
-  await sleep(150);
+  await hello(ship);
   ship.sendReq('r1', { action: 'start', sid, agentId: 'echo', cwd: main, opts: '{}' });
-  await sleep(200);
+  await waitFor(() => listed === 1, 5_000, 'the start list');
   const made = join(base, 'made');
   git(main, 'worktree', 'add', '-q', '-b', 'made', made);
   ship.sendReq('r2', { action: 'kill', sid });
-  for (let i = 0; i < 40 && existsSync(made); i++) await sleep(50);
-  assert.equal(existsSync(made), false);
+  await waitFor(() => !existsSync(made), 5_000, 'the reap');
   assert.ok(existsSync(there));
 
   // two sessions in the repo: ending the first keeps what the second,
   // started later, may have made; ending the second then takes it
   const one = { controller: '~zod', key: '0vwt1' }, two = { controller: '~zod', key: '0vwt2' };
   ship.sendReq('r3', { action: 'start', sid: one, agentId: 'echo', cwd: main, opts: '{}' });
-  await sleep(200);
+  await waitFor(() => listed === 3, 5_000, 'the first start list');
   ship.sendReq('r4', { action: 'start', sid: two, agentId: 'echo', cwd: main, opts: '{}' });
-  await sleep(200);
+  await waitFor(() => listed === 4, 5_000, 'the second start list');
   const theirs = join(base, 'theirs');
   git(main, 'worktree', 'add', '-q', '-b', 'theirs', theirs);
   ship.sendReq('r5', { action: 'kill', sid: one });
-  await sleep(500);
+  await waitFor(() => listed === 5, 5_000, 'the first reap');
+  await sleep(100);   // the reap decides with no more git
   assert.ok(existsSync(theirs));
   ship.sendReq('r6', { action: 'kill', sid: two });
-  for (let i = 0; i < 40 && existsSync(theirs); i++) await sleep(50);
-  assert.equal(existsSync(theirs), false);
+  await waitFor(() => !existsSync(theirs), 5_000, 'the second reap');
   assert.ok(existsSync(there));
   await harness.stop(); await ship.close();
 });
@@ -610,28 +610,29 @@ test('session ends rescan projects once, and only for agents; a pseudo-agent get
   await ship.listen();
   const harness = new Harness(ship.sockPath, [new EchoDriver(), new ChangesDriver()], { reconnectMs: 50, projectsSoonMs: 100 });
   await harness.start();
-  await sleep(150);
+  await hello(ship);
   const projects = () => events(ship).filter(e => e.type === 'report' && e.kind === 'projects').length;
+  await waitFor(() => projects() > 0, 10_000, 'the first projects report');   // the hello's own
   const before = projects();
   // a changes look that waits on nothing: no turns, no git start, and its end rescans nothing
   const look = { controller: '~zod', key: '0vlook' };
   ship.sendReq('r1', { action: 'start', sid: look, agentId: 'changes', cwd: repo, opts: JSON.stringify({ action: 'list', count: 1 }) });
-  await sleep(300);
+  await has(ship, e => e.type === 'status' && e.sid.key === look.key && e.status === 'done', 'the look');
+  await sleep(250);   // past projectsSoonMs: no rescan came
   assert.equal(harness.gitStartOf(look), undefined);
   assert.equal(projects(), before);
   // three agents ending together: one rescan
   const keys = ['0va', '0vb', '0vc'].map(key => ({ controller: '~zod', key }));
   keys.forEach((k, i) => ship.sendReq(`s${i}`, { action: 'start', sid: k, agentId: 'echo', cwd: repo, opts: '{}' }));
-  await sleep(150);
-  assert.ok(harness.gitStartOf(keys[0]));
+  await waitFor(() => keys.every(k => harness.gitStartOf(k)), 5_000, 'the start snapshots');
   keys.forEach((k, i) => ship.sendReq(`k${i}`, { action: 'kill', sid: k }));
-  await sleep(400);
+  await waitFor(() => projects() > before, 10_000, 'the rescan');
+  await sleep(250);   // past projectsSoonMs: no second one
   assert.equal(projects(), before + 1);
   await harness.stop(); await ship.close();
 });
 
 test('a git report that lands after its session ended is dropped, not sent as running', async () => {
-  const { waitFor } = await import('./wait.js');
   let release!: () => void;
   const gate = new Promise<void>(r => { release = r; });
   const asked: string[] = [];
@@ -666,7 +667,6 @@ test('a git report that lands after its session ended is dropped, not sent as ru
 });
 
 test('a login stored beside a custom harness.json is the token sessions and login checks read', async () => {
-  const { waitFor } = await import('./wait.js');
   const { ClaudeCodeDriver } = await import('../src/drivers/claude-code.js');
   const { tokensBeside, tokenPath } = await import('../src/tokens.js');
   const cfgDir = mkdtempSync(join(tmpdir(), 'reins-h-tokpath-'));
@@ -692,7 +692,6 @@ test('a login stored beside a custom harness.json is the token sessions and logi
 });
 
 test('a request that does not parse is answered with an error naming its session', async () => {
-  const { waitFor } = await import('./wait.js');
   const { ship, harness } = await setup();
   try {
     ship.sendReq('bad1', { action: 'model', sid, model: 'claude-' + 'a'.repeat(80) });

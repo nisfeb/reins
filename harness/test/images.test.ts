@@ -3,7 +3,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { fileURLToPath } from 'node:url';
-import { setTimeout as sleep } from 'node:timers/promises';
 import { decodeMessage } from '../src/envelope.js';
 import { frame, stringToCord } from '../src/jamcue.js';
 import { EchoDriver } from '../src/drivers/echo.js';
@@ -12,6 +11,7 @@ import { HermesDriver } from '../src/drivers/hermes.js';
 import { DeferredSession } from '../src/deferred.js';
 import { FakeShip } from './fake-ship.js';
 import { Harness } from '../src/harness.js';
+import { waitFor } from './wait.js';
 
 const sid = { controller: '~zod', key: '0v1' };
 const png = { mime: 'image/png', data: 'iVBORw0KGgo=' };
@@ -58,7 +58,7 @@ test('claude code gets base64 image blocks after the text block', async () => {
   try {
     s.send('see', [png]);
     s.send('again');
-    await sleep(30);
+    await waitFor(() => msgs.length >= 2);
     assert.deepEqual(msgs[0].message.content, [
       { type: 'text', text: 'PRE\n\nsee' },
       { type: 'image', source: { type: 'base64', media_type: 'image/png', data: png.data } },
@@ -75,7 +75,7 @@ test('hermes sends ACP image blocks after the text block', async () => {
   s.events.on('output', (e: any) => outs.push(JSON.parse(e.content).text));
   try {
     s.send('pic', [jpg, png]);
-    await sleep(400);
+    await waitFor(() => outs.length > 0, 10_000, 'the turn');
     assert.deepEqual(outs, ['hello pic [image image/jpeg /9j/4AAQ] [image image/png iVBORw0KGgo=]']);
   } finally { s.kill(); }
 });
@@ -97,15 +97,14 @@ test('harness passes images from the ship to the session', async () => {
   await ship.listen();
   const harness = new Harness(ship.sockPath, [new EchoDriver()], { reconnectMs: 50 });
   try {
+    const evs = () => ship.received.filter((m: any) => 'event' in m).map((m: any) => m.event);
     await harness.start();
-    await sleep(150);
+    await waitFor(() => evs().some((e: any) => e.type === 'hello'));
     const s9 = { controller: '~zod', key: '0v9' };
     ship.sendReq('r1', { action: 'start', sid: s9, agentId: 'echo', cwd: '/tmp', opts: '{}' });
-    await sleep(100);
+    await waitFor(() => harness.liveSids().length === 1);
     ship.sendReq('r2', { action: 'send', sid: s9, text: 'yo', images: [png] });
-    await sleep(100);
-    const evs = ship.received.filter((m: any) => 'event' in m).map((m: any) => m.event);
-    assert.ok(evs.some((e: any) => e.type === 'output' && e.content.includes('echo: yo [images: 1]')));
+    await waitFor(() => evs().some((e: any) => e.type === 'output' && e.content.includes('echo: yo [images: 1]')));
   } finally { await harness.stop(); await ship.close(); }
 });
 
@@ -117,7 +116,7 @@ test('claude code: an images-only turn has no text block', async () => {
   const s = new ClaudeCodeDriver([{ id: 'p', configDir: '/c' }], q as any).start(sid, 'claude-code', '/tmp', '{}');
   try {
     s.send('', [png]);
-    await sleep(30);
+    await waitFor(() => msgs.length > 0);
     assert.deepEqual(msgs[0].message.content, [
       { type: 'image', source: { type: 'base64', media_type: 'image/png', data: png.data } },
     ]);
@@ -132,7 +131,7 @@ test('hermes: an images-only turn has no text block', async () => {
   s.events.on('output', (e: any) => outs.push(JSON.parse(e.content).text));
   try {
     s.send('', [png]);
-    await sleep(400);
+    await waitFor(() => outs.length > 0, 10_000, 'the turn');
     assert.deepEqual(outs, ['hello first=image [image image/png iVBORw0KGgo=]']);
   } finally { s.kill(); }
 });

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { setTimeout as sleep } from 'node:timers/promises';
+import { waitFor } from './wait.js';
 import { CapTracker } from '../src/caps.js';
 import { ClaudeCodeDriver } from '../src/drivers/claude-code.js';
 import { loadConfig } from '../src/config.js';
@@ -11,6 +11,8 @@ import { loadConfig } from '../src/config.js';
 const file = () => join(mkdtempSync(join(tmpdir(), 'reins-caps-')), 'claude-spend.json');
 let clock = new Date(2026, 9, 13, 10, 0, 0);
 const now = () => clock;
+// the day's spend in whole cents has reached [cents]
+const spent = (t: CapTracker, cents: number) => () => Math.round(t.today().usd * 100) >= cents;
 
 test('the config takes optional Claude caps', () => {
   const p = file().replace('claude-spend.json', 'harness.json');
@@ -88,23 +90,24 @@ test('the driver notes 80%, refuses a turn over the cap without killing, and goe
   const outs: any[] = []; const st: any[] = [];
   s.events.on('output', (e: any) => outs.push(JSON.parse(e.content)));
   s.events.on('status', (e: any) => st.push(e));
-  s.send('one'); await sleep(20);
-  s.send('two'); await sleep(20);
-  assert.ok(outs.some(o => o.note === '80% of the daily cap ($0.90 of $1.00)'));
-  s.send('three'); await sleep(20);        // $1.35: over, and this turn ran
-  s.send('four'); await sleep(20);         // refused
-  assert.deepEqual(seen, ['one', 'two', 'three']);
-  const refused = outs.find(o => o.action === 'override-cap');
-  assert.match(refused.note, /over the daily cap \(\$1\.35 of \$1\.00\)/);
-  // the refusal is a note only: the status stays as it was
-  assert.ok(!st.some(x => /refused/.test(x.detail ?? '')));
-  assert.ok(!st.some(x => x.status === 'killed' || x.status === 'failed'));
-  s.overrideCap!();
-  await sleep(10);
-  assert.ok(outs.some(o => o.note === 'cost cap overridden for this session'));
-  s.send('five'); await sleep(20);
-  assert.deepEqual(seen, ['one', 'two', 'three', 'five']);
-  s.kill();
+  try {
+    s.send('one'); await waitFor(spent(t, 45));
+    s.send('two'); await waitFor(spent(t, 90));
+    await waitFor(() => outs.some(o => o.note === '80% of the daily cap ($0.90 of $1.00)'));
+    s.send('three'); await waitFor(spent(t, 135));        // $1.35: over, and this turn ran
+    s.send('four');                                         // refused
+    await waitFor(() => outs.some(o => o.action === 'override-cap'));
+    assert.deepEqual(seen, ['one', 'two', 'three']);
+    const refused = outs.find(o => o.action === 'override-cap');
+    assert.match(refused.note, /over the daily cap \(\$1\.35 of \$1\.00\)/);
+    // the refusal is a note only: the status stays as it was
+    assert.ok(!st.some(x => /refused/.test(x.detail ?? '')));
+    assert.ok(!st.some(x => x.status === 'killed' || x.status === 'failed'));
+    s.overrideCap!();
+    await waitFor(() => outs.some(o => o.note === 'cost cap overridden for this session'));
+    s.send('five'); await waitFor(() => seen.length === 4);
+    assert.deepEqual(seen, ['one', 'two', 'three', 'five']);
+  } finally { s.kill(); }
 });
 
 test('a session started with overrideCap is not refused', async () => {
@@ -114,9 +117,10 @@ test('a session started with overrideCap is not refused', async () => {
   const seen: string[] = [];
   const s = new ClaudeCodeDriver([{ id: 'a', configDir: '/c' }], turnQuery(seen, () => 0.1) as any, t)
     .start({ controller: '~zod', key: '0v1' }, 'claude-code', '/tmp', JSON.stringify({ overrideCap: true }));
-  s.send('go'); await sleep(20);
-  assert.deepEqual(seen, ['go']);
-  s.kill();
+  try {
+    s.send('go'); await waitFor(() => seen.length > 0);
+    assert.deepEqual(seen, ['go']);
+  } finally { s.kill(); }
 });
 
 test('the claude-code descriptor carries the caps snapshot', async () => {
@@ -136,11 +140,12 @@ test('rapid sends cannot slip past a cap: each queued turn is checked when its t
     .start({ controller: '~zod', key: '0v1' }, 'claude-code', '/tmp', '{}');
   const outs: any[] = [];
   s.events.on('output', (e: any) => outs.push(JSON.parse(e.content)));
-  s.send('a'); s.send('b'); s.send('c'); s.send('d');
-  await sleep(60);
-  assert.deepEqual(seen, ['a', 'b']);          // b ran ($1.20 now), c and d refused
-  assert.equal(outs.filter(o => o.action === 'override-cap').length, 2);
-  s.kill();
+  try {
+    s.send('a'); s.send('b'); s.send('c'); s.send('d');
+    await waitFor(() => outs.filter(o => o.action === 'override-cap').length >= 2);
+    assert.deepEqual(seen, ['a', 'b']);          // b ran ($1.20 now), c and d refused
+    assert.equal(outs.filter(o => o.action === 'override-cap').length, 2);
+  } finally { s.kill(); }
 });
 
 test('cache writes count toward the token total', async () => {
@@ -153,9 +158,10 @@ test('cache writes count toward the token total', async () => {
     }
   })();
   const s = new ClaudeCodeDriver([{ id: 'a', configDir: '/c' }], q as any, t).start({ controller: '~zod', key: '0v1' }, 'claude-code', '/tmp', '{}');
-  s.send('x'); await sleep(30);
-  assert.equal(t.today().tokens, 10);
-  s.kill();
+  try {
+    s.send('x'); await waitFor(() => t.today().tokens > 0);
+    assert.equal(t.today().tokens, 10);
+  } finally { s.kill(); }
 });
 
 test('warnPct moves the early note from 80%', () => {
@@ -189,12 +195,14 @@ test('a daily cap set while a session runs applies to it at once', async () => {
     .start({ controller: '~zod', key: '0v1' }, 'claude-code', '/tmp', '{}');
   const outs: any[] = [];
   s.events.on('output', (e: any) => outs.push(JSON.parse(e.content)));
-  s.send('a'); await sleep(20);
-  t.setCaps({ perDayUsd: 0.5 });
-  s.send('b'); await sleep(20);
-  assert.deepEqual(seen, ['a']);
-  assert.ok(outs.some(o => o.action === 'override-cap' && /over the daily cap/.test(o.note)));
-  s.kill();
+  try {
+    s.send('a'); await waitFor(spent(t, 60));
+    t.setCaps({ perDayUsd: 0.5 });
+    s.send('b');
+    await waitFor(() => outs.some(o => o.action === 'override-cap'));
+    assert.deepEqual(seen, ['a']);
+    assert.ok(outs.some(o => o.action === 'override-cap' && /over the daily cap/.test(o.note)));
+  } finally { s.kill(); }
 });
 
 test('with no cap set a turn is counted in memory only: no file write, no inventory change', () => {
