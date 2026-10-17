@@ -208,6 +208,8 @@ class ReinsStore(
     private val confirmDelaysMs: List<Long> = listOf(1_000, 2_000, 3_000, 4_000),
     /** Told of every exception the store's coroutines did not handle (the error log). */
     private val onError: (Throwable) -> Unit = {},
+    /** The most events kept in memory per session; see [boundLog]. */
+    private val maxLog: Int = MAX_LOG_EVENTS,
 ) {
     private val job = SupervisorJob()
 
@@ -349,7 +351,7 @@ class ReinsStore(
         val older = runCatching { feed.sessionLog(sid, 0L) }.getOrNull() ?: return
         head.remove(sid)
         val entries = older.filter { it.seq < upTo }.map { it.seq to it.event }
-        update(sid) { st -> st.copy(log = (entries + st.log).distinctBy { it.first }.sortedBy { it.first }) }
+        update(sid) { st -> st.copy(log = boundLog((entries + st.log).distinctBy { it.first }.sortedBy { it.first }, maxLog, 0)) }
     }
 
     private val _notices = MutableSharedFlow<Notice>(extraBufferCapacity = 64)
@@ -1425,7 +1427,7 @@ class ReinsStore(
     private fun appendEvent(sid: Sid, seq: Long, event: SessionEvent) {
         noteLive(sid, seq, event)
         update(sid) { state ->
-            var next = state.copy(log = state.log + (seq to event))
+            var next = state.copy(log = boundLog(state.log + (seq to event), maxLog))
             // anything logged proves an unconfirmed start went through
             if (next.startUnconfirmed) next = next.copy(startUnconfirmed = false, error = null)
             when (event) {
@@ -1471,6 +1473,28 @@ class ReinsStore(
         // how long one transcript chunk may wait for its ack
         const val CHUNK_MS = 60_000L
     }
+}
+
+/**
+ * Events kept in memory per session. The ship holds the whole log (its
+ * own cap aside); seq bookkeeping lives in the store's maps, not the
+ * list, so trimming the oldest here never re-fetches them.
+ */
+const val MAX_LOG_EVENTS = 5_000
+
+/**
+ * [log] with its oldest events dropped once it holds more than [max] +
+ * [slack], so a long session does not grow without end and the trim
+ * (a copy) runs once per [slack] appends, not on each. The first event
+ * naming the Claude session is kept, for Resume and Restart.
+ */
+fun boundLog(log: List<Pair<Long, SessionEvent>>, max: Int, slack: Int = max / 10): List<Pair<Long, SessionEvent>> {
+    if (log.size <= max + slack) return log
+    val cut = log.size - max
+    val kept = log.subList(cut, log.size)
+    // once pinned it leads the list, so a later trim finds it first
+    val pin = log.subList(0, cut).firstOrNull { claudeSessionId(listOf(it)) != null }
+    return if (pin != null) listOf(pin) + kept else kept.toList()
 }
 
 /** Image turns kept per session for thumbnails; older ones show as "[N images]". */

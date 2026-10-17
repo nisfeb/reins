@@ -1258,4 +1258,28 @@ class ReinsStoreTest {
         assertEquals(false, st.reconnecting)
         store.dispose()
     }
+
+    @Test
+    fun aLongSessionKeepsOnlyItsNewestEventsAndItsClaudeSession() = runTest {
+        val feed = FakeFeed()
+        val store = ReinsStore(feed, testDispatcher(), controller, maxLog = 10)
+        store.openExisting(sid)
+        advanceUntilIdle()
+        val init = SessionEvent.Output(OutputContent.Raw("""{"claudeSession":"c-1"}"""))
+        feed.feed.emit(SessionUpdate(sid, 0, init))
+        for (i in 1L..40L) feed.feed.emit(SessionUpdate(sid, i, output("e$i")))
+        advanceUntilIdle()
+        val log = store.sessions.value[sid]!!.log
+        assertTrue(log.size <= 11 + 1, "bounded: ${log.size}")
+        assertEquals(40L, log.last().first)
+        assertEquals(0L, log.first().first, "the Claude session id is kept")
+        assertEquals("c-1", io.nisfeb.reins.reins.claudeSessionId(log))
+        // seq bookkeeping is untouched: the next fact still lands, a replay does not
+        feed.feed.emit(SessionUpdate(sid, 5, output("old")))
+        feed.feed.emit(SessionUpdate(sid, 41, output("e41")))
+        advanceUntilIdle()
+        assertEquals(41L, store.sessions.value[sid]!!.log.last().first)
+        assertTrue(feed.calls.none { it.startsWith("sessionLog(") && it != "sessionLog(0)" }, "${feed.calls}")
+        store.dispose()
+    }
 }
