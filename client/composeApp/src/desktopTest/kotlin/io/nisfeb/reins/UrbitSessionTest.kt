@@ -2,6 +2,7 @@ package io.nisfeb.reins
 
 import io.nisfeb.reins.net.FakeSessionStore
 import io.nisfeb.reins.urbit.UrbitSession
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
@@ -98,5 +99,33 @@ class UrbitSessionTest {
         assertEquals("/~/logout", req.path)
         assertEquals("urbauth-~zod=0v1.abc", req.getHeader("Cookie"))
         assertEquals(null, store.activeShip())
+    }
+    // A late ack after the channel was dropped would make it again on the ship.
+    @Test fun nothingIsPutOnADeletedChannel() = kotlinx.coroutines.runBlocking {
+        val gate = java.util.concurrent.CountDownLatch(1)
+        val bodies = java.util.concurrent.CopyOnWriteArrayList<String>()
+        server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+            override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): MockResponse {
+                val body = request.body.readUtf8()
+                bodies += body
+                if ("\"ack\"" in body) gate.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                return MockResponse().setResponseCode(204)
+            }
+        }
+        val channel = io.nisfeb.reins.net.loggedInSession(server).openChannel()
+        val io = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO)
+        val ack = io.launch { channel.ack(1) }
+        while (bodies.isEmpty()) kotlinx.coroutines.delay(10)
+        val delete = io.launch { channel.delete() }
+        kotlinx.coroutines.delay(300)
+        assertEquals(1, bodies.size, "the delete waits for the ack in flight")
+        gate.countDown()
+        ack.join(); delete.join()
+        assertTrue("\"delete\"" in bodies[1], bodies.toString())
+        channel.ack(2) // skipped
+        val poke = runCatching { channel.poke("reins", "reins-do", kotlinx.serialization.json.JsonObject(emptyMap())) }
+        assertTrue(poke.exceptionOrNull() is io.nisfeb.reins.urbit.ChannelDeleted, "$poke")
+        channel.delete() // once only
+        assertEquals(2, bodies.size, bodies.toString())
     }
 }

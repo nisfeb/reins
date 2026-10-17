@@ -7,6 +7,8 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
@@ -63,6 +65,18 @@ class UrbitChannel internal constructor(
      */
     @Volatile var created: Boolean = false
         private set
+
+    /**
+     * Whether [delete] has dropped this channel. Any PUT to a channel Eyre
+     * no longer has would make it again, an orphan nothing reads, so none
+     * goes after: a late ack is skipped, anything else throws.
+     */
+    val deleted: Boolean get() = closing.get()
+    private val closing = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    // An ack PUT in flight finishes before the delete goes, so it cannot
+    // land after it and make the channel again.
+    private val endLock = Mutex()
 
     /** When this channel was made, epoch ms. */
     val createdAt: Long = System.currentTimeMillis()
@@ -240,14 +254,21 @@ class UrbitChannel internal constructor(
 
     /** Ask Eyre to drop this channel and every subscription on it. */
     suspend fun delete() {
+        if (!closing.compareAndSet(false, true)) return
+        endLock.withLock { putDelete() }
+    }
+
+    private suspend fun putDelete() {
         val msg = buildJsonObject {
             put("id", nextRequestId())
             put("action", "delete")
         }
-        put(buildJsonArray { add(msg) })
+        put(buildJsonArray { add(msg) }, ending = true)
     }
 
-    suspend fun ack(eventId: Long) {
+    /** Ack every event up to [eventId]; nothing once the channel is deleted. */
+    suspend fun ack(eventId: Long) = endLock.withLock {
+        if (deleted) return@withLock
         val id = nextRequestId()
         val msg = buildJsonObject {
             put("id", id)
@@ -313,8 +334,12 @@ class UrbitChannel internal constructor(
             }
         }
 
-    /** PUT a batch of channel actions. Runs on Dispatchers.IO. */
-    private suspend fun put(messages: JsonArray) = withContext(Dispatchers.IO) {
+    /**
+     * PUT a batch of channel actions. Runs on Dispatchers.IO. Throws
+     * [ChannelDeleted] once [delete] has run, unless this is its own PUT.
+     */
+    private suspend fun put(messages: JsonArray, ending: Boolean = false) = withContext(Dispatchers.IO) {
+        if (deleted && !ending) throw ChannelDeleted()
         val request = Request.Builder()
             .url(channelUrl)
             .put(messages.toString().toRequestBody(JSON_MEDIA_TYPE))
@@ -351,3 +376,6 @@ class UrbitChannel internal constructor(
 
 /** Raw SSE event: optional sequence id from the server, plus JSON payload. */
 data class UrbitEvent(val id: Long?, val body: JsonElement)
+
+/** A PUT asked of a channel already deleted, which would make it again. */
+class ChannelDeleted : java.io.IOException("channel deleted")
