@@ -63,6 +63,10 @@ test('unknown agentId / unknown sid / duplicate start → error events', async (
   assert.ok(errs.some(e => e.reqId === 'rA'));
   assert.ok(errs.some(e => e.reqId === 'rB'));
   assert.ok(errs.some(e => e.reqId === 'rD' && e.msg.includes('duplicate session')));
+  // each names the session it concerns
+  assert.deepEqual(errs.find(e => e.reqId === 'rA').sid, sid);
+  assert.deepEqual(errs.find(e => e.reqId === 'rB').sid, { controller: '~zod', key: '0v77' });
+  assert.deepEqual(errs.find(e => e.reqId === 'rD').sid, sid);
   await harness.stop(); await ship.close();
 });
 
@@ -79,7 +83,7 @@ test('driver start() throw → error event; daemon answers the next request', as
   await sleep(150);
   ship.sendReq('rX', { action: 'start', sid, agentId: 'bad', cwd: '', opts: '{}' });
   await sleep(100);
-  assert.ok(events(ship).some(e => e.type === 'error' && e.reqId === 'rX'));
+  assert.ok(events(ship).some(e => e.type === 'error' && e.reqId === 'rX' && e.sid?.key === sid.key));
   // daemon still alive: a subsequent request is served
   ship.sendReq('rY', { action: 'start', sid, agentId: 'echo', cwd: '/tmp', opts: '{}' });
   await sleep(100);

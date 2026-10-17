@@ -278,8 +278,10 @@ export class Harness {
     this.reporter.sendAll();
   }
 
-  private error(reqId: string, msg: string): void {
-    this.client.sendEvent({ type: 'error', reqId, msg });
+  // [sid]: the session the error concerns, so the desk can tell which one
+  // a refused start or an unknown session is
+  private error(reqId: string, msg: string, sid?: Sid): void {
+    this.client.sendEvent({ type: 'error', reqId, msg, ...(sid ? { sid } : {}) });
   }
 
   private dispatch(id: string, req: ShipRequest): void {
@@ -290,7 +292,7 @@ export class Harness {
     try {
       switch (req.action) {
         case 'start': {
-          if (this.sessions.has(key)) return this.error(id, `duplicate session ${key}`);
+          if (this.sessions.has(key)) return this.error(id, `duplicate session ${key}`, req.sid);
           // the app's harness settings: before the agents, fleet and kept
           // sessions, never resumed, and only for the owner the desk names
           if (req.agentId === HARNESS_CONFIG_AGENT) {
@@ -323,7 +325,7 @@ export class Harness {
             return;
           }
           const driver = this.agentIndex.get(req.agentId);
-          if (!driver) return this.error(id, `unknown agent ${req.agentId}`);
+          if (!driver) return this.error(id, `unknown agent ${req.agentId}`, req.sid);
           // an older desk keeps a shell's whole log: no shell for it
           if (driver.type === SHELL_AGENT && (req.protocol ?? 0) < SHELL_PROTOCOL) {
             const session = refusedShell(`shell refused: the desk here is older than protocol ${SHELL_PROTOCOL}; update it`);
@@ -377,7 +379,7 @@ export class Harness {
         }
         case 'send': {
           const live = this.sessions.get(key);
-          if (!live) return this.error(id, `unknown session ${key}`);
+          if (!live) return this.error(id, `unknown session ${key}`, req.sid);
           const model = req.images.length ? null : modelCommand(req.text);
           // "/override-cap": this session may go past its cost caps
           if (!req.images.length && req.text.trim() === '/override-cap') {
@@ -400,38 +402,38 @@ export class Harness {
         }
         case 'permission': {
           const live = this.sessions.get(key);
-          if (!live) return this.error(id, `unknown session ${key}`);
+          if (!live) return this.error(id, `unknown session ${key}`, req.sid);
           return live.session.answerPermission(req.reqId, req.verdict);
         }
         case 'kill': {
           const live = this.sessions.get(key);
-          if (!live) return this.error(id, `unknown session ${key}`);
+          if (!live) return this.error(id, `unknown session ${key}`, req.sid);
           this.kept.remove(key);   // ended on purpose: never resumed
           live.ending = true;
           return live.session.kill();
         }
         case 'interrupt': {
           const live = this.sessions.get(key);
-          if (!live) return this.error(id, `unknown session ${key}`);
+          if (!live) return this.error(id, `unknown session ${key}`, req.sid);
           // stop the current turn (and its subagents); the session stays, kept
           return live.session.interrupt?.();
         }
         case 'mode': {
           const live = this.sessions.get(key);
-          if (!live) return this.error(id, `unknown session ${key}`);
+          if (!live) return this.error(id, `unknown session ${key}`, req.sid);
           if (live.session.setMode) return live.session.setMode(req.mode);
           return this.client.sendEvent({ type: 'output', sid: req.sid, content: NO_MODES });
         }
         case 'model': {
           const live = this.sessions.get(key);
-          if (!live) return this.error(id, `unknown session ${key}`);
+          if (!live) return this.error(id, `unknown session ${key}`, req.sid);
           if (live.session.setModel) return live.session.setModel(req.model);
           return this.client.sendEvent({ type: 'output', sid: req.sid, content: NO_MODELS });
         }
       }
     } catch (err) {
       // a throwing driver must not take down the daemon
-      this.error(id, String(err));
+      this.error(id, String(err), req.sid);
     }
   }
 

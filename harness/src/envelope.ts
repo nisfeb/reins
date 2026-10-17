@@ -51,7 +51,10 @@ export type HarnessEvent =
   | { type: 'status'; sid: Sid; status: 'running' | 'done' | 'failed' | 'killed'; detail: string;
       git?: { branch: string; ahead: number; behind: number; dirty: number; commits: number };
       attention?: string }
-  | { type: 'error'; reqId: string; msg: string }
+  // sid (protocol-additive): the session the error concerns, when the
+  // request named one (a refused start, an unknown session); an older desk
+  // ignores it
+  | { type: 'error'; reqId: string; msg: string; sid?: Sid }
   // login (v0.2.34): a login-verification result {account, loggedIn, detail};
   // secret-free (no token). An older desk ignores an unknown report kind.
   | { type: 'report'; kind: 'machine' | 'projects' | 'usage' | 'spend' | 'login'; body: unknown };
