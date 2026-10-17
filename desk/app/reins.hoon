@@ -397,8 +397,8 @@
 ::  state-15, right after the tag: how many entries of each mirror's log
 ::  are our own (an unreachable, a feed restored), not its host's. a
 ::  mirror's seqs are its host's shifted by that many, so the host's
-::  next event never lands on a seq our own entry took; empty on
-::  migration
+::  next event never lands on a seq our own entry took; seeded on
+::  migration from each mirror's log (+old-skew)
 +$  state-15
   $:  %15
       skew=(map sid:reins @ud)
@@ -576,6 +576,15 @@
     ::  is taken as idle, as it was before the queue
     ?.  ?=(%running status.ses)  ~
     `[sid.ses [%idle `@da`0]]
+  ::  state 15 is new: each mirror's skew, from its log (+old-skew), and
+  ::  before the rewatches below, which ask the host from it
+  =?  skew  !?=(%15 -.u.old)
+    %-  ~(gas by *(map sid:reins @ud))
+    %+  murn  ~(val by mirrored)
+    |=  ses=session:reins
+    ^-  (unit [sid:reins @ud])
+    =/  n  (old-skew:hc log.ses)
+    ?:(=(0 n) ~ `[sid.ses n])
   =/  rewatch=(list card)
     ;:  weld
       ?:(?=(?(%3 %4 %5 %6 %7 %8 %9 %10 %11 %12 %13 %14 %15) -.u.old) ~ (turn known watch-report:hc))
@@ -2080,6 +2089,34 @@
   |=  s=sid:reins
   ^-  @ud
   (~(gut by skew) s 0)
+::  +old-skew: a pre-15 mirror's skew, from its log. our own entries
+::  (+own-entry) took the seq the host's next event then came at, and
+::  that event was dropped as a replay, so a host event logged after
+::  them is at its host's own seq: they shift nothing. only those after
+::  its newest host event do, as the host has not yet sent their seqs:
+::  count those. a log trimmed (+keep-log) keeps its newest entries, so
+::  these are lost only if more than its cap of them trail it, when the
+::  skew comes out at the cap and that many of the host's next events
+::  are taken for replays
+::
+++  old-skew
+  |=  log=(list [@ud e=event:reins])
+  ^-  @ud
+  =|  n=@ud
+  |-
+  ?~  log  n
+  ?.  (own-entry e.i.log)  n
+  $(log t.log, n +(n))
+::  +own-entry: an entry only a mirror logs, never its host: an
+::  unreachable (+fail-mirror), or a status of 'feed restored'
+::  (+restored); a host's statuses come from its harness or say
+::  'harness disconnected', 'lost on harness restart' or 're-attached'
+::
+++  own-entry
+  |=  e=event:reins
+  ^-  ?
+  ?.  ?=(%status -.e)  |
+  |(?=(%unreachable status.e) =('feed restored' detail.e))
 ::  +pre-unreachable: the status a mirror had before it went unreachable,
 ::  its newest other status logged; running when it has none (a mirror
 ::  logs none of its own until its host's first). a done or killed one

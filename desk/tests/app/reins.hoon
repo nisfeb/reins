@@ -5386,4 +5386,35 @@
   ;<  *  bind:m  (set-src ~zod)
   ;<  caz=(list card)  bind:m  (do-poke %reins-do !>(`do:sur`[~nec %forget-session r]))
   (ex-equal !>(`(unit command:sur)`~) !>((poked-nec caz /forget-end)))
+::  state-14 -> state-15: a mirror's skew is the count of our own entries
+::  after its newest host event (earlier ones took a seq whose host
+::  event was dropped, so shift nothing), and the rewatch asks from it
+++  test-load-14-seeds-skew-from-trailing-own-entries
+  =/  st14=state-14-replica  *state-14-replica
+  =/  ses=session:sur
+    :*  s-sid  ~zod  ~.echo  '/tmp'  %unreachable  `@da`~2024.1.1  ~
+        :~  [4 %status %unreachable 'host unreachable (timeout)']
+            [3 %status %running 'feed restored']
+            [2 %output '{"text":"hi"}']
+            [1 %status %unreachable 'host refused subscription']
+            [0 %status %running '']
+        ==
+        5
+    ==
+  =/  r=sid:sur  [~zod `@uv`0v9]
+  =/  ses2=session:sur
+    ses(sid r, status %running, log ~[[1 %output '{}'] [0 %status %running 'feed']], next-seq 2)
+  =.  mirrored.st14  (~(gas by *(map sid:sur session:sur)) ~[[s-sid ses] [r ses2]])
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  caz=(list card)  bind:m  (do-load reins-agent `!>(st14))
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~  bind:m
+    %+  ex-equal  !>((~(gas by *(map sid:sur @ud)) ~[[s-sid 2]]))
+    !>(skew:(saved sav))
+  %+  ex-equal  !>(&)
+  !>  %+  lien  caz
+      |=  c=card
+      =(c [%pass /sess/~zod/0v2 %agent [~zod %reins] %watch /session/~zod/0v2/3])
 --
