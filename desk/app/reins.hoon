@@ -649,8 +649,7 @@
     ?>  |((allowed:hc src.bowl) =(our.bowl src.bowl))
     ?>  |(=(src.bowl u.who) =(src.bowl our.bowl))
     =/  s=sid:reins  [u.who u.key]
-    =/  ses  (~(get by hosted) s)
-    =/  ses  ?^(ses ses (~(get by mirrored) s))
+    =/  ses  (session-of:hc s)
     ?~  ses  `this                  ::  start poke may still be in flight
     :_  this
     %+  turn
@@ -834,8 +833,7 @@
     =/  fro  (de-seq:lib from.pole)
     ?:  |(?=(~ who) ?=(~ key) ?=(~ fro))  [~ ~]
     =/  s=sid:reins  [(need who) (need key)]
-    =/  ses  (~(get by hosted) s)
-    =/  ses  ?^(ses ses (~(get by mirrored) s))
+    =/  ses  (session-of:hc s)
     ?~  ses  [~ ~]
     :^  ~  ~  %json
     !>  ^-  json
@@ -1398,8 +1396,7 @@
   =/  m=sess-meta:reins  (~(gut by meta) s [*@t *@t *@t *@t now.bowl *@t])
   ::  a helper's turns are not words to title it by (a handoff's carry a
   ::  transcript)
-  =/  ses  (~(get by hosted) s)
-  =/  ses  ?^(ses ses (~(get by mirrored) s))
+  =/  ses  (session-of s)
   ::  nor are a shell's commands
   =/  helper=?  ?~(ses | |((helper-agent:lib agent-id.u.ses) =(%shell agent-id.u.ses)))
   =?  title.m  ?&(=('' title.m) ?=(%output -.e) !helper)
@@ -2576,10 +2573,7 @@
   =/  next=(unit @da)
     ?.  &(?=(%open status.t) ?=(^ tk))  ~
     (next-run:lib last-prompted.t u.tk nx)
-  =/  ses
-    ?~  session.t  ~
-    =/  h  (~(get by hosted) u.session.t)
-    ?^(h h (~(get by mirrored) u.session.t))
+  =/  ses  ?~(session.t ~ (session-of u.session.t))
   =/  info=(unit [@t @t @da])
     ?~  ses  ~
     =/  mt  (~(get by meta) sid.u.ses)
@@ -2997,8 +2991,7 @@
   ::  and %starting stay bound (transient: ames retries / start in flight).
   =/  bound=(unit sid:reins)
     ?~  session.t  ~
-    =/  ses  (~(get by hosted) u.session.t)
-    =/  ses  ?^(ses ses (~(get by mirrored) u.session.t))
+    =/  ses  (session-of u.session.t)
     ?~  ses
       ::  gone from both maps. a local assignee's session lives in `hosted`, so
       ::  its absence means it is truly gone — re-mint it. sending to a sid the
