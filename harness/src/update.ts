@@ -5,7 +5,8 @@
 // or the comet.
 import { EventEmitter } from 'node:events';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { relative } from 'node:path';
+import { join, relative } from 'node:path';
+import { lstatSync } from 'node:fs';
 import type { DriverSession } from './driver.js';
 import { runFile, type Run } from './reports.js';
 import { HARNESS_DIR } from './version.js';
@@ -30,6 +31,10 @@ export type UpdateMode = 'plain' | 'force' | 'idle';
 export interface UpdateResult { ok: boolean; restart: boolean; detail: string }
 
 const short = (sha: string) => sha.slice(0, 7);
+// node_modules as npm ci leaves it: a real directory, never a link or gone
+const depsWhole = (harnessDir: string) => {
+  try { return lstatSync(join(harnessDir, 'node_modules')).isDirectory(); } catch { return false; }
+};
 // git must never wait on a prompt: no credential prompt, ssh in batch mode
 const GIT_ENV = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' };
 const plural = (n: number) => `${n} session${n === 1 ? '' : 's'} working`;
@@ -118,8 +123,11 @@ export async function updateHarness(mode: UpdateMode, d: UpdateDeps): Promise<Up
     await git(['merge', '--ff-only', target], 60_000);
     const merged = `merged ${short(old)} → ${short(target)}`;
 
-    if (lockChanged) {
-      say('dependencies changed: npm ci');
+    // a merge can take node_modules away too (v0.2.51 tracked a link there,
+    // and git replaces ignored files): reinstall then, as for a new lockfile
+    const depsGone = !lockChanged && !depsWhole(d.harnessDir);
+    if (lockChanged || depsGone) {
+      say(depsGone ? 'node_modules missing after the merge: npm ci' : 'dependencies changed: npm ci');
       try {
         await run('npm', ['ci'], { cwd: d.harnessDir, timeout: 600_000 });
       } catch (e: any) {

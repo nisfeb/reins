@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -36,6 +36,7 @@ function repos() {
   git(dev, 'push', '-q', 'origin', 'master');
   const checkout = join(base, 'checkout');
   execFileSync('git', ['clone', '-q', '-b', 'master', origin, checkout], { env });
+  mkdirSync(join(checkout, 'harness', 'node_modules'));   // installed, as on a host
   return { dev, checkout, harnessDir: join(checkout, 'harness') };
 }
 
@@ -91,6 +92,20 @@ test('up to date but stale, when idle: waits for working sessions, then restarts
     onWait: w => { waits.push(w); n = 0; } }).d);
   assert.equal(res.restart, true, res.detail);
   assert.match(waits[0] ?? '', /^update merged; waiting for 1 working session.*running abc1234/);
+});
+
+test('a merge that takes node_modules away reinstalls it', async () => {
+  const r = repos();
+  commit(r.dev, 'harness/src.ts', 'b\n', 'three');
+  git(r.dev, 'push', '-q', 'origin', 'master');
+  rmSync(join(r.harnessDir, 'node_modules'), { recursive: true });
+  const calls: string[] = [];
+  const run: Run = (cmd, args, o) => { if (cmd === 'npm') { calls.push(args.join(' ')); return Promise.resolve({ stdout: '', stderr: '' }); } return runFile(cmd, args, o); };
+  const { lines, d } = deps(r, { run });
+  const res = await updateHarness('plain', d);
+  assert.equal(res.restart, true, res.detail);
+  assert.deepEqual(calls, ['ci']);
+  assert.ok(lines.some(l => /node_modules missing/.test(l)));
 });
 
 test('a non-fast-forward is refused and the checkout left alone', async () => {
