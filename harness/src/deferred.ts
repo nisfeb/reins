@@ -4,6 +4,10 @@ import { EventEmitter } from 'node:events';
 import { NO_MODES, NO_MODELS, NO_CAP, type DriverSession } from './driver.js';
 import type { Image } from './envelope.js';
 
+// makes the real session; abandon undoes what getting ready took (a fleet
+// claim) when the session is killed first and never made
+export type Maker = (() => DriverSession) & { abandon?: () => void };
+
 const EVENTS = ['output', 'permission-request', 'status', 'usage', 'turn', 'no-turn'] as const;
 
 export class DeferredSession implements DriverSession {
@@ -12,12 +16,13 @@ export class DeferredSession implements DriverSession {
   private queue: Array<(s: DriverSession) => void> = [];
   private killed = false;
 
-  constructor(ready: Promise<() => DriverSession>, readonly reportsTurns = false) {
+  constructor(ready: Promise<Maker>, readonly reportsTurns = false) {
     ready.then(make => {
+      // killed while waiting: never start it, and give back what it held
+      if (this.killed) { make.abandon?.(); return; }
       const s = make();
       this.real = s;
       for (const e of EVENTS) s.events.on(e, (x: unknown) => this.events.emit(e, x));
-      if (this.killed) { s.kill(); return; }
       for (const f of this.queue.splice(0)) f(s);
     }).catch(err => {
       this.events.emit('status', { status: 'failed', detail: `start failed: ${String(err)}` });

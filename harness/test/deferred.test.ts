@@ -48,14 +48,16 @@ test('a rejected start becomes a failed status', async () => {
   assert.match(st[0].detail, /boom/);
 });
 
-test('kill before ready kills on arrival', async () => {
+test('kill before ready never makes the session, and gives back what it held', async () => {
   const f = fake();
   let resolve!: (s: any) => void;
   const d = new DeferredSession(new Promise(r => { resolve = r; }));
   d.kill();
-  resolve(() => f.s);
+  let made = 0;
+  resolve(Object.assign(() => { made++; return f.s; }, { abandon: () => f.calls.push('abandon') }));
   await new Promise(r => setImmediate(r));
-  assert.deepEqual(f.calls, ['kill']);
+  assert.equal(made, 0);
+  assert.deepEqual(f.calls, ['abandon']);
 });
 
 test('a throwing factory becomes a failed status', async () => {

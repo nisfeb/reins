@@ -225,7 +225,8 @@ export class Harness {
         let held: { set: string; who: string } | null = null;
         if (k.fleet && this.fleet && await this.fleet.reclaim(k.fleet.set, k.fleet.who)) held = k.fleet;
         else if (k.fleet) this.kept.update(key, kk => { delete kk.fleet; });
-        return () => {
+        const abandon = () => { if (held && !this.stopping) void this.fleet?.release(held.set, held.who); };
+        return Object.assign(() => {
           // counted before the start, so a crash inside it still counts
           this.kept.update(key, kk => { kk.attempts = (kk.attempts ?? 0) + 1; });
           const s = driver.start(k.sid, k.agentId, k.cwd,
@@ -233,7 +234,7 @@ export class Harness {
           queueMicrotask(() => s.events.emit('output', { content: JSON.stringify({ note }) }));
           if (held) this.releaseOnEnd(s, held.set, held.who);
           return s;
-        };
+        }, { abandon });
       }), driver.reportsTurns === true);
       // resumed with no prompt: idle
       this.sessions.set(key, { sid: k.sid, session, turns: this.newTurns(session), cwd: k.cwd || undefined });
@@ -332,21 +333,23 @@ export class Harness {
           if (set && this.fleet) {
             const fleet = this.fleet;
             const who = fleet.who(req.sid.key);
-            session = new DeferredSession(fleet.prepare(set, who).then(({ note, ok }) => () => {
-              const env = ok ? { FLEET_WHO: who } : {};
-              if (ok) this.kept.update(key, k => { k.fleet = { set, who }; });
+            session = new DeferredSession(fleet.prepare(set, who).then(({ note, ok }) => {
               let released = false;
               const release = () => { if (ok && !released && !this.stopping) { released = true; void fleet.release(set, who); } };
-              let s: DriverSession;
-              try {
-                s = driver.start(req.sid, req.agentId, req.cwd,
-                  JSON.stringify({ ...opts, preamble: note, env }));
-              } catch (e) { release(); throw e; }
-              queueMicrotask(() => s.events.emit('output', { content: JSON.stringify({ text: note }) }));
-              s.events.on('status', ({ status }: { status: string }) => {
-                if (status === 'done' || status === 'failed' || status === 'killed') release();
-              });
-              return s;
+              return Object.assign(() => {
+                const env = ok ? { FLEET_WHO: who } : {};
+                if (ok) this.kept.update(key, k => { k.fleet = { set, who }; });
+                let s: DriverSession;
+                try {
+                  s = driver.start(req.sid, req.agentId, req.cwd,
+                    JSON.stringify({ ...opts, preamble: note, env }));
+                } catch (e) { release(); throw e; }
+                queueMicrotask(() => s.events.emit('output', { content: JSON.stringify({ text: note }) }));
+                s.events.on('status', ({ status }: { status: string }) => {
+                  if (status === 'done' || status === 'failed' || status === 'killed') release();
+                });
+                return s;
+              }, { abandon: release });
             }), driver.reportsTurns === true);
           } else {
             session = driver.start(req.sid, req.agentId, req.cwd, req.opts);

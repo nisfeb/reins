@@ -293,13 +293,15 @@ test('a busy set still starts the session with the busy note and no release', as
   await f.done();
 });
 
-test('kill while prepare runs releases the claim afterwards', async () => {
-  const f = await fleetSetup([new EchoDriver()], { claimDelay: 0.3 });
+test('kill while prepare runs releases the claim afterwards, never starting the agent', async () => {
+  const r = recorder();
+  const f = await fleetSetup([r.d], { claimDelay: 0.3 });
   f.ship.sendReq('r1', fleetStart);
   await sleep(50);
   f.ship.sendReq('r2', { action: 'kill', sid });
   await sleep(700);
   assert.equal(f.s.log().at(-1), 'release reins');
+  assert.equal(r.seen.length, 0);
   await f.done();
 });
 
