@@ -84,6 +84,9 @@ export class Reporter {
     if (this.spend) this.send('spend', this.spend);
   }
 
+  // Every window type the SDK names is passed on as it is, to the desk,
+  // which knows them (seven_day_overage_included too); only the 'overage'
+  // pseudo-window (pay-as-you-go state, not a plan window) is not one.
   recordUsage(account: string, info: RateLimitInfo): void {
     if (!info.rateLimitType || info.rateLimitType === 'overage') return;
     const ws = this.usage.get(account) ?? new Map<string, UsageWindow>();

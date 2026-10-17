@@ -71,3 +71,13 @@ test('a new window with no resetsAt is not reported as already reset', () => {
   const w = sent.at(-1)![1].windows[0];
   assert.ok(w.resetsAt >= now + 5 * 3600 - 5 && w.resetsAt <= now + 5 * 3600 + 5);
 });
+
+test('seven_day_overage_included reaches the desk unchanged; overage alone does not', () => {
+  const sent: Array<[string, any]> = [];
+  const r = new Reporter((k, b) => sent.push([k, b]), cfg, () => 0);
+  r.recordUsage('work', { status: 'allowed', rateLimitType: 'overage', utilization: 0.1, resetsAt: 50 });
+  assert.equal(sent.length, 0);
+  r.recordUsage('work', { status: 'allowed_warning', rateLimitType: 'seven_day_overage_included', utilization: 0.9, resetsAt: 400 });
+  assert.deepEqual(sent.at(-1)![1].windows,
+    [{ window: 'seven_day_overage_included', utilization: 90, resetsAt: 400, status: 'allowed_warning' }]);
+});
