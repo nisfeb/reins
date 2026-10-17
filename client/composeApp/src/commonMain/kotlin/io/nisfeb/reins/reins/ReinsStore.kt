@@ -821,6 +821,9 @@ class ReinsStore(
         // Optimistically clear the prompt; the verdict travels to the host.
         // Should it not get there, the prompt comes back to be answered again,
         // unless the session has logged anything since (that settles it).
+        // An unacked answer most likely landed, and answering twice is not
+        // harmless: it comes back only when the ship's log, looked at for a
+        // while, shows nothing past the prompt.
         val before = _sessions.value[sid]
         val prompt = before?.pendingPermission?.takeIf { it.reqId == reqId }
         val lastSeq = before?.log?.lastOrNull()?.first
@@ -828,7 +831,14 @@ class ReinsStore(
         launchPoke("answer", sid, undo = { st ->
             if (prompt != null && st.pendingPermission == null && st.log.lastOrNull()?.first == lastSeq)
                 st.copy(pendingPermission = prompt) else st
-        }) { feed.do_(host, answerPermission(sid, reqId, allow)) }
+        }) {
+            try {
+                feed.do_(host, answerPermission(sid, reqId, allow))
+            } catch (e: PokeUnconfirmed) {
+                val after = (lastSeq ?: -1L) + 1
+                if (!confirm { feed.sessionLog(sid, after).any { it.seq >= after } }) throw e
+            }
+        }
     }
 
     /** Ask the host to switch [sid]'s permission mode; the agent reports it back. */

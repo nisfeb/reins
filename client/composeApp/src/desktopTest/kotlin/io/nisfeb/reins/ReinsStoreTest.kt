@@ -1198,6 +1198,40 @@ class ReinsStoreTest {
         store.dispose()
     }
 
+    /** A session [sid] waiting on prompt r1 whose answer goes unacked; the ship's log holds [logged]. */
+    private suspend fun TestScope.unackedAnswer(logged: List<LogEntry>): ReinsStore {
+        val feed = object : FakeFeed() {
+            override suspend fun do_(host: String, command: JsonObject) {
+                throw io.nisfeb.reins.reins.PokeUnconfirmed("no ack")
+            }
+        }
+        val store = ReinsStore(feed, testDispatcher(), controller, confirmDelaysMs = listOf(1, 1))
+        store.openExisting(sid)
+        advanceUntilIdle()
+        feed.feed.emit(SessionUpdate(sid, 0, SessionEvent.PermissionRequest("r1", "Bash", "{}")))
+        advanceUntilIdle()
+        feed.logResponse = { from -> logged.filter { it.seq >= from } }
+        store.answerPermission(sid, "r1", "~bus", true)
+        advanceUntilIdle()
+        return store
+    }
+
+    @Test
+    fun anUnackedAnswerTheLogShowsLandedStaysCleared() = runTest {
+        val store = unackedAnswer(listOf(LogEntry(0, SessionEvent.PermissionRequest("r1", "Bash", "{}")), LogEntry(1, output("ran"))))
+        assertNull(store.sessions.value[sid]!!.pendingPermission, "not asked again")
+        assertNull(store.sessions.value[sid]!!.error)
+        store.dispose()
+    }
+
+    @Test
+    fun anUnackedAnswerTheLogShowsPendingComesBack() = runTest {
+        val store = unackedAnswer(listOf(LogEntry(0, SessionEvent.PermissionRequest("r1", "Bash", "{}"))))
+        assertEquals("r1", store.sessions.value[sid]!!.pendingPermission?.reqId)
+        assertTrue(store.sessions.value[sid]!!.error.orEmpty().contains("unconfirmed"))
+        store.dispose()
+    }
+
     @Test
     fun anUnconfirmedStartIsRetriedOnceHoweverOftenItIsTapped() = runTest {
         var starts = 0
