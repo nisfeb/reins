@@ -194,8 +194,9 @@ private fun RequestCard(
 private fun WriteForm(r: Request?, dispatch: Dispatch?, onCancel: () -> Unit, onSave: (app: String, text: String) -> Unit) {
     var app by remember { mutableStateOf(r?.app ?: "") }
     var text by remember { mutableStateOf(r?.text ?: "") }
-    AlertDialog(
-        onDismissRequest = onCancel,
+    FormDialog(
+        changed = app != (r?.app ?: "") || text != (r?.text ?: ""),
+        onCancel = onCancel,
         title = { Text(if (r == null) "New feature request" else "Edit request") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -208,7 +209,6 @@ private fun WriteForm(r: Request?, dispatch: Dispatch?, onCancel: () -> Unit, on
         confirmButton = {
             TextButton(onClick = { onSave(app, text.trim()) }, enabled = app.isNotBlank() && text.isNotBlank()) { Text("Save") }
         },
-        dismissButton = { TextButton(onClick = onCancel) { Text("Cancel") } },
     )
 }
 

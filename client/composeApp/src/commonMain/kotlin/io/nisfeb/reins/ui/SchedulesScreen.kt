@@ -191,8 +191,9 @@ private fun ScheduleForm(start: ScheduleDraft, dispatch: Dispatch?, onCancel: ()
     val problem = d.problem ?: blank.firstOrNull()?.let { "$it needs a number" }
     val labelOf = LocalAccountLabel.current
     val project = dispatch?.projects?.firstOrNull { it.name == d.project }
-    AlertDialog(
-        onDismissRequest = onCancel,
+    FormDialog(
+        changed = d != start || blank.isNotEmpty(),
+        onCancel = onCancel,
         title = { Text(if (d.id == null) "New schedule" else "Edit schedule") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -239,7 +240,6 @@ private fun ScheduleForm(start: ScheduleDraft, dispatch: Dispatch?, onCancel: ()
             }
         },
         confirmButton = { TextButton(onClick = { onSave(d) }, enabled = problem == null) { Text("Save") } },
-        dismissButton = { TextButton(onClick = onCancel) { Text("Cancel") } },
     )
 }
 

@@ -139,4 +139,23 @@ class RequestsTest {
         assertEquals("/n/feeds", run.cwd)
         assertEquals("claude-code", run.agent)
     }
+
+    @Test
+    fun anEditedFormAsksBeforeDiscarding() = runDesktopComposeUiTest(width = 900, height = 900) {
+        setContent { screen(emptyList())() }
+        // untouched, Cancel just closes
+        onNodeWithText("New request").performClick()
+        onNodeWithText("Cancel").performClick()
+        onNodeWithText("New feature request").assertDoesNotExist()
+        // with text written, Cancel asks; keep editing keeps it
+        onNodeWithText("New request").performClick()
+        onNodeWithText("What should it do?").performTextInput("add an RSS export")
+        onNodeWithText("Cancel").performClick()
+        onNodeWithText("Discard changes?").assertIsDisplayed()
+        onNodeWithText("Keep editing").performClick()
+        onNodeWithText("add an RSS export").assertIsDisplayed()
+        onNodeWithText("Cancel").performClick()
+        onNodeWithText("Discard").performClick()
+        onNodeWithText("New feature request").assertDoesNotExist()
+    }
 }
