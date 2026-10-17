@@ -224,6 +224,32 @@ class ReinsApiTest {
         }
     }
 
+    // A session's flow keeps only its own subscription's frames: a fact
+    // answering another subscription is skipped, whatever sid it carries.
+    @Test
+    fun openSessionKeepsOnlyItsOwnSubscriptionsFacts() = runBlocking {
+        val sid = Sid("~zod", "0v3.abcde.fghij")
+        fun fact(subId: Int, seq: Int) = """{"id":$subId,"response":"diff","mark":"reins-update","json":{""" +
+            """"sid":{"controller":"~zod","key":"0v3.abcde.fghij"},""" +
+            """"seq":$seq,"event":{"type":"status","status":"running","detail":""}}}"""
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                if (request.method == "GET") {
+                    MockResponse()
+                        .setHeader("Content-Type", "text/event-stream")
+                        .setBody("id: 1\ndata: ${fact(9, 0)}\n\nid: 2\ndata: ${fact(1, 1)}\n\n")
+                } else {
+                    MockResponse().setResponseCode(204)
+                }
+        }
+        try {
+            val update = withTimeout(5_000) { api.openSession(sid).first() }
+            assertEquals(1L, update.seq, "subscription 9's fact is not ours")
+        } finally {
+            api.close()
+        }
+    }
+
     // An older ship nacks the /from path: Eyre sends a subscribe response
     // with err for our id, which must surface as SubscribeRefused.
     @Test
@@ -256,8 +282,10 @@ class ReinsApiTest {
         val sidB = Sid("~zod", "0v4.bcdef.ghijk")
         // Both sessions match the SAME fact's sid? No — each filters its own.
         // To prove "ack once even with two collectors", emit one fact for sidA
-        // and confirm exactly one ack regardless of two live collectors.
-        val fact = """{"id":7,"response":"diff","mark":"reins-update","json":{""" +
+        // and confirm exactly one ack regardless of two live collectors. B
+        // subscribes first (id 1), so A's subscription, and its fact, is id 2;
+        // the event's own id on the stream is 7.
+        val fact = """{"id":2,"response":"diff","mark":"reins-update","json":{""" +
             """"sid":{"controller":"~zod","key":"0v3.abcde.fghij"},""" +
             """"seq":0,"event":{"type":"status","status":"running","detail":""}}}"""
 
@@ -285,6 +313,7 @@ class ReinsApiTest {
         // runBlocking and deadlocks the test (the original 36-minute hang).
         val bCollector: Job = launch { runCatching { api.openSession(sidB).first() } }
         try {
+            withTimeout(5_000) { while (subscribes.get() < 1) delay(10) }
             val collectA = async {
                 withTimeout(5_000) { api.openSession(sidA).first() }
             }
@@ -371,7 +400,8 @@ class ReinsApiTest {
     @Test
     fun reopenAfterStreamDeathResubscribesOnAFreshStream() = runBlocking {
         val sid = Sid("~zod", "0v3.abcde.fghij")
-        val fact = """{"id":2,"response":"diff","mark":"reins-update","json":{""" +
+        // the fresh channel's first request, so its subscription is id 1
+        val fact = """{"id":1,"response":"diff","mark":"reins-update","json":{""" +
             """"sid":{"controller":"~zod","key":"0v3.abcde.fghij"},""" +
             """"seq":5,"event":{"type":"status","status":"running","detail":""}}}"""
         val gets = java.util.concurrent.atomic.AtomicInteger(0)

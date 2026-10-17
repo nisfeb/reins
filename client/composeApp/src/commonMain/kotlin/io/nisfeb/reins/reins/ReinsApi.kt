@@ -44,13 +44,10 @@ import java.io.IOException
  * use — Eyre multiplexes every poke/subscribe for this client over that one
  * SSE connection, so a session-scoped channel matches the agent's lifetime.
  *
- * Fact routing: Urbit's SSE facts are NOT tagged with the originating
- * subscription id on the [UrbitChannel.events] flow (the channel exposes a
- * single shared event stream, mirroring talon's repo). We therefore correlate
- * `reins-update` facts to a session by parsing each event and keeping only
- * those whose `sid` matches the requested session. This is safe because
- * [parseUpdate] returns null for non-`reins-update` JSON and the sid match is
- * exact.
+ * Fact routing: every flow reads the one shared event stream, and Eyre
+ * tags each diff with the id of the subscription it answers. A flow keeps
+ * only its own subscription's frames, by that id, before decoding anything,
+ * so N followed sessions do not each fully parse every fact.
  *
  * Shared SSE (F1): all [openSession] flows fan out from ONE upstream
  * collection of [UrbitChannel.events]. That single collection acks each event
@@ -242,6 +239,10 @@ class ReinsApi(
         if ((o["response"] as? JsonPrimitive)?.contentOrNull != "subscribe" || o["err"] == null) return null
         return (o["id"] as? JsonPrimitive)?.longOrNull
     }
+
+    /** The request id an Eyre frame answers (a diff's subscription), if any. */
+    private fun frameId(body: JsonElement): Long? =
+        ((body as? JsonObject)?.get("id") as? JsonPrimitive)?.longOrNull
 
     /** The subscription id of an Eyre quit frame, if [body] is one. */
     private fun quitId(body: JsonElement): Long? {
@@ -489,6 +490,8 @@ class ReinsApi(
         sessionSubIds[sid] = c to subId
         return liveFacts(c)
             .mapNotNull { body ->
+                // another subscription's frame: skipped before any decoding
+                if (frameId(body) != subId) return@mapNotNull null
                 // a kick of THIS subscription surfaces as a throw so the store's
                 // session error marker fires instead of the view freezing.
                 if (isQuit(body, subId)) throw IOException("session subscription kicked")
@@ -568,10 +571,9 @@ class ReinsApi(
         val subId = c.subscribe(app, path)
         watchSubIds[key] = c to subId
         return liveFacts(c).mapNotNull { body ->
+            if (frameId(body) != subId) return@mapNotNull null
             if (isQuit(body, subId)) throw IOException("$key subscription kicked")
             nackOf(body, subId)?.let { throw SubscribeRefused(it) }
-            val o = body as? JsonObject ?: return@mapNotNull null
-            if ((o["id"] as? JsonPrimitive)?.longOrNull != subId) return@mapNotNull null
             factPayload(body)
         }
     }
