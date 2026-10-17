@@ -1284,6 +1284,41 @@ class ReinsStoreTest {
     }
 
     @Test
+    fun aTrimKeepsTheSlashCommandsUsageTurnAndStatus() = runTest {
+        val feed = FakeFeed()
+        val store = ReinsStore(feed, testDispatcher(), controller, maxLog = 10)
+        store.openExisting(sid)
+        advanceUntilIdle()
+        fun out(c: OutputContent) = SessionEvent.Output(c)
+        feed.feed.emit(SessionUpdate(sid, 0, SessionEvent.Status("running", "started")))
+        feed.feed.emit(SessionUpdate(sid, 1, out(OutputContent.Commands(listOf(
+            io.nisfeb.reins.reins.SessionCommand("review", "review a PR"),
+            io.nisfeb.reins.reins.SessionCommand("init", "write CLAUDE.md"))))))
+        feed.feed.emit(SessionUpdate(sid, 2, out(OutputContent.Commands(listOf(
+            io.nisfeb.reins.reins.SessionCommand("review"), io.nisfeb.reins.reins.SessionCommand("new"))))))
+        feed.feed.emit(SessionUpdate(sid, 3, out(OutputContent.Turn(true))))
+        var seq = 4L
+        repeat(30) { i ->
+            feed.feed.emit(SessionUpdate(sid, seq++, out(OutputContent.Usage(100, 10, 1, 0.25))))
+            feed.feed.emit(SessionUpdate(sid, seq++, output("e$i")))
+        }
+        advanceUntilIdle()
+        val log = store.sessions.value[sid]!!.log
+        assertTrue(log.size <= 11 + 5, "bounded: ${log.size}")
+        assertEquals(io.nisfeb.reins.reins.UsageTotals(30 * 111L, 7.5), io.nisfeb.reins.reins.sessionUsage(log))
+        assertEquals(listOf("review" to "review a PR", "new" to ""),
+            io.nisfeb.reins.ui.sessionCommands(log).map { it.name to it.description })
+        assertEquals(io.nisfeb.reins.reins.TurnState.Working, io.nisfeb.reins.reins.turnState(log))
+        assertEquals("started", log.lastOrNull { it.second is SessionEvent.Status }
+            ?.let { (it.second as SessionEvent.Status).detail })
+        // another round of trims folds the carried totals in again
+        repeat(30) { feed.feed.emit(SessionUpdate(sid, seq++, out(OutputContent.Usage(1, 0, 0, null)))) }
+        advanceUntilIdle()
+        assertEquals(30 * 111L + 30, io.nisfeb.reins.reins.sessionUsage(store.sessions.value[sid]!!.log)!!.tokens)
+        store.dispose()
+    }
+
+    @Test
     fun aBackfillThatGivesUpGoesToTheErrorLog() = runTest {
         val feed = FakeFeed() // the log never has the hole
         val errors = mutableListOf<Throwable>()

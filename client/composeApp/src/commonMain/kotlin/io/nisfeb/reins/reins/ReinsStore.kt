@@ -1480,16 +1480,54 @@ const val MAX_LOG_EVENTS = 5_000
 /**
  * [log] with its oldest events dropped once it holds more than [max] +
  * [slack], so a long session does not grow without end and the trim
- * (a copy) runs once per [slack] appends, not on each. The first event
- * naming the Claude session is kept, for Resume and Restart.
+ * (a copy) runs once per [slack] appends, not on each. What the dropped
+ * events stood for is kept ahead of the rest (see [pinnedOf]), so the
+ * session's state reads the same from the shorter log.
  */
 fun boundLog(log: List<Pair<Long, SessionEvent>>, max: Int, slack: Int = max / 10): List<Pair<Long, SessionEvent>> {
     if (log.size <= max + slack) return log
     val cut = log.size - max
     val kept = log.subList(cut, log.size)
-    // once pinned it leads the list, so a later trim finds it first
-    val pin = log.subList(0, cut).firstOrNull { claudeSessionId(listOf(it)) != null }
-    return if (pin != null) listOf(pin) + kept else kept.toList()
+    // once pinned they lead the list, so a later trim folds them in again
+    return pinnedOf(log.subList(0, cut), kept) + kept
+}
+
+private fun contentOf(e: SessionEvent): OutputContent? = (e as? SessionEvent.Output)?.content
+
+/**
+ * What a trim of [dropped] must keep, in seq order: the first event naming
+ * the Claude session (Resume and Restart), the newest turn and status
+ * events unless [kept] has newer ones, the newest commands block with
+ * every description the dropped blocks gave (the slash menu), and one
+ * usage block summing the dropped ones (the session's spend).
+ */
+private fun pinnedOf(
+    dropped: List<Pair<Long, SessionEvent>>, kept: List<Pair<Long, SessionEvent>>,
+): List<Pair<Long, SessionEvent>> {
+    val pins = mutableListOf<Pair<Long, SessionEvent>>()
+    dropped.firstOrNull { claudeSessionId(listOf(it)) != null }?.let { pins += it }
+    if (kept.none { contentOf(it.second) is OutputContent.Turn })
+        dropped.lastOrNull { contentOf(it.second) is OutputContent.Turn }?.let { pins += it }
+    if (kept.none { it.second is SessionEvent.Status })
+        dropped.lastOrNull { it.second is SessionEvent.Status }?.let { pins += it }
+    val blocks = dropped.filter { contentOf(it.second) is OutputContent.Commands }
+    if (blocks.isNotEmpty()) {
+        val all = blocks.map { (it.first to (contentOf(it.second) as OutputContent.Commands).commands) }
+        val described = all.flatMap { it.second }.filter { it.description.isNotBlank() }.associate { it.name to it.description }
+        val (seq, latest) = all.last()
+        val merged = latest.map { c -> c.copy(description = c.description.ifBlank { described[c.name] ?: "" }) }
+        pins += seq to SessionEvent.Output(OutputContent.Commands(merged))
+    }
+    val usage = dropped.filter { contentOf(it.second) is OutputContent.Usage }
+    if (usage.isNotEmpty()) {
+        val us = usage.map { contentOf(it.second) as OutputContent.Usage }
+        val costs = us.mapNotNull { it.costUsd }
+        pins += usage.last().first to SessionEvent.Output(OutputContent.Usage(
+            us.sumOf { it.inputTokens }, us.sumOf { it.outputTokens }, us.sumOf { it.cacheRead },
+            if (costs.isEmpty()) null else costs.sum(),
+        ))
+    }
+    return pins.distinctBy { it.first }.sortedBy { it.first }
 }
 
 /** Image turns kept per session for thumbnails; older ones show as "[N images]". */
