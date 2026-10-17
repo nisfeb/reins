@@ -19,8 +19,9 @@ function events(ship: FakeShip): any[] {
 }
 
 // a stand-in for the Claude Code driver: records starts and sends, and
-// lets the test emit what the real one would
-function claudeLike(o: { silent?: boolean } = {}) {
+// lets the test emit what the real one would. It says running, then the
+// CLI's init names the session; silent says nothing, hung only running.
+function claudeLike(o: { silent?: boolean; hung?: boolean } = {}) {
   const started: { sid: any; cwd: string; opts: any; ev: EventEmitter; sent: string[]; killed: boolean }[] = [];
   const d: Driver = {
     type: 'claude-code',
@@ -29,7 +30,10 @@ function claudeLike(o: { silent?: boolean } = {}) {
       const ev = new EventEmitter();
       const rec = { sid: s, cwd, opts: JSON.parse(opts), ev, sent: [] as string[], killed: false };
       started.push(rec);
-      if (!o.silent) queueMicrotask(() => ev.emit('status', { status: 'running', detail: '' }));
+      if (!o.silent) queueMicrotask(() => {
+        ev.emit('status', { status: 'running', detail: '' });
+        if (!o.hung) ev.emit('output', { content: JSON.stringify({ claudeSession: rec.opts.resume ?? 'cs-new' }) });
+      });
       return { events: ev, send(t: string) { rec.sent.push(t); }, answerPermission() {},
         kill() { rec.killed = true; ev.emit('status', { status: 'killed', detail: '' }); } };
     },
@@ -315,6 +319,21 @@ test('a resume that never comes up is dropped after three, graceful stops or not
     { sid, agentId: 'claude-code', cwd: '/w', opts: {}, claudeSession: 'cs-9', inFlight: false },
   ] }));
   const { d, started } = claudeLike({ silent: true });
+  for (let life = 0; life < 5; life++) {
+    const { ship, harness } = await harnessWith(d, file);
+    await sleep(60);
+    await harness.stop(); await ship.close();
+  }
+  assert.equal(started.length, 3);
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).sessions, []);
+});
+
+test('a resume that says running but never inits is dropped after three', async () => {
+  const file = join(stateDir(), 'sessions.json');
+  writeFileSync(file, JSON.stringify({ sessions: [
+    { sid, agentId: 'claude-code', cwd: '/w', opts: {}, claudeSession: 'cs-9', inFlight: false },
+  ] }));
+  const { d, started } = claudeLike({ hung: true });
   for (let life = 0; life < 5; life++) {
     const { ship, harness } = await harnessWith(d, file);
     await sleep(60);

@@ -584,7 +584,6 @@ export class Harness {
           return;
         }
         if (!terminal) this.stir(key);
-        if (status === 'running') { const l = this.sessions.get(key); if (l) l.up = true; }
         // a graceful stop ends kept sessions quietly: they come back on start
         // (idle: no turn of theirs is in flight any more)
         if (terminal && this.stopping && this.kept.get(key)) {
@@ -620,6 +619,12 @@ export class Harness {
     let o: any;
     try { o = JSON.parse(content); } catch { return; }
     if (!o || typeof o !== 'object') return;
+    // the CLI's init (or a turn) shows the session came up: a driver says
+    // running before the CLI answers, so a resume that hangs never is
+    if (typeof o.claudeSession === 'string' || typeof o.text === 'string' || o.tool) {
+      const l = this.sessions.get(key);
+      if (l) l.up = true;
+    }
     if (typeof o.claudeSession === 'string') this.kept.update(key, k => { k.claudeSession = o.claudeSession; });
     // only a turn's output proves it came up: the init report above comes
     // on every resume, even one that then crashes the harness
