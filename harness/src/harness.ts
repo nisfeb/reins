@@ -21,9 +21,14 @@ import { tokenPath } from './tokens.js';
 import { DEFAULT_PATH } from './config.js';
 import type { ConfigSections } from './config.js';
 import type { CapTracker } from './caps.js';
-import type { BackupsDriver } from './backups.js';
+import { BACKUPS_AGENT, type BackupsDriver } from './backups.js';
+import { CHANGES_AGENT } from './changes.js';
 import type { ShellDriver } from './drivers/shell.js';
 import type { Account } from './config.js';
+
+// drivers whose sessions are not agents: one-shot tools with no turns, no
+// git snapshot, and an end that changes no project
+const PSEUDO_DRIVERS = new Set([CHANGES_AGENT, BACKUPS_AGENT, 'new-project']);
 
 // only Claude Code sessions can be resumed (the SDK's resume option)
 const RESUMABLE = 'claude-code';
@@ -81,7 +86,7 @@ export class Harness {
   constructor(sockPath: string, private drivers: Driver[],
               opts: { reconnectMs?: number; cfg?: Config; cfgPath?: string; pier?: string;
                       update?: Partial<UpdateSessionDeps>; stateFile?: string; legacyStateFile?: string;
-                      turnQuietMs?: number; caps?: CapTracker | null;
+                      turnQuietMs?: number; caps?: CapTracker | null; projectsSoonMs?: number;
                       loginFn?: typeof loginAndVerify;
                       worktrees?: { run?: Run; cwds?: () => string[] | null } | null } = {}) {
     this.worktrees = opts.worktrees ?? null;
@@ -95,7 +100,8 @@ export class Harness {
     this.fleet = opts.cfg?.fleet ? new Fleet(opts.cfg.fleet.bin, opts.cfg.fleet.sets, undefined, this.tag) : null;
     this.reporter = new Reporter(
       (kind, body) => this.client.sendEvent({ type: 'report', kind: kind as any, body }),
-      opts.cfg ?? loadConfig('/nonexistent'), () => this.sessions.size, { pier: opts.pier });
+      opts.cfg ?? loadConfig('/nonexistent'), () => this.sessions.size,
+      { pier: opts.pier, projectsSoonMs: opts.projectsSoonMs });
     this.kept = new KeptSessions(opts.stateFile, opts.legacyStateFile);
     this.accounts = opts.cfg?.accounts ?? loadConfig('/nonexistent').accounts;
     this.client.on('connect', () => this.sendHello());
@@ -355,8 +361,11 @@ export class Harness {
             session = driver.start(req.sid, req.agentId, req.cwd, req.opts);
           }
           // register before attach so a synchronously-emitting driver can't leave a ghost entry
-          this.sessions.set(key, { sid: req.sid, session, turns: this.newTurns(session), cwd: req.cwd || undefined });
-          this.recordGitStart(key);   // F2: snapshot HEAD so session commits count from now
+          if (PSEUDO_DRIVERS.has(driver.type)) this.sessions.set(key, { sid: req.sid, session });
+          else {
+            this.sessions.set(key, { sid: req.sid, session, turns: this.newTurns(session), cwd: req.cwd || undefined });
+            this.recordGitStart(key);   // F2: snapshot HEAD so session commits count from now
+          }
           this.attach(req.sid, key, session);
           return;
         }
@@ -588,7 +597,8 @@ export class Harness {
           const live = this.sessions.get(key);
           if (live) this.reapAfter(live);
           this.sessions.delete(key);
-          void this.reporter.sendProjects();
+          // an agent may have changed its project; coalesced, as many end at once
+          if (live?.turns) this.reporter.projectsSoon();
           session.events.removeAllListeners();   // terminal: drop listeners so a misbehaving session can't emit further
         }
       });

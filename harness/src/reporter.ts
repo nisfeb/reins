@@ -18,11 +18,12 @@ export class Reporter {
   private pier = 0;
   private pierAt: number | null = null;
   private comet = '';
+  private projectsTimer: NodeJS.Timeout | null = null;
 
   constructor(private send: (kind: string, body: unknown) => void, private cfg: Config,
               private live: () => number,
               private opts: { machineMs?: number; projectsMs?: number; pier?: string; run?: Run;
-                              now?: () => number } = {}) {
+                              now?: () => number; projectsSoonMs?: number } = {}) {
     this.started = this.now();
   }
 
@@ -46,7 +47,11 @@ export class Reporter {
     this.timers.push(setInterval(() => this.sendProjects(), this.opts.projectsMs ?? 300_000));
     for (const t of this.timers) t.unref();
   }
-  stop(): void { for (const t of this.timers) clearInterval(t); this.timers = []; }
+  stop(): void {
+    for (const t of this.timers) clearInterval(t);
+    this.timers = [];
+    if (this.projectsTimer) { clearTimeout(this.projectsTimer); this.projectsTimer = null; }
+  }
 
   sendMachine(): void {
     this.send('machine', {
@@ -59,6 +64,17 @@ export class Reporter {
   async sendProjects(): Promise<void> {
     try { this.send('projects', await scanProjects(this.cfg.projectRoots)); }
     catch (err) { console.error(`[harness] project scan failed: ${err}`); }
+  }
+
+  // a projects report a few seconds from now: every call until then
+  // shares it, so a burst of session ends scans the roots once
+  projectsSoon(): void {
+    if (this.projectsTimer) return;
+    this.projectsTimer = setTimeout(() => {
+      this.projectsTimer = null;
+      void this.sendProjects();
+    }, this.opts.projectsSoonMs ?? 3_000);
+    this.projectsTimer.unref();
   }
 
   sendAll(): void {

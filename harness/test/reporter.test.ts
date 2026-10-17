@@ -24,6 +24,18 @@ test('sendAll sends machine and projects; usage merges per window', async () => 
   assert.ok(sent.some(s => s[0] === 'usage' && s[1].account === 'work'));
 });
 
+test('projectsSoon coalesces a burst into one projects report', async () => {
+  const sent: string[] = [];
+  const r = new Reporter(k => sent.push(k), cfg, () => 0, { projectsSoonMs: 30 });
+  for (let i = 0; i < 5; i++) r.projectsSoon();
+  assert.deepEqual(sent, []);
+  await sleep(80);
+  assert.deepEqual(sent, ['projects']);
+  r.projectsSoon(); r.stop();   // a stop drops a pending one
+  await sleep(80);
+  assert.deepEqual(sent, ['projects']);
+});
+
 test('usage without a window type is ignored', () => {
   const sent: Array<[string, any]> = [];
   const r = new Reporter((k, b) => sent.push([k, b]), cfg, () => 0);

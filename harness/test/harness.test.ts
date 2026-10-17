@@ -568,3 +568,35 @@ test('ending a session removes the clean merged worktrees made while it ran', as
   assert.ok(existsSync(there));
   await harness.stop(); await ship.close();
 });
+
+test('session ends rescan projects once, and only for agents; a pseudo-agent gets no turns or git snapshot', async () => {
+  const { ChangesDriver } = await import('../src/changes.js');
+  const { mkdtempSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { execFileSync } = await import('node:child_process');
+  const repo = mkdtempSync(join(tmpdir(), 'reins-pseudo-'));
+  execFileSync('git', ['-C', repo, '-c', 'user.name=T', '-c', 'user.email=t@x', 'init', '-q']);
+  execFileSync('git', ['-C', repo, '-c', 'user.name=T', '-c', 'user.email=t@x', 'commit', '-q', '--allow-empty', '-m', 'a']);
+  const ship = new FakeShip();
+  await ship.listen();
+  const harness = new Harness(ship.sockPath, [new EchoDriver(), new ChangesDriver()], { reconnectMs: 50, projectsSoonMs: 100 });
+  await harness.start();
+  await sleep(150);
+  const projects = () => events(ship).filter(e => e.type === 'report' && e.kind === 'projects').length;
+  const before = projects();
+  // a changes look that waits on nothing: no turns, no git start, and its end rescans nothing
+  const look = { controller: '~zod', key: '0vlook' };
+  ship.sendReq('r1', { action: 'start', sid: look, agentId: 'changes', cwd: repo, opts: JSON.stringify({ action: 'list', count: 1 }) });
+  await sleep(300);
+  assert.equal(harness.gitStartOf(look), undefined);
+  assert.equal(projects(), before);
+  // three agents ending together: one rescan
+  const keys = ['0va', '0vb', '0vc'].map(key => ({ controller: '~zod', key }));
+  keys.forEach((k, i) => ship.sendReq(`s${i}`, { action: 'start', sid: k, agentId: 'echo', cwd: repo, opts: '{}' }));
+  await sleep(150);
+  assert.ok(harness.gitStartOf(keys[0]));
+  keys.forEach((k, i) => ship.sendReq(`k${i}`, { action: 'kill', sid: k }));
+  await sleep(400);
+  assert.equal(projects(), before + 1);
+  await harness.stop(); await ship.close();
+});
