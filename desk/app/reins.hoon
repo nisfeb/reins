@@ -1543,10 +1543,12 @@
       =/  strays=(list card)
         %+  turn  (skip live.hello.u.hev |=(x=sid:reins (~(has by hosted) x)))
         |=(x=sid:reins (spit-req (en-harness-req:lib [%end-session x])))
+      ::  requests that waited for the harness start now
+      =^  rq  state  (next-requests queued-apps)
       :_  state
       :+  fact-inventory
         [%give %fact ~[/version] %reins-version !>(own-version)]
-      (weld cards strays)
+      :(weld cards strays rq)
     =/  s  q.i.all
     =/  was-live  ?=(?(%starting %running %orphaned) status.s)
     =/  is-live   (~(has in live-set) sid.s)
@@ -1764,11 +1766,19 @@
   =.  turns  (~(del by turns) s)
   ::  its (now empty) queue to our clients, before its paths are kicked
   =/  qf=card  (queue-fact s)
-  :_  state(hosted (~(del by hosted) s), mirrored (~(del by mirrored) s), meta (~(del by meta) s))
+  =.  hosted  (~(del by hosted) s)
+  =.  mirrored  (~(del by mirrored) s)
+  =.  meta  (~(del by meta) s)
+  ::  a request it ran can never finish now: it stops, and its app's
+  ::  queue goes on
+  =/  ran=(list request:reins)
+    (skim ~(val by requests) |=(r=request:reins &(?=(%running status.r) =(`s sid.r))))
+  =^  rc  state  (stop-requests ran 'its session was forgotten')
+  :_  state
   :*  qf
       [%give %kick (sess-paths s) ~]
       [%give %fact ~[/sessions] %json !>(gone)]
-      leave
+      (weld leave rc)
   ==
 ::  +forget-do: a client clears a session: ours to forget only if we
 ::  control it (a mirror is always ours). one we control on another host
@@ -3123,7 +3133,9 @@
     =/  r  (got id.rd)
     ?.  ?=(?(%held %queued %stopped %done) status.r)  ~|  %request-running  !!
     =.  requests  (~(put by requests) id.rd r(app app.rd, text text.rd))
-    `state
+    ::  a queued one moved to another app may start there at once
+    ?:  |(=(app.r app.rd) !?=(%queued status.r))  `state
+    (next-request app.rd)
   ::
       %remove
     =/  r  (got id.rd)
@@ -3170,9 +3182,41 @@
     =/  r  (got id.rd)
     ?.  ?=(%running status.r)  ~|  %request-not-running  !!
     ?>  &(?=(^ sid.r) ?=(^ run.r))
+    ::  one whose session is gone (forgotten, or never there) has no end
+    ::  to wait for: it stops now
+    =/  ses  (session-of u.sid.r)
+    ?:  |(?=(~ ses) (finished status.u.ses))
+      (stop-requests ~[r] 'stopped')
     ::  its session's end finishes it (+request-on-event) and moves the queue
     (handle-do [host.u.run.r %end-session u.sid.r])
   ==
+::  +stop-requests: these requests stop, with a note, and each of their
+::  apps' queues goes on
+::
+++  stop-requests
+  |=  [rs=(list request:reins) why=@t]
+  ^-  (quip card _state)
+  =.  requests
+    %-  ~(gas by requests)
+    (turn rs |=(r=request:reins [id.r r(status %stopped, note why)]))
+  (next-requests (turn rs |=(r=request:reins app.r)))
+::  +queued-apps: every app with a request waiting in its queue
+::
+++  queued-apps
+  ^-  (list @t)
+  %+  murn  ~(val by requests)
+  |=(r=request:reins ?.(?=(%queued status.r) ~ `app.r))
+::  +next-requests: each app's queue goes on (+next-request)
+::
+++  next-requests
+  |=  apps=(list @t)
+  ^-  (quip card _state)
+  =/  todo  ~(tap in (silt apps))
+  =|  cards=(list card)
+  |-
+  ?~  todo  [cards state]
+  =^  c  state  (next-request i.todo)
+  $(todo t.todo, cards (weld cards c))
 ::  +next-request: if [app] has nothing running, start its first queued
 ::  request: a fresh session there, sent the request (+request-prompt). a
 ::  start that can't happen (our harness down, a crash) leaves it queued

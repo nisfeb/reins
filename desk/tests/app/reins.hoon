@@ -4991,4 +4991,72 @@
   ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
   ;<  caz=(list card)  bind:m  (do-poke %reins-task-do !>(`task-do:sur`[%delete `@uv`0v1]))
   (ex-equal !>(&) !>((spits-kill caz)))
+::  a running request whose session is forgotten stops, and the next for
+::  its app starts
+++  test-request-stops-when-its-session-is-forgotten
+  =/  far=request-run:sur  [~nec %claude-code '/w/p' '{"project":"p"}']
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((req-state %up)))
+  ;<  *  bind:m  (add-req 'p' 'one')
+  ;<  *  bind:m  (add-req 'p' 'two')
+  ;<  sav=vase  bind:m  get-save
+  ;<  *  bind:m  (do-poke %reins-request !>(`request-do:sur`[%start id:(req-by-text sav 'one') far]))
+  ;<  *  bind:m  (start-req id:(req-by-text sav 'two'))
+  ;<  sav2=vase  bind:m  get-save
+  =/  s1  (need sid:(req-by-text sav2 'one'))
+  ;<  ~  bind:m  (ex-equal !>(&) !>((~(has by mirrored:(saved sav2)) s1)))
+  ;<  caz=(list card)  bind:m  (do-poke %reins-do !>(`do:sur`[~nec %forget-session s1]))
+  ;<  sav3=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(`request-status:sur`%stopped) !>(status:(req-by-text sav3 'one')))
+  ;<  ~  bind:m  (ex-equal !>(`request-status:sur`%running) !>(status:(req-by-text sav3 'two')))
+  (ex-equal !>(&) !>((spits-act caz 'start')))
+::  stop on a running request whose session is gone stops it at once
+++  test-request-stop-with-its-session-gone
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((req-state %up)))
+  ;<  *  bind:m  (add-req 'p' 'one')
+  ;<  sav=vase  bind:m  get-save
+  =/  id  id:(req-by-text sav 'one')
+  ;<  *  bind:m  (start-req id)
+  ;<  sav2=vase  bind:m  get-save
+  =/  st  (saved sav2)
+  ;<  *  bind:m  (do-load reins-agent `!>(st(hosted ~)))
+  ;<  caz=(list card)  bind:m  (do-poke %reins-request !>(`request-do:sur`[%stop id]))
+  ;<  ~  bind:m  (ex-equal !>(|) !>((spits-kill caz)))
+  ;<  sav3=vase  bind:m  get-save
+  (ex-equal !>(`request-status:sur`%stopped) !>(status:(req-by-text sav3 'one')))
+::  a request that waited for the harness starts when it says hello
+++  test-request-starts-on-harness-hello
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((req-state %down)))
+  ;<  *  bind:m  (add-req 'p' 'one')
+  ;<  sav=vase  bind:m  get-save
+  ;<  *  bind:m  (start-req id:(req-by-text sav 'one'))
+  ;<  caz=(list card)  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (hello-env ~)])
+  ;<  sav2=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(`request-status:sur`%running) !>(status:(req-by-text sav2 'one')))
+  (ex-equal !>(&) !>((spits-act caz 'start')))
+::  a queued request moved to an idle app starts there
+++  test-request-edit-to-an-idle-app-starts-it
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((req-state %up)))
+  ;<  *  bind:m  (add-req 'p' 'one')
+  ;<  *  bind:m  (add-req 'p' 'two')
+  ;<  sav=vase  bind:m  get-save
+  ;<  *  bind:m  (start-req id:(req-by-text sav 'one'))
+  ;<  *  bind:m  (start-req id:(req-by-text sav 'two'))
+  ;<  caz=(list card)  bind:m
+    (do-poke %reins-request !>(`request-do:sur`[%edit id:(req-by-text sav 'two') 'q' 'two']))
+  ;<  sav2=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(`request-status:sur`%running) !>(status:(req-by-text sav2 'two')))
+  (ex-equal !>(&) !>((spits-act caz 'start')))
 --
