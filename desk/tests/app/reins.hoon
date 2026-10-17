@@ -2787,10 +2787,13 @@
   =/  st  (saved sav)
   =/  h  (~(got by hosted.st) s-sid)
   =/  mi  (~(got by mirrored.st) r)
-  ;<  ~  bind:m  (ex-equal !>(200) !>((lent log.h)))
+  ::  trimmed to 200 at seq 240 (a multiple of a tenth of the cap),
+  ::  grown by 9 since
+  ;<  ~  bind:m  (ex-equal !>(209) !>((lent log.h)))
   ;<  ~  bind:m  (ex-equal !>(250) !>(next-seq.h))
   ;<  ~  bind:m  (ex-equal !>(249) !>(seq:(snag 0 log.h)))
-  (ex-equal !>(200) !>((lent log.mi)))
+  ;<  ~  bind:m  (ex-equal !>(41) !>(seq:(rear log.h)))
+  (ex-equal !>(209) !>((lent log.mi)))
 ::  other sessions keep their whole log, up to 5.000 entries
 ++  test-other-logs-are-kept-whole
   %-  eval-mare
@@ -5202,8 +5205,9 @@
   ;<  caz=(list card)  bind:m  (do-load reins-agent `!>((state-with-mirror %unreachable)))
   %+  ex-equal  !>(|)
   !>  (lien caz |=(c=card ?=([%pass [%sess *] %agent * %watch *] c)))
-::  a long session keeps only its newest 5.000 entries, and a watch from
-::  an older seq gets what is left
+::  a long session keeps only its newest 5.000 entries, trimmed when its
+::  seq is a multiple of 500 and growing past them in between, and a
+::  watch from an older seq gets what is left
 ++  test-long-log-keeps-its-newest-5000
   =/  st  (state-with-hosted %running ~zod)
   =/  ses  (~(got by hosted.st) s-sid)
@@ -5222,7 +5226,14 @@
   ;<  ~  bind:m  (ex-equal !>(5.000) !>(-:(snag 0 log.h)))
   ;<  ~  bind:m  (ex-equal !>(1) !>(-:(rear log.h)))
   ;<  caz=(list card)  bind:m  (do-watch /session/~zod/0v2/0)
-  (ex-equal !>(5.000) !>((lent caz)))
+  ;<  ~  bind:m  (ex-equal !>(5.000) !>((lent caz)))
+  ::  seq 5.001 is not a multiple of 500: nothing is trimmed
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid '{"text":"z"}')])
+  ;<  sav2=vase  bind:m  get-save
+  =/  h2  (~(got by hosted:(saved sav2)) s-sid)
+  ;<  ~  bind:m  (ex-equal !>(5.001) !>((lent log.h2)))
+  (ex-equal !>(1) !>(-:(rear log.h2)))
 ::  our own entry (an unreachable) takes a seq the host never had: the
 ::  host's next event is still kept, after it, and a watch again asks
 ::  the host from its own next seq

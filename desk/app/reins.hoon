@@ -1464,10 +1464,16 @@
 ::  turn state reads only the newest 500 and the turn mark is kept apart
 ::  (+queue-on-event)
 ::
+::  trimming walks the whole log, so it is done only when the newest
+::  entry's seq is a multiple of a tenth of the cap: in between a log
+::  grows up to that tenth past it, and an entry costs nothing
+::
 ++  keep-log
   |=  [agent=@ta l=(list [@ud event:reins])]
   ^+  l
-  (scag ?:(=(%shell agent) 200 5.000) l)
+  =/  cap=@ud  ?:(=(%shell agent) 200 5.000)
+  ?.  =(0 (mod ?~(l 0 -.i.l) (div cap 10)))  l
+  (scag cap l)
 ::  +touch-meta: a session moved now; one without meta gains empty values.
 ::  the first logged user turn becomes its title (only parsed while the
 ::  title is still empty).
