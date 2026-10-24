@@ -11,6 +11,7 @@ import { accountLogin, type AccountLogin } from '../login.js';
 import { CapTracker, type SessionSpend } from '../caps.js';
 import { unifiedDiff } from '../diff.js';
 import { Subagents } from '../subagents.js';
+import type { RateLimitInfo } from '../reporter.js';
 
 type QueryFn = typeof query;
 
@@ -191,7 +192,8 @@ class ClaudeCodeSession implements DriverSession {
           continue;
         }
         if ((message as any).type === 'rate_limit_event') {
-          this.events.emit('usage', { account: account.id, info: (message as any).rate_limit_info });
+          for (const info of rateLimitWindows((message as any).rate_limit_info))
+            this.events.emit('usage', { account: account.id, info });
           continue;
         }
         if (message.type === 'assistant') {
@@ -288,22 +290,24 @@ class ClaudeCodeSession implements DriverSession {
     }
   }
 
-  // rate_limit_event carries utilization only on warnings (seen live
+  // rate_limit_event's own utilization comes only on warnings (seen live
   // 2026-10-12), so after each turn read the plan windows from the SDK's
-  // usage call. ponytail: that call is marked experimental; if it goes
-  // away or throws, usage falls back to rate_limit_event alone.
+  // usage call. A setup-token has no profile scope, so for it the call
+  // says rate_limits_available false and rateLimitWindows is all there
+  // is. ponytail: that call is marked experimental; if it goes away or
+  // throws, usage falls back to rate_limit_event alone.
   private async reportPlanUsage(response: unknown, account: string): Promise<void> {
     const call = (response as any)?.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET;
     if (typeof call !== 'function') return;
     let u: any;
-    try { u = await call.call(response); } catch { return; }
+    try { u = await call.call(response, { skipBehaviors: true }); } catch { return; }
     if (!u?.rate_limits_available || !u.rate_limits) return;
     for (const w of ['five_hour', 'seven_day', 'seven_day_opus', 'seven_day_sonnet']) {
       const r = u.rate_limits[w];
       if (!r || typeof r.utilization !== 'number') continue;
       const resets = Date.parse(r.resets_at ?? '');
       this.events.emit('usage', { account, info: {
-        status: r.locked_reason || r.utilization >= 100 ? 'rejected' : r.utilization >= 80 ? 'allowed_warning' : 'allowed',
+        status: r.locked_reason ? 'rejected' : planStatus(r.utilization),
         rateLimitType: w,
         utilization: r.utilization / 100,
         ...(Number.isFinite(resets) ? { resetsAt: resets / 1000 } : {}),
@@ -679,6 +683,28 @@ function toolDiff(name: string, input: any): { diff?: string; diffTruncated?: tr
 export const AUTOCOMPACT_PCT = '80';
 export function autocompactEnv(env: NodeJS.ProcessEnv): Record<string, string> {
   return env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE ? {} : { CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: AUTOCOMPACT_PCT };
+}
+
+// a window's status from its percent used, where the server gives none
+const planStatus = (pct: number) => pct >= 100 ? 'rejected' : pct >= 80 ? 'allowed_warning' : 'allowed';
+
+// A rate_limit_event names one window (rateLimitType), with utilization
+// only on a warning. Its unifiedWindows (from the CLI, not in the SDK's
+// types; seen live 2026-10-24) holds every window's utilization and
+// reset, so each becomes a usage of its own: the named window keeps the
+// server's status, the rest are derived. Without it, the event as is.
+export function rateLimitWindows(info: any): RateLimitInfo[] {
+  const ws = info?.unifiedWindows;
+  if (!ws || typeof ws !== 'object') return [info];
+  const out: RateLimitInfo[] = Object.entries(ws)
+    .filter(([, r]: [string, any]) => typeof r?.utilization === 'number')
+    .map(([w, r]: [string, any]) => ({
+      status: w === info.rateLimitType ? info.status : planStatus(r.utilization * 100),
+      rateLimitType: w,
+      utilization: r.utilization,
+      ...(typeof r.resetsAt === 'number' ? { resetsAt: r.resetsAt } : {}),
+    }));
+  return out.some(o => o.rateLimitType === info.rateLimitType) ? out : [info, ...out];
 }
 
 export class ClaudeCodeDriver implements Driver {

@@ -91,9 +91,12 @@ export class Reporter {
     if (!info.rateLimitType || info.rateLimitType === 'overage') return;
     const ws = this.usage.get(account) ?? new Map<string, UsageWindow>();
     const prev = ws.get(info.rateLimitType);
+    // a reset that moved is a new window: the old one's use is not its own
+    // (the usage call's resets jitter by a second; a window moves by hours)
+    const same = prev !== undefined && (info.resetsAt === undefined || Math.abs(toSecs(info.resetsAt) - prev.resetsAt) < 60);
     ws.set(info.rateLimitType, {
       window: info.rateLimitType,
-      utilization: info.utilization === undefined ? (prev?.utilization ?? 0) : toPercent(info.utilization),
+      utilization: info.utilization === undefined ? (same ? prev.utilization : 0) : toPercent(info.utilization),
       // ponytail: a new window with no resetsAt gets now + 5h, the shortest window, so it is not read as expired
       resetsAt: info.resetsAt === undefined ? (prev?.resetsAt ?? Math.floor(Date.now() / 1000) + 5 * 3600) : toSecs(info.resetsAt),
       status: info.status,

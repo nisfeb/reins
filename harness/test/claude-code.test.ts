@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { ClaudeCodeDriver, loggedOutReason, modelUnsupported } from '../src/drivers/claude-code.js';
+import { ClaudeCodeDriver, loggedOutReason, modelUnsupported, rateLimitWindows } from '../src/drivers/claude-code.js';
 
 const sid = { controller: '~zod', key: '0v1' };
 const accounts = [{ id: 'personal', configDir: '/c/p' }, { id: 'work', configDir: '/c/w' }];
@@ -119,6 +119,19 @@ test('after a turn, plan usage from the SDK usage call becomes usage events', as
     ['work', 'five_hour', 0.03, 'allowed', Date.parse('2026-10-12T20:00:00Z') / 1000],
     ['work', 'seven_day', 1, 'rejected', Date.parse('2026-10-16T04:00:00Z') / 1000],
   ]);
+});
+
+test('a rate_limit_event with unifiedWindows gives every window its own usage', () => {
+  // the shape a setup-token session got live on 2026-10-24
+  const info = { status: 'allowed', resetsAt: 1792895400, rateLimitType: 'five_hour', overageStatus: 'rejected',
+    unifiedWindows: { five_hour: { utilization: 0.03, resetsAt: 1792895400 }, seven_day: { utilization: 0.85, resetsAt: 1793332800 } } };
+  assert.deepEqual(rateLimitWindows(info), [
+    { status: 'allowed', rateLimitType: 'five_hour', utilization: 0.03, resetsAt: 1792895400 },
+    { status: 'allowed_warning', rateLimitType: 'seven_day', utilization: 0.85, resetsAt: 1793332800 },
+  ]);
+  // without it (an older CLI) the event goes as it came
+  const plain = { status: 'allowed_warning', rateLimitType: 'seven_day', utilization: 0.9 };
+  assert.deepEqual(rateLimitWindows(plain), [plain]);
 });
 
 test('a failing or missing usage call is ignored', async () => {

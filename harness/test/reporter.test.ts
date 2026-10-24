@@ -54,6 +54,14 @@ test('usage without utilization keeps the previous value and reset', () => {
   assert.equal(w.status, 'allowed_warning');
 });
 
+test('a usage with no utilization in a new window does not keep the old one\'s', () => {
+  const sent: Array<[string, any]> = [];
+  const r = new Reporter((k, b) => sent.push([k, b]), cfg, () => 0);
+  r.recordUsage('work', { status: 'allowed_warning', rateLimitType: 'five_hour', utilization: 0.95, resetsAt: 300 });
+  r.recordUsage('work', { status: 'allowed', rateLimitType: 'five_hour', resetsAt: 300 + 5 * 3600 });
+  assert.equal(sent.at(-1)![1].windows[0].utilization, 0);
+});
+
 test('NaN and negative values become non-negative integers', () => {
   const sent: Array<[string, any]> = [];
   const r = new Reporter((k, b) => sent.push([k, b]), cfg, () => 0);
