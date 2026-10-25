@@ -9,7 +9,7 @@
 // still running are named. A file whose tests pass but that leaves a child
 // or a handle behind never exits, so it is caught here too.
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -20,6 +20,14 @@ const files = process.argv.slice(2);
 const tests = files.length ? files
   : readdirSync('test').filter(f => f.endsWith('.test.ts')).sort().map(f => join('test', f));
 const root = mkdtempSync(join(tmpdir(), 'reins-test-'));
+
+// git in the tests reads none of this machine's config: a global
+// core.hooksPath (a commit-lint hook, say) would refuse the fixtures'
+// one-word commit messages. An empty global config, no system one, and
+// an identity for the fixture commits.
+const gitConfig = join(root, 'gitconfig');
+writeFileSync(gitConfig, '[user]\n\tname = reins test\n\temail = test@reins.invalid\n[init]\n\tdefaultBranch = master\n');
+const GIT_ENV = { GIT_CONFIG_GLOBAL: gitConfig, GIT_CONFIG_NOSYSTEM: '1' };
 
 // the test files the processes descended from [pid] are running
 function running(pid) {
@@ -45,7 +53,7 @@ function running(pid) {
 
 // its own process group, so a timeout kills everything it started
 const child = spawn(process.execPath, ['--import', 'tsx', '--test', `--test-timeout=${PER_TEST_MS}`, ...tests],
-  { stdio: 'inherit', env: { ...process.env, TMPDIR: root }, detached: true });
+  { stdio: 'inherit', env: { ...process.env, TMPDIR: root, ...GIT_ENV }, detached: true });
 const killAll = sig => { try { process.kill(-child.pid, sig); } catch { /* gone */ } };
 for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => killAll(sig));
 let timedOut = false;
