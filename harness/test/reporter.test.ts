@@ -62,6 +62,31 @@ test('a usage with no utilization in a new window does not keep the old one\'s',
   assert.equal(sent.at(-1)![1].windows[0].utilization, 0);
 });
 
+test('several windows from one event go as one report', () => {
+  const sent: Array<[string, any]> = [];
+  const r = new Reporter((k, b) => sent.push([k, b]), cfg, () => 0);
+  r.recordUsages('work', [
+    { status: 'allowed', rateLimitType: 'five_hour', utilization: 0.1, resetsAt: 300 },
+    { status: 'allowed', rateLimitType: 'seven_day', utilization: 0.2, resetsAt: 900 },
+    { status: 'allowed', rateLimitType: 'overage' },
+  ]);
+  const usage = sent.filter(([k]) => k === 'usage');
+  assert.equal(usage.length, 1);
+  assert.deepEqual(usage[0][1].windows.map((w: any) => w.window), ['five_hour', 'seven_day']);
+  r.recordUsages('work', [{ status: 'allowed', rateLimitType: 'overage' }]);   // nothing to store, nothing sent
+  assert.equal(sent.filter(([k]) => k === 'usage').length, 1);
+});
+
+test('the first real reset after a guessed one keeps the window\'s use', () => {
+  const sent: Array<[string, any]> = [];
+  const r = new Reporter((k, b) => sent.push([k, b]), cfg, () => 0);
+  r.recordUsage('work', { status: 'allowed', rateLimitType: 'five_hour', utilization: 0.4 });   // reset guessed
+  r.recordUsage('work', { status: 'allowed', rateLimitType: 'five_hour', resetsAt: 123_456 });
+  const w = sent.at(-1)![1].windows[0];
+  assert.equal(w.utilization, 40);
+  assert.equal(w.resetsAt, 123_456);
+});
+
 test('NaN and negative values become non-negative integers', () => {
   const sent: Array<[string, any]> = [];
   const r = new Reporter((k, b) => sent.push([k, b]), cfg, () => 0);

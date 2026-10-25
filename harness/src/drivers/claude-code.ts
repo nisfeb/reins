@@ -192,8 +192,7 @@ class ClaudeCodeSession implements DriverSession {
           continue;
         }
         if ((message as any).type === 'rate_limit_event') {
-          for (const info of rateLimitWindows((message as any).rate_limit_info))
-            this.events.emit('usage', { account: account.id, info });
+          this.events.emit('usage', { account: account.id, infos: rateLimitWindows((message as any).rate_limit_info) });
           continue;
         }
         if (message.type === 'assistant') {
@@ -302,17 +301,19 @@ class ClaudeCodeSession implements DriverSession {
     let u: any;
     try { u = await call.call(response, { skipBehaviors: true }); } catch { return; }
     if (!u?.rate_limits_available || !u.rate_limits) return;
+    const infos: RateLimitInfo[] = [];
     for (const w of ['five_hour', 'seven_day', 'seven_day_opus', 'seven_day_sonnet']) {
       const r = u.rate_limits[w];
       if (!r || typeof r.utilization !== 'number') continue;
       const resets = Date.parse(r.resets_at ?? '');
-      this.events.emit('usage', { account, info: {
+      infos.push({
         status: r.locked_reason ? 'rejected' : planStatus(r.utilization),
         rateLimitType: w,
         utilization: r.utilization / 100,
         ...(Number.isFinite(resets) ? { resetsAt: resets / 1000 } : {}),
-      } });
+      });
     }
+    if (infos.length) this.events.emit('usage', { account, infos });
   }
 
   // total_cost_usd counts the whole session, so a turn's cost is the

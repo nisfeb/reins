@@ -35,7 +35,7 @@ test('account picks CLAUDE_CONFIG_DIR; usage and session id are emitted', async 
   await sleep(50);
   assert.equal(seen[0].env.CLAUDE_CONFIG_DIR, '/c/w');
   assert.ok(ev.some(([k, e]) => k === 'output' && e.content === JSON.stringify({ claudeSession: 'sess-123' })));
-  assert.ok(ev.some(([k, e]) => k === 'usage' && e.account === 'work' && e.info.rateLimitType === 'five_hour'));
+  assert.ok(ev.some(([k, e]) => k === 'usage' && e.account === 'work' && (e.infos ?? [e.info]).some((i: any) => i.rateLimitType === 'five_hour')));
   assert.ok(ev.some(([k, e]) => k === 'output' && e.content.includes('got PRE\\n\\nhi')));
 });
 
@@ -115,7 +115,8 @@ test('after a turn, plan usage from the SDK usage call becomes usage events', as
   s.send('hi');
   await sleep(50);
   const us = ev.filter(([k]) => k === 'usage').map(([, e]) => e);
-  assert.deepEqual(us.map(u => [u.account, u.info.rateLimitType, u.info.utilization, u.info.status, u.info.resetsAt]), [
+  assert.equal(us.length, 1);   // every window in one event, so one report
+  assert.deepEqual(us[0].infos.map((i: any) => [us[0].account, i.rateLimitType, i.utilization, i.status, i.resetsAt]), [
     ['work', 'five_hour', 0.03, 'allowed', Date.parse('2026-10-12T20:00:00Z') / 1000],
     ['work', 'seven_day', 1, 'rejected', Date.parse('2026-10-16T04:00:00Z') / 1000],
   ]);
@@ -132,6 +133,14 @@ test('a rate_limit_event with unifiedWindows gives every window its own usage', 
   // without it (an older CLI) the event goes as it came
   const plain = { status: 'allowed_warning', rateLimitType: 'seven_day', utilization: 0.9 };
   assert.deepEqual(rateLimitWindows(plain), [plain]);
+  // a window with no number is dropped, and a named window missing from
+  // unifiedWindows still goes, first, with the server's own status
+  const odd = { status: 'rejected', rateLimitType: 'seven_day_opus', resetsAt: 1793332800,
+    unifiedWindows: { five_hour: { utilization: 0.5, resetsAt: 1792895400 }, seven_day: { resetsAt: 1793332800 } } };
+  assert.deepEqual(rateLimitWindows(odd), [
+    odd,
+    { status: 'allowed', rateLimitType: 'five_hour', utilization: 0.5, resetsAt: 1792895400 },
+  ]);
 });
 
 test('a failing or missing usage call is ignored', async () => {

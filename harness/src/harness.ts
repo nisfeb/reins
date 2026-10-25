@@ -591,8 +591,9 @@ export class Harness {
     session.events.on('permission-request',
       ({ reqId, tool, input }: { reqId: string; tool: string; input: string }) =>
         this.client.sendEvent({ type: 'permission-request', sid, reqId, tool, input }));
-    session.events.on('usage', ({ account, info }: { account: string; info: RateLimitInfo }) =>
-      this.reporter.recordUsage(account, info));
+    // one event may carry several windows (infos), sent as one report
+    session.events.on('usage', ({ account, info, infos }: { account: string; info?: RateLimitInfo; infos?: RateLimitInfo[] }) =>
+      this.reporter.recordUsages(account, infos ?? (info ? [info] : [])));
     session.events.on('status',
       ({ status, detail, attention }:
         { status: 'running' | 'done' | 'failed' | 'killed'; detail: string; attention?: string }) => {

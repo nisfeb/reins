@@ -87,13 +87,33 @@ export class Reporter {
   // Every window type the SDK names is passed on as it is, to the desk,
   // which knows them (seven_day_overage_included too); only the 'overage'
   // pseudo-window (pay-as-you-go state, not a plan window) is not one.
-  recordUsage(account: string, info: RateLimitInfo): void {
-    if (!info.rateLimitType || info.rateLimitType === 'overage') return;
+  recordUsage(account: string, info: RateLimitInfo): void { this.recordUsages(account, [info]); }
+
+  // Several windows from one event (a rate_limit_event's unifiedWindows, or
+  // the usage call's plan windows) go to the desk as one report, not one
+  // per window.
+  recordUsages(account: string, infos: RateLimitInfo[]): void {
+    let any = false;
+    for (const info of infos) any = this.storeUsage(account, info) || any;
+    if (!any) return;
+    this.at.set(account, Math.floor(Date.now() / 1000));
+    this.sendUsage(account);
+  }
+
+  // windows whose reset is the now + 5h guess, not one the server gave
+  private guessed = new Set<string>();
+
+  private storeUsage(account: string, info: RateLimitInfo): boolean {
+    if (!info.rateLimitType || info.rateLimitType === 'overage') return false;
     const ws = this.usage.get(account) ?? new Map<string, UsageWindow>();
     const prev = ws.get(info.rateLimitType);
+    const key = `${account}/${info.rateLimitType}`;
     // a reset that moved is a new window: the old one's use is not its own
-    // (the usage call's resets jitter by a second; a window moves by hours)
-    const same = prev !== undefined && (info.resetsAt === undefined || Math.abs(toSecs(info.resetsAt) - prev.resetsAt) < 60);
+    // (the usage call's resets jitter by a second; a window moves by hours).
+    // A guessed reset never moved: the first real one just replaces it.
+    const same = prev !== undefined && (info.resetsAt === undefined || this.guessed.has(key)
+      || Math.abs(toSecs(info.resetsAt) - prev.resetsAt) < 60);
+    const guess = info.resetsAt === undefined && prev === undefined;
     ws.set(info.rateLimitType, {
       window: info.rateLimitType,
       utilization: info.utilization === undefined ? (same ? prev.utilization : 0) : toPercent(info.utilization),
@@ -101,10 +121,12 @@ export class Reporter {
       resetsAt: info.resetsAt === undefined ? (prev?.resetsAt ?? Math.floor(Date.now() / 1000) + 5 * 3600) : toSecs(info.resetsAt),
       status: info.status,
     });
+    if (guess) this.guessed.add(key);
+    else if (info.resetsAt !== undefined) this.guessed.delete(key);
     this.usage.set(account, ws);
-    this.at.set(account, Math.floor(Date.now() / 1000));
-    this.sendUsage(account);
+    return true;
   }
+
 
   setSpend(body: unknown | null): void { this.spend = body; if (body) this.send('spend', body); }
 
