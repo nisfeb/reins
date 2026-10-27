@@ -426,6 +426,8 @@ private fun TabStrip(
     var editing by remember { mutableStateOf<Int?>(null) }
     // which tab's right-click context menu is open, or null for none
     var menuTab by remember { mutableStateOf<Int?>(null) }
+    // the last click on a tab label (which tab, when), to tell a double click
+    var lastClick by remember { mutableStateOf<Pair<Int, Long>?>(null) }
     Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp),
@@ -465,9 +467,14 @@ private fun TabStrip(
                                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                                     style = MaterialTheme.typography.labelMedium,
                                     // a plain click, so selecting is immediate (no double-tap
-                                    // wait); clicking the tab you are already on starts a rename
+                                    // wait). A double click renames; a single click on the
+                                    // tab you are on used to, and text meant for a session
+                                    // went into the tab's name.
                                     modifier = Modifier.widthIn(max = 160.dp).clickable {
-                                        if (active) editing = i else onFocusTab(i)
+                                        val now = System.currentTimeMillis()
+                                        val again = lastClick?.let { (t, at) -> t == i && now - at < DOUBLE_CLICK_MS } == true
+                                        lastClick = i to now
+                                        if (again) { lastClick = null; onFocusTab(i); editing = i } else onFocusTab(i)
                                     }.semantics { contentDescription = "Tab ${i + 1}: $label" })
                             }
                             TextButton(onClick = { onCloseTab(i) }, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("✕") }
@@ -498,7 +505,11 @@ private fun TabNameField(initial: String, onCommit: (String) -> Unit, onCancel: 
     val focusRequester = remember { FocusRequester() }
     // once committed/cancelled a blur must not fire a second commit
     var done by remember { mutableStateOf(false) }
-    fun commit() { if (!done) { done = true; onCommit(text) } }
+    // a field reports unfocused as it appears, before it takes focus: only a
+    // blur after it was focused commits
+    var focusedOnce by remember { mutableStateOf(false) }
+    // an unchanged name is a cancel, so the generated label is not pinned as a name
+    fun commit() { if (!done) { done = true; if (text == initial) onCancel() else onCommit(text) } }
     fun cancel() { if (!done) { done = true; onCancel() } }
     androidx.compose.runtime.LaunchedEffect(Unit) { focusRequester.requestFocus() }
     BasicTextField(
@@ -509,7 +520,7 @@ private fun TabNameField(initial: String, onCommit: (String) -> Unit, onCancel: 
         cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.onSurface),
         modifier = Modifier.widthIn(max = 160.dp).width(120.dp)
             .focusRequester(focusRequester)
-            .onFocusChanged { if (!it.isFocused) commit() }
+            .onFocusChanged { if (it.isFocused) focusedOnce = true else if (focusedOnce) commit() }
             .semantics { contentDescription = "Rename tab" }
             .onPreviewKeyEvent { ev ->
                 if (ev.type != KeyEventType.KeyDown) false
@@ -696,6 +707,9 @@ private fun ResizeDivider(horizontal: Boolean, dragInput: Modifier) {
         ) { dots() }
     }
 }
+
+/** Two clicks on one tab label this close together rename it. */
+private const val DOUBLE_CLICK_MS = 400L
 
 /** Test handle for the resize divider's grabbable band. */
 internal const val PANE_DIVIDER_TAG = "pane-divider"

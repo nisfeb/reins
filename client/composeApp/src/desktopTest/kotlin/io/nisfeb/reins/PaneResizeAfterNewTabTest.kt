@@ -58,7 +58,7 @@ class PaneResizeAfterNewTabTest {
 
     // through the tab bar, as a person does: a third tab opens (and is
     // active), a click goes back to the second tab, a second click on it
-    // starts a rename, and then a divider is dragged
+    // (a double click) starts a rename, and then a divider is dragged
     @Test fun clickBackThroughTheTabBarThenResize() = resizeAfter(
         listOf({ it.openInNewTab(e) }), clicks = listOf("Tab 2: t", "Tab 2: t"))
 
