@@ -944,6 +944,7 @@ private fun LoggedIn(
                     // (a tab switch shows them all) must not grab it
                     focusComposer = focusComposer?.takeIf { it.first == sid }?.second,
                     focusOnOpen = false,
+                    inPane = true,
                     // clear/cleanup spawn a new session into the workspace; other
                     // navigations (New session from a scaffold) stay full-window overlays
                     onSpawn = { s, h, t -> navigateToSession(s, h, t, fresh = true) },
@@ -1178,6 +1179,8 @@ private fun SessionPane(
     focusComposer: Int? = null,
     /** Whether the composer takes the cursor when the pane appears; null for the platform default. */
     focusOnOpen: Boolean? = null,
+    /** Shown as a desktop workspace pane, which has its own close (no Back). */
+    inPane: Boolean = false,
     /** A session this one spawns (/clear, cleanup): where to open it. */
     onSpawn: (Sid, String, String) -> Unit,
     onNavigate: (Screen) -> Unit,
@@ -1277,6 +1280,7 @@ private fun SessionPane(
         cwd = info?.cwd ?: "",
         capsLine = io.nisfeb.reins.reins.capsLine(io.nisfeb.reins.reins.claudeCaps(inventoryByShip[s.host])),
         focusComposer = focusOnOpen ?: focusComposerOnOpen(s.fresh, desktop = isEnterToSendSupported),
+        showBack = !inPane,
         refocusComposer = focusComposer,
         textScale = textScale,
         onTextScale = onStepText,

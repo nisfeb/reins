@@ -267,6 +267,12 @@ fun SessionScreen(
     onAnswerPermission: (reqId: String, allow: Boolean) -> Unit,
     onEnd: () -> Unit,
     onBack: () -> Unit,
+    /**
+     * The top bar's Back. Off in a desktop workspace pane, which closes with
+     * its frame's ✕: there Back closed the pane, and sat right against the
+     * divider to its left, so a slightly-off grab at a resize closed it.
+     */
+    showBack: Boolean = true,
     /** Stop the current turn and its subagents (keeps the session); null hides the control. */
     onStop: (() -> Unit)? = null,
     onResume: (() -> Unit)? = null,
@@ -633,7 +639,7 @@ fun SessionScreen(
                     }
                   }
                 },
-                navigationIcon = { BackIcon(onClick = ::leave) },
+                navigationIcon = { if (showBack) BackIcon(onClick = ::leave) },
                 actions = {
                     GlyphButton(SearchGlyph, "Search", enabled = true, tint = if (searching) TermAccent else TermDim,
                         onClick = { if (searching) closeSearch() else openSearch() })

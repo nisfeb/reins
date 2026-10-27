@@ -52,4 +52,20 @@ class CompactBarTest {
         onAllNodes(androidx.compose.ui.test.hasContentDescription(d)).fetchSemanticsNodes().size
     private fun androidx.compose.ui.test.ComposeUiTest.onAllNodesWithTextCount(t: String) =
         onAllNodes(androidx.compose.ui.test.hasText(t)).fetchSemanticsNodes().size
+
+    @Test
+    fun aWorkspacePaneHasNoBackToCloseItByMistake() = runDesktopComposeUiTest(width = 1000, height = 800) {
+        var backs = 0
+        setContent { SessionScreen("t", st, {}, { _, _ -> }, {}, { backs++ }, showBack = false) }
+        assertEquals(0, onAllNodesWithContentDescriptionCount("Back"))
+        assertEquals(0, backs)
+    }
+
+    @Test
+    fun aFullScreenSessionKeepsItsBack() = runDesktopComposeUiTest(width = 1000, height = 800) {
+        var backs = 0
+        setContent { SessionScreen("t", st, {}, { _, _ -> }, {}, { backs++ }) }
+        onNodeWithContentDescription("Back").performClick()
+        assertEquals(1, backs)
+    }
 }
