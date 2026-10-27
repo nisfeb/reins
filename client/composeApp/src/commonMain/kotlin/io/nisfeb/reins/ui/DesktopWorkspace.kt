@@ -189,6 +189,14 @@ fun DesktopShell(
     onFocusComposer: (Sid) -> Unit = {},
     pane: @Composable (Sid) -> Unit,
 ) {
+    // A gesture outlives the composition that set it up (pointerInput keeps
+    // its first lambda until its keys change), so a resize or swap that
+    // captured [workspace] would write back a workspace from before a tab
+    // was opened, dropping that tab. Every change applies to the workspace
+    // as it is now.
+    val currentWorkspace by rememberUpdatedState(workspace)
+    val currentOnWorkspace by rememberUpdatedState(onWorkspace)
+    fun update(change: (WorkspaceState) -> WorkspaceState) = currentOnWorkspace(change(currentWorkspace))
     // how the next opened session tiles the focused pane
     var splitDir by remember { mutableStateOf(SplitDir.Vertical) }
     // keeps each pane's transcript scroll (and follow state) across close/reopen
@@ -203,11 +211,11 @@ fun DesktopShell(
     // gives it a tab of its own
     fun openInto(sum: SessionSummary) {
         onOpenSession(sum)
-        onWorkspace(workspace.open(sum.sid, splitDir))
+        update { w -> w.open(sum.sid, splitDir) }
     }
     fun openInNewTab(sum: SessionSummary) {
         onOpenSession(sum)
-        onWorkspace(workspace.openInNewTab(sum.sid))
+        update { w -> w.openInNewTab(sum.sid) }
     }
     // Keyboard: the configurable [keymap] drives the global/navigation actions
     // (new session/project, new tab, close/next/prev pane, next/prev tab, jump
@@ -221,22 +229,22 @@ fun DesktopShell(
         val ctrlOnly = (ev.isCtrlPressed || ev.isMetaPressed) && !ev.isAltPressed && !ev.isShiftPressed
         if (ctrlOnly) {
             val n = PANE_NUMBER_KEYS.indexOf(ev.key)
-            if (n >= 0) { workspace.activeSids().getOrNull(n)?.let { onWorkspace(workspace.focus(it)) }; return true }
+            if (n >= 0) { workspace.activeSids().getOrNull(n)?.let { update { w -> w.focus(it) } }; return true }
         }
         when (keymap.match(ev)) {
             KeyCommand.NewSession -> onNewSession()
             KeyCommand.NewProject -> onNewProject()
-            KeyCommand.NewTab -> onWorkspace(workspace.newTab())
+            KeyCommand.NewTab -> update { w -> w.newTab() }
             // an empty tab has no pane to close: close the tab itself
-            KeyCommand.ClosePane -> workspace.focused?.let { onWorkspace(workspace.close(it)) }
-                ?: onWorkspace(workspace.closeTab(workspace.activeTab))
-            KeyCommand.NextPane -> stepPane(workspace, +1)?.let { onWorkspace(workspace.focus(it)) }
-            KeyCommand.PrevPane -> stepPane(workspace, -1)?.let { onWorkspace(workspace.focus(it)) }
-            KeyCommand.NextTab -> stepTab(workspace, +1)?.let { onWorkspace(workspace.focusTab(it)) }
-            KeyCommand.PrevTab -> stepTab(workspace, -1)?.let { onWorkspace(workspace.focusTab(it)) }
+            KeyCommand.ClosePane -> workspace.focused?.let { update { w -> w.close(it) } }
+                ?: update { w -> w.closeTab(w.activeTab) }
+            KeyCommand.NextPane -> stepPane(workspace, +1)?.let { update { w -> w.focus(it) } }
+            KeyCommand.PrevPane -> stepPane(workspace, -1)?.let { update { w -> w.focus(it) } }
+            KeyCommand.NextTab -> stepTab(workspace, +1)?.let { update { w -> w.focusTab(it) } }
+            KeyCommand.PrevTab -> stepTab(workspace, -1)?.let { update { w -> w.focusTab(it) } }
             KeyCommand.JumpWaiting -> {
                 val w = workspace.allSidsOrdered().filter(waiting)
-                if (w.isNotEmpty()) onWorkspace(workspace.focus(w[(w.indexOf(workspace.focused) + 1) % w.size]))
+                if (w.isNotEmpty()) update { ws -> ws.focus(w[(w.indexOf(ws.focused) + 1) % w.size]) }
             }
             KeyCommand.FocusComposer -> workspace.focused?.let(onFocusComposer)
             KeyCommand.OpenSearch -> runCatching { searchFocus.requestFocus() }
@@ -288,9 +296,9 @@ fun DesktopShell(
                 TabStrip(
                     workspace = workspace, titleOf = titleOf,
                     splitDir = splitDir, onToggleSplitDir = { splitDir = if (splitDir == SplitDir.Vertical) SplitDir.Horizontal else SplitDir.Vertical },
-                    onFocusTab = { onWorkspace(workspace.focusTab(it)) },
-                    onCloseTab = { onWorkspace(workspace.closeTab(it)) },
-                    onRenameTab = { i, name -> onWorkspace(workspace.renameTab(i, name)) },
+                    onFocusTab = { update { w -> w.focusTab(it) } },
+                    onCloseTab = { update { w -> w.closeTab(it) } },
+                    onRenameTab = { i, name -> update { w -> w.renameTab(i, name) } },
                 )
                 // the workspace's own window origin, so the ghost can convert the
                 // drag's window coords into this Box's local offset
@@ -324,7 +332,7 @@ fun DesktopShell(
                             paneState = paneState,
                             paneBounds = paneBounds,
                             activeSids = activeSids,
-                            onSwap = { a, b -> onWorkspace(workspace.swap(a, b)) },
+                            onSwap = { a, b -> update { w -> w.swap(a, b) } },
                             // the pane being picked up (faded) and the live drop target (highlit)
                             draggingSid = drag?.sid,
                             dropTarget = target,
@@ -334,11 +342,11 @@ fun DesktopShell(
                             titleOf = titleOf,
                             projectOf = projectOf,
                             waiting = waiting,
-                            onFocus = { onWorkspace(workspace.focus(it)) },
+                            onFocus = { update { w -> w.focus(it) } },
                             // a pane's split control focuses it and aims the next open
-                            onSplit = { sid, dir -> onWorkspace(workspace.focus(sid)); splitDir = dir },
-                            onClose = { onWorkspace(workspace.close(it)) },
-                            onResize = { p, r -> onWorkspace(workspace.resize(workspace.activeTab, p, r)) },
+                            onSplit = { sid, dir -> update { w -> w.focus(sid) }; splitDir = dir },
+                            onClose = { update { w -> w.close(it) } },
+                            onResize = { p, r -> update { w -> w.resize(w.activeTab, p, r) } },
                             pane = pane,
                         )
                         // the floating ghost of the dragged pane, trailing the cursor
@@ -378,14 +386,17 @@ private fun SidePane(width: Float, onWidth: (Float) -> Unit, content: @Composabl
     Row(Modifier.fillMaxHeight()) {
         Surface(Modifier.width(width.dp).fillMaxHeight(), color = MaterialTheme.colorScheme.surface) { content() }
         val density = LocalDensity.current
+        // the drag lives across recompositions: read the width and setter as they are now
+        val currentWidth by rememberUpdatedState(width)
+        val setWidth by rememberUpdatedState(onWidth)
         val dragInput = Modifier.pointerInput(Unit) {
             var w = 0f
             detectDragGestures(
-                onDragStart = { w = width },
+                onDragStart = { w = currentWidth },
                 onDrag = { change, d ->
                     change.consume()
                     w = clampSidePaneWidth(w + with(density) { d.x.toDp().value })
-                    onWidth(w)
+                    setWidth(w)
                 },
             )
         }
@@ -608,6 +619,8 @@ private fun WorkspacePanes(
         is Split -> {
             val sideBySide = node.dir == SplitDir.Vertical
             val ratio by rememberUpdatedState(node.ratio)
+            // a drag set up before the workspace changed must still resize the current one
+            val resize by rememberUpdatedState(onResize)
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val totalPx = with(LocalDensity.current) { (if (sideBySide) maxWidth else maxHeight).toPx() }
                 val dragInput = Modifier.pointerInput(path, totalPx) {
@@ -617,7 +630,7 @@ private fun WorkspacePanes(
                         onDrag = { change, d ->
                             change.consume()
                             r += (if (sideBySide) d.x else d.y) / totalPx
-                            onResize(path, r)
+                            resize(path, r)
                         },
                     )
                 }
@@ -737,16 +750,21 @@ private fun PaneFrame(
         ) {
             // drag this grip onto another pane to swap their sessions
             var gripOrigin by remember { mutableStateOf(Offset.Zero) }
+            // the drag lives across recompositions: call the handlers as they are now
+            val start by rememberUpdatedState(onDragStart)
+            val move by rememberUpdatedState(onDragMove)
+            val drop by rememberUpdatedState(onDrop)
+            val cancel by rememberUpdatedState(onDragCancel)
             Text("⠿", color = MaterialTheme.colorScheme.outline, style = MaterialTheme.typography.labelLarge,
                 modifier = Modifier
                     .onGloballyPositioned { gripOrigin = it.positionInWindow() }
                     .pointerInput(Unit) {
                         var pt = Offset.Zero
                         detectDragGestures(
-                            onDragStart = { pt = gripOrigin + it; onDragStart(pt) },
-                            onDrag = { change, delta -> change.consume(); pt += delta; onDragMove(pt) },
-                            onDragEnd = { onDrop(pt) },
-                            onDragCancel = { onDragCancel() },
+                            onDragStart = { pt = gripOrigin + it; start(pt) },
+                            onDrag = { change, delta -> change.consume(); pt += delta; move(pt) },
+                            onDragEnd = { drop(pt) },
+                            onDragCancel = { cancel() },
                         )
                     })
             Column(Modifier.weight(1f)) {
