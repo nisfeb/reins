@@ -333,6 +333,8 @@ fun SessionScreen(
     loginAccount: String = "",
     /** The banner's error was dismissed: clear it where it is kept, so it stays gone. */
     onDismissError: () -> Unit = {},
+    /** The queue notice was dismissed or acted on: clear it where it is kept. */
+    onDismissNotice: () -> Unit = {},
     /** Switch the model without a turn (protocol 13); null falls back to sending "/model x". */
     onSetModel: ((String) -> Unit)? = null,
     /** How an account on this session's machine is shown ([accountLabel]): its login, not its id. */
@@ -680,6 +682,20 @@ fun SessionScreen(
                 var dismissed by remember(err) { mutableStateOf(false) }
                 if (!dismissed) ErrorBanner(err, onClose = { dismissed = true; onDismissError() }) {
                     onRetryStart?.let { retry -> TextButton(onClick = retry) { Text("Retry start") } }
+                }
+            }
+            // a queued message's edit or delete that could not be made: why,
+            // and for an edit of one sent meanwhile, its text as a new message
+            state.notice?.let { n ->
+                Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth().testTag("queue-notice")) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(n.text, modifier = Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 6.dp),
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                        n.resend?.let { t ->
+                            TextButton(onClick = { onDismissNotice(); send(t, emptyList()) }) { Text("Send edited text") }
+                        }
+                        TextButton(onClick = onDismissNotice, modifier = Modifier.semantics { contentDescription = "Dismiss notice" }) { Text("✕") }
+                    }
                 }
             }
             // Account blocked (logged out or rate-limited): offer logging it back

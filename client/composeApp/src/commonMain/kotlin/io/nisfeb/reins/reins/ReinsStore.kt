@@ -139,6 +139,9 @@ interface SessionFeed {
 
     /** Every session's queue now, then each change (`/queue`); an older desk refuses it. */
     suspend fun openQueues(): Flow<kotlinx.serialization.json.JsonElement> = emptyFlow()
+
+    /** Every session's queue now (`/x/queue`); a session with none is absent. */
+    suspend fun queues(): Map<Sid, List<QueuedMsg>> = throw UnsupportedOperationException("no queue scry")
 }
 
 /**
@@ -166,7 +169,15 @@ data class SessionUiState(
      * Entries from before either was known have none.
      */
     val stamps: Map<Long, Long> = emptyMap(),
+    /** A change to a queued message that could not be made, and why; null when none. */
+    val notice: QueueNotice? = null,
 )
+
+/**
+ * Why a change to a queued message was not made, to show: [resend] is
+ * the edited text, offered to send as a new message.
+ */
+data class QueueNotice(val text: String, val resend: String? = null)
 
 /** The ship refused a subscription (a nacked watch), e.g. an older desk without the path. */
 class SubscribeRefused(message: String) : java.io.IOException(message)
@@ -912,8 +923,93 @@ class ReinsStore(
         }
     }
 
-    fun editQueued(sid: Sid, id: String, text: String) = launchPoke("edit", sid) { feed.queueDo(queueEdit(sid, id, text)) }
-    fun deleteQueued(sid: Sid, id: String) = launchPoke("delete", sid) { feed.queueDo(queueDelete(sid, id)) }
+    /**
+     * Edit a queued message: shown edited at once, until the ship's queue
+     * says otherwise. Refused, the edit is taken back; one sent meanwhile
+     * (an outage hid it) is a notice offering the edited text as a new
+     * message.
+     */
+    fun editQueued(sid: Sid, id: String, text: String) {
+        val before = _queues.value[sid]?.firstOrNull { it.id == id }?.text
+        if (before != null) setQueueText(sid, id, from = before, to = text)
+        scope.launch {
+            try {
+                feed.queueDo(queueEdit(sid, id, text))
+            } catch (c: CancellationException) {
+                throw c
+            } catch (e: Exception) {
+                if (before != null) setQueueText(sid, id, from = text, to = before)
+                queueChangeFailed(sid, "edit", e, edited = text)
+            }
+        }
+    }
+
+    /** Delete a queued message: gone at once, back should the ship refuse. */
+    fun deleteQueued(sid: Sid, id: String) {
+        val before = _queues.value[sid].orEmpty()
+        val at = before.indexOfFirst { it.id == id }
+        if (at >= 0) _queues.update { m -> m[sid]?.let { q -> (q.filterNot { it.id == id }).let { if (it.isEmpty()) m - sid else m + (sid to it) } } ?: m }
+        scope.launch {
+            try {
+                feed.queueDo(queueDelete(sid, id))
+            } catch (c: CancellationException) {
+                throw c
+            } catch (e: Exception) {
+                // one sent meanwhile stays gone
+                val gone = (e as? PokeRefused)?.let { queueRefusal(it) } == QUEUE_GONE
+                if (at >= 0 && !gone) _queues.update { m ->
+                    val q = m[sid].orEmpty()
+                    if (q.any { it.id == id }) m else m + (sid to q.toMutableList().apply { add(at.coerceAtMost(size), before[at]) })
+                }
+                queueChangeFailed(sid, "delete", e, edited = null)
+            }
+        }
+    }
+
+    /** [sid]'s queued message [id] shown with [to], if it still shows [from]. */
+    private fun setQueueText(sid: Sid, id: String, from: String, to: String) {
+        _queues.update { m ->
+            val q = m[sid] ?: return@update m
+            m + (sid to q.map { if (it.id == id && it.text == from) it.copy(text = to) else it })
+        }
+    }
+
+    /**
+     * An edit (of to [edited]) or delete the ship refused or that did not
+     * get there. Gone from the queue or being sent: the queue and the
+     * session are read again and a notice says so. Else, as any refusal.
+     */
+    private suspend fun queueChangeFailed(sid: Sid, what: String, e: Exception, edited: String?) {
+        val notice = when ((e as? PokeRefused)?.let { queueRefusal(it) }) {
+            QUEUE_GONE -> if (edited != null) QueueNotice(EDIT_GONE, resend = edited) else QueueNotice(DELETE_GONE)
+            QUEUE_SENDING -> QueueNotice(CHANGE_SENDING)
+            else -> null
+        }
+        if (notice == null) {
+            val msg = describe(what, e)
+            showProblem(msg, e)
+            update(sid) { it.copy(error = msg) }
+            return
+        }
+        update(sid) { it.copy(notice = notice) }
+        refreshQueue(sid)
+    }
+
+    /** Read [sid]'s queue, and its log if followed, again: a change found them stale. */
+    private suspend fun refreshQueue(sid: Sid) {
+        try {
+            setQueue(sid, feed.queues()[sid].orEmpty())
+        } catch (c: CancellationException) {
+            throw c
+        } catch (_: Exception) {}
+        if (sid in nextExpected) runCatching { catchUp(sid) }
+    }
+
+    /** The user dismissed [sid]'s notice, or acted on it. */
+    fun clearNotice(sid: Sid) {
+        if (_sessions.value[sid]?.notice == null) return
+        update(sid) { it.copy(notice = null) }
+    }
     fun moveQueued(sid: Sid, id: String, to: Int) = launchPoke("move", sid) { feed.queueDo(queueMove(sid, id, to)) }
     fun sendQueuedNow(sid: Sid, id: String) = launchPoke("send now", sid) { feed.queueDo(queueNow(sid, id)) }
 
@@ -1838,6 +1934,13 @@ fun boundSends(sends: List<TurnSend>): List<TurnSend> {
     if (extra <= 0) return sends
     return sends.filter { if (extra > 0 && it.state != SendState.Offline) { extra--; false } else true }
 }
+
+/** An edit of a queued message sent meanwhile. */
+const val EDIT_GONE = "That message was already sent, so your edit wasn't applied."
+/** A delete of a queued message sent meanwhile. */
+const val DELETE_GONE = "That message was already sent."
+/** An edit or delete of the queued message being sent. */
+const val CHANGE_SENDING = "That message is being sent and can't be changed now."
 
 /** The text of a user turn, if [e] is one. */
 private fun userText(e: SessionEvent): String? = ((e as? SessionEvent.Output)?.content as? OutputContent.User)?.text

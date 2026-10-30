@@ -1250,6 +1250,7 @@ private fun SessionPane(
         },
         onSetMode = { store.setMode(s.sid, s.host, it) },
         onDismissError = { store.clearError(s.sid) },
+        onDismissNotice = { store.clearNotice(s.sid) },
         // a quiet switch needs both our desk and the host's on protocol 13
         onSetModel = if (quietModelSwitch(deviceInfo?.protocol, devices.firstOrNull { it.ship == s.host }?.protocol, s.host == ourPatp)) {
             { m -> store.setModel(s.sid, s.host, m) }

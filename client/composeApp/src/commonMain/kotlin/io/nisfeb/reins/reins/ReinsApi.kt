@@ -463,6 +463,10 @@ class ReinsApi(
 
     override suspend fun openQueues(): Flow<JsonElement> = watch("reins", "/queue")
 
+    override suspend fun queues(): Map<Sid, List<QueuedMsg>> =
+        ((conn.channel.scry("reins", "/queue") as? kotlinx.serialization.json.JsonArray) ?: throw IOException("no queue here"))
+            .mapNotNull { parseQueue(it) }.toMap()
+
     override suspend fun updateHarness(ship: String, key: String, force: Boolean) {
         pokeAcked("reins", "reins-admin", adminUpdateHarness(ship, key, force))
     }
