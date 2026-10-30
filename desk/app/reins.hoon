@@ -7,7 +7,7 @@
 /-  reins
 /+  lib=reins, default-agent, dbug
 |%
-+$  versioned-state  $%(state-0 state-1 state-2 state-3 state-4 state-5 state-6 state-7 state-8 state-9 state-10 state-11 state-12 state-13 state-14 state-15)
++$  versioned-state  $%(state-0 state-1 state-2 state-3 state-4 state-5 state-6 state-7 state-8 state-9 state-10 state-11 state-12 state-13 state-14 state-15 state-16)
 +$  state-0
   $:  %0
       allow=(set ship)
@@ -434,6 +434,46 @@
       own=host-report:reins
       reports=(map ship host-report:reins)
   ==
+::  state-16, right after the tag: when each entry entered a session's
+::  log, by seq (+stamp-entry): logged on a host, received on a mirror,
+::  written for our own. beside the log, so the session and update molds
+::  every ship shares stay as they are; none for entries before it
++$  state-16
+  $:  %16
+      stamps=(map sid:reins (map @ud @da))
+      skew=(map sid:reins @ud)
+      requests=(map @uv request:reins)
+      schedules=(map @uv schedule:reins)
+      sched-timer=(unit @da)
+      spend=(map sid:reins sess-spend:reins)
+      history=(map ship (list sample:reins))
+      results=(map task-id:reins task-result:reins)
+      queues=(map sid:reins (list queued:reins))
+      delivering=(map sid:reins [=queued:reins acked=? worked=? lost=?])
+      injecting=(map sid:reins (list queued:reins))
+      turns=(map sid:reins [mark=?(%working %idle %unknown) at=@da])
+      designated-by=(unit ship)
+      moves=(map task-id:reins task-move:reins)
+      task-notes=(list [at=@da id=(unit task-id:reins) note=@t])
+      outbox=(map ship (list @ta))
+      waiting=(unit [host=ship dos=(list task-do:reins)])
+      versions=(map ship version-info:reins)
+      health=(map ship health:reins)
+      meta=(map sid:reins sess-meta:reins)
+      allow=(set ship)
+      harness=?(%up %down)
+      inventory=(list agent-desc:reins)
+      hosted=(map sid:reins session:reins)
+      devices=(map ship device:reins)
+      mirrored=(map sid:reins session:reins)
+      pending=(map @uv [=ship sid=(unit sid:reins) deadline=@da])
+      task-host=(unit ship)
+      tick=(unit @dr)
+      tasks=(map task-id:reins task:reins)
+      tick-timer=(unit @da)
+      own=host-report:reins
+      reports=(map ship host-report:reins)
+  ==
 +$  card  card:agent:gall
 --
 %-  agent:dbug
@@ -455,7 +495,7 @@
 ::  from a harness %report of kind login. transient: it holds no token and
 ::  need not survive a reload (a fresh /login re-reports). /x/logins reads it.
 =|  logins=(map ship (map @t login-result:reins))
-=|  state-15
+=|  state-16
 =*  state  -
 ^-  agent:gall
 =<
@@ -483,8 +523,13 @@
     ~|  %reins-state-migration-failed
     !!
   =/  spin=(list card)  [%pass /lick %arvo %l %spin /'reins.sock']~
-  =/  was-9=?  ?=(?(%9 %10 %11 %12 %13 %14 %15) -.u.old)
+  =/  was-9=?  ?=(?(%9 %10 %11 %12 %13 %14 %15 %16) -.u.old)
   =.  state
+    ?:  ?=(%16 -.u.old)  u.old
+    ::  state-16 adds each entry's time, none on migrate
+    :+  %16  ~
+    =<  +
+    ^-  state-15
     ?:  ?=(%15 -.u.old)  u.old
     ::  state-15 adds each mirror's skew, none on migrate
     :+  %15  ~
@@ -582,7 +627,7 @@
     `[sid.ses [%idle `@da`0]]
   ::  state 15 is new: each mirror's skew, from its log (+old-skew), and
   ::  before the rewatches below, which ask the host from it
-  =?  skew  !?=(%15 -.u.old)
+  =?  skew  !?=(?(%15 %16) -.u.old)
     %-  ~(gas by *(map sid:reins @ud))
     %+  murn  ~(val by mirrored)
     |=  ses=session:reins
@@ -591,7 +636,7 @@
     ?:(=(0 n) ~ `[sid.ses n])
   =/  rewatch=(list card)
     ;:  weld
-      ?:(?=(?(%3 %4 %5 %6 %7 %8 %9 %10 %11 %12 %13 %14 %15) -.u.old) ~ (turn known watch-report:hc))
+      ?:(?=(?(%3 %4 %5 %6 %7 %8 %9 %10 %11 %12 %13 %14 %15 %16) -.u.old) ~ (turn known watch-report:hc))
       ^-  (list card)
       (zing (turn known |=(w=ship (watch-missing:hc w ~[%inv %hel %ver]))))
       ::  a mirror cut off by a kick may still run on its host: watch again,

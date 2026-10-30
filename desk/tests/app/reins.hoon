@@ -388,8 +388,45 @@
       own=host-report:sur
       reports=(map ship host-report:sur)
   ==
+::  state-16-replica: state-16 adds each entry's time, right after the tag
++$  state-16-replica
+  $:  %16
+      stamps=(map sid:sur (map @ud @da))
+      skew=(map sid:sur @ud)
+      requests=(map @uv request:sur)
+      schedules=(map @uv schedule:sur)
+      sched-timer=(unit @da)
+      spend=(map sid:sur sess-spend:sur)
+      history=(map ship (list sample:sur))
+      results=(map task-id:sur task-result:sur)
+      queues=(map sid:sur (list queued:sur))
+      delivering=(map sid:sur [=queued:sur acked=? worked=? lost=?])
+      injecting=(map sid:sur (list queued:sur))
+      turns=(map sid:sur [mark=?(%working %idle %unknown) at=@da])
+      designated-by=(unit ship)
+      moves=(map task-id:sur task-move:sur)
+      task-notes=(list [at=@da id=(unit task-id:sur) note=@t])
+      outbox=(map ship (list @ta))
+      waiting=(unit [host=ship dos=(list task-do:sur)])
+      versions=(map ship version-info:sur)
+      health=(map ship health:sur)
+      meta=(map sid:sur sess-meta:sur)
+      allow=(set ship)
+      harness=?(%up %down)
+      inventory=(list agent-desc:sur)
+      hosted=(map sid:sur session:sur)
+      devices=(map ship device:sur)
+      mirrored=(map sid:sur session:sur)
+      pending=(map @uv [ship=ship sid=(unit sid:sur) deadline=@da])
+      task-host=(unit ship)
+      tick=(unit @dr)
+      tasks=(map task-id:sur task:sur)
+      tick-timer=(unit @da)
+      own=host-report:sur
+      reports=(map ship host-report:sur)
+  ==
 ::  the agent's current state
-+$  state-now  state-15-replica
++$  state-now  state-16-replica
 ::  state-3-replica: state-3 as it was stored, with the old project shape.
 +$  state-3-replica
   $:  %3
@@ -1315,6 +1352,20 @@
   =/  st  (saved sav)
   ;<  ~  bind:m  (ex-equal !>(*(map sid:sur sess-spend:sur)) !>(spend.st))
   (ex-equal !>(`(unit session:sur)``ses) !>((~(get by hosted.st) s-sid)))
+::  state-15 -> state-16: no stamps, the rest kept as is
+++  test-load-15-adds-no-stamps
+  =/  st15=state-15-replica  *state-15-replica
+  =.  harness.st15  %up
+  =.  skew.st15  (my ~[[s-sid 1]])
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *         bind:m  (do-init %reins reins-agent)
+  ;<  *         bind:m  (do-load reins-agent `!>(st15))
+  ;<  sav=vase  bind:m  get-save
+  =/  st  (saved sav)
+  ;<  ~  bind:m  (ex-equal !>(*(map sid:sur (map @ud @da))) !>(stamps.st))
+  ;<  ~  bind:m  (ex-equal !>(`(map sid:sur @ud)`(my ~[[s-sid 1]])) !>(skew.st))
+  (ex-equal !>(`?(%up %down)`%up) !>(harness.st))
 ::  state-14 -> state-15: no skew, the rest kept as is
 ++  test-load-14-adds-no-skew
   =/  st14=state-14-replica  *state-14-replica
@@ -5725,6 +5776,13 @@
   ==
 +$  z-state-14  [%14 requests=(map @uv z-request) rest=z-tail-13]
 +$  z-state-15  [%15 skew=(map z-sid @ud) requests=(map @uv z-request) rest=z-tail-13]
++$  z-state-16
+  $:  %16
+      stamps=(map z-sid (map @ud @da))
+      skew=(map z-sid @ud)
+      requests=(map @uv z-request)
+      rest=z-tail-13
+  ==
 ::  state-13 less its tag: the tail every later state keeps as is
 +$  z-tail-13
   $:  schedules=(map @uv z-schedule)
@@ -5882,6 +5940,14 @@
           `[~zod ~.claude-code '/home/u/proj' '{}']  `z-h1  ''
       ==
   ==
+::  when the fixture's entries entered their logs: some of each kind
+++  z-stamps
+  ^-  (map z-sid (map @ud @da))
+  %-  my
+  :~  [z-h1 (my ~[[2 ~2026.10.1..10.00.00] [3 ~2026.10.1..10.00.05]])]
+      [z-m2 (my ~[[2 ~2026.10.5..09.30.00]])]
+  ==
+++  z-16  ^-  z-state-16  [%16 z-stamps (my ~[[z-m2 1]]) z-requests z-tail]
 ++  z-15  ^-  z-state-15  [%15 (my ~[[z-m2 1]]) z-requests z-tail]
 ++  z-14  ^-  z-state-14  [%14 z-requests z-tail]
 ++  z-13  ^-  z-state-13  [%13 z-tail]
@@ -5910,11 +5976,11 @@
   ^-  *
   =/  t=z-tail-13  z-tail
   st(tick-timer tick-timer.t, sched-timer sched-timer.t)
-::  the frozen state-15, loaded, is kept whole
-++  test-frozen-load-15-keeps-everything
+::  the frozen state-16, loaded, is kept whole
+++  test-frozen-load-16-keeps-everything
   %-  eval-mare
   =/  m  (mare ,~)
-  ;<  sav=vase  bind:m  (z-load !>(z-15))
+  ;<  sav=vase  bind:m  (z-load !>(z-16))
   =/  st  (saved sav)
   ;<  ~  bind:m  (ex-equal !>(2) !>(~(wyt by hosted.st)))
   ;<  ~  bind:m  (ex-equal !>(2) !>(~(wyt by mirrored.st)))
@@ -5924,7 +5990,18 @@
     (ex-equal !>(`sess-status:sur`%unreachable) !>(status:(~(got by mirrored.st) z-m2)))
   ;<  ~  bind:m
     (ex-equal !>(4) !>((lent log:(~(got by hosted.st) z-h1))))
-  (ex-equal !>(`*`z-15) !>((z-untimed st)))
+  ;<  ~  bind:m
+    (ex-equal !>(`(unit @da)``~2026.10.1..10.00.05) !>((~(get by (~(got by stamps.st) z-h1)) 3)))
+  (ex-equal !>(`*`z-16) !>((z-untimed st)))
+::  the frozen state-15 gains no stamps, the rest kept whole
+++  test-frozen-load-15-keeps-everything
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  sav=vase  bind:m  (z-load !>(z-15))
+  =/  st  (saved sav)
+  ;<  ~  bind:m  (ex-equal !>(0) !>(~(wyt by stamps.st)))
+  =/  want  z-16
+  (ex-equal !>(`*`want(stamps ~)) !>((z-untimed st)))
 ::  the frozen state-14 gains only the skew its mirrors' logs give
 ++  test-frozen-load-14-keeps-everything
   %-  eval-mare
@@ -5932,7 +6009,8 @@
   ;<  sav=vase  bind:m  (z-load !>(z-14))
   =/  st  (saved sav)
   ;<  ~  bind:m  (ex-equal !>(`(map sid:sur @ud)`(my ~[[z-m2 1]])) !>(skew.st))
-  (ex-equal !>(`*`z-15) !>((z-untimed st)))
+  =/  want  z-16
+  (ex-equal !>(`*`want(stamps ~)) !>((z-untimed st)))
 ::  the frozen state-13 gains no requests and its mirrors' skew
 ++  test-frozen-load-13-keeps-everything
   %-  eval-mare
@@ -5940,8 +6018,8 @@
   ;<  sav=vase  bind:m  (z-load !>(z-13))
   =/  st  (saved sav)
   ;<  ~  bind:m  (ex-equal !>(0) !>(~(wyt by requests.st)))
-  =/  want  z-15
-  (ex-equal !>(`*`want(requests ~)) !>((z-untimed st)))
+  =/  want  z-16
+  (ex-equal !>(`*`want(stamps ~, requests ~)) !>((z-untimed st)))
 ::  the first states keep their sessions, devices and tasks; their turn
 ::  marks come from the logs
 ++  test-frozen-load-1-keeps-sessions-and-tasks
@@ -5976,8 +6054,8 @@
   %-  eval-mare
   =/  m  (mare ,~)
   ;<  *  bind:m  (do-init %reins reins-agent)
-  ;<  *  bind:m  (do-load reins-agent `!>(z-15))
-  ;<  ~  bind:m  (ex-fail (do-load reins-agent `!>([%15 %not-a-state])))
+  ;<  *  bind:m  (do-load reins-agent `!>(z-16))
+  ;<  ~  bind:m  (ex-fail (do-load reins-agent `!>([%16 %not-a-state])))
   ;<  ~  bind:m  (ex-fail (do-load reins-agent `!>([%99 ~])))
   ::  and the state it had is still there
   ;<  sav=vase  bind:m  get-save
