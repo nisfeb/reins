@@ -2536,12 +2536,19 @@
     [[(queue-fact sid.q) c] state]
   ==
 ::  +enqueue: a message joins the end of its session's queue, and the
-::  queue goes on if it can
+::  queue goes on if it can. a client's retry of a send (its cid already
+::  queued, or being delivered) changes nothing: the queue is given again
 ::
 ++  enqueue
   |=  [s=sid:reins m=queued:reins]
   ^-  (quip card _state)
   =/  l  (~(gut by queues) s ~)
+  =/  d  (~(get by delivering) s)
+  ?:  ?&  !=('' cid.m)
+          ?|  (lien l |=(n=queued:reins =(cid.n cid.m)))
+              ?&(?=(^ d) =(cid.queued.u.d cid.m))
+      ==  ==
+    [~[(queue-fact s)] state]
   ?:  (gte (lent l) max-queue)  ~|('reins-queue: the queue is full (20 at most)' !!)
   =.  queues  (~(put by queues) s (snoc l m))
   =^  dc  state  (try-deliver s)

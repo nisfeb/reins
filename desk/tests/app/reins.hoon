@@ -4380,6 +4380,42 @@
   ;<  *  bind:m  (do-poke %reins-queue !>(`queue-do:sur`[%send s-sid 'a' ~ | 'c-1']))
   ;<  sav=vase  bind:m  get-save
   (ex-equal !>(`(list @t)`~['c-1']) !>((turn (~(gut by queues:(saved sav)) s-sid ~) |=(q=queued:sur cid.q))))
+::  a send whose client id is already queued is a retry: it is not
+::  queued twice, and the queue is given again
+++  test-a-retried-send-is-not-queued-twice
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  *  bind:m  (mark-turn 'working')
+  ;<  *  bind:m  (do-poke %reins-queue !>(`queue-do:sur`[%send s-sid 'a' ~ | 'c-1']))
+  ;<  sav0=vase  bind:m  get-save
+  ;<  caz=(list card)  bind:m  (do-poke %reins-queue !>(`queue-do:sur`[%send s-sid 'a' ~ | 'c-1']))
+  ;<  ~  bind:m  (ex-equal !>(1) !>((lent caz)))
+  ;<  ~  bind:m  (ex-equal !>(&) !>(?=([[%give %fact * %json *] ~] caz)))
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>((queue-ids sav0)) !>((queue-ids sav)))
+  ::  no cid is never a retry
+  ;<  *  bind:m  (q-send 'b' |)
+  ;<  *  bind:m  (q-send 'b' |)
+  ;<  sav2=vase  bind:m  get-save
+  (ex-equal !>(3) !>((lent (queue-ids sav2))))
+::  a retry of the message being delivered is not queued again
+++  test-a-retried-send-in-delivery-is-dropped
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  *  bind:m  (mark-turn 'working')
+  ;<  *  bind:m  (do-poke %reins-queue !>(`queue-do:sur`[%send s-sid 'a' ~ | 'c-1']))
+  ;<  caz=(list card)  bind:m  idle-settled
+  ;<  ~  bind:m  (ex-equal !>(`(list [@t ?])`~[['a' |]]) !>((spat-sends caz)))
+  ;<  sav0=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(&) !>((~(has by delivering:(saved sav0)) s-sid)))
+  ;<  caz2=(list card)  bind:m  (do-poke %reins-queue !>(`queue-do:sur`[%send s-sid 'a' ~ | 'c-1']))
+  ;<  ~  bind:m  (ex-equal !>(`(list [@t ?])`~) !>((spat-sends caz2)))
+  ;<  sav=vase  bind:m  get-save
+  (ex-equal !>(`(list @uv)`~) !>((queue-ids sav)))
 ::  an unknown turn (silent a long while, or a stale mark) does not hold
 ::  the queue: the harness runs one prompt at a time, so a message handed
 ::  over then waits there and never runs mid-turn
