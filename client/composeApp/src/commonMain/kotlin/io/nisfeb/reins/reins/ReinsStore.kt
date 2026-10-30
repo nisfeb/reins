@@ -531,7 +531,14 @@ class ReinsStore(
             feed.do_(host, command)
         } catch (c: CancellationException) {
             throw c
-        } catch (e: PokeUnconfirmed) {
+        } catch (e: java.io.IOException) {
+            if (e !is PokeUnconfirmed && e !is PokeOffline) {
+                val msg = describe("start", e)
+                showProblem(msg, e)
+                update(sid) { it.copy(error = msg) }
+                return
+            }
+            // out of reach, it may still have landed (a PUT that timed out)
             scope.launch {
                 val listed = confirm { feed.sessions().any { it.sid == sid } }
                 if (!listed && _sessions.value[sid]?.log.isNullOrEmpty()) {
