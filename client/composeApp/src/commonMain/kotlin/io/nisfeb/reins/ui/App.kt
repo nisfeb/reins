@@ -269,7 +269,9 @@ private fun LoggedIn(
     androidx.compose.runtime.LaunchedEffect(problem) {
         val p = problem ?: return@LaunchedEffect
         // refused and unconfirmed actions go in the error log too
-        errorLog?.add(ErrorReport(System.currentTimeMillis(), CLIENT_VERSION, platform, "refused", p, p, ""))
+        // the whole refusal (its tang) is kept, though only its reason shows
+        val whole = store.problemDetail.value?.let { "$p\n\n$it" } ?: p
+        errorLog?.add(ErrorReport(System.currentTimeMillis(), CLIENT_VERSION, platform, "refused", p, whole, ""))
         kotlinx.coroutines.delay(10_000)
         store.clearProblem()
     }

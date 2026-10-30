@@ -228,20 +228,30 @@ class ReinsStore(
     private val _problem = MutableStateFlow<String?>(null)
     /** The last poke the ship rejected or left unconfirmed, to show; null when none. */
     val problem: StateFlow<String?> = _problem.asStateFlow()
-    fun clearProblem() { _problem.value = null }
+    fun clearProblem() { _problem.value = null; _problemDetail.value = null }
+
+    private val _problemDetail = MutableStateFlow<String?>(null)
+    /** The whole text behind [problem] (a refusal's tang), for the error log; null when none. */
+    val problemDetail: StateFlow<String?> = _problemDetail.asStateFlow()
+
+    /** Show [msg]; [cause]'s whole text goes to [problemDetail] for the log. */
+    private fun showProblem(msg: String, cause: Throwable? = null) {
+        _problemDetail.value = cause?.message?.takeIf { it != msg }
+        _problem.value = msg
+    }
 
     // Nothing a poke throws may take the app down: whatever slips past the
     // call sites' own handling is shown instead.
     private val handler = CoroutineExceptionHandler { _, e ->
-        _problem.value = describe("command", e)
+        showProblem(describe("command", e), e)
         runCatching { onError(e) }
     }
     private val scope = CoroutineScope(job + dispatcher + handler)
 
     private fun describe(what: String, e: Throwable): String = when (e) {
-        is PokeRefused -> queueRefusal(e)?.let { "$what refused: $it" } ?: "$what rejected by the host"
+        is PokeRefused -> queueRefusal(e)?.let { friendlyRefusal(it) ?: "$what refused: $it" } ?: "$what rejected by the host"
         is PokeUnconfirmed -> "$what unconfirmed: the ship did not answer; check before trying again"
-        else -> "$what failed: ${e.message ?: e::class.simpleName}"
+        else -> "$what failed: ${shipMessage(e.message) ?: e::class.simpleName}"
     }
 
     /**
@@ -260,7 +270,7 @@ class ReinsStore(
                 throw c
             } catch (e: Exception) {
                 val msg = describe(what, e)
-                _problem.value = msg
+                showProblem(msg, e)
                 if (sid != null) update(sid) { undo(it).copy(error = msg) }
             }
         }
@@ -521,7 +531,7 @@ class ReinsStore(
             }
         } catch (e: Exception) {
             val msg = describe("start", e)
-            _problem.value = msg
+            showProblem(msg, e)
             update(sid) { it.copy(error = msg) }
         }
     }
@@ -579,7 +589,7 @@ class ReinsStore(
                 throw c
             } catch (e: Exception) {
                 val msg = describe("harness update", e)
-                _problem.value = msg
+                showProblem(msg, e)
                 update(sid) { it.copy(error = msg) }
             }
             follow(sid, flow)
@@ -640,7 +650,7 @@ class ReinsStore(
             } catch (e: SubscribeRefused) {
                 // the base path itself refused: asking every 30 s will not change that
                 feedRefused[sid] = clock()
-                update(sid) { it.copy(reconnecting = false, error = "$FEED_REFUSED: ${e.message}") }
+                update(sid) { it.copy(reconnecting = false, error = "$FEED_REFUSED: ${shipMessage(e.message) ?: "no reason given"}") }
                 break
             } catch (_: Throwable) {
                 // the feed dropped or the retry failed; fall through to the backoff
@@ -814,7 +824,7 @@ class ReinsStore(
                 feed.queueDo(queueSend(sid, send.text, send.images, now, send.cid)); true
             } catch (e: PokeRefused) {
                 queueRefusal(e)?.let { why ->
-                    _problem.value = "send refused: $why"
+                    showProblem("send refused: $why", e)
                     update(sid) { it.copy(error = "send refused: $why") }
                     throw e
                 }
@@ -1257,7 +1267,7 @@ class ReinsStore(
                     } catch (c: CancellationException) {
                         throw c
                     } catch (e: Throwable) {
-                        _tasksError.value = "feed error: ${e.message ?: e::class.simpleName}"
+                        _tasksError.value = "feed error: ${shipMessage(e.message) ?: e::class.simpleName}"
                     }
                     if (!isActive) break
                     backoff(attempt++) // before re-subscribing
@@ -1292,10 +1302,10 @@ class ReinsStore(
             } catch (c: CancellationException) {
                 throw c
             } catch (e: PokeRefused) {
-                _problem.value = if ("just prompted" in e.message.orEmpty()) "Run now: just prompted; try again in a moment"
-                    else describe("Run now", e)
+                showProblem(if ("just prompted" in e.message.orEmpty()) "Run now: just prompted; try again in a moment"
+                    else describe("Run now", e), e)
             } catch (e: Exception) {
-                _problem.value = describe("Run now", e)
+                showProblem(describe("Run now", e), e)
             }
         }
     }
@@ -1662,10 +1672,6 @@ data class TurnSend(
     /** Ours for it, carried through our ship's queue, so we know our own send there. */
     val cid: String = "",
 )
-
-/** The reason in a refusal from our ship's queue ("reins-queue: …"), if it is one. */
-fun queueRefusal(e: PokeRefused): String? =
-    Regex("reins-queue: ([^\"\\\\]+)").find(e.message.orEmpty())?.groupValues?.get(1)?.trim()
 
 /** The text of the last user turn among [events], if any. */
 fun lastUserTurn(events: List<SessionEvent>): String? =
