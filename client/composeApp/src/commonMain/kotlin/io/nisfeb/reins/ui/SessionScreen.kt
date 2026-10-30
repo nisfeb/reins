@@ -360,6 +360,10 @@ fun SessionScreen(
     /** Move a queued message to place `to` among the others. */
     onMoveQueued: (id: String, to: Int) -> Unit = { _, _ -> },
     onSendQueuedNow: (id: String) -> Unit = {},
+    /** Change a send waiting for a connection (by its [io.nisfeb.reins.reins.TurnSend.id]); nothing goes to the ship. */
+    onEditOffline: (id: Long, text: String) -> Unit = { _, _ -> },
+    /** Take back a send waiting for a connection. */
+    onDeleteOffline: (id: Long) -> Unit = {},
     /** A long press on Send: into the running turn ("send now"); null makes it a plain send. */
     onSendNow: ((String, List<PendingImage>) -> Unit)? = null,
     /** Identifies whose draft the composer holds; a change re-seeds the field. */
@@ -384,7 +388,7 @@ fun SessionScreen(
     }
     val pending = remember(waiting, turnSends) {
         waiting
-            .filter { sendFor(it.text, turnSends)?.state != io.nisfeb.reins.reins.SendState.Queued }
+            .filter { !echoHidden(sendFor(it.text, turnSends)) }
     }
     val ask = state.pendingPermission
     // rows show the time alone today, the date too before: a day, so the
@@ -891,7 +895,9 @@ fun SessionScreen(
                 if (ask == null && pending.isEmpty()) sessionReplies(state.log) else emptyList()
             }
             if (replies.isNotEmpty()) QuickReplies(replies) { send(it, emptyList()) }
-            if (queued.isNotEmpty()) QueueChips(queued, onEditQueued, onDeleteQueued, onMoveQueued, onSendQueuedNow, today)
+            val outbox = remember(turnSends) { turnSends.filter { it.state == io.nisfeb.reins.reins.SendState.Offline } }
+            if (queued.isNotEmpty() || outbox.isNotEmpty()) QueueChips(queued, onEditQueued, onDeleteQueued, onMoveQueued, onSendQueuedNow, today,
+                outbox, onEditOffline, onDeleteOffline)
             Composer(
                 history = history,
                 ask = ask,
@@ -1282,10 +1288,23 @@ fun queuedAtLabel(at: Long, today: java.time.LocalDate, zone: java.time.ZoneId =
     return "queued ${rowTime(ms, today, zone, locale)}"
 }
 
+/** What a send waiting for a connection says in the queue: its text, its images if any, and that it waits. */
+fun offlineLabel(s: io.nisfeb.reins.reins.TurnSend): String {
+    val n = s.images.size
+    val base = when (n) {
+        0 -> s.text
+        1 -> if (s.text.isEmpty()) "1 image" else "${s.text} · 1 image"
+        else -> if (s.text.isEmpty()) "$n images" else "${s.text} · $n images"
+    }
+    return "$base · waiting for connection"
+}
+
 /**
  * The session's queued messages, oldest first, as dim chips above the
  * composer: tap one to edit it in place; its menu moves, sends now or
  * deletes it. Each change goes to our ship, which every client follows.
+ * After them, the sends waiting here for the connection ([outbox]), in
+ * their order: edited or deleted here alone, as nothing has gone yet.
  */
 @Composable
 private fun QueueChips(
@@ -1295,11 +1314,14 @@ private fun QueueChips(
     onMove: (String, Int) -> Unit,
     onNow: (String) -> Unit,
     today: java.time.LocalDate,
+    outbox: List<io.nisfeb.reins.reins.TurnSend> = emptyList(),
+    onEditOffline: (Long, String) -> Unit = { _, _ -> },
+    onDeleteOffline: (Long) -> Unit = {},
 ) {
     var editing by remember { mutableStateOf<String?>(null) }
     var draft by remember { mutableStateOf("") }
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp).testTag("queue")) {
-        Text("${queued.size} queued", color = TermDim, style = MaterialTheme.typography.labelSmall,
+        Text("${queued.size + outbox.size} queued", color = TermDim, style = MaterialTheme.typography.labelSmall,
             modifier = Modifier.padding(start = 4.dp, bottom = 2.dp))
         queued.forEachIndexed { i, m ->
             Row(
@@ -1348,6 +1370,46 @@ private fun QueueChips(
                             if (i < queued.size - 1) DropdownMenuItem(text = { Text("Move down") }, onClick = { menu = false; onMove(m.id, i + 1) })
                             DropdownMenuItem(text = { Text("Send now") }, onClick = { menu = false; onNow(m.id) })
                             DropdownMenuItem(text = { Text("Delete") }, onClick = { menu = false; onDelete(m.id) })
+                        }
+                    }
+                }
+            }
+        }
+        outbox.forEachIndexed { i, s ->
+            val key = "offline:${s.id}"
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp).clip(CornerSharp)
+                    .background(TermPanel.copy(alpha = 0.6f)).padding(horizontal = 8.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (editing == key) {
+                    BasicTextField(
+                        value = draft, onValueChange = { draft = it },
+                        modifier = Modifier.weight(1f),
+                        textStyle = MaterialTheme.typography.bodySmall.copy(color = TermBright),
+                        cursorBrush = SolidColor(TermAccent), maxLines = 6,
+                    )
+                    TextButton(onClick = { editing = null; if (draft.isNotBlank() && draft != s.text) onEditOffline(s.id, draft) }) {
+                        Text("Save", color = TermAccent)
+                    }
+                    TextButton(onClick = { editing = null }) { Text("Cancel", color = TermDim) }
+                } else {
+                    Text(
+                        offlineLabel(s), color = TermDim, style = MaterialTheme.typography.bodySmall, maxLines = 3,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).clickable { editing = key; draft = s.text }
+                            .padding(vertical = 4.dp),
+                    )
+                    var menu by remember(key) { mutableStateOf(false) }
+                    Box {
+                        Text(
+                            "⋮", color = TermDim, style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.clip(CornerSharp)
+                                .semantics { contentDescription = "Waiting message ${i + 1} menu" }
+                                .clickable { menu = true }.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            DropdownMenuItem(text = { Text("Delete") }, onClick = { menu = false; onDeleteOffline(s.id) })
                         }
                     }
                 }

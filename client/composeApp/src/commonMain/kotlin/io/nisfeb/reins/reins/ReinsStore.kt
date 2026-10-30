@@ -251,6 +251,7 @@ class ReinsStore(
     private fun describe(what: String, e: Throwable): String = when (e) {
         is PokeRefused -> queueRefusal(e)?.let { friendlyRefusal(it) ?: "$what refused: $it" } ?: "$what rejected by the host"
         is PokeUnconfirmed -> "$what unconfirmed: the ship did not answer; check before trying again"
+        is PokeOffline -> "$what failed: the ship could not be reached; try again once the connection is back"
         else -> "$what failed: ${shipMessage(e.message) ?: e::class.simpleName}"
     }
 
@@ -625,6 +626,7 @@ class ReinsStore(
                     catchUp(sid)
                     fetchStamps(sid)
                     update(sid) { s -> s.copy(reconnecting = false) }
+                    kickOutbox() // back: what waits for a connection goes
                 }
                 flow = null
                 f.collect { u ->
@@ -697,6 +699,7 @@ class ReinsStore(
     fun reconnectNow() {
         wake.update { it + 1 }
         scope.launch { feedRefused.clear(); stampsUnsupported = false }
+        kickOutbox(recheck = true)
     }
 
     // Per-session composer draft: typed-but-unsent text kept here so it
@@ -724,15 +727,134 @@ class ReinsStore(
     // unique to this store, so a send's cid is unique across clients
     private val cidBase = java.util.UUID.randomUUID().toString().take(8)
 
-    /** Send a turn; [now] puts it into the running turn instead of after it ("send now"). */
+    /**
+     * Send a turn; [now] puts it into the running turn instead of after it
+     * ("send now"). Behind one of the session's waiting for a connection
+     * it waits too, in its order (a send now as well: offline, there is no
+     * running turn to join).
+     */
     fun sendTurn(sid: Sid, host: String, text: String, images: List<PendingImage> = emptyList(), now: Boolean = false) {
         if (images.isNotEmpty()) {
             _sentTurns.update { it + (sid to (it[sid].orEmpty() + SentTurn(text, images)).takeLast(MAX_SENT_TURNS)) }
         }
         val n = nextSendId.getAndIncrement()
-        val send = TurnSend(n, text, images, clock(), SendState.Pending, cid = "$cidBase.$n")
-        _turnSends.update { it + (sid to (it[sid].orEmpty() + send).takeLast(MAX_SENT_TURNS)) }
-        scope.launch { deliver(sid, host, send, now) }
+        val send = TurnSend(n, text, images, clock(), SendState.Pending, cid = "$cidBase.$n", host = host)
+        var behind = false
+        _turnSends.update { m ->
+            val cur = m[sid].orEmpty()
+            behind = cur.any { it.state == SendState.Offline }
+            m + (sid to boundSends(cur + if (behind) send.copy(state = SendState.Offline) else send))
+        }
+        if (behind) kickOutbox() else scope.launch { deliver(sid, host, send, now) }
+    }
+
+    // -- the outbox: sends waiting for a connection ---------------------------
+
+    // The outbox's worker, while one runs, and what wakes it early: a
+    // reconnect or a new send. Confined to [scope].
+    private var outboxJob: Job? = null
+    private val outboxNudge = MutableStateFlow(0L)
+    // a reconnect asked for: unconfirmed sends are looked at again too
+    @Volatile private var recheckUnconfirmed = false
+
+    /**
+     * Send what waits for a connection, now: the connection is back, or
+     * may be. [recheck] (a reconnect) looks at the unconfirmed sends too.
+     * One worker sends them, oldest first; while the ship stays out of
+     * reach it waits out a backoff, cut short by the next kick.
+     */
+    private fun kickOutbox(recheck: Boolean = false) {
+        if (recheck) recheckUnconfirmed = true
+        scope.launch {
+            outboxNudge.update { it + 1 }
+            if (outboxJob?.isActive == true) return@launch
+            if (_turnSends.value.values.none { l -> l.any { it.state == SendState.Offline || (recheckUnconfirmed && it.state == SendState.Unconfirmed) } }) {
+                recheckUnconfirmed = false
+                return@launch
+            }
+            outboxJob = scope.launch {
+                var attempt = 0
+                while (isActive) {
+                    val seen = outboxNudge.value
+                    val unconfirmed = recheckUnconfirmed.also { recheckUnconfirmed = false }
+                    if (flushOutbox(unconfirmed)) {
+                        // a kick while it ran may have brought more
+                        if (outboxNudge.value == seen && !recheckUnconfirmed) break
+                        attempt = 0
+                        continue
+                    }
+                    val ms = (1_000L shl attempt++.coerceAtMost(5)).coerceAtMost(MAX_BACKOFF_MS)
+                    withTimeoutOrNull(ms) { outboxNudge.first { it != seen } }
+                }
+            }
+        }
+    }
+
+    /**
+     * Send the outbox in order, one after another, each as a plain send
+     * with its cid; with [unconfirmed], the unconfirmed sends too. One
+     * that may have landed (tried before) is looked for first and only
+     * sent if neither the queue nor the log has it. False when the ship
+     * could not be reached (what is left waits); true when nothing is.
+     */
+    private suspend fun flushOutbox(unconfirmed: Boolean): Boolean {
+        val done = mutableSetOf<Long>()
+        while (true) {
+            val (sid, send) = _turnSends.value.flatMap { (s, l) -> l.map { s to it } }
+                .filter { (_, t) ->
+                    t.id !in done && (t.state == SendState.Offline || (unconfirmed && t.state == SendState.Unconfirmed))
+                }
+                .minByOrNull { it.second.id } ?: return true
+            done += send.id
+            if (send.tried) when (landed(sid, send)) {
+                true -> { setSend(sid, send.copy(state = landedState(sid, send))); continue }
+                null -> return false // the log is out of reach too
+                false -> {}
+            }
+            val again = send.copy(startedAt = clock(), state = SendState.Pending)
+            setSend(sid, again)
+            if (deliver(sid, send.host, again, fromOutbox = true) == SendState.Offline) return false
+        }
+    }
+
+    /**
+     * Whether a send that may have landed did: the ship's queue has its
+     * cid, or the session's log has its turn since it was sent; null when
+     * the log could not be read.
+     */
+    private suspend fun landed(sid: Sid, send: TurnSend): Boolean? {
+        if (_queues.value[sid].orEmpty().any { it.cid == send.cid }) return true
+        val log = try {
+            feed.sessionLog(sid, send.from)
+        } catch (c: CancellationException) {
+            throw c
+        } catch (_: Exception) {
+            return null
+        }
+        if (_queues.value[sid].orEmpty().any { it.cid == send.cid }) return true
+        return log.any { it.seq >= send.from && userText(it.event) == send.text }
+    }
+
+    /** Where a send that landed stands: waiting in the queue, or delivered. */
+    private fun landedState(sid: Sid, send: TurnSend): SendState =
+        if (_queues.value[sid].orEmpty().any { it.cid == send.cid && !it.sending }) SendState.Queued else SendState.Acked
+
+    /** Change a send waiting for a connection; nothing goes to the ship. */
+    fun editOffline(sid: Sid, id: Long, text: String) {
+        _turnSends.update { m ->
+            val l = m[sid] ?: return@update m
+            m + (sid to l.map {
+                if (it.id == id && it.state == SendState.Offline && (text.isNotBlank() || it.images.isNotEmpty())) it.copy(text = text) else it
+            })
+        }
+    }
+
+    /** Take back a send waiting for a connection; it is never sent. */
+    fun deleteOffline(sid: Sid, id: Long) {
+        _turnSends.update { m ->
+            val l = m[sid] ?: return@update m
+            m + (sid to l.map { if (it.id == id && it.state == SendState.Offline) it.copy(state = SendState.Withdrawn) else it })
+        }
     }
 
     // -- the message queue (v0.2.16) -----------------------------------------
@@ -756,6 +878,7 @@ class ReinsStore(
                         attempt = 0
                         queueRefused = false
                         parseQueue(el)?.let { (s, q) -> setQueue(s, q) }
+                        kickOutbox() // the queue's feed is back: so is the ship
                     }
                 } catch (c: CancellationException) {
                     throw c
@@ -771,13 +894,20 @@ class ReinsStore(
     private fun setQueue(s: Sid, q: List<QueuedMsg>) {
         _queues.update { if (q.isEmpty()) it - s else it + (s to q) }
         // a send from here now waiting there (by its id, not its text) is
-        // shown there, not as "sending"; one being sent is still sending
+        // shown there, not as "sending"; one being sent is still sending.
+        // one waiting for a connection, or unconfirmed, that is there landed
         val waiting = q.filter { !it.sending && it.cid.isNotEmpty() }.map { it.cid }.toSet()
+        val sending = q.filter { it.sending && it.cid.isNotEmpty() }.map { it.cid }.toSet()
+        val unsure = setOf(SendState.Offline, SendState.Unconfirmed)
         _turnSends.update { m ->
             val sends = m[s] ?: return@update m
             m + (s to sends.map {
-                if (it.cid in waiting && (it.state == SendState.Pending || it.state == SendState.Acked))
-                    it.copy(state = SendState.Queued) else it
+                when {
+                    it.cid in waiting && (it.state == SendState.Pending || it.state == SendState.Acked || it.state in unsure) ->
+                        it.copy(state = SendState.Queued)
+                    it.cid in sending && it.state in unsure -> it.copy(state = SendState.Acked)
+                    else -> it
+                }
             })
         }
     }
@@ -793,14 +923,23 @@ class ReinsStore(
         launchPoke("queue move", new) { feed.queueDo(queueAdopt(old, new)) }
     }
 
-    /** Send a turn that was not delivered (or not confirmed) again, at the user's word. */
+    /**
+     * Send a turn that was not delivered (or not confirmed) again, at the
+     * user's word. An unconfirmed one is looked for first: found, it landed.
+     */
     fun retryTurn(sid: Sid, host: String, id: Long) {
         val send = _turnSends.value[sid]?.firstOrNull {
             it.id == id && (it.state == SendState.Failed || it.state == SendState.Unconfirmed)
         } ?: return
-        val again = send.copy(startedAt = clock(), state = SendState.Pending)
+        val again = send.copy(startedAt = clock(), state = SendState.Pending, host = host)
         setSend(sid, again)
-        scope.launch { deliver(sid, host, again) }
+        scope.launch {
+            if (send.state == SendState.Unconfirmed && landed(sid, send) == true) {
+                setSend(sid, again.copy(state = landedState(sid, send)))
+                return@launch
+            }
+            deliver(sid, host, again)
+        }
     }
 
     private fun setSend(sid: Sid, send: TurnSend) {
@@ -808,14 +947,17 @@ class ReinsStore(
     }
 
     /**
-     * Poke the turn and await its ack. Never resent by itself: unacked, it
-     * most likely landed (Eyre applies a PUT on a clogged channel), so the
-     * session's log, from where it stood at send time, is watched for it
-     * for a while; if it never shows, it is "unconfirmed", with a Retry.
+     * Poke the turn and await its ack, and say where it stands. Unacked,
+     * it most likely landed (Eyre applies a PUT on a clogged channel), so
+     * the session's log, from where it stood at send time, is watched for
+     * it for a while; if it never shows, it is "unconfirmed", with a Retry
+     * (and a look again at the next reconnect). One whose PUT failed (the
+     * ship out of reach) waits for the connection, in the outbox.
      */
-    private suspend fun deliver(sid: Sid, host: String, send: TurnSend, now: Boolean = false) {
+    private suspend fun deliver(sid: Sid, host: String, send: TurnSend, now: Boolean = false, fromOutbox: Boolean = false): SendState {
         turnStart[sid] = clock()
-        val from = nextExpected[sid] ?: 0L
+        // a resend is looked for in the log from where the first went
+        val from = if (send.tried) send.from else nextExpected[sid] ?: 0L
         val state = try {
             // through our ship's queue (it queues while the session works);
             // an older desk refuses that, and the turn goes as before. the
@@ -840,6 +982,10 @@ class ReinsStore(
                     _queues.value[sid].orEmpty().any { it.cid == send.cid }
             }
             if (landed) SendState.Acked else SendState.Unconfirmed
+        } catch (_: PokeRefused) {
+            SendState.Failed
+        } catch (_: java.io.IOException) {
+            SendState.Offline // out of reach: it waits for the connection
         } catch (_: Exception) {
             SendState.Failed
         }
@@ -847,7 +993,10 @@ class ReinsStore(
         val queued = state == SendState.Acked && (
             _turnSends.value[sid]?.firstOrNull { it.id == send.id }?.state == SendState.Queued ||
                 _queues.value[sid].orEmpty().any { it.cid == send.cid && !it.sending })
-        setSend(sid, send.copy(state = if (queued) SendState.Queued else state))
+        val final = if (queued) SendState.Queued else state
+        setSend(sid, send.copy(state = final, tried = true, from = from))
+        if (final == SendState.Offline && !fromOutbox) kickOutbox()
+        return final
     }
 
     /**
@@ -1657,10 +1806,12 @@ const val MAX_SENT_TURNS = 50
 
 /**
  * Where a turn sent from here stands: awaiting its ack, acked (or found in
- * the log), refused or failed, unacked and never seen in the log, or
- * waiting in our ship's queue (shown there, not in the transcript).
+ * the log), refused or failed, unacked and never seen in the log, waiting
+ * in our ship's queue (shown there, not in the transcript), waiting here
+ * for the connection (the outbox, shown with the queue), or taken back
+ * from the outbox before it went.
  */
-enum class SendState { Pending, Acked, Failed, Unconfirmed, Queued }
+enum class SendState { Pending, Acked, Failed, Unconfirmed, Queued, Offline, Withdrawn }
 
 /** A turn sent from here: its text and images, when it was (last) sent, and its [state]. */
 data class TurnSend(
@@ -1671,7 +1822,25 @@ data class TurnSend(
     val state: SendState,
     /** Ours for it, carried through our ship's queue, so we know our own send there. */
     val cid: String = "",
+    /** The session's host, for a send from the outbox. */
+    val host: String = "",
+    /** A poke of it went, so it may have landed: looked for before it goes again. */
+    val tried: Boolean = false,
+    /** The session's next seq when it was first sent: its turn is looked for from here. */
+    val from: Long = 0,
+    /** Its text as it was typed (the transcript's echo of it); [text] may since be edited in the outbox. */
+    val typed: String = text,
 )
+
+/** [sends] bounded to [MAX_SENT_TURNS], the oldest going first; none waiting for a connection goes. */
+fun boundSends(sends: List<TurnSend>): List<TurnSend> {
+    var extra = sends.size - MAX_SENT_TURNS
+    if (extra <= 0) return sends
+    return sends.filter { if (extra > 0 && it.state != SendState.Offline) { extra--; false } else true }
+}
+
+/** The text of a user turn, if [e] is one. */
+private fun userText(e: SessionEvent): String? = ((e as? SessionEvent.Output)?.content as? OutputContent.User)?.text
 
 /** The text of the last user turn among [events], if any. */
 fun lastUserTurn(events: List<SessionEvent>): String? =

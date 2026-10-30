@@ -1240,6 +1240,8 @@ private fun SessionPane(
         onDeleteQueued = { store.deleteQueued(s.sid, it) },
         onMoveQueued = { id, to -> store.moveQueued(s.sid, id, to) },
         onSendQueuedNow = { store.sendQueuedNow(s.sid, it) },
+        onEditOffline = { id, t -> store.editOffline(s.sid, id, t) },
+        onDeleteOffline = { store.deleteOffline(s.sid, it) },
         onSendNow = { t, imgs -> store.sendTurn(s.sid, s.host, t, imgs, now = true) },
         incomingImages = heldShare,
         onIncomingConsumed = onHeldShareConsumed,

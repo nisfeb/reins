@@ -266,13 +266,15 @@ class ReinsApi(
         }
 
     /**
-     * Poke once on [c] and wait for Eyre's ack: true when acked, false when
-     * none came within [ackTimeoutMs] of the PUT finishing (or the stream
-     * died first, or the PUT failed). A nack throws [PokeRefused]: the ship
-     * got it and said no. A channel deleted before the PUT went (replaced
-     * since [c] was picked) throws [ChannelDeleted]: nothing was sent.
+     * Poke once on [c] and wait for Eyre's ack: [PokeOutcome.Acked], or
+     * [PokeOutcome.NoAck] when none came within [ackTimeoutMs] of the PUT
+     * finishing (or the stream died first), or [PokeOutcome.NotSent] when
+     * the PUT itself failed (the ship could not be reached). A nack throws
+     * [PokeRefused]: the ship got it and said no. A channel deleted before
+     * the PUT went (replaced since [c] was picked) throws [ChannelDeleted]:
+     * nothing was sent.
      */
-    private suspend fun pokeOnce(c: Conn, app: String, mark: String, json: JsonElement): Boolean =
+    private suspend fun pokeOnce(c: Conn, app: String, mark: String, json: JsonElement): PokeOutcome =
         withContext(Dispatchers.IO) {
             coroutineScope {
                 val acks = kotlinx.coroutines.channels.Channel<Pair<Long, String?>>(kotlinx.coroutines.channels.Channel.UNLIMITED)
@@ -297,7 +299,7 @@ class ReinsApi(
                     } catch (e: ChannelDeleted) {
                         throw e // nothing went: the caller may send it elsewhere
                     } catch (e: Exception) {
-                        return@coroutineScope false
+                        return@coroutineScope PokeOutcome.NotSent
                     }
                     if (listener == null) listener = listen()
                     // the clock starts once the PUT (an image turn's, too) is up
@@ -305,10 +307,10 @@ class ReinsApi(
                         for ((ackId, err) in acks) {
                             if (ackId != id) continue
                             if (err != null) throw PokeRefused(err)
-                            return@withTimeoutOrNull true
+                            return@withTimeoutOrNull PokeOutcome.Acked
                         }
-                        false
-                    } ?: false
+                        PokeOutcome.NoAck
+                    } ?: PokeOutcome.NoAck
                 } finally {
                     listener?.cancel()
                 }
@@ -320,29 +322,35 @@ class ReinsApi(
      * replaced (paced; see [replace]). Eyre applies a PUT even on a clogged
      * channel and drops only the facts, so no ack mostly means it landed:
      * only an [idempotentPoke] is sent again, on the new channel. Anything
-     * else throws [PokeUnconfirmed] for the caller to check or offer a retry.
+     * else throws [PokeUnconfirmed] for the caller to check or offer a retry,
+     * or [PokeOffline] when its PUT failed (the ship could not be reached).
      * A poke that raced its channel's replacement and so never went is sent
      * once on the new channel, whatever it is.
      */
     private suspend fun pokeAcked(app: String, mark: String, json: JsonElement, raced: Boolean = false) {
         val first = conn
         beforePoke()
-        val acked = try {
+        val outcome = try {
             pokeOnce(first, app, mark, json)
         } catch (e: ChannelDeleted) {
             if (raced || conn === first) throw e // torn down, not replaced
             return pokeAcked(app, mark, json, raced = true)
         }
-        if (acked) return
+        if (outcome == PokeOutcome.Acked) return
         replace(first)
-        if (!idempotentPoke(app, mark, json)) throw PokeUnconfirmed("$mark: no ack")
+        if (!idempotentPoke(app, mark, json)) {
+            if (outcome == PokeOutcome.NotSent) throw PokeOffline("$mark: the ship could not be reached")
+            throw PokeUnconfirmed("$mark: no ack")
+        }
         val second = conn
-        val again = second !== first && try {
+        val again = if (second === first) outcome else try {
             pokeOnce(second, app, mark, json)
         } catch (_: ChannelDeleted) {
-            false
+            PokeOutcome.NotSent
         }
-        if (again) return
+        if (again == PokeOutcome.Acked) return
+        if (outcome == PokeOutcome.NotSent && again == PokeOutcome.NotSent)
+            throw PokeOffline("$mark: the ship could not be reached")
         throw PokeUnconfirmed("$mark: no ack after a reconnect")
     }
 
@@ -673,6 +681,16 @@ fun resumeShouldReconnect(
  * does (Eyre applies a PUT on a clogged channel) and only the ack was lost.
  */
 class PokeUnconfirmed(message: String) : IOException(message)
+
+/**
+ * A poke's PUT failed: the ship could not be reached (offline, or the
+ * ship down). Most likely it did not land, though a PUT that timed out
+ * may have, so a resend checks first.
+ */
+class PokeOffline(message: String) : IOException(message)
+
+/** How one poke went: acked, sent with no ack, or never got through. */
+private enum class PokeOutcome { Acked, NoAck, NotSent }
 
 /** Replacing channels: at least this long between two... */
 const val REPLACE_MIN_GAP_MS = 5_000L
