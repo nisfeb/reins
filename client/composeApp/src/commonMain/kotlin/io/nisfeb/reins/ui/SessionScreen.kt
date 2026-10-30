@@ -245,9 +245,10 @@ fun pinnedUserLine(userLines: List<Int>, firstVisibleIndex: Int, firstVisibleOff
 private sealed interface Line {
     /** The list item's key: stable while the line stays, unique in the transcript. */
     val key: Any
-    data class Event(val event: SessionEvent, val thumbs: List<PendingImage> = emptyList(), override val key: Any) : Line
+    data class Event(val event: SessionEvent, val seq: Long, val thumbs: List<PendingImage> = emptyList(), override val key: Any) : Line
     data class Sending(val text: String, val images: List<PendingImage>, override val key: Any) : Line
-    data class Ask(val req: SessionEvent.PermissionRequest, override val key: Any) : Line
+    /** [seq] is null for a prompt not (yet) in the log. */
+    data class Ask(val req: SessionEvent.PermissionRequest, val seq: Long?, override val key: Any) : Line
 }
 
 /**
@@ -386,6 +387,9 @@ fun SessionScreen(
             .filter { sendFor(it.text, turnSends)?.state != io.nisfeb.reins.reins.SendState.Queued }
     }
     val ask = state.pendingPermission
+    // rows show the time alone today, the date too before: a day, so the
+    // rows see a new value when the day turns, not on every tick
+    val today = dayOf(clock())
 
     val thumbs = remember(state.log, sentTurns) { thumbsForLog(state.log, sentTurns) }
     val results = remember(state.log) { toolResults(state.log) }
@@ -405,11 +409,11 @@ fun SessionScreen(
             val n = seen.merge(seq, 1, Int::plus)!!
             val key: Any = if (n == 1) seq else "$seq#$n"
             if (e is SessionEvent.PermissionRequest && e.reqId == ask?.reqId) {
-                add(Line.Ask(e, key)); asked = true
-            } else add(Line.Event(e, thumbs[seq].orEmpty(), key))
+                add(Line.Ask(e, seq, key)); asked = true
+            } else add(Line.Event(e, seq, thumbs[seq].orEmpty(), key))
         }
         pending.forEachIndexed { i, it -> add(Line.Sending(it.text, it.images, "sending:$i")) }
-        if (ask != null && !asked) add(Line.Ask(ask, "ask"))
+        if (ask != null && !asked) add(Line.Ask(ask, null, "ask"))
     } }
     // A clock for the in-flight turns' labels: it ticks once when the next
     // unacked send passes 3 s and its "sending…" turns to "reconnecting…".
@@ -606,7 +610,7 @@ fun SessionScreen(
                     var showDetails by remember { mutableStateOf(false) }
                     if (showDetails && details != null) {
                         val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-                        fun markdown() = sessionMarkdown(title, details, state.log)
+                        fun markdown() = sessionMarkdown(title, details, state.log, state.stamps)
                         fun report() = summary?.let { sessionReport(it, state.log) }
                         val actions = buildList {
                             onOpenChanges?.let { open -> add("Changes…" to { showDetails = false; open() }) }
@@ -726,6 +730,7 @@ fun SessionScreen(
             // The Box holds the weight: SelectionContainer does not pass it on.
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
               CompositionLocalProvider(LocalSendTurn provides { t: String -> send(t, emptyList()) }) {
+                val stamps = state.stamps
                 // A prominent selection colour so a drag reads clearly, even
                 // through a translucent code chip or tinted on top of one.
                 val selColors = TextSelectionColors(
@@ -743,16 +748,26 @@ fun SessionScreen(
                         itemsIndexed(lines, key = { _, line -> line.key }) { i, line ->
                           val mark = if (searching && query.isNotBlank())
                               SearchMark(query, if (hits.getOrNull(hitIndex)?.line == i) currentHitStyle else hitStyle) else null
+                          // when it happened: logged (or seen arriving), or, not logged yet, sent from here
+                          val at = when (line) {
+                              is Line.Event -> stamps[line.seq]
+                              is Line.Ask -> line.seq?.let { stamps[it] }
+                              is Line.Sending -> sendFor(line.text, turnSends)?.startedAt?.takeIf { it > 0 }
+                          }
+                          val time = at?.let { rowTimeLabel(it, today, narrow) }
                           CompositionLocalProvider(LocalSearchMark provides mark, LocalShareOut provides shareOut) {
                             when (line) {
-                                is Line.Event -> EventLine(line.event, line.thumbs, results, cwd,
-                                    expanded = expandedSet,
-                                    onToggleTool = { id -> if (id in expandedTools) expandedTools.remove(id) else expandedTools.add(id) })
+                                is Line.Event -> if (isUserTurn(line.event)) EventLine(line.event, line.thumbs, time = time)
+                                else TimedRow(time) {
+                                    EventLine(line.event, line.thumbs, results, cwd,
+                                        expanded = expandedSet,
+                                        onToggleTool = { id -> if (id in expandedTools) expandedTools.remove(id) else expandedTools.add(id) })
+                                }
                                 is Line.Sending -> MessageRow(rawCopyItems(line.text)) {
                                     val send = sendFor(line.text, turnSends)
                                     val stuck = send?.state == io.nisfeb.reins.reins.SendState.Failed ||
                                         send?.state == io.nisfeb.reins.reins.SendState.Unconfirmed
-                                    UserTurnBand {
+                                    UserTurnBand(time) {
                                         val p = terminalPalette(MaterialTheme.colorScheme)
                                         Text(LocalSearchMark.current.mark(userTurnText(line.text, p, note = sendLabel(send, now), noteColor = if (stuck) TermWarn else p.userDim)),
                                             style = MaterialTheme.typography.bodyMedium)
@@ -762,7 +777,9 @@ fun SessionScreen(
                                         SentThumbs(line.images, line.images.size)
                                     }
                                 }
-                                is Line.Ask -> AskLine(line.req, toolPrompt(line.req.tool, line.req.input, cwd), onAnswerPermission)
+                                is Line.Ask -> TimedRow(time) {
+                                    AskLine(line.req, toolPrompt(line.req.tool, line.req.input, cwd), onAnswerPermission)
+                                }
                             }
                           }
                         }
@@ -874,7 +891,7 @@ fun SessionScreen(
                 if (ask == null && pending.isEmpty()) sessionReplies(state.log) else emptyList()
             }
             if (replies.isNotEmpty()) QuickReplies(replies) { send(it, emptyList()) }
-            if (queued.isNotEmpty()) QueueChips(queued, onEditQueued, onDeleteQueued, onMoveQueued, onSendQueuedNow)
+            if (queued.isNotEmpty()) QueueChips(queued, onEditQueued, onDeleteQueued, onMoveQueued, onSendQueuedNow, today)
             Composer(
                 history = history,
                 ask = ask,
@@ -1255,6 +1272,17 @@ fun queuedLabel(m: io.nisfeb.reins.reins.QueuedMsg): String {
 }
 
 /**
+ * When a message was queued, as its chip says it: "queued 14:03". [at]
+ * is unix seconds as the ship sends it (ms taken too); null when unknown.
+ */
+fun queuedAtLabel(at: Long, today: java.time.LocalDate, zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
+                  locale: java.util.Locale = java.util.Locale.getDefault()): String? {
+    if (at <= 0) return null
+    val ms = if (at < 100_000_000_000L) at * 1000 else at
+    return "queued ${rowTime(ms, today, zone, locale)}"
+}
+
+/**
  * The session's queued messages, oldest first, as dim chips above the
  * composer: tap one to edit it in place; its menu moves, sends now or
  * deletes it. Each change goes to our ship, which every client follows.
@@ -1266,6 +1294,7 @@ private fun QueueChips(
     onDelete: (String) -> Unit,
     onMove: (String, Int) -> Unit,
     onNow: (String) -> Unit,
+    today: java.time.LocalDate,
 ) {
     var editing by remember { mutableStateOf<String?>(null) }
     var draft by remember { mutableStateOf("") }
@@ -1303,6 +1332,9 @@ private fun QueueChips(
                         modifier = Modifier.weight(1f).clickable { editing = m.id; draft = m.text }
                             .padding(vertical = 4.dp),
                     )
+                    queuedAtLabel(m.at, today)?.let {
+                        RowTime(it, TermDim)
+                    }
                     var menu by remember(m.id) { mutableStateOf(false) }
                     Box {
                         Text(
@@ -1488,11 +1520,13 @@ private fun EventLine(
     cwd: String = "",
     expanded: Set<String> = emptySet(),
     onToggleTool: (String) -> Unit = {},
+    /** A user turn's time, shown in its band; other rows take theirs from [TimedRow]. */
+    time: String? = null,
 ) {
     when (event) {
         is SessionEvent.Output -> when (val c = event.content) {
             is OutputContent.User -> MessageRow(rawCopyItems(c.text)) {
-                UserTurnBand {
+                UserTurnBand(time) {
                     Text(LocalSearchMark.current.mark(userTurnText(c.text, terminalPalette(MaterialTheme.colorScheme))),
                         style = MaterialTheme.typography.bodyMedium)
                     SentThumbs(thumbs, c.images)
@@ -1628,7 +1662,7 @@ private fun ActivityRow(
  * above and 8 dp below. Every turn is one, from this device or another.
  */
 @Composable
-private fun UserTurnBand(content: @Composable ColumnScope.() -> Unit) {
+private fun UserTurnBand(time: String? = null, content: @Composable ColumnScope.() -> Unit) {
     val p = terminalPalette(MaterialTheme.colorScheme)
     Row(
         Modifier
@@ -1647,7 +1681,47 @@ private fun UserTurnBand(content: @Composable ColumnScope.() -> Unit) {
             .background(p.userBand),
     ) {
         Box(Modifier.width(3.dp).fillMaxHeight().background(p.userAccent))
-        Column(Modifier.padding(start = 9.dp, end = 12.dp, top = 6.dp, bottom = 6.dp), content = content)
+        Column(Modifier.weight(1f).padding(start = 9.dp, end = if (time == null) 12.dp else 0.dp, top = 6.dp, bottom = 6.dp),
+            content = content)
+        time?.let { RowTime(it, p.userDim, Modifier.padding(top = 6.dp, end = 12.dp)) }
+    }
+}
+
+/** Whether [e] is a user turn, which shows its time in its own band. */
+private fun isUserTurn(e: SessionEvent): Boolean = (e as? SessionEvent.Output)?.content is OutputContent.User
+
+/**
+ * A row's time, from [rowTime]; on a narrow screen a date goes over the
+ * time, so the gutter stays as narrow as the time alone.
+ */
+private fun rowTimeLabel(ms: Long, today: java.time.LocalDate, narrow: Boolean): String {
+    val t = rowTime(ms, today)
+    if (!narrow) return t
+    val cut = t.lastIndexOf(' ')
+    return if (cut < 0) t else t.substring(0, cut) + "\n" + t.substring(cut + 1)
+}
+
+/**
+ * [content] with [time] small and dim at its right, level with its first
+ * line; just [content] when there is no time. The time is kept out of
+ * selection, so a copied drag holds only the transcript.
+ */
+@Composable
+private fun TimedRow(time: String?, content: @Composable () -> Unit) {
+    if (time == null) return content()
+    Row(Modifier.fillMaxWidth()) {
+        Box(Modifier.weight(1f)) { content() }
+        RowTime(time, TermDim, Modifier.padding(top = 2.dp))
+    }
+}
+
+/** A row's time: label size, unselectable, never wrapped mid-time. */
+@Composable
+private fun RowTime(time: String, color: Color, modifier: Modifier = Modifier) {
+    DisableSelection {
+        Text(time, color = color, style = MaterialTheme.typography.labelSmall, softWrap = false,
+            textAlign = androidx.compose.ui.text.style.TextAlign.End,
+            modifier = modifier.padding(start = 6.dp).testTag("rowTime"))
     }
 }
 

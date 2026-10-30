@@ -28,3 +28,22 @@ fun relativeTime(now: Long, t: Long): String {
 fun clockTime(t: Long, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): String =
     java.time.Instant.ofEpochSecond(t).atZone(zone)
         .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", java.util.Locale.ROOT))
+
+/**
+ * A transcript row's time, [ms] (unix ms) in [zone]: "14:03" on [today],
+ * else "Oct 29 14:03".
+ */
+fun rowTime(
+    ms: Long,
+    today: java.time.LocalDate,
+    zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
+    locale: java.util.Locale = java.util.Locale.getDefault(),
+): String {
+    val t = java.time.Instant.ofEpochMilli(ms).atZone(zone)
+    val pattern = if (t.toLocalDate() == today) "HH:mm" else "MMM d HH:mm"
+    return t.format(java.time.format.DateTimeFormatter.ofPattern(pattern, locale))
+}
+
+/** The day [nowMs] (unix ms) falls on in [zone]. */
+fun dayOf(nowMs: Long, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): java.time.LocalDate =
+    java.time.Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()

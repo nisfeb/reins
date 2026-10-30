@@ -15,20 +15,25 @@ private val HEADER_LABELS = listOf("Project", "Machine", "Agent", "Account", "Mo
  * A session as markdown: a header from its [details], then each user turn
  * as a "You" section quoting it (with an image count), the agent's text as
  * written, each tool call as a collapsed details block with its input, diff
- * and result (clipped), and notes, mode and model changes in italics.
+ * and result (clipped), and notes, mode and model changes in italics. A
+ * user turn with a stamp (unix ms, by seq) heads its section with the time.
  */
-fun sessionMarkdown(title: String, details: List<DetailRow>, log: List<Pair<Long, SessionEvent>>): String {
+fun sessionMarkdown(
+    title: String, details: List<DetailRow>, log: List<Pair<Long, SessionEvent>>,
+    stamps: Map<Long, Long> = emptyMap(),
+    zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
+): String {
     val results = toolResults(log)
     val parts = mutableListOf<String>()
     parts += "# $title"
     val header = HEADER_LABELS.mapNotNull { l -> details.firstOrNull { it.label == l }?.let { "- **$l:** ${it.value}" } }
     if (header.isNotEmpty()) parts += header.joinToString("\n")
     parts += "---"
-    for ((_, e) in log) {
+    for ((seq, e) in log) {
         when (e) {
             is SessionEvent.Output -> when (val c = e.content) {
                 is OutputContent.User -> {
-                    parts += "## You"
+                    parts += stamps[seq]?.let { "## You · ${clockTime(it / 1000, zone)}" } ?: "## You"
                     parts += c.text.lines().joinToString("\n") { "> $it".trimEnd() }
                     if (c.images > 0) parts += "[image ×${c.images}]"
                 }
