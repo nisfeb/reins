@@ -960,6 +960,27 @@
     %-  malt
     ^-  (list [@t json])
     ~[['seq' (numb:enjs:format seq)] ['event' (en-event:lib e)]]
+  ::
+  ::  when each entry from seq from on entered the session's log
+  ::  (+stamp-entry), ascending: [{seq, at}] with at in unix ms. an
+  ::  unknown session, or entries from before state-16, have none
+      [%x %session who=@ key=@ %stamps from=@ ~]
+    =/  who  (slaw %p who.pole)
+    =/  key  (slaw %uv key.pole)
+    =/  fro  (de-seq:lib from.pole)
+    ?:  |(?=(~ who) ?=(~ key) ?=(~ fro))  [~ ~]
+    =/  m=(map @ud @da)  (~(gut by stamps) [(need who) (need key)] ~)
+    :^  ~  ~  %json
+    !>  ^-  json
+    :-  %a
+    %+  turn
+      %+  sort
+        (skim ~(tap by m) |=([seq=@ud *] (gte seq (need fro))))
+      |=([a=[@ud *] b=[@ud *]] (lth -.a -.b))
+    |=  [seq=@ud at=@da]
+    ^-  json
+    %-  pairs:enjs:format
+    ~[['seq' (numb:enjs:format seq)] ['at' (numb:enjs:format (da-unix-ms:lib at))]]
   ==
 ++  on-agent
   |=  [=wire =sign:agent:gall]
@@ -1568,6 +1589,7 @@
       status    next
     ==
   =.  state  state(hosted (~(put by hosted) s new), meta (touch-meta s e), spend (spend-into s e))
+  =.  stamps  (stamp-entry new seq)
   =^  qc  state  (queue-on-event s e)
   =^  rc  state  (result-on-event s e)
   =^  fc  state  (request-on-event s e)
@@ -1589,9 +1611,33 @@
 ++  keep-log
   |=  [agent=@ta l=(list [@ud event:reins])]
   ^+  l
-  =/  cap=@ud  ?:(=(%shell agent) 200 5.000)
-  ?.  =(0 (mod ?~(l 0 -.i.l) (div cap 10)))  l
-  (scag cap l)
+  ?.  (trim-due agent ?~(l 0 -.i.l))  l
+  (scag (log-cap agent) l)
+::  +log-cap: how many entries a session of this agent keeps
+::
+++  log-cap
+  |=  agent=@ta
+  ^-  @ud
+  ?:(=(%shell agent) 200 5.000)
+::  +trim-due: is a log whose newest entry is at seq trimmed now
+::
+++  trim-due
+  |=  [agent=@ta seq=@ud]
+  ^-  ?
+  =(0 (mod seq (div (log-cap agent) 10)))
+::  +stamp-entry: a session's stamps with its entry at seq entering its
+::  log now, and, when its log was just trimmed (+keep-log), without
+::  those of the entries it lost: so they are walked only as often as
+::  the log, and never outgrow it
+::
+++  stamp-entry
+  |=  [ses=session:reins seq=@ud]
+  ^+  stamps
+  =/  m=(map @ud @da)  (~(put by (~(gut by stamps) sid.ses ~)) seq now.bowl)
+  =?  m  &((trim-due agent-id.ses seq) ?=(^ log.ses))
+    =/  oldest=@ud  -:(rear log.ses)
+    (malt (skim ~(tap by m) |=([n=@ud *] (gte n oldest))))
+  (~(put by stamps) sid.ses m)
 ::  +touch-meta: a session moved now; one without meta gains empty values.
 ::  the first logged user turn becomes its title (only parsed while the
 ::  title is still empty).
@@ -2015,6 +2061,7 @@
   ::  the poke that forgot it: +live-git)
   =.  spend  (~(del by spend) s)
   =.  skew  (~(del by skew) s)
+  =.  stamps  (~(del by stamps) s)
   ::  its (now empty) queue to our clients, before its paths are kicked
   =/  qf=card  (queue-fact s)
   =.  hosted  (~(del by hosted) s)
@@ -2268,6 +2315,8 @@
       status    (revived status.cur event.upd)
     ==
   =.  mirrored  (~(put by mirrored) sid.upd new)
+  ::  its time is when we received it, not when its host logged it
+  =.  stamps  (stamp-entry new seq.upd)
   =.  meta  (touch-meta sid.upd event.upd)
   =.  spend  (spend-into sid.upd event.upd)
   ::  completion contract: a REMOTE loop session's output reaches the
@@ -2715,6 +2764,7 @@
     u.cur(log [[seq ev] log.u.cur], next-seq +(seq), status st)
   :_  %_  state
         mirrored  (~(put by mirrored) s new)
+        stamps    (stamp-entry new seq)
         meta      (touch-meta s ev)
         skew      (~(put by skew) s +((skew-of s)))
       ==
@@ -2769,6 +2819,7 @@
     ?:(=(`s session.t) t(session ~) t)
   :_  %_  state
         mirrored  (~(put by mirrored) s new)
+        stamps    (stamp-entry new seq)
         meta      (touch-meta s [%status %unreachable why])
         skew      (~(put by skew) s +((skew-of s)))
       ==

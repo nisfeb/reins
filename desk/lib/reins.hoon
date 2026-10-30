@@ -1805,6 +1805,13 @@
   ^-  @ud
   ?:  (lth d ~1970.1.1)  0
   (div (sub d ~1970.1.1) ~s1)
+::  +da-unix-ms: the same in milliseconds
+::
+++  da-unix-ms
+  |=  d=@da
+  ^-  @ud
+  ?:  (lth d ~1970.1.1)  0
+  (div (mul (sub d ~1970.1.1) 1.000) ~s1)
 ::  +en-session: one /x/sessions row, from meta alone (never the log).
 ::  without meta (a session from before state-5 that has not moved
 ::  since) the options and title are '' and the last activity is the

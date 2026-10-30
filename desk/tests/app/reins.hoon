@@ -6399,4 +6399,148 @@
   ;<  ~  bind:m  (ex-equal !>(&) !>(?=(^ caz)))
   ;<  caz2=(list card)  bind:m  (do-watch /tasks)
   (ex-equal !>(&) !>(?=(^ caz2)))
+::  stamps (state-16): when each entry entered a session's log
+::
+::  a saved state-now with a session's stamps set
+++  stamped
+  |=  [sav=vase s=sid:sur m=(map @ud @da)]
+  ^-  state-now
+  =/  st  (saved sav)
+  st(stamps (~(put by stamps.st) s m))
+++  stamps-of
+  |=  [sav=vase s=sid:sur]
+  ^-  (map @ud @da)
+  (~(gut by stamps:(saved sav)) s ~)
+::  a hosted session's entry is stamped when it is logged
+++  test-hosted-event-is-stamped-when-logged
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  ~  bind:m  (at ~2026.10.30..12.00.00)
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid '{"text":"a"}')])
+  ;<  ~  bind:m  (at ~2026.10.30..12.00.07)
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid '{"text":"b"}')])
+  ;<  sav=vase  bind:m  get-save
+  %+  ex-equal
+    !>((my ~[[0 ~2026.10.30..12.00.00] [1 ~2026.10.30..12.00.07]]))
+  !>((stamps-of sav s-sid))
+::  a mirrored session's entry is stamped when we receive it
+++  test-mirrored-event-is-stamped-when-received
+  =/  r=sid:sur  [~zod `@uv`0v9]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m  (do-poke %reins-do !>(`do:sur`[~nec %start-session r ~.echo '/tmp' '{}']))
+  ;<  ~  bind:m  (at ~2026.10.30..12.00.00)
+  ;<  *  bind:m
+    (do-agent /sess/~zod/0v9 [~nec %reins] %fact %reins-update !>(`update:sur`[r 0 %status %running '']))
+  ;<  ~  bind:m  (at ~2026.10.30..12.01.00)
+  ;<  *  bind:m
+    (do-agent /sess/~zod/0v9 [~nec %reins] %fact %reins-update !>(`update:sur`[r 1 %output '{"text":"x"}']))
+  ::  a replay is no new entry: its stamp stays
+  ;<  ~  bind:m  (at ~2026.10.30..12.02.00)
+  ;<  *  bind:m
+    (do-agent /sess/~zod/0v9 [~nec %reins] %fact %reins-update !>(`update:sur`[r 1 %output '{"text":"x"}']))
+  ;<  sav=vase  bind:m  get-save
+  %+  ex-equal
+    !>((my ~[[0 ~2026.10.30..12.00.00] [1 ~2026.10.30..12.01.00]]))
+  !>((stamps-of sav r))
+::  our own entries on a mirror, an unreachable and a feed restored, are
+::  stamped when we write them
+++  test-own-mirror-entries-are-stamped-when-written
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-mirror %running)))
+  ;<  ~  bind:m  (at ~2026.10.30..12.00.00)
+  ;<  *  bind:m
+    (do-agent [%cmd (scot %uv req-key) ~] [~zod %reins] %poke-ack `[leaf+"nope"]~)
+  ;<  ~  bind:m  (at ~2026.10.30..12.05.00)
+  ;<  ~  bind:m
+    %-  jab-bowl
+    |=  b=bowl:gall
+    b(wex (~(put by wex.b) [/sess/~zod/0v2 ~zod %reins] [| /session/~zod/0v2]))
+  ;<  *  bind:m  (do-agent /sess/~zod/0v2 [~zod %reins] %watch-ack ~)
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~  bind:m
+    %+  ex-equal  !>(`(list @ud)`~[1 0])
+    !>((turn log:(~(got by mirrored:(saved sav)) s-sid) head))
+  %+  ex-equal
+    !>((my ~[[0 ~2026.10.30..12.00.00] [1 ~2026.10.30..12.05.00]]))
+  !>((stamps-of sav s-sid))
+::  a trimmed log drops the stamps of the entries it lost, and only
+::  when it is trimmed
+++  test-stamps-are-trimmed-with-the-log
+  =/  t0=@da  ~2026.10.1
+  =/  log=(list [@ud event:sur])
+    (turn (gulf 1 5.000) |=(n=@ud [(sub 5.000 n) [%output '{"text":"x"}']]))
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  sav0=vase  bind:m  get-save
+  =/  st  (stamped sav0 s-sid (malt (turn (gulf 0 4.999) |=(n=@ud [n t0]))))
+  =/  ses  (~(got by hosted.st) s-sid)
+  =.  hosted.st  (~(put by hosted.st) s-sid ses(log log, next-seq 5.000))
+  ;<  *  bind:m  (do-load reins-agent `!>(st))
+  ;<  ~  bind:m  (at ~2026.10.30..12.00.00)
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid '{"text":"y"}')])
+  ;<  sav=vase  bind:m  get-save
+  =/  got  (stamps-of sav s-sid)
+  ;<  ~  bind:m  (ex-equal !>(5.000) !>(~(wyt by got)))
+  ;<  ~  bind:m  (ex-equal !>(|) !>((~(has by got) 0)))
+  ;<  ~  bind:m  (ex-equal !>(`(unit @da)``t0) !>((~(get by got) 1)))
+  ;<  ~  bind:m  (ex-equal !>(`(unit @da)``~2026.10.30..12.00.00) !>((~(get by got) 5.000)))
+  ::  seq 5.001 trims nothing, so drops no stamp
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid '{"text":"z"}')])
+  ;<  sav2=vase  bind:m  get-save
+  (ex-equal !>(5.001) !>(~(wyt by (stamps-of sav2 s-sid))))
+::  a forgotten session's stamps go with it
+++  test-forget-drops-stamps
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %failed ~zod)))
+  ;<  sav0=vase  bind:m  get-save
+  ;<  *  bind:m  (do-load reins-agent `!>((stamped sav0 s-sid (my ~[[0 ~2026.10.1]]))))
+  ;<  *  bind:m  (do-poke %reins-do !>(`do:sur`[~zod %forget-session s-sid]))
+  ;<  sav=vase  bind:m  get-save
+  (ex-equal !>(|) !>((~(has by stamps:(saved sav)) s-sid)))
+::  /x/session/<who>/<key>/stamps/<from>: [{seq, at}] from seq from on,
+::  ascending, at in unix ms; an unknown session has none
+++  stamp-json
+  |=  [seq=@ud ms=@ud]
+  ^-  json
+  (pairs:enjs:format ~[['seq' (numb:enjs:format seq)] ['at' (numb:enjs:format ms)]])
+++  test-stamps-scry
+  =/  m0=(map @ud @da)
+    %-  my
+    :~  [0 ~1970.1.1..00.00.01]
+        [2 ~2026.10.30..12.00.00..8000]
+        [1 ~1970.1.1..00.00.02]
+    ==
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  sav0=vase  bind:m  get-save
+  ;<  *  bind:m  (do-load reins-agent `!>((stamped sav0 s-sid m0)))
+  ;<  all=(unit (unit cage))  bind:m  (get-peek /x/session/~zod/0v2/stamps/0)
+  ;<  ~  bind:m
+    %+  ex-equal
+      !>  ^-  json
+      [%a ~[(stamp-json 0 1.000) (stamp-json 1 2.000) (stamp-json 2 1.793.361.600.500)]]
+    !>(?>(?=([~ ~ %json *] all) !<(json q.u.u.all)))
+  ;<  tail=(unit (unit cage))  bind:m  (get-peek /x/session/~zod/0v2/stamps/2)
+  ;<  ~  bind:m
+    %+  ex-equal  !>(`json`[%a ~[(stamp-json 2 1.793.361.600.500)]])
+    !>(?>(?=([~ ~ %json *] tail) !<(json q.u.u.tail)))
+  ;<  none=(unit (unit cage))  bind:m  (get-peek /x/session/~nec/0v7/stamps/0)
+  (ex-equal !>(`json`[%a ~]) !>(?>(?=([~ ~ %json *] none) !<(json q.u.u.none))))
 --
