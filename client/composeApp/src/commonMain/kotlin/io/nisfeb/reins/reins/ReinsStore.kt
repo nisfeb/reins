@@ -45,6 +45,12 @@ interface SessionFeed {
      */
     suspend fun openSession(sid: Sid): Flow<SessionUpdate>
     suspend fun sessionLog(sid: Sid, from: Long): List<LogEntry>
+
+    /**
+     * When the ship logged each of [sid]'s entries from seq [from] on, as
+     * seq to unix ms. Throws when the ship has no such scry (an older desk).
+     */
+    suspend fun sessionStamps(sid: Sid, from: Long): Map<Long, Long> = throw UnsupportedOperationException("no stamps")
     /**
      * Poke `reins-do`. Throws [PokeRefused] when the ship nacks it and
      * [PokeUnconfirmed] when no ack came, so whether it landed is unknown.
@@ -154,6 +160,12 @@ data class SessionUiState(
     val reconnecting: Boolean = false,
     /** The start went unacked and the ship does not list the session: offer a retry. */
     val startUnconfirmed: Boolean = false,
+    /**
+     * When each logged entry happened, by seq, in unix ms: when the ship
+     * logged it, or, until that is known, when it arrived here live.
+     * Entries from before either was known have none.
+     */
+    val stamps: Map<Long, Long> = emptyMap(),
 )
 
 /** The ship refused a subscription (a nacked watch), e.g. an older desk without the path. */
@@ -402,15 +414,18 @@ class ReinsStore(
             this@ReinsStore.quietBelow[sid] = maxOf(this@ReinsStore.quietBelow[sid] ?: 0L, quietBelow)
             if (sid !in _sessions.value) _sessions.value = _sessions.value + (sid to SessionUiState())
             head[sid]?.let { fillHead(sid, it) }
-            if (collectJobs[sid]?.isActive == true) return@launch
+            // the first open asks for every stamp held: a live follow knew only its own
+            val whole = stampsOpened.add(sid)
+            if (collectJobs[sid]?.isActive == true) { fetchStamps(sid, whole); return@launch }
             nextExpected.getOrPut(sid) { 0L }
             if (_sessions.value[sid]?.status in FINISHED_STATUSES) { // finished: nothing to follow
                 catchUp(sid)
+                fetchStamps(sid, whole)
                 return@launch
             }
             collectJobs[sid] = scope.launch {
                 val first = runCatching { openFrom(sid, nextExpected[sid] ?: 0L) }.getOrNull()
-                if (first != null) catchUp(sid)
+                if (first != null) { catchUp(sid); fetchStamps(sid, whole) }
                 follow(sid, first)
             }
         }
@@ -598,6 +613,7 @@ class ReinsStore(
             try {
                 val f = flow ?: openFrom(sid, nextExpected[sid] ?: 0L).also {
                     catchUp(sid)
+                    fetchStamps(sid)
                     update(sid) { s -> s.copy(reconnecting = false) }
                 }
                 flow = null
@@ -670,7 +686,7 @@ class ReinsStore(
      */
     fun reconnectNow() {
         wake.update { it + 1 }
-        scope.launch { feedRefused.clear() }
+        scope.launch { feedRefused.clear(); stampsUnsupported = false }
     }
 
     // Per-session composer draft: typed-but-unsent text kept here so it
@@ -1086,6 +1102,8 @@ class ReinsStore(
                 gaveUpBackfill.remove(sid)
                 startCommands.remove(sid)
                 liveTimes.remove(sid)
+                stampedTo.remove(sid)
+                stampsOpened.remove(sid)
             }
         }
     }
@@ -1362,7 +1380,7 @@ class ReinsStore(
         when {
             u.seq < expected -> return // duplicate / already applied
             u.seq == expected -> {
-                appendEvent(sid, u.seq, u.event)
+                appendEvent(sid, u.seq, u.event, live = true)
                 nextExpected[sid] = u.seq + 1
             }
             else -> { // gap: backfill [expected, u.seq) then apply u
@@ -1371,8 +1389,9 @@ class ReinsStore(
                 // wedge). Drop the out-of-order fact; the session is degraded.
                 if (sid in gaveUpBackfill) return
                 backfill(sid, expected, u.seq)
+                fetchStamps(sid)
                 if ((nextExpected[sid] ?: 0L) == u.seq) {
-                    appendEvent(sid, u.seq, u.event)
+                    appendEvent(sid, u.seq, u.event, live = true)
                     nextExpected[sid] = u.seq + 1
                 }
                 // If still gapped after the capped backfill, drop u rather than
@@ -1431,6 +1450,47 @@ class ReinsStore(
         }
     }
 
+    // Per session: the newest seq the ship's stamps were asked up to, so a
+    // later ask starts past it; and the sessions opened (asked whole) once.
+    // Confined to [scope].
+    private val stampedTo = mutableMapOf<Sid, Long>()
+    private val stampsOpened = mutableSetOf<Sid>()
+
+    // The ship failed the stamps scry (an older desk): not asked again until [reconnectNow].
+    @Volatile private var stampsUnsupported = false
+
+    /**
+     * Take the ship's stamps for [sid]'s entries: from the oldest held when
+     * [whole] or never asked, else from past the last ask. The ship's stamp
+     * replaces one taken here on arrival. Only entries held, or yet to
+     * come, are kept, so the stamps stay as bounded as the log.
+     */
+    private suspend fun fetchStamps(sid: Sid, whole: Boolean = false) {
+        if (stampsUnsupported) return
+        val log = _sessions.value[sid]?.log.orEmpty()
+        if (log.isEmpty()) return
+        // past the cap the oldest few are pins (see [boundLog]): not worth the ask
+        val oldest = log[(log.size - maxLog).coerceAtLeast(0)].first
+        val from = if (whole) oldest else stampedTo[sid]?.let { it + 1 } ?: oldest
+        val got = try {
+            feed.sessionStamps(sid, from)
+        } catch (c: CancellationException) {
+            throw c
+        } catch (_: Exception) {
+            stampsUnsupported = true
+            return
+        }
+        val newest = log.last().first
+        stampedTo[sid] = maxOf(stampedTo[sid] ?: -1L, newest, got.keys.maxOrNull() ?: -1L)
+        if (got.isEmpty()) return
+        update(sid) { st ->
+            val held = st.log.mapTo(HashSet()) { it.first }
+            val top = st.log.lastOrNull()?.first ?: -1L
+            val keep = got.filterKeys { it in held || it > top }
+            if (keep.isEmpty()) st else st.copy(stamps = st.stamps + keep)
+        }
+    }
+
     /** When the latest user turn and the newest output of a session arrived live (seq to ms). */
     private data class LiveTimes(val turn: Pair<Long, Long>? = null, val output: Pair<Long, Long>? = null)
 
@@ -1455,10 +1515,15 @@ class ReinsStore(
         }
     }
 
-    private fun appendEvent(sid: Sid, seq: Long, event: SessionEvent) {
+    /** Append a logged entry; one that came [live] (not a replay) is stamped now unless the ship's stamp is known. */
+    private fun appendEvent(sid: Sid, seq: Long, event: SessionEvent, live: Boolean = false) {
         noteLive(sid, seq, event)
+        val now = clock()
         update(sid) { state ->
-            var next = state.copy(log = boundLog(state.log + (seq to event), maxLog))
+            val log = boundLog(state.log + (seq to event), maxLog)
+            var stamps = if (log.size <= state.log.size) boundStamps(state.stamps, log) else state.stamps
+            if (live && seq >= (quietBelow[sid] ?: 0L) && seq !in stamps) stamps = stamps + (seq to now)
+            var next = state.copy(log = log, stamps = stamps)
             // anything logged proves an unconfirmed start went through
             if (next.startUnconfirmed) next = next.copy(startUnconfirmed = false, error = null)
             when (event) {
@@ -1529,6 +1594,14 @@ fun boundLog(log: List<Pair<Long, SessionEvent>>, max: Int, slack: Int = max / 1
     val kept = log.subList(cut, log.size)
     // once pinned they lead the list, so a later trim folds them in again
     return pinnedOf(log.subList(0, cut), kept) + kept
+}
+
+/** [stamps] for only the entries [log] still holds, or that are yet to come (past its newest). */
+fun boundStamps(stamps: Map<Long, Long>, log: List<Pair<Long, SessionEvent>>): Map<Long, Long> {
+    if (stamps.isEmpty()) return stamps
+    val held = log.mapTo(HashSet()) { it.first }
+    val top = log.lastOrNull()?.first ?: -1L
+    return stamps.filterKeys { it in held || it > top }
 }
 
 private fun contentOf(e: SessionEvent): OutputContent? = (e as? SessionEvent.Output)?.content

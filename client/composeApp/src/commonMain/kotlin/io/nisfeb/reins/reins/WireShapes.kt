@@ -484,6 +484,26 @@ fun parseLogEntries(el: JsonElement): List<LogEntry> {
     }
 }
 
+/**
+ * Parse `/x/session/<ship>/<key>/stamps/<from>`: ascending `[{seq,at}]`,
+ * when the ship logged each entry, as seq to unix ms. An `at` too small
+ * to be ms is taken as seconds. Malformed items are skipped.
+ */
+fun parseStamps(el: JsonElement): Map<Long, Long> {
+    val arr = el.arr() ?: return emptyMap()
+    val out = LinkedHashMap<Long, Long>()
+    for (item in arr) {
+        val o = item.obj() ?: continue
+        val seq = o["seq"].asLong() ?: continue
+        val at = o["at"].asLong()?.takeIf { it > 0 } ?: continue
+        out[seq] = if (at < UNIX_MS_FLOOR) at * 1000 else at
+    }
+    return out
+}
+
+/** Below this a unix time is seconds, not ms (as ms it would be 1973). */
+private const val UNIX_MS_FLOOR = 100_000_000_000L
+
 // ---------------------------------------------------------------------------
 // Parsers — tasks
 // ---------------------------------------------------------------------------

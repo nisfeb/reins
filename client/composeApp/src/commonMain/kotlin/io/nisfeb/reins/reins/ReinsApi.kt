@@ -418,6 +418,11 @@ class ReinsApi(
             conn.channel.scry("reins", "/session/${sid.controller}/${sid.key}/log/${udText(from)}"),
         )
 
+    override suspend fun sessionStamps(sid: Sid, from: Long): Map<Long, Long> =
+        parseStamps(
+            conn.channel.scry("reins", "/session/${sid.controller}/${sid.key}/stamps/${udText(from)}"),
+        )
+
     override suspend fun dispatch(): Dispatch = parseDispatch(conn.channel.scry("reins", "/dispatch"))
 
     override suspend fun tasks(): List<Task> =
