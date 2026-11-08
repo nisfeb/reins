@@ -4,6 +4,54 @@ A release is a version bump on `master`, pushed with its tag to both remotes, bu
 
 Never commit a keystore, a keystore properties file, a token or a `+code`. They live under `~/.config/reins/`, outside the repo.
 
+## The scripts
+
+`scripts/release.sh` does sections 1 to 4 below in one run, and `scripts/deploy-desk.sh` does "Deploying the desk". The manual steps stay documented because the scripts follow them, and because a failure midway is easier to finish by hand when you know what the step was. Every script takes `--dry-run`, which reads and checks everything it can and prints each step it would take, changing nothing.
+
+```sh
+scripts/release.sh 0.2.58 --dry-run --notes notes.md         # rehearse
+scripts/release.sh 0.2.58 --notes notes.md                   # release
+scripts/release.sh 0.2.58 --notes notes.md --from build      # resume at a step
+scripts/deploy-desk.sh all --yes-ricsul --dry-run             # rehearse a desk deploy
+scripts/deploy-desk.sh foundation beast                       # the comets
+scripts/deploy-desk.sh ricsul --yes-ricsul                    # then the controller
+scripts/fleet-state.sh                                        # what runs where
+```
+
+**release.sh** runs from a worktree on a branch, never from the live checkout. It refuses unless the worktree is clean, its HEAD fast-forwards both `origin/master` and `github/master`, the live checkout is clean, on `master`, not ahead of `origin/master` and fast-forwarded by HEAD, and the three protocol numbers agree. Then it runs these steps in order, each of which checks whether it is already done, so a run that stopped is resumed by running it again or with `--from STEP`:
+
+1. `checks` runs `scripts/check-all.sh` (see [`TESTING.md`](TESTING.md#everything-at-once)). `--no-live` passes `--no-live` on. `--skip-checks` skips it and says so in capitals.
+2. `bump` sets `reins.versionCode` up by one, `reins.versionName` and `CLIENT_VERSION`, and commits `release: vX.Y.Z`.
+3. `push` pushes `master` to `origin`, fast-forwards the live checkout to it (refused if the checkout is dirty or the move is not a fast-forward), then pushes `master` to `github`.
+4. `tag` tags the release commit `vX.Y.Z` and pushes the tag to both remotes.
+5. `build` builds the release APKs with `RELEASE_KEYSTORE_PROPS` (default `~/.config/reins/keystore.properties`, and the script refuses when the file is missing rather than build unsigned APKs) and the AppImage, copies the three assets into `client/dist/release-X.Y.Z/`, and checks each APK with `aapt2 dump badging` (versionCode and versionName) and `apksigner verify`. It copies `client/local.properties` from the main checkout when a worktree lacks it.
+6. `publish` runs `gh release create vX.Y.Z -R nisfeb/reins --verify-tag` with the assets and `--notes FILE`. A release that exists already only gets its missing assets.
+7. `state` runs `scripts/fleet-state.sh`.
+
+GitHub is reached as the `nisfeb` account whatever account `gh` has active: the script takes `gh auth token -u nisfeb` into the environment as `GH_TOKEN` for `gh`, and git over https gets it from a one-off credential helper. The token never appears on a command line or in output.
+
+**The review gate.** When `desk/sur`, `desk/mar` (the marks other ships read), the desk's state version (the newest `state-N` in `desk/app/reins.hoon`) or any of the three protocol numbers changed since the previous tag, release.sh refuses unless `--reviewed NOTE` names the review of that change, such as a lattice wiki page. The note, with what changed, is appended to the release notes.
+
+**deploy-desk.sh** takes targets `foundation`, `beast`, `ricsul` or `all`, and deploys this checkout's committed `desk/`. It reads every target first (desk hash, state version, session count, which files would change, whether the ship's desk has the `/x/export` scry) and stops before touching any if one is not ready. Then, ship by ship:
+
+1. It takes a state backup. The dojo line `.reins-backup-<stamp>-<tag>/jam .^(@ %gx /=reins=/export/noun)` writes the jammed state to `<pier>/.urb/put/`, and the script copies it to `~/reins-bak/<ship>/<stamp>-<tag>.jam` on the machine running the script, mode 600. A desk older than the export scry cannot be backed up this way, so the script stops and says so, unless `--no-state-backup` is given.
+2. It copies the mounted desk to `~/reins-bak-<stamp>-<tag>-<ship>` on the machine that runs the pier, as before. The tag defaults to `pre-v<version>` with dashes, such as `pre-v0-2-58`, or is set with `--tag`.
+3. It syncs `desk/` into the mount with `rsync -a --exclude=.urb`, never `--delete`, and warns about files the mount has that `desk/` does not.
+4. It commits. On foundation and beast it types `|commit %reins` into the dojo's tmux pane (`tmux -L gw-reins`, target `gw-reins`), waits for the desk hash to change and, when `app/`, `lib/` or `sur/` changed, for `gall: bumped %reins` or a failure such as `gall: failed` or `reins-state-migration-failed`. It reads only pane lines printed after it typed the command, so an old line never counts. On ricsul it calls `mcp/commit-desk` on the ship's %mcp server.
+5. It verifies that the agent runs, its state version is the newest in `desk/`, it reports `desk/`'s protocol, and its session count did not drop to zero from nonzero. A drop to zero is reported as a failure, never a success.
+
+ricsul goes last. It is deployed only when `--yes-ricsul` is given as well as the target, and only after foundation and beast: in the same run they must succeed first, and named alone ricsul needs their mounts to match `desk/` and their agents to run the newest state. ricsul is read and committed through its %mcp server (`https://urbit.sneagan.com/mcp`) with the cookie from the `ricsul` MCP server's headers in `~/.claude.json`. The script stages that cookie in a mode 600 temp file and shreds it on exit, and never prints it. Foundation and beast are read with khan threads over the pier's `conn.sock`.
+
+`scripts/deploy-desk.sh fus` rehearses the whole procedure on the fake ship `~fus` of the fleet set `reins`, which must be claimed by your `FLEET_WHO`. Its source backup goes to `~/fleet/rehearsal-reins-bak-*`, out of the app's Backups view.
+
+**fleet-state.sh** reads, and changes nothing. For foundation and beast it compares the commit the running harness reported when it started (the ship keeps it in `/x/devices` as `self.harnessVersion.sha`) with the checkout's HEAD and `origin/master`, and shows the harness process's start time; a running commit that is not HEAD means a restart is pending. For each of lodnyd, talreg and ricsul it shows the desk's revision and hash, whether the agent runs, its state version and protocol against `origin/master`'s desk, and whether the mount matches `origin/master`'s `desk/`. It exits nonzero when anything is stale.
+
+## Commit hooks
+
+`scripts/install-hooks.sh` installs `scripts/hooks/pre-commit` into the hooks directory git uses for this repo. Worktrees share the main repo's hooks directory, so one install covers them all. The script honours a `core.hooksPath` that is already set, never sets it, and never touches the `commit-msg` hook. Rerun it after the hook changes. `--dry-run` shows where it would go.
+
+The hook refuses a commit that adds a symlink (a new mode 120000 entry), anything under `node_modules`, a file over 5 MB, or a likely secret: a keystore (`*.jks`, `*.keystore`, `*.p12`, `*.pfx`, `keystore.properties`), `account-tokens.json`, a private key file, or an added line holding a private key block or an API token such as an Anthropic or GitHub one. When a refusal is a false alarm you have checked, commit with `REINS_HOOK_ALLOW=1 git commit ...`, which skips the hook for that commit only.
+
 ## Remotes
 
 The repo has two remotes, and every release goes to both.
@@ -95,7 +143,7 @@ The client does not read `latest.json` and does not discover assets itself. Asse
 
 ## Deploying the desk
 
-A release whose desk changed must be deployed on every ship by hand. Harnesses update themselves, but no ship's desk does. Rehearse on the `reins` fleet set first with `scripts/fleet-deploy.sh`, `hoon-test.sh` and `scripts/fleet-e2e.sh` (see [`TESTING.md`](TESTING.md)). Deploy the host comets before the controller.
+A release whose desk changed must be deployed on every ship. Harnesses update themselves, but no ship's desk does. `scripts/deploy-desk.sh` does the steps below (see [The scripts](#the-scripts)); they are listed here for a deploy by hand. Rehearse on the `reins` fleet set first with `scripts/fleet-deploy.sh`, `hoon-test.sh` and `scripts/fleet-e2e.sh` (see [`TESTING.md`](TESTING.md)). Deploy the host comets before the controller.
 
 For each ship:
 

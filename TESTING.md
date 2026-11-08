@@ -20,6 +20,17 @@ Below, `F=~/software/personal/hoon-development/fleet/fleet` and `U=~/software/pe
 export VERE=~/software/vere-v4.6-linux-x86_64
 ```
 
+## Everything at once
+
+```sh
+scripts/check-all.sh              # every suite, live ones included (about 15 minutes)
+scripts/check-all.sh --no-live    # without the fleet
+scripts/check-all.sh --fleet-up   # start ~fus and ~dux first if they are down
+scripts/check-all.sh --dry-run    # print each suite's command
+```
+
+It runs, in order: the desk guard, the harness typecheck and tests, the offline Hoon suites, the client's `desktopTest` under `xvfb-run`, the Android debug build, then the live suites. The live suites deploy `desk/` to `~fus` and `~dux` with `fleet-deploy.sh`, run `hoon-test.sh` on `~fus`, and run `fleet-e2e.sh`. Before them it checks the fleet: set `reins` claimed by your `FLEET_WHO`, and `~fus` and `~dux` up in the `fleet` tmux session with their `conn.sock` and HTTP answering. When something is off it says what and the command that fixes it, and skips the live suites, which then count as a failure. `--fleet-up` runs `fleet up reins` for you when the set is yours. It never stops a ship. Every suite runs even when an earlier one fails, and the run ends with one line per suite, PASS or FAIL with its counts, and the directory holding each suite's log. The e2e leaves state on the ships, so reset to `compiled` afterwards.
+
 ## Reset
 
 ```sh
@@ -53,7 +64,7 @@ grep -rh '@Test' client/composeApp/src/*Test | wc -l                 # client te
 
 The Hoon suites run through `vere eval` with the kit's `offline-test.py`. `desk/tests/lib/reins.hoon` covers the pure codecs in `lib/reins.hoon`. `desk/tests/app/reins.hoon` drives the agent's door in-process with `lib/test-agent.hoon`. Its `/=  reins-agent  /app/reins` is built from the `FILES` entry `desk/app/reins.hoon=app/reins.hoon` in `hoon-test.conf`. The ship run is the verdict. To check a suite bites, break the code and rerun. For example, flipping the harness-down guard in `+on-tick`'s due filter (`?=(%down harness)` to `%up`) fails two agent tests.
 
-The harness's `npm test` runs `harness/test/run.mjs`. It makes one temp directory per run, points `TMPDIR` at it for the tests, and removes it afterwards. Temp dirs made by tests therefore never outlive the run. With file arguments it runs only those, such as `node test/run.mjs test/update.test.ts`. With none it runs every `test/*.test.ts`.
+The harness's `npm test` runs `harness/test/run.mjs`. It makes one temp directory per run, points `TMPDIR` at it for the tests, and removes it afterwards. Temp dirs made by tests therefore never outlive the run. With file arguments it runs only those, such as `node test/run.mjs test/update.test.ts`. With none it runs every `test/*.test.ts`. When anything fails, the run ends with a summary block naming each failed test (its file, its suites and its name, and the first line of the error) and each file that hung, so a flaky failure is never anonymous. On a hang it kills the hung files first, so the files that finished are still reported. The names come from `test/fail-reporter.mjs`, a reporter that runs beside the usual spec output.
 
 The client's `desktopTest` includes the Compose UI smoke tests, hence `xvfb-run`. The live e2e in it is gated off unless `REINS_E2E=1`.
 
