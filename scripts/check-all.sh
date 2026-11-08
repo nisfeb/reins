@@ -37,7 +37,7 @@ for a in "$@"; do
     --fleet-up) fleetup=1 ;;
     --dry-run) DRY=1 ;;
     --keep-going) ;;
-    -h | --help) sed -n '2,31p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,/^set -euo/{/^#/p}' "$0"; exit 0 ;;
     *) die "unknown option $a" ;;
   esac
 done
