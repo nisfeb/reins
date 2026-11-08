@@ -522,143 +522,8 @@
     ~|  'reins: saved state does not fit any known state; upgrade refused'
     ~|  %reins-state-migration-failed
     !!
-  =/  spin=(list card)  [%pass /lick %arvo %l %spin /'reins.sock']~
-  =/  was-9=?  ?=(?(%9 %10 %11 %12 %13 %14 %15 %16) -.u.old)
-  =.  state
-    ?:  ?=(%16 -.u.old)  u.old
-    ::  state-16 adds each entry's time, none on migrate
-    :+  %16  ~
-    =<  +
-    ^-  state-15
-    ?:  ?=(%15 -.u.old)  u.old
-    ::  state-15 adds each mirror's skew, none on migrate
-    :+  %15  ~
-    =<  +
-    ^-  state-14
-    ?:  ?=(%14 -.u.old)  u.old
-    ::  state-14 adds feature requests, none on migrate
-    :+  %14  ~
-    =<  +
-    ^-  state-13
-    ?:  ?=(%13 -.u.old)  u.old
-    ::  state-13 adds scheduled runs and their timer, none on migrate
-    :^  %13  ~  ~
-    =<  +
-    ^-  state-12
-    ?:  ?=(%12 -.u.old)  u.old
-    ::  state-12 (F1) adds each session's cumulative spend, empty on migrate
-    :+  %12  ~
-    =<  +
-    ^-  state-11
-    ?:  ?=(%11 -.u.old)  u.old
-    :+  %11  ~
-    =<  +
-    ^-  state-10
-    ?:  ?=(%10 -.u.old)  u.old
-    :+  %10  ~
-    =<  +
-    ^-  state-9
-    ?:  ?=(%9 -.u.old)  u.old
-    :^  %9  ~  ~
-    :+  ~  ~
-    =<  +
-    ^-  state-8
-    ?:  ?=(%8 -.u.old)  u.old
-    :-  %8
-    :^  ~  ~  ~
-    :+  ~  ~
-    =<  +
-    ^-  state-7
-    ?:  ?=(%7 -.u.old)  u.old
-    :-  %7
-    :-  ~
-    ?:  ?=(%6 -.u.old)  +.u.old
-    :-  ~
-    ?:  ?=(%5 -.u.old)  +.u.old
-    =/  s4=state-4
-    ?-    -.u.old
-        %4  u.old
-        %3
-      =/  up
-        |=  hr=host-report-3:reins
-        ^-  host-report:reins
-        hr(projects (turn projects.hr |=(p=project-info-3:reins [name.p path.p branch.p dirty.p ahead.p behind.p *@da])))
-      u.old(- %4, own (up own.u.old), reports (~(run by reports.u.old) up))
-        %2
-      :*  %4
-          allow.u.old  harness.u.old  inventory.u.old  hosted.u.old
-          devices.u.old  mirrored.u.old  pending.u.old
-          task-host.u.old  tick.u.old  tasks.u.old  tick-timer.u.old
-          *host-report:reins  ~
-      ==
-    ::
-        %1
-      :*  %4
-          allow.u.old  harness.u.old  inventory.u.old  hosted.u.old
-          devices.u.old  mirrored.u.old  pending.u.old
-          task-host.u.old  tick.u.old  tasks.u.old
-          ~  *host-report:reins  ~
-      ==
-    ::
-        %0
-      :*  %4
-          allow.u.old  harness.u.old  inventory.u.old  hosted.u.old
-          devices.u.old  mirrored.u.old  pending.u.old
-          ~  ~  ~  ~  *host-report:reins  ~
-      ==
-    ==
-    [~ +.s4]
-  ::  older states never watched /report: subscribe on every known device.
-  ::  /inventory, /health and /version are re-watched on any reload
-  ::  wherever they are not held, so health shows after an upgrade without
-  ::  waiting for a hello, and a device whose kick fell in a reload is back
-  =/  known  ~(tap in ~(key by devices))
-  ::  state 9 is new: each session's turn mark, read from its log once
-  =?  turns  !was-9
-    %-  ~(gas by *(map sid:reins [mark=?(%working %idle %unknown) at=@da]))
-    %+  murn  (weld ~(val by hosted) ~(val by mirrored))
-    |=  ses=session:reins
-    ^-  (unit [sid:reins [?(%working %idle %unknown) @da]])
-    =/  k  (log-mark:lib log.ses)
-    ?^  k  `[sid.ses [u.k `@da`0]]
-    ::  none at all (an older harness, or no turn yet): a running session
-    ::  is taken as idle, as it was before the queue
-    ?.  ?=(%running status.ses)  ~
-    `[sid.ses [%idle `@da`0]]
-  ::  state 15 is new: each mirror's skew, from its log (+old-skew), and
-  ::  before the rewatches below, which ask the host from it
-  =?  skew  !?=(?(%15 %16) -.u.old)
-    %-  ~(gas by *(map sid:reins @ud))
-    %+  murn  ~(val by mirrored)
-    |=  ses=session:reins
-    ^-  (unit [sid:reins @ud])
-    =/  n  (old-skew:hc log.ses)
-    ?:(=(0 n) ~ `[sid.ses n])
-  =/  rewatch=(list card)
-    ;:  weld
-      ?:(?=(?(%3 %4 %5 %6 %7 %8 %9 %10 %11 %12 %13 %14 %15 %16) -.u.old) ~ (turn known watch-report:hc))
-      ^-  (list card)
-      (zing (turn known |=(w=ship (watch-missing:hc w ~[%inv %hel %ver]))))
-      ::  a mirror cut off by a kick may still run on its host: watch again,
-      ::  unless its feed is still held (a second watch is not unique)
-      %+  murn  ~(val by mirrored)
-      |=  ses=session:reins
-      ?.  ?=(%unreachable status.ses)  ~
-      =/  w=wire  [%sess (scot %p controller.sid.ses) (scot %uv key.sid.ses) ~]
-      ?:  (~(has by wex.bowl) [w host.ses %reins])  ~
-      `(rewatch-mirror:hc ses)
-    ==
-  ::  re-arm the periodic loop across the upgrade. for %0/%2 this rests the
-  ::  tracked deadline (if any) and waits afresh — exactly one timer. a %1 ship
-  ::  that armed /tick without tracking its deadline (a private intermediate
-  ::  build) can leave one untracked behn timer we can't %rest; it self-heals
-  ::  to one timer after its next wake (every wake funnels through arm-tick,
-  ::  which cancels the tracked timer and never re-tracks the orphan), and
-  ::  last-prompted dedups any double-fire inside one interval.
-  =^  tcards  state  arm-tick:hc
-  ::  and the schedules' timer: a reload starts none, so wait afresh
-  =^  scards  state  arm-sched:hc
-  [:(weld spin rewatch tcards scards watch-tick:hc arm-sweep:hc) this]
+  =^  cards  state  (load:hc u.old)
+  [cards this]
 ::
 ++  on-poke
   |=  [=mark =vase]
@@ -1894,6 +1759,150 @@
   =/  fact=card
     [%give %fact ~[/report] %json !>((en-login-fact:lib our.bowl lr))]
   [(snoc cards fact) state git-state attention logins]
+::  +load: take a saved state of any version into the current one, and
+::  set up what a fresh agent core needs (the lick socket, the watches a
+::  reload may have lost, the timers)
+::
+++  load
+  |=  old=versioned-state
+  ^-  (quip card _state)
+  =/  spin=(list card)  [%pass /lick %arvo %l %spin /'reins.sock']~
+  =/  was-9=?  ?=(?(%9 %10 %11 %12 %13 %14 %15 %16) -.old)
+  =.  state
+    ?:  ?=(%16 -.old)  old
+    ::  state-16 adds each entry's time, none on migrate
+    :+  %16  ~
+    =<  +
+    ^-  state-15
+    ?:  ?=(%15 -.old)  old
+    ::  state-15 adds each mirror's skew, none on migrate
+    :+  %15  ~
+    =<  +
+    ^-  state-14
+    ?:  ?=(%14 -.old)  old
+    ::  state-14 adds feature requests, none on migrate
+    :+  %14  ~
+    =<  +
+    ^-  state-13
+    ?:  ?=(%13 -.old)  old
+    ::  state-13 adds scheduled runs and their timer, none on migrate
+    :^  %13  ~  ~
+    =<  +
+    ^-  state-12
+    ?:  ?=(%12 -.old)  old
+    ::  state-12 (F1) adds each session's cumulative spend, empty on migrate
+    :+  %12  ~
+    =<  +
+    ^-  state-11
+    ?:  ?=(%11 -.old)  old
+    :+  %11  ~
+    =<  +
+    ^-  state-10
+    ?:  ?=(%10 -.old)  old
+    :+  %10  ~
+    =<  +
+    ^-  state-9
+    ?:  ?=(%9 -.old)  old
+    :^  %9  ~  ~
+    :+  ~  ~
+    =<  +
+    ^-  state-8
+    ?:  ?=(%8 -.old)  old
+    :-  %8
+    :^  ~  ~  ~
+    :+  ~  ~
+    =<  +
+    ^-  state-7
+    ?:  ?=(%7 -.old)  old
+    :-  %7
+    :-  ~
+    ?:  ?=(%6 -.old)  +.old
+    :-  ~
+    ?:  ?=(%5 -.old)  +.old
+    =/  s4=state-4
+    ?-    -.old
+        %4  old
+        %3
+      =/  up
+        |=  hr=host-report-3:reins
+        ^-  host-report:reins
+        hr(projects (turn projects.hr |=(p=project-info-3:reins [name.p path.p branch.p dirty.p ahead.p behind.p *@da])))
+      old(- %4, own (up own.old), reports (~(run by reports.old) up))
+        %2
+      :*  %4
+          allow.old  harness.old  inventory.old  hosted.old
+          devices.old  mirrored.old  pending.old
+          task-host.old  tick.old  tasks.old  tick-timer.old
+          *host-report:reins  ~
+      ==
+    ::
+        %1
+      :*  %4
+          allow.old  harness.old  inventory.old  hosted.old
+          devices.old  mirrored.old  pending.old
+          task-host.old  tick.old  tasks.old
+          ~  *host-report:reins  ~
+      ==
+    ::
+        %0
+      :*  %4
+          allow.old  harness.old  inventory.old  hosted.old
+          devices.old  mirrored.old  pending.old
+          ~  ~  ~  ~  *host-report:reins  ~
+      ==
+    ==
+    [~ +.s4]
+  ::  older states never watched /report: subscribe on every known device.
+  ::  /inventory, /health and /version are re-watched on any reload
+  ::  wherever they are not held, so health shows after an upgrade without
+  ::  waiting for a hello, and a device whose kick fell in a reload is back
+  =/  known  ~(tap in ~(key by devices))
+  ::  state 9 is new: each session's turn mark, read from its log once
+  =?  turns  !was-9
+    %-  ~(gas by *(map sid:reins [mark=?(%working %idle %unknown) at=@da]))
+    %+  murn  (weld ~(val by hosted) ~(val by mirrored))
+    |=  ses=session:reins
+    ^-  (unit [sid:reins [?(%working %idle %unknown) @da]])
+    =/  k  (log-mark:lib log.ses)
+    ?^  k  `[sid.ses [u.k `@da`0]]
+    ::  none at all (an older harness, or no turn yet): a running session
+    ::  is taken as idle, as it was before the queue
+    ?.  ?=(%running status.ses)  ~
+    `[sid.ses [%idle `@da`0]]
+  ::  state 15 is new: each mirror's skew, from its log (+old-skew), and
+  ::  before the rewatches below, which ask the host from it
+  =?  skew  !?=(?(%15 %16) -.old)
+    %-  ~(gas by *(map sid:reins @ud))
+    %+  murn  ~(val by mirrored)
+    |=  ses=session:reins
+    ^-  (unit [sid:reins @ud])
+    =/  n  (old-skew log.ses)
+    ?:(=(0 n) ~ `[sid.ses n])
+  =/  rewatch=(list card)
+    ;:  weld
+      ?:(?=(?(%3 %4 %5 %6 %7 %8 %9 %10 %11 %12 %13 %14 %15 %16) -.old) ~ (turn known watch-report))
+      ^-  (list card)
+      (zing (turn known |=(w=ship (watch-missing w ~[%inv %hel %ver]))))
+      ::  a mirror cut off by a kick may still run on its host: watch again,
+      ::  unless its feed is still held (a second watch is not unique)
+      %+  murn  ~(val by mirrored)
+      |=  ses=session:reins
+      ?.  ?=(%unreachable status.ses)  ~
+      =/  w=wire  [%sess (scot %p controller.sid.ses) (scot %uv key.sid.ses) ~]
+      ?:  (~(has by wex.bowl) [w host.ses %reins])  ~
+      `(rewatch-mirror ses)
+    ==
+  ::  re-arm the periodic loop across the upgrade. for %0/%2 this rests the
+  ::  tracked deadline (if any) and waits afresh — exactly one timer. a %1 ship
+  ::  that armed /tick without tracking its deadline (a private intermediate
+  ::  build) can leave one untracked behn timer we can't %rest; it self-heals
+  ::  to one timer after its next wake (every wake funnels through arm-tick,
+  ::  which cancels the tracked timer and never re-tracks the orphan), and
+  ::  last-prompted dedups any double-fire inside one interval.
+  =^  tcards  state  arm-tick
+  ::  and the schedules' timer: a reload starts none, so wait afresh
+  =^  scards  state  arm-sched
+  [:(weld spin rewatch tcards scards watch-tick arm-sweep) state]
 ::  +handle-admin: local admin poke — controller-side cluster management
 ::
 ++  handle-admin
