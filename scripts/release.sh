@@ -179,9 +179,12 @@ if runs bump; then
   fi
 fi
 sha=$(git rev-parse HEAD)
+sha_note=$(git rev-parse --short HEAD)
 if [[ -n "$DRY" && "$(git log -1 --format=%s)" != "release: $tag" ]] && runs bump; then
-  sha_note="(the release commit, made by bump)"
-else sha_note=$(git rev-parse --short HEAD); fi
+  # a dry run makes no release commit: name it in what would be done
+  sha=RELEASE_COMMIT sha_note="(the release commit bump would make)"
+fi
+would() { [[ -n "$DRY" ]] && printf 'would: %s' "$1" || printf '%s' "$1"; }
 
 # ---- push --------------------------------------------------------------------------
 if runs push; then
@@ -193,7 +196,8 @@ if runs push; then
   if [[ "$livem" == "$sha" ]]; then say "  the live checkout is already at it"
   else
     [[ -z "$(git -C "$LIVE" status --porcelain)" ]] || die "the live checkout became dirty; not touching it"
-    git merge-base --is-ancestor "$livem" "$sha" || die "the live checkout's master does not fast-forward to the release"
+    [[ "$sha" == RELEASE_COMMIT ]] || git merge-base --is-ancestor "$livem" "$sha" ||
+      die "the live checkout's master does not fast-forward to the release"
     act "fast-forward the live checkout ($LIVE) to the release" git -C "$LIVE" merge -q --ff-only "$sha"
     if [[ -z "$DRY" ]]; then
       [[ -d "$LIVE/harness/node_modules" && ! -L "$LIVE/harness/node_modules" ]] || warn "$LIVE/harness/node_modules is no longer a real directory"
@@ -202,14 +206,14 @@ if runs push; then
   fi
   if [[ "$(git_gh ls-remote github refs/heads/master 2>/dev/null | cut -f1)" == "$sha" ]]; then say "  github already has it"
   else act "push master to github (as nisfeb)" git_gh push -q github "$sha:refs/heads/master"; fi
-  done_step push "master at origin, live checkout, github"
+  done_step push "$(would "master at origin, live checkout, github")"
 fi
 
 # ---- tag -----------------------------------------------------------------------------
 if runs tag; then
   hr "tag $tag"
   if t=$(git rev-parse -q --verify "refs/tags/$tag^{commit}"); then
-    [[ "$t" == "$sha" ]] || die "tag $tag exists at ${t:0:7}, not the release commit ${sha:0:7}"
+    [[ "$t" == "$sha" ]] || [[ -n "$DRY" ]] || die "tag $tag exists at ${t:0:7}, not the release commit ${sha:0:7}"
     say "  $tag exists at the release commit"
   else act "tag $tag" git tag "$tag" "$sha"; fi
   for r in origin github; do
@@ -217,7 +221,7 @@ if runs tag; then
     if [[ -n "$($g ls-remote "$r" "refs/tags/$tag" 2>/dev/null)" ]]; then say "  $r has $tag"
     else act "push $tag to $r" "$g" push -q "$r" "refs/tags/$tag"; fi
   done
-  done_step tag "$tag on origin and github"
+  done_step tag "$(would "$tag on origin and github")"
 fi
 
 # ---- build ---------------------------------------------------------------------------------
