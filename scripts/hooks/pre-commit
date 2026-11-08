@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# reins pre-commit hook (installed by scripts/install-hooks.sh).
+#
+# Refuses a commit that stages:
+#   - a symlink (a new mode 120000 entry, added or changed into one),
+#   - anything under a node_modules directory,
+#   - a file over 5 MB,
+#   - a likely secret: a keystore (*.jks, *.keystore, *.p12, *.pfx,
+#     keystore.properties), account-tokens.json, an ssh or TLS private key
+#     file, or an added line holding a private key block or an API token.
+#
+# Escape hatch, for a commit you have checked by hand:
+#   REINS_HOOK_ALLOW=1 git commit ...
+# It skips every check of this hook for that one commit, and says so.
+set -euo pipefail
+
+if [[ "${REINS_HOOK_ALLOW:-}" == 1 ]]; then
+  echo "pre-commit: REINS_HOOK_ALLOW=1, reins checks skipped for this commit" >&2
+  exit 0
+fi
+
+MAX=$((5 * 1024 * 1024))
+problems=()
+
+# the patterns are split so this file does not match itself
+tok_ant='sk''-ant-'
+tok_gh='gh[pousr]''_[A-Za-z0-9]{30,}'
+tok_ghpat='github''_pat_[A-Za-z0-9_]{30,}'
+pkey='-----BEGIN ([A-Z0-9]+ )*PRIVATE'' KEY-----'
+
+while IFS= read -r -d '' meta && IFS= read -r -d '' path; do
+  # :oldmode newmode oldsha newsha status
+  read -r omode nmode _ nsha status <<<"${meta#:}"
+  [[ "$status" == D ]] && continue
+  if [[ "$nmode" == 120000 && "$omode" != 120000 ]]; then
+    problems+=("$path: a symlink (mode 120000); commit the file itself, or keep it out of git")
+  fi
+  case "/$path/" in
+    */node_modules/*) problems+=("$path: under node_modules; dependencies are installed, never committed") ;;
+  esac
+  base=${path##*/}
+  case "$base" in
+    *.jks | *.keystore | *.p12 | *.pfx | keystore.properties | account-tokens.json | \
+      id_rsa | id_dsa | id_ecdsa | id_ed25519 | *.pem | *.key)
+      problems+=("$path: looks like a secret ($base); secrets live under ~/.config/reins/, outside the repo") ;;
+  esac
+  if [[ "$nmode" != 160000 && "$nsha" != 0000000000000000000000000000000000000000 ]]; then
+    size=$(git cat-file -s "$nsha" 2>/dev/null || echo 0)
+    if ((size > MAX)); then problems+=("$path: $((size / 1048576)).$((size % 1048576 * 10 / 1048576)) MB, over the 5 MB limit"); fi
+  fi
+done < <(git diff --cached --raw -z --no-renames --diff-filter=ACMRT)
+
+# added lines only, so a file that already held a match is not blamed
+while IFS= read -r file; do
+  if [[ -n "$file" ]]; then problems+=("$file: an added line looks like a private key or an API token"); fi
+done < <(git diff --cached -U0 --no-color --no-renames --diff-filter=ACMRT |
+  awk '/^\+\+\+ /{f=substr($0,7); next} /^\+/{print f "\t" substr($0,2)}' |
+  grep -E -- "$(printf '\t.*(%s|%s|%s|%s)' "$pkey" "$tok_ant" "$tok_gh" "$tok_ghpat")" | cut -f1 | sort -u)
+
+if ((${#problems[@]})); then
+  echo "pre-commit: refusing this commit:" >&2
+  printf '  %s\n' "${problems[@]}" | sort -u >&2
+  echo "Unstage those (git restore --staged <path>). If one is a false alarm you have checked," >&2
+  echo "commit with REINS_HOOK_ALLOW=1 git commit ... (see RELEASING.md, \"Commit hooks\")." >&2
+  exit 1
+fi
+exit 0
