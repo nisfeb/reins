@@ -37,7 +37,18 @@ declare -A SHIP_CHECKOUT=(
   [foundation]=$HOME/software/personal/reins
   [beast]=/home/sneagan/software/personal/reins
 )
-TMUX_SOCK=gw-reins TMUX_TARGET=gw-reins
+# the dojo's tmux server (-L name, or default) and pane target
+declare -A SHIP_TMUX=(
+  [foundation]="gw-reins gw-reins"
+  [beast]="gw-reins gw-reins"
+)
+# ~fus of the fleet set `reins`: a rehearsal target for deploy-desk.sh
+# (a fake ship). REINS_FUS_PIER and REINS_FUS_TMUX point it at a clone,
+# such as ~/fleet/clones/fus-1/fus and =fleet-fus-1:fus.
+SHIP_HOST[fus]=local
+SHIP_PIER[fus]=${REINS_FUS_PIER:-$HOME/fleet/piers/fus}
+SHIP_NAME[fus]=~fus
+SHIP_TMUX[fus]="default ${REINS_FUS_TMUX:-=fleet:fus}"
 RICSUL_MCP_URL=${RICSUL_MCP_URL:-https://urbit.sneagan.com/mcp}
 
 ME=$(basename "$0" .sh)
@@ -102,14 +113,14 @@ ted() {
 # the %avow product of a ted call, or nothing when the thread failed
 avow() { sed -n 's/^\[0 %avow 0 %noun \(.*\)\]$/\1/p'; }
 # a printed cord back to its text
-# a printed cord (or the hex atom hoon prints for one it will not quote)
-# back to its text
+# a printed cord back to its text: the noun printer quotes a cord it can,
+# else prints the atom in hex, or in decimal when it is small (like '[]')
 uncord() {
   python3 -c '
 import sys
 s = sys.stdin.read().strip()
-if s.startswith("0x"):
-    n = int(s[2:].replace(".", ""), 16)
+if s.startswith("0x") or s.isdigit():
+    n = int(s[2:].replace(".", ""), 16) if s.startswith("0x") else int(s)
     sys.stdout.write(n.to_bytes((n.bit_length() + 7) // 8, "little").decode("utf-8", "replace"))
 elif s.startswith("\x27") and s.endswith("\x27"):
     sys.stdout.write(s[1:-1].replace("\\\x27", "\x27").replace("\\\\", "\\"))
@@ -184,7 +195,20 @@ ship_json() { # PATH (such as /sessions/json): the agent's JSON there
     *) ted "$1" ";<  j=json  bind:m  (scry json /gx/reins$2)  (pure:m !>((en:json:html j)))" | avow | uncord ;;
   esac
 }
-ship_sessions() { ship_json "$1" /sessions/json | jq -er 'length' 2>/dev/null; }
+# ship_file_sha SHIP RELPATH: sha256 of a committed .hoon file of %reins
+# (RELPATH as in desk/, such as app/reins.hoon), as sha256sum prints it;
+# shax is sha-256 with the digest read as a little-endian atom
+ship_file_sha() {
+  local p=${2%.hoon} out
+  [[ "$2" == *.hoon ]] || return 1
+  case $1 in
+    ricsul) out=$(ricsul_dojo "\`@ux\`(shax .^(@ %cx /=reins=/$p/hoon))" | grep -oE '^0x[0-9a-f.]+' | head -1) ;;
+    *) out=$(ted "$1" ";<  f=@  bind:m  (scry @ /cx/reins/$p/hoon)  (pure:m !>((scot %ux (shax f))))" | avow | uncord) ;;
+  esac
+  [[ "$out" == 0x* ]] || return 1
+  python3 -c 'import sys; print(int(sys.argv[1][2:].replace(".", ""), 16).to_bytes(32, "little").hex())' "$out"
+}
+ship_sessions() { ship_json "$1" /sessions/json | jq -er 'if type == "array" then length else error end' 2>/dev/null; }
 
 # ---- the source --------------------------------------------------------------
 
@@ -200,29 +224,38 @@ version_code() { sed -nE 's/^reins\.versionCode=([0-9]+)$/\1/p' "${1:-$REPO}/cli
 
 # ---- tmux dojo on foundation and beast ----------------------------------------
 
-tmx() { local ship=$1; shift; on_host "$ship" tmux -L "$TMUX_SOCK" "$@"; }
+tmx() {
+  local ship=$1 sock; shift
+  sock=${SHIP_TMUX[$ship]%% *}
+  if [[ "$sock" == default ]]; then on_host "$ship" tmux "$@"; else on_host "$ship" tmux -L "$sock" "$@"; fi
+}
+ptarget() { printf '%s' "${SHIP_TMUX[$1]#* }"; }
+attach_hint() { # how a person reaches SHIP's dojo
+  local sock=${SHIP_TMUX[$1]%% *}
+  printf 'tmux %sattach -t %s' "$([[ $sock == default ]] || echo "-L $sock ")" "$(ptarget "$1")"
+}
 # pane_mark SHIP: the absolute line number the next output will start at
 pane_mark() {
   local ship=$1 h lim y
-  read -r h lim < <(tmx "$ship" display-message -p -t "$TMUX_TARGET" '#{history_size} #{history_limit}')
+  read -r h lim < <(tmx "$ship" display-message -p -t "$(ptarget "$ship")" '#{history_size} #{history_limit}')
   # near the limit lines fall off the top and numbers shift: start fresh
-  if ((h > lim - 3000)); then tmx "$ship" clear-history -t "$TMUX_TARGET"; h=0; fi
-  y=$(tmx "$ship" display-message -p -t "$TMUX_TARGET" '#{cursor_y}')
+  if ((h > lim - 3000)); then tmx "$ship" clear-history -t "$(ptarget "$ship")"; h=0; fi
+  y=$(tmx "$ship" display-message -p -t "$(ptarget "$ship")" '#{cursor_y}')
   echo $((h + y))
 }
 # pane_since SHIP MARK: every pane line from MARK on
 pane_since() {
   local ship=$1 mark=$2 h
-  h=$(tmx "$ship" display-message -p -t "$TMUX_TARGET" '#{history_size}')
-  tmx "$ship" capture-pane -p -J -t "$TMUX_TARGET" -S $((mark - h)) -E -
+  h=$(tmx "$ship" display-message -p -t "$(ptarget "$ship")" '#{history_size}')
+  tmx "$ship" capture-pane -p -J -t "$(ptarget "$ship")" -S $((mark - h)) -E -
 }
 # dojo_ready SHIP: exit 0 when the pane shows an empty dojo prompt
 dojo_ready() {
-  tmx "$1" capture-pane -p -t "$TMUX_TARGET" | grep -v '^\s*$' | tail -1 | grep -qE ':dojo> *$'
+  tmx "$1" capture-pane -p -t "$(ptarget "$1")" | grep -v '^\s*$' | tail -1 | grep -qE ':dojo> *$'
 }
 dojo_send() { # SHIP LINE
-  tmx "$1" send-keys -t "$TMUX_TARGET" -l "$2"
-  tmx "$1" send-keys -t "$TMUX_TARGET" Enter
+  tmx "$1" send-keys -t "$(ptarget "$1")" -l "$2"
+  tmx "$1" send-keys -t "$(ptarget "$1")" Enter
 }
 # dojo_wait SHIP MARK OK-REGEX FAIL-REGEX SECONDS: wait for a line after MARK
 # matching either; print it; exit 0 on OK, 1 on FAIL, 2 on timeout
