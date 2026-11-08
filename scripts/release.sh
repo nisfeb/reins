@@ -104,7 +104,7 @@ say "  protocol $pd everywhere; live checkout clean at $(git -C "$LIVE" rev-pars
 prev=$(git tag -l 'v[0-9]*' --sort=-v:refname --merged HEAD | grep -vx "$tag" | head -1 || true)
 [[ -n "$prev" ]] || die "no previous v* tag behind HEAD"
 reasons=()
-sm=$(git diff --name-only "$prev" HEAD -- desk/sur desk/mar | tr '\n' ' ')
+sm=$(git diff --name-only "$prev" HEAD -- desk/sur desk/mar | tr '\n' ' ' | sed 's/ $//')
 [[ -z "$sm" ]] || reasons+=("desk/sur or desk/mar changed: $sm")
 sp=$(git show "$prev:desk/app/reins.hoon" | grep -oE '^\+\$  state-[0-9]+' | grep -oE '[0-9]+$' | sort -n | tail -1)
 sn=$(src_state_version)
