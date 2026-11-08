@@ -147,9 +147,28 @@ A release whose desk changed must be deployed on every ship. Harnesses update th
 
 For each ship:
 
-1. **Back up** the mounted desk on the machine that runs the pier. Copy it to `~/reins-bak-<yyyymmdd>-<hhmm>-<tag>`, such as `~/reins-bak-20261017-2130-pre-v0-2-53`. The tag holds only lowercase letters, digits and dashes. The app's Backups view lists names of that form, and only those. A state migration that goes wrong is recovered from this copy.
-2. **Sync** `desk/` into the ship's mounted `%reins` desk, such as `rsync -a --exclude='.urb' desk/ <pier>/reins/`. The desk is self-contained. Add `--delete` only when files were removed from `desk/` and you have checked the mount holds nothing else.
-3. **Commit** in the dojo with `|commit %reins`. Build errors show here, and a clean commit means it compiled. Run `|install our %reins` only on a ship that does not run the agent yet.
-4. **Verify** that the agent is running and reports the new protocol. Scry `.^(json %gx /=reins=/devices/json)` and check its `protocol`, or open the client and check that no update-needed banner shows for the ship.
+1. **Back up** the mounted desk on the machine that runs the pier. Copy it to `~/reins-bak-<yyyymmdd>-<hhmm>-<tag>`, such as `~/reins-bak-20261017-2130-pre-v0-2-53`. The tag holds only lowercase letters, digits and dashes. The app's Backups view lists names of that form, and only those. This copy restores the code. The agent's data is backed up in the next step.
+2. **Back up the state** in the ship's dojo, with the ship running: `.reins-backup-<tag>/jam .^(@ %gx /=reins=/export/noun)`, with the same tag as the desk copy. The scry gives the agent's whole saved state, jammed, and the dojo writes it to `<pier>/.urb/put/reins-backup-<tag>.jam`. Check that the file exists and is not empty. A state migration that passes the type check but mangles data is recovered from this file, as the section below describes.
+3. **Sync** `desk/` into the ship's mounted `%reins` desk, such as `rsync -a --exclude='.urb' desk/ <pier>/reins/`. The desk is self-contained. Add `--delete` only when files were removed from `desk/` and you have checked the mount holds nothing else.
+4. **Commit** in the dojo with `|commit %reins`. Build errors show here, and a clean commit means it compiled. Run `|install our %reins` only on a ship that does not run the agent yet.
+5. **Verify** that the agent is running and reports the new protocol. Scry `.^(json %gx /=reins=/devices/json)` and check its `protocol`, or open the client and check that no update-needed banner shows for the ship.
 
 The protocol numbers must match across the desk's `++protocol`, the harness's `PROTOCOL` and the client's `CLIENT_PROTOCOL`. After a protocol bump, deploy the desk, update the harnesses with Update all, and install the new client. Until all three agree, the client shows an update-needed banner naming each mismatch.
+
+### Restoring the agent's state
+
+A state backup puts the agent's data back as it was when the backup was taken. Restore one when a deploy has damaged the data, after deploying a desk that fixes the migration, or after going back to the backed-up desk. Sessions, devices and tasks changed since the backup are lost.
+
+The file in `.urb/put/` holds the jam of the exported atom. Clay can only read a file inside a desk, so the restore copies it into a scratch desk that holds nothing else, reads it there, cues it once to get the exported atom, and pokes the agent with that atom. The agent cues the atom again to get the state.
+
+1. Make the scratch desk once per ship, in the dojo: `|new-desk %reins-bak`, then `|mount %reins-bak`.
+2. Give it the marks a `.jam` file needs, on the machine that runs the pier: `cp <pier>/base/mar/jam.hoon <pier>/base/mar/mime.hoon <pier>/reins-bak/mar/`.
+3. Copy the backup in: `cp <pier>/.urb/put/reins-backup-<tag>.jam <pier>/reins-bak/`. A backup kept on another machine goes to the same place.
+4. Commit it in the dojo with `|commit %reins-bak`. The dojo lists the new file, such as `+ /~ship/reins-bak/2/reins-backup-<tag>/jam`.
+5. Read it into a dojo variable: `=dat .^(@ %cx /=reins-bak=/reins-backup-<tag>/jam)`. Check it holds a reins state with `-:(cue ;;(@ (cue dat)))`, which prints the state version, such as `16`.
+6. Restore it: `:reins &reins-admin [%restore-state ;;(@ (cue dat))]`. The plain noun poke `:reins [%restore-state ;;(@ (cue dat))]` works too. The agent reads the data exactly as an upgrade reads a saved state, migrates an older state to the current one, and re-arms its timers and watches.
+7. Check it with `=(.^(@ %gx /=reins=/export/noun) ;;(@ (cue dat)))`, which prints `%.y` when the agent holds the backed-up state. An older state is migrated, so for one this prints `%.n` and the client is the check.
+
+Data that is not a jammed noun, or not a state the agent knows, makes the poke fail with `reins: restore data is not a jammed noun; state kept` or `reins: restore data does not fit any known state; state kept`, and the agent keeps the state it held. Only the ship itself can restore. The admin JSON decoder also takes `{"action":"restore-state","data":"<@uw>"}`, but the dojo is the way to restore.
+
+A backup holds every session log the agent kept, and clay keeps every file ever committed to the scratch desk in its history, so restore on the ship the backup came from.
