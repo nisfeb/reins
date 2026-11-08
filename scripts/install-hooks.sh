@@ -20,7 +20,7 @@ for a in "$@"; do
   case $a in
     --dry-run) DRY=1 ;;
     --force) force=1 ;;
-    -h | --help) sed -n '2,18p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,/^set -euo/{/^#/p}' "$0"; exit 0 ;;
     *) echo "install-hooks: unknown option $a" >&2; exit 2 ;;
   esac
 done

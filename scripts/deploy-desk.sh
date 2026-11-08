@@ -51,7 +51,7 @@ while (($#)); do
     --no-state-backup) nostate=1 ;;
     --yes-ricsul) yesricsul=1 ;;
     --tag) tag=${2:?--tag needs a value}; shift ;;
-    -h | --help) sed -n '2,45p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,/^set -euo/{/^#/p}' "$0"; exit 0 ;;
     *) die "unknown argument $1 (see --help)" ;;
   esac
   shift

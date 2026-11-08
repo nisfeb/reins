@@ -21,7 +21,7 @@ for a in "$@"; do
   case $a in
     --no-desk-diff) deskdiff='' ;;
     --dry-run) ;; # it only reads; accepted so every script takes it
-    -h | --help) sed -n '2,17p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,/^set -euo/{/^#/p}' "$0"; exit 0 ;;
     *) die "unknown option $a" ;;
   esac
 done

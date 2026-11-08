@@ -44,7 +44,7 @@ while (($#)); do
     --skip-checks) skipchecks=1 ;;
     --no-live) nolive=1 ;;
     --from) from=${2:?--from needs a step}; shift ;;
-    -h | --help) sed -n '2,33p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,/^set -euo/{/^#/p}' "$0"; exit 0 ;;
     -*) die "unknown option $1" ;;
     *) [[ -z "$version" ]] || die "one version only"; version=$1 ;;
   esac
