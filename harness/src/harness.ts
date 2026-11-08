@@ -11,7 +11,7 @@ import { basename } from 'node:path';
 import { Fleet, holderTag } from './fleet.js';
 import { DeferredSession } from './deferred.js';
 import type { AgentDescriptor, ShipRequest, Sid } from './envelope.js';
-import { harnessVersion, type HarnessVersion } from './version.js';
+import { checkoutSha, harnessVersion, stampCheckout, type HarnessVersion } from './version.js';
 import { UpdateSession, UPDATE_AGENT, type UpdateSessionDeps } from './update.js';
 import { KeptSessions } from './persist.js';
 import { HANDOFF_AGENTS, handoffSession } from './handoff.js';
@@ -68,6 +68,10 @@ export class Harness {
   private cfgPath?: string;
   private tag: string;
   private version: HarnessVersion | null = null;
+  // the checkout's HEAD as last read: the running sha until an update
+  // merges, then ahead of it until the restart (a restart pending)
+  private checkout = '';
+  private headOf: () => Promise<string>;
   private update: Partial<UpdateSessionDeps>;
   private kept: KeptSessions;
   private accounts: Account[];
@@ -90,8 +94,10 @@ export class Harness {
                       update?: Partial<UpdateSessionDeps>; stateFile?: string; legacyStateFile?: string;
                       turnQuietMs?: number; caps?: CapTracker | null; projectsSoonMs?: number;
                       loginFn?: typeof loginAndVerify; gitRun?: Run;
+                      headOf?: () => Promise<string>;
                       worktrees?: { run?: Run; cwds?: () => string[] | null } | null } = {}) {
     this.worktrees = opts.worktrees ?? null;
+    this.headOf = opts.headOf ?? (() => checkoutSha());
     this.gitRun = opts.gitRun;
     this.loginFn = opts.loginFn ?? loginAndVerify;
     this.caps = opts.caps ?? null;
@@ -104,7 +110,7 @@ export class Harness {
     this.reporter = new Reporter(
       (kind, body) => this.client.sendEvent({ type: 'report', kind: kind as any, body }),
       opts.cfg ?? loadConfig('/nonexistent'), () => this.sessions.size,
-      { pier: opts.pier, projectsSoonMs: opts.projectsSoonMs });
+      { pier: opts.pier, projectsSoonMs: opts.projectsSoonMs, onTick: () => this.checkHead() });
     this.kept = new KeptSessions(opts.stateFile, opts.legacyStateFile);
     this.accounts = opts.cfg?.accounts ?? loadConfig('/nonexistent').accounts;
     this.client.on('connect', () => this.sendHello());
@@ -130,6 +136,8 @@ export class Harness {
     }
     if (this.cfgPath) this.descriptors.push(HARNESS_CONFIG_DESCRIPTOR);
     this.version = await harnessVersion();
+    this.checkout = (await this.headOf()) || this.version.sha;
+    this.descriptors = this.stamped(this.descriptors);
     this.reporter.start();
     const keep = new Set(this.kept.all().flatMap(k => (k.fleet ? [k.fleet.who] : [])));
     if (this.fleet) for (const s of await this.fleet.releaseStale(keep)) console.log(`[harness] released stale claim on ${s}`);
@@ -173,9 +181,24 @@ export class Harness {
       }
     }
     if (this.cfgPath) agents.push(HARNESS_CONFIG_DESCRIPTOR);
-    this.descriptors = agents;
-    this.client.sendEvent({ type: 'inventory', agents });
+    this.descriptors = this.stamped(agents);
+    this.client.sendEvent({ type: 'inventory', agents: this.descriptors });
   }
+  private stamped(agents: AgentDescriptor[]): AgentDescriptor[] {
+    return this.version ? stampCheckout(agents, this.version.sha, this.checkout) : agents;
+  }
+
+  // Read the checkout's HEAD again (with each machine report): when an
+  // update moved it, the inventory says so, and the app shows the machine
+  // as waiting for a restart. Cheap: one rev-parse, a send only on a move.
+  async checkHead(): Promise<void> {
+    if (!this.version) return;
+    const head = await this.headOf().catch(() => '');
+    if (!head || head === this.checkout) return;
+    this.checkout = head;
+    await this.refreshInventory().catch(e => console.error(`[harness] inventory refresh: ${e}`));
+  }
+
   inventoryChanged(): void {
     if (this.invTimer) return;
     this.invTimer = setTimeout(() => {

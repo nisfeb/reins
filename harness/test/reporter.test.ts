@@ -114,3 +114,13 @@ test('seven_day_overage_included reaches the desk unchanged; overage alone does 
   assert.deepEqual(sent.at(-1)![1].windows,
     [{ window: 'seven_day_overage_included', utilization: 90, resetsAt: 400, status: 'allowed_warning' }]);
 });
+
+test('each machine tick after the first runs onTick', async () => {
+  let ticks = 0;
+  const r = new Reporter(() => {}, cfg, () => 0, { machineMs: 30, run: async () => ({ stdout: '', stderr: '' }) as any,
+    onTick: async () => { ticks++; } });
+  r.start();
+  await sleep(100);
+  r.stop();
+  assert.ok(ticks >= 2, `ticked ${ticks}`);
+});

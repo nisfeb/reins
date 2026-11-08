@@ -1,5 +1,7 @@
 package io.nisfeb.reins.reins
 
+import io.nisfeb.reins.urbit.asStr
+
 /** This client's version; kept equal to gradle.properties' reins.versionName (a test checks). */
 const val CLIENT_VERSION = "0.2.57"
 
@@ -42,3 +44,49 @@ fun canUpdateHarness(ship: String, our: String, info: DeviceInfo?): Boolean = wh
     ship == our -> info.selfHarness != null
     else -> info.devices.firstOrNull { it.ship == ship }?.harnessVersion != null
 }
+
+/** The commit a harness runs and the one its checkout is at now (short shas). */
+data class HarnessCheckout(val running: String, val checkout: String)
+
+/**
+ * What a machine's harness says of its own checkout, `{"harness":{"running",
+ * "checkout"}}` on its changes agent's meta (the desk passes an agent's meta
+ * through as it is); null from an older harness or a machine with no inventory.
+ */
+fun harnessCheckout(agents: List<AgentDesc>?): HarnessCheckout? {
+    val meta = agents?.firstOrNull { it.id == CHANGES_AGENT }?.meta ?: return null
+    val h = runCatching {
+        (kotlinx.serialization.json.Json.parseToJsonElement(meta) as? kotlinx.serialization.json.JsonObject)
+            ?.get("harness") as? kotlinx.serialization.json.JsonObject
+    }.getOrNull() ?: return null
+    val running = h["running"].asStr()?.takeIf { it.isNotBlank() } ?: return null
+    val checkout = h["checkout"].asStr()?.takeIf { it.isNotBlank() } ?: return null
+    return HarnessCheckout(running, checkout)
+}
+
+/**
+ * A machine whose harness checkout moved (an update merged) while the
+ * process still runs the old code: "Restart pending: running 3678efb,
+ * checkout d78c7f3". Null when they agree or the harness does not say.
+ */
+fun restartPending(agents: List<AgentDesc>?): String? {
+    val c = harnessCheckout(agents) ?: return null
+    if (c.running.startsWith(c.checkout) || c.checkout.startsWith(c.running)) return null
+    return "Restart pending: running ${c.running}, checkout ${c.checkout}"
+}
+
+/**
+ * A harness older than the newest release this client knows of ([newest]:
+ * a newer release the update check found, else this client's own):
+ * "Behind release: running 0.2.50, newest 0.2.57". Null when current or
+ * when either version will not parse.
+ */
+fun behindRelease(h: HarnessVersion?, newest: String): String? {
+    val v = h?.version?.takeIf { it.isNotBlank() } ?: return null
+    if (!versionNewer(newest, v)) return null
+    return "Behind release: running $v, newest ${newest.removePrefix("v")}"
+}
+
+/** A machine's harness notes for the Machines screen: a restart pending, then a release it is behind. */
+fun harnessNotes(agents: List<AgentDesc>?, h: HarnessVersion?, newest: String): List<String> =
+    listOfNotNull(restartPending(agents), behindRelease(h, newest))

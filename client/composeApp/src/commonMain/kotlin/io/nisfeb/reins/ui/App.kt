@@ -308,6 +308,13 @@ private fun LoggedIn(
     val fleetRunning by fleetUpdater.running.collectAsState()
     var fleetPlanned by remember { mutableStateOf<io.nisfeb.reins.reins.FleetPlan?>(null) }
     val inventoryByShip by store.inventoryByShip.collectAsState()
+    // a machine's harness notes: its checkout ahead of the code it runs, or
+    // its release behind the newest known (a newer one found, else ours)
+    fun harnessNotesFor(ship: String): List<String> = io.nisfeb.reins.reins.harnessNotes(
+        inventoryByShip[ship],
+        if (ship == ourPatp) deviceInfo?.selfHarness else deviceInfo?.devices?.firstOrNull { it.ship == ship }?.harnessVersion,
+        appUpdate?.tag ?: CLIENT_VERSION,
+    )
     val sessions by store.sessions.collectAsState()
     val dispatch by store.dispatch.collectAsState()
     val startInfo by store.startInfo.collectAsState()
@@ -577,6 +584,7 @@ private fun LoggedIn(
             devices = devices,
             localAgents = inventoryByShip[ourPatp],
             capsOf = { ship -> io.nisfeb.reins.reins.capsLine(io.nisfeb.reins.reins.claudeCaps(inventoryByShip[ship])) },
+            harnessNotesOf = { ship -> harnessNotesFor(ship) },
             // P2: threshold crossings per machine, derived from its latest health, sample and usage.
             alertsOf = { ship ->
                 val health = if (ship == ourPatp) selfHealth else devices.firstOrNull { it.ship == ship }?.health
@@ -1102,6 +1110,7 @@ private fun LoggedIn(
             runningOnDevice = io.nisfeb.reins.reins.workingOn(s.ship, summaries, sessions.mapValues { it.value.status },
                 sessions.mapValues { io.nisfeb.reins.reins.turnState(it.value.log) }),
             onOpenSettings = { push(Screen.HarnessSettings(s.ship)) },
+            notes = harnessNotesFor(s.ship),
         )
         is Screen.HarnessSettings -> {
             // each look and each save is a short harness-config session on the machine

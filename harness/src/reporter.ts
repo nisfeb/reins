@@ -23,7 +23,9 @@ export class Reporter {
   constructor(private send: (kind: string, body: unknown) => void, private cfg: Config,
               private live: () => number,
               private opts: { machineMs?: number; projectsMs?: number; pier?: string; run?: Run;
-                              now?: () => number; projectsSoonMs?: number } = {}) {
+                              now?: () => number; projectsSoonMs?: number;
+                              // run with each machine report after the first
+                              onTick?: () => Promise<void> } = {}) {
     this.started = this.now();
   }
 
@@ -42,8 +44,10 @@ export class Reporter {
 
   start(): void {
     void this.refreshHealth().then(() => this.sendMachine());
-    this.timers.push(setInterval(() => void this.refreshHealth().then(() => this.sendMachine()),
-      this.opts.machineMs ?? 60_000));
+    this.timers.push(setInterval(() => {
+      void this.refreshHealth().then(() => this.sendMachine());
+      void this.opts.onTick?.().catch(e => console.error(`[harness] report tick: ${e}`));
+    }, this.opts.machineMs ?? 60_000));
     this.timers.push(setInterval(() => this.sendProjects(), this.opts.projectsMs ?? 300_000));
     for (const t of this.timers) t.unref();
   }

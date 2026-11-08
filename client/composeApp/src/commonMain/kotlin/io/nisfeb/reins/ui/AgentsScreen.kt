@@ -48,6 +48,8 @@ fun AgentsScreen(
     runningOnDevice: Int = 0,
     /** Opens this machine's harness settings; null hides the button. */
     onOpenSettings: (() -> Unit)? = null,
+    /** This machine's harness notes (a restart pending, a release it is behind), above its agents. */
+    notes: List<String> = emptyList(),
 ) {
     var pendingAgent by remember { mutableStateOf<AgentDesc?>(null) }
     var confirmUpdate by remember { mutableStateOf(false) }
@@ -71,6 +73,25 @@ fun AgentsScreen(
         },
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding).imeAbove(padding)) {
+            if (notes.isNotEmpty()) {
+                Card(
+                    colors = androidx.compose.material3.CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    ),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                ) {
+                    androidx.compose.foundation.layout.Row(
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                        modifier = Modifier.padding(12.dp),
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            notes.forEach { Text(it, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold) }
+                        }
+                        if (onUpdateHarness != null) TextButton(onClick = { confirmUpdate = true }) { Text("Update") }
+                    }
+                }
+            }
             if (agents == null) {
                 Text(
                     "No agent inventory for this machine yet. The harness reports " +

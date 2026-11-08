@@ -5,6 +5,8 @@ import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runFile, type Run } from './reports.js';
+import { git } from './git.js';
+import type { AgentDescriptor } from './envelope.js';
 
 export const PROTOCOL = 14;
 
@@ -30,11 +32,34 @@ export function releaseVersion(dir: string = HARNESS_DIR): string {
   } catch { return ''; }
 }
 
+// the checkout's HEAD now, short; '' outside a repo. Through the hardened
+// runner: an update merges into this checkout, which an agent may write.
 export async function checkoutSha(dir: string = HARNESS_DIR, run: Run = runFile): Promise<string> {
   try {
-    const { stdout } = await run('git', ['-C', dir, 'rev-parse', '--short', 'HEAD'], { timeout: 10_000 });
-    return stdout.trim();
+    return (await git(dir, ['rev-parse', '--short', 'HEAD'], { timeout: 10_000 }, run)).trim();
   } catch { return ''; }
+}
+
+// The agent whose inventory meta carries the harness's own checkout: the
+// changes agent, always registered. The desk keeps a hello's harness
+// object and a machine report as typed fields, dropping any other, but
+// passes an agent's meta through as it is, to every client; an older
+// client never reads this key.
+export const CHECKOUT_CARRIER = 'changes';
+
+// [agents] with the carrier's meta naming the commit this process runs and
+// the one its checkout is at now: they differ once an update merged and the
+// restart is still to come. Other meta keys are kept.
+export function stampCheckout(agents: AgentDescriptor[], running: string, checkout: string): AgentDescriptor[] {
+  return agents.map(a => {
+    if (a.id !== CHECKOUT_CARRIER) return a;
+    let meta: Record<string, unknown> = {};
+    try {
+      const m = JSON.parse(a.meta);
+      if (m && typeof m === 'object' && !Array.isArray(m)) meta = m;
+    } catch { /* not JSON: replaced */ }
+    return { ...a, meta: JSON.stringify({ ...meta, harness: { running, checkout } }) };
+  });
 }
 
 export async function harnessVersion(dir: string = HARNESS_DIR): Promise<HarnessVersion> {

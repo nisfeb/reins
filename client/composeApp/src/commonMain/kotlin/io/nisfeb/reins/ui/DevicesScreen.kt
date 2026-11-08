@@ -142,6 +142,8 @@ fun DevicesScreen(
     capsOf: (String) -> String? = { null },
     /** A machine's P2 threshold crossings (disk/RAM/Claude usage), for its loud marker; empty when none. */
     alertsOf: (String) -> List<HealthAlert> = { emptyList() },
+    /** A machine's harness notes (a restart pending, a release it is behind); empty when none. */
+    harnessNotesOf: (String) -> List<String> = { emptyList() },
 ) {
     var newShip by remember { mutableStateOf("") }
     var tab by remember { mutableStateOf(0) }
@@ -180,7 +182,7 @@ fun DevicesScreen(
                 ourPatp = ourPatp, devices = devices, localAgents = localAgents,
                 newShip = newShip, onNewShip = { newShip = it }, onAddDevice = { onAddDevice(it); newShip = "" },
                 onSelectDevice = onSelectDevice, selfHealth = selfHealth, history = history,
-                selfHarness = selfHarness, versionLine = versionLine, capsOf = capsOf, alertsOf = alertsOf,
+                selfHarness = selfHarness, versionLine = versionLine, capsOf = capsOf, alertsOf = alertsOf, harnessNotesOf = harnessNotesOf,
             )
         }
         return
@@ -324,7 +326,7 @@ fun DevicesScreen(
                     ourPatp = ourPatp, devices = devices, localAgents = localAgents,
                     newShip = newShip, onNewShip = { newShip = it }, onAddDevice = { onAddDevice(it); newShip = "" },
                     onSelectDevice = onSelectDevice, selfHealth = selfHealth, history = history,
-                    selfHarness = selfHarness, versionLine = versionLine, capsOf = capsOf, alertsOf = alertsOf,
+                    selfHarness = selfHarness, versionLine = versionLine, capsOf = capsOf, alertsOf = alertsOf, harnessNotesOf = harnessNotesOf,
                 )
                 return@Column
             }
@@ -340,7 +342,7 @@ fun DevicesScreen(
                 ourPatp = ourPatp, devices = devices, localAgents = localAgents,
                 newShip = newShip, onNewShip = { newShip = it }, onAddDevice = { onAddDevice(it); newShip = "" },
                 onSelectDevice = onSelectDevice, selfHealth = selfHealth, history = history,
-                selfHarness = selfHarness, versionLine = versionLine, capsOf = capsOf, alertsOf = alertsOf,
+                selfHarness = selfHarness, versionLine = versionLine, capsOf = capsOf, alertsOf = alertsOf, harnessNotesOf = harnessNotesOf,
             )
         }
     }
@@ -366,6 +368,7 @@ private fun MachinesPanel(
     versionLine: String?,
     capsOf: (String) -> String?,
     alertsOf: (String) -> List<HealthAlert>,
+    harnessNotesOf: (String) -> List<String> = { emptyList() },
 ) {
     versionLine?.let {
         Text(
@@ -409,11 +412,13 @@ private fun MachinesPanel(
                 version = selfHarness,
                 caps = capsOf(ourPatp),
                 alerts = alertsOf(ourPatp),
+                notes = harnessNotesOf(ourPatp),
                 onClick = { onSelectDevice(ourPatp) },
             )
         }
         items(devices, key = { it.ship }) { d ->
-            DeviceRow(d, history[d.ship].orEmpty(), caps = capsOf(d.ship), alerts = alertsOf(d.ship), onClick = { onSelectDevice(d.ship) })
+            DeviceRow(d, history[d.ship].orEmpty(), caps = capsOf(d.ship), alerts = alertsOf(d.ship),
+                notes = harnessNotesOf(d.ship), onClick = { onSelectDevice(d.ship) })
         }
         // none in the cluster yet: say so, and how to add one, rather than a blank list
         if (devices.isEmpty()) item {
@@ -434,24 +439,27 @@ private fun MachinesPanel(
 @Composable
 private fun LocalDeviceRow(
     ourPatp: String, agents: List<AgentDesc>?, health: Health?, history: List<Sample>, version: HarnessVersion?, caps: String?,
-    alerts: List<HealthAlert> = emptyList(), onClick: () -> Unit,
+    alerts: List<HealthAlert> = emptyList(), notes: List<String> = emptyList(), onClick: () -> Unit,
 ) {
     val harness = if (agents != null) "up" else "unknown"
     MachineCard(
         ship = ourPatp, detail = "this machine", harness = harness, health = health, version = version,
         history = history,
         status = healthStatus(true, harness, health, System.currentTimeMillis() / 1000),
-        onClick = onClick, caps = caps, alerts = alerts,
+        onClick = onClick, caps = caps, alerts = alerts, notes = notes,
     )
 }
 
 @Composable
-private fun DeviceRow(device: Device, history: List<Sample>, caps: String? = null, alerts: List<HealthAlert> = emptyList(), onClick: () -> Unit) {
+private fun DeviceRow(
+    device: Device, history: List<Sample>, caps: String? = null, alerts: List<HealthAlert> = emptyList(),
+    notes: List<String> = emptyList(), onClick: () -> Unit,
+) {
     MachineCard(
         ship = device.ship, detail = null, harness = device.harness, health = device.health,
         version = device.harnessVersion, history = history,
         status = healthStatus(device.online, device.harness, device.health, System.currentTimeMillis() / 1000),
-        onClick = onClick, caps = caps, alerts = alerts,
+        onClick = onClick, caps = caps, alerts = alerts, notes = notes,
     )
 }
 
@@ -463,6 +471,7 @@ private fun MachineCard(
     caps: String? = null,
     history: List<Sample> = emptyList(),
     alerts: List<HealthAlert> = emptyList(),
+    notes: List<String> = emptyList(),
 ) {
     Card(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
@@ -505,6 +514,21 @@ private fun MachineCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(start = 24.dp, top = 2.dp),
                 )
+            }
+            // a restart pending or a release behind, with the way to the machine's Update
+            if (notes.isNotEmpty()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(start = 24.dp, top = 2.dp).semantics { contentDescription = "harness notes" },
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        notes.forEach {
+                            Text(it, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                    TextButton(onClick = onClick) { Text("Update") }
+                }
             }
             if (status.level == HealthLevel.Red || status.level == HealthLevel.Amber) {
                 Text(

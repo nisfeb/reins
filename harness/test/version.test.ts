@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { PROTOCOL, packageVersion, releaseVersion, checkoutSha, harnessVersion, HARNESS_DIR } from '../src/version.js';
+import { PROTOCOL, packageVersion, releaseVersion, checkoutSha, harnessVersion, stampCheckout, HARNESS_DIR } from '../src/version.js';
+import { ChangesDriver } from '../src/changes.js';
 import { mkdirSync } from 'node:fs';
 import { FakeShip } from './fake-ship.js';
 import { Harness } from '../src/harness.js';
@@ -68,4 +69,46 @@ test('the version is the release in client/gradle.properties, else package.json'
   writeFileSync(join(repo, 'client', 'gradle.properties'), 'reins.versionCode=65\nreins.versionName=0.2.53\nother=1\n');
   assert.equal(releaseVersion(dir), '0.2.53');
   assert.equal((await harnessVersion(dir)).version, '0.2.53');
+});
+
+test('stampCheckout puts running and checkout in the changes meta, keeping its keys', () => {
+  const agents = [
+    { id: 'echo', type: 'echo', name: 'Echo', meta: '{}' },
+    { id: 'changes', type: 'changes', name: 'Session changes', meta: '{"other":1}' },
+  ];
+  const out = stampCheckout(agents, '3678efb', 'd78c7f3');
+  assert.deepEqual(out[0], agents[0]);
+  assert.deepEqual(JSON.parse(out[1].meta), { other: 1, harness: { running: '3678efb', checkout: 'd78c7f3' } });
+  // a meta that is not an object is replaced
+  const bad = stampCheckout([{ ...agents[1], meta: 'nope' }], 'a', 'b');
+  assert.deepEqual(JSON.parse(bad[0].meta), { harness: { running: 'a', checkout: 'b' } });
+});
+
+test('a checkout that moves under the running harness goes out in the inventory, once', async () => {
+  const ship = new FakeShip();
+  await ship.listen();
+  let head = '';
+  const harness = new Harness(ship.sockPath, [new EchoDriver(), new ChangesDriver()],
+    { reconnectMs: 50, headOf: async () => head });
+  await harness.start();
+  try {
+  await sleep(150);
+  const evs = () => ship.received.filter((m: any) => 'event' in m).map((m: any) => m.event);
+  const carried = (agents: any[]) => JSON.parse(agents.find((a: any) => a.id === 'changes').meta).harness;
+  const running = (await harnessVersion()).sha;
+  const hello: any = evs().find((e: any) => e.type === 'hello');
+  // no head read: the checkout is taken to be the running commit
+  assert.deepEqual(carried(hello.agents), { running, checkout: running });
+  head = 'feed123';
+  await harness.checkHead();
+  await sleep(50);
+  const invs = () => evs().filter((e: any) => e.type === 'inventory');
+  assert.equal(invs().length, 1);
+  assert.deepEqual(carried(invs()[0].agents), { running, checkout: 'feed123' });
+  await harness.checkHead();   // unmoved: nothing sent
+  head = '';                    // unreadable: nothing sent
+  await harness.checkHead();
+  await sleep(50);
+  assert.equal(invs().length, 1);
+  } finally { await harness.stop(); await ship.close(); }
 });
