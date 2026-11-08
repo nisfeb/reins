@@ -460,6 +460,24 @@
     !>  (de-admin:reins [%o (malt ~[['action' [%s 'allow']] ['ship' [%s 'xyz']]])])
   ==
 ::
+::  a restore carries the /x/export jam as @uw; anything else is refused
+++  test-de-admin-restore-state
+  =/  mk
+    |=  dat=json
+    (pairs:enjs:format ~[['action' s+'restore-state'] ['data' dat]])
+  ;:  weld
+    %+  expect-eq
+      !>  `(unit admin:reins)``[%restore-state (jam [%16 ~])]
+      !>  (de-admin:reins (mk s+(scot %uw (jam [%16 ~]))))
+  ::
+    %+  expect-eq
+      !>  `(unit admin:reins)`~
+      !>  (de-admin:reins (mk s+'0x12'))
+  ::
+    %+  expect-eq
+      !>  `(unit admin:reins)`~
+      !>  (de-admin:reins (pairs:enjs:format ~[['action' s+'restore-state']]))
+  ==
 ++  test-de-admin-task
   ;:  weld
     %+  expect-eq

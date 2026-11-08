@@ -720,6 +720,11 @@
     ::  our feature requests (protocol 14), by app and queue order
     ``json+!>((en-requests:lib ~(val by requests)))
   ::
+      [%x %export ~]
+    ::  the whole saved state, jammed: a backup taken with the ship up,
+    ::  which %restore-state puts back. a local scry, so ours alone
+    ``noun+!>((jam state))
+  ::
       [%x %logins ~]
     ::  the latest login-verification result per machine and account
     ::  (v0.2.34); secret-free, never carries a token
@@ -1761,7 +1766,8 @@
   [(snoc cards fact) state git-state attention logins]
 ::  +load: take a saved state of any version into the current one, and
 ::  set up what a fresh agent core needs (the lick socket, the watches a
-::  reload may have lost, the timers)
+::  reload may have lost, the timers). +on-load and %restore-state both
+::  come here, so a restored state gets exactly what an upgrade does
 ::
 ++  load
   |=  old=versioned-state
@@ -1903,6 +1909,25 @@
   ::  and the schedules' timer: a reload starts none, so wait afresh
   =^  scards  state  arm-sched
   [:(weld spin rewatch tcards scards watch-tick arm-sweep) state]
+::  +restore: put back a state from /x/export (%restore-state). data is
+::  that jam; it goes through +load as a saved state would. a jam that
+::  does not cue, or a state that fits no known version, crashes the
+::  poke, so the state held now is kept
+::
+++  restore
+  |=  data=@
+  ^-  (quip card _state)
+  =/  noun  (mole |.((cue data)))
+  ?~  noun
+    ~|  'reins: restore data is not a jammed noun; state kept'
+    ~|  %reins-restore-bad-jam
+    !!
+  =/  old  ((soft versioned-state) u.noun)
+  ?~  old
+    ~|  'reins: restore data does not fit any known state; state kept'
+    ~|  %reins-restore-bad-state
+    !!
+  (load u.old)
 ::  +handle-admin: local admin poke — controller-side cluster management
 ::
 ++  handle-admin
@@ -2019,6 +2044,10 @@
       %update-harness
     =/  opts=@t  (en:json:html (pairs:enjs:format ~[['force' b+force.act]]))
     (handle-do [ship.act %start-session [our.bowl key.act] %update-harness '' opts])
+  ::
+  ::  put back a state from /x/export: a backup taken before a deploy
+      %restore-state
+    (restore data.act)
   ==
 ::  +finished: a status a session we HOST can be forgotten at. orphaned and
 ::  unreachable may yet come back (a harness resuming it, a host back on

@@ -621,6 +621,11 @@
     ?~  d=(nu-at m 'olderThanDays')  ~
     `[%forget-finished `(mul ~d1 u.d)]
   ::
+      %'restore-state'
+    ::  data is the /x/export jam as @uw
+    ?~  dat=(biff (so-at m 'data') (cury slaw %uw))  ~
+    `[%restore-state u.dat]
+  ::
       %'set-tick'
     =/  iv  (~(get by m) 'interval')
     ?~  iv  ~                                ::  field required

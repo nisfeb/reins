@@ -65,6 +65,9 @@
       ::  forget every finished session we control, or only those idle
       ::  longer than older (v0.2.4)
       [%forget-finished older=(unit @dr)]
+      ::  put back a state from /x/export: data is its jam, taken in as
+      ::  an upgrade takes a saved state; a bad one crashes, state kept
+      [%restore-state data=@]
   ==
 +$  sess-status
   ?(%starting %running %done %failed %killed %orphaned %unreachable)

@@ -6579,4 +6579,87 @@
     !>(?>(?=([~ ~ %json *] tail) !<(json q.u.u.tail)))
   ;<  none=(unit (unit cage))  bind:m  (get-peek /x/session/~nec/0v7/stamps/0)
   (ex-equal !>(`json`[%a ~]) !>(?>(?=([~ ~ %json *] none) !<(json q.u.u.none))))
+::  the jam /x/export gives, as an atom
+++  exported
+  |=  res=(unit (unit cage))
+  ^-  @
+  ?>  ?=([~ ~ %noun *] res)
+  !<(@ q.u.u.res)
+::  a state exported, then changed, comes back exactly as it was saved
+++  test-export-restore-round-trips
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~nec]))
+  ;<  sav0=vase  bind:m  get-save
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/export)
+  =/  dat  (exported res)
+  ;<  ~  bind:m  (ex-equal !>((cue dat)) !>(q.sav0))
+  ;<  *  bind:m  (do-poke %noun !>([%disallow ~nec]))
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~bus]))
+  ;<  sav1=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(=(q.sav0 q.sav1)) !>(|))
+  ;<  *  bind:m  (do-poke %reins-admin !>(`admin:sur`[%restore-state dat]))
+  ;<  sav2=vase  bind:m  get-save
+  (ex-equal !>(q.sav2) !>(q.sav0))
+::  a restore re-arms and re-watches as a reload does: the lick socket and
+::  the sweep timer go out again
+++  test-restore-sets-up-as-load
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/export)
+  ;<  caz=(list card:agent:gall)  bind:m
+    (do-poke %reins-admin !>(`admin:sur`[%restore-state (exported res)]))
+  =/  spin
+    %+  lien  caz
+    |=(c=card:agent:gall ?=([%pass [%lick ~] %arvo %l %spin *] c))
+  =/  wait
+    %+  lien  caz
+    |=(c=card:agent:gall ?=([%pass [%sweep ~] %arvo %b %wait *] c))
+  ;<  ~  bind:m  (ex-equal !>(spin) !>(&))
+  (ex-equal !>(wait) !>(&))
+::  an older state's jam is migrated to the current one, as on a reload
+++  test-restore-15-migrates
+  =/  st15=state-15-replica  *state-15-replica
+  =.  harness.st15  %up
+  =.  skew.st15  (my ~[[s-sid 1]])
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %reins-admin !>(`admin:sur`[%restore-state (jam st15)]))
+  ;<  sav=vase  bind:m  get-save
+  =/  st  (saved sav)
+  ;<  ~  bind:m  (ex-equal !>(*(map sid:sur (map @ud @da))) !>(stamps.st))
+  ;<  ~  bind:m  (ex-equal !>(`(map sid:sur @ud)`(my ~[[s-sid 1]])) !>(skew.st))
+  (ex-equal !>(`?(%up %down)`%up) !>(harness.st))
+::  data that does not cue, or cues to no known state, crashes the poke and
+::  the state held is kept
+++  test-restore-garbage-keeps-state
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~nec]))
+  ;<  sav0=vase  bind:m  get-save
+  ;<  ~  bind:m
+    (ex-fail (do-poke %reins-admin !>(`admin:sur`[%restore-state 3])))
+  ;<  ~  bind:m
+    (ex-fail (do-poke %reins-admin !>(`admin:sur`[%restore-state (jam [%16 %bogus])])))
+  ;<  ~  bind:m
+    (ex-fail (do-poke %noun !>(`admin:sur`[%restore-state (jam 'not a state')])))
+  ;<  sav1=vase  bind:m  get-save
+  (ex-equal !>(q.sav1) !>(q.sav0))
+::  only our own ship may restore, even one we allow
+++  test-restore-only-ours
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~nec]))
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/export)
+  =/  dat  (exported res)
+  ;<  ~  bind:m
+    %-  ex-fail
+    ((do-as ~nec) (do-poke %reins-admin !>(`admin:sur`[%restore-state dat])))
+  (ex-fail ((do-as ~nec) (do-poke %noun !>(`admin:sur`[%restore-state dat]))))
 --
