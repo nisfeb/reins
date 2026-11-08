@@ -118,12 +118,12 @@ class ReinsApi(
             // before the Dead its replacement brings
             .onEach { ev ->
                 when (ev) {
-                    is StreamEvent.Dead -> replace(this)
+                    is StreamEvent.Dead -> replace(this, "stream-ended")
                     is StreamEvent.Fact -> {
                         // a lone kicked subscription resubscribes by itself;
                         // every one of several kicked means the channel went
                         quitId(ev.body)?.let { id ->
-                            if (subs.remove(id) && kicked.incrementAndGet() >= 2 && subs.isEmpty()) replace(this)
+                            if (subs.remove(id) && kicked.incrementAndGet() >= 2 && subs.isEmpty()) replace(this, "all-kicked")
                         }
                         nackedId(ev.body)?.let { subs.remove(it) }
                     }
@@ -174,19 +174,24 @@ class ReinsApi(
      * the app is back). Its stream ends with a Dead, so every feed on it
      * resubscribes on the new one, and Eyre is asked to drop it.
      */
-    private fun replace(dead: Conn) {
+    private fun replace(dead: Conn, why: String) {
         synchronized(connLock) {
             if (current !== dead) return
-            if (!foreground) { pendingInBackground = dead; return }
+            if (!foreground) {
+                if (pendingInBackground !== dead) Actions.record("channel.replace-deferred", "why" to why, "until" to "foreground")
+                pendingInBackground = dead
+                return
+            }
             val now = clock()
             val wait = lastReplaceAt + gapMs - now
             if (lastReplaceAt != 0L && wait > 0) {
                 if (!replaceScheduled) {
                     replaceScheduled = true
+                    Actions.record("channel.replace-deferred", "why" to why, "waitMs" to wait)
                     apiScope.launch {
                         kotlinx.coroutines.delay(wait)
                         synchronized(connLock) { replaceScheduled = false }
-                        replace(dead)
+                        replace(dead, why)
                     }
                 }
                 return
@@ -196,6 +201,7 @@ class ReinsApi(
             } else REPLACE_MIN_GAP_MS
             lastReplaceAt = now
             current = Conn()
+            Actions.record("channel.replace", "why" to why, "nextGapMs" to gapMs)
         }
         dead.kill.trySend(Unit)
         apiScope.launch { runCatching { dead.channel.delete() } }
@@ -213,8 +219,9 @@ class ReinsApi(
             foreground = on
             if (on) pendingInBackground.also { pendingInBackground = null } else null
         }
+        Actions.record("app.foreground", "on" to on)
         if (!on) return
-        pending?.let { replace(it) }
+        pending?.let { replace(it, "deferred") }
         checkStale()
     }
 
@@ -224,7 +231,7 @@ class ReinsApi(
      */
     fun checkStale(now: Long = clock()) {
         val c = current ?: return
-        if (resumeShouldReconnect(c.channel.streamOpen, c.channel.lastActivityAt, now)) replace(c)
+        if (resumeShouldReconnect(c.channel.streamOpen, c.channel.lastActivityAt, now)) replace(c, "stale")
     }
 
     /** The live channel's stream, as the connection pip reads it. */
@@ -337,7 +344,7 @@ class ReinsApi(
             return pokeAcked(app, mark, json, raced = true)
         }
         if (outcome == PokeOutcome.Acked) return
-        replace(first)
+        replace(first, if (outcome == PokeOutcome.NotSent) "poke-not-sent" else "poke-unacked")
         if (!idempotentPoke(app, mark, json)) {
             if (outcome == PokeOutcome.NotSent) throw PokeOffline("$mark: the ship could not be reached")
             throw PokeUnconfirmed("$mark: no ack")
@@ -743,6 +750,7 @@ fun freshAnswerer(store: io.nisfeb.reins.urbit.SessionStore, http: okhttp3.OkHtt
     session.tryRestore(ship, activate = false) ?: return null
     return { sid, reqId, host, allow ->
         val api = ReinsApi(session, ackTimeoutMs = FRESH_ACK_TIMEOUT_MS)
+        Actions.record("permission.answer", "sid" to sid, "verdict" to if (allow) "allow" else "deny", "from" to "notification-fresh-channel")
         try {
             api.do_(host, answerPermission(sid, reqId, allow))
         } finally {

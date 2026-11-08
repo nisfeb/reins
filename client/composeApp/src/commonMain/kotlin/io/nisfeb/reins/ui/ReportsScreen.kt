@@ -41,6 +41,8 @@ fun ReportsScreen(
     onBack: () -> Unit,
     /** Rendered inside the Settings nav: drop the Scaffold + top bar, show just the body. */
     embedded: Boolean = false,
+    /** Copies the diagnostics text (these reports among it); no action when null. */
+    onCopyDiagnostics: (() -> Unit)? = null,
 ) {
     val body: @Composable (PaddingValues) -> Unit = { padding ->
         if (reports.isEmpty()) {
@@ -79,6 +81,7 @@ fun ReportsScreen(
                 title = { Text("Reports") },
                 navigationIcon = { BackIcon(onClick = onBack) },
                 actions = {
+                    onCopyDiagnostics?.let { TextButton(onClick = it) { Text("Copy diagnostics") } }
                     if (reports.isNotEmpty()) {
                         TextButton(onClick = { onSend(reports) }) { Text("Send all") }
                         TextButton(onClick = onClear) { Text("Clear") }

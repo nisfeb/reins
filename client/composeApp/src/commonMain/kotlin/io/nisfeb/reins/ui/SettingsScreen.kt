@@ -68,6 +68,8 @@ fun SettingsScreen(
     onAlerts: () -> Unit,
     onLogout: () -> Unit,
     onBack: () -> Unit,
+    /** Copies the diagnostics text for a bug report; no action when null. */
+    onCopyDiagnostics: (() -> Unit)? = null,
     content: @Composable (SettingsSection) -> Unit,
 ) {
     val logout = rememberConfirmedLogout(onLogout)
@@ -81,7 +83,7 @@ fun SettingsScreen(
     ) { padding ->
         if (isDesktopWorkspace) {
             Row(Modifier.fillMaxSize().padding(padding)) {
-                SettingsNav(sections, selected, onSelect, onAlerts, logout)
+                SettingsNav(sections, selected, onSelect, onAlerts, logout, onCopyDiagnostics)
                 HorizontalDivider(
                     Modifier.fillMaxHeight().width(1.dp),
                     color = MaterialTheme.colorScheme.outlineVariant,
@@ -90,7 +92,7 @@ fun SettingsScreen(
             }
         } else {
             Column(Modifier.fillMaxSize().padding(padding)) {
-                SettingsTabs(sections, selected, onSelect, onAlerts, logout)
+                SettingsTabs(sections, selected, onSelect, onAlerts, logout, onCopyDiagnostics)
                 HorizontalDivider()
                 Box(Modifier.weight(1f).fillMaxWidth()) { content(selected) }
             }
@@ -124,6 +126,7 @@ private fun SettingsNav(
     onSelect: (SettingsSection) -> Unit,
     onAlerts: () -> Unit,
     onLogout: () -> Unit,
+    onCopyDiagnostics: (() -> Unit)? = null,
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceVariant,
@@ -137,6 +140,7 @@ private fun SettingsNav(
             }
             HorizontalDivider()
             NavAction("Alerts", onAlerts)
+            onCopyDiagnostics?.let { NavAction("Copy diagnostics", it) }
             NavAction("Log out", onLogout)
             Spacer(Modifier.padding(bottom = 4.dp))
         }
@@ -181,6 +185,7 @@ private fun SettingsTabs(
     onSelect: (SettingsSection) -> Unit,
     onAlerts: () -> Unit,
     onLogout: () -> Unit,
+    onCopyDiagnostics: (() -> Unit)? = null,
 ) {
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp),
@@ -195,6 +200,7 @@ private fun SettingsTabs(
             )
         }
         TextButton(onClick = onAlerts) { Text("Alerts") }
+        onCopyDiagnostics?.let { TextButton(onClick = it) { Text("Copy diagnostics") } }
         TextButton(onClick = onLogout) { Text("Log out") }
     }
 }

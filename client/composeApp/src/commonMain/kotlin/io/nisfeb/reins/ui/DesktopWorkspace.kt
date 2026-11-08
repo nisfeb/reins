@@ -211,11 +211,11 @@ fun DesktopShell(
     // gives it a tab of its own
     fun openInto(sum: SessionSummary) {
         onOpenSession(sum)
-        update { w -> w.open(sum.sid, splitDir) }
+        update { w -> w.openBy(sum.sid, "session-list", splitDir) }
     }
     fun openInNewTab(sum: SessionSummary) {
         onOpenSession(sum)
-        update { w -> w.openInNewTab(sum.sid) }
+        update { w -> w.openInNewTabBy(sum.sid, "session-list") }
     }
     // Keyboard: the configurable [keymap] drives the global/navigation actions
     // (new session/project, new tab, close/next/prev pane, next/prev tab, jump
@@ -234,10 +234,10 @@ fun DesktopShell(
         when (keymap.match(ev)) {
             KeyCommand.NewSession -> onNewSession()
             KeyCommand.NewProject -> onNewProject()
-            KeyCommand.NewTab -> update { w -> w.newTab() }
+            KeyCommand.NewTab -> update { w -> w.newTabBy("keyboard") }
             // an empty tab has no pane to close: close the tab itself
-            KeyCommand.ClosePane -> workspace.focused?.let { update { w -> w.close(it) } }
-                ?: update { w -> w.closeTab(w.activeTab) }
+            KeyCommand.ClosePane -> workspace.focused?.let { update { w -> w.closeBy(it, "keyboard") } }
+                ?: update { w -> w.closeTabBy(w.activeTab, "keyboard") }
             KeyCommand.NextPane -> stepPane(workspace, +1)?.let { update { w -> w.focus(it) } }
             KeyCommand.PrevPane -> stepPane(workspace, -1)?.let { update { w -> w.focus(it) } }
             KeyCommand.NextTab -> stepTab(workspace, +1)?.let { update { w -> w.focusTab(it) } }
@@ -297,8 +297,8 @@ fun DesktopShell(
                     workspace = workspace, titleOf = titleOf,
                     splitDir = splitDir, onToggleSplitDir = { splitDir = if (splitDir == SplitDir.Vertical) SplitDir.Horizontal else SplitDir.Vertical },
                     onFocusTab = { update { w -> w.focusTab(it) } },
-                    onCloseTab = { update { w -> w.closeTab(it) } },
-                    onRenameTab = { i, name -> update { w -> w.renameTab(i, name) } },
+                    onCloseTab = { update { w -> w.closeTabBy(it, "tab-close") } },
+                    onRenameTab = { i, name -> update { w -> w.renameTabBy(i, name) } },
                 )
                 // the workspace's own window origin, so the ghost can convert the
                 // drag's window coords into this Box's local offset
@@ -332,7 +332,7 @@ fun DesktopShell(
                             paneState = paneState,
                             paneBounds = paneBounds,
                             activeSids = activeSids,
-                            onSwap = { a, b -> update { w -> w.swap(a, b) } },
+                            onSwap = { a, b -> update { w -> w.swapBy(a, b) } },
                             // the pane being picked up (faded) and the live drop target (highlit)
                             draggingSid = drag?.sid,
                             dropTarget = target,
@@ -345,7 +345,7 @@ fun DesktopShell(
                             onFocus = { update { w -> w.focus(it) } },
                             // a pane's split control focuses it and aims the next open
                             onSplit = { sid, dir -> update { w -> w.focus(sid) }; splitDir = dir },
-                            onClose = { update { w -> w.close(it) } },
+                            onClose = { update { w -> w.closeBy(it, "close-button") } },
                             onResize = { p, r -> update { w -> w.resize(w.activeTab, p, r) } },
                             pane = pane,
                         )

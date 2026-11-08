@@ -349,6 +349,29 @@ private fun LoggedIn(
         prefs.put(WORKSPACE_PREF, workspace.toJson())
     }
     var paneOpen by remember { mutableStateOf(prefs.get(PANE_OPEN_PREF) != "false") }
+    // Copy diagnostics: the app, ship, machines, layout, errors and action log, for a bug report
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    fun copyDiagnostics() {
+        val info = deviceInfo
+        val machines = buildList {
+            add(io.nisfeb.reins.reins.DiagMachine(ourPatp, self = true, online = true,
+                harness = if (inventoryByShip[ourPatp] != null) "up" else "unknown",
+                version = info?.selfHarness, notes = harnessNotesFor(ourPatp)))
+            devices.forEach { d ->
+                add(io.nisfeb.reins.reins.DiagMachine(d.ship, self = false, online = d.online, harness = d.harness,
+                    version = d.harnessVersion, notes = harnessNotesFor(d.ship)))
+            }
+        }
+        val text = io.nisfeb.reins.reins.diagnosticsText(io.nisfeb.reins.reins.DiagnosticsInfo(
+            now = System.currentTimeMillis(), version = CLIENT_VERSION, platform = platform,
+            ship = ourPatp, shipProtocol = info?.protocol, machines = machines,
+            workspace = workspace.takeIf { isDesktopWorkspace },
+            errors = errorLog?.reports?.value.orEmpty(),
+            actions = io.nisfeb.reins.reins.Actions.log.entries(),
+        ))
+        clipboard.setText(androidx.compose.ui.text.AnnotatedString(text))
+        io.nisfeb.reins.reins.Actions.record("diagnostics.copied", "chars" to text.length)
+    }
     // the side pane's width, dragged by its inner divider; persisted debounced so
     // a drag writes once (like the workspace), clamped to the pane's sane range
     var sidePaneWidth by remember {
@@ -371,8 +394,15 @@ private fun LoggedIn(
         workspace.focused?.let { focusComposer = it to ((focusComposer?.second ?: 0) + 1) }
     }
 
-    fun push(s: Screen) { backStack.add(s) }
-    fun pop() { if (backStack.size > 1) backStack.removeAt(backStack.size - 1) }
+    fun push(s: Screen) {
+        io.nisfeb.reins.reins.Actions.record("screen.open", "screen" to s::class.simpleName, "sid" to (s as? Screen.Session)?.sid)
+        backStack.add(s)
+    }
+    fun pop(by: String = "back") {
+        if (backStack.size <= 1) return
+        val s = backStack.removeAt(backStack.size - 1)
+        io.nisfeb.reins.reins.Actions.record("screen.close", "screen" to s::class.simpleName, "sid" to (s as? Screen.Session)?.sid, "by" to by)
+    }
     // Open or spawn a session. Desktop tiles it into the workspace and drops any
     // overlay; the phone pushes it onto the back stack. One path so Restart,
     // /clear, handoff and the task/agent screens all land the same way.
@@ -380,7 +410,7 @@ private fun LoggedIn(
         if (isDesktopWorkspace) {
             store.openExisting(sid, store.summaries.value.firstOrNull { it.sid == sid }?.events ?: 0)
             if (fresh) freshSid = sid
-            workspace = workspace.open(sid)
+            workspace = workspace.openBy(sid, "navigate")
             while (backStack.size > 1) backStack.removeAt(backStack.size - 1)
         } else push(Screen.Session(sid, host, title, fresh = fresh))
     }
@@ -414,7 +444,7 @@ private fun LoggedIn(
         val done = handoffProgress as? io.nisfeb.reins.reins.HandoffProgress.Done ?: return@LaunchedEffect
         handoffFor = null
         store.clearHandoff()
-        pop(); navigateToSession(done.sid, done.host, "handed off @ ${shortShip(done.host)}", fresh = true)
+        pop("handoff"); navigateToSession(done.sid, done.host, "handed off @ ${shortShip(done.host)}", fresh = true)
     }
     handoffFor?.let { hs ->
         val sum = summaries.firstOrNull { it.sid == hs.sid }
@@ -455,7 +485,7 @@ private fun LoggedIn(
     PlatformBackHandler(enabled = afterBack(backStack) != null) {
         keyboard?.hide()
         focusManager.clearFocus(force = true)
-        pop()
+        pop("system-back")
     }
     // a fresh session raises the keyboard once; popping back to it later does not
     androidx.compose.runtime.LaunchedEffect(screen) {
@@ -537,9 +567,8 @@ private fun LoggedIn(
     }
     // A session forgotten (or gone from the ship) closes any pane showing it.
     androidx.compose.runtime.LaunchedEffect(sessions, summaries) {
-        val known = sessions.keys + summaries.map { it.sid }
-        val gone = workspace.openSids() - known
-        if (gone.isNotEmpty()) workspace = workspace.closeAll(gone)
+        val after = workspace.closeGone(sessions.keys + summaries.map { it.sid })
+        if (after != workspace) workspace = after
     }
     val running = runningCount(summaries, sessions.mapValues { it.value.status })
     androidx.compose.runtime.LaunchedEffect(running) { onRunningChanged(running) }
@@ -550,7 +579,7 @@ private fun LoggedIn(
         store.openExisting(sid, store.summaries.value.firstOrNull { it.sid == sid }?.events ?: 0)
         if (isDesktopWorkspace) {
             while (backStack.size > 1) backStack.removeAt(backStack.size - 1)   // leave any overlay
-            workspace = workspace.open(sid)
+            workspace = workspace.openBy(sid, "open-request")
         } else {
             if ((backStack.last() as? Screen.Session)?.sid == sid) return@LaunchedEffect
             push(Screen.Session(sid, hostOf(sid), titleOf(sid)))
@@ -695,6 +724,7 @@ private fun LoggedIn(
                     store.addTask(REPORTS_PROJECT, reportsTaskItem(rs), who, cwd)
                 },
                 onClear = { log.clear() },
+                onCopyDiagnostics = ::copyDiagnostics,
                 onBack = { pop() },
                 embedded = embedded,
             )
@@ -959,7 +989,7 @@ private fun LoggedIn(
                     // navigations (New session from a scaffold) stay full-window overlays
                     onSpawn = { s, h, t -> navigateToSession(s, h, t, fresh = true) },
                     onNavigate = { push(it) },
-                    onPop = { workspace = workspace.close(sid) },
+                    onPop = { by -> workspace = workspace.closeBy(sid, by) },
                 )
             },
         )
@@ -987,6 +1017,7 @@ private fun LoggedIn(
                 onAlerts = { showAlerts = true },
                 onLogout = onLogout,
                 onBack = { pop() },
+                onCopyDiagnostics = ::copyDiagnostics,
             ) { section ->
                 when (section) {
                     SettingsSection.Machines -> MachinesContent(embedded = true)
@@ -1016,7 +1047,7 @@ private fun LoggedIn(
             onRefresh = { store.refreshDispatch() },
             onStart = { host, agentId, cwd, opts ->
                 val sid = store.startSession(host, agentId, cwd, opts)
-                pop(); navigateToSession(sid, host, "$agentId @ ${shortShip(host)}", fresh = true)
+                pop("started"); navigateToSession(sid, host, "$agentId @ ${shortShip(host)}", fresh = true)
             },
             onBack = { pop() },
             initialMode = prefs.get(MODE_PREF) ?: DEFAULT_PERMISSION_MODE,
@@ -1148,7 +1179,7 @@ private fun LoggedIn(
             onHandoff = { handoffFor = it },
             onSpawn = { sid, h, t -> navigateToSession(sid, h, t, fresh = true) },
             onNavigate = { push(it) },
-            onPop = { pop() },
+            onPop = { by -> pop(by) },
         ) }
     }
     }
@@ -1195,7 +1226,8 @@ private fun SessionPane(
     /** A session this one spawns (/clear, cleanup): where to open it. */
     onSpawn: (Sid, String, String) -> Unit,
     onNavigate: (Screen) -> Unit,
-    onPop: () -> Unit,
+    /** Leaves the session, saying what left it ("back", "end", "clear", ...). */
+    onPop: (by: String) -> Unit,
 ) {
     val st = sessions[s.sid]
     // the host's cost caps and spend: on entry, after each cap note, and every minute
@@ -1322,22 +1354,22 @@ private fun SessionPane(
                     startOpts(i.account, i.project, st?.model ?: i.model, null, st?.mode ?: i.mode),
                 )
                 store.refreshSessions()
-                onPop(); onSpawn(sid, i.host, "${i.project ?: agentId} @ ${shortShip(i.host)}")
+                onPop("clear"); onSpawn(sid, i.host, "${i.project ?: agentId} @ ${shortShip(i.host)}")
             }
         },
-        onEnd = { store.endSession(s.sid, s.host); onPop() },
+        onEnd = { store.endSession(s.sid, s.host); onPop("end") },
         onStop = { store.interrupt(s.sid, s.host) },
-        onBack = { onPop() },
+        onBack = { onPop("back") },
         footer = {
             // a cleanup run offers nothing further
             val name = s.scaffold
             if (name != null && !s.cleanup) ScaffoldActions(
                 status = st?.status ?: "",
                 cleanupEligible = cleanupEligible(st?.log.orEmpty(), name),
-                onStartClaude = { onPop(); onNavigate(Screen.NewSession(project = name, ship = s.host)) },
+                onStartClaude = { onPop("start-claude"); onNavigate(Screen.NewSession(project = name, ship = s.host)) },
                 onCleanup = {
                     val c = store.startSession(s.host, "new-project", "", cleanupOpts(name))
-                    onPop(); onSpawn(c, s.host, "clean up $name @ ${shortShip(s.host)}")
+                    onPop("cleanup"); onSpawn(c, s.host, "clean up $name @ ${shortShip(s.host)}")
                 },
             )
         },

@@ -38,6 +38,9 @@ fun main() {
     val platform = "desktop ${System.getProperty("os.name").orEmpty()}"
     val errorLog = io.nisfeb.reins.reins.ErrorLog(java.io.File(FileSessionStore.defaultDir(), "reports.json"))
     io.nisfeb.reins.reins.installCrashHandler(errorLog, io.nisfeb.reins.reins.CLIENT_VERSION, platform)
+    // the bounded action log for bug reports, kept across restarts beside it
+    io.nisfeb.reins.reins.Actions.install(io.nisfeb.reins.reins.ActionLog(java.io.File(FileSessionStore.defaultDir(), "actions.log")))
+    io.nisfeb.reins.reins.Actions.record("app.start", "version" to io.nisfeb.reins.reins.CLIENT_VERSION, "platform" to platform)
     val http = OkHttpClient()
     // Single-threaded dispatcher for ReinsStore (F3: its cross-session maps are
     // confined to one thread). A daemon thread so it never blocks JVM shutdown.

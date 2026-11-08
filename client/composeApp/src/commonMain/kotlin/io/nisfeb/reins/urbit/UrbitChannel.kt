@@ -145,6 +145,7 @@ class UrbitChannel internal constructor(
                 streamOpen = true
                 everOpened = true
                 lastActivityAt = System.currentTimeMillis()
+                io.nisfeb.reins.reins.Actions.record("channel.open", "channel" to channelId)
             }
             override fun onEvent(source: EventSource, id: String?, type: String?, data: String) {
                 // noted before parsing: an event we cannot read is acked all the same
@@ -156,9 +157,15 @@ class UrbitChannel internal constructor(
             }
             override fun onFailure(source: EventSource, t: Throwable?, response: okhttp3.Response?) {
                 streamOpen = false
+                io.nisfeb.reins.reins.Actions.record("channel.failed", "channel" to channelId,
+                    "reason" to (t?.let { it::class.simpleName } ?: "http ${response?.code}"))
                 inbox.close(t ?: RuntimeException("SSE closed: ${response?.code}"))
             }
-            override fun onClosed(source: EventSource) { streamOpen = false; inbox.close() }
+            override fun onClosed(source: EventSource) {
+                streamOpen = false
+                io.nisfeb.reins.reins.Actions.record("channel.closed", "channel" to channelId)
+                inbox.close()
+            }
         }
         val es = EventSources.createFactory(sseHttp).newEventSource(request, listener)
         // Drain the inbox into the channelFlow's send slot. Suspends when

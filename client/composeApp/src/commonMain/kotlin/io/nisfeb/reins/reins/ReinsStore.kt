@@ -249,6 +249,7 @@ class ReinsStore(
     private fun showProblem(msg: String, cause: Throwable? = null) {
         _problemDetail.value = cause?.message?.takeIf { it != msg }
         _problem.value = msg
+        Actions.record("error.shown", "reason" to msg)
     }
 
     // Nothing a poke throws may take the app down: whatever slips past the
@@ -763,6 +764,8 @@ class ReinsStore(
             behind = cur.any { it.state == SendState.Offline }
             m + (sid to boundSends(cur + if (behind) send.copy(state = SendState.Offline) else send))
         }
+        Actions.record("send.new", "sid" to sid, "id" to n, "state" to if (behind) "offline" else "pending",
+            "images" to images.size.takeIf { it > 0 }, "now" to now.takeIf { it })
         if (behind) kickOutbox() else scope.launch { deliver(sid, host, send, now) }
     }
 
@@ -825,7 +828,12 @@ class ReinsStore(
                 .minByOrNull { it.second.id } ?: return true
             done += send.id
             if (send.tried) when (landed(sid, send)) {
-                true -> { setSend(sid, send.copy(state = landedState(sid, send))); continue }
+                true -> {
+                    val st = landedState(sid, send)
+                    setSend(sid, send.copy(state = st))
+                    Actions.record("send.result", "sid" to sid, "id" to send.id, "state" to st.name.lowercase(), "found" to true)
+                    continue
+                }
                 null -> return false // the log is out of reach too
                 false -> {}
             }
@@ -859,6 +867,7 @@ class ReinsStore(
 
     /** Change a send waiting for a connection; nothing goes to the ship. */
     fun editOffline(sid: Sid, id: Long, text: String) {
+        Actions.record("send.edit-offline", "sid" to sid, "id" to id)
         _turnSends.update { m ->
             val l = m[sid] ?: return@update m
             m + (sid to l.map {
@@ -869,6 +878,7 @@ class ReinsStore(
 
     /** Take back a send waiting for a connection; it is never sent. */
     fun deleteOffline(sid: Sid, id: Long) {
+        Actions.record("send.withdraw", "sid" to sid, "id" to id)
         _turnSends.update { m ->
             val l = m[sid] ?: return@update m
             m + (sid to l.map { if (it.id == id && it.state == SendState.Offline) it.copy(state = SendState.Withdrawn) else it })
@@ -937,6 +947,7 @@ class ReinsStore(
      * message.
      */
     fun editQueued(sid: Sid, id: String, text: String) {
+        Actions.record("queue.edit", "sid" to sid, "id" to id)
         val before = _queues.value[sid]?.firstOrNull { it.id == id }?.text
         if (before != null) setQueueText(sid, id, from = before, to = text)
         scope.launch {
@@ -953,6 +964,7 @@ class ReinsStore(
 
     /** Delete a queued message: gone at once, back should the ship refuse. */
     fun deleteQueued(sid: Sid, id: String) {
+        Actions.record("queue.delete", "sid" to sid, "id" to id)
         val before = _queues.value[sid].orEmpty()
         val at = before.indexOfFirst { it.id == id }
         if (at >= 0) _queues.update { m -> m[sid]?.let { q -> (q.filterNot { it.id == id }).let { if (it.isEmpty()) m - sid else m + (sid to it) } } ?: m }
@@ -987,7 +999,9 @@ class ReinsStore(
      * session are read again and a notice says so. Else, as any refusal.
      */
     private suspend fun queueChangeFailed(sid: Sid, what: String, e: Exception, edited: String?) {
-        val notice = when ((e as? PokeRefused)?.let { queueRefusal(it) }) {
+        val why = (e as? PokeRefused)?.let { queueRefusal(it) }
+        Actions.record("queue.refused", "sid" to sid, "what" to what, "reason" to (why ?: e::class.simpleName))
+        val notice = when (why) {
             QUEUE_GONE -> if (edited != null) QueueNotice(EDIT_GONE, resend = edited) else QueueNotice(DELETE_GONE)
             QUEUE_SENDING -> QueueNotice(CHANGE_SENDING)
             else -> null
@@ -1036,6 +1050,7 @@ class ReinsStore(
         } ?: return
         val again = send.copy(startedAt = clock(), state = SendState.Pending, host = host)
         setSend(sid, again)
+        Actions.record("send.retry", "sid" to sid, "id" to id, "was" to send.state.name.lowercase())
         scope.launch {
             if (send.state == SendState.Unconfirmed && landed(sid, send) == true) {
                 setSend(sid, again.copy(state = landedState(sid, send)))
@@ -1098,6 +1113,8 @@ class ReinsStore(
                 _queues.value[sid].orEmpty().any { it.cid == send.cid && !it.sending })
         val final = if (queued) SendState.Queued else state
         setSend(sid, send.copy(state = final, tried = true, from = from))
+        Actions.record("send.result", "sid" to sid, "id" to send.id, "state" to final.name.lowercase(),
+            "outbox" to fromOutbox.takeIf { it })
         if (final == SendState.Offline && !fromOutbox) kickOutbox()
         return final
     }
@@ -1109,7 +1126,11 @@ class ReinsStore(
     suspend fun answerPermissionNow(sid: Sid, reqId: String, host: String, allow: Boolean) {
         // a session followed here whose prompt is gone (or another): answered already
         val st = _sessions.value[sid]
-        if (st != null && st.pendingPermission?.reqId != reqId) throw io.nisfeb.reins.ui.AlreadyAnswered()
+        if (st != null && st.pendingPermission?.reqId != reqId) {
+            Actions.record("permission.answer", "sid" to sid, "verdict" to if (allow) "allow" else "deny", "from" to "notification", "result" to "already-answered")
+            throw io.nisfeb.reins.ui.AlreadyAnswered()
+        }
+        Actions.record("permission.answer", "sid" to sid, "verdict" to if (allow) "allow" else "deny", "from" to "notification")
         feed.do_(host, answerPermission(sid, reqId, allow))
         update(sid) { st -> if (st.pendingPermission?.reqId == reqId) st.copy(pendingPermission = null) else st }
     }
@@ -1124,6 +1145,7 @@ class ReinsStore(
         val before = _sessions.value[sid]
         val prompt = before?.pendingPermission?.takeIf { it.reqId == reqId }
         val lastSeq = before?.log?.lastOrNull()?.first
+        Actions.record("permission.answer", "sid" to sid, "verdict" to if (allow) "allow" else "deny", "from" to "screen")
         update(sid) { it.copy(pendingPermission = null) }
         launchPoke("answer", sid, undo = { st ->
             if (prompt != null && st.pendingPermission == null && st.log.lastOrNull()?.first == lastSeq)
@@ -1594,7 +1616,10 @@ class ReinsStore(
                 val h = runCatching { feed.taskHost() }.getOrNull() ?: continue
                 val before = _taskHost.value?.problems.orEmpty()
                 _taskHost.update { (it ?: h).copy(problems = h.problems, unmoved = h.unmoved) }
-                h.problems.firstOrNull()?.takeIf { it !in before }?.let { _problem.value = "Task host: $it" }
+                h.problems.firstOrNull()?.takeIf { it !in before }?.let {
+                    _problem.value = "Task host: $it"
+                    Actions.record("error.shown", "reason" to "Task host: $it")
+                }
             }
         }
     }

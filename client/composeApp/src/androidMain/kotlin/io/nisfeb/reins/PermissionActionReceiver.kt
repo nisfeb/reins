@@ -24,6 +24,7 @@ import okhttp3.OkHttpClient
 class PermissionActionReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         val app = ctx.applicationContext
+        Reports.log(app)   // the error and action logs, should the app not be running
         val controller = intent.getStringExtra(EXTRA_CONTROLLER) ?: return
         val key = intent.getStringExtra(EXTRA_KEY) ?: return
         val reqId = intent.getStringExtra(EXTRA_REQ_ID) ?: return
