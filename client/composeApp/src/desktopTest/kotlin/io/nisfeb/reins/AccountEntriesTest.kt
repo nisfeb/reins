@@ -23,7 +23,7 @@ class AccountEntriesTest {
     @Test
     fun twoMachinesSameTwoAccountsMakeExactlyTwoEntries() {
         val usage = emptyMap<String, DeviceUsage>()
-        val entries = accountEntries(hosts, accountsOf, usage, loggedOutOn = { _, _ -> false })
+        val entries = accountEntries(hosts, accountsOf, usage, loggedOutOn = { _, _ -> false }, nowSec = 0)
         assertEquals(listOf("claude1", "claude2"), entries.map { it.id })
         // each account lists both machines, sorted by host
         entries.forEach { e ->
@@ -42,7 +42,7 @@ class AccountEntriesTest {
                 AccountUsage("claude1", listOf(UsageWindow("five-hour", 80, 9, "allowed-warning")), at = 200),
             ), null),
         )
-        val entries = accountEntries(hosts, { listOf("claude1") }, usage, loggedOutOn = { _, _ -> false })
+        val entries = accountEntries(hosts, { listOf("claude1") }, usage, loggedOutOn = { _, _ -> false }, nowSec = 0)
         val c1 = entries.single()
         assertEquals(listOf(UsageWindow("five-hour", 80, 9, "allowed-warning")), c1.windows)
     }
@@ -65,7 +65,7 @@ class AccountEntriesTest {
                 AccountUsage("claude1", listOf(UsageWindow("five-hour", 100, 1_700_000_000, "rejected")), at = 50),
             ), null),
         )
-        val entries = accountEntries(hosts, { listOf("claude1") }, usage, loggedOutOn = { _, _ -> false })
+        val entries = accountEntries(hosts, { listOf("claude1") }, usage, loggedOutOn = { _, _ -> false }, nowSec = 0)
         // the global chip is rate-limited (never logged-out: login is per-machine)
         assertEquals(AccountState.RateLimited(1_700_000_000), entries.single().rateState)
     }
@@ -96,7 +96,7 @@ class AccountEntriesTest {
                 AccountUsage("claude1", w(60), at = 200), AccountUsage("claude2", w(20), at = 400),
             ), null),
         )
-        val entries = accountEntries(hosts, accountsOf, usage, loggedOutOn = { _, _ -> false },
+        val entries = accountEntries(hosts, accountsOf, usage, loggedOutOn = { _, _ -> false }, nowSec = 0,
             loginOf = { h, a -> login[h to a] })
         assertEquals(listOf("a@x.io", "b@x.io"), entries.map { it.id })
         // each login's limits come only from the ids that really are it
@@ -108,7 +108,7 @@ class AccountEntriesTest {
 
     @Test
     fun twoIdsOnOneLoginAreOneAccount() {
-        val entries = accountEntries(listOf("~foundation"), accountsOf, emptyMap(), loggedOutOn = { _, _ -> false },
+        val entries = accountEntries(listOf("~foundation"), accountsOf, emptyMap(), loggedOutOn = { _, _ -> false }, nowSec = 0,
             loginOf = { _, _ -> "a@x.io" })
         assertEquals(listOf("a@x.io"), entries.map { it.id })
         assertEquals(listOf("claude1", "claude2"), entries.single().machines.map { it.account })
@@ -117,7 +117,7 @@ class AccountEntriesTest {
     @Test
     fun aMachineThatReportsNoLoginKeepsItsIds() {
         // ~beast runs an older harness: its ids stand alone, ~foundation's group by login
-        val entries = accountEntries(hosts, { listOf("claude1") }, emptyMap(), loggedOutOn = { _, _ -> false },
+        val entries = accountEntries(hosts, { listOf("claude1") }, emptyMap(), loggedOutOn = { _, _ -> false }, nowSec = 0,
             loginOf = { h, _ -> if (h == "~foundation") "a@x.io" else null })
         assertEquals(listOf("a@x.io", "claude1"), entries.map { it.id })
     }

@@ -23,9 +23,9 @@ const val LOGGED_OUT_PREFIX = "logged-out:"
  * else OK. [usage] holds every account's windows for the machine; only [id]'s
  * are read. When a rejected window is found, its reset time rides along.
  */
-fun accountStatus(id: String, usage: DeviceUsage?, loggedOut: Boolean): AccountState {
+fun accountStatus(id: String, usage: DeviceUsage?, loggedOut: Boolean, nowSec: Long = nowSeconds()): AccountState {
     if (loggedOut) return AccountState.LoggedOut
-    val windows = usage?.accounts.orEmpty().firstOrNull { it.account == id }?.windows.orEmpty()
+    val windows = usage?.accounts.orEmpty().firstOrNull { it.account == id }?.windows.orEmpty().map { it.asOf(nowSec) }
     // any window counts, whatever its name (seven-day-overage-included too)
     val rejected = windows.firstOrNull { it.status == "rejected" }
     return if (rejected != null) AccountState.RateLimited(rejected.resets.takeIf { it > 0 }) else AccountState.OK
@@ -72,6 +72,8 @@ data class AccountEntry(
     val windows: List<UsageWindow>,
     val rateState: AccountState,
     val machines: List<AccountMachine>,
+    /** When [windows] were reported (unix seconds), 0 when none were. */
+    val at: Long = 0,
 )
 
 /**
@@ -93,6 +95,7 @@ fun accountEntries(
     usage: Map<String, DeviceUsage>,
     loggedOutOn: (host: String, account: String) -> Boolean,
     loginOf: (host: String, account: String) -> String? = { _, _ -> null },
+    nowSec: Long = nowSeconds(),
 ): List<AccountEntry> {
     // login (or id) -> the (host, id) pairs under it, in first-seen order
     val groups = LinkedHashMap<String, MutableList<Pair<String, String>>>()
@@ -106,13 +109,14 @@ fun accountEntries(
             val au = usage[host]?.accounts?.firstOrNull { it.account == id }
             if (au != null && (best == null || au.at > best!!.at)) best = au
         }
-        val windows = best?.windows.orEmpty()
+        // a window whose reset passed since the report is a fresh one
+        val windows = best?.windows.orEmpty().map { it.asOf(nowSec) }
         val rejected = windows.firstOrNull { it.status == "rejected" }
         val rateState = if (rejected != null) {
             AccountState.RateLimited(rejected.resets.takeIf { it > 0 })
         } else AccountState.OK
         val machines = members.map { (host, id) -> AccountMachine(host, loggedOutOn(host, id), id) }
             .sortedWith(compareBy({ it.host }, { it.account }))
-        AccountEntry(key, windows, rateState, machines)
+        AccountEntry(key, windows, rateState, machines, best?.at ?: 0)
     }
 }

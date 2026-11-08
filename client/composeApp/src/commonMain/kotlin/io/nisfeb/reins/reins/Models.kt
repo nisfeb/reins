@@ -40,7 +40,20 @@ data class Sample(val at: Long, val diskFreeMb: Long, val memFreeMb: Long, val u
  * [util] percent 0-100; [resets] unix seconds; [status] allowed, allowed-warning
  * or rejected). [SpendInfo] is today's spend against a cap, in cents.
  */
-data class UsageWindow(val window: String, val util: Long, val resets: Long, val status: String)
+data class UsageWindow(val window: String, val util: Long, val resets: Long, val status: String) {
+    /** Whether this window's reset has passed by [nowSec]: what was reported of it no longer holds. */
+    fun hasReset(nowSec: Long): Boolean = resets in 1..nowSec
+
+    /**
+     * This window as it stands at [nowSec]. A report only arrives with an
+     * account's turns, so a quiet account's last one can outlive its window:
+     * past its reset it is a fresh window, nothing used, not rejected.
+     */
+    fun asOf(nowSec: Long): UsageWindow = if (hasReset(nowSec)) copy(util = 0, status = "allowed") else this
+}
+
+/** Unix seconds now, for [UsageWindow.asOf]. */
+fun nowSeconds(): Long = System.currentTimeMillis() / 1000
 data class AccountUsage(val account: String, val windows: List<UsageWindow>, val at: Long)
 data class SpendInfo(val today: Long, val cap: Long, val remaining: Long?)
 /** One machine's provider usage: its accounts' windows and its spend. */

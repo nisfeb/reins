@@ -141,10 +141,11 @@ fun machineAlerts(health: Health?, sample: Sample?, limited: Boolean = false): L
 
 /**
  * Whether any Claude account on [usage] is rate-limited now: a window the
- * provider is rejecting. Null usage (an older desk) is not limited.
+ * provider is rejecting, and whose reset has not passed (a quiet account's
+ * last report can outlive its window). Null usage (an older desk) is not limited.
  */
-fun usageLimited(usage: DeviceUsage?): Boolean =
-    usage?.accounts.orEmpty().any { a -> a.windows.any { it.status == "rejected" } }
+fun usageLimited(usage: DeviceUsage?, nowSec: Long = nowSeconds()): Boolean =
+    usage?.accounts.orEmpty().any { a -> a.windows.any { it.asOf(nowSec).status == "rejected" } }
 
 /**
  * Raises a notice when a machine turns red: once per transition, never

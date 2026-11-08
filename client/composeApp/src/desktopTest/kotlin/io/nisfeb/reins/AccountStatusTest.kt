@@ -14,6 +14,7 @@ import io.nisfeb.reins.ui.usageWindowLabel
 import org.junit.Test
 import kotlin.test.assertEquals
 
+// windows here reset at fixed past times; nowSec = 0 reads them as current
 class AccountStatusTest {
     private fun usage(account: String, vararg windows: UsageWindow) =
         DeviceUsage(listOf(AccountUsage(account, windows.toList(), 0)), null)
@@ -21,8 +22,8 @@ class AccountStatusTest {
     @Test
     fun okWhenNoLimitAndNoLoggedOut() {
         val u = usage("work", UsageWindow("five-hour", 30, 100, "allowed"))
-        assertEquals(AccountState.OK, accountStatus("work", u, loggedOut = false))
-        assertEquals(AccountState.OK, accountStatus("work", null, loggedOut = false))
+        assertEquals(AccountState.OK, accountStatus("work", u, loggedOut = false, nowSec = 0))
+        assertEquals(AccountState.OK, accountStatus("work", null, loggedOut = false, nowSec = 0))
     }
 
     @Test
@@ -30,7 +31,7 @@ class AccountStatusTest {
         val u = usage("work",
             UsageWindow("five-hour", 100, 1_700_000_000, "rejected"),
             UsageWindow("seven-day", 40, 1_700_009_999, "allowed"))
-        assertEquals(AccountState.RateLimited(1_700_000_000), accountStatus("work", u, loggedOut = false))
+        assertEquals(AccountState.RateLimited(1_700_000_000), accountStatus("work", u, loggedOut = false, nowSec = 0))
     }
 
     @Test
@@ -39,7 +40,7 @@ class AccountStatusTest {
             val u = usage("work",
                 UsageWindow("five-hour", 20, 1_700_000_000, "allowed"),
                 UsageWindow(name, 100, 1_700_500_000, "rejected"))
-            assertEquals(AccountState.RateLimited(1_700_500_000), accountStatus("work", u, loggedOut = false))
+            assertEquals(AccountState.RateLimited(1_700_500_000), accountStatus("work", u, loggedOut = false, nowSec = 0))
         }
     }
 
@@ -55,14 +56,14 @@ class AccountStatusTest {
     @Test
     fun rejectedWithNoResetTimeOmitsIt() {
         val u = usage("work", UsageWindow("five-hour", 100, 0, "rejected"))
-        assertEquals(AccountState.RateLimited(null), accountStatus("work", u, loggedOut = false))
+        assertEquals(AccountState.RateLimited(null), accountStatus("work", u, loggedOut = false, nowSec = 0))
     }
 
     @Test
     fun loggedOutWinsOverEverything() {
         val u = usage("work", UsageWindow("five-hour", 100, 1_700_000_000, "rejected"))
-        assertEquals(AccountState.LoggedOut, accountStatus("work", u, loggedOut = true))
-        assertEquals(AccountState.LoggedOut, accountStatus("work", null, loggedOut = true))
+        assertEquals(AccountState.LoggedOut, accountStatus("work", u, loggedOut = true, nowSec = 0))
+        assertEquals(AccountState.LoggedOut, accountStatus("work", null, loggedOut = true, nowSec = 0))
     }
 
     @Test
@@ -71,8 +72,8 @@ class AccountStatusTest {
             AccountUsage("work", listOf(UsageWindow("five-hour", 100, 5, "rejected")), 0),
             AccountUsage("personal", listOf(UsageWindow("five-hour", 10, 5, "allowed")), 0),
         ), null)
-        assertEquals(AccountState.OK, accountStatus("personal", u, loggedOut = false))
-        assertEquals(AccountState.RateLimited(5), accountStatus("work", u, loggedOut = false))
+        assertEquals(AccountState.OK, accountStatus("personal", u, loggedOut = false, nowSec = 0))
+        assertEquals(AccountState.RateLimited(5), accountStatus("work", u, loggedOut = false, nowSec = 0))
     }
 
     @Test

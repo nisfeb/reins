@@ -58,6 +58,9 @@ fun spendLine(s: SpendInfo): String {
     return if (s.cap > 0) "${d(s.today)} of ${d(s.cap)} today" else "${d(s.today)} today"
 }
 
+/** Usage figures older than this are marked "as of", since they only come with an account's turns. */
+const val STALE_USAGE_SECS = 24 * 3600L
+
 /** "resets in 2h" / "in 43m" / "soon"; now in unix seconds, resets in unix seconds. */
 fun resetsIn(resets: Long, nowSec: Long): String {
     val secs = resets - nowSec
@@ -127,6 +130,10 @@ private fun AccountStatusCard(
             if (entry.windows.isEmpty()) Text("no limits reported yet", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
             entry.windows.forEach { WindowRow(it, nowSec) }
+            // a quiet account's figures are from its last turn, maybe days ago
+            if (entry.windows.isNotEmpty() && entry.at > 0 && nowSec - entry.at > STALE_USAGE_SECS)
+                Text("as of ${io.nisfeb.reins.reins.localTime(entry.at)}, its last report", style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
             // the per-machine login line: each box keeps its own credentials
             entry.machines.forEach { m -> MachineLoginRow(m.host, m.loggedOut, m.account, entry.id, onLogin) }
         }
@@ -184,7 +191,7 @@ private fun WindowRow(w: UsageWindow, nowSec: Long) {
             progress = { (w.util.coerceIn(0, 100)) / 100f },
             modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp), color = color,
         )
-        Text(resetsIn(w.resets, nowSec), style = MaterialTheme.typography.labelSmall,
+        Text(if (w.hasReset(nowSec)) "reset since its last report" else resetsIn(w.resets, nowSec), style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
