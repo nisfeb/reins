@@ -5,10 +5,11 @@ import {
   chmodSync, closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import type { Caps } from './caps.js';
 import { backupsConfig, type BackupsConfig } from './backups.js';
 import { modelsFrom, type ModelEntry } from './models.js';
+import { hostsFrom, inside, type ProjectHost } from './hosts.js';
 
 // email: who the account is, for a token login, which can't say (optional)
 export interface Account { id: string; configDir: string; email?: string }
@@ -24,6 +25,8 @@ export interface Config {
   claudeCaps: Caps | null;
   // the Claude models offered, in place of the built-in list; null for it
   claudeModels: ModelEntry[] | null;
+  // projects that live on another machine, reached over ssh (hosts.ts)
+  projectHosts: ProjectHost[];
   // the controller's desk backups over ssh (foundation only); null disables
   backups: BackupsConfig | null;
   // the line-mode shell agent: off unless true, and only for these controllers
@@ -85,10 +88,17 @@ export function loadConfig(path: string = DEFAULT_PATH, warn: (msg: string) => v
       if (dropped.length) warn(`shellControllers: dropped ${JSON.stringify(dropped)}, not ships`);
     }
   }
+  const projectHosts = hostsFrom(raw.projectHosts, warn);
   return {
     pier: typeof raw.pier === 'string' ? expandHome(raw.pier) : undefined,
     accounts,
-    projectRoots: Array.isArray(raw.projectRoots) ? raw.projectRoots.map(expandHome) : [],
+    // a root under a project host is listed by it (hosts.ts): scanned as
+    // a local root, a hung mount would stall the harness
+    projectRoots: (Array.isArray(raw.projectRoots) ? raw.projectRoots.map(expandHome) : []).filter((r: string) => {
+      const under = projectHosts.find(h => inside(resolve(r), h.root));
+      if (under) warn(`projectRoots: ${r} is under the project host root ${under.root}; left to it`);
+      return !under;
+    }),
     fleet: raw.fleet && typeof raw.fleet.bin === 'string'
       ? { bin: expandHome(raw.fleet.bin), sets: raw.fleet.sets ?? {} } : null,
     backups: backupsConfig(raw, warn),
@@ -96,6 +106,7 @@ export function loadConfig(path: string = DEFAULT_PATH, warn: (msg: string) => v
       ? { bin: expandHome(raw.newProject.bin), root: expandHome(raw.newProject.root) } : null,
     claudeCaps: capsFrom(raw.claudeCaps, warn),
     claudeModels: modelsFrom(raw.claudeModels, warn),
+    projectHosts,
     shell: raw.shell === true,
     shellControllers,
     hermes: {

@@ -44,7 +44,7 @@ for (const name of wanted) {
     // so caps set later from the app's harness settings apply at once
     caps = new CapTracker(cfg.claudeCaps ?? {}, join(dirname(cfgPath), 'claude-spend.json'));
     // the account tokens a login request stores beside harness.json
-    claude = new ClaudeCodeDriver(cfg.accounts, undefined, caps, tokensBeside(cfgPath), undefined, cfg.claudeModels ?? undefined);
+    claude = new ClaudeCodeDriver(cfg.accounts, undefined, caps, tokensBeside(cfgPath), undefined, cfg.claudeModels ?? undefined, cfg.projectHosts);
     drivers.push(claude);
   } else console.error(`unknown driver ${name}, skipping`);
 }

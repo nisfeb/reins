@@ -2,6 +2,7 @@
 // sessions see rate-limit events, spend when the spend tracker says so.
 import type { Config } from './config.js';
 import { machineReport, scanProjects, pierMb, cometStatus, runFile, type Run } from './reports.js';
+import { scanHostProjects } from './hosts.js';
 
 export interface RateLimitInfo { status: string; resetsAt?: number; rateLimitType?: string; utilization?: number }
 export interface UsageWindow { window: string; utilization: number; resetsAt: number; status: string }
@@ -66,7 +67,7 @@ export class Reporter {
     });
   }
   async sendProjects(): Promise<void> {
-    try { this.send('projects', await scanProjects(this.cfg.projectRoots)); }
+    try { this.send('projects', [...await scanProjects(this.cfg.projectRoots), ...await scanHostProjects(this.cfg.projectHosts ?? [])]); }
     catch (err) { console.error(`[harness] project scan failed: ${err}`); }
   }
 

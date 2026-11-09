@@ -13,10 +13,15 @@ import { unifiedDiff } from '../diff.js';
 import { Subagents, type Running } from '../subagents.js';
 import type { RateLimitInfo } from '../reporter.js';
 import { CLAUDE_MODELS, type ModelEntry } from '../models.js';
+import { guardLocal, hostDown, hostFor, hostGitEnv, hostNote, type ProjectHost } from '../hosts.js';
+import { hostTools } from '../host-tools.js';
 
 type QueryFn = typeof query;
 
-const PERMISSION_TIMEOUT_MS = 10 * 60 * 1000;   // spec: default 10 min → deny
+const PERMISSION_TIMEOUT_MS = 10 * 60 * 1000;
+// a resumed session under a project host waits this long for its mount
+const HOST_WAIT_MS = 10 * 60 * 1000;
+const HOST_POLL_MS = 5_000;   // spec: default 10 min → deny
 
 class AsyncQueue<T> implements AsyncIterable<T> {
   private items: T[] = [];
@@ -88,7 +93,11 @@ class ClaudeCodeSession implements DriverSession {
               private caps: CapTracker | null = null,
               // looks up an account's stored setup-token (CLAUDE_CODE_OAUTH_TOKEN);
               // injectable so tests need not touch the real token file
-              private tokenLookup: (account: string) => string | undefined = tokenFor) {
+              private tokenLookup: (account: string) => string | undefined = tokenFor,
+              // projects that live on another machine (hosts.ts); down is
+              // injectable so tests need no real mount
+              private hosts: ProjectHost[] = [],
+              private down: (h: ProjectHost) => Promise<string | null> = hostDown) {
     let parsed: Record<string, unknown> = {};
     try { parsed = JSON.parse(opts); } catch { /* opts optional */ }
     // counted even with no cap set, so a cap set later from the app applies at once
@@ -126,12 +135,33 @@ class ClaudeCodeSession implements DriverSession {
       this.startModel = model && model !== 'default' ? model : null;
       // reasoning effort: start-only, the SDK's Query exposes no setter
       const effort = isEffort(opts.effort) ? opts.effort : null;
+      // a project on another machine: its mount must answer first. A
+      // resumed session waits for it (a restart may beat the mount back)
+      const host = hostFor(this.hosts, cwd);
+      if (host) {
+        const gone = await this.awaitHost(host, typeof opts.resume === 'string');
+        if (this.killed) return;
+        if (gone) {
+          this.events.emit('status', { status: 'failed', detail: gone });
+          return;
+        }
+      }
       const response = this.queryFn({
         prompt: this.input,
         options: {
           cwd,
           // the user's Claude Code prompt, CLAUDE.md, plugins and MCP, like the CLI
-          systemPrompt: { type: 'preset', preset: 'claude_code' },
+          systemPrompt: { type: 'preset', preset: 'claude_code', ...(host ? { append: hostNote(host, cwd) } : {}) },
+          // its commands run there through these tools, and the toolchain
+          // is kept from running here on its files
+          ...(host ? {
+            mcpServers: { reins: hostTools(host, cwd) },
+            hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [async (input: any) => {
+              const why = typeof input?.tool_input?.command === 'string'
+                ? guardLocal(host, typeof input.cwd === 'string' ? input.cwd : cwd, input.tool_input.command) : null;
+              return why ? { hookSpecificOutput: { hookEventName: 'PreToolUse' as const, permissionDecision: 'deny' as const, permissionDecisionReason: why } } : {};
+            }] }] },
+          } : {}),
           settingSources: ['user', 'project', 'local'],
           abortController: this.abort,
           permissionMode: mode as 'default',
@@ -139,6 +169,7 @@ class ClaudeCodeSession implements DriverSession {
           env: { ...process.env, ...extraEnv, CLAUDE_CONFIG_DIR: account.configDir,
                  ...(oauthToken ? { CLAUDE_CODE_OAUTH_TOKEN: oauthToken } : {}),
                  ...autocompactEnv(process.env),
+                 ...(host ? hostGitEnv(host, process.env) : {}),
                  CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' },
           ...(typeof opts.resume === 'string' ? { resume: opts.resume } : {}),
           ...(model && model !== 'default' ? { model } : {}),
@@ -351,6 +382,23 @@ class ClaudeCodeSession implements DriverSession {
       }
     }
   }
+
+  // null once [h] answers, else why not: at once for a new session, after
+  // HOST_WAIT_MS of asking for a resumed one
+  private async awaitHost(h: ProjectHost, wait: boolean): Promise<string | null> {
+    const until = Date.now() + (wait ? HOST_WAIT_MS : 0);
+    for (;;) {
+      const gone = await this.down(h);
+      if (!gone || this.killed) return null;
+      if (Date.now() >= until) return gone;
+      if (!this.hostWaited) {
+        this.hostWaited = true;
+        this.events.emit('output', { content: JSON.stringify({ text: `${gone}; waiting for it to come back` }) });
+      }
+      await new Promise(r => setTimeout(r, HOST_POLL_MS).unref());
+    }
+  }
+  private hostWaited = false;
 
   private toolResult(block: any, structured: any): Record<string, unknown> {
     const raw = typeof block.content === 'string' ? block.content
@@ -724,7 +772,9 @@ export class ClaudeCodeDriver implements Driver {
   constructor(private accounts: Account[], private queryFn: QueryFn = query, private caps: CapTracker | null = null,
               private tokenLookup: (account: string) => string | undefined = tokenFor,
               private loginLookup: (configDir: string, token: string | undefined) => Promise<AccountLogin | null> = accountLogin,
-              private models: ModelEntry[] = CLAUDE_MODELS) {}
+              private models: ModelEntry[] = CLAUDE_MODELS,
+              private hosts: ProjectHost[] = [],
+              private down: (h: ProjectHost) => Promise<string | null> = hostDown) {}
   discover(): Promise<AgentDescriptor[]> {
     // the caps and today's spend ride the meta, so clients can show them, and
     // each account's real login, so they can tell two ids on one login apart
@@ -754,7 +804,7 @@ export class ClaudeCodeDriver implements Driver {
     return changed;
   }
   start(_sid: Sid, _agentId: string, cwd: string, opts: string): DriverSession {
-    return new ClaudeCodeSession(cwd, opts, this.accounts, this.queryFn, this.caps, this.tokenLookup);
+    return new ClaudeCodeSession(cwd, opts, this.accounts, this.queryFn, this.caps, this.tokenLookup, this.hosts, this.down);
   }
 }
 

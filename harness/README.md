@@ -38,6 +38,7 @@ The harness reads `~/.config/reins/harness.json`. Set `REINS_CONFIG` to use anot
 | `newProject` | `{ "bin", "root" }` | none (no new-project agent) |
 | `claudeCaps` | Cost caps for Claude sessions. See [Cost caps](#cost-caps). | none |
 | `claudeModels` | The Claude models the app offers, as `[{"id": "claude-…", "label": "…"}]`, in place of the built-in list in `src/models.ts`. See [Models](#models). | the built-in list |
+| `projectHosts` | Projects that live on another machine, reached over ssh. See [Project hosts](#project-hosts). | none |
 | `backups` | `{ "sshTarget", "sshPort", "glob", "keep" }` for the controller's desk backups over ssh. `sshTarget` is `user@host`. `glob` must be `~/reins-bak-*`. `keep` defaults to 5. See [Desk backups](#desk-backups). | none (off) |
 | `shell` | `true` offers the line-mode shell agent. See [Line-mode shell](#line-mode-shell). | `false` |
 | `shellControllers` | Ships allowed to start a shell, such as `["~zod"]`. | none |
@@ -102,6 +103,53 @@ Session handoff moves a Claude Code transcript between machines or accounts thro
 - `handoff-copy` (opts `{fromAccount, toAccount, cwd, claudeSession}`) does the same on one machine.
 
 A Claude session started with opts `note` logs it as `{"note":...}`.
+
+## Project hosts
+
+A project can live on another machine and still be worked on from this one. `projectHosts` in `harness.json` maps a local root, usually an sshfs mount, to an ssh target:
+
+```json
+"projectHosts": [
+  { "root": "~/mnt/brave", "ssh": "jegan@192.168.9.118", "port": 4141, "remoteRoot": "/home/jegan/software/brave" }
+]
+```
+
+A Claude session started in a directory under `root` still runs on this machine, on this machine's Claude login. It reads and edits files through the mount. Only shell commands cross to the other machine, through four tools the harness gives the session:
+
+- `remote_exec` runs a command over ssh in the directory there that matches the session's, in a login shell, and returns its exit code and output. It stops at `timeout_seconds` (120 by default, 30 minutes at most).
+- `remote_job_start` starts a long command detached. Its log and exit code are kept on the host under `~/.cache/reins-jobs/<id>`, so the job outlives the ssh link, the session and a harness restart.
+- `remote_job_status` says whether a job runs or has finished, with the end of its log, and with `wait_seconds` (10 minutes at most) waits for it first.
+- `remote_job_stop` sends TERM to the job's process group.
+
+Each call asks for permission like any other tool, under the session's permission mode. The session's system prompt carries a note with the mapping and these rules for as long as it lives, a resume included.
+
+Three guards come with it:
+
+- **The other machine's Claude stays its own.** The tools refuse any command that runs the `claude` CLI or touches Claude or Anthropic credentials there, and a hand-written `ssh` to the host that does so is refused too. ssh is started with no `ANTHROPIC*` or `CLAUDE*` variable in its environment and with `SendEnv` cleared, so nothing of this machine's Claude login is sent.
+- **The project's toolchain never runs here on its files.** A Bash command that runs one of the `guard` programs in a directory under `root` is refused, with a pointer to `remote_exec`. The default list is poetry, pipenv, uv, pip, pip3, pytest, tox, npm, pnpm, yarn, docker, docker-compose, podman, make, go and cargo; `"guard": [...]` replaces it. The directory is followed through `cd`, so a local copy elsewhere is left alone. This is a guard against mistakes, not a sandbox.
+- **The mount must answer.** A new session under a root that is not a mount point, or whose mount hangs, fails at once and says so. A resumed session waits up to 10 minutes for it. `"mounted": false` turns the check off for a root that is not a mount.
+
+The session's git trusts the repos under `root` (a mount shows the other machine's owner on every file, which git otherwise refuses as dubious ownership). The trust rides the session's environment; no config file is written. Git through an sshfs mount is slow, seconds for a status, so the note steers tree-walking git to `remote_exec`.
+
+The repos right under `root` are listed as projects, named `<root's name>/<repo>`, with no git state: a status of every repo through the mount is not worth its cost. `"list": false` leaves them out. A `projectRoots` entry under a host root is dropped with a warning, since scanning it as a local root would stall the harness when the mount hangs.
+
+For the mount itself, a systemd user unit with `reconnect` keeps it up across network drops, and `idmap=user` shows the files as yours:
+
+```ini
+# ~/.config/systemd/user/mnt-brave.service
+[Unit]
+Description=sshfs mount of jegan's brave tree
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/sshfs -f -p 4141 -o reconnect,ServerAliveInterval=15,ServerAliveCountMax=3,idmap=user jegan@192.168.9.118:/home/jegan/software/brave %h/mnt/brave
+ExecStop=/usr/bin/fusermount3 -u %h/mnt/brave
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target
+```
 
 ## Models
 
