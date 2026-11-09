@@ -36,19 +36,24 @@ actual fun rememberShareOut(): ShareOut {
 
             override fun save(fileName: String, text: String) {
                 // the desktop's own save dialog where there is one, off the UI thread
-                val tool = dialogTool()
-                if (tool != null) {
+                val tools = dialogTools()
+                if (tools.isNotEmpty()) {
                     scope.launch {
-                        val ok = withContext(Dispatchers.IO) {
-                            val start = File(System.getProperty("user.home").orEmpty(), fileName).path
-                            val target = runDialog(saveCommand(tool, "Save session", start)).firstOrNull() ?: return@withContext null
-                            runCatching { File(target).writeText(text) }
-                        }
-                        ok?.onFailure { _failure.value = "couldn't save: ${it.message}" }
+                        val start = File(System.getProperty("user.home").orEmpty(), fileName).path
+                        val picked = withContext(Dispatchers.IO) { pickWith(tools, { saveCommand(it, "Save session", start) }) }
+                        if (picked == null) { EventQueue.invokeLater { saveWithAwt(fileName, text) }; return@launch }
+                        val target = picked.firstOrNull() ?: return@launch
+                        withContext(Dispatchers.IO) { runCatching { File(target).writeText(text) } }
+                            .onFailure { _failure.value = "couldn't save: ${it.message}" }
                     }
                     return
                 }
-                EventQueue.invokeLater {
+                EventQueue.invokeLater { saveWithAwt(fileName, text) }
+            }
+
+            // AWT's own dialog: the native one off Linux, the last resort on it
+            private fun saveWithAwt(fileName: String, text: String) {
+                run {
                     val dialog = FileDialog(null as Frame?, "Save session", FileDialog.SAVE).apply { file = fileName }
                     val target = try {
                         dialog.isVisible = true
@@ -56,7 +61,7 @@ actual fun rememberShareOut(): ShareOut {
                     } finally {
                         dialog.dispose()
                     }
-                    target ?: return@invokeLater
+                    target ?: return@run
                     scope.launch {
                         val ok = withContext(Dispatchers.IO) { runCatching { target.writeText(text) } }
                         ok.onFailure { _failure.value = "couldn't save: ${it.message}" }

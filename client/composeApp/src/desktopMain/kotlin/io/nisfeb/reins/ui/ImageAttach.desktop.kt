@@ -82,12 +82,12 @@ actual fun rememberImagePicker(onPicked: (List<ByteArray>) -> Unit): () -> Unit 
     return remember {
         {
             scope.launch {
-                // the desktop's own picker where there is one (Linux: kdialog or
-                // zenity), shown off the UI thread; AWT's dialog elsewhere
-                val tool = dialogTool()
-                val files: List<java.io.File> = if (tool != null) withContext(Dispatchers.IO) {
-                    runDialog(openCommand(tool, "Attach images", IMAGE_EXTS, lastPickDir)).map { java.io.File(it) }
-                } else {
+                // the desktop's own picker where there is one (Linux: the
+                // portal, kdialog or zenity), off the UI thread; AWT's elsewhere
+                val native = withContext(Dispatchers.IO) {
+                    pickWith(dialogTools(), { openCommand(it, "Attach images", IMAGE_EXTS, lastPickDir) })
+                }
+                val files: List<java.io.File> = if (native != null) native.map { java.io.File(it) } else {
                     val dialog = FileDialog(null as Frame?, "Attach images", FileDialog.LOAD).apply {
                         isMultipleMode = true
                         setFilenameFilter { _, name -> name.substringAfterLast('.').lowercase() in IMAGE_EXTS }
