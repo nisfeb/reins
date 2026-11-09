@@ -81,7 +81,7 @@ trap run_cleanups EXIT
 on_host() {
   local ship=$1; shift
   if [[ "${SHIP_HOST[$ship]}" == local ]]; then "$@"
-  else ssh "${SSH_OPTS[@]}" "${SHIP_HOST[$ship]}" "$(printf '%q ' "$@")" 2>&1 | grep -v -e '^X11 forwarding' -e 'git-completion.bash'
+  else ssh "${SSH_OPTS[@]}" "${SHIP_HOST[$ship]}" "$(printf '%q ' "$@")" 2>&1 | { grep -v -e '^X11 forwarding' -e 'git-completion.bash' || true; }
     return "${PIPESTATUS[0]}"
   fi
 }
