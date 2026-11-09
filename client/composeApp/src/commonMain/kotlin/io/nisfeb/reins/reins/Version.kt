@@ -110,3 +110,19 @@ fun hostsDown(agents: List<AgentDesc>?): List<String> {
         else str("why")?.takeIf { it.isNotBlank() } ?: "${str("root") ?: "a project host"} is down (${str("ssh") ?: "?"})"
     }
 }
+
+/**
+ * What a machine's harness does with a Claude session beyond the plain
+ * protocol (`{"features":[...]}` on claude-code's meta, harness v0.2.63):
+ * "rollover", "stop-task", "rewind" and so on. Empty for an older harness,
+ * so the app offers none of them there: an old harness would pass a control
+ * turn on to the model as a message, or start a rollover as a plain session.
+ */
+fun harnessFeatures(agents: List<AgentDesc>?): Set<String> {
+    val meta = agents?.firstOrNull { it.id == "claude-code" }?.meta ?: return emptySet()
+    val arr = runCatching {
+        (kotlinx.serialization.json.Json.parseToJsonElement(meta) as? kotlinx.serialization.json.JsonObject)
+            ?.get("features") as? kotlinx.serialization.json.JsonArray
+    }.getOrNull() ?: return emptySet()
+    return arr.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { p -> p.isString }?.content }.toSet()
+}

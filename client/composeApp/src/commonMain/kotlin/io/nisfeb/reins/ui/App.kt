@@ -1312,6 +1312,8 @@ private fun SessionPane(
     // the options the ship stored work after a restart and from any
     // device; what this device kept at start is the fallback
     val info = resumeInfo(summaries.firstOrNull { it.sid == s.sid }, startInfo[s.sid])
+    // what the host's harness can do: an older one is offered no rollover or task stop
+    val hostFeatures = io.nisfeb.reins.reins.harnessFeatures(inventoryByShip[s.host])
     val deviceInfo by store.deviceInfo.collectAsState()
     // this session's machine's accounts, named by their logins
     val labelOf = LocalAccountLabel.current
@@ -1373,12 +1375,14 @@ private fun SessionPane(
         } else null,
         // a live Claude session can carry on in a fresh one; a long one is nudged to
         onRollover = if ((summary?.agentId ?: "claude-code") == "claude-code" && info != null &&
-            st?.status !in setOf("done", "failed", "killed")) {
+            "rollover" in hostFeatures && st?.status !in setOf("done", "failed", "killed")) {
             { rollover(s.sid, info.host, info.cwd, info.account, info.project, st?.model ?: info.model, st?.mode ?: info.mode) }
         } else null,
         longSession = io.nisfeb.reins.reins.isLongSession(summary?.events),
         // one background task stopped: a turn the harness takes itself, sent at once
-        onStopTask = { id -> store.sendTurn(s.sid, s.host, io.nisfeb.reins.reins.stopTaskText(id), now = true) },
+        onStopTask = if ("stop-task" in hostFeatures) {
+            { id -> store.sendTurn(s.sid, s.host, io.nisfeb.reins.reins.stopTaskText(id), now = true) }
+        } else null,
         // a live Claude session's files can go back to before a message: both
         // steps are turns the harness takes itself, sent at once
         onRewind = if ((summary?.agentId ?: "claude-code") == "claude-code" && st?.status !in setOf("done", "failed", "killed")) {

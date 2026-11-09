@@ -498,3 +498,23 @@ test('a restart of a task session by its conversation alone resumes in the workt
   assert.equal(started[2].cwd, r.main);
   await h.down();
 });
+
+test('a worktree being handed to a start counts as in hand until the start is placed', async () => {
+  const { TaskTrees } = await import('../src/task-worktrees.js');
+  const { mkdtempSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'reins-hand-'));
+  let release: () => void = () => {};
+  const gate = new Promise<void>(r => { release = r; });
+  // git answers only when let go, so the placement stays in flight
+  const run = async () => { await gate; throw new Error('not a repo'); };
+  const trees = new TaskTrees({ file: join(dir, 't.json'), run } as any);
+  const p = trees.place(join(dir, 'repo', 'sub'), '0v1.abcde.fghij', '~zod/0v1');
+  const hand = trees.inHand();
+  assert.ok(hand.some((h: string) => h === join(dir, 'repo-task-1abcdefg')), JSON.stringify(hand));
+  assert.ok(hand.some((h: string) => h === join(dir, 'repo', 'sub-task-1abcdefg')));
+  release();
+  await p;
+  assert.deepEqual(trees.inHand(), []);
+});

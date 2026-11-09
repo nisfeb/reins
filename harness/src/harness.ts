@@ -320,12 +320,15 @@ export class Harness {
       const driver = this.agentIndex.get(k.agentId);
       // a session that crashes the harness on resume, or never comes up, is
       // not tried forever: the ship marks it lost as before a restart
-      if (!driver || driver.type !== RESUMABLE || !k.claudeSession || this.sessions.has(key)
+      // one with no conversation yet has nothing to resume, unless it still
+      // holds a rollover's summary: that one starts afresh with it
+      const carried = typeof k.opts.carried === 'string' && k.opts.carried ? k.opts.carried : null;
+      if (!driver || driver.type !== RESUMABLE || (!k.claudeSession && !carried) || this.sessions.has(key)
           || (k.attempts ?? 0) >= MAX_RESUMES) {
         this.kept.remove(key);
         continue;
       }
-      const { preamble: _p, env: _e, ...opts } = k.opts;
+      const { preamble: _p, env: _e, carried: _c, ...opts } = k.opts;
       const note = RESUMED_NOTE + (k.inFlight ? INTERRUPTED_NOTE : '');
       this.kept.update(key, kk => { kk.inFlight = false; });
       const session = new DeferredSession(this.connected.then(async () => {
@@ -339,7 +342,8 @@ export class Harness {
           let s: DriverSession;
           try {
             s = driver.start(k.sid, k.agentId, k.cwd,
-              JSON.stringify({ ...opts, resume: k.claudeSession, ...(held ? { env: { FLEET_WHO: held.who } } : {}) }));
+              JSON.stringify({ ...opts, ...(k.claudeSession ? { resume: k.claudeSession } : {}),
+                ...(carried ? { preamble: carried } : {}), ...(held ? { env: { FLEET_WHO: held.who } } : {}) }));
           } catch (e) { abandon(); throw e; }
           queueMicrotask(() => s.events.emit('output', { content: JSON.stringify({ note }) }));
           if (held) this.releaseOnEnd(s, held.set, held.who);
@@ -411,8 +415,12 @@ export class Harness {
               ...this.roots, own: [HARNESS_DIR], lock: this.reclaimLock,
               // every live session but this one: where it works, and its
               // repo's worktrees when it began
-              sessions: () => [...this.sessions.values()].filter(l => l.cwd)
-                .map(l => ({ cwd: l.cwd!, before: l.worktreesAtStart, edited: l.session.checkpointDirs?.() })),
+              sessions: () => [
+                ...[...this.sessions.values()].filter(l => l.cwd)
+                  .map(l => ({ cwd: l.cwd!, before: l.worktreesAtStart, edited: l.session.checkpointDirs?.() })),
+                // a task worktree being handed to a session that is not in it yet
+                ...(this.taskTrees?.inHand() ?? []).map(cwd => ({ cwd })),
+              ],
               // checkpoints (reclaim.ts): the accounts whose backups may be
               // old enough to go, and the Claude sessions that are ours.
               // Every live Claude session is a kept one until it ends
@@ -473,7 +481,12 @@ export class Harness {
           // once: the key never reaches the kept opts, so a resume is plain
           const from = typeof opts.rolloverFrom === 'string' && driver.type === RESUMABLE ? opts.rolloverFrom : null;
           delete opts.rolloverFrom;
-          const carried: Promise<string> = from ? this.rollover(from, req.sid) : Promise.resolve('');
+          // the summary is kept with the session until its first message has
+          // carried it: the old session is gone by then, so a restart before
+          // that message must not lose it (see resumeKept)
+          const carried: Promise<string> = from
+            ? this.rollover(from, req.sid).then(s => { this.kept.update(key, k => { k.opts.carried = s; }); return s; })
+            : Promise.resolve('');
           // a task session's conversation restarted by its id alone (the
           // app's restart) is found only where it ran: its worktree
           const back = driver.type === RESUMABLE && opts.task === undefined && typeof opts.resume === 'string' && opts.resume
@@ -574,7 +587,8 @@ export class Harness {
             if (live.session.setModel) return live.session.setModel(model.model);
             return this.client.sendEvent({ type: 'output', sid: req.sid, content: NO_MODELS });
           }
-          this.kept.update(key, k => { k.inFlight = true; });
+          // a rollover's summary went with this message (the first): kept no longer
+          this.kept.update(key, k => { k.inFlight = true; delete k.opts.carried; });
           const opened = req.inject ? live.session.send(req.text, req.images, { inject: true })
             : live.session.send(req.text, req.images);
           if (opened !== false && live.turns && !live.turns.reports) { live.turns.open++; this.turnBusy(key, true); }

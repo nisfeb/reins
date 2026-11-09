@@ -130,13 +130,31 @@ export class TaskTrees {
   // with a note when it was a failure (not when no worktree is due).
   // [placed] runs before a sweep can, so the caller can mark it in use.
   place(cwd: string, id: unknown, sid: string, placed?: (p: Placed) => void): Promise<Placed> {
+    // from before git is asked until the session is in it, the worktree is
+    // spoken for: freeing space runs outside this queue and sees no session
+    // there yet, so it asks inHand() too
+    const tag = taskTag(id);
+    const want = tag && cwd ? this.pathsFor(cwd, tag) : [];
+    for (const w of want) this.hand.set(w, (this.hand.get(w) ?? 0) + 1);
+    const done = () => { for (const w of want) { const n = (this.hand.get(w) ?? 1) - 1; if (n > 0) this.hand.set(w, n); else this.hand.delete(w); } };
     return this.locked(async () => {
       let p: Placed;
       try { p = await this.make(cwd, id, sid); }
       catch (e) { p = { cwd, note: `no worktree for this task (${errLine(e)}); working in ${cwd}` }; }
       try { placed?.(p); } catch { /* the caller's own trouble */ }
       return p;
-    });
+    }).finally(done);
+  }
+  private hand = new Map<string, number>();
+  /** Task worktrees a start is being placed in right now. */
+  inHand(): string[] { return [...this.hand.keys()]; }
+  // where a task's worktree would be for a start in [cwd]: beside the
+  // directory and beside each of its parents (the repo's top is not known
+  // until git is asked, and the start may be in a subdirectory)
+  private pathsFor(cwd: string, tag: string): string[] {
+    const out: string[] = [];
+    for (let d = resolve(cwd), i = 0; i < 6 && dirname(d) !== d; d = dirname(d), i++) out.push(join(dirname(d), `${basename(d)}-task-${tag}`));
+    return out;
   }
 
   private async make(cwd: string, id: unknown, sid: string): Promise<Placed> {

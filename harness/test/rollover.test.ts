@@ -142,3 +142,51 @@ test('"/stop-task <id>" stops that task and opens no turn', async () => {
     assert.deepEqual(started[0].sent, []);
   } finally { await h.harness.stop(); await h.ship.close(); }
 });
+
+test('a rollover\'s summary is kept until the first message has carried it, and a restart before then starts with it', async () => {
+  // sessions here name no conversation until told to, as before a first message
+  const started: any[] = [];
+  const d: Driver = {
+    type: 'claude-code', reportsTurns: true,
+    discover: async () => [{ id: 'claude-code', type: 'claude-code', name: 'Claude', meta: '{}' }],
+    start: (sid: any, _a: any, cwd: string, opts: string) => {
+      const s = talker(['<handoff>THE SUMMARY</handoff>']);
+      Object.assign(s, { sid, cwd, opts: JSON.parse(opts) });
+      started.push(s);
+      queueMicrotask(() => {
+        s.events.emit('status', { status: 'running', detail: '' });
+        if (sid.key === '0va') s.events.emit('output', { content: JSON.stringify({ claudeSession: 'cs-old' }) });
+      });
+      return s;
+    },
+  } as any;
+  const h = await up(d);
+  h.ship.sendReq('r1', { action: 'start', sid: A, agentId: 'claude-code', cwd: '/w/p', opts: '{}' });
+  await sleep(80);
+  h.ship.sendReq('r2', { action: 'start', sid: B, agentId: 'claude-code', cwd: '/w/p', opts: JSON.stringify({ model: 'm', rolloverFrom: '~zod/0va' }) });
+  await sleep(150);
+  const kept = () => JSON.parse(readFileSync(h.file, 'utf8')).sessions;
+  assert.deepEqual(kept().map((k: any) => k.sid.key), ['0vb']);
+  assert.match(kept()[0].opts.carried, /THE SUMMARY/);
+  assert.equal(kept()[0].claudeSession, undefined);
+  // the harness dies before any message: the state file stays as it was
+  const saved = readFileSync(h.file);
+  await h.harness.stop(); await h.ship.close();
+  (await import('node:fs')).writeFileSync(h.file, saved);
+  const ship2 = new FakeShip(); await ship2.listen();
+  const again = new Harness(ship2.sockPath, [d], { reconnectMs: 50, stateFile: h.file } as any);
+  await again.start();
+  await sleep(250);
+  try {
+    const back = started.at(-1);
+    assert.equal(back.sid.key, '0vb');
+    assert.match(back.opts.preamble, /THE SUMMARY/);
+    assert.equal(back.opts.resume, undefined);
+    assert.equal(back.opts.carried, undefined);
+    assert.equal(back.opts.model, 'm');
+    // its first message takes the summary along: no longer kept
+    ship2.sendReq('r3', { action: 'send', sid: B, text: 'hello', images: [] });
+    await sleep(80);
+    assert.equal(kept()[0].opts.carried, undefined);
+  } finally { await again.stop(); await ship2.close(); }
+});

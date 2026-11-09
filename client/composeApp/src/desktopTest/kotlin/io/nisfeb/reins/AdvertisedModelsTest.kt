@@ -40,4 +40,13 @@ class AdvertisedModelsTest {
         assertEquals(emptyList(), hostsDown(claude("""{"accounts":["a"]}""")))
         assertEquals(emptyList(), hostsDown(null))
     }
+
+    @Test
+    fun readsWhatTheHarnessCanDo() {
+        val f = io.nisfeb.reins.reins.harnessFeatures(claude("""{"features":["rollover","stop-task",3,"rewind"]}"""))
+        assertEquals(setOf("rollover", "stop-task", "rewind"), f)
+        // an older harness lists none, so nothing new is offered there
+        assertEquals(emptySet(), io.nisfeb.reins.reins.harnessFeatures(claude("""{"accounts":["a"]}""")))
+        assertEquals(emptySet(), io.nisfeb.reins.reins.harnessFeatures(null))
+    }
 }

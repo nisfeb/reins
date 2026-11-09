@@ -888,9 +888,12 @@ class ReinsStore(
             // as the file stands; with some too old, it is written again
             outboxSaved = if (read.expired > 0) null else outboxToSave(_turnSends.value)
             scope.launch { _turnSends.collect { withContext(outboxIo) { saveOutbox(file) } } }
-            if (back.isNotEmpty()) kickOutbox()
+            // sent from the init at the end of the class: the worker reads
+            // state declared below this block, not set yet at this point
+            outboxRestored = back.isNotEmpty()
         }
     }
+    private var outboxRestored = false
 
     /**
      * Whether a send that may have landed did: the ship's queue has its
@@ -1911,6 +1914,9 @@ class ReinsStore(
         // how long one transcript chunk may wait for its ack
         const val CHUNK_MS = 60_000L
     }
+
+    // last, so every property above is set before the outbox worker reads any
+    init { if (outboxRestored) kickOutbox() }
 }
 
 /**

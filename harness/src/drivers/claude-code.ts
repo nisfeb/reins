@@ -20,6 +20,8 @@ import { hostHandlers, hostTools, isJobId, jobOver } from '../host-tools.js';
 
 type QueryFn = typeof query;
 
+// start opts and control turns this harness understands (see the meta)
+export const CLAUDE_FEATURES = ['rollover', 'stop-task', 'rewind', 'host-jobs', 'task-worktrees'];
 const PERMISSION_TIMEOUT_MS = 10 * 60 * 1000;
 // a resumed session under a project host waits this long for its mount
 const HOST_WAIT_MS = 10 * 60 * 1000;
@@ -1006,6 +1008,9 @@ export class ClaudeCodeDriver implements Driver {
     // and the models it offers, so a new one needs no app release
     return Promise.resolve([{ id: 'claude-code', type: 'claude-code', name: 'Claude Code',
       meta: JSON.stringify({ accounts: this.accounts.map(a => a.id), models: this.models,
+        // what this harness does with a Claude session beyond the plain
+        // protocol, so a newer app offers only what will work here
+        features: CLAUDE_FEATURES,
         // the project hosts and whether each mount answers, for the app
         ...(this.hosts.length ? { hosts: this.hosts.map(h => ({ root: h.root, ssh: h.ssh,
           ...(this.hostState.has(h.root) ? { up: this.hostState.get(h.root) === '', ...(this.hostState.get(h.root) ? { why: this.hostState.get(h.root) } : {}) } : {}) })) } : {}),

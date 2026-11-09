@@ -127,10 +127,10 @@ test('the claude-code descriptor carries the caps snapshot', async () => {
   clock = new Date(2026, 9, 13, 10, 0, 0);
   const t = new CapTracker({ perDayUsd: 5 }, file(), now);
   const [desc] = await new ClaudeCodeDriver([{ id: 'a', configDir: '/c' }], (() => {}) as any, t).discover();
-  const { models: _m, ...meta } = JSON.parse(desc.meta);
+  const { models: _m, features: _f, ...meta } = JSON.parse(desc.meta);
   assert.deepEqual(meta, { accounts: ['a'], caps: { perDayUsd: 5, todayUsd: 0, todayTokens: 0, day: '2026-10-13' } });
   const [plain] = await new ClaudeCodeDriver([{ id: 'a', configDir: '/c' }]).discover();
-  const { models: _p, ...plainMeta } = JSON.parse(plain.meta);
+  const { models: _p, features: _g, ...plainMeta } = JSON.parse(plain.meta);
   assert.deepEqual(plainMeta, { accounts: ['a'] });
 });
 
