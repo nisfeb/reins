@@ -790,7 +790,10 @@ export class Harness {
   // that frees one happens outside any session
   private sweepTaskTrees(): void {
     if (!this.taskTrees || this.stopping) return;
-    void this.taskTrees.sweep(() => [...this.sessions.values()].flatMap(l => (l.cwd ? [l.cwd] : [])))
+    // in use: where a live session works, and where one edited files it can
+    // still rewind (its checkpoints restore into the worktree)
+    void this.taskTrees.sweep(() => [...this.sessions.values()].flatMap(l =>
+      [...(l.cwd ? [l.cwd] : []), ...(l.session.checkpointDirs?.() ?? [])]))
       .then(gone => { if (gone.length) this.reporter.projectsSoon(); })
       .catch(e => console.error(`[harness] task worktrees: ${e}`));
   }
