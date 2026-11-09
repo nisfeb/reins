@@ -12,6 +12,9 @@ import type { Running } from './subagents.js';
 //                                                     and a "turn …" status ends it)
 //   'no-turn'            ()                           a send opened no turn after all
 //                                                     (a DeferredSession's queued send)
+//   'checkpoint-dirs'    ({ dirs })                   where its checkpointed files are
+//   'rewind-note'        ({ note })                   what its next message must tell
+//                                                     the model of a rewind ('' once told)
 //   exit semantics: after a terminal status (done/failed/killed) the session
 //   emits nothing further and the harness drops it from the live map.
 //   Drivers must not emit events before start() returns — defer initial
@@ -36,6 +39,13 @@ export interface DriverSession {
   overrideCap?(): void;
   // its subagents and background tasks still running; absent when the agent has none
   tasks?(): Running[];
+  // restore the files its tools changed to their state before the user
+  // message [id] (a checkpoint's id), or with confirm false only say what
+  // that would change; absent when the agent keeps no checkpoints
+  rewind?(id: string, confirm: boolean): void;
+  // the directories of the files its checkpoints cover: what a cleanup
+  // must leave alone while the session lives; absent when it keeps none
+  checkpointDirs?(): string[];
   readonly events: EventEmitter;
 }
 
@@ -110,6 +120,28 @@ export function stopTaskCommand(text: string): string | null {
   const m = /^\/stop-task\s+([\w-]{1,80})$/.exec(text.trim());
   return m ? m[1] : null;
 }
+// "/rewind <checkpoint id>" asks what rewinding the session's files to
+// before that user message would change; with " confirm" after it, does
+// it. Both are turns the harness takes itself and open no turn of the
+// model's. A bare "/rewind" is not one (the CLI has a command of its own).
+const REWIND = /^\/rewind\s+([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(\s+confirm)?$/i;
+export function rewindCommand(text: string): { id: string; confirm: boolean } | null {
+  const m = REWIND.exec(text.trim());
+  return m ? { id: m[1].toLowerCase(), confirm: m[2] !== undefined } : null;
+}
+export const NO_REWIND = JSON.stringify({ text: 'this agent keeps no file checkpoints' });
+
+// What ties a checkpoint to the user turn it precedes: the ship logs the
+// turn's text itself, and the checkpoint carries this of the same text
+// (trimmed): FNV-1a, 32 bits, over its UTF-16 units, as eight hex digits.
+// The app computes the same (Rewind.kt).
+export function turnHash(text: string): string {
+  const t = text.trim();
+  let h = 0x811c9dc5;
+  for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 0x01000193) >>> 0;
+  return h.toString(16).padStart(8, '0');
+}
+
 export function modelCommand(text: string): { model: string } | { note: string } | null {
   const m = /^\/model\s+(\S+)$/.exec(text.trim());
   if (!m) return null;

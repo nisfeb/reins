@@ -1,13 +1,19 @@
 // Free up space: the reclaim pseudo-agent. A session started with it lists
 // what this machine could delete and lose nothing ({"action":"scan"}), or
 // deletes the listed things the client names ({"action":"clean","ids":[..]}).
-// Three kinds, each kept when in doubt:
+// Four kinds, each kept when in doubt:
 //   worktree     a linked git worktree of a repo under projectRoots: clean,
 //                its commits on the main checkout, nobody working in it
 //   rust-target  a cargo target directory (CACHEDIR.TAG inside, Cargo.toml
 //                beside it) not built for days, its checkout not in use
 //   tmp          an old plain file or directory of ours at the top of the
 //                OS temp dir that no process has open
+//   checkpoints  a Claude session's file backups (what a rewind restores
+//                from), <configDir>/file-history/<session id>, when the
+//                session is none of ours and it and its transcript have
+//                not been written for 30 days
+// Nothing goes that a live session could still rewind files in, nor
+// anything that holds an account's config directory.
 // A clean scans again first and removes only what that scan still lists.
 // Programs run with no shell and a timeout. Project host roots are remote
 // mounts: nothing under one is read. Symlinks are never followed.
@@ -24,7 +30,7 @@ import { listWorktrees, unsafeToRemove, type Worktree } from './worktrees.js';
 export const RECLAIM_AGENT = 'reclaim';
 export const RECLAIM_DESCRIPTOR = { id: RECLAIM_AGENT, type: RECLAIM_AGENT, name: 'Free up space', meta: '{}' };
 
-export type ReclaimKind = 'worktree' | 'rust-target' | 'tmp';
+export type ReclaimKind = 'worktree' | 'rust-target' | 'tmp' | 'checkpoints';
 export interface ReclaimItem { id: string; kind: ReclaimKind; path: string; bytes: number; why: string }
 export interface Kept { path: string; why: string }
 export interface ReclaimScan { items: ReclaimItem[]; totalBytes: number; kept: Kept[] }
@@ -40,8 +46,15 @@ export interface ReclaimDeps {
   tmp?: string;                    // the temp dir (default os.tmpdir())
   run?: Run;
   procs?: () => ProcUse | null;    // null: cannot tell, so nothing is listed
-  // live reins sessions: their cwd and their repo's worktrees at their start
-  sessions?: () => Array<{ cwd: string; before?: Set<string> }>;
+  // live reins sessions: their cwd, their repo's worktrees at their start,
+  // and the directories of the files their checkpoints cover
+  sessions?: () => Array<{ cwd: string; before?: Set<string>; edited?: string[] }>;
+  // the Claude accounts: their config dirs hold the checkpoints' backups
+  accounts?: Array<{ id: string; configDir: string }>;
+  // the Claude session ids of every live or kept session of this harness;
+  // absent: cannot tell which are ours, so no checkpoints are listed
+  claudeSessions?: () => string[];
+  checkpointAgeMs?: number;        // how long unwritten before checkpoints count
   own?: string[];                  // where the harness itself runs from
   now?: () => number;
   uid?: number;
@@ -51,6 +64,10 @@ export interface ReclaimDeps {
 
 const DAY = 86_400_000;
 const MIN_AGE_MS = 3 * DAY;
+// a session started outside reins (the CLI in a terminal) shares the
+// config dirs and is never "ours": only its age says it is over
+const CHECKPOINT_AGE_MS = 30 * DAY;
+const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DEPTH = 4;                   // how far under a root targets and repos are looked for
 const MAX_DIRS = 20_000;           // directories one scan walks at most
 const MAX_PEEK = 2_000;            // entries looked at inside one candidate
@@ -61,7 +78,7 @@ const MAX_ITEMS = 200;             // things one scan offers at most
 
 const inside = (p: string, root: string) => p === root || p.startsWith(root + sep);
 const idOf = (kind: ReclaimKind, path: string) => `${kind}:${path}`;
-const KINDS: ReclaimKind[] = ['worktree', 'rust-target', 'tmp'];
+const KINDS: ReclaimKind[] = ['worktree', 'rust-target', 'tmp', 'checkpoints'];
 // the path an id names, whatever its kind
 const pathOf = (id: string) => { const i = id.indexOf(':'); return i < 0 ? id : id.slice(i + 1); };
 const days = (ms: number) => { const d = Math.floor(ms / DAY); return `${d} day${d === 1 ? '' : 's'}`; };
@@ -91,7 +108,8 @@ interface Found extends ReclaimItem { main?: string; branch?: string; uid?: numb
 
 interface Ctx {
   d: ReclaimDeps; run: Run; use: ProcUse; now: number; minAge: number;
-  hostRoots: string[]; sessions: Array<{ cwd: string; before?: Set<string> }>; own: string[];
+  hostRoots: string[]; sessions: Array<{ cwd: string; before?: Set<string>; edited?: string[] }>; own: string[];
+  configDirs: string[];
   items: Found[]; kept: Kept[];
 }
 
@@ -101,6 +119,9 @@ const lst = (p: string): Promise<Stats | null> => lstat(p).catch(() => null);
 function inUse(c: Ctx, dir: string, what = 'it'): string | null {
   if (c.own.some(o => inside(o, dir))) return `the harness runs from ${what}`;
   if (c.sessions.some(s => inside(s.cwd, dir))) return `a session works in ${what}`;
+  // a rewind restores files where they were, from backups in the config dir
+  if (c.sessions.some(s => (s.edited ?? []).some(e => inside(e, dir)))) return `a live session can rewind files in ${what}`;
+  if (c.configDirs.some(d => inside(d, dir))) return `a Claude account's files are in ${what}`;
   if (c.use.cwds.some(p => inside(p, dir))) return `a process works in ${what}`;
   if (c.use.files.some(p => inside(p, dir))) return `a process has files open in ${what}`;
   return null;
@@ -227,6 +248,73 @@ async function scanTmp(c: Ctx, tmp: string): Promise<void> {
   }
 }
 
+// Checkpoint backups: one directory a Claude session, under each
+// account's <configDir>/file-history. One goes when the session is not a
+// live or kept one of this harness and neither the directory nor the
+// session's transcript (<configDir>/projects/*/<id>.jsonl) was written
+// for checkpointAgeMs. Only real directories of ours with a session id's
+// name, under real directories: a symlink anywhere is left as it is.
+async function scanCheckpoints(c: Ctx): Promise<void> {
+  const ours = c.d.claudeSessions?.();
+  const uid = c.d.uid ?? process.getuid?.();
+  if (!ours || uid === undefined) return;
+  const live = new Set(ours.map(s => s.toLowerCase()));
+  const minAge = c.d.checkpointAgeMs ?? CHECKPOINT_AGE_MS;
+  const seen = new Set<string>();
+  for (const a of c.d.accounts ?? []) {
+    const dir = join(resolve(a.configDir), 'file-history');
+    if (seen.has(dir) || c.hostRoots.some(h => inside(dir, h) || inside(h, dir))) continue;
+    seen.add(dir);
+    if (!(await lst(dir))?.isDirectory()) continue;
+    let names: string[];
+    try { names = await readdir(dir); } catch { continue; }
+    const ids = names.filter(n => SESSION_ID.test(n));
+    const written = await transcriptTimes(join(resolve(a.configDir), 'projects'), new Set(ids));
+    for (const id of ids) {
+      const p = join(dir, id);
+      const keep = (why: string) => { c.kept.push({ path: p, why }); };
+      const st = await lst(p);
+      if (!st) continue;
+      if (!st.isDirectory()) { keep('not a plain directory'); continue; }
+      if (st.uid !== uid) { keep('not ours'); continue; }
+      if (live.has(id.toLowerCase())) { keep('its session is live or kept here'); continue; }
+      if (written === null) { keep('its transcripts cannot be read'); continue; }
+      const age = c.now - Math.max(await newest(p, st), written.get(id) ?? 0);
+      if (!(age >= minAge)) { keep(`its session was written in the last ${days(minAge)}`); continue; }
+      const used = inUse(c, p);
+      if (used) { keep(used); continue; }
+      c.items.push({ id: idOf('checkpoints', p), kind: 'checkpoints', path: p, bytes: 0, uid, dir: true,
+        why: `file checkpoints of a Claude session (${a.id}) not written for ${days(age)}` });
+    }
+  }
+}
+
+// when each of [ids]' transcripts under [projects] was last written (the
+// newest, for an id in several projects); an id with none is absent. null
+// when a project directory cannot be read, so nothing is known to be old.
+// A transcript that is not a plain file counts as written now.
+async function transcriptTimes(projects: string, ids: Set<string>): Promise<Map<string, number> | null> {
+  const out = new Map<string, number>();
+  const top = await lst(projects);
+  if (!top) return out;
+  if (!top.isDirectory()) return null;
+  let ents;
+  try { ents = await readdir(projects, { withFileTypes: true }); } catch { return null; }
+  for (const e of ents) {
+    if (!e.isDirectory()) continue;
+    let names: string[];
+    try { names = await readdir(join(projects, e.name)); } catch { return null; }
+    for (const n of names) {
+      const id = n.endsWith('.jsonl') ? n.slice(0, -6) : '';
+      if (!ids.has(id)) continue;
+      const st = await lst(join(projects, e.name, n));
+      if (!st) continue;
+      out.set(id, Math.max(out.get(id) ?? 0, st.isFile() ? st.mtimeMs : Infinity));
+    }
+  }
+  return out;
+}
+
 // a .git in [dir] or one level down: a checkout somebody parked in the
 // temp dir may hold work that is nowhere else. true when it cannot be read.
 async function holdsGit(dir: string): Promise<boolean> {
@@ -253,6 +341,7 @@ async function find(d: ReclaimDeps): Promise<{ items: Found[]; kept: Kept[] }> {
   const c: Ctx = {
     d, run: d.run ?? runFile, use, now: (d.now ?? Date.now)(), minAge: d.minAgeMs ?? MIN_AGE_MS,
     hostRoots: (d.hostRoots ?? []).map(h => resolve(h)), sessions: d.sessions?.() ?? [], own: d.own ?? [],
+    configDirs: (d.accounts ?? []).map(a => resolve(a.configDir)),
     items: [], kept: [],
   };
   const repos: string[] = [], targets: string[] = [];
@@ -266,6 +355,7 @@ async function find(d: ReclaimDeps): Promise<{ items: Found[]; kept: Kept[] }> {
   await scanWorktrees(c, repos);
   await scanTargets(c, targets);
   await scanTmp(c, resolve(d.tmp ?? tmpdir()));
+  await scanCheckpoints(c);
   // a target inside a worktree that goes anyway is counted with it
   const trees = c.items.filter(i => i.kind === 'worktree').map(i => i.path);
   const items = c.items.filter(i => i.kind === 'worktree' || !trees.some(t => inside(i.path, t)));
@@ -323,7 +413,9 @@ async function remove(it: Found, d: ReclaimDeps, run: Run): Promise<string | nul
   if (use === null) return 'cannot tell what is in use';
   const dir = it.checkout ?? it.path;
   if (use.cwds.some(p => inside(p, dir)) || use.files.some(p => inside(p, dir))) return 'a process began using it';
-  if ((d.sessions?.() ?? []).some(s => inside(s.cwd, dir))) return 'a session began working in it';
+  const sessions = d.sessions?.() ?? [];
+  if (sessions.some(s => inside(s.cwd, dir))) return 'a session began working in it';
+  if (sessions.some(s => (s.edited ?? []).some(e => inside(e, dir)))) return 'a live session can rewind files in it';
   const st = await lst(it.path);
   if (!st) return 'already gone';
   if (it.kind === 'worktree') {
@@ -333,7 +425,14 @@ async function remove(it: Found, d: ReclaimDeps, run: Run): Promise<string | nul
     if (it.branch) { try { await hardGit(it.main!, ['branch', '-d', it.branch], { timeout: 30_000 }, run); } catch { /* kept */ } }
     return null;
   }
-  if (it.kind === 'rust-target') {
+  if (it.kind === 'checkpoints') {
+    // exactly a session's directory under a real file-history, still not
+    // ours: a session resumed since the scan began is live again
+    if (!st.isDirectory() || st.uid !== it.uid || !SESSION_ID.test(basename(it.path))
+        || basename(dirname(it.path)) !== 'file-history' || !(await lst(dirname(it.path)))?.isDirectory()) return 'it changed since the scan';
+    const ours = d.claudeSessions?.();
+    if (!ours || ours.some(s => s.toLowerCase() === basename(it.path).toLowerCase())) return 'its session is live or kept here';
+  } else if (it.kind === 'rust-target') {
     if (!st.isDirectory() || !(await lst(join(it.path, 'CACHEDIR.TAG')))?.isFile()) return 'no longer a cargo target directory';
   } else if ((it.dir ? !st.isDirectory() : !st.isFile()) || st.uid !== it.uid) {
     return 'it changed since the scan';

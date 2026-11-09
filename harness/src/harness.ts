@@ -2,7 +2,7 @@
 // back to the ship. Driver-agnostic; protocol knowledge lives in envelope.ts.
 import { SHELL_AGENT, SHELL_PROTOCOL, refusedShell } from './drivers/shell.js';
 import { LickClient } from './lick-client.js';
-import { sidKey, NO_MODES, NO_MODELS, NO_CAP, modelCommand, stopTaskCommand, type Driver, type DriverSession } from './driver.js';
+import { sidKey, NO_MODES, NO_MODELS, NO_CAP, NO_REWIND, modelCommand, rewindCommand, stopTaskCommand, type Driver, type DriverSession } from './driver.js';
 import { Reporter, type RateLimitInfo } from './reporter.js';
 import { sessionGitState, gitHeadSha, type Run } from './reports.js';
 import { listWorktrees, reapWorktrees } from './worktrees.js';
@@ -402,7 +402,12 @@ export class Harness {
               // every live session but this one: where it works, and its
               // repo's worktrees when it began
               sessions: () => [...this.sessions.values()].filter(l => l.cwd)
-                .map(l => ({ cwd: l.cwd!, before: l.worktreesAtStart })),
+                .map(l => ({ cwd: l.cwd!, before: l.worktreesAtStart, edited: l.session.checkpointDirs?.() })),
+              // checkpoints (reclaim.ts): the accounts whose backups may be
+              // old enough to go, and the Claude sessions that are ours.
+              // Every live Claude session is a kept one until it ends
+              accounts: this.accounts,
+              claudeSessions: () => this.kept.all().flatMap(k => (k.claudeSession ? [k.claudeSession] : [])),
               ...this.reclaim,
             });
             this.sessions.set(key, { sid: req.sid, session });
@@ -517,6 +522,13 @@ export class Harness {
           // "/stop-task <id>": one background task stopped, no turn opened
           const task = req.images.length ? null : stopTaskCommand(req.text);
           if (task) return live.session.stopTask?.(task);
+          // "/rewind <checkpoint> [confirm]": its files back to before a
+          // message of the user's (or what that would change), no turn opened
+          const rewind = req.images.length ? null : rewindCommand(req.text);
+          if (rewind) {
+            if (live.session.rewind) return live.session.rewind(rewind.id, rewind.confirm);
+            return this.client.sendEvent({ type: 'output', sid: req.sid, content: NO_REWIND });
+          }
           if (model && 'note' in model) return this.client.sendEvent({ type: 'output', sid: req.sid, content: model.note });
           if (model) {
             if (live.session.setModel) return live.session.setModel(model.model);
@@ -728,7 +740,8 @@ export class Harness {
     const busy = others.map(l => l.cwd!);
     void reapWorktrees(live.cwd, live.worktreesAtStart, {
       run: this.worktrees.run, busy, cwds: this.worktrees.cwds, say: l => console.log(`[harness] ${l}`),
-      others: others.map(l => ({ cwd: l.cwd!, before: l.worktreesAtStart })),
+      others: others.map(l => ({ cwd: l.cwd!, before: l.worktreesAtStart, edited: l.session.checkpointDirs?.() })),
+      protect: this.accounts.map(a => a.configDir),
     }).catch(() => {});
   }
 
@@ -751,6 +764,12 @@ export class Harness {
     session.events.on('no-turn', () => this.closeTurn(key));
     // remote jobs a session watches (hosts.ts), kept so a resume watches on
     session.events.on('host-jobs', ({ ids }: { ids: string[] }) => this.kept.update(key, k => { k.opts.hostJobs = ids; }));
+    // where a session's checkpointed files are, and a rewind its model has
+    // not been told of: kept, so a resumed session guards and tells on
+    session.events.on('checkpoint-dirs', ({ dirs }: { dirs: string[] }) => this.kept.update(key, k => { k.opts.checkpointDirs = dirs; }));
+    session.events.on('rewind-note', ({ note }: { note: string }) => this.kept.update(key, k => {
+      if (note) k.opts.rewindNote = note; else delete k.opts.rewindNote;
+    }));
     for (const e of ['output', 'permission-request', 'usage'] as const) session.events.on(e, () => this.stir(key));
     session.events.on('output', ({ content }: { content: string }) => {
       this.client.sendEvent({ type: 'output', sid, content });
@@ -821,6 +840,8 @@ export class Harness {
     else if (typeof o.mode === 'string') this.kept.update(key, k => { k.opts.permissionMode = o.mode; });
     else if (typeof o.model === 'string') this.kept.update(key, k => { k.opts.model = o.model; });
     else if (typeof o.effort === 'string') this.kept.update(key, k => { k.opts.effort = o.effort; });
+    // a resumed session counts its checkpoints on from here
+    else if (Number.isInteger(o.checkpoint?.n)) this.kept.update(key, k => { k.opts.checkpoints = o.checkpoint.n; });
   }
 
   // A graceful stop (SIGTERM, a harness update): kept Claude sessions are

@@ -1,7 +1,7 @@
 // A session whose real driver session arrives later (after fleet setup).
 // Calls made before then are replayed in order.
 import { EventEmitter } from 'node:events';
-import { NO_MODES, NO_MODELS, NO_CAP, type DriverSession } from './driver.js';
+import { NO_MODES, NO_MODELS, NO_CAP, NO_REWIND, type DriverSession } from './driver.js';
 import type { Image } from './envelope.js';
 import type { Running } from './subagents.js';
 
@@ -9,7 +9,7 @@ import type { Running } from './subagents.js';
 // claim) when the session is killed first and never made
 export type Maker = (() => DriverSession) & { abandon?: () => void };
 
-const EVENTS = ['output', 'permission-request', 'status', 'usage', 'turn', 'no-turn', 'host-jobs'] as const;
+const EVENTS = ['output', 'permission-request', 'status', 'usage', 'turn', 'no-turn', 'host-jobs', 'checkpoint-dirs', 'rewind-note'] as const;
 
 export class DeferredSession implements DriverSession {
   readonly events = new EventEmitter();
@@ -52,7 +52,11 @@ export class DeferredSession implements DriverSession {
   overrideCap(): void {
     this.call(s => s.overrideCap ? s.overrideCap() : this.events.emit('output', { content: NO_CAP }));
   }
+  rewind(id: string, confirm: boolean): void {
+    this.call(s => s.rewind ? s.rewind(id, confirm) : this.events.emit('output', { content: NO_REWIND }));
+  }
   tasks(): Running[] { return this.real?.tasks?.() ?? []; }
+  checkpointDirs(): string[] { return this.real?.checkpointDirs?.() ?? []; }
   kill(): void {
     if (this.real) this.real.kill();
     else { this.killed = true; this.queue = []; this.events.emit('status', { status: 'killed', detail: '' }); }

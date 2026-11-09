@@ -75,9 +75,13 @@ export interface ReapDeps {
   run?: Run;
   cwds?: () => string[] | null;   // where processes work now
   busy?: string[];                // other live sessions' cwds
-  // other live sessions: their cwd and their repo's worktrees at their
-  // start (undefined while not known)
-  others?: Array<{ cwd: string; before?: Set<string> }>;
+  // other live sessions: their cwd, their repo's worktrees at their
+  // start (undefined while not known), and the directories of the files
+  // their checkpoints cover (a rewind restores into them)
+  others?: Array<{ cwd: string; before?: Set<string>; edited?: string[] }>;
+  // directories that must outlive any worktree: the Claude accounts'
+  // config dirs, where the checkpoints' backups are kept
+  protect?: string[];
   say?: (line: string) => void;
 }
 
@@ -115,6 +119,8 @@ export async function reapWorktrees(cwd: string, before: Set<string>, d: ReapDep
   async function keep(w: Worktree): Promise<string | null> {
     if (inside(cwd, w.path) || (d.busy ?? []).some(c => inside(c, w.path))) return 'a session works in it';
     if (cwds!.some(c => inside(c, w.path))) return 'a process works in it';
+    if ((d.protect ?? []).some(p => inside(p, w.path))) return 'a Claude account\'s files are in it';
+    if ((d.others ?? []).some(o => (o.edited ?? []).some(e => inside(e, w.path)))) return 'a live session can rewind files in it';
     if (peers.some(o => !o.before?.has(w.path))) return 'another session may have made it';
     return unsafeToRemove(run, w, main);
   }

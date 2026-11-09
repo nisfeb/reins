@@ -171,23 +171,55 @@ At `warnPct` and at 100% of each cap, the session logs a note once. A daily cap'
 
 ## Kept sessions
 
-Claude Code sessions survive a harness restart. Each running one is kept in `harness-sessions.json` beside the config. The file is mode 600 and is rewritten through a temp file and rename on every change, so a crash leaves it current. It holds each session's sid, agent, cwd, start opts with the current mode and model, the SDK session id, whether a turn was running, and any fleet claim it holds. An older harness used `sessions.json`. Its entries are read once when `harness-sessions.json` is missing, and it is never written.
+Claude Code sessions survive a harness restart. Each running one is kept in `harness-sessions.json` beside the config. The file is mode 600 and is rewritten through a temp file and rename on every change, so a crash leaves it current. It holds each session's sid, agent, cwd, start opts with the current mode and model, the SDK session id, whether a turn was running, any fleet claim it holds, and what its checkpoints need (see "Checkpoints and rewind"). An older harness used `sessions.json`. Its entries are read once when `harness-sessions.json` is missing, and it is never written.
 
 A graceful stop (SIGTERM, or the update agent) ends those sessions without a terminal status. On start the harness lists them as live in its hello, so the ship keeps them running. It then restarts each under the same sid with the SDK's `resume` and logs `{"note":"resumed after harness restart"}`. The note adds that the last turn was interrupted when one was. No prompt is sent. A fleet set keeps its claim, re-taken if free and never reset. A pending permission request is lost, and the SDK asks again at the next tool use. A session that has not produced a turn's output after three resumes is dropped, and the ship marks it lost. An end from the ship drops a kept session at once.
 
 ## Worktree cleanup
 
-Agents make git worktrees and never remove them. Claude Code makes its own under `.claude/worktrees`, and an agent may run `git worktree add` anywhere. Each holds a full build. When a session is ended on purpose, the harness removes the worktrees of its repo that were made while it ran, if nothing would be lost. A worktree is removed only when it is clean, its commits are already on the main worktree's HEAD, and no process is working in it. A worktree that another live session of the same repo could have made is left alone. The harness records the repo's worktrees at a session's start, and a kept session keeps that record across a restart.
+Agents make git worktrees and never remove them. Claude Code makes its own under `.claude/worktrees`, and an agent may run `git worktree add` anywhere. Each holds a full build. When a session is ended on purpose, the harness removes the worktrees of its repo that were made while it ran, if nothing would be lost. A worktree is removed only when it is clean, its commits are already on the main worktree's HEAD, and no process is working in it. A worktree that another live session of the same repo could have made is left alone, and so is one that holds a file another live session could rewind. The harness records the repo's worktrees at a session's start, and a kept session keeps that record across a restart.
+
+## Checkpoints and rewind
+
+Every Claude session runs with the SDK's file checkpointing on. The CLI backs up each file before one of its edit tools (Write, Edit, MultiEdit, NotebookEdit) changes it, and can put those files back as they were before any user message.
+
+For each user message the session takes, it sends a `{"checkpoint":{"id","n","h"}}` output. `id` is the message's uuid, which the harness sets itself and the CLI says back when it takes the message (`--replay-user-messages`). `n` counts the session's checkpoints, across restarts. `h` ties the checkpoint to the user turn the ship logged: it is FNV-1a (32 bits, eight hex digits) over the UTF-16 units of the trimmed text the user sent, before any preamble the harness adds. A turn the harness takes itself, or refuses over a cost cap, gets no checkpoint.
+
+A rewind is two turns that the harness takes itself. Neither opens a turn of the model's.
+
+- `/rewind <id>` is a dry run. It sends `{"rewind":{"id","preview":{"canRewind","filesChanged":[...],"files":N,"insertions":N,"deletions":N,"error"?}}}`. `filesChanged` names at most 50 files, and `files` counts them all.
+- `/rewind <id> confirm` restores the files. It sends `{"rewound":{"id","n"?,"files":N,"filesChanged":[...],"insertions":N,"deletions":N,"skippedLinks"?}}`, where `filesChanged` names at most 10, or `{"rewound":{"id","error"}}`. A note line says the same to the user.
+
+Both are refused while a turn or a background task of the session is running, since its tools would race the restore. No turn starts until a rewind is over. A bare `/rewind` is not a control turn and goes to the CLI as before.
+
+What a rewind restores, and what it does not:
+
+- It restores the files the session's own edit tools changed since the checkpoint. A file made since then is removed, and a file deleted by an edit tool comes back.
+- It does not undo what a shell command did. Files written by Bash, a build, `git checkout` or a formatter are not tracked.
+- It does not touch git: commits, branches and the index stay as they are.
+- It does not rewind the conversation. The model still remembers its later work, so the harness puts a `[reins]` line ahead of the next message it gets. The line says which message the files went back to and names up to 10 of the restored paths. A restart before that message keeps the line.
+- A tracked path that has become a symlink, or whose directory has moved, is left alone and counted in `skippedLinks`.
+
+The backups live under the account's config directory, in `<configDir>/file-history/<SDK session id>/`, one file for each version of each tracked file. The transcript holds the index. They are not in the project, the worktree or the temp directory, so no cleanup of those removes a backup. A resumed session can still rewind to a checkpoint from before the restart. A session handed off to another account or machine cannot: the transcript moves and the backups do not, so a rewind there says there is no checkpoint.
+
+The harness never removes a session's backups when the session ends, is killed or rolls over. They stay for a later resume. "Free up space" offers them once they are 30 days old (the `checkpoints` kind below). The CLI sweeps old transcripts by its own `cleanupPeriodDays` setting, and the harness does not rely on that for the backups.
+
+While a session lives, the harness keeps the directories its edit tools wrote to in the kept record. The worktree cleanup and "Free up space" leave anything that holds one of them alone, since a rewind restores files where they were.
+
+The app offers "Rewind files to before this" in the menu of each of the user's turns that has a checkpoint, in a live session. It shows the dry run, asks for a confirm, and shows the result.
 
 ## Free up space
 
 The `reclaim` pseudo-agent (listed in the inventory as "Free up space") reports what the machine could delete and lose nothing, and deletes it on request. The app's Machines screen shows a "Free up space" button on a machine whose harness lists it. Opts are `{"action":"scan"}` or `{"action":"clean","ids":[...]}`. A scan sends one `{"reclaim":{"items":[{id,kind,path,bytes,why}],"totalBytes":N}}` output and removes nothing. A clean scans again, removes only the ids that the new scan still lists, and sends one `{"reclaimed":{"items":[...],"kept":[{path,why}],"bytes":N}}` output. Anything else named is kept, with the reason. One clean runs at a time. Like a plain update, any controller the desk lets start a session here may run it.
 
-Three kinds are offered, and anything in doubt is kept:
+Four kinds are offered, and anything in doubt is kept:
 
 - `worktree`: a linked git worktree of a repo under `projectRoots`, never the main one. It must be clean, with no uncommitted or untracked files and no submodules, and its commits must be on the main worktree's HEAD, merged or cherry-picked. It must not be locked. No process may have its working directory or an open file in it, no live session may work in it, and no live session of the same repo may have made it. It is removed with `git worktree remove` and `git branch -d`, never forced.
 - `rust-target`: a directory named `target` that holds a `CACHEDIR.TAG` and sits beside a `Cargo.toml`, at most four levels under a project root, with nothing written in it for three days. No process or session may be using the git worktree around it.
 - `tmp`: a top-level entry of the OS temp directory that is a plain file or directory owned by the harness's user and untouched for three days. Hidden names and the names running programs use (`tmux-*`, `systemd-*`, `ssh-*`, `claude-*`, `*.sock*`, `*.pid`, `*.lock`, `sddm*`, `kwallet*`, `kde*`, `plasma*`, `pulse*`, `xauth*`, `krb*`, `gpg*`) are kept. So is anything a process has open or works in, and a directory with a git checkout in it or one level down.
+- `checkpoints`: a Claude session's file backups, `<configDir>/file-history/<session id>`, for each configured account. It is offered when that session id is not the SDK session of any live or kept session of this harness, and neither the directory nor the session's transcript (`<configDir>/projects/*/<session id>.jsonl`) was written in the last 30 days. Sessions started outside reins share those config directories, which is why age decides and not only "not ours". Only a real directory with a session id's name, owned by the harness's user, under a real `file-history` directory counts. It is removed with `rm -rf` of exactly that directory, after a check that it is still one and its session is still not ours.
+
+Nothing is offered that a live session could still rewind files in: a worktree, a build's checkout or a temp entry that holds a file one of its edit tools changed is kept. So is anything that holds an account's config directory. See "Checkpoints and rewind".
 
 Sizes come from `du`. A scan offers at most the 200 largest things. Symlinks are never followed, and nothing under a project host root is read. Where there is no `/proc` to say what is in use, nothing is offered.
 

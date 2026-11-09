@@ -2,8 +2,10 @@
 // The SDK spawns the locally-installed/authenticated `claude` — no API key
 // is handled here.
 import { EventEmitter } from 'node:events';
-import { query, type SDKUserMessage, type PermissionResult } from '@anthropic-ai/claude-agent-sdk';
-import { ALWAYS_OFFER, ANSWERS_OFFER, allowedEnv, decodeAnswers, isModel, splitAlways, splitAnswers, type Driver, type DriverSession } from '../driver.js';
+import { randomUUID } from 'node:crypto';
+import { dirname, resolve } from 'node:path';
+import { query, type SDKUserMessage, type PermissionResult, type RewindFilesResult } from '@anthropic-ai/claude-agent-sdk';
+import { ALWAYS_OFFER, ANSWERS_OFFER, allowedEnv, decodeAnswers, isModel, splitAlways, splitAnswers, turnHash, type Driver, type DriverSession } from '../driver.js';
 import { isEffort, isMode, type AgentDescriptor, type Image, type Sid } from '../envelope.js';
 import type { Account } from '../config.js';
 import { tokenFor } from '../tokens.js';
@@ -26,6 +28,15 @@ const HOST_POLL_MS = 5_000;
 // long after an answer that was not one (the link down)
 const JOB_WATCH_MS = 24 * 60 * 60 * 1000;
 const JOB_RETRY_MS = 30_000;   // spec: default 10 min → deny
+// how long the CLI may take over a rewind before turns go on without it
+const REWIND_MS = 2 * 60_000;
+// a rewind's files as said: in its preview, and to the user and the model after
+const PREVIEW_FILES = 50;
+const REWOUND_FILES = 10;
+// sent messages and checkpoints remembered, and directories guarded, at most
+const CHECKPOINTS_KEPT = 500;
+const CHECKPOINT_DIRS_MAX = 2000;
+const EDIT_TOOLS: Record<string, string> = { Write: 'file_path', Edit: 'file_path', MultiEdit: 'file_path', NotebookEdit: 'notebook_path' };
 
 class AsyncQueue<T> implements AsyncIterable<T> {
   private items: T[] = [];
@@ -79,7 +90,8 @@ class ClaudeCodeSession implements DriverSession {
   private authFailed: string | null = null;
   private preamble = '';
   private firstSent = false;
-  private query: { setPermissionMode?: (m: any) => Promise<void>; setModel?: (m?: string) => Promise<void>; interrupt?: () => Promise<void>; stopTask?: (id: string) => Promise<void> } | null = null;
+  private query: { setPermissionMode?: (m: any) => Promise<void>; setModel?: (m?: string) => Promise<void>; interrupt?: () => Promise<void>; stopTask?: (id: string) => Promise<void>;
+    rewindFiles?: (id: string, o?: { dryRun?: boolean }) => Promise<RewindFilesResult> } | null = null;
   // a model asked for before the query exists; the query starts on it
   private pendingModel: string | null = null;
   // the explicit model this session started on (null for the SDK default), kept
@@ -108,6 +120,14 @@ class ClaudeCodeSession implements DriverSession {
     this.spend = caps ? caps.session() : null;
     if (this.spend && parsed.overrideCap === true) this.spend.overridden = true;
     this.preamble = typeof parsed.preamble === 'string' ? parsed.preamble : '';
+    // what a resumed session carries over: its checkpoint count, where its
+    // checkpointed files are, and a rewind the model has not been told of
+    this.cwd = cwd;
+    if (Number.isInteger(parsed.checkpoints) && (parsed.checkpoints as number) > 0) this.checkpointN = parsed.checkpoints as number;
+    if (Array.isArray(parsed.checkpointDirs)) {
+      for (const d of parsed.checkpointDirs.slice(0, CHECKPOINT_DIRS_MAX)) if (typeof d === 'string' && d.startsWith('/')) this.editDirs.add(d);
+    }
+    if (typeof parsed.rewindNote === 'string') this.rewindNote = parsed.rewindNote;
     void this.run(cwd, parsed);
   }
 
@@ -172,6 +192,12 @@ class ClaudeCodeSession implements DriverSession {
             }] }] },
           } : {}),
           settingSources: ['user', 'project', 'local'],
+          // the CLI backs up each file its tools change, so the files can
+          // be rewound to before any user message (rewind, below); with
+          // replay-user-messages it says each user message back with its
+          // uuid when it takes it, and that is the checkpoint's moment
+          enableFileCheckpointing: true,
+          extraArgs: { 'replay-user-messages': null },
           abortController: this.abort,
           permissionMode: mode as 'default',
           // session_state_changed: the CLI's own word that all its turns are over
@@ -218,6 +244,8 @@ class ClaudeCodeSession implements DriverSession {
             this.setTurn(true);
           }
         }
+        // a subagent's edits are checkpointed too
+        if (message.type === 'assistant') this.noteEdits((message as any).message?.content);
         if (this.subagents.handle(message)) continue;
         if (message.type === 'system' && (message as any).subtype === 'init') {
           this.events.emit('output', { content: JSON.stringify({ claudeSession: (message as any).session_id }) });
@@ -266,6 +294,8 @@ class ClaudeCodeSession implements DriverSession {
             }
           }
         } else if (message.type === 'user') {
+          // a user message said back as the CLI takes it: its checkpoint
+          if ((message as any).isReplay === true) { this.checkpoint((message as any).uuid); continue; }
           const content = (message as any).message?.content;
           if (!Array.isArray(content)) continue;
           for (const block of content) {
@@ -550,12 +580,12 @@ class ClaudeCodeSession implements DriverSession {
     return refused !== null;
   }
   private release(): void {
-    while (!this.turning && this.waiting.length) {
+    while (!this.turning && !this.rewinding && this.waiting.length) {
       const next = this.waiting.shift()!;
       if (this.refuse()) continue;
       this.turning = true;
       this.ownTurn = 0;
-      this.input.push(next);
+      this.input.push(this.told(next));
       this.pushed++;
       this.setTurn(true);
     }
@@ -572,9 +602,14 @@ class ClaudeCodeSession implements DriverSession {
     // a turn may be images only: no empty text block then
     const content: any[] = [...(body ? [{ type: 'text', text: body }] : []),
       ...images.map(i => ({ type: 'image', source: { type: 'base64', media_type: i.mime, data: i.data } }))];
-    const msg: SDKUserMessage = { type: 'user', message: { role: 'user', content }, parent_tool_use_id: null };
+    // the uuid is ours, so the checkpoint the CLI makes for this message
+    // is known by it: by what the user sent, not what was put before it
+    const uuid = randomUUID();
+    this.sent.set(uuid, { h: turnHash(text), said: text.trim().replace(/\s+/g, ' ').slice(0, 80) });
+    forget(this.sent);
+    const msg = { type: 'user', message: { role: 'user', content }, parent_tool_use_id: null, uuid } as SDKUserMessage;
     if (o.inject && this.turning && this.stateEvents) {
-      this.input.push(msg);
+      this.input.push(this.told(msg));
       this.injectedTurn++;
       return;
     }
@@ -657,6 +692,112 @@ class ClaudeCodeSession implements DriverSession {
 
   tasks(): Running[] { return this.subagents.running(); }
 
+  // Checkpoints. Every message handed to the SDK has a uuid of ours; when
+  // the CLI says the message back it has taken it, and the files as they
+  // are then are what a rewind to that uuid restores. Each is told as a
+  // {checkpoint:{id,n,h}} output: n counts them, h is turnHash of the
+  // text the user sent, by which the app finds the turn it logged.
+  private cwd = '';
+  private sent = new Map<string, { h: string; said: string }>();
+  private marks = new Map<string, { n: number; said: string }>();
+  private checkpointN = 0;
+  private checkpoint(uuid: unknown): void {
+    const s = typeof uuid === 'string' ? this.sent.get(uuid) : undefined;
+    if (!s) return;   // not a message of this run (a resume's replay)
+    this.sent.delete(uuid as string);
+    const n = ++this.checkpointN;
+    this.marks.set(uuid as string, { n, said: s.said });
+    forget(this.marks);
+    this.events.emit('output', { content: JSON.stringify({ checkpoint: { id: uuid, n, h: s.h } }) });
+  }
+
+  // where the files its edit tools change are: a cleanup leaves those
+  // directories alone while the session lives (reclaim.ts, worktrees.ts)
+  private editDirs = new Set<string>();
+  private noteEdits(blocks: unknown): void {
+    if (!Array.isArray(blocks)) return;
+    let fresh = false;
+    for (const b of blocks) {
+      const key = b?.type === 'tool_use' ? EDIT_TOOLS[String(b.name)] : undefined;
+      const path = key ? b.input?.[key] : undefined;
+      if (typeof path !== 'string' || !path || !this.cwd || this.editDirs.size >= CHECKPOINT_DIRS_MAX) continue;
+      const dir = dirname(resolve(this.cwd, path));
+      if (!this.editDirs.has(dir)) { this.editDirs.add(dir); fresh = true; }
+    }
+    if (fresh) this.events.emit('checkpoint-dirs', { dirs: [...this.editDirs] });
+  }
+  checkpointDirs(): string[] { return [...this.editDirs]; }
+
+  // Rewind: the files this session's tools changed go back to how they
+  // were before the user message [id]; the conversation stays as it is,
+  // so the model is told with its next message. Without confirm it is a
+  // dry run, told as {rewind:{id,preview}}; with it the files are
+  // restored and {rewound:{id,..}} and a note say so. Refused while a turn
+  // or a background task runs (its tools would race the restore), and no
+  // turn starts until it is over.
+  private rewinding = false;
+  private rewindNote = '';
+  // [msg] as it goes to the SDK: a rewind since the last message is said
+  // before its text, once (a message that waited through the rewind too)
+  private told(msg: SDKUserMessage): SDKUserMessage {
+    if (!this.rewindNote) return msg;
+    const note = this.rewindNote;
+    this.rewindNote = '';
+    this.events.emit('rewind-note', { note: '' });
+    const content = Array.isArray(msg.message.content) ? [...msg.message.content] as any[] : [{ type: 'text', text: String(msg.message.content) }];
+    const i = content.findIndex(b => b?.type === 'text');
+    if (i < 0) content.unshift({ type: 'text', text: note });
+    else content[i] = { ...content[i], text: `${note}\n\n${content[i].text}` };
+    return { ...msg, message: { ...msg.message, content } };
+  }
+  rewind(id: string, confirm: boolean): void { void this.doRewind(id, confirm); }
+  private async doRewind(id: string, confirm: boolean): Promise<void> {
+    const out = (o: unknown): void => { this.events.emit('output', { content: JSON.stringify(o) }); };
+    const fail = (error: string): void => {
+      if (!confirm) return out({ rewind: { id, preview: { canRewind: false, error } } });
+      out({ rewound: { id, error } });
+      out({ note: `files not rewound: ${error}` });
+    };
+    const q = this.query;
+    if (this.killed || !q?.rewindFiles) return fail('this session cannot rewind files');
+    if (this.rewinding) return fail('a rewind is already running');
+    if (this.turning || this.inTurn) return fail('a turn is running: stop it or wait for it to end, then rewind');
+    const ask = (dryRun: boolean) => new Promise<RewindFilesResult>((res, rej) => {
+      const t = setTimeout(() => rej(new Error('the rewind took too long')), this.rewindMs);
+      t.unref();
+      q.rewindFiles!(id, dryRun ? { dryRun: true } : undefined).then(res, rej).finally(() => clearTimeout(t));
+    });
+    this.rewinding = true;
+    try {
+      const preview = rewindPreview(await ask(true));
+      if (!confirm) return out({ rewind: { id, preview } });
+      if (!preview.canRewind) return fail(preview.error ?? 'there is no checkpoint for that message');
+      const done = await ask(false);
+      if (!done?.canRewind) return fail(typeof done?.error === 'string' && done.error ? done.error : 'the rewind failed');
+      const mark = this.marks.get(id);
+      const skipped = typeof done.skippedLinks === 'number' && done.skippedLinks > 0 ? done.skippedLinks : 0;
+      // the real rewind names no files: the dry run just before it did
+      const all = Array.isArray(done.filesChanged) ? done.filesChanged.filter(f => typeof f === 'string') : preview.all;
+      out({ rewound: { id, ...(mark ? { n: mark.n } : {}), files: all.length, filesChanged: all.slice(0, REWOUND_FILES),
+        insertions: preview.insertions, deletions: preview.deletions, ...(skipped ? { skippedLinks: skipped } : {}) } });
+      const which = mark ? `message ${mark.n}` : 'that message';
+      out({ note: `${all.length ? `${count(all.length)} rewound` : 'no file differed'} to before ${which}`
+        + `${skipped ? `; ${count(skipped)} left alone (a link, or its directory moved)` : ''}; the conversation is as it was` });
+      // one line, so a rewind after a rewind replaces what was to be said
+      this.rewindNote = '[reins] The user rewound this session\'s files, not the conversation: '
+        + `every file your tools had changed since before ${mark ? `message ${mark.n} ("${mark.said}")` : 'an earlier message of theirs'} `
+        + 'is back as it was then, so what you remember of those files may be wrong. Read a file again before you rely on it or edit it. '
+        + (all.length ? `Restored: ${all.slice(0, REWOUND_FILES).join(', ')}${all.length > REWOUND_FILES ? ` and ${all.length - REWOUND_FILES} more` : ''}.` : 'No file differed.');
+      this.events.emit('rewind-note', { note: this.rewindNote });
+    } catch (e: any) {
+      fail(String(e?.message ?? e));
+    } finally {
+      this.rewinding = false;
+      this.release();
+    }
+  }
+  rewindMs = REWIND_MS;
+
   kill(): void {
     if (!this.killed) this.subagents.stopAll();
     this.killed = true;
@@ -669,6 +810,27 @@ class ClaudeCodeSession implements DriverSession {
 }
 
 const RESULT_MAX_BYTES = 4096;
+
+const count = (n: number) => `${n} file${n === 1 ? '' : 's'}`;
+// the oldest entries of [m] past CHECKPOINTS_KEPT go
+function forget(m: Map<string, unknown>): void {
+  for (const k of m.keys()) { if (m.size <= CHECKPOINTS_KEPT) break; m.delete(k); }
+}
+
+// A dry run as the app is told it: whether it can be done, the files
+// that would change (PREVIEW_FILES of them at most, `files` counts all),
+// and the lines added and removed. [all] is every path, for the harness.
+export function rewindPreview(r: RewindFilesResult | undefined): {
+  canRewind: boolean; filesChanged: string[]; files: number; insertions: number; deletions: number; error?: string; all: string[];
+} {
+  const n = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) && x > 0 ? Math.floor(x) : 0);
+  const all = Array.isArray(r?.filesChanged) ? r.filesChanged.filter(f => typeof f === 'string') : [];
+  const p = { canRewind: r?.canRewind === true, filesChanged: all.slice(0, PREVIEW_FILES), files: all.length,
+    insertions: n(r?.insertions), deletions: n(r?.deletions),
+    ...(typeof r?.error === 'string' && r.error ? { error: r.error } : {}) };
+  // not enumerable: it never rides the output
+  return Object.defineProperty(p, 'all', { value: all, enumerable: false }) as typeof p & { all: string[] };
+}
 const INPUT_STRING_MAX = 2048;
 
 // Phrases (case-insensitive, whole words) that mark a run failure as an

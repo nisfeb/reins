@@ -104,3 +104,19 @@ test('the session\'s own worktree stays, and with no process list nothing goes',
   assert.deepEqual(await reapWorktrees(r.main, r.before, { cwds: () => null }), []);
   assert.ok(existsSync(p));
 });
+
+test('a worktree a live session can rewind files in stays, and one holding an account\'s files', async () => {
+  const r = await repo();
+  const edited = r.add('edited'), holds = r.add('holds'), plain = r.add('plain');
+  // another session, working elsewhere, changed a file inside one: its
+  // checkpoints restore into that directory
+  const peer = { cwd: mkdtempSync(join(tmpdir(), 'reins-wt-')), before: new Set<string>(), edited: [join(edited, 'src')] };
+  const lines: string[] = [];
+  const gone = await reapWorktrees(r.main, r.before, { cwds: nobody, others: [peer], protect: [join(holds, '.claude')], say: l => lines.push(l) });
+  assert.deepEqual(gone, [plain]);
+  assert.ok(existsSync(edited) && existsSync(holds));
+  assert.ok(lines.some(l => l.includes(edited) && /can rewind files in it/.test(l)));
+  assert.ok(lines.some(l => l.includes(holds) && /Claude account/.test(l)));
+  // that session over, its checkpoints are history: the worktree goes
+  assert.deepEqual(await reapWorktrees(r.main, r.before, { cwds: nobody, others: [], protect: [join(holds, '.claude')] }), [edited]);
+});

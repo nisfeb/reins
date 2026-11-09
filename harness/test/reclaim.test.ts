@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createServer } from 'node:net';
+import { EventEmitter } from 'node:events';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { cleanReclaim, parseReclaimRequest, procUse, scanReclaim, ReclaimSession, RECLAIM_AGENT,
   type ProcUse, type ReclaimDeps } from '../src/reclaim.js';
@@ -388,7 +389,8 @@ test('the harness lists reclaim when it is on, and runs it for a controller', as
   const f = join(r.tmp, 'f'); writeFileSync(f, 'x'); age(f, 10);
   const live = r.add('live');   // an echo session works here
   const cfgPath = join(r.base, 'harness.json');
-  writeFileSync(cfgPath, JSON.stringify({ projectRoots: [r.root] }), { mode: 0o600 });
+  // an account of its own: with none, the default is this machine's real ~/.claude
+  writeFileSync(cfgPath, JSON.stringify({ projectRoots: [r.root], accounts: [{ id: 't', configDir: join(r.base, 'claude') }] }), { mode: 0o600 });
   const start = async (reclaim: Partial<ReclaimDeps> | null) => {
     const ship = new FakeShip();
     await ship.listen();
@@ -419,4 +421,183 @@ test('the harness lists reclaim when it is on, and runs it for a controller', as
     // the session's worktree is not offered; the temp file is
     assert.deepEqual(out.reclaim.items.map((i: any) => i.id), [`tmp:${f}`]);
   } finally { await on.done(); }
+});
+
+// Checkpoints: an account's config dir outside the roots and the temp dir,
+// with sessions' backup directories and transcripts of chosen ages.
+const UUID = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+function account(r: ReturnType<typeof rig>, name = 'acct') {
+  const configDir = join(r.base, name);
+  mkdirSync(join(configDir, 'file-history'), { recursive: true });
+  mkdirSync(join(configDir, 'projects', '-w-p'), { recursive: true });
+  // a session's backups last written [days] ago; its transcript, [said] ago
+  const session = (n: number, days: number, said: number | null = days) => {
+    const p = join(configDir, 'file-history', UUID(n));
+    mkdirSync(p);
+    writeFileSync(join(p, 'abc@v1'), 'x'.repeat(4096));
+    age(join(p, 'abc@v1'), days); age(p, days);
+    if (said !== null) { const t = join(configDir, 'projects', '-w-p', `${UUID(n)}.jsonl`); writeFileSync(t, '{}\n'); age(t, said); }
+    return p;
+  };
+  return { configDir, session, acct: { id: name, configDir } };
+}
+
+test('checkpoints: an old session\'s backups go when it is none of ours, and nothing else', async () => {
+  const r = rig();
+  const a = account(r);
+  const old = a.session(1, 40), noTranscript = a.session(2, 31, null);
+  const ours = a.session(3, 40), fresh = a.session(4, 5), talking = a.session(5, 40, 2), edge = a.session(6, 29);
+  const h = join(a.configDir, 'file-history');
+  const stray = join(h, 'notes'); mkdirSync(stray); age(stray, 40);                       // no session's name
+  const elsewhere = join(r.base, 'elsewhere'); mkdirSync(elsewhere); writeFileSync(join(elsewhere, 'keep'), 'x');
+  const link = join(h, UUID(7)); symlinkSync(elsewhere, link);                            // a link is never followed
+  const file = join(h, UUID(8)); writeFileSync(file, 'x'); age(file, 40);
+  const deps = { ...r.deps, accounts: [a.acct, { id: 'twin', configDir: a.configDir }], claudeSessions: () => [UUID(3).toUpperCase()] };
+  const s = await scanReclaim(deps);
+  assert.deepEqual(paths(s.items), [old, noTranscript].sort());
+  for (const i of s.items) { assert.equal(i.kind, 'checkpoints'); assert.equal(i.id, `checkpoints:${i.path}`); assert.ok(i.bytes > 0); }
+  assert.match(s.items.find(i => i.path === old)!.why, /file checkpoints of a Claude session \(acct\) not written for 40 days/);
+  assert.match(whyOf(s.kept, ours), /live or kept here/);
+  assert.match(whyOf(s.kept, fresh), /written in the last 30 days/);
+  assert.match(whyOf(s.kept, talking), /written in the last 30 days/);   // its transcript was
+  assert.match(whyOf(s.kept, edge), /written in the last 30 days/);
+  assert.match(whyOf(s.kept, link), /not a plain directory/);
+  assert.match(whyOf(s.kept, file), /not a plain directory/);
+  assert.equal(whyOf(s.kept, stray), '');
+  // somebody else's, or sessions we cannot name: nothing
+  const other = await scanReclaim({ ...deps, uid: (process.getuid?.() ?? 0) + 1 });
+  assert.deepEqual(other.items, []);
+  assert.match(whyOf(other.kept, old), /not ours/);
+  assert.deepEqual((await scanReclaim({ ...deps, claudeSessions: undefined })).items, []);
+  assert.deepEqual((await scanReclaim({ ...r.deps, claudeSessions: () => [] })).items, []);   // no accounts
+  // a shorter age is the caller's to give
+  assert.deepEqual(paths((await scanReclaim({ ...deps, checkpointAgeMs: 4 * DAY })).items), [edge, fresh, old, noTranscript].sort());
+
+  const ran: string[][] = [];
+  const run: Run = (cmd, args, o) => { ran.push([cmd, ...args]); return runFile(cmd, args, o); };
+  const res = await cleanReclaim([`checkpoints:${old}`, `checkpoints:${ours}`, `checkpoints:${link}`, `checkpoints:${fresh}`, `checkpoints:${h}`,
+    `checkpoints:${a.configDir}`], { ...deps, run });
+  assert.deepEqual(paths(res.items), [old]);
+  assert.equal(existsSync(old), false);
+  for (const p of [noTranscript, ours, fresh, talking, link, join(elsewhere, 'keep'), stray, join(a.configDir, 'projects', '-w-p', `${UUID(1)}.jsonl`)]) assert.ok(existsSync(p), p);
+  assert.match(whyOf(res.kept, ours), /live or kept here/);
+  assert.match(whyOf(res.kept, h), /not something a scan lists/);
+  assert.match(whyOf(res.kept, a.configDir), /not something a scan lists/);
+  assert.deepEqual(ran.filter(c => c[0] === 'rm').map(c => c.slice(1)), [['-rf', '--', old]]);   // exactly that directory
+});
+
+test('checkpoints: a file-history that is a link, or transcripts that cannot be read, list nothing', async () => {
+  const r = rig();
+  const a = account(r);
+  const old = a.session(1, 40);
+  // the same backups reached through a linked file-history: not entered
+  const b = join(r.base, 'linked'); mkdirSync(b);
+  symlinkSync(join(a.configDir, 'file-history'), join(b, 'file-history'));
+  const viaLink = await scanReclaim({ ...r.deps, accounts: [{ id: 'b', configDir: b }], claudeSessions: () => [] });
+  assert.deepEqual(viaLink.items, []);
+  // projects is not a directory: when its sessions last spoke is unknown
+  const c = account(r, 'c');
+  const cOld = c.session(1, 40, null);
+  execFileSync('rm', ['-rf', join(c.configDir, 'projects')]);
+  writeFileSync(join(c.configDir, 'projects'), 'x');
+  const s = await scanReclaim({ ...r.deps, accounts: [a.acct, c.acct], claudeSessions: () => [] });
+  assert.deepEqual(paths(s.items), [old]);
+  assert.match(whyOf(s.kept, cOld), /transcripts cannot be read/);
+  // a transcript that is a link counts as written now
+  const d = account(r, 'd');
+  const dOld = d.session(1, 40, null);
+  symlinkSync(join(r.base, 'nowhere'), join(d.configDir, 'projects', '-w-p', `${UUID(1)}.jsonl`));
+  const sd = await scanReclaim({ ...r.deps, accounts: [d.acct], claudeSessions: () => [] });
+  assert.deepEqual(sd.items, []);
+  assert.match(whyOf(sd.kept, dOld), /written in the last 30 days/);
+  // under a project host root: never read
+  assert.deepEqual((await scanReclaim({ ...r.deps, accounts: [a.acct], claudeSessions: () => [], hostRoots: [a.configDir] })).items, []);
+});
+
+test('checkpoints: a session that came back between the scan and the removal keeps its backups', async () => {
+  const r = rig();
+  const a = account(r);
+  const old = a.session(1, 40), other = a.session(2, 40);
+  // the clean's own scan sees neither as ours; by the removal the first is
+  let asked = 0;
+  const deps = { ...r.deps, accounts: [a.acct], claudeSessions: () => (asked++ === 0 ? [] : [UUID(1)]) };
+  const res = await cleanReclaim([`checkpoints:${old}`, `checkpoints:${other}`], deps);
+  assert.deepEqual(paths(res.items), [other]);
+  assert.ok(existsSync(join(old, 'abc@v1')));
+  assert.match(whyOf(res.kept, old), /live or kept here/);
+  // written since the scan listed it (the client's list is older): the new scan keeps it
+  const again = a.session(3, 40);
+  age(join(again, 'abc@v1'), 0);
+  const res2 = await cleanReclaim([`checkpoints:${again}`], { ...r.deps, accounts: [a.acct], claudeSessions: () => [] });
+  assert.deepEqual(res2.items, []);
+  assert.match(whyOf(res2.kept, again), /written in the last 30 days/);
+});
+
+test('nothing goes that a live session can rewind files in, or that holds an account\'s files', async () => {
+  const r = rig();
+  // a worktree, a crate and a temp directory, each old and idle
+  const tree = r.add('tree'), spare = r.add('spare');
+  const target = crate(join(r.root, 'crate'), 10), spareTarget = crate(join(r.root, 'crate2'), 10);
+  const mk = (name: string) => { const p = join(r.tmp, name); mkdirSync(join(p, 'sub'), { recursive: true }); writeFileSync(join(p, 'sub', 'f'), 'x'); for (const q of [join(p, 'sub', 'f'), join(p, 'sub'), p]) age(q, 10); return p; };
+  const scratch = mk('scratch'), spareScratch = mk('spare-scratch'), home = mk('home');
+  // a live session working elsewhere changed files in the first of each: a
+  // rewind restores them there, from backups under its account's config dir
+  const session = { cwd: r.base, before: new Set([r.main, tree, spare]),
+    edited: [join(tree, 'src'), join(r.root, 'crate', 'src'), join(scratch, 'sub')] };
+  const deps = { ...r.deps, sessions: () => [session], accounts: [{ id: 'a', configDir: join(home, '.claude') }], claudeSessions: () => [] };
+  const s = await scanReclaim(deps);
+  assert.deepEqual(paths(s.items), [spare, spareTarget, spareScratch].sort());
+  assert.match(whyOf(s.kept, tree), /live session can rewind files in it/);
+  assert.match(whyOf(s.kept, target), /live session can rewind files in its checkout/);
+  assert.match(whyOf(s.kept, scratch), /live session can rewind files in it/);
+  assert.match(whyOf(s.kept, home), /Claude account's files are in it/);
+  // it edits in another after the scan: the removal asks again
+  const late = { ...session, edited: [...session.edited, join(spareScratch, 'sub')] };
+  let n = 0;
+  const res = await cleanReclaim([`tmp:${spareScratch}`, `tmp:${scratch}`], { ...deps, sessions: () => [n++ === 0 ? session : late] });
+  assert.deepEqual(res.items, []);
+  assert.match(whyOf(res.kept, spareScratch), /live session can rewind files in it/);
+  assert.ok(existsSync(join(spareScratch, 'sub', 'f')) && existsSync(join(scratch, 'sub', 'f')));
+  // the session over (ended, killed or rolled over), they are scratch again
+  assert.deepEqual(paths((await scanReclaim({ ...deps, sessions: () => [] })).items), [spare, spareTarget, spareScratch, tree, target, scratch].sort());
+});
+
+test('the harness offers a session\'s checkpoints only once it is over and old', async () => {
+  const r = rig();
+  const a = account(r);
+  const mine = a.session(1, 40), recent = a.session(2, 3);
+  const cfgPath = join(r.base, 'harness.json');
+  writeFileSync(cfgPath, JSON.stringify({ projectRoots: [r.root], accounts: [a.acct] }), { mode: 0o600 });
+  // a Claude-like driver whose one session is the SDK session UUID(1)
+  const d: any = { type: 'claude-code', reportsTurns: true,
+    discover: async () => [{ id: 'claude-code', type: 'claude-code', name: 'Claude', meta: '{}' }],
+    start: () => {
+      const events = new EventEmitter();
+      queueMicrotask(() => { events.emit('status', { status: 'running', detail: '' }); events.emit('output', { content: JSON.stringify({ claudeSession: UUID(1) }) }); });
+      return { events, send() {}, answerPermission() {}, kill() { events.emit('status', { status: 'killed', detail: '' }); } };
+    } };
+  const ship = new FakeShip();
+  await ship.listen();
+  const harness = new Harness(ship.sockPath, [d], { reconnectMs: 50, cfg: loadConfig(cfgPath, () => {}), cfgPath,
+    stateFile: join(mkdtempSync(join(tmpdir(), 'reins-rc-')), 's.json'), reclaim: { tmp: r.tmp, procs: () => idle } });
+  await harness.start();
+  await sleep(150);
+  const evs = () => ship.received.filter((m: any) => 'event' in m).map((m: any) => m.event);
+  const scan = async (key: string) => {
+    ship.sendReq(`r-${key}`, { action: 'start', sid: { controller: '~zod', key }, agentId: RECLAIM_AGENT, cwd: '', opts: '{"action":"scan"}' });
+    const of = () => evs().filter((e: any) => e.sid?.key === key);
+    for (let i = 0; i < 100 && !of().some((e: any) => e.type === 'status' && e.status === 'done'); i++) await sleep(100);
+    return of().filter((e: any) => e.type === 'output').map((e: any) => JSON.parse(e.content))[0].reclaim.items.map((i: any) => i.id);
+  };
+  try {
+    ship.sendReq('r1', { action: 'start', sid: { controller: '~zod', key: '0v1' }, agentId: 'claude-code', cwd: r.base, opts: '{}' });
+    await sleep(150);
+    // live: its backups stay however old, and can still be rewound to
+    assert.deepEqual(await scan('0v2'), []);
+    ship.sendReq('r3', { action: 'kill', sid: { controller: '~zod', key: '0v1' } });
+    await sleep(150);
+    // ended: history, and old enough to go; the recent one waits its 30 days
+    assert.deepEqual(await scan('0v3'), [`checkpoints:${mine}`]);
+    assert.ok(existsSync(mine) && existsSync(recent));   // a scan removes nothing
+  } finally { await harness.stop(); await ship.close(); }
 });
