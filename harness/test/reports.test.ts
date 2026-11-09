@@ -62,3 +62,23 @@ test('projects report the HEAD commit time as lastCommit, 0 without commits', as
   assert.equal(ps.find(p => p.name === 'personal/c')!.lastCommit, 1700000000);
   assert.equal(ps.find(p => p.name === 'personal/empty')!.lastCommit, 0);
 });
+
+test('a linked worktree is not listed as a project; a submodule-style .git file elsewhere still is', async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { execFileSync } = await import('node:child_process');
+  const root = mkdtempSync(join(tmpdir(), 'reins-wtscan-'));
+  const env = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
+  const main = join(root, 'lattice');
+  execFileSync('git', ['init', '-q', '-b', 'master', main]);
+  writeFileSync(join(main, 'a'), '1\n');
+  execFileSync('git', ['-C', main, 'add', '.'], { env });
+  execFileSync('git', ['-C', main, 'commit', '-q', '-m', 'one'], { env });
+  execFileSync('git', ['-C', main, 'worktree', 'add', '-q', '-b', 'rel', join(root, 'lattice-rel74')], { env });
+  // a .git file that points somewhere else (a submodule's) is still a repo
+  mkdirSync(join(root, 'sub'));
+  writeFileSync(join(root, 'sub', '.git'), 'gitdir: ../lattice/.git/modules/sub\n');
+  const names = (await scanProjects([root])).map(p => p.name.split('/').pop()).sort();
+  assert.deepEqual(names, ['lattice', 'sub']);
+});

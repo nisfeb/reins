@@ -1,6 +1,6 @@
 // Report builders: what this machine has free, and which git projects it holds.
 import { cpus, loadavg, totalmem, freemem, homedir } from 'node:os';
-import { readFileSync, readdirSync, statfsSync, existsSync } from 'node:fs';
+import { lstatSync, readFileSync, readdirSync, statfsSync, existsSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
 import { execFile } from 'node:child_process';
 import { realpath } from 'node:fs/promises';
@@ -135,8 +135,21 @@ export async function sessionGitState(cwd: string, startSha?: string, run: Run =
 // ponytail: walks at most 3 levels and stops at the first .git; nested repos
 // inside a repo are not reported. A root is never a project itself, even
 // when it is a git repo (beast's ~/software/personal is one).
+function linkedWorktree(dotGit: string): boolean {
+  try {
+    if (!lstatSync(dotGit).isFile()) return false;
+    return /^gitdir: .*\/worktrees\/[^/]+\s*$/m.test(readFileSync(dotGit, 'utf8').slice(0, 4096));
+  } catch { return false; }
+}
+
+// A linked worktree (its .git is a file pointing into another repo's
+// worktrees) is that repo's work in progress, not a project of its own:
+// listed, a repo with a hundred worktrees buries itself in the picker.
 function findRepos(dir: string, depth: number, out: string[], isRoot = false): void {
-  if (!isRoot && existsSync(join(dir, '.git'))) { out.push(dir); return; }
+  if (!isRoot && existsSync(join(dir, '.git'))) {
+    if (!linkedWorktree(join(dir, '.git'))) out.push(dir);
+    return;
+  }
   if (depth === 0) return;
   let ents;
   try { ents = readdirSync(dir, { withFileTypes: true }); } catch { return; }
