@@ -216,7 +216,7 @@ commit_foundation_beast() {
   h=''
   for ((i = 0; i < limit; i += 3)); do
     if pane_since "$ship" "$mark" | grep -qE "$FAIL_RE"; then
-      pane_since "$ship" "$mark" | grep -vE '^/(app|sys|lib|sur)/.*hoon:' | tail -12 | sed 's/^/     /'
+      pane_since "$ship" "$mark" | { grep -vE '^/(app|sys|lib|sur)/.*hoon:' || true; } | tail -12 | sed 's/^/     /'
       die "$ship: |commit %reins failed (above; the desk did not change, the old agent runs). Read the dojo ($(attach_hint "$ship"))"
     fi
     h=$(ship_hash "$ship" || true)
@@ -235,7 +235,7 @@ commit_foundation_beast() {
     r=0; dojo_wait "$ship" "$mark" "$OK_RE" "$FAIL_RE" "$([[ $expect == maybe ]] && echo 120 || echo 600)" | sed 's/^/     /' || r=${PIPESTATUS[0]}
     case $r in
       0) say "     reloaded" ;;
-      1) pane_since "$ship" "$mark" | grep -vE '^/(app|sys|lib|sur)/.*hoon:' | tail -25 | sed 's/^/     /'
+      1) pane_since "$ship" "$mark" | { grep -vE '^/(app|sys|lib|sur)/.*hoon:' || true; } | tail -25 | sed 's/^/     /'
          die "$ship: the reload failed; gall keeps the old agent and its state. Read the dojo; the backups are above" ;;
       *) [[ $expect == maybe ]] && say "     no reload seen; the checks below decide" ||
            die "$ship: no 'gall: bumped %reins' within 10 min; read the dojo ($(attach_hint "$ship"))" ;;
