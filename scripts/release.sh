@@ -230,7 +230,9 @@ dist=$REPO/client/dist/release-$version
 assets=("reins-$version-arm64-v8a.apk" "reins-$version-universal.apk" "reins-$version-x86_64.AppImage")
 check_apk() { # APK: versionCode, versionName and signature
   local apk=$1 badge vc vn
-  badge=$("$AAPT2" dump badging "$apk" 2>/dev/null | head -1)
+  # sed reads all of it: head would close the pipe early, aapt2 would die
+  # of SIGPIPE, and pipefail would end the release (exit 141)
+  badge=$("$AAPT2" dump badging "$apk" 2>/dev/null | sed -n 1p)
   vc=$(sed -nE "s/.*versionCode='([0-9]+)'.*/\1/p" <<<"$badge")
   vn=$(sed -nE "s/.*versionName='([^']+)'.*/\1/p" <<<"$badge")
   [[ "$vc" == "$(version_code)" && "$vn" == "$version" ]] ||
@@ -238,7 +240,7 @@ check_apk() { # APK: versionCode, versionName and signature
   if [[ -x "${APKSIGNER:-}" ]]; then
     "$APKSIGNER" verify "$apk" >/dev/null 2>&1 || die "$(basename "$apk") is NOT signed (or its signature is bad)"
   else
-    unzip -l "$apk" | grep -qE 'META-INF/.*\.(RSA|EC|DSA)$' || die "$(basename "$apk") carries no signature block"
+    unzip -l "$apk" | grep -E 'META-INF/.*\.(RSA|EC|DSA)$' >/dev/null || die "$(basename "$apk") carries no signature block"
   fi
   say "     $(basename "$apk"): versionCode $vc, versionName $vn, signed"
 }
@@ -279,7 +281,7 @@ if runs publish; then
   if ghn release view "$tag" -R nisfeb/reins >/dev/null 2>&1; then
     missing=()
     for a in "${assets[@]}"; do
-      ghn release view "$tag" -R nisfeb/reins --json assets -q '.assets[].name' | grep -qx "$a" || missing+=("$a")
+      ghn release view "$tag" -R nisfeb/reins --json assets -q '.assets[].name' | grep -x "$a" >/dev/null || missing+=("$a")
     done
     if ((${#missing[@]})); then
       act "upload the missing assets: ${missing[*]}" ghn release upload "$tag" -R nisfeb/reins "${missing[@]/#/$dist/}"
