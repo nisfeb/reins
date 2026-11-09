@@ -35,6 +35,19 @@ actual fun rememberShareOut(): ShareOut {
             }
 
             override fun save(fileName: String, text: String) {
+                // the desktop's own save dialog where there is one, off the UI thread
+                val tool = dialogTool()
+                if (tool != null) {
+                    scope.launch {
+                        val ok = withContext(Dispatchers.IO) {
+                            val start = File(System.getProperty("user.home").orEmpty(), fileName).path
+                            val target = runDialog(saveCommand(tool, "Save session", start)).firstOrNull() ?: return@withContext null
+                            runCatching { File(target).writeText(text) }
+                        }
+                        ok?.onFailure { _failure.value = "couldn't save: ${it.message}" }
+                    }
+                    return
+                }
                 EventQueue.invokeLater {
                     val dialog = FileDialog(null as Frame?, "Save session", FileDialog.SAVE).apply { file = fileName }
                     val target = try {

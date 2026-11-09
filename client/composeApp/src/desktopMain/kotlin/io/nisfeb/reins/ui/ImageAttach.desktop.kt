@@ -72,6 +72,8 @@ actual fun decodeThumbnail(bytes: ByteArray): ImageBitmap? =
     runCatching { org.jetbrains.skia.Image.makeFromEncoded(bytes).toComposeImageBitmap() }.getOrNull()
 
 private val IMAGE_EXTS = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp")
+// where the last pick was made, so the next dialog opens there
+private var lastPickDir: String = System.getProperty("user.home").orEmpty()
 
 @Composable
 actual fun rememberImagePicker(onPicked: (List<ByteArray>) -> Unit): () -> Unit {
@@ -79,13 +81,21 @@ actual fun rememberImagePicker(onPicked: (List<ByteArray>) -> Unit): () -> Unit 
     val scope = rememberCoroutineScope()
     return remember {
         {
-            val dialog = FileDialog(null as Frame?, "Attach images", FileDialog.LOAD).apply {
-                isMultipleMode = true
-                setFilenameFilter { _, name -> name.substringAfterLast('.').lowercase() in IMAGE_EXTS }
-            }
-            dialog.isVisible = true
-            val files = dialog.files.orEmpty().toList()
-            if (files.isNotEmpty()) scope.launch {
+            scope.launch {
+                // the desktop's own picker where there is one (Linux: kdialog or
+                // zenity), shown off the UI thread; AWT's dialog elsewhere
+                val tool = dialogTool()
+                val files: List<java.io.File> = if (tool != null) withContext(Dispatchers.IO) {
+                    runDialog(openCommand(tool, "Attach images", IMAGE_EXTS, lastPickDir)).map { java.io.File(it) }
+                } else {
+                    val dialog = FileDialog(null as Frame?, "Attach images", FileDialog.LOAD).apply {
+                        isMultipleMode = true
+                        setFilenameFilter { _, name -> name.substringAfterLast('.').lowercase() in IMAGE_EXTS }
+                    }
+                    try { dialog.isVisible = true; dialog.files.orEmpty().toList() } finally { dialog.dispose() }
+                }
+                if (files.isEmpty()) return@launch
+                files.first().parent?.let { lastPickDir = it }
                 // read off the UI thread; an oversized file is refused by its size, unread
                 val bytes = withContext(Dispatchers.IO) {
                     files.map { f ->
