@@ -159,6 +159,13 @@ The protocol numbers must match across the desk's `++protocol`, the harness's `P
 
 A state backup puts the agent's data back as it was when the backup was taken. Restore one when a deploy has damaged the data, after deploying a desk that fixes the migration, or after going back to the backed-up desk. Sessions, devices and tasks changed since the backup are lost.
 
+What the harness and the clients see after a restore:
+
+- **Sessions started after the backup** are not in the restored hosted map, so the harness's next hello ends them: the desk ends any live session the harness reports that its hosted map lacks.
+- **Sessions in the backup the harness no longer runs** become failed at that hello, with `lost on harness restart`, if the backup had them starting, running or orphaned.
+- **Clients** are not told: a restore sends no facts. They show the restored data after they refresh, such as when they reconnect.
+- **Transient maps** are not in the backup, so they are not restored: each session's git state, its attention reason, the logins, and the host ticks. They come back as the harness and the hosts report them again.
+
 The file in `.urb/put/` holds the jam of the exported atom. Clay can only read a file inside a desk, so the restore copies it into a scratch desk that holds nothing else, reads it there, cues it once to get the exported atom, and pokes the agent with that atom. The agent cues the atom again to get the state.
 
 1. Make the scratch desk once per ship, in the dojo: `|new-desk %reins-bak`, then `|mount %reins-bak`.
