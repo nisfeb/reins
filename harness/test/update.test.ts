@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { updateHarness, UpdateSession, UPDATE_AGENT } from '../src/update.js';
+import { autoRestart, updateHarness, UpdateSession, UPDATE_AGENT } from '../src/update.js';
 import { runFile, type Run } from '../src/reports.js';
 import { FakeShip } from './fake-ship.js';
 import { Harness } from '../src/harness.js';
@@ -597,4 +597,78 @@ test('npm ci failing after the merge says node_modules is gone and nothing resta
   assert.equal(res.ok, false);
   assert.equal(res.restart, false);
   assert.match(res.detail, /npm ci failed after the merge.*node_modules.*not restarted/);
+});
+
+// a checkout moved ahead by hand, as when master is fast-forwarded there
+function movedAhead() {
+  const r = repos();
+  const running = git(r.checkout, 'rev-parse', '--short', 'HEAD');
+  commit(r.checkout, 'harness/src.ts', 'b\n', 'three');
+  return { r, running, head: git(r.checkout, 'rev-parse', '--short', 'HEAD') };
+}
+
+test('auto: a checkout moved ahead of the running code restarts, fetching and merging nothing', async () => {
+  const { r, running, head } = movedAhead();
+  const calls: string[] = [];
+  const run: Run = (cmd, args, o) => { calls.push(`${cmd} ${args.join(' ')}`); return runFile(cmd, args, o); };
+  const res = await autoRestart({ checkout: r.checkout, harnessDir: r.harnessDir, running, busy: () => 0, run });
+  assert.equal(res.restart, true, res.detail);
+  assert.match(res.detail, new RegExp(`onto ${head}.*${running}`));
+  assert.ok(!calls.some(c => / (fetch|merge|pull) /.test(c)), calls.join('\n'));
+  assert.ok(!calls.some(c => c.startsWith('npm')));
+  // running the checkout's HEAD, short or full: nothing to do
+  for (const same of [head, git(r.checkout, 'rev-parse', 'HEAD')]) {
+    const none = await autoRestart({ checkout: r.checkout, harnessDir: r.harnessDir, running: same, busy: () => 0 });
+    assert.equal(none.restart, false);
+  }
+});
+
+test('auto: sessions that would be lost hold the restart, also when they start during npm ci', async () => {
+  const { r, running } = movedAhead();
+  const held = await autoRestart({ checkout: r.checkout, harnessDir: r.harnessDir, running, busy: () => 2 });
+  assert.equal(held.restart, false);
+  assert.match(held.detail, /2 sessions would be lost/);
+  rmSync(join(r.harnessDir, 'node_modules'), { recursive: true });
+  let n = 0;
+  const run: Run = (cmd, args, o) => { if (cmd === 'npm') { n = 1; return Promise.resolve({ stdout: '', stderr: '' }); } return runFile(cmd, args, o); };
+  const late = await autoRestart({ checkout: r.checkout, harnessDir: r.harnessDir, running, busy: () => n, run });
+  assert.equal(late.restart, false);
+  assert.match(late.detail, /1 session would be lost/);
+});
+
+test('auto: a lockfile changed since the running code runs npm ci first; failing, no restart', async () => {
+  const { r, running } = movedAhead();
+  commit(r.checkout, 'harness/package-lock.json', '{"v":2}\n', 'deps');
+  const calls: string[] = [];
+  const ok: Run = (cmd, args, o) => { if (cmd === 'npm') { calls.push(args.join(' ')); return Promise.resolve({ stdout: '', stderr: '' }); } return runFile(cmd, args, o); };
+  const res = await autoRestart({ checkout: r.checkout, harnessDir: r.harnessDir, running, busy: () => 0, run: ok });
+  assert.equal(res.restart, true, res.detail);
+  assert.deepEqual(calls, ['ci']);
+  const failing: Run = (cmd, args, o) => cmd === 'npm' ? Promise.reject(new Error('ERESOLVE')) : runFile(cmd, args, o);
+  const bad = await autoRestart({ checkout: r.checkout, harnessDir: r.harnessDir, running, busy: () => 0, run: failing });
+  assert.equal(bad.restart, false);
+  assert.match(bad.detail, /npm ci failed.*not restarted/);
+});
+
+test('auto: a checkout moved back, aside, off master or dirty is left alone', async () => {
+  const { r, running, head } = movedAhead();
+  const at = (running: string) => autoRestart({ checkout: r.checkout, harnessDir: r.harnessDir, running, busy: () => 0 });
+  assert.match((await at(head)).detail, /checkout's HEAD/);
+  // running code the checkout is behind: moved back for a look
+  git(r.checkout, 'reset', '-q', '--hard', running);
+  const back = await at(head);
+  assert.equal(back.restart, false);
+  assert.match(back.detail, /not ahead/);
+  // a sibling commit: aside
+  commit(r.checkout, 'harness/src.ts', 'c\n', 'aside');
+  assert.match((await at(head)).detail, /not ahead/);
+  git(r.checkout, 'reset', '-q', '--hard', head);
+  writeFileSync(join(r.checkout, 'harness', 'src.ts'), 'dirty\n');
+  assert.match((await at(running)).detail, /uncommitted/);
+  git(r.checkout, 'checkout', '-q', '--', '.');
+  git(r.checkout, 'checkout', '-q', '-b', 'side');
+  assert.match((await at(running)).detail, /branch side/);
+  // a running sha this checkout lacks: never restarted onto blindly
+  git(r.checkout, 'checkout', '-q', 'master');
+  assert.equal((await at('abc1234')).restart, false);
 });

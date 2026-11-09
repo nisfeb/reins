@@ -186,6 +186,8 @@ Started with `{"whenIdle":true}` in its opts, the update does all of the above u
 
 Unless forced, a turn that starts during the fetch, merge or `npm ci` holds the restart. The update says "update merged; waiting for N working sessions to restart" and waits with no limit, since the tree is already merged. A kill before the merge merges nothing. A kill after it leaves the merge in place and never restarts. If `npm ci` fails after the merge, the update fails saying node_modules is likely wiped and the harness was not restarted.
 
+The harness also restarts onto a moved checkout by itself, with no update session. Every minute, with the machine report, it reads the checkout's HEAD. A HEAD that has stayed put for a whole minute ahead of the running commit is a restart pending, as when master was fast-forwarded by hand, or an older harness merged an update and never restarted after it. The harness restarts onto it when the checkout is on master and clean, the running commit is an ancestor of HEAD, and nothing would be lost. Nothing is lost when no session has a turn in flight and no open session would end for good, such as a shell. Claude sessions are resumed after the restart, so an idle one never holds it. It runs `npm ci` first when needed, as above, and nothing is fetched or merged. A checkout moved back or onto another branch for a look is left alone. A check that holds the restart logs why once, as "restart held: …", and tries again a minute later. An `update-harness` session in flight handles its own restart.
+
 The harness's hello carries its version, checkout sha and the desk protocol it expects. The protocol is `PROTOCOL` in `src/version.ts`, equal to the desk's `++protocol`.
 
 ## Turns

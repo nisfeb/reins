@@ -11,8 +11,9 @@ import { basename } from 'node:path';
 import { Fleet, holderTag } from './fleet.js';
 import { DeferredSession } from './deferred.js';
 import type { AgentDescriptor, ShipRequest, Sid } from './envelope.js';
-import { checkoutSha, harnessVersion, stampCheckout, type HarnessVersion } from './version.js';
-import { UpdateSession, UPDATE_AGENT, type UpdateSessionDeps } from './update.js';
+import { checkoutSha, harnessVersion, stampCheckout, HARNESS_DIR, type HarnessVersion } from './version.js';
+import { git as hardGit } from './git.js';
+import { autoRestart, UpdateSession, UPDATE_AGENT, type UpdateSessionDeps } from './update.js';
 import { KeptSessions } from './persist.js';
 import { HANDOFF_AGENTS, handoffSession } from './handoff.js';
 import { HARNESS_CONFIG_AGENT, HARNESS_CONFIG_DESCRIPTOR, HarnessConfigSession, type Section } from './harness-config.js';
@@ -87,6 +88,11 @@ export class Harness {
   // ending a session removes the worktrees it left (index.ts turns it on;
   // tests give a fake git and process list)
   private worktrees: { run?: Run; cwds?: () => string[] | null } | null;
+  // restarting onto a checkout that moved ahead (index.ts turns it on;
+  // tests give an exit that records instead)
+  private restarts: { exit?: () => void } | null;
+  private restarting = false;
+  private heldFor = '';   // why the last check held the restart, said once
   // runs git for a session's state reports (tests give a slow or fake one)
   private gitRun?: Run;
   constructor(sockPath: string, private drivers: Driver[],
@@ -95,8 +101,10 @@ export class Harness {
                       turnQuietMs?: number; caps?: CapTracker | null; projectsSoonMs?: number;
                       loginFn?: typeof loginAndVerify; gitRun?: Run;
                       headOf?: () => Promise<string>;
-                      worktrees?: { run?: Run; cwds?: () => string[] | null } | null } = {}) {
+                      worktrees?: { run?: Run; cwds?: () => string[] | null } | null;
+                      restarts?: { exit?: () => void } | null } = {}) {
     this.worktrees = opts.worktrees ?? null;
+    this.restarts = opts.restarts ?? null;
     this.headOf = opts.headOf ?? (() => checkoutSha());
     this.gitRun = opts.gitRun;
     this.loginFn = opts.loginFn ?? loginAndVerify;
@@ -191,12 +199,48 @@ export class Harness {
   // Read the checkout's HEAD again (with each machine report): when an
   // update moved it, the inventory says so, and the app shows the machine
   // as waiting for a restart. Cheap: one rev-parse, a send only on a move.
+  // A head that stayed put a whole tick ahead of the running code is
+  // restarted onto, when restarts are on.
   async checkHead(): Promise<void> {
     if (!this.version) return;
     const head = await this.headOf().catch(() => '');
-    if (!head || head === this.checkout) return;
+    if (!head) return;
+    if (head === this.checkout) return this.restartOnto(head);
     this.checkout = head;
     await this.refreshInventory().catch(e => console.error(`[harness] inventory refresh: ${e}`));
+  }
+
+  // Nothing restarts an older harness once its checkout moves on by any
+  // way but its own update session: a merge by hand, or an update merged
+  // by code that predates restarting onto it. Left alone, it runs the old
+  // code until someone notices (foundation ran Oct 16's for weeks). An
+  // update session in flight handles its own restart.
+  private async restartOnto(head: string): Promise<void> {
+    const running = this.version?.sha;
+    if (!this.restarts || this.restarting || this.stopping || !running || head === running) return;
+    if ([...this.sessions.values()].some(l => l.session instanceof UpdateSession)) return;
+    this.restarting = true;
+    let restart = false;
+    try {
+      const run = this.update.run;
+      const harnessDir = this.update.harnessDir ?? HARNESS_DIR;
+      const checkout = this.update.checkout
+        ?? (await hardGit(harnessDir, ['rev-parse', '--show-toplevel'], {}, run)).trim();
+      const res = await autoRestart({ checkout, harnessDir, running, busy: () => this.restartHolders(), run,
+        say: l => console.log(`[harness] ${l}`) });
+      restart = res.restart;
+      if (!restart) {
+        if (res.detail !== this.heldFor) console.log(`[harness] restart held: ${res.detail}`);
+        this.heldFor = res.detail;
+        return;
+      }
+      console.log(`[harness] ${res.detail}`);
+      (this.restarts.exit ?? (() => { void this.stop().then(() => process.exit(0)); }))();
+    } catch (e) {
+      console.error(`[harness] restart check: ${e}`);
+    } finally {
+      if (!restart) this.restarting = false;
+    }
   }
 
   inventoryChanged(): void {
@@ -497,6 +541,13 @@ export class Harness {
    * [except]. Pseudo-agents (an update, a handoff) have no turns and never
    * count, so two updates never wait on each other.
    */
+  // what a restart nobody asked for must wait on: turns in flight, and
+  // live sessions it would end for good (a shell; Claude's are resumed)
+  restartHolders(): number {
+    return this.workingSessions()
+      + [...this.sessions].filter(([k, l]) => l.turns !== undefined && l.turns.mark === 'idle' && !this.kept.get(k)?.claudeSession).length;
+  }
+
   workingSessions(except?: string): number {
     return [...this.sessions].filter(([k, l]) => k !== except && l.turns !== undefined && l.turns.mark !== 'idle').length;
   }

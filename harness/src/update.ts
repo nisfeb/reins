@@ -39,6 +39,7 @@ const depsWhole = (harnessDir: string) => {
 // git must never wait on a prompt: no credential prompt, ssh in batch mode
 const GIT_ENV = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' };
 const plural = (n: number) => `${n} session${n === 1 ? '' : 's'} working`;
+const holding = (n: number) => `${n} session${n === 1 ? '' : 's'} would be lost or interrupted`;
 const POLL_MS = 5_000;
 const GIVE_UP_MS = 2 * 60 * 60_000;
 
@@ -65,13 +66,8 @@ export async function updateHarness(mode: UpdateMode, d: UpdateDeps): Promise<Up
     return null;
   };
 
-  // whether harness/package-lock.json differs between two commits; null
-  // when either can't be resolved (a running sha this checkout lacks)
   const lock = relative(d.checkout, `${d.harnessDir}/package-lock.json`);
-  const lockDiffers = async (a: string, b: string): Promise<boolean | null> => {
-    try { await git(['diff', '--quiet', a, b, '--', lock]); return false; }
-    catch (e: any) { return e?.code === 1 ? true : null; }
-  };
+  const lockDiffers = lockDiffersIn(git, lock);
   const runningIs = (sha: string) => !d.running || sha.startsWith(d.running) || d.running.startsWith(sha);
 
   try {
@@ -90,20 +86,8 @@ export async function updateHarness(mode: UpdateMode, d: UpdateDeps): Promise<Up
       }
       const stale = `checkout at ${short(old)}, but running ${short(d.running)}`;
       say(`${stale}; restart pending`);
-      // the restart loads node_modules, which may be gone as after a merge,
-      // or installed for the lockfile of the code running now
-      const gone = !depsWhole(d.harnessDir);
-      if (gone || await lockDiffers(d.running, old)) {
-        const why = gone ? 'node_modules missing' : 'dependencies changed since the running code';
-        say(`${why}: npm ci`);
-        try {
-          await run('npm', ['ci'], { cwd: d.harnessDir, timeout: 600_000 });
-        } catch (e: any) {
-          if (e?.code === 'ENOENT') return fail(`${stale}; ${why} and npm missing, not restarted`);
-          return fail(`npm ci failed (${errLine(e)}): ` +
-            `${stale}, not restarted; run npm ci in ${d.harnessDir}`);
-        }
-      }
+      const unready = await depsReady(d.running, old, stale, d.harnessDir, run, lockDiffers, say);
+      if (unready) return fail(unready);
       if (mode !== 'force' && d.busy() > 0) {
         const waited = await waitIdle(d, mode === 'idle' ? (d.giveUpMs ?? GIVE_UP_MS) : null,
           // worded as a merged update's wait, which the app knows as pending
@@ -172,6 +156,77 @@ export async function updateHarness(mode: UpdateMode, d: UpdateDeps): Promise<Up
     return { ok: true, restart: true, detail: `updated ${short(old)} → ${short(target)}; restarting` };
   } catch (e: any) {
     return fail(`update failed: ${errLine(e)}`);
+  }
+}
+
+// whether [lock] differs between two commits; null when either can't be
+// resolved (a running sha this checkout lacks)
+const lockDiffersIn = (git: (args: string[]) => Promise<string>, lock: string) =>
+  async (a: string, b: string): Promise<boolean | null> => {
+    try { await git(['diff', '--quiet', a, b, '--', lock]); return false; }
+    catch (e: any) { return e?.code === 1 ? true : null; }
+  };
+
+// A restart onto [to] loads node_modules, which may be gone as after a
+// merge, or installed for the lockfile of [from], the code running now:
+// npm ci then. null when ready, else why not ([stale] says what is pending).
+async function depsReady(from: string, to: string, stale: string, harnessDir: string, run: Run,
+                         lockDiffers: (a: string, b: string) => Promise<boolean | null>,
+                         say: (line: string) => void): Promise<string | null> {
+  const gone = !depsWhole(harnessDir);
+  if (!gone && !await lockDiffers(from, to)) return null;
+  const why = gone ? 'node_modules missing' : 'dependencies changed since the running code';
+  say(`${why}: npm ci`);
+  try {
+    await run('npm', ['ci'], { cwd: harnessDir, timeout: 600_000 });
+    return null;
+  } catch (e: any) {
+    if (e?.code === 'ENOENT') return `${stale}; ${why} and npm missing, not restarted`;
+    return `npm ci failed (${errLine(e)}): ${stale}, not restarted; run npm ci in ${harnessDir}`;
+  }
+}
+
+export interface AutoRestartDeps {
+  checkout: string;
+  harnessDir: string;
+  running: string;           // the sha this process started from
+  busy: () => number;        // sessions that hold the restart
+  run?: Run;
+  say?: (line: string) => void;
+}
+
+// Restart onto a checkout that moved ahead of the running code without an
+// update session: a merge by hand, or an update an older harness merged
+// and never restarted after. Nothing is fetched or merged. The checkout
+// must be on master, clean, and a descendant of the running commit, so a
+// checkout moved back or aside for a look is left alone; a working session
+// holds it until a later call. restart is true only when everything held.
+export async function autoRestart(d: AutoRestartDeps): Promise<UpdateResult> {
+  const run = d.run ?? runFile;
+  const say = d.say ?? (() => {});
+  const git = (args: string[]) =>
+    hardGit(d.checkout, args, { timeout: 30_000, env: GIT_ENV }, run).then(r => r.trim());
+  const no = (detail: string): UpdateResult => ({ ok: false, restart: false, detail });
+  try {
+    const head = await git(['rev-parse', 'HEAD']);
+    if (head.startsWith(d.running) || d.running.startsWith(head)) return no(`running ${short(head)}, the checkout's HEAD`);
+    const stale = `checkout at ${short(head)}, but running ${short(d.running)}`;
+    let branch = '';
+    try { branch = await git(['symbolic-ref', '--short', 'HEAD']); } catch { branch = '(detached)'; }
+    if (branch !== 'master') return no(`${stale}; on branch ${branch}, not master`);
+    if (await git(['status', '--porcelain', '--untracked-files=no'])) return no(`${stale}; uncommitted changes`);
+    try { await git(['merge-base', '--is-ancestor', d.running, head]); }
+    catch { return no(`${stale}; not ahead of the running code`); }
+    const n = d.busy();
+    if (n > 0) return no(`${stale}; ${holding(n)}`);
+    const lock = relative(d.checkout, `${d.harnessDir}/package-lock.json`);
+    const unready = await depsReady(d.running, head, stale, d.harnessDir, run, lockDiffersIn(git, lock), say);
+    if (unready) return no(unready);
+    // npm ci takes a while: a turn may have started meanwhile
+    if (d.busy() > 0) return no(`${stale}; ${holding(d.busy())}`);
+    return { ok: true, restart: true, detail: `restarting onto ${short(head)} (was running ${short(d.running)})` };
+  } catch (e: any) {
+    return no(`restart check failed: ${errLine(e)}`);
   }
 }
 
