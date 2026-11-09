@@ -95,6 +95,7 @@ class TaskFormTest {
                 dispatch = dispatch,
             )
         }
+        onNodeWithText("+ New task").performClick()
         onNodeWithText("working directory").assertDoesNotExist()
         onNodeWithText("project").performTextInput("rei")
         onNodeWithText("personal/reins").performClick()

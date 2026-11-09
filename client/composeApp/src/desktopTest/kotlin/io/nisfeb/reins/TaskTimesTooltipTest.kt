@@ -41,7 +41,6 @@ class TaskTimesTooltipTest {
     @Test
     fun hoverShowsTheClockTime() = runComposeUiTest {
         show(this)
-        onNode(hasScrollAction()).performScrollToNode(hasText("last run 2 h ago"))
         onNodeWithText("last run ${clockTime(ran)}").assertDoesNotExist()
         onNodeWithText("last run 2 h ago").performMouseInput { moveTo(center) }
         waitForIdle()
@@ -51,7 +50,6 @@ class TaskTimesTooltipTest {
     @Test
     fun aLongPressShowsTheClockTime() = runComposeUiTest {
         show(this)
-        onNode(hasScrollAction()).performScrollToNode(hasText("last run 2 h ago"))
         onNodeWithText("last run 2 h ago").performTouchInput { longClick() }
         waitForIdle()
         onNodeWithText("last run ${clockTime(ran)}").assertExists()

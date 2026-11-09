@@ -1,25 +1,33 @@
 package io.nisfeb.reins.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -33,23 +41,31 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.nisfeb.reins.reins.AgentDesc
 import io.nisfeb.reins.reins.Assignee
+import io.nisfeb.reins.reins.BoardCard
+import io.nisfeb.reins.reins.BoardColumn
 import io.nisfeb.reins.reins.Device
 import io.nisfeb.reins.reins.Dispatch
 import io.nisfeb.reins.reins.MODELS
-import io.nisfeb.reins.reins.Task
-import io.nisfeb.reins.reins.TaskHost
-import io.nisfeb.reins.reins.shortShip
 import io.nisfeb.reins.reins.SessionSummary
 import io.nisfeb.reins.reins.Sid
+import io.nisfeb.reins.reins.Task
+import io.nisfeb.reins.reins.TaskHost
+import io.nisfeb.reins.reins.canShowChanges
 import io.nisfeb.reins.reins.drSeconds
+import io.nisfeb.reins.reins.firstColumn
+import io.nisfeb.reins.reins.isLive
 import io.nisfeb.reins.reins.nextRunAt
 import io.nisfeb.reins.reins.nextTickAt
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import io.nisfeb.reins.reins.shortShip
+import io.nisfeb.reins.reins.taskBoard
+import io.nisfeb.reins.reins.taskGroups
 
 /** A task's status as a terminal glyph: open ○, done ✓, cancelled ✗. */
 fun taskGlyph(status: String): String = when (status) {
@@ -88,18 +104,28 @@ fun taskClockTimes(lastRun: Long?, nextRun: Long?, open: Boolean): String? {
     return parts.joinToString(" · ").ifEmpty { null }
 }
 
+/** How long a card has stood in its column, as its corner says: "review 12m"; just the column when not known. */
+fun columnAge(column: BoardColumn, now: Long, since: Long?): String =
+    listOf(column.label.lowercase(), since?.let { relativeAge(now, minOf(it, now)) }.orEmpty())
+        .filter { it.isNotEmpty() }.joinToString(" ")
+
+/** What the board shows beside itself: nothing, the new-task form, or the task host's settings. */
+private enum class BoardPanel { None, NewTask, Host }
+
 /**
  * The cluster task board, styled like the session screen's terminal (in the
- * brand's amber on navy): monospace, dense rows led by a status glyph,
- * machines by their short names. Stateless like the other screens: it takes
- * the task map plus the device/inventory data the add-form pickers need, and
- * a bag of callbacks bound to the store actions.
+ * brand's amber on navy): monospace, dense cards, machines by their short
+ * names. Stateless like the other screens: it takes the task map plus the
+ * device/inventory data the add-form pickers need, and a bag of callbacks
+ * bound to the store actions.
  *
- * The list is grouped by [Task.project]; each row shows the glyph and item,
- * the assignee as `device · agent · model`, then mark-done / cancel (for
- * `open` tasks only) and delete. The add form composes an [Assignee] from the
- * device/agent/model pickers and calls [onAdd]. A compact task-host control
- * designates the host and dispatch tick.
+ * Each task is a card in the column [taskBoard] derives for it from its
+ * bound session: Queued, Working, Needs you, Review, Done. Wide, the
+ * columns sit side by side; narrow, one shows at a time, picked from a row
+ * of chips. A card's actions follow its column, the rest under its "⋯".
+ * "+ New task" opens the add form, which composes an [Assignee] from the
+ * device/agent/model pickers and calls [onAdd]; the gear opens the
+ * task-host control, which designates the host and dispatch tick.
  */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
@@ -123,7 +149,7 @@ fun TasksScreen(
     dispatch: Dispatch? = null,
     /** When each project was last started here, unix seconds, for recency order. */
     lastUsed: Map<String, Long> = emptyMap(),
-    /** The sessions this ship knows, for each task's bound session chip. */
+    /** The sessions this ship knows, for each task's column and its session actions. */
     sessions: Map<Sid, SessionSummary> = emptyMap(),
     /** Open a task's bound session on its host. */
     onOpenSession: (Sid, String) -> Unit = { _, _ -> },
@@ -133,6 +159,12 @@ fun TasksScreen(
     liveClock: Boolean = false,
     /** Now, in unix seconds; a test fixes it. */
     clock: () -> Long = { System.currentTimeMillis() / 1000 },
+    /** Whether a session waits on the user here (a pending permission or question). */
+    waiting: (Sid) -> Boolean = { false },
+    /** The last lines a session wrote, where this client has them. */
+    preview: (Sid) -> String? = { null },
+    /** Open a session's Changes panel (sid, host); null offers none. */
+    onOpenChanges: ((Sid, String) -> Unit)? = null,
 ) = TerminalTheme {
     val deviceOptions = listOf(ourPatp) + devices.map { it.ship }
     // the clock the run times count from, moving on its own
@@ -143,6 +175,15 @@ fun TasksScreen(
     val tickSecs = drSeconds(taskHost?.tick)
     val nextTick = nextTickAt(taskHost?.nextTick, tickSecs, now)
     val open = tasks.values.count { it.status == "open" }
+    var panel by remember { mutableStateOf(BoardPanel.None) }
+    val toggle = { p: BoardPanel -> panel = if (panel == p) BoardPanel.None else p }
+    // the group of projects shown; null is all (as the session list's chips)
+    var groupPick by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    val groups = taskGroups(tasks.values)
+    val group = groupPick?.takeIf { it in groups }
+    val board = taskBoard(tasks.values, sessions, waiting, preview, group)
+    // narrow: the column shown, kept while the form takes the board's place
+    var columnPick by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
 
     Scaffold(
         containerColor = TermBg,
@@ -155,18 +196,24 @@ fun TasksScreen(
                     }
                 },
                 navigationIcon = { BackIcon(onClick = onBack) },
-                // feature requests: written now, started later, queued per app
-                actions = { onOpenRequests?.let { TextButton(onClick = it) { Text("Requests") } } },
+                actions = {
+                    TextButton(onClick = { toggle(BoardPanel.NewTask) }) { Text("+ New task") }
+                    // the host and its tick: set once, so kept off the board
+                    IconTooltip("Task host") {
+                        TextButton(
+                            onClick = { toggle(BoardPanel.Host) },
+                            modifier = Modifier.semantics { contentDescription = "Task host settings" },
+                        ) { Text("⚙") }
+                    }
+                    // feature requests: written now, started later, queued per app
+                    onOpenRequests?.let { TextButton(onClick = it) { Text("Requests") } }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = TermBg),
             )
         },
     ) { padding ->
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding).imeAbove(padding).background(TermBg),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            item {
+        Column(Modifier.fillMaxSize().padding(padding).imeAbove(padding).background(TermBg)) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
                 if (tasksError != null) {
                     Text(
                         "! $tasksError — reconnecting…",
@@ -175,55 +222,81 @@ fun TasksScreen(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                     )
                 }
-                TaskHostControl(
-                    taskHost = taskHost,
-                    nextTickIn = nextTick?.let { if (it <= now + 30) "now" else relativeAge(it, now) },
-                    deviceOptions = deviceOptions,
-                    onSetTaskHost = onSetTaskHost,
-                    onSetTick = onSetTick,
-                )
-                Rule()
-                AddTaskForm(
-                    deviceOptions = deviceOptions,
-                    inventoryByShip = inventoryByShip,
-                    dispatch = dispatch,
-                    lastUsed = lastUsed,
-                    onAdd = onAdd,
-                )
-                Rule()
+                TaskHostLine(taskHost, nextTick?.let { if (it <= now + 30) "now" else relativeAge(it, now) })
             }
-
-            if (tasks.isEmpty()) {
-                item { Text("· no tasks yet", color = TermDim, style = MaterialTheme.typography.bodySmall) }
-            } else {
-                val byProject = tasks.values.sortedBy { it.item }.groupBy { it.project }
-                byProject.toSortedMap().forEach { (project, rows) ->
-                    item(key = "hdr-$project") {
-                        Text(
-                            project.ifBlank { "(no project)" },
-                            color = TermAccent,
-                            fontWeight = FontWeight.Bold,
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
+            if (groups.isNotEmpty()) {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = group == null, onClick = { groupPick = null }, label = { Text("All") })
+                    groups.forEach { g ->
+                        FilterChip(selected = group == g, onClick = { groupPick = if (group == g) null else g },
+                            label = { Text(g) })
+                    }
+                }
+            }
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                val narrow = maxWidth < NARROW_SCREEN
+                val side: @Composable (Modifier) -> Unit = { m ->
+                    Column(m.verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(if (panel == BoardPanel.NewTask) "› new task" else "› task host", color = TermAccent,
+                                style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                            Act("Close", TermDim) { panel = BoardPanel.None }
+                        }
+                        if (panel == BoardPanel.NewTask) AddTaskForm(
+                            deviceOptions = deviceOptions,
+                            inventoryByShip = inventoryByShip,
+                            dispatch = dispatch,
+                            lastUsed = lastUsed,
+                            // added: back to the board, where its card now stands
+                            onAdd = { p, i, a, c -> onAdd(p, i, a, c); panel = BoardPanel.None },
+                        ) else TaskHostControl(
+                            taskHost = taskHost,
+                            deviceOptions = deviceOptions,
+                            onSetTaskHost = onSetTaskHost,
+                            onSetTick = onSetTick,
                         )
                     }
-                    rows.forEach { task ->
-                        item(key = task.id) {
-                            TaskRow(
-                                task = task,
-                                times = taskTimes(now, task.lastRun,
-                                    nextRunAt(task.lastRun, tickSecs, nextTick), task.status == "open"),
-                                clockTimes = taskClockTimes(task.lastRun,
-                                    nextRunAt(task.lastRun, tickSecs, nextTick), task.status == "open"),
-                                session = task.session?.let { sessions[it] },
-                                onOpenSession = { task.session?.let { onOpenSession(it, task.assignee.device) } },
-                                resultWhen = task.result?.let { relativeTime(now, minOf(it.at, now)) },
-                                onOpenResult = { task.result?.session?.let { onOpenSession(it, task.assignee.device) } },
-                                onRunNow = { onRunNow(task.id) },
-                                onMarkDone = { onMarkDone(task.id) },
-                                onCancel = { onCancel(task.id) },
-                                onDelete = { onDelete(task.id) },
-                            )
+                }
+                val card: @Composable (BoardCard) -> Unit = { c ->
+                    val t = c.task
+                    val host = c.session?.host ?: t.assignee.device
+                    val nextRun = nextRunAt(t.lastRun, tickSecs, nextTick)
+                    TaskCard(
+                        card = c,
+                        age = columnAge(c.column, now, c.since),
+                        times = taskTimes(now, t.lastRun, nextRun, t.status == "open"),
+                        clockTimes = taskClockTimes(t.lastRun, nextRun, t.status == "open"),
+                        resultWhen = t.result?.let { relativeTime(now, minOf(it.at, now)) },
+                        onOpenSession = c.opens?.let { sid -> { onOpenSession(sid, host) } },
+                        // the session's commits and diffs, where its machine's harness can show them
+                        onOpenChanges = onOpenChanges?.takeIf {
+                            c.session != null && c.session.agentId == "claude-code" && c.session.cwd.isNotBlank() &&
+                                canShowChanges(inventoryByShip[c.session.host])
+                        }?.let { f -> { f(c.session!!.sid, c.session.host) } },
+                        onRunNow = { onRunNow(t.id) },
+                        onMarkDone = { onMarkDone(t.id) },
+                        onCancel = { onCancel(t.id) },
+                        onDelete = { onDelete(t.id) },
+                    )
+                }
+                when {
+                    // a phone has no room for both: the panel takes the board's place
+                    narrow && panel != BoardPanel.None -> side(Modifier.fillMaxSize())
+                    narrow -> NarrowBoard(board, tasks.isEmpty(), columnPick, { columnPick = it }, card)
+                    else -> Row(Modifier.fillMaxSize()) {
+                        if (panel != BoardPanel.None) {
+                            side(Modifier.width(360.dp).fillMaxHeight())
+                            Box(Modifier.width(1.dp).fillMaxHeight().background(TermLine))
+                        }
+                        if (tasks.isEmpty()) Text("· no tasks yet", color = TermDim, style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(12.dp))
+                        else BoardColumn.entries.forEach { col ->
+                            val cards = board[col].orEmpty()
+                            Column(Modifier.weight(1f).fillMaxHeight().padding(horizontal = 4.dp)) {
+                                ColumnHeader(col, cards.size)
+                                BoardList(col, cards, card)
+                            }
                         }
                     }
                 }
@@ -232,9 +305,56 @@ fun TasksScreen(
     }
 }
 
+/** A column's name and how many cards it holds. */
 @Composable
-private fun Rule() {
-    HorizontalDivider(color = TermLine, modifier = Modifier.padding(vertical = 6.dp))
+private fun ColumnHeader(col: BoardColumn, count: Int) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        OneLine(col.label, color = if (col == BoardColumn.NeedsYou && count > 0) TermWarn else TermAccent,
+            fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        Text("$count", color = TermDim, style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.semantics { contentDescription = "${col.label}: $count" })
+    }
+}
+
+/** One column's cards, scrolling on their own. */
+@Composable
+private fun BoardList(col: BoardColumn, cards: List<BoardCard>, card: @Composable (BoardCard) -> Unit) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().testTag("board-${col.name}"),
+        contentPadding = PaddingValues(bottom = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (cards.isEmpty()) item { Text("· none", color = TermDim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(4.dp)) }
+        // cancelled ones sit last in Done, under their own muted heading
+        val (cancelled, rest) = cards.partition { it.task.status == "cancelled" }
+        items(rest, key = { it.task.id }) { card(it) }
+        if (cancelled.isNotEmpty()) {
+            item(key = "cancelled") {
+                Text("cancelled · ${cancelled.size}", color = TermDim, style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(start = 4.dp, top = 6.dp))
+            }
+            items(cancelled, key = { it.task.id }) { card(it) }
+        }
+    }
+}
+
+/** The board on a phone: a chip per column with its count, and the picked one's cards. */
+@Composable
+private fun NarrowBoard(board: Map<BoardColumn, List<BoardCard>>, empty: Boolean, pick: String?, onPick: (String) -> Unit,
+                        card: @Composable (BoardCard) -> Unit) {
+    // the column shown: the pick, else the first that wants a look
+    val col = BoardColumn.entries.firstOrNull { it.name == pick } ?: firstColumn(board)
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            BoardColumn.entries.forEach { c ->
+                FilterChip(selected = c == col, onClick = { onPick(c.name) },
+                    label = { Text("${c.label} ${board[c].orEmpty().size}") })
+            }
+        }
+        if (empty) Text("· no tasks yet", color = TermDim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(12.dp))
+        else Box(Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 6.dp)) { BoardList(col, board[col].orEmpty(), card) }
+    }
 }
 
 /** A small text action in the terminal style. */
@@ -247,108 +367,116 @@ private fun Act(label: String, color: androidx.compose.ui.graphics.Color = TermA
     ) { Text(label, color = color, style = MaterialTheme.typography.labelMedium) }
 }
 
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+/**
+ * A task's card: its project and how long it has stood in its column, the
+ * item, who runs it, its run times, what its agent last said (or how its
+ * session ended), and the actions its column offers.
+ */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun TaskRow(
-    task: Task,
+private fun TaskCard(
+    card: BoardCard,
+    age: String,
     times: String,
     /** The run times as clock times: shown on a long press, or on hover on desktop; null shows none. */
     clockTimes: String?,
-    session: SessionSummary?,
-    onOpenSession: () -> Unit,
     /** When its result came, as "12 min ago"; null without one. */
     resultWhen: String?,
-    onOpenResult: () -> Unit,
+    /** Opens its session (the bound one, else its result's); null when it has neither. */
+    onOpenSession: (() -> Unit)?,
+    onOpenChanges: (() -> Unit)?,
     onRunNow: () -> Unit,
     onMarkDone: () -> Unit,
     onCancel: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    val task = card.task
     val a = task.assignee
     val live = task.status == "open"
+    val asks = card.column == BoardColumn.NeedsYou
     val glyphColor = when (task.status) {
         "open" -> TermAccent
         "done" -> TermAdd
         else -> TermDim
     }
-    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+    Column(
+        modifier = Modifier.fillMaxWidth()
+            .border(if (asks) 2.dp else 1.dp, if (asks) TermWarn else TermLine, CornerSharp)
+            .background(TermPanel, CornerSharp)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(taskGlyph(task.status), color = glyphColor, style = MaterialTheme.typography.bodyMedium)
-            Spacer(Modifier.width(8.dp))
-            Text(
-                task.item,
-                color = if (live) TermBright else TermDim,
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.weight(1f),
-            )
-            TaskActions(live, onRunNow, onMarkDone, onCancel, onDelete)
+            Text(taskGlyph(task.status), color = glyphColor, style = MaterialTheme.typography.labelMedium)
+            Spacer(Modifier.width(6.dp))
+            OneLine(task.project.ifBlank { "(no project)" }, color = if (live) TermAccent else TermDim,
+                fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
+            Spacer(Modifier.width(6.dp))
+            Text(age, color = if (asks) TermWarn else TermDim, style = MaterialTheme.typography.labelSmall, maxLines = 1)
         }
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 18.dp)) {
-            OneLine(
-                "${shortShip(a.device)} · ${a.agent} · ${a.model}",
-                style = MaterialTheme.typography.labelSmall,
-                color = TermDim,
-                modifier = Modifier.weight(1f),
-            )
+        Text(
+            task.item,
+            color = if (live) TermBright else TermDim,
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+        )
+        OneLine("${shortShip(a.device)} · ${a.agent} · ${a.model}", style = MaterialTheme.typography.labelSmall, color = TermDim)
+        // the clock times on a long press (touch) or hover (desktop), when there are any
+        if (clockTimes == null) {
+            OneLine(times, style = MaterialTheme.typography.labelSmall, color = TermDim)
+        } else androidx.compose.material3.TooltipBox(
+            positionProvider = androidx.compose.material3.TooltipDefaults.rememberPlainTooltipPositionProvider(),
+            tooltip = { PlainTooltip { Text(clockTimes) } },
+            state = androidx.compose.material3.rememberTooltipState(),
+        ) {
+            OneLine(times, style = MaterialTheme.typography.labelSmall, color = TermDim)
         }
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 18.dp)) {
-            // the clock times on a long press (touch) or hover (desktop), when there are any
-            if (clockTimes == null) {
-                OneLine(times, style = MaterialTheme.typography.labelSmall, color = TermDim, modifier = Modifier.weight(1f))
-            } else androidx.compose.material3.TooltipBox(
-                positionProvider = androidx.compose.material3.TooltipDefaults.rememberPlainTooltipPositionProvider(),
-                tooltip = { PlainTooltip { Text(clockTimes) } },
-                state = androidx.compose.material3.rememberTooltipState(),
-                modifier = Modifier.weight(1f),
-            ) {
-                OneLine(times, style = MaterialTheme.typography.labelSmall, color = TermDim)
-            }
-            // the bound session, when there is one: its status; a tap opens it
-            if (task.session != null) {
-                TextButton(
-                    onClick = onOpenSession,
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                    modifier = Modifier.heightIn(min = 28.dp).semantics { contentDescription = "Open session" },
-                ) {
-                    Text("● ${session?.status ?: "session"}",
-                        color = if (session?.status == "running") TermAccent else TermDim,
-                        style = MaterialTheme.typography.labelMedium)
+        // how its session last ended, once none is live to say more
+        task.result?.takeIf { card.session?.isLive() != true }?.let { r ->
+            OneLine("${if (r.status == "done") "✓" else "✗"} ${r.status} · ${resultWhen.orEmpty()}",
+                style = MaterialTheme.typography.labelSmall, color = if (r.status == "done") TermAdd else TermRemove)
+        }
+        card.line?.let {
+            Text(it, color = if (asks) TermWarn else TermFg, style = MaterialTheme.typography.bodySmall,
+                maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 2.dp))
+        }
+        FlowRow(verticalArrangement = Arrangement.Center, modifier = Modifier.fillMaxWidth()) {
+            val openIt: @Composable () -> Unit = { onOpenSession?.let { Act("Open session", onClick = it) } }
+            when (card.column) {
+                BoardColumn.Queued -> { Act("Run now", onClick = onRunNow); Act("Delete", TermDim, onDelete) }
+                BoardColumn.Working -> openIt()
+                // the one thing to do here: go and answer it
+                BoardColumn.NeedsYou -> onOpenSession?.let {
+                    OutlinedButton(onClick = it, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                        modifier = Modifier.heightIn(min = 28.dp)) { Text("Open session", style = MaterialTheme.typography.labelMedium) }
                 }
+                BoardColumn.Review -> {
+                    openIt()
+                    onOpenChanges?.let { Act("Open changes", onClick = it) }
+                    Act("Mark done", onClick = onMarkDone)
+                    Act("Run again", onClick = onRunNow)
+                }
+                BoardColumn.Done -> Act("Delete", TermDim, onDelete)
             }
-        }
-        task.result?.let { r -> TaskResultBlock(r, resultWhen.orEmpty(), onOpenResult) }
-    }
-}
-
-/** How a task's session last ended: its outcome and when, its last words, and a way to its session. */
-@Composable
-private fun TaskResultBlock(r: io.nisfeb.reins.reins.TaskResult, ago: String, onOpen: () -> Unit) {
-    Column(modifier = Modifier.padding(start = 18.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            OneLine(
-                "${if (r.status == "done") "✓" else "✗"} ${r.status} · $ago",
-                style = MaterialTheme.typography.labelSmall,
-                color = if (r.status == "done") TermAdd else TermRemove,
-                modifier = Modifier.weight(1f),
+            Spacer(Modifier.weight(1f))
+            // whatever else the task allows that its column does not put up front
+            TaskActions(
+                listOfNotNull(
+                    ("Run now" to onRunNow).takeIf { live && card.column !in setOf(BoardColumn.Queued, BoardColumn.Review) },
+                    ("Mark done" to onMarkDone).takeIf { live && card.column != BoardColumn.Review },
+                    ("Cancel" to onCancel).takeIf { live },
+                    onOpenSession?.takeIf { card.column in setOf(BoardColumn.Queued, BoardColumn.Done) }?.let { "Open session" to it },
+                    ("Delete" to onDelete).takeIf { card.column !in setOf(BoardColumn.Queued, BoardColumn.Done) },
+                ),
             )
-            if (r.session != null) {
-                TextButton(
-                    onClick = onOpen,
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                    modifier = Modifier.heightIn(min = 28.dp).semantics { contentDescription = "Open the result's session" },
-                ) { Text("open session", color = TermAccent, style = MaterialTheme.typography.labelMedium) }
-            }
-        }
-        taskResultText(r.text).takeIf { it.isNotEmpty() }?.let {
-            Text(it, color = TermDim, style = MaterialTheme.typography.bodySmall,
-                maxLines = RESULT_LINES, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         }
     }
 }
 
-/** A task's "⋯": Run now, Mark done and Cancel while it is open; Delete always. */
+/** A card's "⋯": the actions its column leaves out. Nothing when there are none. */
 @Composable
-private fun TaskActions(open: Boolean, onRunNow: () -> Unit, onMarkDone: () -> Unit, onCancel: () -> Unit, onDelete: () -> Unit) {
+private fun TaskActions(actions: List<Pair<String, () -> Unit>>) {
+    if (actions.isEmpty()) return
     var menu by remember { mutableStateOf(false) }
     Box {
         IconTooltip("Task actions") {
@@ -359,13 +487,28 @@ private fun TaskActions(open: Boolean, onRunNow: () -> Unit, onMarkDone: () -> U
             ) { Text("⋯", color = TermDim) }
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            if (open) {
-                DropdownMenuItem(text = { Text("Run now") }, onClick = { menu = false; onRunNow() })
-                DropdownMenuItem(text = { Text("Mark done") }, onClick = { menu = false; onMarkDone() })
-                DropdownMenuItem(text = { Text("Cancel") }, onClick = { menu = false; onCancel() })
+            actions.forEach { (label, act) ->
+                DropdownMenuItem(text = { Text(label) }, onClick = { menu = false; act() })
             }
-            DropdownMenuItem(text = { Text("Delete") }, onClick = { menu = false; onDelete() })
         }
+    }
+}
+
+/** The task host in a line, and what the ship says went wrong with it: always on the board. */
+@Composable
+private fun TaskHostLine(taskHost: TaskHost?, nextTickIn: String?) {
+    val host = taskHost?.host
+    val armed = !taskHost?.tick.isNullOrBlank()
+    Text(
+        "host ${host?.let { shortShip(it) } ?: "none"} · ${if (armed) "armed" else "disarmed"}" +
+            (taskHost?.tick?.takeIf { it.isNotBlank() }?.let { " · tick $it" } ?: "") +
+            (nextTickIn?.takeIf { armed }?.let { if (it == "now") " · next tick now" else " · next tick in $it" } ?: ""),
+        color = if (armed) TermAccent else TermDim,
+        style = MaterialTheme.typography.bodySmall,
+    )
+    // what the ship says went wrong designating the host or moving tasks
+    (taskHost?.problems.orEmpty() + taskHost?.unmoved.orEmpty().map { "not moved: $it" }).forEach {
+        Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
     }
 }
 
@@ -391,7 +534,6 @@ private fun AddTaskForm(
     val known = projectCheckedOut(project, device, dispatch)
 
     Column(modifier = Modifier.fillMaxWidth()) {
-        Text("› new task", color = TermAccent, style = MaterialTheme.typography.bodyMedium)
         SearchPicker(
             "project", project, { q -> projectOptions(dispatch, lastUsed, q) }, { project = it },
             Modifier.fillMaxWidth(),
@@ -451,7 +593,6 @@ private fun Field(value: String, onChange: (String) -> Unit, label: String, modi
 @Composable
 private fun TaskHostControl(
     taskHost: TaskHost?,
-    nextTickIn: String?,
     deviceOptions: List<String>,
     onSetTaskHost: (String?) -> Unit,
     onSetTick: (String?) -> Unit,
@@ -467,17 +608,6 @@ private fun TaskHostControl(
     val armed = !taskHost?.tick.isNullOrBlank()
 
     Column(modifier = Modifier.fillMaxWidth()) {
-        Text(
-            "host ${host?.let { shortShip(it) } ?: "none"} · ${if (armed) "armed" else "disarmed"}" +
-                (taskHost?.tick?.takeIf { it.isNotBlank() }?.let { " · tick $it" } ?: "") +
-                (nextTickIn?.takeIf { armed }?.let { if (it == "now") " · next tick now" else " · next tick in $it" } ?: ""),
-            color = if (armed) TermAccent else TermDim,
-            style = MaterialTheme.typography.bodySmall,
-        )
-        // what the ship says went wrong designating the host or moving tasks
-        (taskHost?.problems.orEmpty() + taskHost?.unmoved.orEmpty().map { "not moved: $it" }).forEach {
-            Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-        }
         Row(
             modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
             verticalAlignment = Alignment.CenterVertically,

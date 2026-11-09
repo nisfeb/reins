@@ -79,10 +79,11 @@ class TaskResultTest {
                 onOpenSession = { s, h -> opened = s to h },
             )
         }
-        onNode(hasScrollAction()).performScrollToNode(hasText("ship the screen"))
         onNodeWithText("Could not reach the API.").assertIsDisplayed()
         onNodeWithText("failed", substring = true).assertIsDisplayed()
-        onNodeWithContentDescription("Open the result's session").performClick()
+        // a finished task keeps its result's session a menu away
+        onNodeWithContentDescription("Task actions").performClick()
+        onNodeWithText("Open session").performClick()
         assertEquals(sid to "~tyr", opened)
     }
 
@@ -96,7 +97,7 @@ class TaskResultTest {
                 onSetTaskHost = {}, onSetTick = {}, onBack = {},
             )
         }
-        onNode(hasScrollAction()).performScrollToNode(hasText("ship the screen"))
-        onNodeWithContentDescription("Open the result's session").assertDoesNotExist()
+        onNodeWithText("Open session").assertDoesNotExist()
+        onNodeWithContentDescription("Task actions").assertDoesNotExist()
     }
 }

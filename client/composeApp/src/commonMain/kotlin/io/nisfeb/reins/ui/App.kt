@@ -1155,7 +1155,15 @@ private fun LoggedIn(
                 onMarkDone = { store.markDone(it) },
                 onCancel = { store.cancel(it) },
                 onDelete = { store.deleteTask(it) },
-                sessions = summaries.associateBy { it.sid },
+                // what this client saw live is newer than the ship's list (as the workspace does)
+                sessions = summaries.associate { sum ->
+                    sum.sid to (sessions[sum.sid]?.log?.let { io.nisfeb.reins.reins.turnState(it) }?.let { sum.copy(turn = it) } ?: sum)
+                },
+                waiting = { sid -> sessions[sid]?.pendingPermission != null },
+                preview = { sid -> sessions[sid]?.log?.let { lastOutputLines(it) } },
+                onOpenChanges = { sid, host ->
+                    push(Screen.Changes(sid, host, summaries.firstOrNull { it.sid == sid }?.displayTitle() ?: "task session"))
+                },
                 onOpenSession = { sid, host ->
                     store.openExisting(sid)
                     navigateToSession(sid, host, summaries.firstOrNull { it.sid == sid }?.displayTitle() ?: "task session")

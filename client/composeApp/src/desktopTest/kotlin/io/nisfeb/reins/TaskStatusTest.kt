@@ -108,9 +108,9 @@ class TaskStatusTest {
                 onRunNow = { ran = it },
             )
         }
-        onNode(hasScrollAction()).performScrollToNode(hasText("ship the screen"))
         onNodeWithText("never run", substring = true).assertIsDisplayed()
-        onNodeWithContentDescription("Open session").performClick()
+        // running with no turn known: it works, so its session is the card's action
+        onNodeWithText("Open session").performClick()
         assertEquals(sid, opened)
         onAllNodesWithContentDescription("Task actions")[0].performClick()
         onNodeWithText("Run now").performClick()
@@ -127,9 +127,10 @@ class TaskStatusTest {
                 onSetTaskHost = {}, onSetTick = {}, onBack = {},
             )
         }
-        onNode(hasScrollAction()).performScrollToNode(hasText("ship the screen"))
-        onAllNodesWithContentDescription("Task actions")[0].performClick()
+        // Done offers Delete; its menu holds only the way to its session
         onNodeWithText("Delete").assertIsDisplayed()
+        onNodeWithContentDescription("Task actions").performClick()
+        onNodeWithText("Open session").assertIsDisplayed()
         onNodeWithText("Run now").assertDoesNotExist()
         onNodeWithText("Mark done").assertDoesNotExist()
     }

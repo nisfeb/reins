@@ -134,10 +134,8 @@ class UiSmokeTest {
                 onBack = {},
             )
         }
-        // The list sits below the host control + add form in one LazyColumn, so
-        // scroll it into view first. The grouping header, the item text, and the
-        // assignee string then all show.
-        onNode(hasScrollAction()).performScrollToNode(hasText("ship the screen"))
+        // its card stands in Queued: the project, the item text, and the
+        // assignee string all show.
         onNodeWithText("reins").assertIsDisplayed()
         onNodeWithText("ship the screen").assertIsDisplayed()
         onNodeWithText("~tyr · echo · opus").assertIsDisplayed()
@@ -166,6 +164,7 @@ class UiSmokeTest {
         }
         // Type an item and submit: the device defaults to ourPatp = ~zod and
         // the agent to its only one, echo.
+        onNodeWithText("+ New task").performClick()
         onNodeWithText("project").performTextInput("p/x")
         onNodeWithText("item").performTextInput("do the thing")
         onNodeWithText("Add task").performClick()
@@ -195,7 +194,6 @@ class UiSmokeTest {
             )
         }
         assertNull(doneId)
-        onNode(hasScrollAction()).performScrollToNode(hasText("ship the screen"))
         onAllNodesWithContentDescription("Task actions")[0].performClick()
         onNodeWithText("Mark done").performClick()
         assertEquals("0v1", doneId)
@@ -217,14 +215,9 @@ class UiSmokeTest {
             )
         }
         onNodeWithText("host ~lodnyd--daplyd · armed · tick ~m30").assertExists()
-        // rows are taller now (run times, session): scroll to each
-        for (glyph in listOf("○", "✓", "✗")) {
-            onNode(hasScrollAction()).performScrollToNode(hasText(glyph))
-            onNodeWithText(glyph).assertExists()
-        }
-        onNode(hasScrollAction()).performScrollToNode(hasText("~lodnyd--daplyd · echo · opus"))
+        for (glyph in listOf("○", "✓", "✗")) onNodeWithText(glyph).assertExists()
         onNodeWithText("~lodnyd--daplyd · echo · opus").assertExists()
-        // which actions each offers: see TaskStatusTest (they sit in a row menu)
+        // which actions each offers: see TaskStatusTest (up front, or in the card's menu)
     }
 
     @Test
