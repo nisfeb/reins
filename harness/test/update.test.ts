@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { autoRestart, updateHarness, UpdateSession, UPDATE_AGENT } from '../src/update.js';
+import { autoRestart, blocking, naming, updateHarness, UpdateSession, UPDATE_AGENT } from '../src/update.js';
 import { runFile, type Run } from '../src/reports.js';
 import { FakeShip } from './fake-ship.js';
 import { Harness } from '../src/harness.js';
@@ -487,7 +487,7 @@ test('the harness keeps a when-idle update pending while a turn runs, and kills 
   await sleep(800);
   const last = () => evs().filter((e: any) => e.type === 'status' && e.sid.key === '0v2').at(-1);
   assert.equal(last().status, 'running');
-  assert.equal(last().detail, 'update ready; waiting for 1 working session');
+  assert.equal(last().detail, 'update ready; waiting for 1 working session (tmp: turn in flight, <1 min)');
   ship.sendReq('r2', { action: 'kill', sid: usid });
   await sleep(200);
   assert.equal(last().status, 'killed');
@@ -515,8 +515,8 @@ test('two when-idle updates wait only for agent turns, not for each other', asyn
   ship.sendReq('r2', { action: 'start', sid: { controller: '~zod', key: '0v3' }, agentId: UPDATE_AGENT, cwd: '', opts: '{"whenIdle":true}' });
   await sleep(800);
   assert.equal(harness.workingSessions(), 1);
-  assert.equal(last('0v2').detail, 'update ready; waiting for 1 working session');
-  assert.equal(last('0v3').detail, 'update ready; waiting for 1 working session');
+  assert.equal(last('0v2').detail, 'update ready; waiting for 1 working session (tmp: turn in flight, <1 min)');
+  assert.equal(last('0v3').detail, 'update ready; waiting for 1 working session (tmp: turn in flight, <1 min)');
   ship.sendReq('r3', { action: 'kill', sid: { controller: '~zod', key: '0v2' } });
   ship.sendReq('r4', { action: 'kill', sid: { controller: '~zod', key: '0v1' } });
   await sleep(800);
@@ -671,4 +671,67 @@ test('auto: a checkout moved back, aside, off master or dirty is left alone', as
   // a running sha this checkout lacks: never restarted onto blindly
   git(r.checkout, 'checkout', '-q', 'master');
   assert.equal((await at('abc1234')).restart, false);
+});
+
+test('a blocker says its project and why: a task or subagent, a silent turn, a turn in flight', () => {
+  const now = 100 * 60_000;
+  const min = (m: number) => now - m * 60_000;
+  assert.equal(blocking({ project: 'talon', mark: 'working', since: min(50), now,
+    running: [{ type: 'local_bash', description: 'poll TestFlight', startedAt: min(47) }] }),
+    'talon: background task "poll TestFlight", 47 min');
+  assert.equal(blocking({ project: 'talon', mark: 'unknown', now, running: [
+    { type: 'Explore', description: 'Find every caller of the old update path in src', startedAt: min(3) },
+    { type: 'local_bash', description: 'x', startedAt: min(1) }] }),
+    'talon: Explore subagent "Find every caller of the old update pat…", 3 min (+1 more)');
+  assert.equal(blocking({ project: 'reins', mark: 'unknown', since: min(12), now, running: [] }), 'reins: turn silent, marked unknown');
+  assert.equal(blocking({ project: 'lattice', mark: 'working', since: min(3), now }), 'lattice: turn in flight, 3 min');
+  assert.equal(blocking({ project: 'lattice', mark: 'working', since: now - 5_000, now }), 'lattice: turn in flight, <1 min');
+  assert.equal(naming([]), '');
+  assert.equal(naming(['a: x', 'b: y']), ' (a: x; b: y)');
+  assert.equal(naming(['a', 'b', 'c', 'd', 'e']), ' (a; b; c and 2 more)');
+  assert.equal(naming([], 'stale'), ' (stale)');
+  assert.equal(naming(['a'], 'stale'), ' (stale; a)');
+});
+
+test('refusing, forcing and giving up name the sessions that hold the update', async () => {
+  const r = repos();
+  pushed(r);
+  const blockers = () => ['talon: background task "poll TestFlight", 47 min'];
+  const refused = await updateHarness('plain', deps(r, { blockers }).d);
+  assert.equal(refused.detail, '1 session working (talon: background task "poll TestFlight", 47 min); update with force to stop them');
+  const forced = deps(r, { blockers, run: async (c, a, o) => c === 'npm' ? { stdout: '' } : runFile(c, a, o) });
+  const res = await updateHarness('force', forced.d);
+  assert.equal(res.ok, true, res.detail);
+  assert.ok(forced.lines.includes('1 session working (talon: background task "poll TestFlight", 47 min); forced, they end with the restart'),
+    forced.lines.join('\n'));
+  const r2 = repos();
+  pushed(r2);
+  const gave = await updateHarness('idle', deps(r2, { blockers: () => ['reins: turn silent, marked unknown'], pollMs: 10, giveUpMs: 50 }).d);
+  assert.match(gave.detail, /^gave up after .*: 1 session working \(reins: turn silent, marked unknown\); nothing merged$/);
+});
+
+test('when idle: the wait names its holders, said again when they change, not each minute', async () => {
+  const r = repos();
+  pushed(r);
+  let list = ['lattice: turn in flight, 3 min'];
+  const waits: string[] = [];
+  const p = updateHarness('idle', deps(r, { blockers: () => list, pollMs: 10, onWait: (w: string) => waits.push(w) }).d);
+  await sleep(300);
+  list = ['lattice: turn in flight, 4 min'];
+  await sleep(50);
+  assert.deepEqual(waits, ['update ready; waiting for 1 working session (lattice: turn in flight, 3 min)']);
+  list = ['lattice: turn in flight, 4 min', 'talon: turn in flight, <1 min'];
+  await sleep(50);
+  assert.equal(waits.at(-1), 'update ready; waiting for 2 working sessions (lattice: turn in flight, 4 min; talon: turn in flight, <1 min)');
+  list = [];
+  const res = await p;
+  assert.equal(res.ok, true, res.detail);
+});
+
+test('auto: a held restart names what holds it', async () => {
+  const { r, running } = movedAhead();
+  const held = await autoRestart({ checkout: r.checkout, harnessDir: r.harnessDir, running, busy: () => 2,
+    blockers: () => ['talon: turn in flight, 2 min', 'shell: idle, would end'] });
+  assert.equal(held.restart, false);
+  assert.match(held.detail, /; 2 sessions would be lost or interrupted \(talon: turn in flight, 2 min; shell: idle, would end\)$/);
 });

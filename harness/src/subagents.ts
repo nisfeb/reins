@@ -13,6 +13,8 @@ interface Sub {
   toolUseId?: string; lastEmit: number; timer: NodeJS.Timeout | null; summarized: boolean; lastSent: string;
 }
 
+export interface Running { type: string; description: string; startedAt: number }
+
 const THROTTLE_MS = 5000;
 const ACTIVITY_MAX = 120;
 const ARG_KEYS = ['file_path', 'notebook_path', 'path', 'command', 'pattern', 'url', 'query', 'description'];
@@ -37,6 +39,13 @@ export class Subagents {
   anyRunning(): boolean {
     for (const s of this.subs.values()) if (s.status === 'running') return true;
     return false;
+  }
+
+  // the running ones, oldest first: what holds the session working
+  running(): Running[] {
+    return [...this.subs.values()].filter(s => s.status === 'running')
+      .map(({ type, description, startedAt }) => ({ type, description, startedAt }))
+      .sort((a, b) => a.startedAt - b.startedAt);
   }
 
   // true when the message belonged to a subagent and is consumed

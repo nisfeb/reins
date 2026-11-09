@@ -126,3 +126,18 @@ test('a summarized subagent is dropped; its late stream is still consumed', asyn
   subs.stopAll();
   assert.equal(sent.filter(s => s.id === 'live').at(-1).status, 'stopped');
 });
+
+test('running lists what still runs, oldest first, for an update to name', async () => {
+  const { Subagents } = await import('../src/subagents.js');
+  const subs = new Subagents(() => {});
+  subs.handle({ type: 'system', subtype: 'task_started', task_id: 'b1', description: 'poll TestFlight', task_type: 'local_bash' });
+  await sleep(5);
+  subs.handle({ ...started, task_id: 'a2', tool_use_id: 'tu2' });
+  subs.handle({ ...started, task_id: 'a3', tool_use_id: 'tu3' });
+  subs.handle({ type: 'system', subtype: 'task_notification', task_id: 'a3', status: 'completed', summary: 'ok' });
+  const r = subs.running();
+  assert.deepEqual(r.map(x => [x.type, x.description]), [['local_bash', 'poll TestFlight'], ['Explore', 'Find the bug']]);
+  assert.ok(r[0]!.startedAt < r[1]!.startedAt);
+  subs.stopAll();
+  assert.deepEqual(subs.running(), []);
+});

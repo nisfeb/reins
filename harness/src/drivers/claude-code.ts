@@ -10,7 +10,7 @@ import { tokenFor } from '../tokens.js';
 import { accountLogin, type AccountLogin } from '../login.js';
 import { CapTracker, type SessionSpend } from '../caps.js';
 import { unifiedDiff } from '../diff.js';
-import { Subagents } from '../subagents.js';
+import { Subagents, type Running } from '../subagents.js';
 import type { RateLimitInfo } from '../reporter.js';
 
 type QueryFn = typeof query;
@@ -545,6 +545,8 @@ class ClaudeCodeSession implements DriverSession {
       () => this.events.emit('output', { content: JSON.stringify({ note: 'stopped by you' }) }),
       (err) => this.events.emit('output', { content: JSON.stringify({ text: `stop failed: ${String(err)}` }) }));
   }
+
+  tasks(): Running[] { return this.subagents.running(); }
 
   kill(): void {
     if (!this.killed) this.subagents.stopAll();

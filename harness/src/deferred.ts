@@ -3,6 +3,7 @@
 import { EventEmitter } from 'node:events';
 import { NO_MODES, NO_MODELS, NO_CAP, type DriverSession } from './driver.js';
 import type { Image } from './envelope.js';
+import type { Running } from './subagents.js';
 
 // makes the real session; abandon undoes what getting ready took (a fleet
 // claim) when the session is killed first and never made
@@ -50,6 +51,7 @@ export class DeferredSession implements DriverSession {
   overrideCap(): void {
     this.call(s => s.overrideCap ? s.overrideCap() : this.events.emit('output', { content: NO_CAP }));
   }
+  tasks(): Running[] { return this.real?.tasks?.() ?? []; }
   kill(): void {
     if (this.real) this.real.kill();
     else { this.killed = true; this.queue = []; this.events.emit('status', { status: 'killed', detail: '' }); }

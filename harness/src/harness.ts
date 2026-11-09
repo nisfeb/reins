@@ -13,7 +13,7 @@ import { DeferredSession } from './deferred.js';
 import type { AgentDescriptor, ShipRequest, Sid } from './envelope.js';
 import { checkoutSha, harnessVersion, stampCheckout, HARNESS_DIR, type HarnessVersion } from './version.js';
 import { git as hardGit } from './git.js';
-import { autoRestart, UpdateSession, UPDATE_AGENT, type UpdateSessionDeps } from './update.js';
+import { autoRestart, blocking, sansElapsed, UpdateSession, UPDATE_AGENT, type UpdateSessionDeps } from './update.js';
 import { KeptSessions } from './persist.js';
 import { HANDOFF_AGENTS, handoffSession } from './handoff.js';
 import { HARNESS_CONFIG_AGENT, HARNESS_CONFIG_DESCRIPTOR, HarnessConfigSession, type Section } from './harness-config.js';
@@ -46,7 +46,8 @@ const MAX_RESUMES = 3;
 // again; the session's end marks it idle. Pseudo-agents (an update, a
 // handoff, the changes look) have no turns and never count as busy.
 type Mark = 'working' | 'idle' | 'unknown';
-interface Turns { reports: boolean; open: number; busy: boolean; mark: Mark; quiet: NodeJS.Timeout | null }
+// since: when the turn in flight began, for an update's say of who holds it
+interface Turns { reports: boolean; open: number; busy: boolean; mark: Mark; quiet: NodeJS.Timeout | null; since?: number }
 // cwd and gitStart (the cwd HEAD sha at session start) let the harness report
 // the cwd's git state at turn end (F2). gitStart is resolved lazily on the
 // first turn end and cached; absent for a non-git cwd.
@@ -226,12 +227,13 @@ export class Harness {
       const harnessDir = this.update.harnessDir ?? HARNESS_DIR;
       const checkout = this.update.checkout
         ?? (await hardGit(harnessDir, ['rev-parse', '--show-toplevel'], {}, run)).trim();
-      const res = await autoRestart({ checkout, harnessDir, running, busy: () => this.restartHolders(), run,
+      const res = await autoRestart({ checkout, harnessDir, running, busy: () => this.restartHolders(),
+        blockers: () => this.restartBlockers(), run,
         say: l => console.log(`[harness] ${l}`) });
       restart = res.restart;
       if (!restart) {
-        if (res.detail !== this.heldFor) console.log(`[harness] restart held: ${res.detail}`);
-        this.heldFor = res.detail;
+        if (sansElapsed(res.detail) !== this.heldFor) console.log(`[harness] restart held: ${res.detail}`);
+        this.heldFor = sansElapsed(res.detail);
         return;
       }
       console.log(`[harness] ${res.detail}`);
@@ -379,6 +381,7 @@ export class Harness {
           if (req.agentId === UPDATE_AGENT) {
             const session = new UpdateSession(req.opts, {
               busy: () => this.workingSessions(key),
+              blockers: () => this.workingBlockers(key),
               // stop sessions cleanly, then exit for systemd to restart us
               exit: () => { void this.stop().then(() => process.exit(0)); },
               running: this.version?.sha || undefined,
@@ -543,14 +546,26 @@ export class Harness {
    */
   // what a restart nobody asked for must wait on: turns in flight, and
   // live sessions it would end for good (a shell; Claude's are resumed)
-  restartHolders(): number {
-    return this.workingSessions()
-      + [...this.sessions].filter(([k, l]) => l.turns !== undefined && l.turns.mark === 'idle' && !this.kept.get(k)?.claudeSession).length;
+  restartHolders(): number { return this.restartBlockers().length; }
+
+  // the same, each described: the working ones, then the idle ones it would end
+  restartBlockers(): string[] {
+    const ending = [...this.sessions].filter(([k, l]) => l.turns !== undefined && l.turns.mark === 'idle' && !this.kept.get(k)?.claudeSession);
+    return [...this.workingBlockers(), ...ending.map(([k, l]) => `${this.project(k, l)}: idle, would end`)];
   }
 
-  workingSessions(except?: string): number {
-    return [...this.sessions].filter(([k, l]) => k !== except && l.turns !== undefined && l.turns.mark !== 'idle').length;
+  workingSessions(except?: string): number { return this.working(except).length; }
+
+  // the same, each described: its project, and why it counts as working
+  workingBlockers(except?: string): string[] {
+    return this.working(except).map(([k, l]) => blocking({ project: this.project(k, l),
+      running: l.session.tasks?.(), mark: l.turns!.mark, since: l.turns!.since }));
   }
+
+  private working(except?: string): [string, Live][] {
+    return [...this.sessions].filter(([k, l]) => k !== except && l.turns !== undefined && l.turns.mark !== 'idle');
+  }
+  private project(key: string, l: Live): string { return l.cwd ? basename(l.cwd) || l.cwd : key; }
 
   private quietMs: number;
   private newTurns(session: DriverSession): Turns {
@@ -568,6 +583,7 @@ export class Harness {
   private turnBusy(key: string, busy: boolean): void {
     const t = this.sessions.get(key)?.turns;
     if (!t) return;
+    if (busy && !t.busy) t.since = Date.now();
     t.busy = busy;
     if (!busy) {
       if (t.quiet) { clearTimeout(t.quiet); t.quiet = null; }

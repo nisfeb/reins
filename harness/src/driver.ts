@@ -1,5 +1,6 @@
 import type { EventEmitter } from 'node:events';
 import type { AgentDescriptor, Image, Sid } from './envelope.js';
+import type { Running } from './subagents.js';
 
 // Session events (driver → harness):
 //   'output'             (content: string)            raw JSON content block
@@ -31,6 +32,8 @@ export interface DriverSession {
   setModel?(model: string): void;
   // let this session go past its cost caps; absent when the agent has none
   overrideCap?(): void;
+  // its subagents and background tasks still running; absent when the agent has none
+  tasks?(): Running[];
   readonly events: EventEmitter;
 }
 
