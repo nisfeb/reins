@@ -6,7 +6,8 @@
 #
 # Suites, in order:
 #   desk-guard       scripts/check-desk-guard.py
-#   scripts-ops      scripts/check-ops.sh (ops.sh offline: the ricsul cookie)
+#   scripts-ops      scripts/check-ops.sh (ops.sh offline: the ricsul cookie,
+#                    the release review with a fake reviewer)
 #   harness-types    npm run typecheck in harness/
 #   harness-tests    npm test in harness/ (its summary names every failure)
 #   desk-offline     scripts/offline-tests.sh (both Hoon suites, vere eval)
