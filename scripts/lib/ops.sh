@@ -131,6 +131,10 @@ else:
 
 # ---- ricsul through its %mcp server ---------------------------------------
 
+# ricsul_stage_cookie: stage the cookie header in a mode-600 temp file and
+# register its shred. Call it once at top level, before the first ricsul
+# read: every ricsul read runs in a command substitution or a pipeline, a
+# subshell, so a cookie staged there would never be shredded.
 RICSUL_COOKIE=''
 ricsul_stage_cookie() {
   [[ -n "$RICSUL_COOKIE" ]] && return 0
@@ -145,7 +149,8 @@ ricsul_stage_cookie() {
 }
 # mcp TOOL ARGS-JSON: the tool's structured result as JSON, or exit 1
 mcp() {
-  ricsul_stage_cookie
+  [[ -n "$RICSUL_COOKIE" && -s "$RICSUL_COOKIE" ]] ||
+    die "no staged ricsul cookie: the script must call ricsul_stage_cookie at top level before reading ricsul"
   local body out
   body=$(jq -cn --arg n "$1" --argjson a "$2" '{jsonrpc:"2.0",id:1,method:"tools/call",params:{name:$n,arguments:$a}}')
   out=$(curl -sS -m "${MCP_TIMEOUT:-120}" -H @"$RICSUL_COOKIE" -H 'Content-Type: application/json' \

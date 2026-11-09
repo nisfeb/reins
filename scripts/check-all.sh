@@ -6,6 +6,7 @@
 #
 # Suites, in order:
 #   desk-guard       scripts/check-desk-guard.py
+#   scripts-ops      scripts/check-ops.sh (ops.sh offline: the ricsul cookie)
 #   harness-types    npm run typecheck in harness/
 #   harness-tests    npm test in harness/ (its summary names every failure)
 #   desk-offline     scripts/offline-tests.sh (both Hoon suites, vere eval)
@@ -60,6 +61,9 @@ counts() {
       p=$(sed -nE 's/^(ℹ|#) pass ([0-9]+).*/\2/p' "$log" | tail -1)
       f=$(sed -nE 's/^(ℹ|#) fail ([0-9]+).*/\2/p' "$log" | tail -1)
       echo "${p:-?} passed, ${f:-?} failed" ;;
+    scripts-ops)
+      sed -nE 's/^check-ops: ([0-9]+) passed of ([0-9]+).*/\1 \2/p' "$log" | tail -1 |
+        { read -r p t && echo "$p passed, $((t - p)) failed" || echo "? passed"; } ;;
     harness-types)
       f=$(grep -c 'error TS' "$log" || true); echo "$f type errors" ;;
     desk-offline)
@@ -155,6 +159,7 @@ fi
 
 # ---- the suites ------------------------------------------------------------
 suite desk-guard python3 scripts/check-desk-guard.py
+suite scripts-ops scripts/check-ops.sh
 suite harness-types bash -c 'cd harness && npm run typecheck'
 suite harness-tests bash -c 'cd harness && npm test'
 suite desk-offline scripts/offline-tests.sh

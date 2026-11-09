@@ -92,6 +92,9 @@ say "deploying desk/ at $(git rev-parse --short HEAD) ($(git describe --tags --a
 say "  desk state-$want_state, protocol $want_proto; backup tag $stamp-$tag"
 [[ -n "$DRY" ]] && say "  dry run: the preflight reads the ships; nothing is written"
 
+# staged here, at top level, so the EXIT trap shreds it (not in a subshell)
+if [[ " ${targets[*]} " == *" ricsul "* ]]; then ricsul_stage_cookie; fi
+
 declare -A BEFORE_HASH BEFORE_SESS BEFORE_STATE CHANGED PENDING HAS_EXPORT
 mount_of() { printf '%s/reins' "${SHIP_PIER[$1]}"; }
 

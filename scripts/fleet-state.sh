@@ -73,6 +73,8 @@ for ship in foundation beast; do
   [[ "$(get nm)" == dir ]] || bad "harness/node_modules is missing or a symlink (run npm ci in $co/harness)"
 done
 
+# staged here, at top level, so the EXIT trap shreds it (not in a subshell)
+ricsul_stage_cookie
 for ship in foundation beast ricsul; do
   hr "desk on $ship (${SHIP_NAME[$ship]})"
   hash=$(ship_hash "$ship" || true) rev=$(ship_rev "$ship" || true)
