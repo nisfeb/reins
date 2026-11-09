@@ -14,14 +14,18 @@ import { Subagents, type Running } from '../subagents.js';
 import type { RateLimitInfo } from '../reporter.js';
 import { CLAUDE_MODELS, type ModelEntry } from '../models.js';
 import { guardLocal, hostDown, hostFor, hostGitEnv, hostNote, type ProjectHost } from '../hosts.js';
-import { hostTools } from '../host-tools.js';
+import { hostHandlers, hostTools, isJobId, jobOver } from '../host-tools.js';
 
 type QueryFn = typeof query;
 
 const PERMISSION_TIMEOUT_MS = 10 * 60 * 1000;
 // a resumed session under a project host waits this long for its mount
 const HOST_WAIT_MS = 10 * 60 * 1000;
-const HOST_POLL_MS = 5_000;   // spec: default 10 min → deny
+const HOST_POLL_MS = 5_000;
+// a remote job is watched for a day at most, and asked after again this
+// long after an answer that was not one (the link down)
+const JOB_WATCH_MS = 24 * 60 * 60 * 1000;
+const JOB_RETRY_MS = 30_000;   // spec: default 10 min → deny
 
 class AsyncQueue<T> implements AsyncIterable<T> {
   private items: T[] = [];
@@ -145,6 +149,8 @@ class ClaudeCodeSession implements DriverSession {
           this.events.emit('status', { status: 'failed', detail: gone });
           return;
         }
+        // jobs it started before a restart are watched again
+        if (Array.isArray(opts.hostJobs)) for (const id of opts.hostJobs) if (isJobId(id)) this.watchJob(host, cwd, id);
       }
       const response = this.queryFn({
         prompt: this.input,
@@ -155,7 +161,10 @@ class ClaudeCodeSession implements DriverSession {
           // its commands run there through these tools, and the toolchain
           // is kept from running here on its files
           ...(host ? {
-            mcpServers: { reins: hostTools(host, cwd) },
+            mcpServers: { reins: hostTools(host, cwd, {
+              onStarted: id => this.watchJob(host, cwd, id),
+              onEnded: id => this.unwatchJob(id),
+            }) },
             hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [async (input: any) => {
               const why = typeof input?.tool_input?.command === 'string'
                 ? guardLocal(host, typeof input.cwd === 'string' ? input.cwd : cwd, input.tool_input.command) : null;
@@ -400,6 +409,50 @@ class ClaudeCodeSession implements DriverSession {
   }
   private hostWaited = false;
 
+  // Jobs this session started on its host and has not yet heard the end
+  // of. Each is asked after with a long wait until it is over; then the
+  // session is told, as a turn of its own, unless it looked first. The
+  // ids ride a host-jobs event, kept by the harness, so a resumed session
+  // watches them again. A watch is one idle ssh; the job runs without it.
+  private jobs = new Map<string, AbortController>();
+  private jobIds() { this.events.emit('host-jobs', { ids: [...this.jobs.keys()] }); }
+  private unwatchJob(id: string): void {
+    const w = this.jobs.get(id);
+    if (!w) return;
+    this.jobs.delete(id);
+    w.abort();
+    this.jobIds();
+  }
+  private watchJob(h: ProjectHost, cwd: string, id: string): void {
+    if (this.jobs.has(id) || this.killed) return;
+    const stop = new AbortController();
+    this.jobs.set(id, stop);
+    this.jobIds();
+    const ask = this.jobAsk ?? hostHandlers(h, cwd).jobStatus;
+    void (async () => {
+      const until = Date.now() + JOB_WATCH_MS;
+      while (!stop.signal.aborted && !this.killed && Date.now() < until) {
+        let said = '';
+        try { said = (await ask({ id, wait_seconds: 600, tail_lines: 15 }, stop.signal)).content[0]?.text ?? ''; } catch { /* asked again */ }
+        if (stop.signal.aborted || this.killed) return;
+        if (jobOver(said)) {
+          this.jobs.delete(id);
+          this.jobIds();
+          this.events.emit('output', { content: JSON.stringify({ note: `remote job ${id} ended` }) });
+          this.send(`[reins] The remote job ${id} on ${h.ssh} is over. remote_job_status says:\n${said}`);
+          return;
+        }
+        // still running comes back after the wait; anything else (the
+        // link down) is asked again more slowly
+        if (!/^running/.test(said)) await new Promise(r => setTimeout(r, this.jobRetryMs).unref());
+      }
+    })();
+  }
+  // tests give a fake in place of ssh, and a short wait between asks
+  jobRetryMs = JOB_RETRY_MS;
+  jobAsk: ((a: { id: string; wait_seconds?: number; tail_lines?: number }, signal?: AbortSignal) =>
+    Promise<{ content: Array<{ text: string }> }>) | null = null;
+
   private toolResult(block: any, structured: any): Record<string, unknown> {
     const raw = typeof block.content === 'string' ? block.content
       : Array.isArray(block.content)
@@ -603,6 +656,8 @@ class ClaudeCodeSession implements DriverSession {
     this.toolInputs.clear();
     this.input.close();
     this.abort.abort();
+    // the watches end; the jobs, and the harness's note of them, stay
+    for (const w of this.jobs.values()) w.abort();
   }
 }
 
@@ -782,8 +837,24 @@ export class ClaudeCodeDriver implements Driver {
     // and the models it offers, so a new one needs no app release
     return Promise.resolve([{ id: 'claude-code', type: 'claude-code', name: 'Claude Code',
       meta: JSON.stringify({ accounts: this.accounts.map(a => a.id), models: this.models,
+        // the project hosts and whether each mount answers, for the app
+        ...(this.hosts.length ? { hosts: this.hosts.map(h => ({ root: h.root, ssh: h.ssh,
+          ...(this.hostState.has(h.root) ? { up: this.hostState.get(h.root) === '', ...(this.hostState.get(h.root) ? { why: this.hostState.get(h.root) } : {}) } : {}) })) } : {}),
         ...(this.loginsChecked ? { logins: Object.fromEntries(this.logins) } : {}),
         ...(this.caps?.enabled ? { caps: this.caps.snapshot() } : {}) }) }]);
+  }
+  // each host root -> why it is down, '' when up; unset until first asked
+  private hostState = new Map<string, string>();
+  // Ask after every project host's mount; true when any changed (the
+  // caller then re-sends the inventory, and the app shows it).
+  async refreshHosts(): Promise<boolean> {
+    let changed = false;
+    for (const h of this.hosts) {
+      const why = (await this.down(h).catch(() => 'could not be checked')) ?? '';
+      if (this.hostState.get(h.root) !== why) changed = true;
+      this.hostState.set(h.root, why);
+    }
+    return changed;
   }
   // Re-check every account's login; true when any changed (the caller then
   // re-sends the inventory). A check that could not be made (the API out of

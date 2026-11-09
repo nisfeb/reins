@@ -61,6 +61,25 @@ class SessionListTest {
     }
 
     @Test
+    fun groupsOfProjectsFilterTheList() {
+        val brave = SessionSummary(Sid("~zod", "m"), "~tyr", "claude-code", "/home/x/mnt/brave/payments-service", "running", 1)
+        val update = SessionSummary(Sid("~zod", "u"), "~tyr", "update-harness", "", "done", 1)
+        val all = listOf(s("a", project = "personal/reins"), s("b", project = "personal/talon"), s("c", project = "brave/bat-go"), brave, update)
+        assertEquals("personal", io.nisfeb.reins.reins.sessionGroup(all[0]))
+        // no project: the directory its own sits in; neither: other
+        assertEquals("brave", io.nisfeb.reins.reins.sessionGroup(brave))
+        assertEquals("other", io.nisfeb.reins.reins.sessionGroup(update))
+        // most sessions first, ties by name
+        assertEquals(listOf("brave", "personal", "other"), io.nisfeb.reins.reins.sessionGroups(all))
+        // one group needs no filter
+        assertEquals(emptyList(), io.nisfeb.reins.reins.sessionGroups(all.take(2)))
+        val (live, finished) = groupSessions(all, "", "brave")
+        assertEquals(setOf("c", "m"), live.map { it.sid.key }.toSet())
+        assertEquals(emptyList(), finished)
+        assertEquals(5, groupSessions(all, "", null).let { it.first.size + it.second.size })
+    }
+
+    @Test
     fun groupsLiveAndFinishedNewestActivityFirst() {
         val all = listOf(
             s("a", "done", 100), s("b", "running", 50), s("c", "running", 300),

@@ -89,4 +89,24 @@ fun behindRelease(h: HarnessVersion?, newest: String): String? {
 
 /** A machine's harness notes for the Machines screen: a restart pending, then a release it is behind. */
 fun harnessNotes(agents: List<AgentDesc>?, h: HarnessVersion?, newest: String): List<String> =
-    listOfNotNull(restartPending(agents), behindRelease(h, newest))
+    listOfNotNull(restartPending(agents), behindRelease(h, newest)) + hostsDown(agents)
+
+/**
+ * A machine's project hosts that are down, one line each: `{"hosts":[{root,
+ * ssh,up,why}]}` on claude-code's meta. A host not yet asked after (no
+ * `up`) and an older harness (no `hosts`) say nothing.
+ */
+fun hostsDown(agents: List<AgentDesc>?): List<String> {
+    val meta = agents?.firstOrNull { it.id == "claude-code" }?.meta ?: return emptyList()
+    val hosts = runCatching {
+        (kotlinx.serialization.json.Json.parseToJsonElement(meta) as? kotlinx.serialization.json.JsonObject)
+            ?.get("hosts") as? kotlinx.serialization.json.JsonArray
+    }.getOrNull() ?: return emptyList()
+    return hosts.mapNotNull { e ->
+        val o = e as? kotlinx.serialization.json.JsonObject ?: return@mapNotNull null
+        fun str(k: String) = (o[k] as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content
+        val up = (o["up"] as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { !it.isString }?.content
+        if (up != "false") null
+        else str("why")?.takeIf { it.isNotBlank() } ?: "${str("root") ?: "a project host"} is down (${str("ssh") ?: "?"})"
+    }
+}

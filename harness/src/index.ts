@@ -92,10 +92,16 @@ const refreshLogins = async () => {
   if (claude && await claude.refreshLogins().catch(() => false)) harness.inventoryChanged();
 };
 harness.onLogin = () => void refreshLogins();
+// each project host's mount, asked after every minute: a change shows in the app
+const refreshHosts = async () => {
+  if (claude && await claude.refreshHosts().catch(() => false)) harness.inventoryChanged();
+};
+if (cfg.projectHosts.length) setInterval(() => void refreshHosts(), 60_000).unref();
 setInterval(() => void refreshLogins(), 10 * 60_000).unref();
 await harness.start();
 console.log(`reins harness up: socket=${sockPath} drivers=${wanted.join(',')}`);
 void refreshLogins();
+void refreshHosts();
 
 for (const sig of ['SIGINT', 'SIGTERM'] as const) {
   process.on(sig, () => { void harness.stop().then(() => process.exit(0)); });

@@ -7,6 +7,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -102,6 +103,8 @@ fun SessionsList(
     // desktop keeps the finished group collapsed until asked
     var showFinished by remember { mutableStateOf(!collapsibleFinished) }
     var query by remember { mutableStateOf("") }
+    // the group of projects shown; null is all. Kept across a rotation or a tab switch
+    var groupPick by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
     // cleared here, so gone at once; the ship forgets them after the undo window
     var hidden by remember { mutableStateOf(setOf<Sid>()) }
     var undoable by remember { mutableStateOf<SessionSummary?>(null) }
@@ -123,7 +126,11 @@ fun SessionsList(
         hidden = hidden + s.sid
         undoable = s
     }
-    val (live, finished) = groupSessions(sessions.filter { it.sid !in hidden }, query)
+    val shownSessions = sessions.filter { it.sid !in hidden }
+    // work and personal apart: a chip per group of projects, when there are two or more
+    val groups = io.nisfeb.reins.reins.sessionGroups(shownSessions)
+    val group = groupPick?.takeIf { it in groups }
+    val (live, finished) = groupSessions(shownSessions, query, group)
     val now = clock()
     // transcript sessions that the name filter did not already surface, so one
     // session never shows twice; only when transcript search is wired and asked
@@ -145,6 +152,16 @@ fun SessionsList(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
                 .then(if (searchFocus != null) Modifier.focusRequester(searchFocus) else Modifier),
         )
+        if (groups.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 16.dp),
+                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+                androidx.compose.material3.FilterChip(selected = group == null, onClick = { groupPick = null }, label = { Text("All") })
+                groups.forEach { g ->
+                    androidx.compose.material3.FilterChip(selected = group == g, onClick = { groupPick = if (group == g) null else g },
+                        label = { Text(g) })
+                }
+            }
+        }
         LazyColumn(Modifier.fillMaxSize()) {
             if (sessions.isEmpty()) {
                 item { Text("No sessions yet", Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium) }

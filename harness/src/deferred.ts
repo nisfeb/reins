@@ -9,7 +9,7 @@ import type { Running } from './subagents.js';
 // claim) when the session is killed first and never made
 export type Maker = (() => DriverSession) & { abandon?: () => void };
 
-const EVENTS = ['output', 'permission-request', 'status', 'usage', 'turn', 'no-turn'] as const;
+const EVENTS = ['output', 'permission-request', 'status', 'usage', 'turn', 'no-turn', 'host-jobs'] as const;
 
 export class DeferredSession implements DriverSession {
   readonly events = new EventEmitter();

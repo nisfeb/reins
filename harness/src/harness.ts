@@ -673,6 +673,8 @@ export class Harness {
   private attach(sid: Sid, key: string, session: DriverSession): void {
     session.events.on('turn', ({ working }: { working: boolean }) => this.turnBusy(key, working));
     session.events.on('no-turn', () => this.closeTurn(key));
+    // remote jobs a session watches (hosts.ts), kept so a resume watches on
+    session.events.on('host-jobs', ({ ids }: { ids: string[] }) => this.kept.update(key, k => { k.opts.hostJobs = ids; }));
     for (const e of ['output', 'permission-request', 'usage'] as const) session.events.on(e, () => this.stir(key));
     session.events.on('output', ({ content }: { content: string }) => {
       this.client.sendEvent({ type: 'output', sid, content });

@@ -3,6 +3,7 @@ package io.nisfeb.reins
 import io.nisfeb.reins.reins.AgentDesc
 import io.nisfeb.reins.reins.BUILTIN_MODELS
 import io.nisfeb.reins.reins.claudeModels
+import io.nisfeb.reins.reins.hostsDown
 import io.nisfeb.reins.reins.mergeModels
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -30,5 +31,13 @@ class AdvertisedModelsTest {
         assertNull(mergeModels(listOf(claude("{}"))))
         assertEquals("default", BUILTIN_MODELS.first().first)
         assertEquals("Fable 5.2", BUILTIN_MODELS.first { it.first == "claude-fable-5-2" }.second)
+    }
+
+    @Test
+    fun namesTheProjectHostsThatAreDown() {
+        val agents = claude("""{"hosts":[{"root":"/home/x/mnt/brave","ssh":"j@box","up":false,"why":"/home/x/mnt/brave is not mounted (j@box)"},{"root":"/a","ssh":"b","up":true},{"root":"/c","ssh":"d"},{"root":"/e","ssh":"f","up":false}]}""")
+        assertEquals(listOf("/home/x/mnt/brave is not mounted (j@box)", "/e is down (f)"), hostsDown(agents))
+        assertEquals(emptyList(), hostsDown(claude("""{"accounts":["a"]}""")))
+        assertEquals(emptyList(), hostsDown(null))
     }
 }

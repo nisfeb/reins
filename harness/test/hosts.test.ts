@@ -7,7 +7,7 @@ import {
   commandWords, guardLocal, hostDown, hostFor, hostNote, hostsFrom, refuseRemote, remoteDir, scanHostProjects,
   scrubEnv, shq, sshArgs, DEFAULT_GUARD, type ExecResult, type ProjectHost,
 } from '../src/hosts.js';
-import { hostHandlers } from '../src/host-tools.js';
+import { hostHandlers, jobOver } from '../src/host-tools.js';
 import { loadConfig } from '../src/config.js';
 import { ClaudeCodeDriver } from '../src/drivers/claude-code.js';
 
@@ -145,15 +145,18 @@ test('remote_exec runs in the matching directory and reports the exit code', asy
   const ok = await f.on.exec({ command: 'make build' });
   assert.equal(said(ok), 'exit 0\nbuilt\n');
   assert.equal(ok.isError, undefined);
-  assert.match(f.calls[0].args.at(-1)!, /^cd '\/home\/me\/src\/api' && exec bash -lc 'make build'$/);
-  assert.equal(f.calls[0].timeoutMs, 120_000);
+  // the far side stops it at the limit; this side waits a little longer
+  assert.match(f.calls[0].args.at(-1)!, /^cd '\/home\/me\/src\/api' && exec timeout -k 5 120 bash -lc 'make build'$/);
+  assert.equal(f.calls[0].timeoutMs, 140_000);
   const bad = await f.on.exec({ command: 'make test', dir: 'sub', timeout_seconds: 99999 });
   assert.equal(bad.isError, true);
   assert.match(said(bad), /^exit 2\nboom/);
   assert.match(f.calls[1].args.at(-1)!, /^cd '\/home\/me\/src\/api\/sub'/);
-  assert.equal(f.calls[1].timeoutMs, 30 * 60_000);
+  assert.equal(f.calls[1].timeoutMs, (30 * 60 + 20) * 1000);
   assert.match(said(await f.on.exec({ command: 'sleep 999', timeout_seconds: 5 })), /^timed out after 5 s.*remote_job_start/);
   assert.match(said(await f.on.exec({ command: 'ls' })), /^ssh to me@box failed/);
+  const g = fake([{ code: 124, out: 'half' }]);
+  assert.match(said(await g.on.exec({ command: 'sleep 999', timeout_seconds: 5 })), /^timed out after 5 s/);
 });
 
 test('remote_exec refuses the host\'s Claude and directories outside the root, running nothing', async () => {
@@ -229,4 +232,83 @@ test('a new session fails at once when its host is down; nothing starts', async 
   await tick();
   assert.equal(a.seen.length, 0);
   assert.deepEqual(a.statuses.at(-1), { status: 'failed', detail: '/mnt/work is not mounted (me@box)' });
+});
+
+test('a job\'s start and its end, as the session saw it, are reported', async () => {
+  const seen: string[] = [];
+  const results = [{ out: 'started\n' }, { out: 'running\n--- last' }, { out: 'finished: exit 0\n--- last' }];
+  const exec = async () => ({ code: 0, out: '', truncated: false, timedOut: false, ...results.shift() });
+  const on = hostHandlers(H, '/mnt/work/api', { exec, newId: () => 'job-1', onStarted: id => seen.push(`start ${id}`), onEnded: id => seen.push(`end ${id}`) });
+  await on.jobStart({ command: 'make' });
+  await on.jobStatus({ id: 'job-1' });
+  assert.deepEqual(seen, ['start job-1']);
+  await on.jobStatus({ id: 'job-1' });
+  assert.deepEqual(seen, ['start job-1', 'end job-1']);
+  for (const s of ['finished: exit 1', 'stopped', 'gone: no exit code', 'no such job']) assert.ok(jobOver(s), s);
+  for (const s of ['running', 'exit 255', '']) assert.ok(!jobOver(s), s);
+});
+
+test('a session is told when a job it started is over, once, and the ids are kept for a resume', async () => {
+  // resumed with one job still watched
+  const a = session({ resume: 'abc', hostJobs: ['job-9', '../bad'] }, async () => null);
+  const ids: string[][] = [], sent: string[] = [], notes: string[] = [];
+  a.s.events.on('host-jobs', (e: any) => ids.push(e.ids));
+  a.s.events.on('output', (o: any) => { const c = JSON.parse(o.content); if (c.note) notes.push(c.note); });
+  const answers = ['exit 255\nssh down', 'running\n--- last', 'finished: exit 3\n--- last 15 lines of the log\nboom'];
+  const asked: any[] = [];
+  (a.s as any).jobAsk = async (q: any) => { asked.push(q); return { content: [{ text: answers.shift() ?? 'running' }] }; };
+  (a.s as any).jobRetryMs = 20;
+  (a.s as any).send = (t: string) => sent.push(t);
+  await tick(300);
+  assert.deepEqual(ids, [['job-9'], []]);
+  assert.equal(asked[0].id, 'job-9');
+  assert.equal(asked[0].wait_seconds, 600);
+  assert.deepEqual(notes.filter(n => /job/.test(n)), ['remote job job-9 ended']);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], /remote job job-9 on me@box is over[\s\S]*finished: exit 3[\s\S]*boom/);
+  a.s.kill();
+});
+
+test('a job the session asked after itself is not announced again, and a kill ends the watch quietly', async () => {
+  const a = session({ hostJobs: ['job-7', 'job-8'] }, async () => null);
+  const ids: string[][] = [], sent: string[] = [];
+  a.s.events.on('host-jobs', (e: any) => ids.push(e.ids));
+  let release: (v: any) => void = () => {};
+  (a.s as any).jobAsk = (_q: any, signal: AbortSignal) => new Promise(res => { release = res; signal.addEventListener('abort', () => res({ content: [{ text: '' }] })); });
+  (a.s as any).send = (t: string) => sent.push(t);
+  await tick();
+  (a.s as any).unwatchJob('job-7');   // what the status tool does on seeing its end
+  await tick();
+  assert.deepEqual(ids.at(-1), ['job-8']);
+  a.s.kill();
+  release({ content: [{ text: 'finished: exit 0' }] });
+  await tick();
+  assert.deepEqual(ids.at(-1), ['job-8']);   // kept for the resume
+  assert.deepEqual(sent, []);
+});
+
+test('a resumed session waits for its host to come back; the inventory says how each host is', async () => {
+  let n = 0;
+  const a = session({ resume: 'abc' }, async () => (++n < 2 ? '/mnt/work is not mounted (me@box)' : null));
+  const said: string[] = [];
+  a.s.events.on('output', (o: any) => { const c = JSON.parse(o.content); if (c.text) said.push(c.text); });
+  await tick(100);
+  assert.equal(a.seen.length, 0);
+  assert.match(said[0] ?? '', /not mounted.*waiting for it to come back/);
+  await tick(5_200);
+  assert.equal(a.seen.length, 1);
+  assert.equal(a.statuses.some(s => s.status === 'failed'), false);
+  a.s.kill();
+  let why: string | null = '/mnt/work is not mounted (me@box)';
+  const d = new ClaudeCodeDriver([{ id: 'a', configDir: '/c' }], undefined, null, undefined, undefined, undefined, [H], async () => why);
+  const hosts = async () => JSON.parse((await d.discover())[0].meta).hosts;
+  assert.deepEqual(await hosts(), [{ root: '/mnt/work', ssh: 'me@box' }]);   // not yet asked
+  assert.equal(await d.refreshHosts(), true);
+  assert.deepEqual(await hosts(), [{ root: '/mnt/work', ssh: 'me@box', up: false, why: '/mnt/work is not mounted (me@box)' }]);
+  assert.equal(await d.refreshHosts(), false);
+  why = null;
+  assert.equal(await d.refreshHosts(), true);
+  assert.deepEqual(await hosts(), [{ root: '/mnt/work', ssh: 'me@box', up: true }]);
+  const none = new ClaudeCodeDriver([{ id: 'a', configDir: '/c' }]);
+  assert.equal(JSON.parse((await none.discover())[0].meta).hosts, undefined);
 });

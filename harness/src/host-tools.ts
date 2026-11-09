@@ -18,7 +18,13 @@ const JOBS = '~/.cache/reins-jobs';
 type Result = { content: Array<{ type: 'text'; text: string }>; isError?: boolean };
 const text = (t: string, isError = false): Result => ({ content: [{ type: 'text', text: t }], ...(isError ? { isError } : {}) });
 
-export interface HostToolDeps { exec?: Exec; newId?: () => string }
+export interface HostToolDeps {
+  exec?: Exec; newId?: () => string;
+  onStarted?: (id: string) => void;   // a job began
+  onEnded?: (id: string) => void;     // the session was told a job is over
+}
+// a status that says the job is over, one way or another
+export const jobOver = (status: string) => /^(finished|stopped|gone|no such job)/.test(status);
 
 // the handlers, apart from the SDK wrapping, so tests call them directly
 export function hostHandlers(h: ProjectHost, cwd: string, d: HostToolDeps = {}) {
@@ -33,7 +39,7 @@ export function hostHandlers(h: ProjectHost, cwd: string, d: HostToolDeps = {}) 
     return remoteDir(h, local)!;
   };
   const shown = (r: { code: number | null; out: string; truncated: boolean; timedOut: boolean }, limit: number) => {
-    const head = r.timedOut ? `timed out after ${limit} s (the command was stopped; use remote_job_start for long ones)`
+    const head = r.timedOut || r.code === 124 ? `timed out after ${limit} s (the command was stopped; use remote_job_start for long ones)`
       : r.code === 255 ? `ssh to ${h.ssh} failed (exit 255)`
       : `exit ${r.code ?? 'unknown'}`;
     return `${head}${r.truncated ? ' (output cut to its end)' : ''}\n${r.out}`;
@@ -46,7 +52,8 @@ export function hostHandlers(h: ProjectHost, cwd: string, d: HostToolDeps = {}) 
       const dir = where(a.dir);
       if (typeof dir !== 'string') return text(dir.error, true);
       const limit = Math.min(Math.max(1, Math.floor(a.timeout_seconds ?? EXEC_DEFAULT_S)), EXEC_MAX_S);
-      const r = await exec(sshArgs(h, dir, a.command), { timeoutMs: limit * 1000 });
+      // the far side enforces the limit; this side's is the backstop
+      const r = await exec(sshArgs(h, dir, a.command, limit), { timeoutMs: (limit + 20) * 1000 });
       return text(shown(r, limit), r.code !== 0);
     },
 
@@ -59,16 +66,19 @@ export function hostHandlers(h: ProjectHost, cwd: string, d: HostToolDeps = {}) 
       // the command goes to a file, so it is quoted once; setsid makes the
       // job its own process group, which stop signals whole
       const script = [
+        // jobs over two weeks old go: their logs are not kept for ever
+        `find ${JOBS} -mindepth 1 -maxdepth 1 -type d -mtime +14 -exec rm -rf {} + 2>/dev/null`,
         `d=${JOBS}/${id}`, 'mkdir -p "$d"', `printf '%s\\n' ${shq(a.command)} > "$d/cmd"`, `printf '%s\\n' "$PWD" > "$d/dir"`,
         `nohup setsid bash -c 'bash -l "$1/cmd" > "$1/log" 2>&1; echo $? > "$1/exit"' _ "$d" > /dev/null 2>&1 < /dev/null &`,
         'echo $! > "$d/pid"', 'echo started',
       ].join('\n');
       const r = await exec(sshArgs(h, dir, script), { timeoutMs: 30_000 });
       if (r.code !== 0) return text(`the job did not start: ${shown(r, 30)}`, true);
-      return text(`started job ${id} on ${h.ssh} in ${dir}. Check it with remote_job_status (id "${id}", wait_seconds up to ${WAIT_MAX_S}).`);
+      d.onStarted?.(id);
+      return text(`started job ${id} on ${h.ssh} in ${dir}. You will be told when it ends; to look sooner, remote_job_status (id "${id}", wait_seconds up to ${WAIT_MAX_S}).`);
     },
 
-    async jobStatus(a: { id: string; wait_seconds?: number; tail_lines?: number }): Promise<Result> {
+    async jobStatus(a: { id: string; wait_seconds?: number; tail_lines?: number }, signal?: AbortSignal): Promise<Result> {
       if (!JOB_ID.test(a.id)) return text('not a job id', true);
       const wait = Math.min(Math.max(0, Math.floor(a.wait_seconds ?? 0)), WAIT_MAX_S);
       const lines = Math.min(Math.max(1, Math.floor(a.tail_lines ?? 40)), 400);
@@ -78,8 +88,9 @@ export function hostHandlers(h: ProjectHost, cwd: string, d: HostToolDeps = {}) 
         'if [ -f "$d/exit" ]; then echo "finished: exit $(cat "$d/exit")"; elif [ -f "$d/stopped" ]; then echo "stopped"; elif kill -0 "$(cat "$d/pid")" 2>/dev/null; then echo "running"; else echo "gone: no exit code and no process (the host restarted, or it was killed)"; fi',
         `echo "--- last ${lines} lines of the log"`, `tail -n ${lines} "$d/log" 2>/dev/null`,
       ].join('; ');
-      const r = await exec(sshArgs(h, h.remoteRoot, script), { timeoutMs: (wait + 30) * 1000 });
-      return text(r.code === 0 ? r.out : shown(r, wait + 30), r.code !== 0);
+      const r = await exec(sshArgs(h, h.remoteRoot, script), { timeoutMs: (wait + 30) * 1000, signal });
+      if (jobOver(r.out)) d.onEnded?.(a.id);
+      return text(r.code === 0 || jobOver(r.out) ? r.out : shown(r, wait + 30), r.code !== 0);
     },
 
     async jobStop(a: { id: string }): Promise<Result> {
@@ -94,6 +105,8 @@ export function hostHandlers(h: ProjectHost, cwd: string, d: HostToolDeps = {}) 
     },
   };
 }
+
+export const isJobId = (x: unknown): x is string => typeof x === 'string' && JOB_ID.test(x);
 
 export function hostTools(h: ProjectHost, cwd: string, d: HostToolDeps = {}) {
   const on = hostHandlers(h, cwd, d);

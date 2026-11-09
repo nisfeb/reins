@@ -85,12 +85,29 @@ fun SessionSummary.toStartInfo(): StartInfo =
     )
 
 /**
+ * The set of work a session belongs to: its project's root ("personal" of
+ * personal/reins, "brave" of brave/payments-service), else the directory
+ * its own sits in (a session started outside any listed project), else
+ * "other" (an update, a handoff: no project and no directory).
+ */
+fun sessionGroup(s: SessionSummary): String =
+    s.project.substringBefore('/', "").ifBlank {
+        s.cwd.trimEnd('/').substringBeforeLast('/', "").substringAfterLast('/').ifBlank { "other" }
+    }
+
+/** The groups among [all], most sessions first; empty unless there are two or more, since one needs no filter. */
+fun sessionGroups(all: List<SessionSummary>): List<String> =
+    all.groupingBy(::sessionGroup).eachCount().entries
+        .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
+        .map { it.key }.takeIf { it.size >= 2 }.orEmpty()
+
+/**
  * The session list for [query]: live and finished, each newest activity
  * first. A query fuzzy-matches title, project or machine; matches then keep
  * that order within each group.
  */
-fun groupSessions(all: List<SessionSummary>, query: String): Pair<List<SessionSummary>, List<SessionSummary>> {
-    val newest = all.sortedByDescending { it.active }
+fun groupSessions(all: List<SessionSummary>, query: String, group: String? = null): Pair<List<SessionSummary>, List<SessionSummary>> {
+    val newest = all.filter { group == null || sessionGroup(it) == group }.sortedByDescending { it.active }
     val hits = fuzzyFilterBy(newest, query) { listOf(it.title, it.project, it.host) }
     return hits.partition { it.isLive() }
 }

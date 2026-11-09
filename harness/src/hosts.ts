@@ -143,14 +143,16 @@ function claudeThere(h: ProjectHost, line: string): string | null {
 
 // ssh's argv for [command] in [dir] on the host: a login shell, never a
 // prompt, and a dead link noticed within a minute
-export function sshArgs(h: ProjectHost, dir: string, command: string): string[] {
+// With [limitS] the far side stops the command itself (TERM, then KILL),
+// so one cut off there does not run on after the link is gone.
+export function sshArgs(h: ProjectHost, dir: string, command: string, limitS?: number): string[] {
   return [
     '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=4',
     // nothing of this machine's environment is sent, whatever ssh's config
     // says, and no X11: its refusal would land in every command's output
     '-o', 'SendEnv=-*', '-o', 'ForwardX11=no',
     ...(h.port ? ['-p', String(h.port)] : []),
-    h.ssh, '--', `cd ${shq(dir)} && exec bash -lc ${shq(command)}`,
+    h.ssh, '--', `cd ${shq(dir)} && exec ${limitS ? `timeout -k 5 ${Math.floor(limitS)} ` : ''}bash -lc ${shq(command)}`,
   ];
 }
 
