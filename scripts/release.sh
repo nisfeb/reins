@@ -132,6 +132,8 @@ if runs build; then
   [[ -f "${RELEASE_KEYSTORE_PROPS:=$HOME/.config/reins/keystore.properties}" ]] ||
     die "no keystore properties at $RELEASE_KEYSTORE_PROPS; the APK would be unsigned"
   export JAVA_HOME RELEASE_KEYSTORE_PROPS ANDROID_HOME=${ANDROID_HOME:-$HOME/Android/Sdk}
+  # apksigner runs `java` from PATH, not JAVA_HOME (v0.2.59 died here)
+  export PATH="$JAVA_HOME/bin:$PATH"
   AAPT2=$(find "$ANDROID_HOME"/build-tools/*/aapt2 2>/dev/null | sort -V | tail -1)
   APKSIGNER=$(find "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)
   [[ -x "$AAPT2" ]] || die "no aapt2 under $ANDROID_HOME/build-tools"
@@ -228,6 +230,8 @@ fi
 # ---- build ---------------------------------------------------------------------------------
 dist=$REPO/client/dist/release-$version
 assets=("reins-$version-arm64-v8a.apk" "reins-$version-universal.apk" "reins-$version-x86_64.AppImage")
+# the release signing certificate's SHA-256; every release must carry it
+RELEASE_CERT=180f9939063d71d2fd7281c8e63819c45180470388783d4c905a998c5330c5ca
 check_apk() { # APK: versionCode, versionName and signature
   local apk=$1 badge vc vn
   # sed reads all of it: head would close the pipe early, aapt2 would die
@@ -238,7 +242,12 @@ check_apk() { # APK: versionCode, versionName and signature
   [[ "$vc" == "$(version_code)" && "$vn" == "$version" ]] ||
     die "$(basename "$apk"): versionCode $vc versionName $vn, expected $(version_code) $version"
   if [[ -x "${APKSIGNER:-}" ]]; then
-    "$APKSIGNER" verify "$apk" >/dev/null 2>&1 || die "$(basename "$apk") is NOT signed (or its signature is bad)"
+    local certs
+    certs=$("$APKSIGNER" verify --print-certs "$apk" 2>&1) ||
+      die "$(basename "$apk") failed apksigner verify: $(sed -n 1p <<<"$certs")"
+    # signed, and by the release key: a debug or wrong key would also verify
+    grep -F "certificate SHA-256 digest: $RELEASE_CERT" <<<"$certs" >/dev/null ||
+      die "$(basename "$apk") is not signed with the release key ($RELEASE_CERT)"
   else
     unzip -l "$apk" | grep -E 'META-INF/.*\.(RSA|EC|DSA)$' >/dev/null || die "$(basename "$apk") carries no signature block"
   fi
