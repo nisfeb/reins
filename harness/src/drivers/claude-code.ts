@@ -12,6 +12,7 @@ import { CapTracker, type SessionSpend } from '../caps.js';
 import { unifiedDiff } from '../diff.js';
 import { Subagents, type Running } from '../subagents.js';
 import type { RateLimitInfo } from '../reporter.js';
+import { CLAUDE_MODELS, type ModelEntry } from '../models.js';
 
 type QueryFn = typeof query;
 
@@ -722,13 +723,15 @@ export class ClaudeCodeDriver implements Driver {
   private loginsChecked = false;
   constructor(private accounts: Account[], private queryFn: QueryFn = query, private caps: CapTracker | null = null,
               private tokenLookup: (account: string) => string | undefined = tokenFor,
-              private loginLookup: (configDir: string, token: string | undefined) => Promise<AccountLogin | null> = accountLogin) {}
+              private loginLookup: (configDir: string, token: string | undefined) => Promise<AccountLogin | null> = accountLogin,
+              private models: ModelEntry[] = CLAUDE_MODELS) {}
   discover(): Promise<AgentDescriptor[]> {
     // the caps and today's spend ride the meta, so clients can show them, and
     // each account's real login, so they can tell two ids on one login apart
-    // from two logins (ids are per machine; a login is the actual account)
+    // from two logins (ids are per machine; a login is the actual account),
+    // and the models it offers, so a new one needs no app release
     return Promise.resolve([{ id: 'claude-code', type: 'claude-code', name: 'Claude Code',
-      meta: JSON.stringify({ accounts: this.accounts.map(a => a.id),
+      meta: JSON.stringify({ accounts: this.accounts.map(a => a.id), models: this.models,
         ...(this.loginsChecked ? { logins: Object.fromEntries(this.logins) } : {}),
         ...(this.caps?.enabled ? { caps: this.caps.snapshot() } : {}) }) }]);
   }

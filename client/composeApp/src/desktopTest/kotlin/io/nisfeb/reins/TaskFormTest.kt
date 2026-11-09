@@ -71,7 +71,7 @@ class TaskFormTest {
         assertEquals(listOf("personal/reins"), projectOptions(dispatch, emptyMap(), "rei"))
         assertEquals(listOf("personal/reins", "personal/talon"), projectOptions(dispatch, mapOf("personal/reins" to 999L), "pers"))
         assertEquals(
-            listOf("default", "claude-opus-5-5", "claude-fable-5-1", "claude-sonnet-5-5",
+            listOf("default", "claude-fable-5-2", "claude-opus-5-5", "claude-fable-5-1", "claude-sonnet-5-5",
                 "claude-haiku-5-5", "claude-opus-5", "claude-sonnet-5", "claude-fable-5",
                 "claude-opus-4-8", "claude-haiku-4-5"),
             modelOptions(""))

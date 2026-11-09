@@ -37,6 +37,7 @@ The harness reads `~/.config/reins/harness.json`. Set `REINS_CONFIG` to use anot
 | `hermes` | `{ "enabled", "bin", "dailyCapUsd", "openrouterKey" }` | disabled, `hermes`, 5, empty |
 | `newProject` | `{ "bin", "root" }` | none (no new-project agent) |
 | `claudeCaps` | Cost caps for Claude sessions. See [Cost caps](#cost-caps). | none |
+| `claudeModels` | The Claude models the app offers, as `[{"id": "claude-…", "label": "…"}]`, in place of the built-in list in `src/models.ts`. See [Models](#models). | the built-in list |
 | `backups` | `{ "sshTarget", "sshPort", "glob", "keep" }` for the controller's desk backups over ssh. `sshTarget` is `user@host`. `glob` must be `~/reins-bak-*`. `keep` defaults to 5. See [Desk backups](#desk-backups). | none (off) |
 | `shell` | `true` offers the line-mode shell agent. See [Line-mode shell](#line-mode-shell). | `false` |
 | `shellControllers` | Ships allowed to start a shell, such as `["~zod"]`. | none |
@@ -101,6 +102,10 @@ Session handoff moves a Claude Code transcript between machines or accounts thro
 - `handoff-copy` (opts `{fromAccount, toAccount, cwd, claudeSession}`) does the same on one machine.
 
 A Claude session started with opts `note` logs it as `{"note":...}`.
+
+## Models
+
+The claude-code agent lists the models it offers in its inventory meta, as `models: [{"id","label"}]`, in menu order with `default` first. The app's model pickers show the models every machine lists, merged, so a new model needs only a harness update, never an app release. The built-in list is `CLAUDE_MODELS` in `src/models.ts`. `claudeModels` in `harness.json` replaces it on one machine, with no update at all; entries that are not a model id with a label are dropped, and `default` stays first. An app older than v0.2.60 keeps its own list, and a harness older than v0.2.60 lists none, which leaves the app on its own built-in list. Any model needs a bundled SDK that can run it.
 
 ## Cost caps
 

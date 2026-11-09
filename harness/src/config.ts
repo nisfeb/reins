@@ -8,6 +8,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { Caps } from './caps.js';
 import { backupsConfig, type BackupsConfig } from './backups.js';
+import { modelsFrom, type ModelEntry } from './models.js';
 
 // email: who the account is, for a token login, which can't say (optional)
 export interface Account { id: string; configDir: string; email?: string }
@@ -21,6 +22,8 @@ export interface Config {
   newProject: { bin: string; root: string } | null;
   // optional cost guardrails for Claude sessions; null when none are set
   claudeCaps: Caps | null;
+  // the Claude models offered, in place of the built-in list; null for it
+  claudeModels: ModelEntry[] | null;
   // the controller's desk backups over ssh (foundation only); null disables
   backups: BackupsConfig | null;
   // the line-mode shell agent: off unless true, and only for these controllers
@@ -92,6 +95,7 @@ export function loadConfig(path: string = DEFAULT_PATH, warn: (msg: string) => v
     newProject: raw.newProject && typeof raw.newProject.bin === 'string' && typeof raw.newProject.root === 'string'
       ? { bin: expandHome(raw.newProject.bin), root: expandHome(raw.newProject.root) } : null,
     claudeCaps: capsFrom(raw.claudeCaps, warn),
+    claudeModels: modelsFrom(raw.claudeModels, warn),
     shell: raw.shell === true,
     shellControllers,
     hermes: {

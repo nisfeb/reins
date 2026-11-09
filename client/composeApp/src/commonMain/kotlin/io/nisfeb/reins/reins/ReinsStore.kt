@@ -1339,6 +1339,7 @@ class ReinsStore(
         scope.launch {
             runCatching { feed.inventory(ship) }.onSuccess { (_, agents) ->
                 _inventoryByShip.value = _inventoryByShip.value + ((ship ?: controller) to agents)
+                advertiseModels(_inventoryByShip.value.values)
             }
         }
     }

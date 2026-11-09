@@ -242,15 +242,15 @@ val PERMISSION_MODES: List<Pair<String, String>> = listOf(
 const val DEFAULT_PERMISSION_MODE = "auto"
 
 /**
- * The models a Claude Code session can pick, wire id to label, in menu order.
- * "default" sends no model so the SDK uses its own latest default. Explicit
- * version ids are pinned (no silent drift); they require a current bundled SDK
- * on the harness, so keep this in step with harness/package.json's SDK pin.
+ * The models this app knew when it shipped, wire id to label, in menu order:
+ * the list until a machine's harness advertises its own (see [MODELS]).
+ * "default" sends no model so the SDK uses its own latest default.
  * The bare "opus"/"sonnet"/"haiku" aliases still work if sent, but are dropped
  * from the picker in favour of explicit versions.
  */
-val MODELS: List<Pair<String, String>> = listOf(
+val BUILTIN_MODELS: List<Pair<String, String>> = listOf(
     "default" to "Default (latest)",
+    "claude-fable-5-2" to "Fable 5.2",
     "claude-opus-5-5" to "Opus 5.5",
     "claude-fable-5-1" to "Fable 5.1",
     "claude-sonnet-5-5" to "Sonnet 5.5",
@@ -262,8 +262,55 @@ val MODELS: List<Pair<String, String>> = listOf(
     "claude-haiku-4-5" to "Haiku 4.5",
 )
 
+// what the machines' harnesses advertise, merged; null until one does
+private val advertised = androidx.compose.runtime.mutableStateOf<List<Pair<String, String>>?>(null)
+
+/**
+ * The models a Claude Code session can pick, wire id to label, in menu order:
+ * what the machines' harnesses advertise (claude-code's meta `models`), so a
+ * new model needs only a harness update, else [BUILTIN_MODELS]. Snapshot
+ * state: a picker showing it recomposes when an inventory brings a new list.
+ */
+val MODELS: List<Pair<String, String>> get() = advertised.value ?: BUILTIN_MODELS
+
+/** The models in a machine's agents, `{"models":[{"id","label"}]}` on claude-code's meta; null when it lists none. */
+fun claudeModels(agents: List<AgentDesc>?): List<Pair<String, String>>? {
+    val meta = agents?.firstOrNull { it.id == "claude-code" }?.meta ?: return null
+    val arr = runCatching {
+        (kotlinx.serialization.json.Json.parseToJsonElement(meta) as? kotlinx.serialization.json.JsonObject)
+            ?.get("models") as? kotlinx.serialization.json.JsonArray
+    }.getOrNull() ?: return null
+    val out = arr.mapNotNull { e ->
+        val o = e as? kotlinx.serialization.json.JsonObject ?: return@mapNotNull null
+        val id = (o["id"] as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content
+        val label = (o["label"] as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content
+        if (id.isNullOrBlank() || label.isNullOrBlank()) null else id to label
+    }
+    return out.ifEmpty { null }
+}
+
+/**
+ * Every machine's advertised models as one list: each machine's in its order,
+ * a model first seen later appended, "default" first. Null when none
+ * advertises (older harnesses), keeping [BUILTIN_MODELS].
+ */
+fun mergeModels(inventories: Collection<List<AgentDesc>>): List<Pair<String, String>>? {
+    val seen = LinkedHashMap<String, String>()
+    for (agents in inventories) claudeModels(agents)?.forEach { (id, label) -> seen.putIfAbsent(id, label) }
+    if (seen.isEmpty()) return null
+    val def = seen.remove("default") ?: BUILTIN_MODELS.first().second
+    return listOf("default" to def) + seen.toList()
+}
+
+/** Take the machines' inventories: the pickers list what they advertise. */
+fun advertiseModels(inventories: Collection<List<AgentDesc>>) {
+    val merged = mergeModels(inventories)
+    if (merged != null && merged != advertised.value) advertised.value = merged
+}
+
 /** The label for a model id; unknown or legacy-alias models show as sent. */
-fun modelLabel(model: String): String = MODELS.firstOrNull { it.first == model }?.second ?: model
+fun modelLabel(model: String): String =
+    MODELS.firstOrNull { it.first == model }?.second ?: BUILTIN_MODELS.firstOrNull { it.first == model }?.second ?: model
 
 /**
  * The reasoning-effort levels a Claude Code session can start with, wire value

@@ -493,6 +493,9 @@ private fun LoggedIn(
         if (settled != screen && backStack.lastOrNull() == screen) backStack[backStack.lastIndex] = settled
     }
 
+    // Every machine's inventory as the device list comes and goes, at most
+    // every 10 minutes each: the model pickers list what the harnesses offer.
+    androidx.compose.runtime.LaunchedEffect(devices) { devices.forEach { store.refreshInventoryIfStale(it.ship, 10 * 60_000) } }
     // Always know our own local inventory for the "this machine" row, and keep
     // the cluster task feed live for the whole logged-in session.
     androidx.compose.runtime.LaunchedEffect(Unit) {
