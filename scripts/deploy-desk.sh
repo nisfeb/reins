@@ -19,7 +19,8 @@
 #        .reins-backup-<stamp>-<tag>/jam .^(@ %gx /=reins=/export/noun)
 #      writes <pier>/.urb/put/reins-backup-<stamp>-<tag>.jam, copied off
 #      the ship to ~/reins-bak/<ship>/<stamp>-<tag>.jam on this machine
-#      (mode 600). A desk without the /x/export scry stops the run unless
+#      (mode 600). Once the copy's size matches, the file on the ship is
+#      deleted (it holds every session log, at the default umask). A desk without the /x/export scry stops the run unless
 #      --no-state-backup is given.
 #   2. source backup: cp -a <mount> ~/reins-bak-<stamp>-<tag>-<ship> on
 #      the machine that runs the pier (the app's Backups view lists these).
@@ -164,7 +165,7 @@ state_backup() {
   local line=".$name/jam .^(@ %gx /=reins=/export/noun)"
   if [[ -n "$DRY" ]]; then
     say "  [dry-run] would type in the dojo: $line"
-    say "  [dry-run] would copy $put to $out (mode 600)"
+    say "  [dry-run] would copy $put to $out (mode 600), then delete $put"
     return 0
   fi
   say "  -> state backup: $line"
@@ -192,6 +193,10 @@ state_backup() {
   (umask 077; on_host_io "$ship" cat "$put" >"$out")
   [[ "$(stat -c %s "$out")" == "$size" ]] || die "$ship: the copy $out is not $size bytes"
   say "     state backup: $out ($size bytes)"
+  # the ship's copy holds every session log at the default umask: the
+  # off-ship copy is the backup, so the ship keeps none
+  on_host "$ship" command rm -f "$put" || warn "$ship: could not delete $put; delete it by hand"
+  ! on_host "$ship" test -e "$put" || warn "$ship: $put is still there; delete it by hand"
 }
 
 # commit_foundation_beast SHIP EXPECT: EXPECT is "change" after a sync, or
