@@ -506,6 +506,9 @@ class LiveE2eTest {
                         is OutputContent.Shell -> c.text
                         is OutputContent.Spend -> "spend ${c.usd}"
                         is OutputContent.Commands -> "commands ${c.commands.joinToString { it.name }}"
+                        is OutputContent.Checkpoint -> "checkpoint ${c.id}"
+                        is OutputContent.RewindPreview -> "rewind ${c.id}"
+                        is OutputContent.Rewound -> "rewound ${c.id}"
                     }
                     if (text.contains(needle)) text else null
                 } else {

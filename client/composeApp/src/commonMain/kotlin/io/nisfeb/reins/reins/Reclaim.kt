@@ -113,10 +113,11 @@ fun reclaimKindLabel(kind: String): String = when (kind) {
     "worktree" -> "Finished git worktrees"
     "rust-target" -> "Rust build output"
     "tmp" -> "Old temp files"
+    "checkpoints" -> "File checkpoints of old sessions"
     else -> kind.ifBlank { "Other" }
 }
 
-private val KIND_ORDER = listOf("worktree", "rust-target", "tmp")
+private val KIND_ORDER = listOf("worktree", "rust-target", "tmp", "checkpoints")
 
 data class ReclaimGroup(val kind: String, val label: String, val items: List<ReclaimItem>, val bytes: Long)
 

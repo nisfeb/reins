@@ -272,6 +272,7 @@ private fun parseOutputContent(content: String): OutputContent {
                 ?: (c as? JsonObject)?.let { obj -> obj["name"].asStr()?.let { SessionCommand(it, obj["description"].asStr() ?: "") } }
         }.filter { it.name.isNotBlank() })
     }
+    parseCheckpointContent(o)?.let { return it }
     (o["sessionSpend"] as? JsonObject)?.let { s ->
         return OutputContent.Spend(s["usd"].asLong() ?: 0, s["tokens"].asLong() ?: 0)
     }
@@ -283,6 +284,32 @@ private fun parseOutputContent(content: String): OutputContent {
         )
     }
     return OutputContent.Raw(content)
+}
+
+private fun count(e: JsonElement?): Long = (e.asLong() ?: 0L).coerceAtLeast(0L)
+
+/** The checkpoint and rewind blocks of a Claude session's harness, or null when [o] is none of them. */
+private fun parseCheckpointContent(o: JsonObject): OutputContent? {
+    if (o.size != 1) return null
+    (o["checkpoint"] as? JsonObject)?.let { c ->
+        val id = c["id"].asStr() ?: return null
+        return OutputContent.Checkpoint(id, count(c["n"]).toInt(), c["h"].asStr() ?: "")
+    }
+    (o["rewind"] as? JsonObject)?.let { r ->
+        val id = r["id"].asStr() ?: return null
+        val p = r["preview"] as? JsonObject ?: return null
+        val named = strings(p["filesChanged"])
+        return OutputContent.RewindPreview(
+            id, p["canRewind"].asBool() == true, named, maxOf(count(p["files"]).toInt(), named.size),
+            count(p["insertions"]), count(p["deletions"]), p["error"].asStr(),
+        )
+    }
+    (o["rewound"] as? JsonObject)?.let { r ->
+        val id = r["id"].asStr() ?: return null
+        val named = strings(r["filesChanged"])
+        return OutputContent.Rewound(id, maxOf(count(r["files"]).toInt(), named.size), named, count(r["skippedLinks"]).toInt(), r["error"].asStr())
+    }
+    return null
 }
 
 /** Parse a session `event` object. Returns [SessionEvent.Unknown] on anything unrecognized — never throws. */

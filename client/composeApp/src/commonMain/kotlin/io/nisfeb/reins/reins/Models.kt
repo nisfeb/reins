@@ -225,6 +225,24 @@ sealed interface OutputContent {
     data class Mode(val mode: String) : OutputContent
     /** A user's turn as the host logged it, `{"user":"...","images":N}` (a count; the ship keeps no image data). */
     data class User(val text: String, val images: Int = 0) : OutputContent
+    /**
+     * A file checkpoint, `{"checkpoint":{"id","n","h"}}`: the files as they were when the
+     * harness took the user message with [turnHash] [hash]. Shows no line; its turn's row offers the rewind.
+     */
+    data class Checkpoint(val id: String, val n: Int, val hash: String) : OutputContent
+    /**
+     * What rewinding to checkpoint [id] would change, `{"rewind":{"id","preview":{canRewind,filesChanged,files,insertions,deletions,error?}}}`.
+     * [files] counts every file; [filesChanged] may name fewer. Shows no line: the rewind dialog reads it.
+     */
+    data class RewindPreview(
+        val id: String, val canRewind: Boolean, val filesChanged: List<String> = emptyList(), val files: Int = 0,
+        val insertions: Long = 0, val deletions: Long = 0, val error: String? = null,
+    ) : OutputContent
+    /** A rewind's result, `{"rewound":{"id","files",filesChanged,skippedLinks?}}` or `{"rewound":{"id","error"}}`. Shows no line. */
+    data class Rewound(
+        val id: String, val files: Int = 0, val filesChanged: List<String> = emptyList(),
+        val skippedLinks: Int = 0, val error: String? = null,
+    ) : OutputContent
 }
 
 /** A turn this client sent with images, kept locally: the ship log has only their count. */

@@ -148,6 +148,11 @@ class ReclaimTest {
         assertEquals(listOf("Finished git worktrees", "Rust build output", "Old temp files", "cache"), groups.map { it.label })
         assertEquals(listOf(big, small), groups[2].items)
         assertEquals(36_004_096, groups[2].bytes)
+        // old sessions' checkpoints: a kind of their own, after the others the app knows
+        val ckpt = ReclaimItem("checkpoints:/c/file-history/s1", "checkpoints", "/c/file-history/s1", 9, "")
+        val withCkpt = reclaimGroups(listOf(odd, ckpt, small))
+        assertEquals(listOf("tmp", "checkpoints", "cache"), withCkpt.map { it.kind })
+        assertEquals("File checkpoints of old sessions", withCkpt[1].label)
         assertEquals(emptyList(), reclaimGroups(emptyList()))
     }
 

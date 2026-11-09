@@ -1359,6 +1359,11 @@ private fun SessionPane(
         longSession = io.nisfeb.reins.reins.isLongSession(summary?.events),
         // one background task stopped: a turn the harness takes itself, sent at once
         onStopTask = { id -> store.sendTurn(s.sid, s.host, io.nisfeb.reins.reins.stopTaskText(id), now = true) },
+        // a live Claude session's files can go back to before a message: both
+        // steps are turns the harness takes itself, sent at once
+        onRewind = if ((summary?.agentId ?: "claude-code") == "claude-code" && st?.status !in setOf("done", "failed", "killed")) {
+            { text -> store.sendTurn(s.sid, s.host, text, now = true) }
+        } else null,
         // switch account: the other Claude accounts on this machine, and a restart
         // under the chosen one (all else from the summary); Claude Code only.
         switchAccounts = if ((summary?.agentId ?: "claude-code") == "claude-code" && info != null) {

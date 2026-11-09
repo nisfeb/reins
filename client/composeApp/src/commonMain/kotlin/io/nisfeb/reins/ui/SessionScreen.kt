@@ -131,6 +131,8 @@ data class Echo(val text: String, val afterSeq: Long, val images: List<PendingIm
 /** The user's turns as the host logged them, in log order. */
 private fun userTurns(log: List<Pair<Long, SessionEvent>>): List<String> =
     log.mapNotNull { ((it.second as? SessionEvent.Output)?.content as? OutputContent.User)?.text }
+        // a rewind's control turn is not something to recall and send again
+        .filterNot { io.nisfeb.reins.reins.isRewindTurn(it) }
 
 /** The newest seq in [log], or -1 for an empty one. */
 fun lastSeq(log: List<Pair<Long, SessionEvent>>): Long = log.maxOfOrNull { it.first } ?: -1L
@@ -279,6 +281,11 @@ fun SessionScreen(
     onStop: (() -> Unit)? = null,
     /** Stop one running background task or subagent by id; null hides the per-task control. */
     onStopTask: ((String) -> Unit)? = null,
+    /**
+     * Sends a rewind's control turn (see [io.nisfeb.reins.reins.rewindText]) at once and unseen;
+     * null hides "Rewind files" (a finished session, or an agent with no checkpoints).
+     */
+    onRewind: ((String) -> Unit)? = null,
     /** Carry this session on in a fresh one (its summary goes along); null hides it. */
     onRollover: (() -> Unit)? = null,
     /** The session is long enough that a fresh one is worth suggesting. */
@@ -421,6 +428,10 @@ fun SessionScreen(
             if (c is OutputContent.Subagent && seq !in finishedAgents) return@forEach
             // a per-task stop is a control, not something the user said
             if (c is OutputContent.User && io.nisfeb.reins.reins.isStopTask(c.text)) return@forEach
+            // nor a rewind's two turns, and what the harness answers them
+            // with: the dialog shows those, and a checkpoint is its turn's menu
+            if (c is OutputContent.User && io.nisfeb.reins.reins.isRewindTurn(c.text)) return@forEach
+            if (c is OutputContent.Checkpoint || c is OutputContent.RewindPreview || c is OutputContent.Rewound) return@forEach
             val n = seen.merge(seq, 1, Int::plus)!!
             val key: Any = if (n == 1) seq else "$seq#$n"
             if (e is SessionEvent.PermissionRequest && e.reqId == ask?.reqId) {
@@ -430,6 +441,9 @@ fun SessionScreen(
         pending.forEachIndexed { i, it -> add(Line.Sending(it.text, it.images, "sending:$i")) }
         if (ask != null && !asked) add(Line.Ask(ask, null, "ask"))
     } }
+    // each user turn's checkpoint, and the rewind the user has open
+    val checkpoints = remember(state.log) { io.nisfeb.reins.reins.checkpointsByTurn(state.log) }
+    var rewindAsk by remember { mutableStateOf<io.nisfeb.reins.reins.RewindAsk?>(null) }
     // A clock for the in-flight turns' labels: it ticks once when the next
     // unacked send passes 3 s and its "sending…" turns to "reconnecting…".
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
@@ -556,6 +570,16 @@ fun SessionScreen(
         scope.launch { listState.scrollToEnd(lines.size) }
     }
     PlatformBackHandler(enabled = searching) { closeSearch() }
+    rewindAsk?.let { ask ->
+        RewindDialog(
+            remember(state.log, ask) { io.nisfeb.reins.reins.rewindView(state.log, ask) }, cwd,
+            onConfirm = {
+                rewindAsk = ask.copy(confirmedAfter = lastSeq(state.log))
+                onRewind?.invoke(io.nisfeb.reins.reins.rewindConfirmText(ask.id))
+            },
+            onDismiss = { rewindAsk = null },
+        )
+    }
     val hitStyle = androidx.compose.ui.text.SpanStyle(
         background = MaterialTheme.colorScheme.tertiaryContainer, color = MaterialTheme.colorScheme.onTertiaryContainer)
     val currentHitStyle = androidx.compose.ui.text.SpanStyle(
@@ -786,7 +810,14 @@ fun SessionScreen(
                           val time = at?.let { rowTimeLabel(it, today, narrow) }
                           CompositionLocalProvider(LocalSearchMark provides mark, LocalShareOut provides shareOut) {
                             when (line) {
-                                is Line.Event -> if (isUserTurn(line.event)) EventLine(line.event, line.thumbs, time = time)
+                                is Line.Event -> if (isUserTurn(line.event)) EventLine(line.event, line.thumbs, time = time,
+                                    // a turn with a checkpoint, in a live session: its files as they were before it
+                                    actions = listOfNotNull(checkpoints[line.seq]?.takeIf { onRewind != null }?.let { cp ->
+                                        "Rewind files to before this" to {
+                                            rewindAsk = io.nisfeb.reins.reins.RewindAsk(cp.id, lastSeq(state.log))
+                                            onRewind?.invoke(io.nisfeb.reins.reins.rewindText(cp.id))
+                                        }
+                                    }))
                                 else TimedRow(time) {
                                     EventLine(line.event, line.thumbs, results, cwd,
                                         expanded = expandedSet,
@@ -1623,10 +1654,12 @@ private fun EventLine(
     onToggleTool: (String) -> Unit = {},
     /** A user turn's time, shown in its band; other rows take theirs from [TimedRow]. */
     time: String? = null,
+    /** What a user turn's menu offers besides copying. */
+    actions: List<Pair<String, () -> Unit>> = emptyList(),
 ) {
     when (event) {
         is SessionEvent.Output -> when (val c = event.content) {
-            is OutputContent.User -> MessageRow(rawCopyItems(c.text)) {
+            is OutputContent.User -> MessageRow(rawCopyItems(c.text), actions = actions) {
                 UserTurnBand(time) {
                     Text(LocalSearchMark.current.mark(userTurnText(c.text, terminalPalette(MaterialTheme.colorScheme))),
                         style = MaterialTheme.typography.bodyMedium)
@@ -1671,6 +1704,7 @@ private fun EventLine(
             is OutputContent.Commands -> {} // feeds the slash menu
             is OutputContent.Turn -> {}     // the turn state, shown in the list and details
             is OutputContent.Spend -> {}    // the desk's spend total
+            is OutputContent.Checkpoint, is OutputContent.RewindPreview, is OutputContent.Rewound -> {} // the rewind dialog's
         }
         is SessionEvent.Status -> if (!io.nisfeb.reins.reins.isSignalStatus(event)) DimLine("· ${event.detail.ifBlank { event.status }}")
         is SessionEvent.PermissionRequest -> DimLine("? ${toolPrompt(event.tool, event.input, cwd).title}")

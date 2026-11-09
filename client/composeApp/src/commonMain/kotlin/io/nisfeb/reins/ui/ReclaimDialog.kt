@@ -66,7 +66,7 @@ fun ReclaimDialog(
                         else view.progress ?: "Looking for space to free...",
                     )
                     view.result != null -> ResultBody(view.result)
-                    items.isEmpty() -> Text("Nothing to free: this machine has no finished worktrees, old build output or old temp files.")
+                    items.isEmpty() -> Text("Nothing to free: this machine has no finished worktrees, old build output, old temp files or checkpoints of old sessions.")
                     else -> ScanBody(items, scan.scan?.totalBytes ?: 0L, chosen) { id ->
                         skipped = if (id in skipped) skipped - id else skipped + id
                     }
