@@ -21,7 +21,7 @@ scripts/fleet-state.sh                                        # what runs where
 **release.sh** runs from a worktree on a branch, never from the live checkout. It refuses unless the worktree is clean, its HEAD fast-forwards both `origin/master` and `github/master`, the live checkout is clean, on `master`, not ahead of `origin/master` and fast-forwarded by HEAD, and the three protocol numbers agree. Then it runs these steps in order, each of which checks whether it is already done, so a run that stopped is resumed by running it again or with `--from STEP`:
 
 1. `checks` runs `scripts/check-all.sh` (see [`TESTING.md`](TESTING.md#everything-at-once)). `--no-live` passes `--no-live` on. `--skip-checks` skips it and says so in capitals.
-2. `bump` sets `reins.versionCode` up by one, `reins.versionName` and `CLIENT_VERSION`, and commits `release: vX.Y.Z`.
+2. `bump` sets `reins.versionCode` up by one, `reins.versionName` and `CLIENT_VERSION`, and commits `release: reins vX.Y.Z` (the commit lint refuses a summary that starts with the version itself).
 3. `push` pushes `master` to `origin`, fast-forwards the live checkout to it (refused if the checkout is dirty or the move is not a fast-forward), then pushes `master` to `github`.
 4. `tag` tags the release commit `vX.Y.Z` and pushes the tag to both remotes.
 5. `build` builds the release APKs with `RELEASE_KEYSTORE_PROPS` (default `~/.config/reins/keystore.properties`, and the script refuses when the file is missing rather than build unsigned APKs) and the AppImage, copies the three assets into `client/dist/release-X.Y.Z/`, and checks each APK with `aapt2 dump badging` (versionCode and versionName) and `apksigner verify`. It copies `client/local.properties` from the main checkout when a worktree lacks it.
@@ -73,7 +73,7 @@ A change to the ship and harness protocol also bumps the protocol number in thre
 Run the test suites first, as [`TESTING.md`](TESTING.md) describes, since CI does not.
 
 ```sh
-git commit -am "release: vX.Y.Z"
+git commit -am "release: reins vX.Y.Z"
 ```
 
 ## 2. Push and tag

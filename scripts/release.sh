@@ -8,7 +8,8 @@
 # whose HEAD fast-forwards origin/master and github/master. Steps, in order:
 #   checks   scripts/check-all.sh (--skip-checks skips it, loudly)
 #   bump     reins.versionCode +1, reins.versionName and CLIENT_VERSION, and
-#            the commit `release: vX.Y.Z`
+#            the commit `release: reins vX.Y.Z` (the Doom lint refuses a
+#            summary that starts with the version)
 #   push     master to origin, then the live checkout fast-forwarded to it
 #            (refused if dirty or not a fast-forward), then master to github
 #   tag      vX.Y.Z at the release commit, pushed to origin and github
@@ -156,8 +157,8 @@ fi
 # ---- bump -------------------------------------------------------------------------
 if runs bump; then
   hr "bump"
-  if [[ "$(version_name)" == "$version" && "$(git log -1 --format=%s)" == "release: $tag" ]]; then
-    say "  already bumped: HEAD is release: $tag"
+  if [[ "$(version_name)" == "$version" && "$(git log -1 --format=%s)" == "release: reins $tag" ]]; then
+    say "  already bumped: HEAD is release: reins $tag"
     done_step bump "already done"
   else
     [[ "$(version_name)" != "$version" ]] || die "versionName is already $version but HEAD is not the release commit; fix by hand"
@@ -165,22 +166,22 @@ if runs bump; then
     code=$(version_code); next=$((code + 1))
     if [[ -n "$DRY" ]]; then
       say "  [dry-run] would set reins.versionCode $code -> $next, reins.versionName $(version_name) -> $version, CLIENT_VERSION -> \"$version\""
-      say "  [dry-run] would commit: release: $tag"
+      say "  [dry-run] would commit: release: reins $tag"
       done_step bump "would bump to $version ($next)"
     else
       sed -i -E "s/^reins\.versionCode=.*/reins.versionCode=$next/; s/^reins\.versionName=.*/reins.versionName=$version/" client/gradle.properties
       sed -i -E "s/^const val CLIENT_VERSION = \".*\"/const val CLIENT_VERSION = \"$version\"/" "$VERSION_KT"
       [[ "$(version_name)" == "$version" && "$(version_code)" == "$next" ]] || die "the gradle.properties edit did not take"
       grep -q "^const val CLIENT_VERSION = \"$version\"" "$VERSION_KT" || die "the Version.kt edit did not take"
-      git commit -q -m "release: $tag" -- client/gradle.properties "$VERSION_KT"
-      say "  -> committed release: $tag ($(git rev-parse --short HEAD)), versionCode $next"
+      git commit -q -m "release: reins $tag" -- client/gradle.properties "$VERSION_KT"
+      say "  -> committed release: reins $tag ($(git rev-parse --short HEAD)), versionCode $next"
       done_step bump "versionCode $next, $(git rev-parse --short HEAD)"
     fi
   fi
 fi
 sha=$(git rev-parse HEAD)
 sha_note=$(git rev-parse --short HEAD)
-if [[ -n "$DRY" && "$(git log -1 --format=%s)" != "release: $tag" ]] && runs bump; then
+if [[ -n "$DRY" && "$(git log -1 --format=%s)" != "release: reins $tag" ]] && runs bump; then
   # a dry run makes no release commit: name it in what would be done
   sha=RELEASE_COMMIT sha_note="(the release commit bump would make)"
 fi
@@ -189,7 +190,7 @@ would() { [[ -n "$DRY" ]] && printf 'would: %s' "$1" || printf '%s' "$1"; }
 # ---- push --------------------------------------------------------------------------
 if runs push; then
   hr "push master $sha_note"
-  [[ -n "$DRY" || "$(git log -1 --format=%s)" == "release: $tag" ]] || die "HEAD is not the release commit; run from bump"
+  [[ -n "$DRY" || "$(git log -1 --format=%s)" == "release: reins $tag" ]] || die "HEAD is not the release commit; run from bump"
   if [[ "$(git ls-remote origin refs/heads/master 2>/dev/null | cut -f1)" == "$sha" ]]; then say "  origin already has it"
   else act "push master to origin" git push -q origin "$sha:refs/heads/master"; fi
   livem=$(git -C "$LIVE" rev-parse master)
