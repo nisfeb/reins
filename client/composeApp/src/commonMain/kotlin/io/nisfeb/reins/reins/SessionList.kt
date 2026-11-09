@@ -156,3 +156,21 @@ fun sessionProject(summaryProject: String?, startProject: String?, cwd: String, 
 fun sessionSubtitle(agentId: String?, host: String, account: String?, model: String?): String =
     listOfNotNull(agentId?.ifBlank { null }, shortShip(host), account?.ifBlank { null }, model?.ifBlank { null })
         .joinToString(" · ")
+
+/** A session this long (events the ship has logged) is nudged to carry on in a fresh one: its transcript makes every resume slow. */
+const val LONG_SESSION_EVENTS = 6000L
+fun isLongSession(events: Long?): Boolean = (events ?: 0L) >= LONG_SESSION_EVENTS
+
+/** Start opts for a session that carries on from [old]: the host has [old] write a handoff summary, ends it, and starts this one with the summary. */
+fun rolloverOpts(opts: String, old: Sid): String {
+    val o = runCatching { kotlinx.serialization.json.Json.parseToJsonElement(opts) as? kotlinx.serialization.json.JsonObject }.getOrNull()
+    return kotlinx.serialization.json.JsonObject(o.orEmpty() + ("rolloverFrom" to kotlinx.serialization.json.JsonPrimitive("${old.controller}/${old.key}"))).toString()
+}
+
+/** The turn that stops one background task ([id] from its subagent block); the harness takes it itself. */
+fun stopTaskText(id: String): String = "/stop-task $id"
+/** Whether a user turn is such a stop: not a message, so not shown as one. */
+fun isStopTask(text: String): Boolean = Regex("""^/stop-task\s+[\w-]{1,80}$""").matches(text.trim())
+
+/** How a running task's type reads in the strip: a background shell or workflow is no "subagent". */
+fun taskKind(type: String): String = if (Regex("bash|shell|task|workflow", RegexOption.IGNORE_CASE).containsMatchIn(type)) "background task" else type

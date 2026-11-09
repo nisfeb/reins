@@ -153,6 +153,12 @@ RestartSec=10
 WantedBy=default.target
 ```
 
+## Rollover and background tasks
+
+A long Claude session can carry on in a fresh one. A start whose opts carry `rolloverFrom` (the old session, as `<controller>/<key>`) has the harness ask the old session for a handoff summary, end it, and start the new one in the same directory with that summary ahead of its first message. Nothing else is copied; the old transcript stays on disk. When no summary comes within 10 minutes, or the old session is not a live Claude conversation of the same controller, the new session fails and the old one is left as it was. The app offers it in a session's details ("Continue in a fresh session") and suggests it once a session passes 6000 events.
+
+A running background task or subagent can be stopped alone: the turn `/stop-task <id>` (the id its subagent block carries) is taken by the harness itself, opens no turn, and stops that one task through the SDK. The app's strip of running tasks has a stop on each line.
+
 ## Models
 
 The claude-code agent lists the models it offers in its inventory meta, as `models: [{"id","label"}]`, in menu order with `default` first. The app's model pickers show the models every machine lists, merged, so a new model needs only a harness update, never an app release. The built-in list is `CLAUDE_MODELS` in `src/models.ts`. `claudeModels` in `harness.json` replaces it on one machine, with no update at all; entries that are not a model id with a label are dropped, and `default` stays first. An app older than v0.2.60 keeps its own list, and a harness older than v0.2.60 lists none, which leaves the app on its own built-in list. Any model needs a bundled SDK that can run it.

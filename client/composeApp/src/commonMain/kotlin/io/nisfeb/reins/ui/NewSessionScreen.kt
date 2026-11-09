@@ -77,6 +77,13 @@ fun NewSessionScreen(
     lastUsed: Map<String, Long> = emptyMap(),
     /** Called with the project name when a session is started. */
     onProjectUsed: (String) -> Unit = {},
+    /**
+     * The reasoning effort a project was last started with from this device.
+     * The ship remembers a project's machine, account, model and mode
+     * ([Dispatch.defaults]); effort is start-only and not kept there.
+     */
+    effortFor: (project: String) -> String? = { null },
+    onEffortUsed: (project: String, effort: String) -> Unit = { _, _ -> },
     /** Opens the New project flow; null hides the action. */
     onNewProject: (() -> Unit)? = null,
     /** Open on this project (matched by its last path part) and machine, e.g. one just made. */
@@ -111,6 +118,7 @@ fun NewSessionScreen(
         val pick = preselect(pc, dispatch, mode)
         machine = pc.machines.firstOrNull { it.ship == preselectShip } ?: pick.machine
         account = pick.account; model = pick.model; mode = pick.mode
+        effort = effortFor(pc.name) ?: "default"
         hermes = false
     }
 
@@ -143,6 +151,7 @@ fun NewSessionScreen(
                         val pick = preselect(pc, dispatch, mode)
                         project = pc; machine = pick.machine
                         account = pick.account; model = pick.model; mode = pick.mode; hermes = pick.hermes
+                        effort = effortFor(pc.name) ?: "default"
                     }.padding(vertical = 8.dp)) {
                         Text(pc.name, Modifier.weight(1f))
                         Text(relativeAge(now, activity(pc, lastUsed)),
@@ -230,7 +239,7 @@ fun NewSessionScreen(
                 if (m == null) return@Button
                 if (useHermes) confirm = spend
                 else if (useShell) { onProjectUsed(p.name); onStart(m.ship, "shell", m.path, startOpts(null, p.name, null, null, shell = true)) }
-                else { onProjectUsed(p.name); onStart(m.ship, "claude-code", m.path, startOpts(account, p.name, model.takeIf { it != "default" }, null, mode, effort.takeIf { it != "default" })) }
+                else { onProjectUsed(p.name); onEffortUsed(p.name, effort); onStart(m.ship, "claude-code", m.path, startOpts(account, p.name, model.takeIf { it != "default" }, null, mode, effort.takeIf { it != "default" })) }
             }) { Text("Start") }
         }
     }

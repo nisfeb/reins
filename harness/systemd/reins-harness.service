@@ -9,7 +9,9 @@ Environment=REINS_DRIVERS=echo,claude-code
 WorkingDirectory=%h/software/personal/reins/harness
 # an install cut short (a restart in the middle of npm ci) leaves no
 # node_modules and a harness that cannot start: put it back first
-ExecStartPre=/bin/sh -c 'test -d node_modules/tsx || npm ci'
+# (npm writes node_modules/.package-lock.json last, so its absence means
+# an install that never finished)
+ExecStartPre=/bin/sh -c 'test -f node_modules/.package-lock.json -a -d node_modules/tsx || npm ci'
 TimeoutStartSec=900
 ExecStart=/usr/bin/node --import tsx src/index.ts
 Restart=always

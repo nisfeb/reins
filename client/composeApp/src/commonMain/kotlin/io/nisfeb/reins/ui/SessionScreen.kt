@@ -276,6 +276,12 @@ fun SessionScreen(
     showBack: Boolean = true,
     /** Stop the current turn and its subagents (keeps the session); null hides the control. */
     onStop: (() -> Unit)? = null,
+    /** Stop one running background task or subagent by id; null hides the per-task control. */
+    onStopTask: ((String) -> Unit)? = null,
+    /** Carry this session on in a fresh one (its summary goes along); null hides it. */
+    onRollover: (() -> Unit)? = null,
+    /** The session is long enough that a fresh one is worth suggesting. */
+    longSession: Boolean = false,
     onResume: (() -> Unit)? = null,
     /** A finished session's Restart ("Restart" resumes Claude's conversation, "Start again" starts afresh). */
     restartLabel: String? = null,
@@ -412,6 +418,8 @@ fun SessionScreen(
                 c is OutputContent.Spend || io.nisfeb.reins.reins.isSignalStatus(e)) return@forEach
             // a subagent shows once, as its finished line; running ones sit in the strip
             if (c is OutputContent.Subagent && seq !in finishedAgents) return@forEach
+            // a per-task stop is a control, not something the user said
+            if (c is OutputContent.User && io.nisfeb.reins.reins.isStopTask(c.text)) return@forEach
             val n = seen.merge(seq, 1, Int::plus)!!
             val key: Any = if (n == 1) seq else "$seq#$n"
             if (e is SessionEvent.PermissionRequest && e.reqId == ask?.reqId) {
@@ -631,7 +639,7 @@ fun SessionScreen(
                             }
                         }
                         SessionDetailsSheet(details, onDismiss = { showDetails = false }, actions = actions,
-                            onHandoff = onHandoff, onRename = onRename, currentTitle = title,
+                            onHandoff = onHandoff, onRollover = onRollover, onRename = onRename, currentTitle = title,
                             switchAccounts = switchAccounts,
                             onSwitchAccount = onSwitchAccount?.let { sw -> { acc -> showDetails = false; sw(acc) } },
                             accountName = accountName)
@@ -873,6 +881,7 @@ fun SessionScreen(
             }
             // signs of life: one ticker and one spinner clock, running only
             // while a subagent or a turn is, read only by the strip and the row
+            var rolloverHintDismissed by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
             val agents = remember(state.log, state.status) {
                 if (state.status !in setOf("done", "failed", "killed")) runningSubagents(state.log) else emptyList()
             }
@@ -887,9 +896,18 @@ fun SessionScreen(
             val agentStarts = agents.associate { a -> a.id to subagentStartOf(a, agentSeen, clock()) }
             // while it works, a Stop control to interrupt the turn + its subagents
             if (alive && onStop != null) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Box(Modifier.weight(1f)) { AgentsStrip(agents, agentStarts, tick, frame) }
+                Box(Modifier.weight(1f)) { AgentsStrip(agents, agentStarts, tick, frame, onStopTask) }
                 TextButton(onClick = onStop, modifier = Modifier.semantics { contentDescription = "Stop" }) { Text("■ Stop") }
-            } else AgentsStrip(agents, agentStarts, tick, frame)
+            } else AgentsStrip(agents, agentStarts, tick, frame, onStopTask)
+            // a long session: every resume reads all of it. Offer the fresh start once, quietly
+            if (longSession && onRollover != null && !rolloverHintDismissed) {
+                Row(Modifier.fillMaxWidth().background(TermPanel).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Long session: a fresh one starts faster and carries a summary over.", Modifier.weight(1f),
+                        color = TermDim, style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = onRollover) { Text("Continue fresh") }
+                    TextButton(onClick = { rolloverHintDismissed = true }) { Text("Not now") }
+                }
+            }
             // kept across a reopen: from when the turn and the newest output
             // were seen, or the session's last activity, not from now
             val opened = remember(inFlight) { clock() }
@@ -1702,15 +1720,23 @@ private fun AgentsStrip(
     starts: Map<String, Long>,
     tick: androidx.compose.runtime.State<Long>,
     frame: androidx.compose.runtime.State<Int>,
+    /** Stop one of them by id; null shows no control. */
+    onStopTask: ((String) -> Unit)? = null,
 ) {
     if (agents.isEmpty()) return
     Column(modifier = Modifier.fillMaxWidth().background(TermPanel).padding(horizontal = 12.dp, vertical = 4.dp)) {
         agents.forEach { a ->
             val elapsed = fmtElapsed(tick.value - (starts[a.id] ?: tick.value))
             val parts = listOfNotNull(a.activity.ifBlank { null }, elapsed)
-            Text("${SPINNER[frame.value]} ${a.type}: ${a.description} · ${parts.joinToString(" · ")}",
-                color = TermDim, style = MaterialTheme.typography.bodySmall, maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("${SPINNER[frame.value]} ${io.nisfeb.reins.reins.taskKind(a.type)}: ${a.description} · ${parts.joinToString(" · ")}",
+                    Modifier.weight(1f), color = TermDim, style = MaterialTheme.typography.bodySmall, maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                // this one alone: the turn and the others go on
+                if (onStopTask != null) Text("■ stop", color = TermAccent, style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.clickable { onStopTask(a.id) }.padding(horizontal = 8.dp, vertical = 2.dp)
+                        .semantics { contentDescription = "Stop ${a.description}" })
+            }
         }
     }
 }

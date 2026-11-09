@@ -79,7 +79,7 @@ class ClaudeCodeSession implements DriverSession {
   private authFailed: string | null = null;
   private preamble = '';
   private firstSent = false;
-  private query: { setPermissionMode?: (m: any) => Promise<void>; setModel?: (m?: string) => Promise<void>; interrupt?: () => Promise<void> } | null = null;
+  private query: { setPermissionMode?: (m: any) => Promise<void>; setModel?: (m?: string) => Promise<void>; interrupt?: () => Promise<void>; stopTask?: (id: string) => Promise<void> } | null = null;
   // a model asked for before the query exists; the query starts on it
   private pendingModel: string | null = null;
   // the explicit model this session started on (null for the SDK default), kept
@@ -640,6 +640,13 @@ class ClaudeCodeSession implements DriverSession {
   // Stop the current turn and its running subagents, leaving the session
   // alive for the next prompt. The SDK's interrupt() ends generation; the
   // turn then settles to idle, so a queued message can go.
+  // One background task or subagent stopped, by the id its subagent
+  // blocks carry; the SDK says when it has ended, as for any other end.
+  stopTask(id: string): void {
+    if (this.killed || !this.query?.stopTask) return;
+    this.query.stopTask(id).catch(e =>
+      this.events.emit('output', { content: JSON.stringify({ text: `could not stop task ${id}: ${String(e?.message ?? e)}` }) }));
+  }
   interrupt(): void {
     if (this.killed || !this.query?.interrupt) return;
     this.subagents.stopAll();

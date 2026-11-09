@@ -80,6 +80,23 @@ class SessionListTest {
     }
 
     @Test
+    fun rolloverAndTaskStopHelpers() {
+        val opts = io.nisfeb.reins.reins.rolloverOpts("""{"account":"a","model":"m"}""", Sid("~zod", "0va"))
+        val o = kotlinx.serialization.json.Json.parseToJsonElement(opts) as kotlinx.serialization.json.JsonObject
+        assertEquals("\"~zod/0va\"", o["rolloverFrom"].toString())
+        assertEquals("\"m\"", o["model"].toString())
+        // opts that do not parse still carry the key
+        assertTrue(io.nisfeb.reins.reins.rolloverOpts("", Sid("~zod", "0va")).contains("rolloverFrom"))
+        assertTrue(io.nisfeb.reins.reins.isLongSession(6000))
+        assertTrue(!io.nisfeb.reins.reins.isLongSession(5999) && !io.nisfeb.reins.reins.isLongSession(null))
+        assertEquals("/stop-task t-1", io.nisfeb.reins.reins.stopTaskText("t-1"))
+        assertTrue(io.nisfeb.reins.reins.isStopTask(" /stop-task t-1 "))
+        assertTrue(!io.nisfeb.reins.reins.isStopTask("please /stop-task t-1") && !io.nisfeb.reins.reins.isStopTask("/stop-task a b"))
+        assertEquals("background task", io.nisfeb.reins.reins.taskKind("local_bash"))
+        assertEquals("Explore", io.nisfeb.reins.reins.taskKind("Explore"))
+    }
+
+    @Test
     fun groupsLiveAndFinishedNewestActivityFirst() {
         val all = listOf(
             s("a", "done", 100), s("b", "running", 50), s("c", "running", 300),

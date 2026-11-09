@@ -26,6 +26,8 @@ export interface DriverSession {
   kill(): void;
   // stop the current turn and its running subagents, keeping the session alive; absent when the agent can't
   interrupt?(): void;
+  // stop one running background task or subagent by its id; the turn and the rest go on
+  stopTask?(id: string): void;
   // switch the permission mode of a live session; absent when the agent has none
   setMode?(mode: string): void;
   // switch the model of a live session ('default' clears it); absent when the agent can't
@@ -101,6 +103,12 @@ const MODEL_OK = /^(default|opus|sonnet|haiku|claude-[a-z0-9][a-z0-9.\-]*(\[1m\]
 export const MODEL_MAX = 64;
 export function isModel(x: unknown): x is string {
   return typeof x === 'string' && x.length <= MODEL_MAX && MODEL_OK.test(x);
+}
+// "/stop-task <id>": the app's per-task Stop, as a turn the harness takes
+// itself (the ship needs no new command); null for any other text
+export function stopTaskCommand(text: string): string | null {
+  const m = /^\/stop-task\s+([\w-]{1,80})$/.exec(text.trim());
+  return m ? m[1] : null;
 }
 export function modelCommand(text: string): { model: string } | { note: string } | null {
   const m = /^\/model\s+(\S+)$/.exec(text.trim());

@@ -40,6 +40,7 @@ export class DeferredSession implements DriverSession {
   setMode(mode: string): void {
     this.call(s => s.setMode ? s.setMode(mode) : this.events.emit('output', { content: NO_MODES }));
   }
+  stopTask(id: string): void { this.call(s => s.stopTask?.(id)); }
   setModel(model: string): void {
     this.call(s => s.setModel ? s.setModel(model) : this.events.emit('output', { content: NO_MODELS }));
   }

@@ -437,6 +437,18 @@ private fun LoggedIn(
             navigateToSession(sid, host, "${project ?: agentId} @ ${shortShip(host)}", fresh = true)
         }
     }
+    // Carry a long Claude session on in a fresh one: the host has the old one
+    // write a handoff summary and end, and starts this one with it
+    // (rolloverFrom, harness v0.2.62). Same machine, directory and settings.
+    fun rollover(old: Sid, host: String, cwd: String, account: String?, project: String?, model: String?, mode: String?) {
+        restartScope.launch {
+            val opts = io.nisfeb.reins.reins.rolloverOpts(startOpts(account, project, model, null, mode), old)
+            val sid = store.startSession(host, "claude-code", cwd, opts)
+            store.adoptQueue(old, sid)
+            store.refreshSessions()
+            navigateToSession(sid, host, "${project ?: "claude-code"} @ ${shortShip(host)}", fresh = true)
+        }
+    }
     // A session handoff: the dialog for the session it is asked on, and its progress.
     var handoffFor by remember { mutableStateOf<Screen.Session?>(null) }
     val handoffProgress by store.handoffProgress.collectAsState()
@@ -980,7 +992,7 @@ private fun LoggedIn(
                     onStepText = { stepText(it) },
                     onHeldShareConsumed = { heldShare = emptyList(); shareNote = null },
                     pipFor = ::pipFor,
-                    restart = ::restart,
+                    restart = ::restart, rollover = ::rollover,
                     onHandoff = { handoffFor = it },
                     // the focused pane's composer takes the cursor when the signal
                     // names it (focus moved here, or Ctrl+L); a pane merely appearing
@@ -1059,6 +1071,11 @@ private fun LoggedIn(
             onProjectUsed = { name ->
                 val used = readLastUsed(prefs) + (name to System.currentTimeMillis() / 1000)
                 prefs.put(LAST_USED_PREF, JsonObject(used.mapValues { JsonPrimitive(it.value) }).toString())
+            },
+            effortFor = { name -> readProjectEfforts(prefs)[name] },
+            onEffortUsed = { name, effort ->
+                val all = readProjectEfforts(prefs).let { if (effort == "default") it - name else it + (name to effort) }
+                prefs.put(PROJECT_EFFORT_PREF, JsonObject(all.mapValues { JsonPrimitive(it.value) }).toString())
             },
             onNewProject = { push(Screen.NewProject) },
             preselectProject = s.project,
@@ -1178,7 +1195,7 @@ private fun LoggedIn(
             onStepText = { stepText(it) },
             onHeldShareConsumed = { heldShare = emptyList(); shareNote = null },
             pipFor = ::pipFor,
-            restart = ::restart,
+            restart = ::restart, rollover = ::rollover,
             onHandoff = { handoffFor = it },
             onSpawn = { sid, h, t -> navigateToSession(sid, h, t, fresh = true) },
             onNavigate = { push(it) },
@@ -1219,6 +1236,8 @@ private fun SessionPane(
     onHeldShareConsumed: () -> Unit,
     pipFor: (Sid?, String?) -> Pip,
     restart: (Sid, String, String, String, String?, String?, String?, String?, String) -> Unit,
+    /** Carry the session on in a fresh one: (old, host, cwd, account, project, model, mode). */
+    rollover: (Sid, String, String, String?, String?, String?, String?) -> Unit = { _, _, _, _, _, _, _ -> },
     onHandoff: (Screen.Session) -> Unit,
     /** Bumped (Ctrl+L) to pull focus to this pane's composer; null means no request. */
     focusComposer: Int? = null,
@@ -1303,6 +1322,14 @@ private fun SessionPane(
         onHandoff = if ((summary?.agentId ?: "claude-code") == "claude-code" && info != null) {
             { onHandoff(s) }
         } else null,
+        // a live Claude session can carry on in a fresh one; a long one is nudged to
+        onRollover = if ((summary?.agentId ?: "claude-code") == "claude-code" && info != null &&
+            st?.status !in setOf("done", "failed", "killed")) {
+            { rollover(s.sid, info.host, info.cwd, info.account, info.project, st?.model ?: info.model, st?.mode ?: info.mode) }
+        } else null,
+        longSession = io.nisfeb.reins.reins.isLongSession(summary?.events),
+        // one background task stopped: a turn the harness takes itself, sent at once
+        onStopTask = { id -> store.sendTurn(s.sid, s.host, io.nisfeb.reins.reins.stopTaskText(id), now = true) },
         // switch account: the other Claude accounts on this machine, and a restart
         // under the chosen one (all else from the summary); Claude Code only.
         switchAccounts = if ((summary?.agentId ?: "claude-code") == "claude-code" && info != null) {
@@ -1396,6 +1423,17 @@ private const val MODE_PREF = "permissionMode"
 
 /** Prefs key for when each project was last started here: a JSON object of unix seconds. */
 private const val LAST_USED_PREF = "projectLastUsed"
+
+private const val PROJECT_EFFORT_PREF = "projectEffort"
+
+/** Each project's last-started reasoning effort on this device; an unreadable pref reads as none. */
+internal fun readProjectEfforts(prefs: Prefs): Map<String, String> =
+    runCatching {
+        (Json.parseToJsonElement(prefs.get(PROJECT_EFFORT_PREF) ?: "{}") as JsonObject)
+            .mapNotNull { (k, v) -> (v as? JsonPrimitive)?.takeIf { it.isString }?.content
+                ?.takeIf { e -> io.nisfeb.reins.reins.EFFORT_LEVELS.any { it.first == e } }?.let { k to it } }
+            .toMap()
+    }.getOrDefault(emptyMap())
 
 private fun readLastUsed(prefs: Prefs): Map<String, Long> =
     runCatching {

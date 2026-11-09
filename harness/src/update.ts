@@ -241,6 +241,10 @@ function npmCi(run: Run, harnessDir: string, sha: string): Promise<void> {
   return mine;
 }
 
+// resolves once no npm ci of this process is running or waiting: an exit
+// waits for it, since one cut short leaves node_modules half made
+export const npmIdle = (): Promise<void> => npmQueue.then(() => {}, () => {});
+
 // whether [lock] differs between two commits; null when either can't be
 // resolved (a running sha this checkout lacks)
 const lockDiffersIn = (git: (args: string[]) => Promise<string>, lock: string) =>

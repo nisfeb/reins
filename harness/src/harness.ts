@@ -2,7 +2,7 @@
 // back to the ship. Driver-agnostic; protocol knowledge lives in envelope.ts.
 import { SHELL_AGENT, SHELL_PROTOCOL, refusedShell } from './drivers/shell.js';
 import { LickClient } from './lick-client.js';
-import { sidKey, NO_MODES, NO_MODELS, NO_CAP, modelCommand, type Driver, type DriverSession } from './driver.js';
+import { sidKey, NO_MODES, NO_MODELS, NO_CAP, modelCommand, stopTaskCommand, type Driver, type DriverSession } from './driver.js';
 import { Reporter, type RateLimitInfo } from './reporter.js';
 import { sessionGitState, gitHeadSha, type Run } from './reports.js';
 import { listWorktrees, reapWorktrees } from './worktrees.js';
@@ -13,9 +13,10 @@ import { DeferredSession } from './deferred.js';
 import type { AgentDescriptor, ShipRequest, Sid } from './envelope.js';
 import { checkoutSha, harnessVersion, stampCheckout, HARNESS_DIR, type HarnessVersion } from './version.js';
 import { git as hardGit } from './git.js';
-import { autoRestart, blocking, sansElapsed, UpdateSession, UPDATE_AGENT, type UpdateSessionDeps } from './update.js';
+import { autoRestart, blocking, npmIdle, sansElapsed, UpdateSession, UPDATE_AGENT, type UpdateSessionDeps } from './update.js';
 import { KeptSessions } from './persist.js';
 import { HANDOFF_AGENTS, handoffSession } from './handoff.js';
+import { askSummary, carriedPreamble, ROLLED_NOTE, ROLLOVER_MS } from './rollover.js';
 import { HARNESS_CONFIG_AGENT, HARNESS_CONFIG_DESCRIPTOR, HarnessConfigSession, type Section } from './harness-config.js';
 import { cleanToken, loginAndVerify } from './login.js';
 import { tokenPath } from './tokens.js';
@@ -101,7 +102,7 @@ export class Harness {
   constructor(sockPath: string, private drivers: Driver[],
               opts: { reconnectMs?: number; cfg?: Config; cfgPath?: string; pier?: string;
                       update?: Partial<UpdateSessionDeps>; stateFile?: string; legacyStateFile?: string;
-                      turnQuietMs?: number; caps?: CapTracker | null; projectsSoonMs?: number;
+                      turnQuietMs?: number; rolloverMs?: number; caps?: CapTracker | null; projectsSoonMs?: number;
                       loginFn?: typeof loginAndVerify; gitRun?: Run;
                       headOf?: () => Promise<string>;
                       worktrees?: { run?: Run; cwds?: () => string[] | null } | null;
@@ -113,6 +114,7 @@ export class Harness {
     this.loginFn = opts.loginFn ?? loginAndVerify;
     this.caps = opts.caps ?? null;
     this.quietMs = opts.turnQuietMs ?? TURN_QUIET_MS;
+    this.rolloverMs = opts.rolloverMs ?? ROLLOVER_MS;
     this.cfgPath = opts.cfgPath;
     this.update = opts.update ?? {};
     this.tag = holderTag(opts.pier ?? opts.cfg?.pier, sockPath);
@@ -239,7 +241,7 @@ export class Harness {
         return;
       }
       console.log(`[harness] ${res.detail}`);
-      (this.restarts.exit ?? (() => { void this.stop().then(() => process.exit(0)); }))();
+      (this.restarts.exit ?? (() => { void this.stop().then(npmIdle).then(() => process.exit(0)); }))();
     } catch (e) {
       console.error(`[harness] restart check: ${e}`);
     } finally {
@@ -392,7 +394,7 @@ export class Harness {
               busy: () => this.workingSessions(key),
               blockers: () => this.workingBlockers(key),
               // stop sessions cleanly, then exit for systemd to restart us
-              exit: () => { void this.stop().then(() => process.exit(0)); },
+              exit: () => { void this.stop().then(npmIdle).then(() => process.exit(0)); },
               running: this.version?.sha || undefined,
               ...this.update,
               restarting: on => { this.updateRestart = on; },
@@ -424,6 +426,12 @@ export class Harness {
           } catch { /* opaque */ }
           const set = this.fleet && typeof opts.project === 'string' ? this.fleet.setFor(opts.project) : null;
           let session: DriverSession;
+          // a fresh session that carries on from another (rollover.ts): that
+          // one writes a summary and ends, and this one starts with it. Said
+          // once: the key never reaches the kept opts, so a resume is plain
+          const from = typeof opts.rolloverFrom === 'string' && driver.type === RESUMABLE ? opts.rolloverFrom : null;
+          delete opts.rolloverFrom;
+          const carried: Promise<string> = from ? this.rollover(from, req.sid) : Promise.resolve('');
           // a resume start already knows its conversation: keep it now, so a
           // restart before its first turn brings it back instead of losing it
           if (driver.type === RESUMABLE) this.kept.put({ sid: req.sid, agentId: req.agentId, cwd: req.cwd, opts, inFlight: false,
@@ -431,7 +439,7 @@ export class Harness {
           if (set && this.fleet) {
             const fleet = this.fleet;
             const who = fleet.who(req.sid.key);
-            session = new DeferredSession(fleet.prepare(set, who).then(({ note, ok }) => {
+            session = new DeferredSession(carried.then(summary => fleet.prepare(set, who).then(r => ({ ...r, summary }))).then(({ note, ok, summary }) => {
               let released = false;
               const release = () => { if (ok && !released && !this.stopping) { released = true; void fleet.release(set, who); } };
               return Object.assign(() => {
@@ -440,7 +448,7 @@ export class Harness {
                 let s: DriverSession;
                 try {
                   s = driver.start(req.sid, req.agentId, req.cwd,
-                    JSON.stringify({ ...opts, preamble: note, env }));
+                    JSON.stringify({ ...opts, preamble: summary ? `${note}\n\n${summary}` : note, env }));
                 } catch (e) { release(); throw e; }
                 queueMicrotask(() => s.events.emit('output', { content: JSON.stringify({ text: note }) }));
                 s.events.on('status', ({ status }: { status: string }) => {
@@ -448,6 +456,12 @@ export class Harness {
                 });
                 return s;
               }, { abandon: release });
+            }), driver.reportsTurns === true);
+          } else if (from) {
+            session = new DeferredSession(carried.then(summary => () => {
+              const s = driver.start(req.sid, req.agentId, req.cwd, JSON.stringify({ ...opts, preamble: summary }));
+              queueMicrotask(() => s.events.emit('output', { content: JSON.stringify({ note: ROLLED_NOTE }) }));
+              return s;
             }), driver.reportsTurns === true);
           } else {
             session = driver.start(req.sid, req.agentId, req.cwd, req.opts);
@@ -473,6 +487,9 @@ export class Harness {
             }
             return this.client.sendEvent({ type: 'output', sid: req.sid, content: NO_CAP });
           }
+          // "/stop-task <id>": one background task stopped, no turn opened
+          const task = req.images.length ? null : stopTaskCommand(req.text);
+          if (task) return live.session.stopTask?.(task);
           if (model && 'note' in model) return this.client.sendEvent({ type: 'output', sid: req.sid, content: model.note });
           if (model) {
             if (live.session.setModel) return live.session.setModel(model.model);
@@ -563,6 +580,28 @@ export class Harness {
     const ending = [...this.sessions].filter(([k, l]) => l.turns !== undefined && l.turns.mark === 'idle' && !this.kept.get(k)?.claudeSession);
     return [...this.workingBlockers(), ...ending.map(([k, l]) => `${this.project(k, l)}: idle, would end`)];
   }
+
+  // The session [from] writes its handoff summary and ends; the summary,
+  // worded as a first message's preamble, is what its successor [to]
+  // starts with. Refused (the old session left as it was) when [from] is
+  // not a live Claude conversation of the same controller, or when no
+  // summary comes: a session too far gone to write one is restarted or
+  // handed off instead.
+  private async rollover(from: string, to: Sid): Promise<string> {
+    const old = this.sessions.get(from);
+    if (!old || old.ending) throw new Error(`no live session ${from} to carry on from`);
+    if (old.sid.controller !== to.controller) throw new Error('that session is another controller\'s');
+    if (!this.kept.get(from)?.claudeSession) throw new Error('that session has no conversation to carry on from');
+    const say = (note: string) => this.client.sendEvent({ type: 'output', sid: old.sid, content: JSON.stringify({ note }) });
+    say('writing a handoff summary for a fresh session');
+    const summary = await askSummary(old.session, this.rolloverMs);
+    say('continued in a fresh session; this one is closed');
+    this.kept.remove(from);   // ended on purpose: never resumed
+    old.ending = true;
+    old.session.kill();
+    return carriedPreamble(summary);
+  }
+  private rolloverMs: number;
 
   workingSessions(except?: string): number { return this.working(except).length; }
 
