@@ -233,6 +233,10 @@ class ReinsStore(
     private val onError: (Throwable) -> Unit = {},
     /** The most events kept in memory per session; see [boundLog]. */
     private val maxLog: Int = MAX_LOG_EVENTS,
+    /** Where the sends waiting for a connection are kept across restarts; null keeps them in memory alone. */
+    private val outboxFile: OutboxFile? = null,
+    /** The outbox's file is written on this (it is read once, at construction, on the caller's thread). */
+    private val outboxIo: CoroutineDispatcher = kotlinx.coroutines.Dispatchers.IO,
 ) {
     private val job = SupervisorJob()
 
@@ -762,7 +766,7 @@ class ReinsStore(
         _turnSends.update { m ->
             val cur = m[sid].orEmpty()
             behind = cur.any { it.state == SendState.Offline }
-            m + (sid to boundSends(cur + if (behind) send.copy(state = SendState.Offline) else send))
+            m + (sid to boundSends(cur + if (behind) send.copy(state = SendState.Offline, waited = true) else send))
         }
         Actions.record("send.new", "sid" to sid, "id" to n, "state" to if (behind) "offline" else "pending",
             "images" to images.size.takeIf { it > 0 }, "now" to now.takeIf { it })
@@ -837,9 +841,54 @@ class ReinsStore(
                 null -> return false // the log is out of reach too
                 false -> {}
             }
-            val again = send.copy(startedAt = clock(), state = SendState.Pending)
+            // [from] as [deliver] will have it, so that the file's copy of
+            // one on its way (kept as tried) is looked for from the same seq
+            val again = send.copy(startedAt = clock(), state = SendState.Pending, waited = true,
+                from = if (send.tried) send.from else nextExpected[sid] ?: 0L)
             setSend(sid, again)
+            // on file as tried before its poke goes, so that after a
+            // restart it is looked for first, not blindly sent again
+            outboxFile?.let { withContext(outboxIo) { saveOutbox(it) } }
             if (deliver(sid, send.host, again, fromOutbox = true) == SendState.Offline) return false
+        }
+    }
+
+    // What the outbox's file last held (or was read as), so only a change
+    // is written; null when it must be written whatever it holds. Under
+    // [outboxLock]: the writer and [dispose] may both be at it.
+    private var outboxSaved: List<Pair<Sid, TurnSend>>? = null
+    private val outboxLock = Any()
+
+    /** Write the outbox's file if what it should hold changed. Blocking. */
+    private fun saveOutbox(file: OutboxFile) = synchronized(outboxLock) {
+        val want = outboxToSave(_turnSends.value)
+        if (want == outboxSaved) return
+        outboxSaved = want
+        file.save(controller, want.map { (s, t) -> savedSend(s, t) })
+    }
+
+    // The outbox across restarts: read back here, before anything is sent
+    // (each send with the cid it had, so the ship's queue still knows one
+    // that landed just before the app went), then kept to its file at
+    // every change: a send that waits, one edited or taken back, one gone.
+    init {
+        outboxFile?.let { file ->
+            val read = file.load(controller, clock())
+            val back = read.sends.mapIndexed { i, s -> Sid(s.controller, s.key) to restoredSend(s, i + 1L) }
+            if (read.corrupt || read.expired > 0 || back.isNotEmpty()) Actions.record("outbox.restore",
+                "sends" to back.size, "expired" to read.expired.takeIf { it > 0 },
+                "days" to (OUTBOX_MAX_AGE_MS / 86_400_000).takeIf { read.expired > 0 },
+                "unreadable" to read.corrupt.takeIf { it })
+            if (back.isNotEmpty()) {
+                nextSendId.set(back.size + 1L)
+                _turnSends.value = back.groupBy({ it.first }, { it.second })
+                _sentTurns.value = back.filter { it.second.images.isNotEmpty() }
+                    .groupBy({ it.first }, { SentTurn(it.second.typed, it.second.images) })
+            }
+            // as the file stands; with some too old, it is written again
+            outboxSaved = if (read.expired > 0) null else outboxToSave(_turnSends.value)
+            scope.launch { _turnSends.collect { withContext(outboxIo) { saveOutbox(file) } } }
+            if (back.isNotEmpty()) kickOutbox()
         }
     }
 
@@ -1657,6 +1706,8 @@ class ReinsStore(
     fun dispose() {
         disposed = true
         scope.cancel()
+        // a change the writer had not got to yet is not lost with it
+        outboxFile?.let { saveOutbox(it) }
         liveTimes.clear()
     }
 
@@ -1959,6 +2010,10 @@ data class TurnSend(
     val from: Long = 0,
     /** Its text as it was typed (the transcript's echo of it); [text] may since be edited in the outbox. */
     val typed: String = text,
+    /** When it was first sent ([startedAt] moves with each try): one kept across restarts ages from here. */
+    val createdAt: Long = startedAt,
+    /** It has waited for a connection: on its way from the outbox, it stays in the outbox's file until that send settles. */
+    val waited: Boolean = false,
 )
 
 /** [sends] bounded to [MAX_SENT_TURNS], the oldest going first; none waiting for a connection goes. */

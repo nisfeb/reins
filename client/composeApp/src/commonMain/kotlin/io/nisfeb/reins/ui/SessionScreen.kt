@@ -95,6 +95,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
+import io.nisfeb.reins.reins.persists
 import io.nisfeb.reins.reins.OutputContent
 import io.nisfeb.reins.reins.PERMISSION_MODES
 import io.nisfeb.reins.reins.SessionEvent
@@ -1322,7 +1323,11 @@ fun queuedAtLabel(at: Long, today: java.time.LocalDate, zone: java.time.ZoneId =
     return "queued ${rowTime(ms, today, zone, locale)}"
 }
 
-/** What a send waiting for a connection says in the queue: its text, its images if any, and that it waits. */
+/**
+ * What a send waiting for a connection says in the queue: its text, its
+ * images if any, and that it waits; one too large to be kept across a
+ * restart says that too.
+ */
 fun offlineLabel(s: io.nisfeb.reins.reins.TurnSend): String {
     val n = s.images.size
     val base = when (n) {
@@ -1330,7 +1335,7 @@ fun offlineLabel(s: io.nisfeb.reins.reins.TurnSend): String {
         1 -> if (s.text.isEmpty()) "1 image" else "${s.text} · 1 image"
         else -> if (s.text.isEmpty()) "$n images" else "${s.text} · $n images"
     }
-    return "$base · waiting for connection"
+    return if (s.persists()) "$base · waiting for connection" else "$base · waiting for connection (lost if the app closes)"
 }
 
 /**

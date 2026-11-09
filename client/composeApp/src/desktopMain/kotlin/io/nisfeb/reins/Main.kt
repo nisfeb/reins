@@ -37,6 +37,8 @@ fun main() {
     // the client's own errors, kept beside its other files; crashes too
     val platform = "desktop ${System.getProperty("os.name").orEmpty()}"
     val errorLog = io.nisfeb.reins.reins.ErrorLog(java.io.File(FileSessionStore.defaultDir(), "reports.json"))
+    // sends waiting for a connection, a file per ship, kept across restarts
+    val outbox = io.nisfeb.reins.reins.OutboxFile(java.io.File(FileSessionStore.defaultDir(), "outbox"))
     io.nisfeb.reins.reins.installCrashHandler(errorLog, io.nisfeb.reins.reins.CLIENT_VERSION, platform)
     // the bounded action log for bug reports, kept across restarts beside it
     io.nisfeb.reins.reins.Actions.install(io.nisfeb.reins.reins.ActionLog(java.io.File(FileSessionStore.defaultDir(), "actions.log")))
@@ -89,6 +91,7 @@ fun main() {
                 storeDispatcher = storeDispatcher,
                 httpClient = http,
                 prefs = FilePrefs(),
+                outbox = outbox,
                 appResumed = resumed,
                 // On Linux the desktop notifier shows it; elsewhere the tray.
                 // Neither takes actions, so a permission

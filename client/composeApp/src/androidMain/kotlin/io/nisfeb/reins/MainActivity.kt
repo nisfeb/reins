@@ -149,6 +149,8 @@ class MainActivity : ComponentActivity() {
         val sessions = AndroidSessionStore(applicationContext)
         val errorLog = Reports.log(applicationContext)
         val prefs = AndroidPrefs(applicationContext)
+        // sends waiting for a connection, a file per ship, kept across restarts
+        val outbox = io.nisfeb.reins.reins.OutboxFile(java.io.File(applicationContext.filesDir, "outbox"))
         // once per share: a rotation recreates the activity with the same intent
         if (savedInstanceState == null) {
             takeShare(intent)
@@ -165,6 +167,7 @@ class MainActivity : ComponentActivity() {
                 storeDispatcher = storeDispatcher,
                 httpClient = http,
                 prefs = prefs,
+                outbox = outbox,
                 appResumed = resumed,
                 inForeground = foreground,
                 sharedImages = shared,

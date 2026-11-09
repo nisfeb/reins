@@ -120,6 +120,8 @@ fun App(
     storeDispatcher: CoroutineDispatcher,
     httpClient: OkHttpClient = OkHttpClient(),
     prefs: Prefs = MemoryPrefs(),
+    /** Where each ship's sends waiting for a connection are kept across restarts; null keeps them in memory alone. */
+    outbox: io.nisfeb.reins.reins.OutboxFile? = null,
     /** Fires when the app comes back to the foreground; dropped feeds retry at once. */
     appResumed: Flow<Unit> = emptyFlow(),
     /** Whether the app is in the foreground (Android: between ON_START and ON_STOP). */
@@ -181,6 +183,7 @@ fun App(
                         ourPatp = current,
                         storeDispatcher = storeDispatcher,
                         prefs = prefs,
+                        outbox = outbox,
                         appResumed = appResumed,
                         inForeground = inForeground,
                         sharedImages = sharedImages,
@@ -213,6 +216,7 @@ private fun LoggedIn(
     ourPatp: String,
     storeDispatcher: CoroutineDispatcher,
     prefs: Prefs,
+    outbox: io.nisfeb.reins.reins.OutboxFile?,
     appResumed: Flow<Unit>,
     inForeground: StateFlow<Boolean>,
     sharedImages: MutableStateFlow<List<ByteArray>>,
@@ -235,7 +239,7 @@ private fun LoggedIn(
     val store = remember {
         io.nisfeb.reins.reins.ReinsStore(api, storeDispatcher, ourPatp, onError = { e ->
             errorLog?.add(reportFrom(e, "error", "store", CLIENT_VERSION, platform, System.currentTimeMillis()))
-        })
+        }, outboxFile = outbox)
     }
     // a notification's Allow or Deny answers over this login's channel
     androidx.compose.runtime.DisposableEffect(Unit) {
