@@ -13,8 +13,9 @@ import kotlinx.coroutines.flow.StateFlow
 /**
  * The system TextToSpeech, started on first use and shut down with the
  * app's composition. Each speak is a run of utterances sharing one id
- * prefix; only the current run's callbacks move [speaking], so the flush
- * of an older run never clears a newer one.
+ * prefix, and an enqueue adds to the run; only the current run's
+ * callbacks move [speaking], so the flush of an older run never clears a
+ * newer one.
  */
 private class AndroidSpeech(private val context: Context) : Speech {
     override val available = true
@@ -24,8 +25,10 @@ private class AndroidSpeech(private val context: Context) : Speech {
     private var tts: TextToSpeech? = null
     private var ready = false
     private var disposed = false
-    private var pending: String? = null
+    // asked for before the engine was ready: each text, and whether it replaces what came before
+    private val pending = mutableListOf<Pair<String, Boolean>>()
     private var run = 0L          // the current speak's number
+    private var next = 0          // its next utterance's number
     private var lastId = ""       // its final utterance
 
     private fun current(id: String) = synchronized(lock) { id.startsWith("reins-$run-") }
@@ -45,42 +48,56 @@ private class AndroidSpeech(private val context: Context) : Speech {
     }
 
     private fun onInit(status: Int) {
-        val text = synchronized(lock) {
+        val text: List<Pair<String, Boolean>> = synchronized(lock) {
             if (disposed) return
             if (status != TextToSpeech.SUCCESS) {
                 // no engine: forget it all, so the stop control does not stick
-                tts?.shutdown(); tts = null; ready = false; pending = null
+                tts?.shutdown(); tts = null; ready = false; pending.clear()
                 _speaking.value = false
                 return
             }
             ready = true
-            pending.also { pending = null }
+            pending.toList().also { pending.clear() }
         }
-        text?.let { say(it) }
+        text.forEach { (t, flush) -> say(t, flush) }
     }
 
-    private fun say(text: String) {
+    // [flush] starts a new run in place of what is being read; else the text joins the run's end
+    private fun say(text: String, flush: Boolean) {
         val t = engine() ?: return
         val chunks = speechChunks(text, TextToSpeech.getMaxSpeechInputLength() - 1)
-        if (chunks.isEmpty()) { _speaking.value = false; return }
-        val n = synchronized(lock) { ++run }
+        if (chunks.isEmpty()) { if (flush) stop(); return }
+        // the run's last id is set before the engine has any of them, so its end is never missed
+        val (n, first) = synchronized(lock) {
+            if (flush) { run++; next = 0 }
+            (run to next).also { next += chunks.size; lastId = "reins-$run-${next - 1}" }
+        }
         chunks.forEachIndexed { i, c ->
-            val id = "reins-$n-$i"
-            if (i == chunks.lastIndex) synchronized(lock) { lastId = id }
-            t.speak(c, if (i == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, id)
+            t.speak(c, if (flush && i == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, "reins-$n-${first + i}")
         }
     }
 
-    override fun speak(text: String) {
+    private fun ask(text: String, flush: Boolean) {
         if (synchronized(lock) { disposed }) return
+        if (!flush && text.isBlank()) return
         _speaking.value = true
         engine() ?: return
-        val now = synchronized(lock) { if (ready) true else { pending = text; false } }
-        if (now) say(text)
+        val now = synchronized(lock) {
+            if (ready) true else {
+                if (flush) pending.clear()
+                pending.add(text to flush)
+                false
+            }
+        }
+        if (now) say(text, flush)
     }
 
+    override fun speak(text: String) = ask(text, flush = true)
+
+    override fun enqueue(text: String) = ask(text, flush = false)
+
     override fun stop() {
-        synchronized(lock) { pending = null; run++ }
+        synchronized(lock) { pending.clear(); run++; next = 0; lastId = "" }
         tts?.stop()
         _speaking.value = false
     }
@@ -88,7 +105,7 @@ private class AndroidSpeech(private val context: Context) : Speech {
     fun shutdown() {
         synchronized(lock) {
             disposed = true
-            pending = null
+            pending.clear()
             tts?.shutdown()
             tts = null
             ready = false

@@ -38,7 +38,8 @@ internal fun speechCommand(os: String, onPath: (String) -> Boolean): SpeechComma
  * Speech through [cmd]; [start] runs a process (swapped in tests).
  *
  * Every process runs on one worker thread, in order, so a speech daemon's
- * stop always finishes before the next speech starts. Each speak takes a
+ * stop always finishes before the next speech starts, and an enqueued
+ * text is read after the one before it. Each speak takes a
  * generation number; a stop moves it on, and the worker checks it before
  * and after starting a process, so a stop that lands while a process is
  * still starting kills that process instead of missing it.
@@ -53,14 +54,24 @@ internal class CommandSpeech(
     private val lock = Any()
     private var proc: Process? = null
     private var gen = 0L
+    private var waiting = 0   // this generation's texts not yet read to their end
     private val worker = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
         Thread(r, "reins-speech").apply { isDaemon = true }
     }
 
     override fun speak(text: String) {
         stop()
+        enqueue(text)
+    }
+
+    // one of generation [g]'s texts is over: the last one clears [speaking]
+    private fun done(g: Long) = synchronized(lock) {
+        if (gen == g && --waiting == 0) _speaking.value = false
+    }
+
+    override fun enqueue(text: String) {
         if (text.isBlank()) return
-        val g = synchronized(lock) { gen }
+        val g = synchronized(lock) { waiting++; gen }
         _speaking.value = true
         // start, feed and wait off the UI thread
         worker.execute {
@@ -69,7 +80,7 @@ internal class CommandSpeech(
             val live = synchronized(lock) { (gen == g).also { if (it) proc = p } }
             if (p == null || !live) {
                 p?.destroy()
-                if (live) _speaking.value = false
+                done(g)
                 return@execute
             }
             runCatching {
@@ -77,15 +88,15 @@ internal class CommandSpeech(
                 p.inputStream.readAllBytes()
                 p.waitFor()
             }
-            synchronized(lock) {
-                if (proc === p) { proc = null; _speaking.value = false }
-            }
+            synchronized(lock) { if (proc === p) proc = null }
+            done(g)
         }
     }
 
     override fun stop() {
         val p = synchronized(lock) {
             gen++
+            waiting = 0
             proc.also { proc = null }
         }
         val wasSpeaking = _speaking.value

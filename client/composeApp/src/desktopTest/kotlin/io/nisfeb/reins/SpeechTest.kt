@@ -26,6 +26,7 @@ private class FakeSpeech(override val available: Boolean = true) : Speech {
     var stopped = 0
     override val speaking = MutableStateFlow(false)
     override fun speak(text: String) { said.add(text); speaking.value = true }
+    override fun enqueue(text: String) { said.add(text); speaking.value = true }
     override fun stop() { stopped++; speaking.value = false }
 }
 

@@ -145,7 +145,14 @@ fun App(
     var activeShip by remember { mutableStateOf(sessionStore.active()?.ship) }
 
     val speech = rememberSpeech()
-    androidx.compose.runtime.CompositionLocalProvider(LocalSpeech provides speech) {
+    val voice = remember { VoiceSettings(prefs) }
+    val foreground by inForeground.collectAsState()
+    androidx.compose.runtime.CompositionLocalProvider(
+        LocalSpeech provides speech, LocalVoiceSettings provides voice, LocalForeground provides foreground,
+    ) {
+    // inside the provider: the desktop's dictation reads its command from the voice settings
+    val dictation = rememberDictation()
+    androidx.compose.runtime.CompositionLocalProvider(LocalDictation provides dictation) {
     // Talon's theme: the light/dark/system mode is this device's; the custom
     // themes and accent are talon's synced %settings entries (last seen kept
     // in prefs, refreshed from the ship once logged in).
@@ -205,6 +212,7 @@ fun App(
                     )
                 }
         }
+    }
     }
     }
     }
@@ -1048,6 +1056,7 @@ private fun LoggedIn(
                 add(SettingsSection.FleetUpdate)
                 add(SettingsSection.Theme)
                 if (isDesktopWorkspace) add(SettingsSection.Keyboard)   // shortcuts are desktop-only
+                if (LocalVoiceSettings.current != null) add(SettingsSection.Voice)
                 if (errorLog != null) add(SettingsSection.Reports)
                 if (inventoryByShip[ourPatp].orEmpty().any { it.id == BACKUPS_AGENT }) add(SettingsSection.Backups)
                 add(SettingsSection.About)
@@ -1071,6 +1080,9 @@ private fun LoggedIn(
                     SettingsSection.FleetUpdate -> FleetUpdateContent(embedded = true)
                     SettingsSection.Theme -> ThemeContent(embedded = true)
                     SettingsSection.Keyboard -> KeyboardContent(embedded = true)
+                    SettingsSection.Voice -> LocalVoiceSettings.current?.let {
+                        VoiceSettingsContent(it, LocalDictation.current, LocalSpeech.current)
+                    }
                     SettingsSection.Reports -> ReportsContent(embedded = true)
                     SettingsSection.Backups -> BackupsContent(embedded = true)
                     SettingsSection.About -> AboutContent(embedded = true)

@@ -47,6 +47,7 @@ enum class SettingsSection(val label: String) {
     FleetUpdate("Fleet update"),
     Theme("Theme"),
     Keyboard("Keyboard"),
+    Voice("Voice"),
     Reports("Reports"),
     Backups("Backups"),
     About("About"),

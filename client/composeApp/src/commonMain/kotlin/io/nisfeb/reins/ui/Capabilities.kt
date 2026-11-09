@@ -29,3 +29,10 @@ expect val isAltKeyShortcutSupported: Boolean
  * time navigation. Desktop: true. Android: false.
  */
 expect val isDesktopWorkspace: Boolean
+
+/**
+ * Whether dictation runs a command the user sets (Settings shows its
+ * field). Desktop: true, there is no system speech-to-text to call.
+ * Android: false, the system recognizer does it.
+ */
+expect val isDictationByCommand: Boolean

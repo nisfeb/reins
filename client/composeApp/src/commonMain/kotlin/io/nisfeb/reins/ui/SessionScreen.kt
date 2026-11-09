@@ -585,9 +585,49 @@ fun SessionScreen(
     val currentHitStyle = androidx.compose.ui.text.SpanStyle(
         background = MaterialTheme.colorScheme.inverseSurface, color = MaterialTheme.colorScheme.inverseOnSurface)
 
-    fun send(text: String, images: List<PendingImage>, now: Boolean = false) {
+    // Replies read aloud as they arrive. [readMark] is the high-water mark:
+    // nothing at or below it is read, so history never is, and a message is
+    // read once however often this screen is rebuilt. Null while read-back is off.
+    val speech = LocalSpeech.current?.takeIf { it.available }
+    val voice = LocalVoiceSettings.current
+    var readOverride by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<Boolean?>(null) }
+    var dictatedTurn by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var readMark by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<Long?>(null) }
+    var readSince by remember { mutableStateOf(0L) }
+    val reading = speech != null && readBackOn(voice?.readBack ?: ReadBackMode.Off, readOverride, dictatedTurn)
+    val readActive = reading && LocalForeground.current
+    val latestLog by androidx.compose.runtime.rememberUpdatedState(state.log)
+    LaunchedEffect(readActive) {
+        if (readActive) {
+            // from here on: whatever the log or the ship already holds is history
+            readMark = maxOf(readMark ?: -1L, readBackStart(latestLog, summary?.events))
+            readSince = clock()
+        } else if (readMark != null) {
+            readMark = null
+            speech?.stop()
+        }
+    }
+    LaunchedEffect(readActive, state.log, readMark) {
+        val mark = readMark ?: return@LaunchedEffect
+        if (!readActive || speech == null) return@LaunchedEffect
+        readBackItems(state.log, mark, state.stamps, readSince).forEach { (_, words) -> speech.enqueue(words) }
+        readMark = readBackMark(state.log, mark)
+    }
+    // the user dictates, types, sends or taps stop: quiet at once, and
+    // what has arrived so far is passed over, not read later
+    fun hush() {
+        val mark = readMark ?: return
+        if (speech?.speaking?.value == true) speech.stop()
+        readMark = readBackMark(latestLog, mark)
+    }
+    // leaving the session ends its read-back
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { if (readMark != null) speech?.stop() } }
+
+    fun send(text: String, images: List<PendingImage>, now: Boolean = false, dictated: Boolean = false) {
         val t = text.trim()
         if (t.isEmpty() && images.isEmpty()) return
+        hush()
+        dictatedTurn = dictated
         echoes.add(Echo(t, lastSeq(state.log), images))
         val sendNow = onSendNow
         if (now && sendNow != null) sendNow(t, images) else onSendWithImages(t, images)
@@ -691,8 +731,15 @@ fun SessionScreen(
                     // no model output; "default" is the standing choice until one is set
                     // quietly where the ships can (protocol 13), else as a "/model" turn
                     val modelPick: ((String) -> Unit)? = if (shell) null else ::pickModel
-                    if (narrow) SessionMenu(state.model ?: "default", modelPick, state.mode, onSetMode, onResume, onEnd)
+                    // read replies aloud, for this session and for now; the standing choice is in Settings
+                    val onReading: ((Boolean) -> Unit)? = if (speech != null && !shell) { on -> readOverride = on } else null
+                    if (narrow) SessionMenu(state.model ?: "default", modelPick, state.mode, onSetMode, onResume, onEnd,
+                        reading, onReading)
                     else {
+                        onReading?.let { set ->
+                            GlyphButton(SpeakerGlyph, "Read replies aloud: ${if (reading) "on" else "off"}", enabled = true,
+                                tint = if (reading) TermAccent else TermDim, onClick = { set(!reading) })
+                        }
                         modelPick?.let { ModelChip(state.model ?: "default", it) }
                         state.mode?.let { ModeChip(it, onSetMode) }
                         onResume?.let { TextButton(onClick = it) { Text("Resume") } }
@@ -906,7 +953,7 @@ fun SessionScreen(
             LocalSpeech.current?.let { speech ->
                 val speaking by speech.speaking.collectAsState()
                 if (speaking) {
-                    TextButton(onClick = { speech.stop() }, modifier = Modifier.padding(horizontal = 4.dp)) {
+                    TextButton(onClick = { speech.stop(); hush() }, modifier = Modifier.padding(horizontal = 4.dp)) {
                         Text("■ stop reading", color = TermAccent, style = MaterialTheme.typography.labelMedium)
                     }
                 }
@@ -974,8 +1021,11 @@ fun SessionScreen(
                 onSetMode = onSetMode,
                 onPickModel = ::pickModel,
                 onClear = onClear ?: {},
-                onSend = { t, i -> send(t, i) },
-                onSendNow = if (onSendNow != null) { t, i -> send(t, i, now = true) } else null,
+                onSend = { t, i, dictated -> send(t, i, dictated = dictated) },
+                onSendNow = if (onSendNow != null) { t, i, dictated -> send(t, i, now = true, dictated = dictated) } else null,
+                onTyped = ::hush,
+                // speaking stops anything being read, whoever started it
+                onDictating = { hush(); speech?.stop() },
                 onAnswerPermission = onAnswerPermission,
                 incomingImages = incomingImages,
                 onIncomingConsumed = onIncomingConsumed,
@@ -1002,6 +1052,10 @@ private suspend fun LazyListState.scrollToEnd(count: Int) {
  * Enter sends, Shift+Enter inserts a newline, Up at the very start and
  * Down at the very end walk [history], Alt+A/Alt+D answer [ask].
  * Android: Enter inserts a newline and the Send button sends.
+ *
+ * Where the platform can take dictation, a microphone sits by Send: a
+ * tap starts it, the words go into the draft at the cursor as they are
+ * heard, and a second tap or a pause ends it, leaving them to edit.
  */
 @Composable
 private fun Composer(
@@ -1011,8 +1065,13 @@ private fun Composer(
     onSetMode: (String) -> Unit,
     onPickModel: (String) -> Unit,
     onClear: () -> Unit,
-    onSend: (String, List<PendingImage>) -> Unit,
-    onSendNow: ((String, List<PendingImage>) -> Unit)? = null,
+    /** Sends the draft; the flag says its words were dictated. */
+    onSend: (String, List<PendingImage>, Boolean) -> Unit,
+    onSendNow: ((String, List<PendingImage>, Boolean) -> Unit)? = null,
+    /** The user changed the draft by hand. */
+    onTyped: () -> Unit = {},
+    /** A dictation is about to start: anything being read aloud stops first. */
+    onDictating: () -> Unit = {},
     onAnswerPermission: (reqId: String, allow: Boolean) -> Unit,
     incomingImages: List<PendingImage>,
     onIncomingConsumed: () -> Unit,
@@ -1075,7 +1134,45 @@ private fun Composer(
 
     var picker by remember { mutableStateOf<Slash?>(null) }
 
-    fun set(text: String) { field = TextFieldValue(text, TextRange(text.length)); onDraftChange(text) }
+    // Dictation. [dictating] is the draft the words are going into, from the
+    // tap that starts one until it ends; another pane's dictation is not ours.
+    val dictation = LocalDictation.current?.takeIf { it.available }
+    val voice = LocalVoiceSettings.current
+    val dictState = dictation?.state?.collectAsState()?.value ?: DictationState.Idle
+    var dictating by remember(draftKey) { mutableStateOf<DictationDraft?>(null) }
+    var dictated by remember(draftKey) { mutableStateOf(false) }   // the draft holds dictated words
+    var dictError by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(dictState) {
+        if (!dictState.active) dictating = null
+        dictError = (dictState as? DictationState.Error)?.text
+        if (dictError == null) return@LaunchedEffect
+        kotlinx.coroutines.delay(6_000)
+        dictError = null
+    }
+    androidx.compose.runtime.DisposableEffect(dictation, draftKey) {
+        onDispose { if (dictating != null) dictation?.cancel() }
+    }
+    fun endDictation() {
+        if (dictating == null) return
+        dictating = null
+        dictation?.cancel()
+    }
+    // a change by hand: beside the dictated words it carries on, into them it ends
+    fun typed(v: TextFieldValue) {
+        if (v.text != field.text) {
+            onTyped()
+            if (dictState.active) dictating?.let { d -> d.edited(v.text)?.also { dictating = it } ?: endDictation() }
+            if (v.text.isBlank()) dictated = false
+        }
+        field = v
+        onDraftChange(v.text)
+    }
+
+    fun set(text: String) {
+        endDictation()
+        if (text.isBlank()) dictated = false
+        field = TextFieldValue(text, TextRange(text.length)); onDraftChange(text)
+    }
     fun runSlash(item: SlashItem) {
         // a session command goes in the composer, to send with any arguments
         val cmd = item.own ?: run { set("${item.command} "); return }
@@ -1083,7 +1180,7 @@ private fun Composer(
         when (cmd) {
             Slash.Model, Slash.Mode -> picker = cmd
             Slash.Clear -> onClear()
-            Slash.Compact -> onSend("/compact", emptyList())
+            Slash.Compact -> onSend("/compact", emptyList(), false)
         }
     }
     fun submit(now: Boolean = false) {
@@ -1098,8 +1195,40 @@ private fun Composer(
         }
         if (handled) { set(""); histIndex = null; return }
         val sendNow = onSendNow
-        if (now && sendNow != null) sendNow(field.text, images) else onSend(field.text, images)
+        if (now && sendNow != null) sendNow(field.text, images, dictated) else onSend(field.text, images, dictated)
         set(""); histIndex = null; images = emptyList(); notice = null
+    }
+
+    val latestSubmit by androidx.compose.runtime.rememberUpdatedState { submit() }
+    fun show(d: DictationDraft) {
+        dictating = d
+        field = TextFieldValue(d.text, TextRange(d.cursor))
+        onDraftChange(d.text)
+    }
+    // the microphone: start, or end what is being heard, or give up on what is being worked out
+    fun toggleDictation() {
+        val d = dictation ?: return
+        when {
+            dictating != null && dictState is DictationState.Listening -> { d.stop(); return }
+            dictating != null && dictState is DictationState.Working -> { endDictation(); return }
+            dictState.active -> return   // another pane's
+        }
+        onDictating()
+        dictating = dictationInto(field.text, field.selection.min, field.selection.max)
+        // the callbacks come on any thread: back to this one
+        d.start(
+            onPartial = { words -> scope.launch { dictating?.let { show(it.heard(words)) } } },
+            onFinal = { words ->
+                scope.launch {
+                    val into = dictating ?: return@launch
+                    show(into.heard(words))
+                    dictating = null
+                    dictated = true
+                    voice?.noteDictationUsed()
+                    if (voice?.sendOnStop == true) latestSubmit()
+                }
+            },
+        )
     }
 
     fun onKey(ev: KeyEvent): Boolean {
@@ -1128,8 +1257,7 @@ private fun Composer(
             isEnterToSendSupported && (ev.key == Key.Enter || ev.key == Key.NumPadEnter) -> {
                 if (ev.isShiftPressed) {
                     val t = text.replaceRange(sel.min, sel.max, "\n")
-                    field = TextFieldValue(t, TextRange(sel.min + 1))
-                    onDraftChange(t)
+                    typed(TextFieldValue(t, TextRange(sel.min + 1)))
                 } else submit()
                 true
             }
@@ -1189,6 +1317,15 @@ private fun Composer(
             Text(it, color = TermWarn, style = MaterialTheme.typography.labelSmall,
                 modifier = Modifier.padding(start = 12.dp, top = 6.dp))
         }
+        val dictationLine = when {
+            dictating != null && dictState is DictationState.Listening -> "listening… tap the microphone to finish" to TermAccent
+            dictating != null && dictState is DictationState.Working -> "working out what you said…" to TermDim
+            else -> dictError?.let { it to TermWarn }
+        }
+        dictationLine?.let { (text, color) ->
+            Text(text, color = color, style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.testTag("dictation-status").padding(start = 12.dp, top = 6.dp))
+        }
         if (images.isNotEmpty()) {
             Row(
                 modifier = Modifier.padding(start = 12.dp, top = 8.dp),
@@ -1243,7 +1380,7 @@ private fun Composer(
                 Text("› ", color = TermAccent, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
                 BasicTextField(
                     value = field,
-                    onValueChange = { field = it; onDraftChange(it.text) },
+                    onValueChange = ::typed,
                     modifier = Modifier.weight(1f).focusRequester(focus).onPreviewKeyEvent(::onKey),
                     textStyle = MaterialTheme.typography.bodyMedium.copy(color = TermBright),
                     cursorBrush = SolidColor(TermAccent),
@@ -1251,6 +1388,16 @@ private fun Composer(
                     // the soft keyboard's Enter inserts a newline; Send sends
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
                 )
+            }
+            if (dictation != null) {
+                val ours = dictating != null
+                when {
+                    ours && dictState is DictationState.Listening ->
+                        GlyphButton(StopGlyph, "Stop dictation", enabled = true, tint = TermWarn, onClick = ::toggleDictation)
+                    ours && dictState is DictationState.Working ->
+                        GlyphButton(MicGlyph, "Cancel dictation", enabled = true, tint = TermAccent, onClick = ::toggleDictation)
+                    else -> GlyphButton(MicGlyph, "Dictate", enabled = !dictState.active, tint = TermDim, onClick = ::toggleDictation)
+                }
             }
             // a long press sends now, into the running turn
             GlyphButton(SendGlyph, "Send", enabled = canSend, tint = TermAccent, onClick = { submit() },
@@ -1931,11 +2078,13 @@ private fun ModeChip(mode: String, onSetMode: (String) -> Unit) {
 
 /**
  * The top bar's controls on a narrow screen, behind one button: the model
- * and mode (each opening its own list), Resume and End.
+ * and mode (each opening its own list), reading replies aloud, Resume
+ * and End.
  */
 @Composable
 private fun SessionMenu(model: String, onPickModel: ((String) -> Unit)?, mode: String?, onSetMode: (String) -> Unit,
-                        onResume: (() -> Unit)?, onEnd: () -> Unit) {
+                        onResume: (() -> Unit)?, onEnd: () -> Unit,
+                        reading: Boolean = false, onReading: ((Boolean) -> Unit)? = null) {
     var open by remember { mutableStateOf<String?>(null) }   // "menu", "model" or "mode"
     Box {
         TextButton(onClick = { open = "menu" }, modifier = Modifier.semantics { contentDescription = "Session menu" }) {
@@ -1944,6 +2093,10 @@ private fun SessionMenu(model: String, onPickModel: ((String) -> Unit)?, mode: S
         DropdownMenu(expanded = open == "menu", onDismissRequest = { open = null }) {
             if (onPickModel != null) DropdownMenuItem(text = { Text("Model: ${modelLabel(model)}") }, onClick = { open = "model" })
             if (mode != null) DropdownMenuItem(text = { Text("Mode: ${modeLabel(mode)}") }, onClick = { open = "mode" })
+            onReading?.let { set ->
+                DropdownMenuItem(text = { Text("Read replies aloud: ${if (reading) "on" else "off"}") },
+                    onClick = { open = null; set(!reading) })
+            }
             onResume?.let { r -> DropdownMenuItem(text = { Text("Resume") }, onClick = { open = null; r() }) }
             DropdownMenuItem(text = { Text("End") }, onClick = { open = null; onEnd() })
         }

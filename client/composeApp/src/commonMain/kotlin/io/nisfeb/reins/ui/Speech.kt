@@ -11,6 +11,8 @@ interface Speech {
     val speaking: StateFlow<Boolean>
     /** Read [text] (plain, already from [speechText]), replacing anything being read. */
     fun speak(text: String)
+    /** Read [text] after whatever is being read or waiting; a [stop] or [speak] drops what waits. */
+    fun enqueue(text: String)
     fun stop()
 }
 
