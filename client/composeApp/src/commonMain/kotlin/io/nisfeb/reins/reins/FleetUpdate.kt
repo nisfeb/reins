@@ -28,7 +28,7 @@ const val UPDATE_WAITING = "update ready; waiting"
 const val UPDATE_MERGED_WAITING = "update merged; waiting"
 
 /** Pseudo-agents: they have no turns, so they never count as working. */
-val PSEUDO_AGENTS = setOf(UPDATE_HARNESS_AGENT, "handoff-export", "handoff-import", "handoff-copy", HARNESS_CONFIG_AGENT)
+val PSEUDO_AGENTS = setOf(UPDATE_HARNESS_AGENT, "handoff-export", "handoff-import", "handoff-copy", HARNESS_CONFIG_AGENT, RECLAIM_AGENT)
 
 /** One host's update may take this long before it counts as failed (or pending). */
 const val UPDATE_TIMEOUT_MS = 5 * 60_000L

@@ -50,7 +50,7 @@ for (const name of wanted) {
 }
 
 // running Claude sessions are kept here across a restart (or a crash)
-const harness = new Harness(sockPath, drivers, { cfg, cfgPath, pier, stateFile: join(dirname(cfgPath), 'harness-sessions.json'), legacyStateFile: join(dirname(cfgPath), 'sessions.json'), caps, worktrees: {}, restarts: {} });
+const harness = new Harness(sockPath, drivers, { cfg, cfgPath, pier, stateFile: join(dirname(cfgPath), 'harness-sessions.json'), legacyStateFile: join(dirname(cfgPath), 'sessions.json'), caps, worktrees: {}, restarts: {}, reclaim: {} });
 // the line-mode shell, only when this machine opts in
 if (cfg.shell) {
   const { ShellDriver, reapOrphans } = await import('./drivers/shell.js');

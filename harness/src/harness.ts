@@ -17,6 +17,7 @@ import { autoRestart, blocking, npmIdle, sansElapsed, UpdateSession, UPDATE_AGEN
 import { KeptSessions } from './persist.js';
 import { HANDOFF_AGENTS, handoffSession } from './handoff.js';
 import { askSummary, carriedPreamble, ROLLED_NOTE, ROLLOVER_MS } from './rollover.js';
+import { RECLAIM_AGENT, RECLAIM_DESCRIPTOR, ReclaimSession, type ReclaimDeps } from './reclaim.js';
 import { HARNESS_CONFIG_AGENT, HARNESS_CONFIG_DESCRIPTOR, HarnessConfigSession, type Section } from './harness-config.js';
 import { cleanToken, loginAndVerify } from './login.js';
 import { tokenPath } from './tokens.js';
@@ -94,6 +95,11 @@ export class Harness {
   // tests give an exit that records instead)
   private restarts: { exit?: () => void } | null;
   private restarting = false;
+  // free up space, the reclaim pseudo-agent (index.ts turns it on; tests
+  // give a fake process list and temp dir); one clean at a time
+  private reclaim: Partial<ReclaimDeps> | null;
+  private reclaimLock = { cleaning: false };
+  private roots: { roots: string[]; hostRoots: string[] };
   // an update session has decided on a restart and is about to exit
   private updateRestart = false;
   private heldFor = '';   // why the last check held the restart, said once
@@ -106,7 +112,10 @@ export class Harness {
                       loginFn?: typeof loginAndVerify; gitRun?: Run;
                       headOf?: () => Promise<string>;
                       worktrees?: { run?: Run; cwds?: () => string[] | null } | null;
-                      restarts?: { exit?: () => void } | null } = {}) {
+                      restarts?: { exit?: () => void } | null;
+                      reclaim?: Partial<ReclaimDeps> | null } = {}) {
+    this.reclaim = opts.reclaim ?? null;
+    this.roots = { roots: opts.cfg?.projectRoots ?? [], hostRoots: (opts.cfg?.projectHosts ?? []).map(h => h.root) };
     this.worktrees = opts.worktrees ?? null;
     this.restarts = opts.restarts ?? null;
     this.headOf = opts.headOf ?? (() => checkoutSha());
@@ -148,6 +157,7 @@ export class Harness {
       }
     }
     if (this.cfgPath) this.descriptors.push(HARNESS_CONFIG_DESCRIPTOR);
+    if (this.reclaim) this.descriptors.push(RECLAIM_DESCRIPTOR);
     this.version = await harnessVersion();
     this.checkout = (await this.headOf()) || this.version.sha;
     this.descriptors = this.stamped(this.descriptors);
@@ -194,6 +204,7 @@ export class Harness {
       }
     }
     if (this.cfgPath) agents.push(HARNESS_CONFIG_DESCRIPTOR);
+    if (this.reclaim) agents.push(RECLAIM_DESCRIPTOR);
     this.descriptors = this.stamped(agents);
     this.client.sendEvent({ type: 'inventory', agents: this.descriptors });
   }
@@ -378,6 +389,22 @@ export class Harness {
               ? new HarnessConfigSession(req.opts, req.owner === true,
                   { cfgPath, apply: (after, touched) => this.applyConfig(after, touched) })
               : refusedShell('harness settings refused: this harness has no config file');
+            this.sessions.set(key, { sid: req.sid, session });
+            this.attach(req.sid, key, session);
+            return;
+          }
+          // free up space: like an update, for any controller the desk lets
+          // start a session here; it removes only what its own scan lists
+          if (req.agentId === RECLAIM_AGENT) {
+            if (!this.reclaim) return this.error(id, `unknown agent ${req.agentId}`, req.sid);
+            const session = new ReclaimSession(req.opts, {
+              ...this.roots, own: [HARNESS_DIR], lock: this.reclaimLock,
+              // every live session but this one: where it works, and its
+              // repo's worktrees when it began
+              sessions: () => [...this.sessions.values()].filter(l => l.cwd)
+                .map(l => ({ cwd: l.cwd!, before: l.worktreesAtStart })),
+              ...this.reclaim,
+            });
             this.sessions.set(key, { sid: req.sid, session });
             this.attach(req.sid, key, session);
             return;

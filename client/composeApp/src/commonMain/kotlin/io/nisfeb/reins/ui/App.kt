@@ -623,10 +623,35 @@ private fun LoggedIn(
         androidx.compose.runtime.LaunchedEffect(Unit) {
             while (true) { store.refreshHistoryIfStale(); kotlinx.coroutines.delay(60_000) }
         }
+        // free up space: a scan session on the machine, then a clean of what was chosen
+        var reclaimShip by remember { mutableStateOf<String?>(null) }
+        var reclaimScan by remember { mutableStateOf<Sid?>(null) }
+        var reclaimClean by remember { mutableStateOf<Sid?>(null) }
+        reclaimShip?.let { ship ->
+            ReclaimDialog(
+                ship = ship,
+                scan = io.nisfeb.reins.reins.reclaimView(reclaimScan?.let { sessions[it] }),
+                clean = reclaimClean?.let { io.nisfeb.reins.reins.reclaimView(sessions[it]) },
+                onClean = { ids ->
+                    reclaimClean = store.startSession(ship, io.nisfeb.reins.reins.RECLAIM_AGENT, "", io.nisfeb.reins.reins.reclaimCleanOpts(ids))
+                },
+                onDismiss = { reclaimShip = null; reclaimScan = null; reclaimClean = null },
+            )
+        }
         DevicesScreen(
             ourPatp = ourPatp,
             devices = devices,
             localAgents = inventoryByShip[ourPatp],
+            freeSpaceOf = { ship ->
+                if (!io.nisfeb.reins.reins.canReclaim(inventoryByShip[ship])) null
+                else {
+                    {
+                        reclaimClean = null
+                        reclaimScan = store.startSession(ship, io.nisfeb.reins.reins.RECLAIM_AGENT, "", io.nisfeb.reins.reins.RECLAIM_SCAN_OPTS)
+                        reclaimShip = ship
+                    }
+                }
+            },
             capsOf = { ship -> io.nisfeb.reins.reins.capsLine(io.nisfeb.reins.reins.claudeCaps(inventoryByShip[ship])) },
             harnessNotesOf = { ship -> harnessNotesFor(ship) },
             // P2: threshold crossings per machine, derived from its latest health, sample and usage.

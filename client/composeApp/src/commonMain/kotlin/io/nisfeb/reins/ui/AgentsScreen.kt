@@ -109,7 +109,7 @@ fun AgentsScreen(
             } else {
                 LazyColumn(modifier = Modifier.fillMaxSize()) {
                     // harness settings have their own screen, not a session to start
-                    items(agents.filter { it.id != io.nisfeb.reins.reins.HARNESS_CONFIG_AGENT }, key = { it.id }) { a ->
+                    items(agents.filter { it.id != io.nisfeb.reins.reins.HARNESS_CONFIG_AGENT && it.id != io.nisfeb.reins.reins.RECLAIM_AGENT }, key = { it.id }) { a ->
                         AgentRow(a, onClick = { pendingAgent = a })
                     }
                 }

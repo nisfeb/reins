@@ -179,6 +179,18 @@ A graceful stop (SIGTERM, or the update agent) ends those sessions without a ter
 
 Agents make git worktrees and never remove them. Claude Code makes its own under `.claude/worktrees`, and an agent may run `git worktree add` anywhere. Each holds a full build. When a session is ended on purpose, the harness removes the worktrees of its repo that were made while it ran, if nothing would be lost. A worktree is removed only when it is clean, its commits are already on the main worktree's HEAD, and no process is working in it. A worktree that another live session of the same repo could have made is left alone. The harness records the repo's worktrees at a session's start, and a kept session keeps that record across a restart.
 
+## Free up space
+
+The `reclaim` pseudo-agent (listed in the inventory as "Free up space") reports what the machine could delete and lose nothing, and deletes it on request. The app's Machines screen shows a "Free up space" button on a machine whose harness lists it. Opts are `{"action":"scan"}` or `{"action":"clean","ids":[...]}`. A scan sends one `{"reclaim":{"items":[{id,kind,path,bytes,why}],"totalBytes":N}}` output and removes nothing. A clean scans again, removes only the ids that the new scan still lists, and sends one `{"reclaimed":{"items":[...],"kept":[{path,why}],"bytes":N}}` output. Anything else named is kept, with the reason. One clean runs at a time. Like a plain update, any controller the desk lets start a session here may run it.
+
+Three kinds are offered, and anything in doubt is kept:
+
+- `worktree`: a linked git worktree of a repo under `projectRoots`, never the main one. It must be clean, with no uncommitted or untracked files and no submodules, and its commits must be on the main worktree's HEAD, merged or cherry-picked. It must not be locked. No process may have its working directory or an open file in it, no live session may work in it, and no live session of the same repo may have made it. It is removed with `git worktree remove` and `git branch -d`, never forced.
+- `rust-target`: a directory named `target` that holds a `CACHEDIR.TAG` and sits beside a `Cargo.toml`, at most four levels under a project root, with nothing written in it for three days. No process or session may be using the git worktree around it.
+- `tmp`: a top-level entry of the OS temp directory that is a plain file or directory owned by the harness's user and untouched for three days. Hidden names and the names running programs use (`tmux-*`, `systemd-*`, `ssh-*`, `claude-*`, `*.sock*`, `*.pid`, `*.lock`, `sddm*`, `kwallet*`, `kde*`, `plasma*`, `pulse*`, `xauth*`, `krb*`, `gpg*`) are kept. So is anything a process has open or works in, and a directory with a git checkout in it or one level down.
+
+Sizes come from `du`. A scan offers at most the 200 largest things. Symlinks are never followed, and nothing under a project host root is read. Where there is no `/proc` to say what is in use, nothing is offered.
+
 ## New project
 
 With `newProject` set and its `bin` present, the harness offers a `new-project` agent (meta `{"kind":"scaffold"}`). Starting it with opts `{"name": "<name>", "github": false}` runs `new-project <name> --root <root>` without `TMUX`, and streams each line it prints. On success the harness adds `"<root basename>/<name>": "<name>"` to `fleet.sets` in the config file and rescans projects at once. The file is written to a temp file and renamed, mode 600, with other keys kept.

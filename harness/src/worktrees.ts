@@ -11,7 +11,7 @@ import { sep } from 'node:path';
 import { errLine, runFile, type Run } from './reports.js';
 import { git as hardGit } from './git.js';
 
-export interface Worktree { path: string; head: string; branch?: string }
+export interface Worktree { path: string; head: string; branch?: string; locked?: boolean }
 
 // hardened (git.ts): the repo is the agent's; [also] are other worktrees
 // whose config a git started here reads (worktree remove's status)
@@ -29,6 +29,7 @@ export async function listWorktrees(cwd: string, run: Run = runFile): Promise<Wo
       if (line.startsWith('worktree ')) w.path = line.slice(9);
       else if (line.startsWith('HEAD ')) w.head = line.slice(5);
       else if (line.startsWith('branch refs/heads/')) w.branch = line.slice(18);
+      else if (line === 'locked' || line.startsWith('locked ')) w.locked = true;
     }
     if (w.path && w.head) all.push(w as Worktree);
   }
@@ -47,6 +48,27 @@ export function processCwds(): string[] | null {
     try { cwds.push(readlinkSync(`/proc/${p}/cwd`)); } catch { /* gone, or not ours */ }
   }
   return cwds;
+}
+
+// Why removing [w] would lose something git holds only there: null when it
+// is clean and its commits are on [main]'s HEAD (merged, or cherry-picked).
+// Shared by the end-of-session reap and the reclaim scan.
+export async function unsafeToRemove(run: Run, w: Worktree, main: Worktree): Promise<string | null> {
+  // git would refuse to remove one with submodules, after a status of
+  // its own that looks inside them, where the submodules' filters are
+  // not blanked: never get that far
+  let staged: string;
+  try { staged = await git(run, w.path, ['ls-files', '--stage']); } catch { return 'git ls-files failed'; }
+  if (staged.split('\n').some(l => l.startsWith('160000 '))) return 'it has submodules';
+  let status: string;
+  try { status = await git(run, w.path, ['status', '--porcelain']); } catch { return 'git status failed'; }
+  if (status.trim()) return 'uncommitted changes';
+  if (w.head === main.head) return null;
+  try { await git(run, main.path, ['merge-base', '--is-ancestor', w.head, main.head]); return null; }
+  catch { /* not an ancestor: maybe cherry-picked */ }
+  let cherry: string;
+  try { cherry = await git(run, main.path, ['cherry', main.head, w.head]); } catch { return 'not merged'; }
+  return cherry.split('\n').some(l => l.startsWith('+')) ? 'commits not on the main checkout' : null;
 }
 
 export interface ReapDeps {
@@ -94,20 +116,6 @@ export async function reapWorktrees(cwd: string, before: Set<string>, d: ReapDep
     if (inside(cwd, w.path) || (d.busy ?? []).some(c => inside(c, w.path))) return 'a session works in it';
     if (cwds!.some(c => inside(c, w.path))) return 'a process works in it';
     if (peers.some(o => !o.before?.has(w.path))) return 'another session may have made it';
-    // git would refuse to remove one with submodules, after a status of
-    // its own that looks inside them, where the submodules' filters are
-    // not blanked: never get that far
-    let staged: string;
-    try { staged = await git(run, w.path, ['ls-files', '--stage']); } catch { return 'git ls-files failed'; }
-    if (staged.split('\n').some(l => l.startsWith('160000 '))) return 'it has submodules';
-    let status: string;
-    try { status = await git(run, w.path, ['status', '--porcelain']); } catch { return 'git status failed'; }
-    if (status.trim()) return 'uncommitted changes';
-    if (w.head === main.head) return null;
-    try { await git(run, main.path, ['merge-base', '--is-ancestor', w.head, main.head]); return null; }
-    catch { /* not an ancestor: maybe cherry-picked */ }
-    let cherry: string;
-    try { cherry = await git(run, main.path, ['cherry', main.head, w.head]); } catch { return 'not merged'; }
-    return cherry.split('\n').some(l => l.startsWith('+')) ? 'commits not on the main checkout' : null;
+    return unsafeToRemove(run, w, main);
   }
 }
