@@ -93,6 +93,8 @@ export class Harness {
   // tests give an exit that records instead)
   private restarts: { exit?: () => void } | null;
   private restarting = false;
+  // an update session has decided on a restart and is about to exit
+  private updateRestart = false;
   private heldFor = '';   // why the last check held the restart, said once
   // runs git for a session's state reports (tests give a slow or fake one)
   private gitRun?: Run;
@@ -379,6 +381,13 @@ export class Harness {
             return;
           }
           if (req.agentId === UPDATE_AGENT) {
+            // an update that has earned its restart, or the harness on its
+            // way down, takes no second one: its npm ci would be cut short
+            // by the exit and leave node_modules empty
+            if (this.updateRestart || this.stopping || this.restarting) {
+              this.error(id, 'refused: the harness is restarting onto an update; ask again in a moment', req.sid);
+              return;
+            }
             const session = new UpdateSession(req.opts, {
               busy: () => this.workingSessions(key),
               blockers: () => this.workingBlockers(key),
@@ -386,6 +395,7 @@ export class Harness {
               exit: () => { void this.stop().then(() => process.exit(0)); },
               running: this.version?.sha || undefined,
               ...this.update,
+              restarting: on => { this.updateRestart = on; },
             });
             this.sessions.set(key, { sid: req.sid, session });
             this.attach(req.sid, key, session);

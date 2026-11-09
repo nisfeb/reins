@@ -641,13 +641,17 @@ test('auto: a lockfile changed since the running code runs npm ci first; failing
   commit(r.checkout, 'harness/package-lock.json', '{"v":2}\n', 'deps');
   const calls: string[] = [];
   const ok: Run = (cmd, args, o) => { if (cmd === 'npm') { calls.push(args.join(' ')); return Promise.resolve({ stdout: '', stderr: '' }); } return runFile(cmd, args, o); };
-  const res = await autoRestart({ checkout: r.checkout, harnessDir: r.harnessDir, running, busy: () => 0, run: ok });
-  assert.equal(res.restart, true, res.detail);
-  assert.deepEqual(calls, ['ci']);
+  // a failed install is tried again; one made is not repeated for the commit
   const failing: Run = (cmd, args, o) => cmd === 'npm' ? Promise.reject(new Error('ERESOLVE')) : runFile(cmd, args, o);
   const bad = await autoRestart({ checkout: r.checkout, harnessDir: r.harnessDir, running, busy: () => 0, run: failing });
   assert.equal(bad.restart, false);
   assert.match(bad.detail, /npm ci failed.*not restarted/);
+  const res = await autoRestart({ checkout: r.checkout, harnessDir: r.harnessDir, running, busy: () => 0, run: ok });
+  assert.equal(res.restart, true, res.detail);
+  assert.deepEqual(calls, ['ci']);
+  const again = await autoRestart({ checkout: r.checkout, harnessDir: r.harnessDir, running, busy: () => 0, run: ok });
+  assert.equal(again.restart, true, again.detail);
+  assert.deepEqual(calls, ['ci']);
 });
 
 test('auto: a checkout moved back, aside, off master or dirty is left alone', async () => {
@@ -734,4 +738,52 @@ test('auto: a held restart names what holds it', async () => {
     blockers: () => ['talon: turn in flight, 2 min', 'shell: idle, would end'] });
   assert.equal(held.restart, false);
   assert.match(held.detail, /; 2 sessions would be lost or interrupted \(talon: turn in flight, 2 min; shell: idle, would end\)$/);
+});
+
+test('two updates at once install once: the second finds it done', async () => {
+  const r = repos();
+  const running = git(r.checkout, 'rev-parse', '--short', 'HEAD');
+  commit(r.dev, 'harness/package-lock.json', '{"v":2}\n', 'deps');
+  git(r.dev, 'push', '-q', 'origin', 'master');
+  let ci = 0, during = 0, most = 0;
+  const run: Run = async (cmd, args, o) => {
+    if (cmd !== 'npm') return runFile(cmd, args, o);
+    if (args[0] === 'ci') { ci++; most = Math.max(most, ++during); await sleep(80); during--; }
+    return { stdout: '', stderr: '' };
+  };
+  // the first merges and installs; the second, a moment behind, finds the
+  // checkout current, itself stale, and the install already made
+  const first = updateHarness('plain', deps(r, { run, running }).d);
+  await sleep(40);
+  const second = updateHarness('plain', deps(r, { run, running }).d);
+  const [a, b] = await Promise.all([first, second]);
+  assert.equal(a.restart, true, a.detail);
+  assert.equal(b.restart, true, b.detail);
+  assert.equal(ci, 1);
+  assert.equal(most, 1);
+});
+
+test('the harness takes no second update once one has earned its restart', async () => {
+  const r = repos();
+  commit(r.dev, 'harness/src.ts', 'b\n', 'three');
+  git(r.dev, 'push', '-q', 'origin', 'master');
+  const ship = new FakeShip();
+  await ship.listen();
+  let exited = 0;
+  const harness = new Harness(ship.sockPath, [new EchoDriver()],
+    { reconnectMs: 50, update: { checkout: r.checkout, harnessDir: r.harnessDir, exit: () => { exited++; }, exitDelayMs: 400 } });
+  await harness.start();
+  try {
+    await sleep(150);
+    ship.sendReq('r1', { action: 'start', sid: { controller: '~zod', key: '0v1' }, agentId: UPDATE_AGENT, cwd: '', opts: '{}' });
+    await sleep(900);   // merged, done, and waiting out its exit delay... which has passed: exit called
+    const evs = () => ship.received.filter((m: any) => 'event' in m).map((m: any) => m.event);
+    assert.equal(evs().filter((e: any) => e.type === 'status' && e.sid.key === '0v1').at(-1).status, 'done');
+    ship.sendReq('r2', { action: 'start', sid: { controller: '~zod', key: '0v2' }, agentId: UPDATE_AGENT, cwd: '', opts: '{}' });
+    await sleep(300);
+    const said = JSON.stringify(ship.received.filter((m: any) => JSON.stringify(m).includes('0v2')));
+    assert.match(said, /restarting onto an update/);
+    assert.equal(evs().some((e: any) => e.type === 'status' && e.sid.key === '0v2' && e.status === 'done'), false);
+    assert.equal(exited, 1);
+  } finally { await harness.stop(); await ship.close(); }
 });

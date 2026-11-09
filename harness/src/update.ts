@@ -203,7 +203,7 @@ export async function updateHarness(mode: UpdateMode, d: UpdateDeps): Promise<Up
     if (lockChanged || depsGone) {
       say(depsGone ? 'node_modules missing after the merge: npm ci' : 'dependencies changed: npm ci');
       try {
-        await run('npm', ['ci'], { cwd: d.harnessDir, timeout: 600_000 });
+        await npmCi(run, d.harnessDir, target);
       } catch (e: any) {
         return fail(`npm ci failed after the merge (${errLine(e)}): ` +
           `${merged}, node_modules is likely wiped and the harness was not restarted; run npm ci in ${d.harnessDir}`);
@@ -221,6 +221,24 @@ export async function updateHarness(mode: UpdateMode, d: UpdateDeps): Promise<Up
   } catch (e: any) {
     return fail(`update failed: ${errLine(e)}`);
   }
+}
+
+// npm ci, one at a time in this process, and once per commit: npm ci
+// empties node_modules before it fills it, so two at once, or a second
+// one cut short by the restart the first one earned, leave a harness that
+// cannot start (beast, 2026-11-09). A caller that finds the install for
+// [sha] done, and node_modules whole, runs nothing.
+let npmQueue: Promise<unknown> = Promise.resolve();
+const installed = new Map<string, string>();   // harnessDir -> the commit installed for
+function npmCi(run: Run, harnessDir: string, sha: string): Promise<void> {
+  const mine = npmQueue.catch(() => {}).then(async () => {
+    if (installed.get(harnessDir) === sha && depsWhole(harnessDir)) return;
+    installed.delete(harnessDir);
+    await run('npm', ['ci'], { cwd: harnessDir, timeout: 600_000 });
+    installed.set(harnessDir, sha);
+  });
+  npmQueue = mine;
+  return mine;
 }
 
 // whether [lock] differs between two commits; null when either can't be
@@ -242,7 +260,7 @@ async function depsReady(from: string, to: string, stale: string, harnessDir: st
   const why = gone ? 'node_modules missing' : 'dependencies changed since the running code';
   say(`${why}: npm ci`);
   try {
-    await run('npm', ['ci'], { cwd: harnessDir, timeout: 600_000 });
+    await npmCi(run, harnessDir, to);
     return null;
   } catch (e: any) {
     if (e?.code === 'ENOENT') return `${stale}; ${why} and npm missing, not restarted`;
@@ -327,6 +345,8 @@ export interface UpdateSessionDeps {
   busy: () => number;
   blockers?: () => string[];
   exit: () => void;          // after a successful update: hand over to systemd
+  // the restart is decided (true), or was called off by a kill (false)
+  restarting?: (on: boolean) => void;
   exitDelayMs?: number;      // lets the final status reach the ship first
   running?: string;          // the sha this process started from
   run?: Run;
@@ -377,13 +397,16 @@ export class UpdateSession implements DriverSession {
     const killed = this.abort.signal.aborted;
     const status = killed ? 'killed' : res.ok ? 'done' : 'failed';
     this.events.emit('status', { status, detail: res.detail });
-    if (res.restart && !killed) this.exitTimer = setTimeout(() => this.d.exit(), this.d.exitDelayMs ?? 1_000);
+    if (res.restart && !killed) {
+      this.d.restarting?.(true);
+      this.exitTimer = setTimeout(() => this.d.exit(), this.d.exitDelayMs ?? 1_000);
+    }
   }
 
   send(): void {}
   answerPermission(): void {}
   kill(): void {
     this.abort.abort();
-    if (this.exitTimer) { clearTimeout(this.exitTimer); this.exitTimer = null; }
+    if (this.exitTimer) { clearTimeout(this.exitTimer); this.exitTimer = null; this.d.restarting?.(false); }
   }
 }
