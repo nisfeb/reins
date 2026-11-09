@@ -6620,6 +6620,31 @@
     |=(c=card:agent:gall ?=([%pass [%sweep ~] %arvo %b %wait *] c))
   ;<  ~  bind:m  (ex-equal !>(spin) !>(&))
   (ex-equal !>(wait) !>(&))
+::  a restore rests the live tick and schedule timers before it loads, so
+::  they are not orphaned: +load re-arms from the restored state, whose
+::  deadlines are not the live ones (here it has none)
+++  test-restore-rests-the-live-timers
+  =/  st  (sched-state %up)
+  =.  task-host.st  `~zod
+  =.  tick.st  `~s5
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/export)
+  =/  dat  (exported res)
+  ;<  ~  bind:m  at-ten
+  ;<  *  bind:m  (do-load reins-agent `!>(st))
+  ;<  *  bind:m  (do-poke %reins-schedule !>((add-daily-9 ~zod)))
+  ;<  sav=vase  bind:m  get-save
+  =/  live  (saved sav)
+  ?>  ?=(^ tick-timer.live)
+  ?>  ?=(^ sched-timer.live)
+  ;<  caz=(list card)  bind:m
+    (do-poke %reins-admin !>(`admin:sur`[%restore-state dat]))
+  ;<  ~  bind:m
+    %+  ex-equal  !>(&)
+    !>((lien caz |=(c=card =(c [%pass /tick %arvo %b %rest u.tick-timer.live]))))
+  (ex-equal !>(&) !>((lien caz |=(c=card =(c [%pass /schedule %arvo %b %rest u.sched-timer.live])))))
 ::  an older state's jam is migrated to the current one, as on a reload
 ++  test-restore-15-migrates
   =/  st15=state-15-replica  *state-15-replica

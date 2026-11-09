@@ -1912,7 +1912,9 @@
 ::  +restore: put back a state from /x/export (%restore-state). data is
 ::  that jam; it goes through +load as a saved state would. a jam that
 ::  does not cue, or a state that fits no known version, crashes the
-::  poke, so the state held now is kept
+::  poke, so the state held now is kept. +load re-arms the timers from
+::  the restored state, whose deadlines are not the live ones, so the
+::  live tick and schedule timers are rested first or they would orphan
 ::
 ++  restore
   |=  data=@
@@ -1927,7 +1929,12 @@
     ~|  'reins: restore data does not fit any known state; state kept'
     ~|  %reins-restore-bad-state
     !!
-  (load u.old)
+  =/  rest=(list card)
+    %+  weld
+      ?~(tick-timer ~ [%pass /tick %arvo %b %rest u.tick-timer]~)
+    ?~(sched-timer ~ [%pass /schedule %arvo %b %rest u.sched-timer]~)
+  =^  cards  state  (load u.old)
+  [(weld rest cards) state]
 ::  +handle-admin: local admin poke — controller-side cluster management
 ::
 ++  handle-admin
