@@ -7,6 +7,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermission
 
 /**
  * One thing the client did or saw, for a bug report: when ([at], epoch
@@ -63,6 +65,10 @@ class ActionLog(
 
     init {
         if (file != null) CoroutineScope(SupervisorJob() + io).launch {
+            // owner only, as FileSessionStore keeps its files, including
+            // files an older build left at the default mode
+            file.parentFile?.let { it.mkdirs(); ownerOnly(it, dir = true) }
+            listOf(file, File(file.parentFile, "${file.name}.1")).filter { it.exists() }.forEach { ownerOnly(it, dir = false) }
             val loaded = load(file)
             synchronized(lock) {
                 // read back behind what came while it was read
@@ -89,13 +95,24 @@ class ActionLog(
 
     private fun append(f: File, line: String) {
         runCatching {
-            f.parentFile?.mkdirs()
+            f.parentFile?.let { if (it.mkdirs()) ownerOnly(it, dir = true) }
             if (f.length() > maxBytes) {
                 val old = File(f.parentFile, "${f.name}.1")
                 old.delete()
                 f.renameTo(old)
             }
+            // a new file (the first, or after a rotation) is made owner-only before anything is written
+            if (!f.exists()) { f.createNewFile(); ownerOnly(f, dir = false) }
             f.appendText(line + "\n")
+        }
+    }
+
+    /** Mode 0600 for a file, 0700 for a directory; best effort (a non-POSIX filesystem keeps its own). */
+    private fun ownerOnly(f: File, dir: Boolean) {
+        runCatching {
+            val perms = mutableSetOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)
+            if (dir) perms += PosixFilePermission.OWNER_EXECUTE
+            Files.setPosixFilePermissions(f.toPath(), perms)
         }
     }
 

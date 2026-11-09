@@ -9,6 +9,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import org.junit.Test
 import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermissions
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -74,5 +75,38 @@ class ActionLogTest {
         // what the two files held, the newest of the first run among it, before this run's own
         assertEquals("tabs=29", e[e.size - 2].detail)
         assertTrue(e.size in 3..31)
+    }
+
+    @Test
+    fun theFilesAndTheirDirAreTheOwnersOnly() {
+        val root = Files.createTempDirectory("reins-actions").toFile()
+        val dir = java.io.File(root, "reins")
+        val file = java.io.File(dir, "actions.log")
+        val scope = TestScope()
+        val io = StandardTestDispatcher(scope.testScheduler)
+        val log = ActionLog(file, max = 50, maxBytes = 200, clock = clock, io = io)
+        repeat(30) { log.record("tab.new", "tabs" to it) }
+        scope.advanceUntilIdle()
+        val rotated = java.io.File(dir, "actions.log.1")
+        assertTrue(rotated.exists(), "rotated past maxBytes")
+        fun mode(f: java.io.File) = PosixFilePermissions.toString(Files.getPosixFilePermissions(f.toPath()))
+        assertEquals("rwx------", mode(dir))
+        assertEquals("rw-------", mode(file))
+        assertEquals("rw-------", mode(rotated))
+    }
+
+    @Test
+    fun aFileAnOlderBuildLeftOpenIsMadeTheOwnersOnly() {
+        val dir = Files.createTempDirectory("reins-actions").toFile()
+        val file = java.io.File(dir, "actions.log")
+        file.writeText("1\tapp.start\t\n")
+        Files.setPosixFilePermissions(file.toPath(), PosixFilePermissions.fromString("rw-r--r--"))
+        Files.setPosixFilePermissions(dir.toPath(), PosixFilePermissions.fromString("rwxr-xr-x"))
+        val scope = TestScope()
+        val io = StandardTestDispatcher(scope.testScheduler)
+        ActionLog(file, clock = clock, io = io)
+        scope.advanceUntilIdle()
+        assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(file.toPath())))
+        assertEquals("rwx------", PosixFilePermissions.toString(Files.getPosixFilePermissions(dir.toPath())))
     }
 }
