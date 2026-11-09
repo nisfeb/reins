@@ -67,15 +67,30 @@ desk() { # name: |new-desk and |mount it unless it is mounted already
 
 echo "== %reins on ~$ship"
 desk reins
-changed=$(rsync -ai --delete --exclude '.urb' desk/ "$pier/reins/")
-if [[ -n "$changed" ]]; then
+# only new, deleted or content-changed files count: rsync -i also lists a
+# file whose timestamp alone differs (every file of a fresh worktree), and
+# committing those changes nothing, which read as a commit that failed
+changed=$(rsync -ai --checksum --delete --exclude '.urb' desk/ "$pier/reins/" |
+  grep -E '^(\*deleting|[<>c][fL](\+|c|.s))' || true)
+# the committed agent files match desk/? (a mount can match desk/ while the
+# desk does not, after a commit that failed to build)
+committed() {
+  local f out want
+  for f in app/reins lib/reins sur/reins; do
+    # shax is sha-256 read as a little-endian atom, printed in hex
+    out=$(ted ";<  f=@  bind:m  (scry @ /cx/reins/$f/hoon)  (pure:m !>((shax f)))" | grep -oE '0x[0-9a-f.]+' | head -1)
+    [[ -n "$out" ]] || return 1
+    python3 -c 'import hashlib,sys; sys.exit(0 if int(sys.argv[1][2:].replace(".",""),16) == int.from_bytes(hashlib.sha256(open(sys.argv[2],"rb").read()).digest(),"little") else 1)' "$out" "desk/$f.hoon" || return 1
+  done
+}
+if [[ -n "$changed" ]] || ! committed; then
   before=$(hash)
   dojo "|commit %reins"
   for ((i = 0; i < 90; i++)); do [[ "$(hash)" != "$before" ]] && break; sleep 2; done
   [[ "$(hash)" != "$before" ]] || die "|commit %reins did not land (or changed nothing); read the dojo (tmux attach -t $session)"
   echo "  committed"
 else
-  echo "  desk/ unchanged on the ship, no commit"
+  echo "  desk/ already committed on the ship, no commit"
 fi
 if ! running; then
   dojo "|install our %reins"
