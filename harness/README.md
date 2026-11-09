@@ -42,6 +42,7 @@ The harness reads `~/.config/reins/harness.json`. Set `REINS_CONFIG` to use anot
 | `backups` | `{ "sshTarget", "sshPort", "glob", "keep" }` for the controller's desk backups over ssh. `sshTarget` is `user@host`. `glob` must be `~/reins-bak-*`. `keep` defaults to 5. See [Desk backups](#desk-backups). | none (off) |
 | `shell` | `true` offers the line-mode shell agent. See [Line-mode shell](#line-mode-shell). | `false` |
 | `shellControllers` | Ships allowed to start a shell, such as `["~zod"]`. | none |
+| `taskWorktrees` | `false` starts every task's session in the task's own directory, with no git worktree made for it. See [Task worktrees](#task-worktrees). | `true` |
 
 The harness never searches for keys. `openrouterKey` stays empty until you fill it in.
 
@@ -53,6 +54,7 @@ Files the harness keeps beside the config, all at mode 600:
 | `harness-sessions.json` | Claude Code sessions kept across a restart. An older harness used `sessions.json`, which is read once when the new file is missing and never written. |
 | `claude-spend.json` | The day's Claude spend, while a cap is set |
 | `new-project-failed.json` | Names of failed new-project runs that may be cleaned up |
+| `task-worktrees.json` | The task worktrees the harness made and has not yet removed |
 
 ## Accounts
 
@@ -207,6 +209,20 @@ The harness never removes a session's backups when the session ends, is killed o
 While a session lives, the harness keeps the directories its edit tools wrote to in the kept record. The worktree cleanup and "Free up space" leave anything that holds one of them alone, since a rewind restores files where they were.
 
 The app offers "Rewind files to before this" in the menu of each of the user's turns that has a checkpoint, in a live session. It shows the dry run, asks for a confirm, and shows the result.
+
+## Task worktrees
+
+A session the task loop starts carries the task's id in its opts (`"task": "0v…"`). When such a Claude Code session is asked to start in the main checkout of a git repo, the harness starts it in a git worktree made for that task instead, so two tasks of one project never share a working tree, and neither shares one with you. The worktree is `<repo parent>/<repo name>-task-<tag>` on branch `task/<tag>`, made from the repo's HEAD, where the tag is the first 8 characters of the task id. A start in a subdirectory of the repo works in the same subdirectory of the worktree.
+
+A task prompted again after its session ended gets the same worktree back, with whatever it holds. If the worktree was removed and its branch is still there, the branch is checked out again. A session restarted from the app, which resumes the conversation by its id from the task's own directory, is started in the worktree that conversation ran in.
+
+No worktree is made for a start without a task id, for a directory that is not in a git repo, for one that is already a linked worktree, or for anything under a project host root. Set `"taskWorktrees": false` in `harness.json` to turn the feature off on a machine. Worktrees made before that are still cleaned up.
+
+The session's log starts with a note naming the worktree and its branch, and the agent is told the same before its first prompt, with the instruction to commit on that branch and leave the main checkout alone. If the worktree cannot be made (something else sits at its path, or git fails), the session starts in the directory asked for and the note says why. The task never fails for it.
+
+The kept-session record, the session's git reports and its commit count all follow the worktree. So does the app's Changes panel: a `changes` look that names a task session is run in that session's worktree, also after the session has ended, for as long as the worktree is there.
+
+The harness removes a task worktree when all of these hold: no live session works in it, no process has its working directory in it, it is not locked, it is clean with no uncommitted or untracked files and no submodules, and its commits are on the main checkout's HEAD, merged or cherry-picked. It is removed with `git worktree remove` and its branch with `git branch -d`, never forced, so a branch git does not consider merged stays. The check runs when any session ends, when the harness starts, and with each machine report (once a minute), because the merge that frees a worktree usually happens outside any session. Anything else stays for you: a worktree with unmerged commits or uncommitted work is never removed, and [Free up space](#free-up-space) never offers it either. A merged, clean one that is still on disk is offered there like any other worktree.
 
 ## Free up space
 

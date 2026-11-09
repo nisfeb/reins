@@ -6,8 +6,10 @@ import { sidKey, NO_MODES, NO_MODELS, NO_CAP, NO_REWIND, modelCommand, rewindCom
 import { Reporter, type RateLimitInfo } from './reporter.js';
 import { sessionGitState, gitHeadSha, type Run } from './reports.js';
 import { listWorktrees, reapWorktrees } from './worktrees.js';
+import { TaskTrees, type Placed, type TaskTreeDeps } from './task-worktrees.js';
 import { addFleetSet, loadConfig, type Config } from './config.js';
-import { basename } from 'node:path';
+import { basename, sep } from 'node:path';
+import { existsSync } from 'node:fs';
 import { Fleet, holderTag } from './fleet.js';
 import { DeferredSession } from './deferred.js';
 import type { AgentDescriptor, ShipRequest, Sid } from './envelope.js';
@@ -99,6 +101,9 @@ export class Harness {
   // give a fake process list and temp dir); one clean at a time
   private reclaim: Partial<ReclaimDeps> | null;
   private reclaimLock = { cleaning: false };
+  // a worktree per task session (index.ts turns it on; tests give a state
+  // file, a fake git and process list)
+  private taskTrees: TaskTrees | null;
   private roots: { roots: string[]; hostRoots: string[] };
   // an update session has decided on a restart and is about to exit
   private updateRestart = false;
@@ -113,8 +118,11 @@ export class Harness {
                       headOf?: () => Promise<string>;
                       worktrees?: { run?: Run; cwds?: () => string[] | null } | null;
                       restarts?: { exit?: () => void } | null;
-                      reclaim?: Partial<ReclaimDeps> | null } = {}) {
+                      reclaim?: Partial<ReclaimDeps> | null;
+                      taskTrees?: TaskTreeDeps | null } = {}) {
     this.reclaim = opts.reclaim ?? null;
+    this.taskTrees = opts.taskTrees
+      ? new TaskTrees({ hosts: opts.cfg?.projectHosts, say: l => console.log(`[harness] ${l}`), ...opts.taskTrees }) : null;
     this.roots = { roots: opts.cfg?.projectRoots ?? [], hostRoots: (opts.cfg?.projectHosts ?? []).map(h => h.root) };
     this.worktrees = opts.worktrees ?? null;
     this.restarts = opts.restarts ?? null;
@@ -132,7 +140,8 @@ export class Harness {
     this.reporter = new Reporter(
       (kind, body) => this.client.sendEvent({ type: 'report', kind: kind as any, body }),
       opts.cfg ?? loadConfig('/nonexistent'), () => this.sessions.size,
-      { pier: opts.pier, projectsSoonMs: opts.projectsSoonMs, onTick: () => this.checkHead() });
+      { pier: opts.pier, projectsSoonMs: opts.projectsSoonMs,
+        onTick: () => { this.sweepTaskTrees(); return this.checkHead(); } });
     this.kept = new KeptSessions(opts.stateFile, opts.legacyStateFile);
     this.accounts = opts.cfg?.accounts ?? loadConfig('/nonexistent').accounts;
     this.client.on('connect', () => this.sendHello());
@@ -165,6 +174,7 @@ export class Harness {
     const keep = new Set(this.kept.all().flatMap(k => (k.fleet ? [k.fleet.who] : [])));
     if (this.fleet) for (const s of await this.fleet.releaseStale(keep)) console.log(`[harness] released stale claim on ${s}`);
     this.resumeKept();   // registered now, so the first hello lists them as live
+    this.sweepTaskTrees();   // after it: a resumed session's worktree is in use
     await this.client.start();
   }
 
@@ -464,14 +474,37 @@ export class Harness {
           const from = typeof opts.rolloverFrom === 'string' && driver.type === RESUMABLE ? opts.rolloverFrom : null;
           delete opts.rolloverFrom;
           const carried: Promise<string> = from ? this.rollover(from, req.sid) : Promise.resolve('');
+          // a task session's conversation restarted by its id alone (the
+          // app's restart) is found only where it ran: its worktree
+          const back = driver.type === RESUMABLE && opts.task === undefined && typeof opts.resume === 'string' && opts.resume
+            ? this.taskTrees?.resumed(opts.resume, key) ?? null : null;
+          const cwd = back?.cwd ?? req.cwd;
+          // a task's session works in a worktree of its own (task-worktrees.ts),
+          // found or made once any rollover is through; the session's cwd,
+          // kept record and git snapshot follow where it really starts
+          const trees = driver.type === RESUMABLE && this.taskTrees?.wanted(opts.task) ? this.taskTrees : null;
+          const placed: Promise<Placed> | null = trees && carried.then(() => trees.place(req.cwd, opts.task, key, p => {
+            const live = this.sessions.get(key);
+            if (!live || live.sid !== req.sid) return;   // ended while it was made
+            live.cwd = p.cwd || undefined;
+            this.kept.update(key, k => { k.cwd = p.cwd; });
+            this.recordGitStart(key);
+          }));
+          const here: Promise<Placed> = placed ?? Promise.resolve(back
+            ? { cwd, note: `back in ${cwd} on branch ${back.branch}, the worktree this session's task was given` } : { cwd });
+          // said once, to a conversation that does not know it yet
+          const told = (p: Placed) => (typeof opts.resume === 'string' && opts.resume ? '' : p.tell ?? '');
+          const noted = (s: DriverSession, p: Placed) => {
+            if (p.note) queueMicrotask(() => s.events.emit('output', { content: JSON.stringify({ note: p.note }) }));
+          };
           // a resume start already knows its conversation: keep it now, so a
           // restart before its first turn brings it back instead of losing it
-          if (driver.type === RESUMABLE) this.kept.put({ sid: req.sid, agentId: req.agentId, cwd: req.cwd, opts, inFlight: false,
+          if (driver.type === RESUMABLE) this.kept.put({ sid: req.sid, agentId: req.agentId, cwd, opts, inFlight: false,
             ...(typeof opts.resume === 'string' && opts.resume ? { claudeSession: opts.resume } : {}) });
           if (set && this.fleet) {
             const fleet = this.fleet;
             const who = fleet.who(req.sid.key);
-            session = new DeferredSession(carried.then(summary => fleet.prepare(set, who).then(r => ({ ...r, summary }))).then(({ note, ok, summary }) => {
+            session = new DeferredSession(Promise.all([carried, here]).then(([summary, place]) => fleet.prepare(set, who).then(r => ({ ...r, summary, place }))).then(({ note, ok, summary, place }) => {
               let released = false;
               const release = () => { if (ok && !released && !this.stopping) { released = true; void fleet.release(set, who); } };
               return Object.assign(() => {
@@ -479,30 +512,37 @@ export class Harness {
                 if (ok) this.kept.update(key, k => { k.fleet = { set, who }; });
                 let s: DriverSession;
                 try {
-                  s = driver.start(req.sid, req.agentId, req.cwd,
-                    JSON.stringify({ ...opts, preamble: summary ? `${note}\n\n${summary}` : note, env }));
+                  s = driver.start(req.sid, req.agentId, place.cwd,
+                    JSON.stringify({ ...opts, preamble: [note, told(place), summary].filter(Boolean).join('\n\n'), env }));
                 } catch (e) { release(); throw e; }
                 queueMicrotask(() => s.events.emit('output', { content: JSON.stringify({ text: note }) }));
+                noted(s, place);
                 s.events.on('status', ({ status }: { status: string }) => {
                   if (status === 'done' || status === 'failed' || status === 'killed') release();
                 });
                 return s;
               }, { abandon: release });
             }), driver.reportsTurns === true);
-          } else if (from) {
-            session = new DeferredSession(carried.then(summary => () => {
-              const s = driver.start(req.sid, req.agentId, req.cwd, JSON.stringify({ ...opts, preamble: summary }));
-              queueMicrotask(() => s.events.emit('output', { content: JSON.stringify({ note: ROLLED_NOTE }) }));
+          } else if (from || placed || back) {
+            session = new DeferredSession(Promise.all([carried, here]).then(([summary, place]) => () => {
+              const preamble = [told(place), summary].filter(Boolean).join('\n\n');
+              const s = driver.start(req.sid, req.agentId, place.cwd, JSON.stringify({ ...opts, ...(preamble ? { preamble } : {}) }));
+              if (from) queueMicrotask(() => s.events.emit('output', { content: JSON.stringify({ note: ROLLED_NOTE }) }));
+              noted(s, place);
               return s;
             }), driver.reportsTurns === true);
           } else {
-            session = driver.start(req.sid, req.agentId, req.cwd, req.opts);
+            // a look at a task session's changes goes where it works(ed), not
+            // where the controller thinks: its worktree
+            session = driver.start(req.sid, req.agentId, this.changesCwd(driver, opts) ?? req.cwd, req.opts);
           }
           // register before attach so a synchronously-emitting driver can't leave a ghost entry
           if (PSEUDO_DRIVERS.has(driver.type)) this.sessions.set(key, { sid: req.sid, session });
           else {
-            this.sessions.set(key, { sid: req.sid, session, turns: this.newTurns(session), cwd: req.cwd || undefined });
-            this.recordGitStart(key);   // F2: snapshot HEAD so session commits count from now
+            this.sessions.set(key, { sid: req.sid, session, turns: this.newTurns(session), cwd: cwd || undefined });
+            // F2: snapshot HEAD so session commits count from now (a task's
+            // session once it is placed)
+            if (!placed) this.recordGitStart(key);
           }
           this.attach(req.sid, key, session);
           return;
@@ -733,6 +773,28 @@ export class Harness {
     });
   }
 
+  // the directory a changes look named for session [of] really works in,
+  // when that is a task worktree (still there): else null, the cwd as sent
+  private changesCwd(driver: Driver, opts: Record<string, unknown>): string | null {
+    if (driver.type !== CHANGES_AGENT || !this.taskTrees) return null;
+    const of = opts.of as Sid | undefined;
+    if (!of || typeof of.controller !== 'string' || typeof of.key !== 'string') return null;
+    const tree = this.taskTrees.forSession(sidKey(of));
+    if (!tree) return null;
+    const live = this.sessions.get(sidKey(of))?.cwd;
+    return live && (live === tree.path || live.startsWith(tree.path + sep)) ? live : existsSync(tree.path) ? tree.path : null;
+  }
+
+  // task worktrees nobody needs any more go (fire-and-forget): asked when a
+  // session ends, at start and with each machine report, since the merge
+  // that frees one happens outside any session
+  private sweepTaskTrees(): void {
+    if (!this.taskTrees || this.stopping) return;
+    void this.taskTrees.sweep(() => [...this.sessions.values()].flatMap(l => (l.cwd ? [l.cwd] : [])))
+      .then(gone => { if (gone.length) this.reporter.projectsSoon(); })
+      .catch(e => console.error(`[harness] task worktrees: ${e}`));
+  }
+
   // a session ended on purpose: its leftover worktrees go (fire-and-forget)
   private reapAfter(live: Live): void {
     if (!this.worktrees || !live.ending || !live.cwd || !live.worktreesAtStart) return;
@@ -815,6 +877,7 @@ export class Harness {
           const live = this.sessions.get(key);
           if (live) this.reapAfter(live);
           this.sessions.delete(key);
+          this.sweepTaskTrees();
           // an agent may have changed its project; coalesced, as many end at once
           if (live?.turns) this.reporter.projectsSoon();
           session.events.removeAllListeners();   // terminal: drop listeners so a misbehaving session can't emit further
@@ -833,6 +896,7 @@ export class Harness {
       const l = this.sessions.get(key);
       if (l) l.up = true;
     }
+    if (typeof o.claudeSession === 'string') this.taskTrees?.ran(key, o.claudeSession);
     if (typeof o.claudeSession === 'string') this.kept.update(key, k => { k.claudeSession = o.claudeSession; });
     // only a turn's output proves it came up: the init report above comes
     // on every resume, even one that then crashes the harness

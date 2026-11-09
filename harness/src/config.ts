@@ -32,6 +32,8 @@ export interface Config {
   // the line-mode shell agent: off unless true, and only for these controllers
   shell: boolean;
   shellControllers: string[];
+  // a git worktree per task session (task-worktrees.ts): on unless false
+  taskWorktrees: boolean;
 }
 
 export const DEFAULT_PATH = join(homedir(), '.config', 'reins', 'harness.json');
@@ -89,6 +91,7 @@ export function loadConfig(path: string = DEFAULT_PATH, warn: (msg: string) => v
     }
   }
   const projectHosts = hostsFrom(raw.projectHosts, warn);
+  if (raw.taskWorktrees !== undefined && typeof raw.taskWorktrees !== 'boolean') warn('taskWorktrees must be true or false; task worktrees stay on');
   return {
     pier: typeof raw.pier === 'string' ? expandHome(raw.pier) : undefined,
     accounts,
@@ -109,6 +112,7 @@ export function loadConfig(path: string = DEFAULT_PATH, warn: (msg: string) => v
     projectHosts,
     shell: raw.shell === true,
     shellControllers,
+    taskWorktrees: raw.taskWorktrees !== false,
     hermes: {
       enabled: h.enabled === true,
       bin: typeof h.bin === 'string' ? expandHome(h.bin) : 'hermes',
