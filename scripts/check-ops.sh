@@ -18,6 +18,14 @@
 # the fallback to the built-in tables, the load into the tables, every
 # validation failure, the mode check, init, add, remove and set-state, and
 # that retired machines are left out of what the scripts iterate.
+#
+# Checks add-machine.sh and remove-machine.sh against a fake machine: an
+# `ssh` on PATH that runs the command here under a fake home directory,
+# fake systemctl, loginctl, tmux, node, npm and curl beside it, and
+# REINS_OPS_FAKES standing in for every read and write of a ship. Argument
+# rules, what check refuses, each step run and then found done, the dry
+# run, the stop before the controller, the resume command of a failed
+# step, and remove-machine's flags.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/reins-check-ops.XXXXXX")
@@ -304,6 +312,331 @@ out=$(REINS_FLEET=$reg run_ops 'echo "$(fleet_machines | tr "\n" " ")/$(fleet_ma
 registry show | grep '^mini  *host  *retired  *me@mini  *2222 ' >/dev/null || bads+="show: $(registry show); "
 [[ -z "$bads" ]] && ok "add, remove and set-state edit the registry, keep it mode 600, and refuse a bad edit whole" ||
   no "add, remove and set-state edit the registry, keep it mode 600, and refuse a bad edit whole (got: $bads)"
+
+# ---- add-machine.sh and remove-machine.sh, against a fake machine ----------------
+# the VERE lookup does not end a script on a machine without ~/software
+out=$(HOME=$work/tmp REINS_FLEET=$work/no-fleet.json REINS_FLEET_NOTED=1 bash -c "set -euo pipefail; source $(printf %q "$here/lib/ops.sh"); echo \"vere=[\$VERE]\"" 2>&1) || true
+[[ "$out" == 'vere=[]' ]] && ok "ops.sh loads on a machine with no ~/software (no vere found)" ||
+  no "ops.sh loads on a machine with no ~/software (got: $out)"
+
+am=$work/am FH=$work/am/home F=$work/am/fake
+comet=sampel-palnet-sampel-palnet--sampel-palnet-sampel-daplyd
+mkdir -p "$am/bin" "$FH" "$F"
+cat >"$am/bin/ssh" <<'FAKE'
+#!/usr/bin/env bash
+# a fake ssh: the command runs here, under the fake home directory
+while (($#)); do
+  case $1 in
+    -o | -p | -l | -i | -e) shift 2 ;;
+    -*) shift ;;
+    *) break ;;
+  esac
+done
+host=$1; shift
+echo "$host: $*" >>"$F/ssh.log"
+[[ ! -e "$F/ssh-down" ]] || { echo "ssh: connect to host $host: Connection refused" >&2; exit 255; }
+cd "$FAKE_HOME" && HOME=$FAKE_HOME exec bash -c "$*"
+FAKE
+cat >"$am/bin/systemctl" <<'FAKE'
+#!/usr/bin/env bash
+[[ $1 == --user ]] && shift
+verb=$1; shift; now=''
+[[ ${1:-} == --now ]] && { now=1; shift; }
+u=${1:-}; d=$F/units; mkdir -p "$d"
+case $verb in
+  show-environment | daemon-reload) [[ $verb == show-environment ]] || echo "systemctl daemon-reload" >>"$F/log" ;;
+  is-active) if [[ -e "$d/$u" ]]; then echo active; else echo inactive; exit 3; fi ;;
+  enable) echo "systemctl enable${now:+ --now} $u" >>"$F/log"; [[ -z "$now" ]] || touch "$d/$u" ;;
+  disable) echo "systemctl disable${now:+ --now} $u" >>"$F/log"; [[ -z "$now" ]] || rm -f "$d/$u" ;;
+  *) echo "systemctl $verb $*" >>"$F/log" ;;
+esac
+FAKE
+cat >"$am/bin/loginctl" <<'FAKE'
+#!/usr/bin/env bash
+echo "Linger=$(cat "$F/linger" 2>/dev/null || echo yes)"
+FAKE
+cat >"$am/bin/tmux" <<'FAKE'
+#!/usr/bin/env bash
+[[ $1 == -L ]] && shift 2
+case $1 in
+  has-session) [[ -e "$F/session" ]] ;;
+  new-session) touch "$F/session"; echo "tmux $*" >>"$F/log" ;;
+  kill-server) rm -f "$F/session"; echo "tmux $*" >>"$F/log" ;;
+  *) echo "tmux $*" >>"$F/log" ;;
+esac
+FAKE
+cat >"$am/bin/node" <<'FAKE'
+#!/usr/bin/env bash
+cat "$F/node-version" 2>/dev/null || echo v22.1.0
+FAKE
+cat >"$am/bin/npm" <<'FAKE'
+#!/usr/bin/env bash
+echo "npm $* in ${PWD#"$FAKE_HOME"/}" >>"$F/log"
+[[ $1 != ci ]] || mkdir -p node_modules/tsx && touch node_modules/.package-lock.json
+FAKE
+cat >"$am/bin/curl" <<'FAKE'
+#!/usr/bin/env bash
+# "downloads" a file that is not the release
+while (($#)); do [[ $1 == -o ]] && { echo "not the release" >"$2"; echo "curl -o ${2##*/}" >>"$F/log"; exit 0; }; shift; done
+FAKE
+printf '#!/usr/bin/env bash\nexit 0\n' | tee "$am/bin/socat" >"$am/bin/ss"
+# a git that cannot reach `origin` (fleet-state.sh asks it first), and is git otherwise
+cat >"$am/bin/git" <<FAKE
+#!/usr/bin/env bash
+for a in "\$@"; do [[ \$a != ls-remote ]] || { [[ " \$* " != *" origin "* ]] || exit 1; }; done
+exec $(command -v git) "\$@"
+FAKE
+chmod +x "$am/bin"/*
+# every read and write of a ship, faked: writes go to the log
+cat >"$am/fakes.sh" <<'FAKE'
+ricsul_stage_cookie() { :; }
+flog() { echo "$*" >>"$F/log"; }
+ted() {
+  case $2 in
+    *poke-our*) flog "poke $1: $(sed -n 's/.*!>(\(\[.*\]\)))  (pure.*/\1/p' <<<"$2")"; echo '[0 %avow 0 %noun 0]' ;;
+    *) [[ -e "$F/silent" ]] || echo "[0 %avow 0 %noun '0v1.abcde']" ;;
+  esac
+}
+ship_running() { [[ -e "$F/running-$1" ]]; }
+ship_hash() { cat "$F/hash" 2>/dev/null || echo 0v1; }
+ship_state_version() { src_state_version; }
+ship_json() { cat "$F/devices-$1.json" 2>/dev/null || echo '{"protocol":'"$(proto_desk)"',"devices":[],"self":{"harnessVersion":null}}'; }
+ship_file_sha() { [[ -e "$F/committed" ]] && sha256sum "$SRC/desk/$2" | cut -d' ' -f1; }
+dojo_ready() { [[ ! -e "$F/busy" ]]; }
+pane_mark() { echo 0; }
+pane_since() { :; }
+dojo_wait() { [[ ! -e "$F/no-hi" ]]; }
+dojo_send() {
+  flog "dojo $1: $2"
+  case $2 in
+    '|mount %reins') mkdir -p "${SHIP_PIER[$1]}/reins"; echo '[%zuse 409]' >"${SHIP_PIER[$1]}/reins/sys.kelvin" ;;
+    '|commit %reins') echo 0v2 >"$F/hash"; touch "$F/committed" ;;
+    '|install our %reins') touch "$F/running-$1" ;;
+  esac
+}
+ricsul_dojo() {
+  flog "ricsul: $1"
+  case $1 in *watch-device*)
+    jq -n --arg s "${1##* }" --argjson h "$([[ -e "$F/no-health" ]] && echo null || echo '{"load1":1}')" \
+      '{protocol: 1, devices: [{ship: ($s | rtrimstr("]")), online: true, harness: "up", health: $h}], self: {}}' >"$F/devices-ricsul.json" ;;
+  esac
+}
+state_backup() { flog "backup $1 $tag"; }
+FAKE
+git clone -q --bare --shared "$here/.." "$am/origin.git"
+git -C "$am/origin.git" update-ref refs/heads/master "$(git -C "$here/.." rev-parse HEAD)"
+amreg=$work/no-fleet.json
+# am ARGS...: add-machine.sh against the fake machine; rm_ the same for remove-machine.sh
+am_env() {
+  PATH=$am/bin:$PATH HOME=$work/home TMPDIR=$work/tmp FAKE_HOME=$FH F=$F VERE=/bin/false REINS_FLEET=$amreg REINS_FLEET_NOTED=1 \
+    REINS_OPS_FAKES=$am/fakes.sh REINS_ORIGIN_URL=${ORIGIN-$am/origin.git} REINS_POLL=0 REINS_MIN_DISK_MB=1 REINS_MIN_MEM_MB=1 \
+    REINS_COMET_TIMEOUT=${COMET_TIMEOUT-5} "$@" 2>&1
+}
+am() { am_env "$here/add-machine.sh" "$@"; }
+rm_() { am_env "$here/remove-machine.sh" "$@"; }
+# what the fake machine holds, to see that nothing changed
+snap() { (cd "$FH" && find . -path ./software -prune -o -print | sort | sha256sum; cat "$F/log" "$amreg" 2>/dev/null | sha256sum || true); }
+
+# arguments: each is refused before anything is connected to
+bads=''
+refuse() { # MESSAGE ARGS...
+  local msg=$1 out rc=0; shift
+  out=$(am "$@") || rc=$?
+  ((rc == 1)) && grep -qF -- "$msg" <<<"$out" || bads+="[$*: rc $rc, $out] "
+}
+refuse 'usage: add-machine.sh TARGET'
+refuse "must be user@host or a host alias" 'me@host; rm -rf x'
+refuse 'unknown option -oProxyCommand=x' -oProxyCommand=x
+refuse 'one target only' a@b c@d
+refuse 'this one is not added with this script' local
+refuse '--name must be lowercase' me@mini --name Mini
+refuse '--name all is reserved' me@mini --name all
+refuse 'no name can be made from me@10.0.0.7' me@10.0.0.7
+refuse '--port must be a number from 1 to 65535' me@mini --port 70000
+refuse '--from is one of: check comet desk harness register registry state' me@mini --from boot
+refuse "--project-root 'software' must start with ~/ or /" me@mini --project-root software
+refuse 'already has a machine named beast, at beast; pick another --name' me@mini --name beast
+refuse 'beast is already the fleet machine beast' beast --port 4141 --name other
+[[ -z "$bads" && ! -e "$F/ssh.log" ]] && ok "add-machine.sh refuses bad arguments and a machine that is in the fleet, before any ssh" ||
+  no "add-machine.sh refuses bad arguments and a machine that is in the fleet, before any ssh (got: $bads$(cat "$F/ssh.log" 2>/dev/null))"
+
+# the dry run prints every step, connects to nothing, changes nothing
+before=$(snap); rc=0
+out=$(am me@mini.example --dry-run) || rc=$?
+heads=$(grep -c '^== \(check\|comet\|desk\|harness\|register\|registry\|state\)$' <<<"$out" || true)
+((rc == 0 && heads == 7)) && [[ "$(snap)" == "$before" && ! -e "$F/ssh.log" ]] && grep -q '^== add mini (me@mini.example, ssh port 22)' <<<"$out" &&
+  grep -q 'would run in tmux -L gw-reins on me@mini.example: ./gw-onboard --skip-attestation' <<<"$out" &&
+  grep -q 'would stop here: --yes-controller was not given' <<<"$out" && grep -qF ':reins &reins-admin [%watch-device ~<comet>]' <<<"$out" &&
+  grep -q 'would run: scripts/fleet-registry.sh add mini ' <<<"$out" && grep -q 'would stop first: there is no fleet registry' <<<"$out" &&
+  grep -q 'the Claude login' <<<"$out" &&
+  ok "add-machine.sh --dry-run prints all seven steps, runs no ssh and changes nothing" ||
+  no "add-machine.sh --dry-run prints all seven steps, runs no ssh and changes nothing (rc $rc, $heads steps, got: $out)"
+
+# check: an unreachable target, then everything it refuses, with the resume command
+touch "$F/ssh-down"; rc=0; out=$(am me@mini) || rc=$?; command rm -f "$F/ssh-down"
+((rc == 1)) && grep -q 'cannot run commands on me@mini over ssh' <<<"$out" && ok "add-machine.sh says when the target cannot be reached over ssh" ||
+  no "add-machine.sh says when the target cannot be reached over ssh (rc $rc, got: $out)"
+echo no >"$F/linger"; echo v18.2.0 >"$F/node-version"; rc=0
+out=$(ORIGIN=$work/no-such-repo.git am me@mini --port 2222 --project-root '~/my code') || rc=$?
+command rm -f "$F/linger" "$F/node-version"
+((rc == 1)) && grep -q 'NO     node v18.2.0 is older than the harness needs (>= 20)' <<<"$out" &&
+  grep -q 'NO     lingering is off' <<<"$out" && grep -qx "           sudo loginctl enable-linger $(id -un)" <<<"$out" &&
+  grep -q "NO     cannot read the repo $work/no-such-repo.git from me@mini" <<<"$out" && grep -q 'ok     clock within' <<<"$out" &&
+  grep -q 'stopped in step check' <<<"$out" && grep -q 'no step was done before it' <<<"$out" &&
+  grep -qxF "    scripts/add-machine.sh me@mini --name mini --port 2222 --project-root \\~/my\\ code --from check" <<<"$out" &&
+  ! grep -q '^== comet' <<<"$out" && [[ ! -e "$F/log" ]] &&
+  ok "check refuses old node, no lingering (naming the sudo line) and an unreadable repo, and names the resume command" ||
+  no "check refuses old node, no lingering (naming the sudo line) and an unreadable repo, and names the resume command (rc $rc, got: $out)"
+
+# comet: a download that is not the release is refused and nothing is unpacked
+rc=0; out=$(am me@mini) || rc=$?
+((rc == 1)) && grep -q '^  ok     reads the repo' <<<"$out" && grep -q "the download's checksum is wrong" <<<"$out" && grep -q 'sha256 is .*, not b1d207c8' <<<"$out" &&
+  grep -q 'stopped in step comet' <<<"$out" && grep -q '    check     passed' <<<"$out" && grep -qx '    scripts/add-machine.sh me@mini --name mini --from comet' <<<"$out" &&
+  [[ -z "$(find "$FH/.local/share/groundwire-reins" -mindepth 1 2>/dev/null)" && ! -e "$F/session" ]] &&
+  ok "comet refuses a download whose checksum is wrong, unpacks nothing, and reports the step and how to resume" ||
+  no "comet refuses a download whose checksum is wrong, unpacks nothing, and reports the step and how to resume (rc $rc, got: $out)"
+# a gw-vere that is not the pinned one is left alone
+echo other >"$FH/.local/share/groundwire-reins/gw-vere.real"; rc=0; out=$(am me@mini --from comet) || rc=$?
+((rc == 1)) && grep -q "gw-vere.real on me@mini is not groundwire-alpha-2026.10.8's .*; it is left alone" <<<"$out" &&
+  [[ "$(cat "$FH/.local/share/groundwire-reins/gw-vere.real")" == other ]] && ok "comet leaves a release that is not the pinned one alone" ||
+  no "comet leaves a release that is not the pinned one alone (rc $rc, got: $out)"
+command rm -f "$FH/.local/share/groundwire-reins/gw-vere.real" "$F/log"
+# an onboarding already under way is waited for, and its screen never read
+touch "$F/session"; : >"$F/ssh.log"
+rc=0; out=$(COMET_TIMEOUT=0 am me@mini --from comet) || rc=$?
+command rm -f "$F/session"
+((rc == 1)) && ! grep -q 'capture-pane' "$F/ssh.log" && [[ ! -e "$F/log" ]] &&
+  grep -q 'an onboarding is already running on me@mini (tmux -L gw-reins): waiting for it' <<<"$out" &&
+  grep -q 'MASTER TICKET, which this script never reads' <<<"$out" && grep -q 'no running comet on me@mini after 0 min' <<<"$out" &&
+  ok "comet waits for an onboarding that is running, never reads its screen, and stops at its timeout" ||
+  no "comet waits for an onboarding that is running, never reads its screen, and stops at its timeout (rc $rc, got: $out)"
+
+# a machine whose comet is booted and under its unit: every later step runs
+# once, up to the stop before the controller
+pier=$FH/.local/share/groundwire-reins/$comet
+mkdir -p "$pier/.urb" "$F/units"; chmod 755 "$pier"; touch "$F/running-ricsul"; printf '#!/bin/sh\n' >"$pier/.run"; chmod +x "$pier/.run"
+(cd "$pier/.urb" && python3 -c 'import socket; socket.socket(socket.AF_UNIX).bind("conn.sock")')
+# booted by gw-onboard, still in its tmux session: stopped gracefully, that
+# tmux server ended, and the unit written and started in its place
+touch "$F/session" "$F/busy"; : >"$F/ssh.log"
+rc=0; out=$(am me@mini --port 2222 --from comet) || rc=$?
+cu=$FH/.config/systemd/user/reins-comet.service
+((rc == 1)) && [[ "$(tr '\n' ';' <"$F/log")" == 'tmux send-keys -t gw-reins C-d;tmux kill-server;systemctl daemon-reload;systemctl enable --now reins-comet;' ]] &&
+  ! grep -q 'capture-pane' "$F/ssh.log" && [[ "$(stat -c %a "$pier")" == 700 && -x "$FH/.local/bin/reins-comet-stop" ]] &&
+  grep -qxF "ExecStart=$am/bin/tmux -L gw-reins new-session -d -s gw-reins -c %h/.local/share/groundwire-reins \"./$comet/.run --http-port 8140 $comet\"" "$cu" &&
+  grep -qx 'ExecStop=%h/.local/bin/reins-comet-stop' "$cu" && [[ "$(readlink "$FH/piers/sampel")" == "$pier" ]] &&
+  grep -q "    comet     ~$comet, unit reins-comet" <<<"$out" && grep -q 'stopped in step desk' <<<"$out" && grep -q 'does not show an empty prompt' <<<"$out" &&
+  ok "comet hands a booted comet over from gw-onboard's tmux session to the reins-comet unit, without reading the screen" ||
+  no "comet hands a booted comet over from gw-onboard's tmux session to the reins-comet unit (rc $rc, log: $(cat "$F/log"), got: $out)"
+command rm -f "$F/busy" "$F/log"
+rc=0; out=$(am me@mini --port 2222) || rc=$?
+cfg=$FH/.config/reins/harness.json unit=$FH/.config/systemd/user/reins-harness.service
+((rc == 1)) && grep -q 'stopped in step harness' <<<"$out" && grep -q "the comet is booted already: ~$comet" <<<"$out" && [[ "$(stat -c %a "$pier")" == 700 ]] &&
+  grep -q 'reins-comet runs it already' <<<"$out" && ! grep -q 'warning' <<<"$out" && grep -q 'points at the pier already' <<<"$out" &&
+  [[ "$(grep '^dojo' "$F/log" | tr '\n' ';')" == 'dojo mini: |new-desk %reins;dojo mini: |mount %reins;dojo mini: |commit %reins;dojo mini: |install our %reins;' ]] &&
+  cmp -s "$here/../desk/app/reins.hoon" "$pier/reins/app/reins.hoon" && grep -q "ok: %reins runs, state-$(grep -oE '^\+\$  state-[0-9]+' "$here/../desk/app/reins.hoon" | grep -oE '[0-9]+$' | sort -n | tail -1)" <<<"$out" &&
+  [[ -f "$FH/software/personal/reins/harness/package.json" ]] && grep -qx 'npm ci --no-audit --no-fund in software/personal/reins/harness' "$F/log" &&
+  [[ "$(stat -c %a "$cfg")" == 600 && "$(jq -c . "$cfg")" == '{"pier":"~/piers/sampel","projectRoots":["~/software/personal"]}' ]] &&
+  grep -qxF "ExecStartPre=/bin/sh -c 'test -f node_modules/.package-lock.json -a -d node_modules/tsx || npm ci'" "$unit" &&
+  grep -qx "ExecStart=$am/bin/node --import tsx src/index.ts" "$unit" && grep -qx "Environment=PATH=$am/bin:/usr/local/bin:/usr/bin:/bin" "$unit" &&
+  grep -qx 'After=default.target reins-comet.service' "$unit" && grep -qx 'systemctl enable --now reins-harness' "$F/log" &&
+  [[ -z "$(find "$FH" -name '.reins-new.*')" ]] &&
+  ok "desk and harness install on a booted comet: the desk typed in and synced, the clone, npm ci, a mode-600 harness.json, the unit with the repair line" ||
+  no "desk and harness install on a booted comet (rc $rc, log: $(cat "$F/log"), got: $out)"
+grep -q 'the harness on me@mini has not reported' <<<"$out" && [[ ! -e "$F/devices-mini.json" ]] && bads='' || bads="no harness report: $out"
+# the harness reports; register stops without the yes flag and names the pokes
+jq -n --argjson p "$(sed -nE 's/^\+\+  protocol  ([0-9]+).*/\1/p' "$here/../desk/lib/reins.hoon")" '{protocol: $p, devices: [], self: {harnessVersion: {sha: "abc1234"}}}' >"$F/devices-mini.json"
+before=$(snap); rc=0; out=$(am me@mini --port 2222) || rc=$?
+((rc == 2)) && [[ -z "$bads" && "$(snap)" == "$before" ]] && grep -q '^  check     passed' <<<"$out" &&
+  grep -q 'the comet is booted already' <<<"$out" && grep -q '~/piers/sampel points at the pier already' <<<"$out" &&
+  grep -q "%reins is installed already, and is origin/master's desk" <<<"$out" && grep -q 'the repo is cloned already' <<<"$out" &&
+  grep -q 'node_modules is whole already' <<<"$out" && grep -q 'harness.json is there already (left as it is)' <<<"$out" &&
+  grep -q 'the reins-harness unit is installed already' <<<"$out" && grep -q 'reins-harness runs already' <<<"$out" &&
+  grep -q 'This step writes to the controller, ~ricsul-bilwyt (ricsul). Nothing was sent.' <<<"$out" &&
+  grep -qF ":reins &reins-admin [%allow ~$comet]" <<<"$out" && grep -qF ":reins &reins-admin [%watch-device ~$comet]" <<<"$out" &&
+  grep -qF ':reins &reins-admin [%allow ~ricsul-bilwyt]' <<<"$out" && grep -q '|hi to each of: ~tyr ~daplyd ~ricsul-bilwyt' <<<"$out" &&
+  grep -qx '    scripts/add-machine.sh me@mini --name mini --port 2222 --from register --yes-controller' <<<"$out" &&
+  grep -q 'register  NOT DONE: needs --yes-controller' <<<"$out" && ! grep -q 'stopped in step\|^== registry' <<<"$out" && ! grep -q 'ricsul\|backup\|poke' "$F/log" &&
+  ok "a second run finds every step done and changes nothing; register stops without --yes-controller and names the pokes" ||
+  no "a second run finds every step done and changes nothing; register stops without --yes-controller and names the pokes (rc $rc, $bads, got: $out)"
+
+# with the yes flag: the backup first, then the pokes in order, then both
+# sides checked; then the registry step stops for want of a registry
+: >"$F/log"; rc=0; out=$(am me@mini --port 2222 --from register --yes-controller) || rc=$?
+[[ "$(tr '\n' ';' <"$F/log")" == "backup ricsul pre-add-mini;dojo mini: |hi ~tyr;dojo mini: |hi ~daplyd;dojo mini: |hi ~ricsul-bilwyt;poke mini: [%allow ~ricsul-bilwyt];ricsul: :reins &reins-admin [%allow ~$comet];ricsul: :reins &reins-admin [%watch-device ~$comet];" ]] &&
+  ((rc == 1)) && grep -q "ok: ricsul lists ~$comet online with its health report" <<<"$out" &&
+  grep -q 'there is no fleet registry at .* yet. Run scripts/fleet-registry.sh init --write first' <<<"$out" &&
+  grep -q 'stopped in step registry' <<<"$out" && grep -q "    register  ricsul watches ~$comet" <<<"$out" &&
+  grep -qx '    scripts/add-machine.sh me@mini --name mini --port 2222 --from registry --yes-controller' <<<"$out" && [[ ! -e "$amreg" ]] &&
+  ok "register with --yes-controller backs the controller up, pokes both sides in order and checks them; registry stops without a registry file" ||
+  no "register with --yes-controller backs the controller up, pokes both sides in order and checks them (rc $rc, log: $(cat "$F/log"), got: $out)"
+# a controller that lists the comet without a health report is not a success
+: >"$F/log"; touch "$F/no-health"; command rm -f "$F/devices-ricsul.json"; rc=0; out=$(am me@mini --port 2222 --from register --yes-controller) || rc=$?
+command rm -f "$F/no-health"
+((rc == 1)) && grep -q "ricsul lists ~$comet but has no health report from it after 3 min (online true, harness up)" <<<"$out" && grep -q 'stopped in step register' <<<"$out" &&
+  ok "register fails when the controller has no health report from the new comet" ||
+  no "register fails when the controller has no health report from the new comet (rc $rc, got: $out)"
+jq '.devices[0].health = {load1: 1}' "$F/devices-ricsul.json" >"$F/d.new" && command mv "$F/d.new" "$F/devices-ricsul.json"
+
+# with a registry: register is found done, the machine is added with all
+# that was learned, and a failed state step names itself
+amreg=$work/am/fleet.json
+VERE=/bin/false HOME=$work/home REINS_FLEET=$amreg "$here/fleet-registry.sh" init --write >/dev/null
+: >"$F/log"; rc=0; out=$(am me@mini --port 2222 --from register) || rc=$?
+entry=$(jq -c '.machines[] | select(.name == "mini")' "$amreg")
+((rc == 1)) && grep -q "ricsul already watches ~$comet, and has its health report" <<<"$out" && [[ ! -s "$F/log" ]] &&
+  [[ "$entry" == "{\"name\":\"mini\",\"ship\":\"~$comet\",\"role\":\"host\",\"state\":\"active\",\"ssh\":\"me@mini\",\"port\":2222,\"pier\":\"$pier\",\"checkout\":\"$FH/software/personal/reins\",\"home\":\"$FH\",\"harness\":true,\"tmux\":{\"server\":\"gw-reins\",\"pane\":\"gw-reins\"},\"desk\":{\"via\":\"dojo\"}}" ]] &&
+  [[ "$(stat -c %a "$amreg")" == 600 ]] && grep -q 'stopped in step state' <<<"$out" && grep -q '    registry  added mini' <<<"$out" &&
+  grep -qx '    scripts/add-machine.sh me@mini --name mini --port 2222 --from state' <<<"$out" &&
+  ok "registry adds the machine with its ship, ssh, home, pier, checkout and tmux; a failed state step names itself and the resume command" ||
+  no "registry adds the machine with what was learned; a failed state step names itself (rc $rc, entry: $entry, got: $out)"
+rc=0; out=$(am me@mini --port 2222 --from registry) || rc=$?
+rc2=0; out2=$(am other@mini --port 2222 --name mini2) || rc2=$?
+grep -q "mini (~$comet) is in $amreg already" <<<"$out" && grep -q 'registry  already there' <<<"$out" &&
+  ((rc2 == 1)) && grep -q "the comet on other@mini, ~$comet, is already the fleet machine mini" <<<"$out2" &&
+  ok "a machine in the registry is found there, and its comet is refused under another name" ||
+  no "a machine in the registry is found there, and its comet is refused under another name (rc $rc $rc2, got: $out; $out2)"
+
+# ---- remove-machine.sh ------------------------------------------------------------
+bads=''
+rrefuse() { # MESSAGE ARGS...
+  local msg=$1 out rc=0; shift
+  out=$(rm_ "$@") || rc=$?
+  ((rc == 1)) && grep -qF -- "$msg" <<<"$out" || bads+="[$*: rc $rc, $out] "
+}
+: >"$F/ssh.log"; before=$(snap)
+rrefuse 'usage: remove-machine.sh NAME'
+rrefuse '--purge-pier deletes the comet for good, so it needs --purge as well' mini --purge-pier
+rrefuse 'has no machine named nobody' nobody
+rrefuse 'ricsul is the controller; this script removes hosts only' ricsul --purge
+rrefuse 'foundation is this machine' foundation
+rrefuse 'unknown option --force' mini --force
+rrefuse 'one machine only' mini beast
+out=$(rm_ mini --purge --purge-pier --dry-run) || bads+="dry run failed: $out"
+grep -q "would REMOVE THE PIER $pier" <<<"$out" && grep -q 'would run: scripts/fleet-registry.sh set-state mini retired' <<<"$out" || bads+="dry: $out"
+[[ -z "$bads" && "$(snap)" == "$before" && ! -s "$F/ssh.log" ]] && ok "remove-machine.sh refuses bad flags, the controller and this machine; its dry run changes nothing" ||
+  no "remove-machine.sh refuses bad flags, the controller and this machine; its dry run changes nothing (got: $bads)"
+
+: >"$F/log"; rc=0; out=$(rm_ mini) || rc=$?
+((rc == 0)) && [[ "$(grep '^systemctl' "$F/log" | tr '\n' ';')" == 'systemctl disable --now reins-harness;systemctl disable --now reins-comet;systemctl daemon-reload;' ]] &&
+  [[ ! -e "$unit" && ! -e "$F/units/reins-comet" && -d "$pier/.urb" && -f "$FH/software/personal/reins/harness/package.json" && -f "$cfg" ]] &&
+  [[ "$(jq -r '.machines[] | select(.name == "mini") | .state' "$amreg")" == retired ]] && grep -q 'ricsul was not written to' <<<"$out" &&
+  ! grep -q 'ricsul\|poke\|dojo' "$F/log" &&
+  ok "remove-machine.sh stops and removes the two units, keeps the pier, the checkout and the config, and retires the registry entry" ||
+  no "remove-machine.sh stops and removes the two units, keeps the pier and the checkout, retires the entry (rc $rc, log: $(cat "$F/log"), got: $out)"
+echo stray >"$FH/software/personal/reins/stray.txt"; mkdir -p "$FH/software/personal/other"
+rc=0; out=$(rm_ mini --purge) || rc=$?
+command rm -f "$FH/software/personal/reins/stray.txt"
+rc2=0; out2=$(rm_ mini --purge) || rc2=$?
+((rc == 1 && rc2 == 0)) && grep -q 'has uncommitted changes; it is left in place' <<<"$out" && grep -q 'the units\|has no unit already' <<<"$out2" &&
+  [[ ! -e "$FH/software/personal/reins" && -d "$FH/software/personal/other" && -d "$pier/.urb" && -L "$FH/piers/sampel" ]] &&
+  grep -q -- '--purge-pier removes it, for good' <<<"$out2" &&
+  ok "--purge removes a clean checkout only, and neither the pier nor another project" ||
+  no "--purge removes a clean checkout only, and neither the pier nor another project (rc $rc $rc2, got: $out; $out2)"
+rc=0; out=$(rm_ mini --purge --purge-pier) || rc=$?
+((rc == 0)) && [[ ! -e "$pier" && ! -L "$FH/piers/sampel" && -d "$FH/software/personal/other" && -f "$cfg" ]] && grep -q 'mini is retired in the registry already' <<<"$out" &&
+  ok "--purge --purge-pier removes the pier and its link, and nothing else" ||
+  no "--purge --purge-pier removes the pier and its link, and nothing else (rc $rc, got: $out)"
 
 printf 'check-ops: %d passed of %d\n' "$pass" $((pass + fail))
 ((fail == 0))

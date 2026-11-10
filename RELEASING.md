@@ -106,6 +106,8 @@ scripts/fleet-registry.sh remove mini
 
 `init` builds the registry from the tables built into `ops.sh`. An edit is checked whole before it replaces the file (a temp file in the same directory, then a rename), so a refused edit leaves the file as it was. Adding a machine to the registry does not make the controller watch it, and retiring one does not make the controller forget it: `fleet-state.sh` reports either gap until both sides agree.
 
+`scripts/add-machine.sh` sets a new machine up end to end and adds it here as its last step but one, and `scripts/remove-machine.sh` retires one. Both are described in [`docs/FLEET.md`](docs/FLEET.md).
+
 ## Commit hooks
 
 `scripts/install-hooks.sh` installs `scripts/hooks/pre-commit` into the hooks directory git uses for this repo. Worktrees share the main repo's hooks directory, so one install covers them all. The script honours a `core.hooksPath` that is already set, never sets it, and never touches the `commit-msg` hook. Rerun it after the hook changes. `--dry-run` shows where it would go.

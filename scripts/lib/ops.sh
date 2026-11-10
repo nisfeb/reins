@@ -21,7 +21,9 @@ REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 LIVE=${REINS_LIVE:-$HOME/software/personal/reins}
 DRY=${DRY:-}
 SSH_BASE=(-x -o BatchMode=yes -o ConnectTimeout=15)
-VERE=${VERE:-$(find "$HOME"/software -maxdepth 1 -name 'vere-*-linux-x86_64' 2>/dev/null | sort -V | tail -1)}
+# find fails when ~/software does not exist, and under pipefail that would
+# end the script right here: a machine without a vere just has no VERE
+VERE=${VERE:-$({ find "$HOME"/software -maxdepth 1 -name 'vere-*-linux-x86_64' 2>/dev/null || true; } | sort -V | tail -1)}
 
 # ---- the built-in tables (the fallback when there is no registry) ------------
 
@@ -214,6 +216,18 @@ fleet_rehearsal() {
   SHIP_NAME[fus]=~fus
   SHIP_TMUX[fus]="default ${REINS_FUS_TMUX:-=fleet:fus}"
   SHIP_ROLE[fus]=host SHIP_STATE[fus]=active SHIP_VIA[fus]=dojo SHIP_HOME[fus]=$HOME
+}
+
+# fleet_adhoc NAME SSH PORT [HOME [PIER [SHIP]]]: a host that is not in the
+# registry (yet), in the tables only, so on_host, the dojo helpers and the
+# ship_* reads work for it. It is not added to FLEET_ORDER: no list names
+# it. add-machine.sh fills in HOME, PIER and SHIP as it learns them. Its
+# dojo is where every comet's is: tmux -L gw-reins, target gw-reins.
+fleet_adhoc() {
+  local n=$1
+  SHIP_HOST[$n]=$2 SHIP_PORT[$n]=$3 SHIP_HOME[$n]=${4:-} SHIP_PIER[$n]=${5:-} SHIP_NAME[$n]=${6:-}
+  SHIP_TMUX[$n]="gw-reins gw-reins"
+  SHIP_ROLE[$n]=host SHIP_STATE[$n]=active SHIP_VIA[$n]=dojo
 }
 
 # fleet_machines [--harness] [--role controller|host] [--state S,S...]
@@ -478,6 +492,57 @@ dojo_wait() {
   return 2
 }
 
+# ---- backing a ship's state up before a write ----------------------------------
+
+# what a dojo prints when a commit, a reload or a line typed there failed
+FAIL_RE='gall: failed|/sys/vane/clay/hoon:<|reins-state-migration-failed|dojo: hoon expression failed|nest-fail|mint-(nice|vain|lost)|-find\.|syntax error|bail: |crud|clay: .*(fail|error)|%reins.*(crash|error)|ford: '
+
+# state_backup SHIP: the agent's whole state (/x/export) jammed by SHIP's
+# dojo and copied off the ship to ~/reins-bak/SHIP/STAMP-TAG.jam on this
+# machine, mode 600; the ship keeps no copy. The caller sets $stamp and
+# $tag. deploy-desk.sh takes one before a deploy, add-machine.sh before it
+# writes to the controller.
+state_backup() {
+  local ship=$1 pier=${SHIP_PIER[$1]} name="reins-backup-$stamp-$tag" put out i size=0 last=-1
+  put="$pier/.urb/put/$name.jam"
+  out=$HOME/reins-bak/$ship/$stamp-$tag.jam
+  local line=".$name/jam .^(@ %gx /=reins=/export/noun)"
+  if [[ -n "$DRY" ]]; then
+    say "  [dry-run] would type in the dojo: $line"
+    say "  [dry-run] would copy $put to $out (mode 600), then delete $put"
+    return 0
+  fi
+  say "  -> state backup: $line"
+  if is_mcp "$ship"; then
+    ricsul_dojo "$line" 300 | sed 's/^/     /'
+  else
+    local mark; mark=$(pane_mark "$ship")
+    dojo_send "$ship" "$line"
+    for ((i = 0; i < 300; i += 2)); do
+      if pane_since "$ship" "$mark" | grep -qE "$FAIL_RE"; then
+        pane_since "$ship" "$mark" | tail -8 | sed 's/^/     /'; die "$ship: the export failed in the dojo; nothing was written to it"
+      fi
+      on_host "$ship" test -s "$put" && break
+      sleep 2
+    done
+  fi
+  # wait for the file to stop growing
+  for ((i = 0; i < 120; i += 2)); do
+    size=$(on_host "$ship" stat -c %s "$put" 2>/dev/null || echo 0)
+    ((size > 0 && size == last)) && break
+    last=$size; sleep 2
+  done
+  ((size > 0)) || die "$ship: no state backup appeared at $put; nothing was written to it"
+  mkdir -p "$(dirname "$out")"; chmod 700 "$HOME/reins-bak" "$(dirname "$out")"
+  (umask 077; on_host_io "$ship" cat "$put" >"$out")
+  [[ "$(stat -c %s "$out")" == "$size" ]] || die "$ship: the copy $out is not $size bytes"
+  say "     state backup: $out ($size bytes)"
+  # the ship's copy holds every session log at the default umask: the
+  # off-ship copy is the backup, so the ship keeps none
+  on_host "$ship" command rm -f "$put" || warn "$ship: could not delete $put; delete it by hand"
+  ! on_host "$ship" test -e "$put" || warn "$ship: $put is still there; delete it by hand"
+}
+
 # ---- the release review (release.sh's first step) ----------------------------
 
 # what the reviewer may do: read, and look at git; nothing that writes
@@ -689,3 +754,7 @@ release_review() {
     REVIEW_STATUS="passed, $(review_counts "$rec")"
   fi
 }
+
+# REINS_OPS_FAKES: a file sourced last, so check-ops.sh can stand fakes in
+# for the reads and writes of a ship (ted, ship_*, the dojo helpers)
+if [[ -n "${REINS_OPS_FAKES:-}" ]]; then source "$REINS_OPS_FAKES"; fi

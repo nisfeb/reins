@@ -106,7 +106,6 @@ stamp=$(date +%Y%m%d-%H%M)
 want_state=$(src_state_version)
 want_proto=$(proto_desk)
 OK_RE='gall: bumped %reins'
-FAIL_RE='gall: failed|/sys/vane/clay/hoon:<|reins-state-migration-failed|dojo: hoon expression failed|nest-fail|mint-(nice|vain|lost)|-find\.|syntax error|bail: |crud|clay: .*(fail|error)|%reins.*(crash|error)|ford: '
 
 [[ -z "$(git status --porcelain -- desk)" ]] || die "desk/ has uncommitted changes; deploy a committed desk"
 say "deploying desk/ at $(git rev-parse --short HEAD) ($(git describe --tags --always)) to: ${targets[*]}"
@@ -177,47 +176,6 @@ wait_hash() { # ship old-hash seconds: wait for the desk hash to change
     sleep 3
   done
   return 1
-}
-
-state_backup() {
-  local ship=$1 pier=${SHIP_PIER[$1]} name="reins-backup-$stamp-$tag" put out i size=0 last=-1
-  put="$pier/.urb/put/$name.jam"
-  out=$HOME/reins-bak/$ship/$stamp-$tag.jam
-  local line=".$name/jam .^(@ %gx /=reins=/export/noun)"
-  if [[ -n "$DRY" ]]; then
-    say "  [dry-run] would type in the dojo: $line"
-    say "  [dry-run] would copy $put to $out (mode 600), then delete $put"
-    return 0
-  fi
-  say "  -> state backup: $line"
-  if is_mcp "$ship"; then
-    ricsul_dojo "$line" 300 | sed 's/^/     /'
-  else
-    local mark; mark=$(pane_mark "$ship")
-    dojo_send "$ship" "$line"
-    for ((i = 0; i < 300; i += 2)); do
-      if pane_since "$ship" "$mark" | grep -qE "$FAIL_RE"; then
-        pane_since "$ship" "$mark" | tail -8 | sed 's/^/     /'; die "$ship: the export failed in the dojo; nothing was deployed"
-      fi
-      on_host "$ship" test -s "$put" && break
-      sleep 2
-    done
-  fi
-  # wait for the file to stop growing
-  for ((i = 0; i < 120; i += 2)); do
-    size=$(on_host "$ship" stat -c %s "$put" 2>/dev/null || echo 0)
-    ((size > 0 && size == last)) && break
-    last=$size; sleep 2
-  done
-  ((size > 0)) || die "$ship: no state backup appeared at $put; nothing was deployed"
-  mkdir -p "$(dirname "$out")"; chmod 700 "$HOME/reins-bak" "$(dirname "$out")"
-  (umask 077; on_host_io "$ship" cat "$put" >"$out")
-  [[ "$(stat -c %s "$out")" == "$size" ]] || die "$ship: the copy $out is not $size bytes"
-  say "     state backup: $out ($size bytes)"
-  # the ship's copy holds every session log at the default umask: the
-  # off-ship copy is the backup, so the ship keeps none
-  on_host "$ship" command rm -f "$put" || warn "$ship: could not delete $put; delete it by hand"
-  ! on_host "$ship" test -e "$put" || warn "$ship: $put is still there; delete it by hand"
 }
 
 # commit_dojo SHIP EXPECT: commit in SHIP's dojo pane. EXPECT is "change" after a sync, or
