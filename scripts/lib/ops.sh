@@ -1,26 +1,41 @@
 # shellcheck shell=bash
-# ops.sh: helpers shared by release.sh, deploy-desk.sh, fleet-state.sh and
-# check-all.sh. Source it after `set -euo pipefail`; it sets REPO to the
-# checkout it lives in and never changes directory itself.
+# ops.sh: helpers shared by release.sh, deploy-desk.sh, fleet-state.sh,
+# fleet-registry.sh and check-all.sh. Source it after `set -euo pipefail`;
+# it sets REPO to the checkout it lives in and never changes directory
+# itself.
 #
-# The real ships (RELEASING.md, "Deploying the desk"):
+# The machines come from the fleet registry, ${REINS_FLEET:-
+# ~/.config/reins/fleet.json} (mode 600; scripts/fleet-registry.sh makes
+# and edits it; RELEASING.md, "The fleet registry"). Without that file the
+# built-in tables below are used, which describe the fleet as it was when
+# the registry was introduced:
 #   foundation  comet ~lodnyd on this machine, dojo in tmux -L gw-reins
 #   beast       comet ~talreg on beast (ssh -p 4141 beast), same tmux
 #   ricsul      ~ricsul-bilwyt on asimov, committed and read through its
 #               %mcp server (the cookie is staged mode 600 and shredded)
-# Reads (scries) on foundation and beast go over the pier's conn.sock as a
-# khan thread; writes to a dojo are typed into its tmux pane.
+# Reads (scries) of a ship whose desk is reached through a dojo go over the
+# pier's conn.sock as a khan thread; writes to a dojo are typed into its
+# tmux pane. One machine at most is reached through an %mcp server instead.
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 LIVE=${REINS_LIVE:-$HOME/software/personal/reins}
 DRY=${DRY:-}
-SSH_OPTS=(-x -o BatchMode=yes -o ConnectTimeout=15 -p 4141)
+SSH_BASE=(-x -o BatchMode=yes -o ConnectTimeout=15)
 VERE=${VERE:-$(find "$HOME"/software -maxdepth 1 -name 'vere-*-linux-x86_64' 2>/dev/null | sort -V | tail -1)}
 
+# ---- the built-in tables (the fallback when there is no registry) ------------
+
+# the machines, in the order they are checked and deployed
+FLEET_ORDER=(foundation beast ricsul)
 declare -A SHIP_HOST=(
   [foundation]=local
   [beast]=beast
   [ricsul]=sneagan@45.33.75.69
+)
+declare -A SHIP_PORT=(
+  [foundation]=4141
+  [beast]=4141
+  [ricsul]=4141
 )
 declare -A SHIP_PIER=(
   [foundation]=$HOME/.local/share/groundwire-reins/lodnyd-bonrev-ramhex-simsup--mintuc-malrev-nomfer-daplyd
@@ -37,19 +52,46 @@ declare -A SHIP_CHECKOUT=(
   [foundation]=$HOME/software/personal/reins
   [beast]=/home/sneagan/software/personal/reins
 )
+# nonempty for a machine that runs a harness
+declare -A SHIP_HARNESS=(
+  [foundation]=1
+  [beast]=1
+)
 # the dojo's tmux server (-L name, or default) and pane target
 declare -A SHIP_TMUX=(
   [foundation]="gw-reins gw-reins"
   [beast]="gw-reins gw-reins"
 )
-# ~fus of the fleet set `reins`: a rehearsal target for deploy-desk.sh
-# (a fake ship). REINS_FUS_PIER and REINS_FUS_TMUX point it at a clone,
-# such as ~/fleet/clones/fus-1/fus and =fleet-fus-1:fus.
-SHIP_HOST[fus]=local
-SHIP_PIER[fus]=${REINS_FUS_PIER:-$HOME/fleet/piers/fus}
-SHIP_NAME[fus]=~fus
-SHIP_TMUX[fus]="default ${REINS_FUS_TMUX:-=fleet:fus}"
+# controller (watches the hosts; deployed last, on an explicit yes) or host
+declare -A SHIP_ROLE=(
+  [foundation]=host
+  [beast]=host
+  [ricsul]=controller
+)
+# active, paused, draining or retired; a retired machine is skipped
+declare -A SHIP_STATE=(
+  [foundation]=active
+  [beast]=active
+  [ricsul]=active
+)
+# how the desk is committed and read: a dojo pane, or the ship's %mcp server
+declare -A SHIP_VIA=(
+  [foundation]=dojo
+  [beast]=dojo
+  [ricsul]=mcp
+)
+# the home directory on the machine (the source backups go there)
+declare -A SHIP_HOME=(
+  [foundation]=$HOME
+  [beast]=/home/sneagan
+  [ricsul]=/home/sneagan
+)
+# the %mcp server of the one machine reached that way: its URL, and its
+# name in ~/.claude.json (the cookie is read from that entry's headers).
+# RICSUL_MCP_URL in the environment wins over the registry's URL.
+MCP_URL_ENV=${RICSUL_MCP_URL:-}
 RICSUL_MCP_URL=${RICSUL_MCP_URL:-https://urbit.sneagan.com/mcp}
+MCP_SERVER=ricsul
 
 ME=$(basename "$0" .sh)
 say() { printf '%s\n' "$*"; }
@@ -77,11 +119,172 @@ run_cleanups() {
 }
 trap run_cleanups EXIT
 
+# ---- the fleet registry ------------------------------------------------------
+
+FLEET_FILE=${REINS_FLEET:-$HOME/.config/reins/fleet.json}
+FLEET_STATES='active paused draining retired'
+FLEET_SOURCE='built-in tables'
+
+# the registry's checks, and one line per machine with the fields split
+# by the unit separator; a first line starting with E is what is wrong
+# shellcheck disable=SC2016
+FLEET_JQ='
+  def clean: type == "string" and length > 0 and all(explode[]; . > 31 and . != 127);
+  def word: clean and (test("\\s") | not) and (startswith("-") | not);
+  def abs: clean and startswith("/");
+  def errs($i):
+    ("machine \($i + 1)" + (if type == "object" and (.name | type) == "string" then " (\(.name))" else "" end)) as $l
+    | if type != "object" then "\($l): not an object" else
+        (select((.name | word and test("^[a-z][a-z0-9-]*$")) | not) | "\($l): name must be lowercase letters, digits and dashes, starting with a letter"),
+        (select(.name == "all" or .name == "fus" or .name == "controller") | "\($l): name is reserved (all, fus, controller)"),
+        (select((.ship | word and test("^~[a-z]+(-[a-z]+)*(--[a-z]+(-[a-z]+)*)?$")) | not) | "\($l): ship must be a ship name such as ~sampel-palnet"),
+        (select((.role | IN("controller", "host")) | not) | "\($l): role must be controller or host"),
+        (select((.state | IN("active", "paused", "draining", "retired")) | not) | "\($l): state must be one of active, paused, draining, retired"),
+        (select((.ssh | word) | not) | "\($l): ssh must be local, user@host or a host alias"),
+        (select(.ssh != "local" or .port != null) | select((.port | type == "number" and . == floor and . >= 1 and . <= 65535) | not) | "\($l): port must be a number from 1 to 65535"),
+        (select((.pier | abs) | not) | "\($l): pier must be an absolute path"),
+        (select(.checkout != null and ((.checkout | abs) | not)) | "\($l): checkout must be an absolute path or null"),
+        (select(.ssh != "local" or .home != null) | select((.home | abs) | not) | "\($l): home must be an absolute path (the home directory on that machine)"),
+        (select((.harness | type) != "boolean") | "\($l): harness must be true or false"),
+        (select(.harness == true and .checkout == null) | "\($l): checkout is required for a machine that runs a harness"),
+        (select((.desk | type) != "object" or ((.desk.via | IN("dojo", "mcp")) | not)) | "\($l): desk.via must be dojo or mcp"),
+        (select((.desk | type) == "object" and .desk.via == "dojo")
+          | select((.tmux | type) != "object" or ((.tmux.server | sub("^-L\\s+"; "")? // "" | word) | not)) | "\($l): tmux.server must be default or the name of a tmux -L server"),
+        (select((.desk | type) == "object" and .desk.via == "dojo")
+          | select((.tmux | type) != "object" or ((.tmux.pane | word) | not)) | "\($l): tmux.pane must be a tmux target"),
+        (select((.desk | type) == "object" and .desk.via == "mcp")
+          | select((.desk.url | clean and test("^https://[^\\s]+$")) | not) | "\($l): desk.url must be the https URL of the %mcp server"),
+        (select((.desk | type) == "object" and .desk.via == "mcp" and .desk.server != null)
+          | select((.desk.server | clean and test("^[A-Za-z0-9_.-]+$")) | not) | "\($l): desk.server must be the name of an MCP server in ~/.claude.json")
+      end;
+  def dup(f; $what): [.[] | select(type == "object") | f | select(type == "string")]
+    | group_by(.)[] | select(length > 1) | "\($what) \(.[0]) appears \(length) times";
+  if type != "object" or (.machines | type) != "array" then "E\u001fno \"machines\" array"
+  elif (.machines | length) == 0 then "E\u001fthe \"machines\" array is empty"
+  else .machines as $m
+    | [ ($m | to_entries[] | .key as $i | .value | errs($i)),
+        ($m | dup(.name; "the name")), ($m | dup(.ship; "the ship")) ] as $e
+    | if ($e | length) > 0 then "E\u001f" + $e[0]
+      elif ([$m[] | select(.role == "controller" and .state != "retired")] | length) > 1 then "E\u001fmore than one controller that is not retired"
+      elif ([$m[] | select(.desk.via == "mcp" and .state != "retired")] | length) > 1 then "E\u001fmore than one machine reached through an %mcp server (desk.via mcp) that is not retired"
+      else $m[] | [ .name, .ship, .role, .state, .ssh, (.port // 22 | tostring), .pier, (.checkout // ""),
+          (.home // ""), (if .harness then "1" else "" end), .desk.via,
+          (if .desk.via == "dojo" then (.tmux.server | sub("^-L\\s+"; "")) else "" end),
+          (if .desk.via == "dojo" then .tmux.pane else "" end),
+          (.desk.url // ""), (.desk.server // .name) ] | join("\u001f")
+      end
+  end'
+
+# fleet_load FILE: replace the tables with the registry in FILE, or die
+# naming what is wrong with it. The file names ssh targets and paths that
+# commands are run with, so one that anyone else can read is refused.
+fleet_load() {
+  local f=$1 mode out line name ship role state ssh port pier co home harness via tserver tpane url server
+  [[ -f "$f" && -r "$f" ]] || die "fleet registry $f is not a readable file"
+  mode=$(stat -Lc %a "$f")
+  if ((8#$mode & 8#77)); then die "fleet registry $f is mode $mode, open to group or others; chmod 600 it"; fi
+  out=$(jq -r "$FLEET_JQ" "$f" 2>/dev/null) || die "fleet registry $f is not valid JSON"
+  [[ "$out" != E$'\x1f'* ]] || die "fleet registry $f: ${out#E$'\x1f'}"
+  FLEET_ORDER=() SHIP_HOST=() SHIP_PORT=() SHIP_PIER=() SHIP_NAME=() SHIP_CHECKOUT=() SHIP_HARNESS=()
+  SHIP_TMUX=() SHIP_ROLE=() SHIP_STATE=() SHIP_VIA=() SHIP_HOME=()
+  while IFS=$'\x1f' read -r name ship role state ssh port pier co home harness via tserver tpane url server; do
+    [[ -n "$name" ]] || continue
+    FLEET_ORDER+=("$name")
+    SHIP_HOST[$name]=$ssh SHIP_PORT[$name]=$port SHIP_PIER[$name]=$pier SHIP_NAME[$name]=$ship
+    SHIP_ROLE[$name]=$role SHIP_STATE[$name]=$state SHIP_VIA[$name]=$via SHIP_HOME[$name]=${home:-$HOME}
+    [[ -z "$co" ]] || SHIP_CHECKOUT[$name]=$co
+    [[ -z "$harness" ]] || SHIP_HARNESS[$name]=1
+    [[ $via != dojo ]] || SHIP_TMUX[$name]="$tserver $tpane"
+    if [[ $via == mcp && $state != retired ]]; then
+      MCP_SERVER=$server
+      RICSUL_MCP_URL=${MCP_URL_ENV:-$url}
+    fi
+  done <<<"$out"
+  FLEET_SOURCE=$f
+}
+
+# fleet_rehearsal: ~fus of the fleet set `reins`, a rehearsal target for
+# deploy-desk.sh (a fake ship), whatever the registry holds; it is not a
+# machine of the fleet, so no list names it. REINS_FUS_PIER and
+# REINS_FUS_TMUX point it at a clone, such as ~/fleet/clones/fus-1/fus and
+# =fleet-fus-1:fus.
+fleet_rehearsal() {
+  SHIP_HOST[fus]=local
+  SHIP_PIER[fus]=${REINS_FUS_PIER:-$HOME/fleet/piers/fus}
+  SHIP_NAME[fus]=~fus
+  SHIP_TMUX[fus]="default ${REINS_FUS_TMUX:-=fleet:fus}"
+  SHIP_ROLE[fus]=host SHIP_STATE[fus]=active SHIP_VIA[fus]=dojo SHIP_HOME[fus]=$HOME
+}
+
+# fleet_machines [--harness] [--role controller|host] [--state S,S...]
+# [--all]: the machines' names, one a line, in the registry's order.
+# Retired machines are left out unless --state or --all asks for them.
+fleet_machines() {
+  local harness='' role='' states=active,paused,draining s
+  while (($#)); do
+    case $1 in
+      --harness) harness=1 ;;
+      --role) role=${2:?--role needs a value}; shift ;;
+      --state) states=${2:?--state needs a value}; shift ;;
+      --all) states=${FLEET_STATES// /,} ;;
+      *) die "fleet_machines: unknown option $1" ;;
+    esac
+    shift
+  done
+  for s in "${FLEET_ORDER[@]}"; do
+    [[ ",$states," == *",${SHIP_STATE[$s]},"* ]] || continue
+    [[ -z "$role" || "${SHIP_ROLE[$s]}" == "$role" ]] || continue
+    [[ -z "$harness" || -n "${SHIP_HARNESS[$s]:-}" ]] || continue
+    printf '%s\n' "$s"
+  done
+}
+# the controller that is not retired (the registry allows one), or nothing
+fleet_controller() { fleet_machines --role controller; }
+# is_machine NAME: exit 0 when the registry has a machine of that name
+is_machine() { [[ -n "${SHIP_STATE[$1]:-}" && $1 != fus ]]; }
+# is_mcp SHIP: exit 0 when SHIP is reached through its %mcp server
+is_mcp() { [[ "${SHIP_VIA[$1]:-dojo}" == mcp ]]; }
+
+# fleet_registry_diff DEVICES-JSON: the registry's hosts against a
+# controller's /x/devices JSON, one line for each difference:
+#   unregistered SHIP        a device the controller watches, not in the registry
+#   retired NAME SHIP        watched, but retired in the registry
+#   unwatched NAME SHIP      a host of the registry the controller does not list
+# Exit 1 when the JSON is not a device list.
+fleet_registry_diff() {
+  local ships s n found
+  ships=$(jq -er 'if (.devices | type) == "array" then [.devices[].ship | strings] | join(" ") else error("no devices") end' <<<"$1" 2>/dev/null) || return 1
+  for s in $ships; do
+    found=''
+    for n in "${FLEET_ORDER[@]}"; do
+      [[ "${SHIP_NAME[$n]}" == "$s" && "${SHIP_ROLE[$n]}" == host ]] || continue
+      found=1
+      [[ "${SHIP_STATE[$n]}" != retired ]] || printf 'retired %s %s\n' "$n" "$s"
+    done
+    [[ -n "$found" ]] || printf 'unregistered %s\n' "$s"
+  done
+  for n in $(fleet_machines --role host); do
+    [[ " $ships " == *" ${SHIP_NAME[$n]} "* ]] || printf 'unwatched %s %s\n' "$n" "${SHIP_NAME[$n]}"
+  done
+}
+
+# the registry when there is one, else the built-in tables, said once (a
+# script this one runs does not say it again). REINS_FLEET_SKIP leaves the
+# built-in tables in place for a script that loads the registry itself.
+if [[ -z "${REINS_FLEET_SKIP:-}" ]]; then
+  if [[ -e "$FLEET_FILE" ]]; then fleet_load "$FLEET_FILE"
+  elif [[ -z "${REINS_FLEET_NOTED:-}" ]]; then
+    printf '%s: no fleet registry at %s: using the built-in machine tables (scripts/fleet-registry.sh init --write makes one)\n' "$ME" "$FLEET_FILE" >&2
+    export REINS_FLEET_NOTED=1
+  fi
+fi
+fleet_rehearsal
+
 # on_host SHIP CMD...: run CMD on the machine that runs SHIP's pier
 on_host() {
   local ship=$1; shift
   if [[ "${SHIP_HOST[$ship]}" == local ]]; then "$@"
-  else ssh "${SSH_OPTS[@]}" "${SHIP_HOST[$ship]}" "$(printf '%q ' "$@")" 2>&1 | { grep -v -e '^X11 forwarding' -e 'git-completion.bash' || true; }
+  else ssh "${SSH_BASE[@]}" -p "${SHIP_PORT[$ship]}" "${SHIP_HOST[$ship]}" "$(printf '%q ' "$@")" 2>&1 | { grep -v -e '^X11 forwarding' -e 'git-completion.bash' || true; }
     return "${PIPESTATUS[0]}"
   fi
 }
@@ -89,18 +292,18 @@ on_host() {
 on_host_io() {
   local ship=$1; shift
   if [[ "${SHIP_HOST[$ship]}" == local ]]; then "$@"
-  else ssh "${SSH_OPTS[@]}" "${SHIP_HOST[$ship]}" "$(printf '%q ' "$@")" 2>/dev/null
+  else ssh "${SSH_BASE[@]}" -p "${SHIP_PORT[$ship]}" "${SHIP_HOST[$ship]}" "$(printf '%q ' "$@")" 2>/dev/null
   fi
 }
 rsync_dest() { # SHIP PATH: a path on SHIP's host as rsync wants it
   if [[ "${SHIP_HOST[$1]}" == local ]]; then printf '%s' "$2"; else printf '%s:%s' "${SHIP_HOST[$1]}" "$2"; fi
 }
-rsync_ssh() { printf 'ssh %s' "${SSH_OPTS[*]}"; }
+rsync_ssh() { printf 'ssh %s -p %s' "${SSH_BASE[*]}" "${SHIP_PORT[$1]:-22}"; } # SHIP: rsync's -e for its host
 
 # ---- reading a ship ------------------------------------------------------
 
 # ted SHIP HOON: one line of strand hoon run as a khan thread over the
-# pier's conn.sock (foundation and beast); prints the product line. The
+# pier's conn.sock (a ship with a dojo); prints the product line. The
 # socket path is longer than a unix socket allows, so socat runs in .urb.
 ted() {
   local ship=$1 pier=${SHIP_PIER[$1]}
@@ -129,7 +332,7 @@ else:
 '
 }
 
-# ---- ricsul through its %mcp server ---------------------------------------
+# ---- the controller (ricsul) through its %mcp server -------------------------
 
 # ricsul_stage_cookie: stage the cookie header in a mode-600 temp file and
 # register its shred. Call it once at top level, before the first ricsul
@@ -142,8 +345,8 @@ ricsul_stage_cookie() {
   f=$(umask 077 && mktemp "${TMPDIR:-/tmp}/reins-ricsul.XXXXXX")
   cleanup_add "shred -u '$f' 2>/dev/null || command rm -f '$f'"
   # header line only; the value is never printed or put on argv
-  jq -er '.mcpServers.ricsul.headers.Cookie | select(type == "string" and length > 0) | "Cookie: " + .' \
-    "$HOME/.claude.json" >"$f" 2>/dev/null || die "no ricsul cookie in ~/.claude.json (mcpServers.ricsul.headers.Cookie)"
+  jq -er --arg s "$MCP_SERVER" '.mcpServers[$s].headers.Cookie | select(type == "string" and length > 0) | "Cookie: " + .' \
+    "$HOME/.claude.json" >"$f" 2>/dev/null || die "no ricsul cookie in ~/.claude.json (mcpServers.$MCP_SERVER.headers.Cookie)"
   chmod 600 "$f"
   RICSUL_COOKIE=$f
 }
@@ -171,32 +374,32 @@ ricsul_scry() { mcp mcp/scry-agent "$(jq -cn --arg p "$1" '{agent:"reins",path:$
 # ---- what a ship says, the same for every ship -----------------------------
 
 ship_hash() { # the %reins desk's %cz hash as @uv, or nothing
-  case $1 in
-    ricsul) ricsul_dojo '.^(@uv %cz /=reins=)' | grep -oE '^0v[0-9a-v.]+' | head -1 ;;
+  case ${SHIP_VIA[$1]:-dojo} in
+    mcp) ricsul_dojo '.^(@uv %cz /=reins=)' | grep -oE '^0v[0-9a-v.]+' | head -1 ;;
     *) ted "$1" ';<  h=@uvI  bind:m  (scry @uvI /cz/reins)  (pure:m !>((scot %uv h)))' | avow | uncord ;;
   esac
 }
 ship_rev() { # the %reins desk's revision number
-  case $1 in
-    ricsul) ricsul_dojo 'ud:.^(cass:clay %cw /=reins=)' | grep -oE '^[0-9]+' | head -1 ;;
+  case ${SHIP_VIA[$1]:-dojo} in
+    mcp) ricsul_dojo 'ud:.^(cass:clay %cw /=reins=)' | grep -oE '^[0-9]+' | head -1 ;;
     *) ted "$1" ';<  c=cass:clay  bind:m  (scry cass:clay /cw/reins)  (pure:m !>(ud.c))' | avow ;;
   esac
 }
 ship_running() { # exit 0 when %reins runs
-  case $1 in
-    ricsul) ricsul_dojo '.^(? %gu /=reins=/$)' | grep -qx '%.y' ;;
+  case ${SHIP_VIA[$1]:-dojo} in
+    mcp) ricsul_dojo '.^(? %gu /=reins=/$)' | grep -qx '%.y' ;;
     *) ted "$1" ';<  r=?  bind:m  (scry ? /gu/reins/$)  (pure:m !>(r))' | grep -q '%noun 0\]$' ;;
   esac
 }
 ship_state_version() { # the agent's state tag, through dbug's state scry
-  case $1 in
-    ricsul) ricsul_dojo ';;(@ud -:+:.^(* %gx /=reins=/dbug/state/noun))' | grep -oE '^[0-9]+' | head -1 ;;
+  case ${SHIP_VIA[$1]:-dojo} in
+    mcp) ricsul_dojo ';;(@ud -:+:.^(* %gx /=reins=/dbug/state/noun))' | grep -oE '^[0-9]+' | head -1 ;;
     *) ted "$1" ';<  v=*  bind:m  (scry * /gx/reins/dbug/state/noun)  (pure:m !>(?@(v 0 ?@(+.v 0 -.+.v))))' | avow ;;
   esac
 }
 ship_json() { # PATH (such as /sessions/json): the agent's JSON there
-  case $1 in
-    ricsul) ricsul_scry "$2" ;;
+  case ${SHIP_VIA[$1]:-dojo} in
+    mcp) ricsul_scry "$2" ;;
     *) ted "$1" ";<  j=json  bind:m  (scry json /gx/reins$2)  (pure:m !>((en:json:html j)))" | avow | uncord ;;
   esac
 }
@@ -206,8 +409,8 @@ ship_json() { # PATH (such as /sessions/json): the agent's JSON there
 ship_file_sha() {
   local p=${2%.hoon} out
   [[ "$2" == *.hoon ]] || return 1
-  case $1 in
-    ricsul) out=$(ricsul_dojo "\`@ux\`(shax .^(@ %cx /=reins=/$p/hoon))" | grep -oE '^0x[0-9a-f.]+' | head -1) ;;
+  case ${SHIP_VIA[$1]:-dojo} in
+    mcp) out=$(ricsul_dojo "\`@ux\`(shax .^(@ %cx /=reins=/$p/hoon))" | grep -oE '^0x[0-9a-f.]+' | head -1) ;;
     *) out=$(ted "$1" ";<  f=@  bind:m  (scry @ /cx/reins/$p/hoon)  (pure:m !>((scot %ux (shax f))))" | avow | uncord) ;;
   esac
   [[ "$out" == 0x* ]] || return 1
@@ -227,7 +430,7 @@ proto_client() { sed -nE 's/^const val CLIENT_PROTOCOL = ([0-9]+)L?.*/\1/p' "${1
 version_name() { sed -nE 's/^reins\.versionName=(.*)$/\1/p' "${1:-$REPO}/client/gradle.properties"; }
 version_code() { sed -nE 's/^reins\.versionCode=([0-9]+)$/\1/p' "${1:-$REPO}/client/gradle.properties"; }
 
-# ---- tmux dojo on foundation and beast ----------------------------------------
+# ---- the tmux dojo of a ship reached that way ---------------------------------
 
 tmx() {
   local ship=$1 sock; shift

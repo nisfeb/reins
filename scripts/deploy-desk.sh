@@ -3,16 +3,20 @@
 # state backup first and a check after. See RELEASING.md, "Deploying the
 # desk".
 #
-#   scripts/deploy-desk.sh [foundation|beast|ricsul|all|fus ...] [--dry-run]
-#                          [--no-state-backup] [--yes-ricsul] [--tag TAG]
+#   scripts/deploy-desk.sh [MACHINE ...|all|fus] [--dry-run]
+#                          [--no-state-backup] [--yes-CONTROLLER] [--tag TAG]
 #
+# MACHINE is a name in the fleet registry (scripts/fleet-registry.sh show),
+# such as foundation, beast or ricsul. A retired machine is refused; a
+# paused or draining one is deployed like an active one.
 # `fus` (alone) rehearses the whole procedure on ~fus of the fleet set
 # `reins`, which must be claimed by this FLEET_WHO, or on a clone of it
 # (REINS_FUS_PIER=~/fleet/clones/fus-1/fus REINS_FUS_TMUX==fleet-fus-1:fus).
-# `all` is foundation, then beast, then ricsul. ricsul is deployed only
-# with --yes-ricsul as well, and only after foundation and beast: in the
-# same run they must succeed first; named alone, their mounts must already
-# match desk/ and their agents run the newest state.
+# `all` is every machine that is not retired: the hosts in the registry's
+# order, then the controller (ricsul). The controller is deployed only with
+# its yes flag as well (--yes-ricsul, or --yes-controller), and only after
+# the hosts: those in the same run must succeed first, and the others'
+# mounts must already match desk/ and their agents run the newest state.
 #
 # For each ship, after a preflight of every target:
 #   1. state backup: the dojo line
@@ -26,8 +30,8 @@
 #      the machine that runs the pier (the app's Backups view lists these).
 #   3. sync: rsync -a --exclude=.urb desk/ <mount>/ (never --delete).
 #   4. commit: |commit %reins in the dojo's tmux pane (ricsul: the %mcp
-#      server's mcp/commit-desk). Waits for the desk hash to change, and on
-#      foundation and beast for "gall: bumped %reins" or a failure line
+#      server's mcp/commit-desk). Waits for the desk hash to change, and in
+#      a dojo for "gall: bumped %reins" or a failure line
 #      printed after the commit was typed (the pane is read from a mark,
 #      never its older lines).
 #   5. verify: the agent runs, its state version is the newest state-N in
@@ -37,38 +41,54 @@
 #   --tag TAG          backup tag (lowercase letters, digits, dashes);
 #                      default pre-v<versionName with dashes>
 #   --no-state-backup  deploy a desk that has no /x/export scry yet
-#   --yes-ricsul       required, with the target, to touch ~ricsul
+#   --yes-ricsul       required, with the target, to touch the controller
+#                      (--yes-NAME for a controller NAME; --yes-controller
+#                      for whichever it is)
 #   --dry-run          run the preflight (reads only), print every step
 set -euo pipefail
 source "$(dirname "$0")/lib/ops.sh"
 cd "$REPO"
 
-targets=() nostate='' yesricsul='' tag=''
+names=$(fleet_machines | tr '\n' ' ')
+targets=() nostate='' yes=' ' tag=''
 while (($#)); do
   case $1 in
-    foundation | beast | ricsul | fus) targets+=("$1") ;;
-    all) targets+=(foundation beast ricsul) ;;
+    fus) targets+=(fus) ;;
+    all) read -ra every <<<"$names"; targets+=("${every[@]}") ;;
     --dry-run) DRY=1 ;;
     --no-state-backup) nostate=1 ;;
-    --yes-ricsul) yesricsul=1 ;;
+    --yes-controller) yes+="controller " ;;
+    --yes-*)
+      [[ "${SHIP_ROLE[${1#--yes-}]:-}" == controller ]] || die "$1: ${1#--yes-} is not a controller in the fleet registry"
+      yes+="${1#--yes-} " ;;
     --tag) tag=${2:?--tag needs a value}; shift ;;
     -h | --help) sed -n '2,/^set -euo/{/^#/p}' "$0"; exit 0 ;;
-    *) die "unknown argument $1 (see --help)" ;;
+    -*) die "unknown argument $1 (see --help)" ;;
+    *)
+      is_machine "$1" || die "unknown argument $1: the machines are ${names}(see --help)"
+      [[ "${SHIP_STATE[$1]}" != retired ]] || die "$1 is retired in the fleet registry ($FLEET_SOURCE); a retired machine is not deployed"
+      targets+=("$1") ;;
   esac
   shift
 done
-((${#targets[@]})) || die "name a target: foundation, beast, ricsul or all (see --help)"
-# dedupe, keeping the fixed order
-ordered=()
-for s in fus foundation beast ricsul; do
-  for t in "${targets[@]}"; do [[ $t == "$s" ]] && { ordered+=("$s"); break; }; done
+((${#targets[@]})) || die "name a target: ${names// /, }or all (see --help)"
+# dedupe, in the fixed order: the hosts as the registry lists them, then
+# the controller, which also needs its yes flag
+hosts=$(fleet_machines --role host | tr '\n' ' ')
+ordered=() controller=''
+for s in fus $hosts $(fleet_controller); do
+  [[ " ${targets[*]} " == *" $s "* ]] || continue
+  if [[ "${SHIP_ROLE[$s]}" == controller ]]; then
+    if [[ "$yes" != *" $s "* && "$yes" != *" controller "* ]]; then
+      warn "$s is a target but --yes-$s was not given: $s is left out"
+      continue
+    fi
+    controller=$s
+  fi
+  ordered+=("$s")
 done
+((${#ordered[@]})) || exit 1
 targets=("${ordered[@]}")
-if [[ " ${targets[*]} " == *" ricsul "* && -z "$yesricsul" ]]; then
-  warn "ricsul is a target but --yes-ricsul was not given: ricsul is left out"
-  targets=("${targets[@]/ricsul/}"); read -ra targets <<<"${targets[*]}"
-  ((${#targets[@]})) || exit 1
-fi
 
 if [[ " ${targets[*]} " == *" fus "* ]]; then
   ((${#targets[@]} == 1)) || die "fus is a rehearsal target; deploy it on its own"
@@ -94,7 +114,7 @@ say "  desk state-$want_state, protocol $want_proto; backup tag $stamp-$tag"
 [[ -n "$DRY" ]] && say "  dry run: the preflight reads the ships; nothing is written"
 
 # staged here, at top level, so the EXIT trap shreds it (not in a subshell)
-if [[ " ${targets[*]} " == *" ricsul "* ]]; then ricsul_stage_cookie; fi
+for s in "${targets[@]}"; do if is_mcp "$s"; then ricsul_stage_cookie; fi; done
 
 declare -A BEFORE_HASH BEFORE_SESS BEFORE_STATE CHANGED PENDING HAS_EXPORT
 mount_of() { printf '%s/reins' "${SHIP_PIER[$1]}"; }
@@ -105,7 +125,7 @@ preflight() {
   m=$(mount_of "$ship")
   hr "preflight $ship (${SHIP_NAME[$ship]})"
   on_host "$ship" test -f "$m/sys.kelvin" || die "$ship: no mounted %reins desk at $m"
-  if [[ $ship != ricsul ]]; then
+  if ! is_mcp "$ship"; then
     on_host "$ship" test -S "$pier/.urb/conn.sock" || die "$ship: the pier is not running (no conn.sock)"
     tmx "$ship" has-session -t "$(ptarget "$ship")" 2>/dev/null || die "$ship: no tmux pane for its dojo ($(attach_hint "$ship"))"
     dojo_ready "$ship" || die "$ship: the dojo pane does not show an empty prompt; clear it ($(attach_hint "$ship"))"
@@ -116,7 +136,7 @@ preflight() {
   BEFORE_SESS[$ship]=$(ship_sessions "$ship" || true)
   [[ -n "${BEFORE_HASH[$ship]}" ]] || die "$ship: could not read the desk hash"
   [[ -n "${BEFORE_SESS[$ship]}" ]] || die "$ship: could not read /x/sessions"
-  CHANGED[$ship]=$(rsync -n -rci --exclude=.urb -e "$(rsync_ssh)" desk/ "$(rsync_dest "$ship" "$m/")" 2>/dev/null |
+  CHANGED[$ship]=$(rsync -n -rci --exclude=.urb -e "$(rsync_ssh "$ship")" desk/ "$(rsync_dest "$ship" "$m/")" 2>/dev/null |
     awk '$1 ~ /^[<>c]f/ {print $2}' | tr '\n' ' ')
   # files whose committed version already equals desk/'s need no commit
   # (a mount synced by a run whose commit failed differs from the desk)
@@ -137,13 +157,14 @@ preflight() {
 }
 for s in "${targets[@]}"; do preflight "$s"; done
 
-if [[ " ${targets[*]} " == *" ricsul "* && " ${targets[*]} " != *" foundation "* ]]; then
-  # ricsul alone: the comets must already run this desk
-  for s in foundation beast; do
-    d=$(rsync -n -rci --exclude=.urb -e "$(rsync_ssh)" desk/ "$(rsync_dest "$s" "$(mount_of "$s")/")" 2>/dev/null | grep -c '^[<>c]f' || true)
+if [[ -n "$controller" ]]; then
+  # a host this run does not deploy must already run this desk
+  for s in $hosts; do
+    [[ " ${targets[*]} " != *" $s "* ]] || continue
+    d=$(rsync -n -rci --exclude=.urb -e "$(rsync_ssh "$s")" desk/ "$(rsync_dest "$s" "$(mount_of "$s")/")" 2>/dev/null | grep -c '^[<>c]f' || true)
     st=$(ship_state_version "$s" || true)
     ((d == 0)) && [[ "$st" == "$want_state" ]] ||
-      die "ricsul goes after foundation and beast: $s's mount differs from desk/ in $d file(s) or runs state-${st:-?}, not state-$want_state"
+      die "$controller goes after the hosts (${hosts% }): $s's mount differs from desk/ in $d file(s) or runs state-${st:-?}, not state-$want_state"
   done
 fi
 
@@ -169,7 +190,7 @@ state_backup() {
     return 0
   fi
   say "  -> state backup: $line"
-  if [[ $ship == ricsul ]]; then
+  if is_mcp "$ship"; then
     ricsul_dojo "$line" 300 | sed 's/^/     /'
   else
     local mark; mark=$(pane_mark "$ship")
@@ -199,11 +220,11 @@ state_backup() {
   ! on_host "$ship" test -e "$put" || warn "$ship: $put is still there; delete it by hand"
 }
 
-# commit_foundation_beast SHIP EXPECT: EXPECT is "change" after a sync, or
+# commit_dojo SHIP EXPECT: commit in SHIP's dojo pane. EXPECT is "change" after a sync, or
 # "maybe" when the mount already matched desk/ (an earlier commit may have
 # failed, leaving the mount ahead of the desk): then a commit that changes
 # nothing within 45 s means the desk was committed already
-commit_foundation_beast() {
+commit_dojo() {
   local ship=$1 expect=$2 mark r h i limit=300
   if [[ -n "$DRY" ]]; then say "  [dry-run] would type |commit %reins in $ship's dojo ($(attach_hint "$ship")) and wait for 'gall: bumped %reins'"; return 0; fi
   [[ $expect == maybe ]] && limit=45
@@ -245,18 +266,20 @@ commit_foundation_beast() {
   fi
 }
 
-commit_ricsul() { # EXPECT as above
-  local expect=$1 out h
-  if [[ -n "$DRY" ]]; then say "  [dry-run] would call mcp/commit-desk {\"desk\":\"reins\"} on ricsul's %mcp server"; return 0; fi
+# commit_mcp SHIP EXPECT: commit through SHIP's %mcp server; EXPECT as above
+commit_mcp() {
+  local ship=$1 expect=$2 out h
+  if [[ -n "$DRY" ]]; then say "  [dry-run] would call mcp/commit-desk {\"desk\":\"reins\"} on $ship's %mcp server"; return 0; fi
   say "  -> mcp/commit-desk reins"
-  out=$(MCP_TIMEOUT=600 mcp mcp/commit-desk '{"desk":"reins"}') || die "ricsul: mcp/commit-desk failed"
+  out=$(MCP_TIMEOUT=600 mcp mcp/commit-desk '{"desk":"reins"}') || die "$ship: mcp/commit-desk failed"
   jq -r 'to_entries[] | "\(.key): \(.value)"' <<<"$out" 2>/dev/null | head -20 | sed 's/^/     /'
-  if grep -qE "$FAIL_RE" <<<"$out"; then die "ricsul: the commit reported a failure (above)"; fi
-  if h=$(wait_hash ricsul "${BEFORE_HASH[ricsul]}" "$([[ $expect == maybe ]] && echo 45 || echo 600)"); then
+  if grep -qE "$FAIL_RE" <<<"$out"; then die "$ship: the commit reported a failure (above)"; fi
+  if h=$(wait_hash "$ship" "${BEFORE_HASH[$ship]}" "$([[ $expect == maybe ]] && echo 45 || echo 600)"); then
     say "     committed: hash $h"
   elif [[ $expect == maybe ]]; then say "     nothing to commit: the desk was committed already"
-  else die "ricsul: the desk hash did not change after the commit"; fi
+  else die "$ship: the desk hash did not change after the commit"; fi
 }
+commit() { if is_mcp "$1"; then commit_mcp "$1" "$2"; else commit_dojo "$1" "$2"; fi; } # SHIP EXPECT
 
 verify() {
   local ship=$1 st sess pr
@@ -279,38 +302,37 @@ deploy() {
   local ship=$1 m bak
   m=$(mount_of "$ship")
   case $ship in
-    foundation) bak="$HOME/reins-bak-$stamp-$tag-$ship" ;;
     # a rehearsal backup stays out of the app's Backups view (~/reins-bak-*)
     fus) bak="$HOME/fleet/rehearsal-reins-bak-$stamp-$tag-$ship" ;;
-    *) bak="/home/sneagan/reins-bak-$stamp-$tag-$ship" ;;
+    *) bak="${SHIP_HOME[$ship]}/reins-bak-$stamp-$tag-$ship" ;;
   esac
   hr "deploy $ship (${SHIP_NAME[$ship]})"
   if [[ -z "${CHANGED[$ship]}" ]]; then
     say "  the mount already matches desk/; committing anyway, in case an earlier commit failed"
-    if [[ $ship == ricsul ]]; then commit_ricsul maybe; else commit_foundation_beast "$ship" maybe; fi
+    commit "$ship" maybe
     verify "$ship"; return 0
   fi
   if [[ -z "${PENDING[$ship]}" ]]; then
     say "  the desk already has desk/'s versions of those files; syncing the mount only"
-    act "sync desk/ into $m" rsync -a --exclude=.urb -e "$(rsync_ssh)" desk/ "$(rsync_dest "$ship" "$m/")"
-    if [[ $ship == ricsul ]]; then commit_ricsul maybe; else commit_foundation_beast "$ship" maybe; fi
+    act "sync desk/ into $m" rsync -a --exclude=.urb -e "$(rsync_ssh "$ship")" desk/ "$(rsync_dest "$ship" "$m/")"
+    commit "$ship" maybe
     verify "$ship"; return 0
   fi
   if [[ -n "${HAS_EXPORT[$ship]}" ]]; then state_backup "$ship"
   else say "  no state backup (--no-state-backup; the desk has no /x/export scry)"; fi
   act "back up the mounted desk to $bak on $ship's machine" on_host "$ship" cp -a "$m" "$bak"
-  act "sync desk/ into $m" rsync -a --exclude=.urb -e "$(rsync_ssh)" desk/ "$(rsync_dest "$ship" "$m/")"
-  extra=$(rsync -n -a --delete --exclude=.urb -e "$(rsync_ssh)" desk/ "$(rsync_dest "$ship" "$m/")" 2>/dev/null | sed -n 's/^deleting //p' | tr '\n' ' ')
+  act "sync desk/ into $m" rsync -a --exclude=.urb -e "$(rsync_ssh "$ship")" desk/ "$(rsync_dest "$ship" "$m/")"
+  extra=$(rsync -n -a --delete --exclude=.urb -e "$(rsync_ssh "$ship")" desk/ "$(rsync_dest "$ship" "$m/")" 2>/dev/null | sed -n 's/^deleting //p' | tr '\n' ' ')
   [[ -z "$extra" ]] || warn "$ship: the mount holds files desk/ does not (left there): $extra"
-  if [[ $ship == ricsul ]]; then commit_ricsul change; else commit_foundation_beast "$ship" change; fi
+  commit "$ship" change
   verify "$ship"
 }
 
 done_ok=()
 for s in "${targets[@]}"; do
-  if [[ $s == ricsul && " ${targets[*]} " == *" foundation "* ]]; then
-    for c in foundation beast; do
-      [[ " ${done_ok[*]} " == *" $c "* ]] || die "ricsul goes only after foundation and beast succeed; $c did not"
+  if [[ $s == "$controller" ]]; then
+    for c in "${targets[@]}"; do
+      [[ $c == "$s" || " ${done_ok[*]} " == *" $c "* ]] || die "$s goes only after the hosts succeed; $c did not"
     done
   fi
   deploy "$s"
