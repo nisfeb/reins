@@ -264,7 +264,9 @@ fun drainWarnings(view: DrainView?, blocker: String? = null, live: List<SessionS
     val ours = live.map { it.sid }.toSet()
     val others = s.sessions.filter { Sid(it.controller, it.key) !in ours }
     val unpushed = s.unpushed.size + s.unpushedMore
-    val dirty = s.dirty.size + s.dirtyMore
+    // the scan lists what it did not look at among the dirty rows; they belong with the unchecked
+    val (unseen, worked) = s.dirty.partition { it.why.startsWith("not scanned: ") }
+    val dirty = worked.size + s.dirtyMore
     return listOfNotNull(
         DrainWarning(
             WARN_UNPUSHED, n(unpushed, "branch has commits that are not pushed", "branches have commits that are not pushed"),
@@ -272,7 +274,7 @@ fun drainWarnings(view: DrainView?, blocker: String? = null, live: List<SessionS
         ).takeIf { unpushed > 0 },
         DrainWarning(
             WARN_DIRTY, n(dirty, "checkout has uncommitted or unmerged work", "checkouts have uncommitted or unmerged work"),
-            s.dirty.map { if (it.why.isBlank()) it.path else "${it.path}: ${it.why}" } + more(s.dirtyMore),
+            worked.map { if (it.why.isBlank()) it.path else "${it.path}: ${it.why}" } + more(s.dirtyMore),
         ).takeIf { dirty > 0 },
         DrainWarning(
             WARN_JOBS, n(s.jobs.size.toLong(), "remote job is still running", "remote jobs are still running"),
@@ -283,9 +285,9 @@ fun drainWarnings(view: DrainView?, blocker: String? = null, live: List<SessionS
             listOf("They stay on the machine; nothing can be rewound to them once it is retired."),
         ).takeIf { s.checkpoints > 0 },
         DrainWarning(
-            WARN_SKIPPED, n(s.skipped, "repo could not be checked", "repos could not be checked"),
-            listOf("What is unpushed or uncommitted in them is unknown."),
-        ).takeIf { s.skipped > 0 },
+            WARN_SKIPPED, n(maxOf(s.skipped, unseen.size.toLong()), "place could not be checked", "places could not be checked"),
+            unseen.map { "${it.path}: ${it.why.removePrefix("not scanned: ")}" } + "What is unpushed or uncommitted in them is unknown.",
+        ).takeIf { s.skipped > 0 || unseen.isNotEmpty() },
         DrainWarning(
             WARN_OTHERS, n(others.size.toLong(), "session runs there that this ship does not list", "sessions run there that this ship does not list"),
             others.map { "${it.cwd.ifBlank { it.key }} (${shortShip(it.controller)})" },

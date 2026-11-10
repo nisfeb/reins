@@ -318,7 +318,12 @@ class FleetTest {
         assertEquals("1 remote job is still running", ws[2].title)
         assertEquals(listOf("job-7 on gpu1"), ws[2].details)
         assertEquals("2 sessions have file checkpoints", ws[3].title)
-        assertEquals("1 repo could not be checked", ws[4].title)
+        assertEquals("1 place could not be checked", ws[4].title)
+        // what the scan did not look at is listed with the unchecked, not as uncommitted work
+        val unseen = scan.copy(skipped = 1, dirty = scan.dirty + DrainDirty("/p/big", "not scanned: it could not be read (EACCES)"))
+        val us = drainWarnings(DrainView(false, scan = unseen), null, live)
+        assertEquals(ws[1], us.first { it.id == WARN_DIRTY })
+        assertEquals("/p/big: it could not be read (EACCES)", us.first { it.id == WARN_SKIPPED }.details.first())
         // the one we list is in the checklist's own section; another controller's is a warning
         assertEquals("1 session runs there that this ship does not list", ws[5].title)
         assertEquals(listOf("/p/b (~mar)"), ws[5].details)
