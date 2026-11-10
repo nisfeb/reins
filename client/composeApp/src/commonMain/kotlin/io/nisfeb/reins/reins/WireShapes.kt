@@ -378,6 +378,7 @@ fun parseDeviceInfo(el: JsonElement): DeviceInfo {
         devices, parseHealth(self?.get("health")),
         o["protocol"].asLong(), parseHarnessVersion(self?.get("harnessVersion")),
         machineState(self?.get("state").asStr()),
+        hasStates = self?.get("state").asStr() != null,
     )
 }
 

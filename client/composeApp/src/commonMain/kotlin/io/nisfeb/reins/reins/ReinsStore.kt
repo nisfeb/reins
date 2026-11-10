@@ -1669,7 +1669,10 @@ class ReinsStore(
             _moveRows.value = rs.map { MoveRow(it, null) }
             rs.forEachIndexed { i, r ->
                 val set = { p: MoveProgress? -> _moveRows.update { rows -> rows.mapIndexed { j, row -> if (j == i) row.copy(state = p) else row } } }
-                set(moveOne(r, auto = true, set) ?: MoveProgress.Failed("skipped"))
+                val out = moveOne(r, auto = true, set) ?: MoveProgress.Failed("skipped")
+                // what was queued for it here goes on there, as a single move does
+                (out as? MoveProgress.Done)?.let { adoptQueue(r.sid, it.sid) }
+                set(out)
             }
         } finally { moveBusy = false }
     }

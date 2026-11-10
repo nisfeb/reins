@@ -88,6 +88,8 @@ data class DeviceInfo(
     val devices: List<Device>, val self: Health? = null,
     val protocol: Long? = null, val selfHarness: HarnessVersion? = null,
     val selfState: MachineState = MachineState.Active,
+    /** Whether this ship's desk keeps machine states at all: an older one sends none and refuses the pokes. */
+    val hasStates: Boolean = false,
 )
 
 /** An agent advertised by a harness. From `/x/inventory`. */

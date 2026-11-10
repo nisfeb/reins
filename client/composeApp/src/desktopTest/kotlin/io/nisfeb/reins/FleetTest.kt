@@ -145,10 +145,13 @@ class FleetTest {
             info.devices.map { it.state },
         )
         assertEquals(MachineState.Paused, info.selfState)
+        assertTrue(info.hasStates)
         // an older ship: no states at all
         val old = parseDeviceInfo(json("""{"devices":[{"ship":"~nec","online":true,"harness":"up"}],"self":{}}"""))
         assertEquals(MachineState.Active, old.devices.single().state)
         assertEquals(MachineState.Active, old.selfState)
+        // so pause, drain and retire are not offered: its desk would refuse them
+        assertFalse(old.hasStates)
         assertEquals(MachineState.Active, parseDeviceInfo(json("""{"devices":[]}""")).selfState)
         assertEquals(MachineState.Active, DeviceInfo(emptyList()).selfState)
     }

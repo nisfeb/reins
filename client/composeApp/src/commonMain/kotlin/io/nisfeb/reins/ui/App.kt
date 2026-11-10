@@ -537,7 +537,7 @@ private fun LoggedIn(
                 toHost = toHost, toAccount = toAccount, fresh = fresh)
             MoveDialog(
                 project = info.project, account = info.account,
-                targets = io.nisfeb.reins.reins.moveTargets(info.project, info.host, moveInto, dispatch, moveAble),
+                targets = io.nisfeb.reins.reins.moveTargets(info.project, info.host, moveInto, dispatch, moveAble).filter { it.host in moveInto },
                 progress = moveProgress,
                 onGo = { toHost, toAccount -> store.move(request(toHost, toAccount)) },
                 onConfirm = { store.confirmMove(it) },
@@ -555,9 +555,9 @@ private fun LoggedIn(
         val movable = io.nisfeb.reins.reins.movableSessions(summaries, from)
         MoveAllDialog(
             host = from, titles = movable.map { it.displayTitle() },
-            targets = io.nisfeb.reins.reins.moveTargets(null, from, moveInto, dispatch, moveAble),
+            targets = io.nisfeb.reins.reins.moveTargets(null, from, moveInto, dispatch, moveAble).filter { it.host in moveInto },
             rows = moveRows,
-            targetsFor = { project -> io.nisfeb.reins.reins.moveTargets(project, from, moveInto, dispatch, moveAble) },
+            targetsFor = { project -> io.nisfeb.reins.reins.moveTargets(project, from, moveInto, dispatch, moveAble).filter { it.host in moveInto } },
             onGo = { toHost, toAccount ->
                 store.moveAll(movable.mapNotNull { s ->
                     val info = resumeInfo(s, startInfo[s.sid]) ?: return@mapNotNull null
@@ -767,7 +767,8 @@ private fun LoggedIn(
             devices = devices,
             localAgents = inventoryByShip[ourPatp],
             selfState = selfState,
-            onMachineAction = { ship, action ->
+            // an older desk keeps no machine states and would refuse the pokes: nothing is offered
+            onMachineAction = if (deviceInfo?.hasStates != true) null else { ship, action ->
                 when (action) {
                     io.nisfeb.reins.reins.MachineAction.Pause -> store.setDeviceState(ship, io.nisfeb.reins.reins.MachineState.Paused)
                     io.nisfeb.reins.reins.MachineAction.Resume -> store.setDeviceState(ship, io.nisfeb.reins.reins.MachineState.Active)
@@ -793,7 +794,7 @@ private fun LoggedIn(
             },
             // where this machine and another can move a session, and a Claude session runs here
             moveAllOf = { ship ->
-                if (!io.nisfeb.reins.reins.canMove(ship, moveMachines, moveAble) || io.nisfeb.reins.reins.movableSessions(summaries, ship).isEmpty()) null
+                if (!io.nisfeb.reins.reins.canMove(ship, moveInto, moveAble) || io.nisfeb.reins.reins.movableSessions(summaries, ship).isEmpty()) null
                 else { { store.clearMove(); moveAllFrom = ship } }
             },
             capsOf = { ship -> io.nisfeb.reins.reins.capsLine(io.nisfeb.reins.reins.claudeCaps(inventoryByShip[ship])) },
@@ -1164,7 +1165,7 @@ private fun LoggedIn(
                     pipFor = ::pipFor,
                     restart = ::restart, rollover = ::rollover,
                     onHandoff = { handoffFor = it },
-            onMove = { store.clearMove(); moveStays = false; moveFor = it }, moveMachines = moveMachines,
+            onMove = { store.clearMove(); moveStays = false; moveFor = it }, moveMachines = moveInto,
                     // the focused pane's composer takes the cursor when the signal
                     // names it (focus moved here, or Ctrl+L); a pane merely appearing
                     // (a tab switch shows them all) must not grab it
@@ -1386,7 +1387,7 @@ private fun LoggedIn(
             pipFor = ::pipFor,
             restart = ::restart, rollover = ::rollover,
             onHandoff = { handoffFor = it },
-            onMove = { store.clearMove(); moveStays = false; moveFor = it }, moveMachines = moveMachines,
+            onMove = { store.clearMove(); moveStays = false; moveFor = it }, moveMachines = moveInto,
             onSpawn = { sid, h, t -> navigateToSession(sid, h, t, fresh = true) },
             onNavigate = { push(it) },
             onPop = { by -> pop(by) },
