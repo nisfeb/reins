@@ -509,6 +509,13 @@ private fun LoggedIn(
     val moveProgress by store.moveProgress.collectAsState()
     val moveRows by store.moveRows.collectAsState()
     val moveMachines = (listOf(ourPatp) + devices.map { it.ship }).distinct()
+    // a paused or draining machine takes no move; one can still be moved off
+    val moveInto = moveMachines.filter { m ->
+        (if (m == ourPatp) deviceInfo?.selfState else devices.firstOrNull { it.ship == m }?.state)
+            .let { it == null || it == io.nisfeb.reins.reins.MachineState.Active }
+    }
+    // asked from a drain checklist: the checklist stays up when the move is done
+    var moveStays by remember { mutableStateOf(false) }
     val moveAble: (String) -> Boolean = { io.nisfeb.reins.reins.MOVE_FEATURE in io.nisfeb.reins.reins.harnessFeatures(inventoryByShip[it]) }
     val moveAccounts = dispatch?.accounts.orEmpty().map { it.account }
     androidx.compose.runtime.LaunchedEffect(moveProgress) {
@@ -517,6 +524,7 @@ private fun LoggedIn(
         moveFor = null
         store.clearMove()
         store.adoptQueue(old.sid, done.sid)   // what was queued for it here goes on there
+        if (moveStays) { moveStays = false; store.refreshSessions(); return@LaunchedEffect }
         pop("move"); navigateToSession(done.sid, done.host, "moved @ ${shortShip(done.host)}", fresh = true)
     }
     moveFor?.let { ms ->
@@ -529,16 +537,16 @@ private fun LoggedIn(
                 toHost = toHost, toAccount = toAccount, fresh = fresh)
             MoveDialog(
                 project = info.project, account = info.account,
-                targets = io.nisfeb.reins.reins.moveTargets(info.project, info.host, moveMachines, dispatch, moveAble),
+                targets = io.nisfeb.reins.reins.moveTargets(info.project, info.host, moveInto, dispatch, moveAble),
                 progress = moveProgress,
                 onGo = { toHost, toAccount -> store.move(request(toHost, toAccount)) },
                 onConfirm = { store.confirmMove(it) },
-                onDismiss = { moveFor = null; store.clearMove() },
+                onDismiss = { moveFor = null; moveStays = false; store.clearMove() },
                 accountsOf = { ship -> claudeAccounts(inventoryByShip[ship]) },
                 knownAccounts = moveAccounts,
                 labelOf = { h, a -> accountLabel(claudeLogins(inventoryByShip[h]), a) },
                 // the transcript alone, to a machine or for a project a move cannot reach
-                onHandoff = { moveFor = null; store.clearMove(); handoffFor = ms },
+                onHandoff = { moveFor = null; moveStays = false; store.clearMove(); handoffFor = ms },
                 onFresh = { toHost, toAccount -> store.move(request(toHost, toAccount, fresh = true)) },
             )
         }
@@ -547,9 +555,9 @@ private fun LoggedIn(
         val movable = io.nisfeb.reins.reins.movableSessions(summaries, from)
         MoveAllDialog(
             host = from, titles = movable.map { it.displayTitle() },
-            targets = io.nisfeb.reins.reins.moveTargets(null, from, moveMachines, dispatch, moveAble),
+            targets = io.nisfeb.reins.reins.moveTargets(null, from, moveInto, dispatch, moveAble),
             rows = moveRows,
-            targetsFor = { project -> io.nisfeb.reins.reins.moveTargets(project, from, moveMachines, dispatch, moveAble) },
+            targetsFor = { project -> io.nisfeb.reins.reins.moveTargets(project, from, moveInto, dispatch, moveAble) },
             onGo = { toHost, toAccount ->
                 store.moveAll(movable.mapNotNull { s ->
                     val info = resumeInfo(s, startInfo[s.sid]) ?: return@mapNotNull null
@@ -715,10 +723,64 @@ private fun LoggedIn(
                 onDismiss = { reclaimShip = null; reclaimScan = null; reclaimClean = null },
             )
         }
+        // the drain checklist of a draining machine: a scan session there, then what is left
+        var drainShip by remember { mutableStateOf<String?>(null) }
+        var drainScan by remember { mutableStateOf<Sid?>(null) }
+        val selfState = deviceInfo?.selfState ?: io.nisfeb.reins.reins.MachineState.Active
+        val startDrainScan = { ship: String ->
+            drainScan = store.startSession(ship, io.nisfeb.reins.reins.DRAIN_AGENT, "", io.nisfeb.reins.reins.DRAIN_SCAN_OPTS)
+        }
+        // retired (or gone from the list): the checklist closes with it, and stays closed if the machine is added again
+        androidx.compose.runtime.LaunchedEffect(drainShip, devices) {
+            if (drainShip != null && devices.none { it.ship == drainShip }) { drainShip = null; drainScan = null }
+        }
+        devices.firstOrNull { it.ship == drainShip }?.let { device ->
+            val ship = device.ship
+            val view = drainScan?.let { io.nisfeb.reins.reins.drainView(sessions[it]) }
+            // the sessions and tasks move under the checklist: keep them fresh while it is open
+            androidx.compose.runtime.LaunchedEffect(ship) {
+                while (true) { store.refreshSessions(); store.refreshTasks(); kotlinx.coroutines.delay(5_000) }
+            }
+            // the scan's own session has ended: the list should stop counting it
+            androidx.compose.runtime.LaunchedEffect(view?.loading) { if (view?.loading == false) store.refreshSessions() }
+            DrainDialog(
+                device = device,
+                scan = view,
+                scanBlocker = io.nisfeb.reins.reins.drainScanBlocker(device, inventoryByShip[ship]),
+                sessions = io.nisfeb.reins.reins.liveSessionsOn(ship, summaries, sessions.mapValues { it.value.status }),
+                tasks = io.nisfeb.reins.reins.openTasksOn(ship, tasks.values),
+                reassignTargets = { t -> io.nisfeb.reins.reins.reassignTargets(t, ourPatp, selfState, devices) },
+                onRescan = if (io.nisfeb.reins.reins.canDrainScan(inventoryByShip[ship])) { { startDrainScan(ship) } } else null,
+                onEndSession = { s -> store.endSession(s.sid, s.host); store.refreshSessions() },
+                onReassign = { t, to -> store.reassignTask(t, to) },
+                onRetire = { store.forgetDevice(ship, force = false) },
+                onForceRetire = { store.forgetDevice(ship, force = true) },
+                onDismiss = { drainShip = null; drainScan = null },
+                // a Claude session goes to another machine with its work, where both harnesses can
+                onMoveSession = if (io.nisfeb.reins.reins.canMove(ship, moveInto + ship, moveAble)) {
+                    { s -> store.clearMove(); moveStays = true; moveFor = Screen.Session(s.sid, s.host, s.displayTitle()) }
+                } else null,
+            )
+        }
         DevicesScreen(
             ourPatp = ourPatp,
             devices = devices,
             localAgents = inventoryByShip[ourPatp],
+            selfState = selfState,
+            onMachineAction = { ship, action ->
+                when (action) {
+                    io.nisfeb.reins.reins.MachineAction.Pause -> store.setDeviceState(ship, io.nisfeb.reins.reins.MachineState.Paused)
+                    io.nisfeb.reins.reins.MachineAction.Resume -> store.setDeviceState(ship, io.nisfeb.reins.reins.MachineState.Active)
+                    io.nisfeb.reins.reins.MachineAction.Drain -> store.setDeviceState(ship, io.nisfeb.reins.reins.MachineState.Draining)
+                    io.nisfeb.reins.reins.MachineAction.Checklist -> {
+                        drainScan = null
+                        // scanned as it opens, where the machine is up and its harness can
+                        val d = devices.firstOrNull { it.ship == ship }
+                        if (d != null && io.nisfeb.reins.reins.drainScanBlocker(d, inventoryByShip[ship]) == null) startDrainScan(ship)
+                        drainShip = ship
+                    }
+                }
+            },
             freeSpaceOf = { ship ->
                 if (!io.nisfeb.reins.reins.canReclaim(inventoryByShip[ship])) null
                 else {
@@ -1102,7 +1164,7 @@ private fun LoggedIn(
                     pipFor = ::pipFor,
                     restart = ::restart, rollover = ::rollover,
                     onHandoff = { handoffFor = it },
-            onMove = { store.clearMove(); moveFor = it }, moveMachines = moveMachines,
+            onMove = { store.clearMove(); moveStays = false; moveFor = it }, moveMachines = moveMachines,
                     // the focused pane's composer takes the cursor when the signal
                     // names it (focus moved here, or Ctrl+L); a pane merely appearing
                     // (a tab switch shows them all) must not grab it
@@ -1172,7 +1234,11 @@ private fun LoggedIn(
             dispatch = dispatch,
             // the shell is offered where a machine's harness advertises it
             shellMachines = shellMachines(inventoryByShip, deviceInfo?.protocol),
-            onRefresh = { store.refreshDispatch() },
+            // a paused or draining machine is not offered, whatever an older dispatch read says
+            stateOf = { ship ->
+                io.nisfeb.reins.reins.machineStateOf(ship, ourPatp, deviceInfo?.selfState ?: io.nisfeb.reins.reins.MachineState.Active, devices)
+            },
+            onRefresh = { store.refreshDispatch(); store.refreshDevices() },
             onStart = { host, agentId, cwd, opts ->
                 val sid = store.startSession(host, agentId, cwd, opts)
                 pop("started"); navigateToSession(sid, host, "$agentId @ ${shortShip(host)}", fresh = true)
@@ -1227,10 +1293,12 @@ private fun LoggedIn(
                 devices.forEach { store.refreshInventory(it.ship) }
             }
             // the project picker and the working directory come from dispatch
-            androidx.compose.runtime.LaunchedEffect(Unit) { store.refreshDispatch() }
+            // and which tasks are held, and which machines take new ones, from the devices' states
+            androidx.compose.runtime.LaunchedEffect(Unit) { store.refreshDispatch(); store.refreshDevices(); store.refreshTasks() }
             TasksScreen(
                 tasks = tasks,
                 devices = devices,
+                selfState = deviceInfo?.selfState ?: io.nisfeb.reins.reins.MachineState.Active,
                 inventoryByShip = inventoryByShip,
                 taskHost = taskHost,
                 tasksError = tasksError,
@@ -1318,7 +1386,7 @@ private fun LoggedIn(
             pipFor = ::pipFor,
             restart = ::restart, rollover = ::rollover,
             onHandoff = { handoffFor = it },
-            onMove = { store.clearMove(); moveFor = it }, moveMachines = moveMachines,
+            onMove = { store.clearMove(); moveStays = false; moveFor = it }, moveMachines = moveMachines,
             onSpawn = { sid, h, t -> navigateToSession(sid, h, t, fresh = true) },
             onNavigate = { push(it) },
             onPop = { by -> pop(by) },

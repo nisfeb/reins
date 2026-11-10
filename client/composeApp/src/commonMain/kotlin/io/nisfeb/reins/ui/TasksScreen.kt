@@ -53,6 +53,10 @@ import io.nisfeb.reins.reins.BoardColumn
 import io.nisfeb.reins.reins.Device
 import io.nisfeb.reins.reins.Dispatch
 import io.nisfeb.reins.reins.MODELS
+import io.nisfeb.reins.reins.MachineState
+import io.nisfeb.reins.reins.heldMachineNotes
+import io.nisfeb.reins.reins.heldText
+import io.nisfeb.reins.reins.placeableMachines
 import io.nisfeb.reins.reins.SessionSummary
 import io.nisfeb.reins.reins.Sid
 import io.nisfeb.reins.reins.Task
@@ -165,8 +169,13 @@ fun TasksScreen(
     preview: (Sid) -> String? = { null },
     /** Open a session's Changes panel (sid, host); null offers none. */
     onOpenChanges: ((Sid, String) -> Unit)? = null,
+    /** This ship's own machine state (it can be paused); a device's is on its row. */
+    selfState: MachineState = MachineState.Active,
 ) = TerminalTheme {
     val deviceOptions = listOf(ourPatp) + devices.map { it.ship }
+    // a new task goes only to an active machine; the rest are named with why
+    val placeable = placeableMachines(ourPatp, selfState, devices)
+    val heldNotes = heldMachineNotes(ourPatp, selfState, devices)
     // the clock the run times count from, moving on its own
     var now by remember { mutableStateOf(clock()) }
     LaunchedEffect(liveClock) {
@@ -244,7 +253,8 @@ fun TasksScreen(
                             Act("Close", TermDim) { panel = BoardPanel.None }
                         }
                         if (panel == BoardPanel.NewTask) AddTaskForm(
-                            deviceOptions = deviceOptions,
+                            deviceOptions = placeable,
+                            heldNotes = heldNotes,
                             inventoryByShip = inventoryByShip,
                             dispatch = dispatch,
                             lastUsed = lastUsed,
@@ -435,6 +445,10 @@ private fun TaskCard(
             OneLine("${if (r.status == "done") "✓" else "✗"} ${r.status} · ${resultWhen.orEmpty()}",
                 style = MaterialTheme.typography.labelSmall, color = if (r.status == "done") TermAdd else TermRemove)
         }
+        // its machine is paused or draining: the host will not start it there
+        heldText(task.held)?.takeIf { live }?.let {
+            OneLine(it, style = MaterialTheme.typography.labelSmall, color = TermWarn, modifier = Modifier.testTag("held:${task.id}"))
+        }
         card.line?.let {
             Text(it, color = if (asks) TermWarn else TermFg, style = MaterialTheme.typography.bodySmall,
                 maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
@@ -515,6 +529,8 @@ private fun TaskHostLine(taskHost: TaskHost?, nextTickIn: String?) {
 @Composable
 private fun AddTaskForm(
     deviceOptions: List<String>,
+    /** The machines not offered, each with why ("~nec: paused"). */
+    heldNotes: List<String> = emptyList(),
     inventoryByShip: Map<String, List<AgentDesc>>,
     dispatch: Dispatch?,
     lastUsed: Map<String, Long>,
@@ -523,6 +539,8 @@ private fun AddTaskForm(
     var project by remember { mutableStateOf("") }
     var item by remember { mutableStateOf("") }
     var device by remember { mutableStateOf(deviceOptions.firstOrNull() ?: "") }
+    // the machine picked was paused meanwhile: the first one still offered
+    LaunchedEffect(deviceOptions) { if (device !in deviceOptions) device = deviceOptions.firstOrNull() ?: "" }
     var agent by remember { mutableStateOf("") }
     var model by remember { mutableStateOf("default") }
     var override by remember { mutableStateOf("") }
@@ -558,6 +576,10 @@ private fun AddTaskForm(
                 modifier = Modifier.weight(1f),
                 onSelected = { agent = it },
             )
+        }
+        if (heldNotes.isNotEmpty()) {
+            Text("not offered: ${heldNotes.joinToString(", ")}", color = TermDim, style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.testTag("heldMachines"))
         }
         SearchPicker("model", model, ::modelOptions, { model = it }, Modifier.fillMaxWidth(), maxShown = MODELS.size)
         // the working directory comes from the project's checkout; a project

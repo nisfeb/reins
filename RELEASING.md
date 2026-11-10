@@ -217,6 +217,17 @@ For each ship:
 
 The protocol numbers must match across the desk's `++protocol`, the harness's `PROTOCOL` and the client's `CLIENT_PROTOCOL`. After a protocol bump, deploy the desk, update the harnesses with Update all, and install the new client. Until all three agree, the client shows an update-needed banner naming each mismatch.
 
+### The state-17 migration
+
+The desk that adds machine states saves state-17: state-16 with one new map, each watched device's state (`active`, `paused` or `draining`). Loading an older state sets every device in its device list to `active` and changes nothing else, so nothing is paused by the upgrade. The wire protocol number does not change, and a harness needs no update for the desk to load. A deploy of this desk must check, on every ship:
+
+- The commit prints `gall: bumped %reins` and no `reins-state-migration-failed`. A state the new desk cannot read crashes the load, and gall keeps the old agent and its state.
+- The state version reads 17, such as with `-:(cue .^(@ %gx /=reins=/export/noun))` in the dojo. `deploy-desk.sh` checks this as its verify step.
+- `/x/devices` lists the same devices as before the deploy, each with `"state":"active"`, and `self` carries `"state":"active"` too.
+- The session count did not drop, and the task list and the task host are as they were.
+
+Deploy the host comets before the controller, as always. The states live on the ship the client talks to, and the task host reads its own: a task host that is not the controller does not learn of a pause set on the controller, so keep the controller as its own task host, or pause the machine on the task host too. An older client ignores the new `state`, `held` and `/x/dispatch` fields. A state-17 backup cannot be restored onto a state-16 desk, so going back to the older desk means restoring the state backup taken before the deploy.
+
 ### Restoring the agent's state
 
 A state backup puts the agent's data back as it was when the backup was taken. Restore one when a deploy has damaged the data, after deploying a desk that fixes the migration, or after going back to the backed-up desk. Sessions, devices and tasks changed since the backup are lost.

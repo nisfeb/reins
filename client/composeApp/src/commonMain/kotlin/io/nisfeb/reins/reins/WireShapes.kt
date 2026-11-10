@@ -179,6 +179,24 @@ fun adminUpdateHarness(ship: String, key: String, force: Boolean): JsonObject = 
     put("force", force)
 }
 
+/** `{"action":"set-device-state","ship","state"}`: pause, drain or resume a machine ([state] is "paused", "draining" or "active"). */
+fun adminSetDeviceState(ship: String, state: MachineState): JsonObject = buildJsonObject {
+    put("action", "set-device-state")
+    put("ship", ship)
+    put("state", state.wire)
+}
+
+/**
+ * `{"action":"forget-device","ship","force"}`: retire a machine. Without
+ * [force] the ship refuses while the machine has live sessions or open
+ * tasks; with it, it retires regardless and cancels those tasks.
+ */
+fun adminForgetDevice(ship: String, force: Boolean): JsonObject = buildJsonObject {
+    put("action", "forget-device")
+    put("ship", ship)
+    put("force", force)
+}
+
 /** `{"action":"forget-session","sid":{…}}`: clear a finished session (a v0.2.4 ship). */
 fun forgetSession(sid: Sid): JsonObject = buildJsonObject {
     put("action", "forget-session")
@@ -339,8 +357,9 @@ fun parseEvent(el: JsonElement): SessionEvent {
 fun parseDevices(el: JsonElement): List<Device> = parseDeviceInfo(el).devices
 
 /**
- * Parse `/x/devices` whole: each device with its health, and `self`, this
- * ship's own health. An older ship sends neither: nulls.
+ * Parse `/x/devices` whole: each device with its health and state, and
+ * `self`, this ship's own health and state. An older ship sends neither:
+ * nulls, and every machine active.
  */
 fun parseDeviceInfo(el: JsonElement): DeviceInfo {
     val o = el.obj() ?: return DeviceInfo(emptyList())
@@ -351,12 +370,14 @@ fun parseDeviceInfo(el: JsonElement): DeviceInfo {
             ship, d["online"].let { (it as? JsonPrimitive)?.content?.toBooleanStrictOrNull() } ?: false,
             d["harness"].asStr() ?: "unknown", parseHealth(d["health"]),
             d["protocol"].asLong(), parseHarnessVersion(d["harnessVersion"]),
+            machineState(d["state"].asStr()),
         )
     }
     val self = o["self"].obj()
     return DeviceInfo(
         devices, parseHealth(self?.get("health")),
         o["protocol"].asLong(), parseHarnessVersion(self?.get("harnessVersion")),
+        machineState(self?.get("state").asStr()),
     )
 }
 
@@ -558,7 +579,8 @@ fun parseTask(el: JsonElement?): Task? {
     val lastPrompted = o["lastPrompted"].asStr()
     val session = parseSid(o["session"])
     return Task(id, project, item, assignee, cwd, status, created, creator, lastPrompted, session,
-        o["lastRun"].asLong() ?: daToUnix(lastPrompted), parseTaskResult(o["result"]))
+        o["lastRun"].asLong() ?: daToUnix(lastPrompted), parseTaskResult(o["result"]),
+        machineState(o["held"].asStr()).takeIf { it != MachineState.Active })
 }
 
 /** A task's result: `{"status","text","at","session"}`; null when absent or malformed. */
@@ -608,18 +630,22 @@ fun parseDispatch(el: JsonElement?): Dispatch {
     val projects = (o["projects"] as? JsonArray)?.mapNotNull { p ->
         val po = p as? JsonObject ?: return@mapNotNull null
         val name = po["name"].asStr() ?: return@mapNotNull null
-        val machines = (po["machines"] as? JsonArray)?.mapNotNull { m ->
+        fun rank(mo: JsonObject): MachineRank? = MachineRank(
+            ship = mo["ship"].asStr() ?: return null,
+            path = mo["path"].asStr() ?: return null,
+            branch = mo["branch"].asStr() ?: "",
+            dirty = mo["dirty"].asBool() ?: false,
+            ahead = mo["ahead"].asLong() ?: 0, behind = mo["behind"].asLong() ?: 0,
+            reasons = strings(mo["reasons"]),
+        )
+        val machines = (po["machines"] as? JsonArray)?.mapNotNull { m -> (m as? JsonObject)?.let { rank(it) } } ?: emptyList()
+        // the machines that hold it but take no new work (paused, draining); none from an older ship
+        val held = (po["held"] as? JsonArray)?.mapNotNull { m ->
             val mo = m as? JsonObject ?: return@mapNotNull null
-            MachineRank(
-                ship = mo["ship"].asStr() ?: return@mapNotNull null,
-                path = mo["path"].asStr() ?: return@mapNotNull null,
-                branch = mo["branch"].asStr() ?: "",
-                dirty = mo["dirty"].asBool() ?: false,
-                ahead = mo["ahead"].asLong() ?: 0, behind = mo["behind"].asLong() ?: 0,
-                reasons = strings(mo["reasons"]),
-            )
+            val state = machineState(mo["state"].asStr()).takeIf { it != MachineState.Active } ?: return@mapNotNull null
+            rank(mo)?.let { HeldMachine(it, state) }
         } ?: emptyList()
-        ProjectChoice(name, machines, po["lastActivity"].asLong() ?: 0)
+        ProjectChoice(name, machines, po["lastActivity"].asLong() ?: 0, held)
     } ?: emptyList()
     val accounts = (o["accounts"] as? JsonArray)?.mapNotNull { a ->
         val ao = a as? JsonObject ?: return@mapNotNull null
