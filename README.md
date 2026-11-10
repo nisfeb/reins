@@ -162,6 +162,7 @@ Pick a project in **New Session** and reins suggests where to run it. The contro
 
 - Releasing and deploying: [`RELEASING.md`](RELEASING.md)
 - Testing: [`TESTING.md`](TESTING.md)
+- Adding and removing a fleet machine: [`docs/FLEET.md`](docs/FLEET.md)
 - Original design spec, historical: [`docs/superpowers/specs/2026-06-10-reins-design.md`](docs/superpowers/specs/2026-06-10-reins-design.md). It describes the state-2 era. The desk is now at state 15 and protocol 14.
 - Fleet dispatch spec: [`docs/superpowers/specs/2026-10-12-reins-fleet-dispatch-design.md`](docs/superpowers/specs/2026-10-12-reins-fleet-dispatch-design.md)
 - Later specs (turn images, desktop workspace, device provisioning, scheduled runs): [`docs/superpowers/specs/`](docs/superpowers/specs/)

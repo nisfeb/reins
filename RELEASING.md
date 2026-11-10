@@ -17,7 +17,10 @@ scripts/deploy-desk.sh all --yes-ricsul --dry-run             # rehearse a desk 
 scripts/deploy-desk.sh foundation beast                       # the comets
 scripts/deploy-desk.sh ricsul --yes-ricsul                    # then the controller
 scripts/fleet-state.sh                                        # what runs where
+scripts/fleet-registry.sh show                                # the machines the scripts cover
 ```
+
+The machines these scripts cover come from the fleet registry (see "The fleet registry" below), not from the scripts themselves.
 
 **release.sh** runs from a worktree on a branch, never from the live checkout. It refuses unless the worktree is clean, its HEAD fast-forwards both `origin/master` and `github/master`, the live checkout is clean, on `master`, not ahead of `origin/master` and fast-forwarded by HEAD, and the three protocol numbers agree. Then it runs these steps in order, each of which checks whether it is already done, so a run that stopped is resumed by running it again or with `--from STEP`:
 
@@ -45,19 +48,65 @@ GitHub is reached as the `nisfeb` account whatever account `gh` has active: the 
 
 `REINS_REVIEW_MODEL` picks the reviewer's model (the default is the CLI's own), and `REINS_REVIEW_TIMEOUT` its seconds. `REINS_REVIEW_CMD` replaces the bundled CLI with a command line that gets the prompt on stdin and prints the CLI's JSON output. `scripts/check-ops.sh` tests the step that way, offline.
 
-**deploy-desk.sh** takes targets `foundation`, `beast`, `ricsul` or `all`, and deploys this checkout's committed `desk/`. It reads every target first (desk hash, state version, session count, which files would change, whether the ship's desk has the `/x/export` scry) and stops before touching any if one is not ready. Then, ship by ship:
+**deploy-desk.sh** takes machine names from the fleet registry as targets (today `foundation`, `beast` and `ricsul`), or `all` for every machine that is not retired, and deploys this checkout's committed `desk/`. It reads every target first (desk hash, state version, session count, which files would change, whether the ship's desk has the `/x/export` scry) and stops before touching any if one is not ready. Then, ship by ship:
 
 1. It takes a state backup. The dojo line `.reins-backup-<stamp>-<tag>/jam .^(@ %gx /=reins=/export/noun)` writes the jammed state to `<pier>/.urb/put/`, and the script copies it to `~/reins-bak/<ship>/<stamp>-<tag>.jam` on the machine running the script, mode 600. Once the copy's size matches, it deletes the file on the ship, which holds every session log at the default umask. A desk older than the export scry cannot be backed up this way, so the script stops and says so, unless `--no-state-backup` is given.
 2. It copies the mounted desk to `~/reins-bak-<stamp>-<tag>-<ship>` on the machine that runs the pier, as before. The tag defaults to `pre-v<version>` with dashes, such as `pre-v0-2-58`, or is set with `--tag`.
 3. It syncs `desk/` into the mount with `rsync -a --exclude=.urb`, never `--delete`, and warns about files the mount has that `desk/` does not.
-4. It commits. On foundation and beast it types `|commit %reins` into the dojo's tmux pane (`tmux -L gw-reins`, target `gw-reins`), waits for the desk hash to change and, when `app/`, `lib/` or `sur/` changed, for `gall: bumped %reins` or a failure such as `gall: failed` or `reins-state-migration-failed`. It reads only pane lines printed after it typed the command, so an old line never counts. On ricsul it calls `mcp/commit-desk` on the ship's %mcp server.
+4. It commits. On a ship reached through a dojo (foundation and beast) it types `|commit %reins` into the dojo's tmux pane (the registry's `tmux` server and pane, today `tmux -L gw-reins`, target `gw-reins`), waits for the desk hash to change and, when `app/`, `lib/` or `sur/` changed, for `gall: bumped %reins` or a failure such as `gall: failed` or `reins-state-migration-failed`. It reads only pane lines printed after it typed the command, so an old line never counts. On a ship reached through its %mcp server (ricsul) it calls `mcp/commit-desk` there.
 5. It verifies that the agent runs, its state version is the newest in `desk/`, it reports `desk/`'s protocol, and its session count did not drop to zero from nonzero. A drop to zero is reported as a failure, never a success.
 
-ricsul goes last. It is deployed only when `--yes-ricsul` is given as well as the target, and only after foundation and beast: in the same run they must succeed first, and named alone ricsul needs their mounts to match `desk/` and their agents to run the newest state. ricsul is read and committed through its %mcp server (`https://urbit.sneagan.com/mcp`) with the cookie from the `ricsul` MCP server's headers in `~/.claude.json`. The script stages that cookie in a mode 600 temp file and shreds it on exit, and never prints it. Foundation and beast are read with khan threads over the pier's `conn.sock`.
+The controller (the registry's machine with role `controller`, today ricsul) goes last. It is deployed only when its yes flag is given as well as the target (`--yes-ricsul`, which is `--yes-NAME` for the controller's name, or `--yes-controller`), and only after the hosts: the hosts named in the same run must succeed first, and every host the run does not deploy needs its mount to match `desk/` and its agent to run the newest state. The hosts go in the registry's order. A retired machine is refused as a target and left out of `all`; a paused or draining one is deployed like an active one. ricsul is read and committed through its %mcp server (the registry's `desk.url`, today `https://urbit.sneagan.com/mcp`) with the cookie from that MCP server's headers in `~/.claude.json` (the registry's `desk.server`, today `ricsul`). The script stages that cookie in a mode 600 temp file and shreds it on exit, and never prints it. Ships with a dojo are read with khan threads over the pier's `conn.sock`.
 
 `scripts/deploy-desk.sh fus` rehearses the whole procedure on the fake ship `~fus` of the fleet set `reins`, which must be claimed by your `FLEET_WHO`. Its source backup goes to `~/fleet/rehearsal-reins-bak-*`, out of the app's Backups view.
 
-**fleet-state.sh** reads, and changes nothing. For foundation and beast it compares the commit the running harness reported when it started (the ship keeps it in `/x/devices` as `self.harnessVersion.sha`) with the checkout's HEAD and `origin/master`, and shows the harness process's start time; a running commit that is not HEAD means a restart is pending. For each of lodnyd, talreg and ricsul it shows the desk's revision and hash, whether the agent runs, its state version and protocol against `origin/master`'s desk, and whether the mount matches `origin/master`'s `desk/`. It exits nonzero when anything is stale.
+**fleet-state.sh** reads, and changes nothing. It covers every machine of the registry that is not retired. For each machine that runs a harness (today foundation and beast) it compares the commit the running harness reported when it started (the ship keeps it in `/x/devices` as `self.harnessVersion.sha`) with the checkout's HEAD and `origin/master`, and shows the harness process's start time; a running commit that is not HEAD means a restart is pending. For each ship (today lodnyd, talreg and ricsul) it shows the desk's revision and hash, whether the agent runs, its state version and protocol against `origin/master`'s desk, and whether the mount matches `origin/master`'s `desk/`. Its last section, `registry`, compares the registry's hosts with the device list the controller reports in `/x/devices`: a device the controller watches that the registry lacks, a host of the registry the controller does not list, or a machine still watched after it was retired in the registry is a STALE line that names the fix. It exits nonzero when anything is stale.
+
+### The fleet registry
+
+The registry is `~/.config/reins/fleet.json` on foundation, mode 600, or the file `REINS_FLEET` names. `scripts/lib/ops.sh` loads it for every script, checks it, and dies naming the machine and the field when something is wrong. It refuses a registry that group or others can read or write, since the file holds the ssh targets and paths the scripts run commands with. When the file does not exist the scripts use the tables built into `ops.sh` (foundation, beast and ricsul as they were when the registry was introduced) and say so once on stderr.
+
+```json
+{"machines": [
+  {"name": "beast", "ship": "~talreg-...", "role": "host", "state": "active",
+   "ssh": "beast", "port": 4141, "home": "/home/sneagan",
+   "pier": "/home/sneagan/.local/share/groundwire-reins/talreg-...",
+   "checkout": "/home/sneagan/software/personal/reins", "harness": true,
+   "tmux": {"server": "gw-reins", "pane": "gw-reins"}, "desk": {"via": "dojo"}}
+]}
+```
+
+| Field | What it holds |
+| --- | --- |
+| `name` | What the scripts call the machine: lowercase letters, digits and dashes, unique. `all`, `fus` and `controller` are reserved. |
+| `ship` | The ship's name, unique. |
+| `role` | `host`, or `controller` for the ship that watches the hosts. One controller at most is not retired. |
+| `state` | `active`, `paused`, `draining` or `retired`. Every script skips a retired machine. A paused or draining one is still checked and deployed. |
+| `ssh`, `port` | `local` for the machine the scripts run on, else an ssh target (`user@host` or a host alias) and its port. |
+| `home` | The home directory on that machine, where the source backups (`reins-bak-*`) go. Needed unless `ssh` is `local`. |
+| `pier` | The pier's absolute path. The mounted desk is `<pier>/reins`. |
+| `checkout`, `harness` | The harness checkout's absolute path, or `null`, and whether the machine runs a harness. `fleet-state.sh` checks the harness only where `harness` is true. |
+| `tmux` | For `desk.via` `dojo`: the dojo's tmux `server` (`default`, or the name given to `tmux -L`) and `pane` target. |
+| `desk` | `{"via": "dojo"}` for a ship committed in a dojo pane and read over `conn.sock`. `{"via": "mcp", "url": "https://...", "server": "NAME"}` for a ship committed and read through its %mcp server, where `server` is the MCP server's name in `~/.claude.json` (default: the machine's name). One machine at most is reached this way. |
+
+The order of the entries is the order the scripts check and deploy the hosts in. The rehearsal target `fus` is not a registry machine. It stays built into `ops.sh` and takes its pier and pane from `REINS_FUS_PIER` and `REINS_FUS_TMUX`.
+
+`scripts/fleet-registry.sh` makes and edits the file. It changes that one local file and nothing else.
+
+```sh
+scripts/fleet-registry.sh init                    # today's fleet as a registry, on stdout
+scripts/fleet-registry.sh init --write            # write it, mode 600 (--force to replace one)
+scripts/fleet-registry.sh show                    # a table of the machines
+scripts/fleet-registry.sh check                   # validate the file
+scripts/fleet-registry.sh add mini --ship ~sampel-palnet --ssh me@mini --port 22 \
+  --home /home/me --pier /home/me/piers/sampel-palnet --checkout /home/me/reins
+scripts/fleet-registry.sh set-state mini draining
+scripts/fleet-registry.sh remove mini
+```
+
+`init` builds the registry from the tables built into `ops.sh`. An edit is checked whole before it replaces the file (a temp file in the same directory, then a rename), so a refused edit leaves the file as it was. Adding a machine to the registry does not make the controller watch it, and retiring one does not make the controller forget it: `fleet-state.sh` reports either gap until both sides agree.
+
+`scripts/add-machine.sh` sets a new machine up end to end and adds it here as its last step but one, and `scripts/remove-machine.sh` retires one. Both are described in [`docs/FLEET.md`](docs/FLEET.md).
 
 ## Commit hooks
 

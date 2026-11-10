@@ -42,7 +42,7 @@ done
 [[ -S "$hst/.urb/dev/reins/reins.sock" ]] || die "no %reins lick socket on $hst (scripts/fleet-deploy.sh $hst)"
 [[ -d harness/node_modules ]] || die "no harness/node_modules (cd harness && npm ci)"
 export JAVA_HOME=${JAVA_HOME:-$HOME/jdk-install/jdk-25}
-VERE=${VERE:-$(find "$HOME"/software -maxdepth 1 -name 'vere-*-linux-x86_64' | sort -V | tail -1)}
+VERE=${VERE:-$({ find "$HOME"/software -maxdepth 1 -name 'vere-*-linux-x86_64' 2>/dev/null || true; } | sort -V | tail -1)}
 
 ted() { # pier, strand hoon on one line: print the product line
   printf '%s\n' "[0 %fyrd [%base %khan-eval %noun [%ted-eval '=/  m  (strand ,vase)  $2']]]" |

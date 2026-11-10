@@ -405,6 +405,13 @@ private fun MachinesPanel(
             ) { Text("Add") }
         }
     }
+    // a machine that has no ship yet: the script that sets one up, and a watch for it
+    var addingMachine by remember { mutableStateOf(false) }
+    TextButton(
+        onClick = { addingMachine = true },
+        modifier = Modifier.padding(horizontal = 8.dp).testTag("addMachine"),
+    ) { Text("Add machine") }
+    if (addingMachine) AddMachineDialog(devices) { addingMachine = false }
     HorizontalDivider()
 
     LazyColumn(modifier = Modifier.fillMaxSize()) {
@@ -432,8 +439,8 @@ private fun MachinesPanel(
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 24.dp)) {
                 Text("No other machines yet", style = MaterialTheme.typography.titleSmall)
                 Text(
-                    "Add one by its ship name above. The ship needs the %reins desk and its harness running, " +
-                        "and must allow this ship.",
+                    "Add machine sets up a new one with one command. A ship that already runs the %reins desk and " +
+                        "its harness, and allows this ship, can be added by its name above.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 4.dp),
