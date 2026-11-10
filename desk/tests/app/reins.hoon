@@ -7403,8 +7403,11 @@
   ;<  ~  bind:m  (ex-equal !>(&) !>((pokes-nec c1)))
   ;<  *  bind:m  (set-dev ~nec %draining)
   ;<  ~  bind:m  (ex-fail (start-on ~nec ~.echo))
-  ;<  ~  bind:m  (ex-fail (start-on ~nec ~.shell))
+  ;<  ~  bind:m  (ex-fail (start-on ~nec ~.claude-code))
   ;<  ~  bind:m  (ex-fail (start-on ~nec ~.handoff-move-import))
+  ::  a shell still starts: it is how what the drain check found is pushed
+  ;<  c0=(list card)  bind:m  (start-on ~nec ~.shell)
+  ;<  ~  bind:m  (ex-equal !>(&) !>((pokes-nec c0)))
   ;<  c2=(list card)  bind:m  (start-on ~nec ~.drain-scan)
   ;<  ~  bind:m  (ex-equal !>(&) !>((pokes-nec c2)))
   ;<  c3=(list card)  bind:m  (start-on ~nec ~.reclaim)
