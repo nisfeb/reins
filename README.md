@@ -158,6 +158,16 @@ The task host owns a list of action items. Each has a **project**, an **item**, 
 
 Pick a project in **New Session** and reins suggests where to run it. The controller ship merges the reports that each machine's harness sends. Those hold free cores, load, memory and disk for the machines, and the usage windows of each Claude account. Machines that hold the project are ranked by free resources, with a clean and current checkout ahead of a dirty or behind one. Accounts are ranked by the usage they have left, and an account that is rate limited or has stale data sorts last. The top machine and account are preselected and you can change either. Hermes (OpenRouter) is a costly option that asks for a confirmation and respects a daily cap. When the project has a hoon-development fleet set, the harness claims and resets it for the session and releases it after. Setup is in [`harness/README.md`](harness/README.md).
 
+## Pausing and retiring machines
+
+Each machine on the controller is active, paused or draining. Set it from the Machines screen, or with the admin poke `{"action":"set-device-state","ship":"~ship","state":"paused"}` (mark `reins-admin`).
+
+- **Paused.** No new session or task run starts there: New Session and the task form stop offering it, the task host starts no new session for a task assigned to it (the task stays open and its card says it is held), and a schedule or feature request for it waits. Sessions that already run carry on, a task whose session runs there keeps being nudged, and Update all still includes the machine. Resume puts it back.
+- **Draining.** Paused, and the app shows a checklist for the machine: the sessions still live there, each with End; the open tasks assigned there, each with Reassign; and what would be left behind, from the harness's read-only drain check (branches with unpushed commits, checkouts with uncommitted or unmerged work, running remote jobs, file checkpoints of live sessions), as warnings to tick.
+- **Retired.** Retire is offered once the first two lists are empty and every warning is ticked. The controller stops watching the machine, disallows it, drops its reports and forgets its mirrors of the machine's sessions, and the machine leaves the device list. The poke is `{"action":"forget-device","ship":"~ship","force":false}`, which the ship refuses while a session there is not finished or a task for it is open. Force retire, for a machine that is offline, skips the checklist and cancels the machine's open tasks. Nothing is deleted on the retired machine itself, and adding it again starts it active.
+
+The states are kept on the controller. The task host follows its own, so the rule for tasks holds when the controller is the task host.
+
 ## Docs
 
 - Releasing and deploying: [`RELEASING.md`](RELEASING.md)
