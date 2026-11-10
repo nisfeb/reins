@@ -146,6 +146,8 @@ fun DevicesScreen(
     harnessNotesOf: (String) -> List<String> = { emptyList() },
     /** Opens Free up space for a machine; null where its harness does not offer it (no button). */
     freeSpaceOf: (String) -> (() -> Unit)? = { null },
+    /** Moves every Claude session running on a machine to another; null where that cannot be offered. */
+    moveAllOf: (String) -> (() -> Unit)? = { null },
 ) {
     var newShip by remember { mutableStateOf("") }
     var tab by remember { mutableStateOf(0) }
@@ -185,7 +187,7 @@ fun DevicesScreen(
                 newShip = newShip, onNewShip = { newShip = it }, onAddDevice = { onAddDevice(it); newShip = "" },
                 onSelectDevice = onSelectDevice, selfHealth = selfHealth, history = history,
                 selfHarness = selfHarness, versionLine = versionLine, capsOf = capsOf, alertsOf = alertsOf, harnessNotesOf = harnessNotesOf,
-                freeSpaceOf = freeSpaceOf,
+                freeSpaceOf = freeSpaceOf, moveAllOf = moveAllOf,
             )
         }
         return
@@ -330,7 +332,7 @@ fun DevicesScreen(
                     newShip = newShip, onNewShip = { newShip = it }, onAddDevice = { onAddDevice(it); newShip = "" },
                     onSelectDevice = onSelectDevice, selfHealth = selfHealth, history = history,
                     selfHarness = selfHarness, versionLine = versionLine, capsOf = capsOf, alertsOf = alertsOf, harnessNotesOf = harnessNotesOf,
-                freeSpaceOf = freeSpaceOf,
+                freeSpaceOf = freeSpaceOf, moveAllOf = moveAllOf,
                 )
                 return@Column
             }
@@ -347,7 +349,7 @@ fun DevicesScreen(
                 newShip = newShip, onNewShip = { newShip = it }, onAddDevice = { onAddDevice(it); newShip = "" },
                 onSelectDevice = onSelectDevice, selfHealth = selfHealth, history = history,
                 selfHarness = selfHarness, versionLine = versionLine, capsOf = capsOf, alertsOf = alertsOf, harnessNotesOf = harnessNotesOf,
-                freeSpaceOf = freeSpaceOf,
+                freeSpaceOf = freeSpaceOf, moveAllOf = moveAllOf,
             )
         }
     }
@@ -375,6 +377,8 @@ private fun MachinesPanel(
     alertsOf: (String) -> List<HealthAlert>,
     harnessNotesOf: (String) -> List<String> = { emptyList() },
     freeSpaceOf: (String) -> (() -> Unit)? = { null },
+    /** Moves every Claude session running on a machine to another; null where that cannot be offered. */
+    moveAllOf: (String) -> (() -> Unit)? = { null },
 ) {
     versionLine?.let {
         Text(
@@ -426,13 +430,13 @@ private fun MachinesPanel(
                 caps = capsOf(ourPatp),
                 alerts = alertsOf(ourPatp),
                 notes = harnessNotesOf(ourPatp),
-                onFreeSpace = freeSpaceOf(ourPatp),
+                onFreeSpace = freeSpaceOf(ourPatp), onMoveAll = moveAllOf(ourPatp),
                 onClick = { onSelectDevice(ourPatp) },
             )
         }
         items(devices, key = { it.ship }) { d ->
             DeviceRow(d, history[d.ship].orEmpty(), caps = capsOf(d.ship), alerts = alertsOf(d.ship),
-                notes = harnessNotesOf(d.ship), onFreeSpace = freeSpaceOf(d.ship), onClick = { onSelectDevice(d.ship) })
+                notes = harnessNotesOf(d.ship), onFreeSpace = freeSpaceOf(d.ship), onMoveAll = moveAllOf(d.ship), onClick = { onSelectDevice(d.ship) })
         }
         // none in the cluster yet: say so, and how to add one, rather than a blank list
         if (devices.isEmpty()) item {
@@ -453,27 +457,27 @@ private fun MachinesPanel(
 @Composable
 private fun LocalDeviceRow(
     ourPatp: String, agents: List<AgentDesc>?, health: Health?, history: List<Sample>, version: HarnessVersion?, caps: String?,
-    alerts: List<HealthAlert> = emptyList(), notes: List<String> = emptyList(), onFreeSpace: (() -> Unit)? = null, onClick: () -> Unit,
+    alerts: List<HealthAlert> = emptyList(), notes: List<String> = emptyList(), onFreeSpace: (() -> Unit)? = null, onMoveAll: (() -> Unit)? = null, onClick: () -> Unit,
 ) {
     val harness = if (agents != null) "up" else "unknown"
     MachineCard(
         ship = ourPatp, detail = "this machine", harness = harness, health = health, version = version,
         history = history,
         status = healthStatus(true, harness, health, System.currentTimeMillis() / 1000),
-        onClick = onClick, caps = caps, alerts = alerts, notes = notes, onFreeSpace = onFreeSpace,
+        onClick = onClick, caps = caps, alerts = alerts, notes = notes, onFreeSpace = onFreeSpace, onMoveAll = onMoveAll,
     )
 }
 
 @Composable
 private fun DeviceRow(
     device: Device, history: List<Sample>, caps: String? = null, alerts: List<HealthAlert> = emptyList(),
-    notes: List<String> = emptyList(), onFreeSpace: (() -> Unit)? = null, onClick: () -> Unit,
+    notes: List<String> = emptyList(), onFreeSpace: (() -> Unit)? = null, onMoveAll: (() -> Unit)? = null, onClick: () -> Unit,
 ) {
     MachineCard(
         ship = device.ship, detail = null, harness = device.harness, health = device.health,
         version = device.harnessVersion, history = history,
         status = healthStatus(device.online, device.harness, device.health, System.currentTimeMillis() / 1000),
-        onClick = onClick, caps = caps, alerts = alerts, notes = notes, onFreeSpace = onFreeSpace,
+        onClick = onClick, caps = caps, alerts = alerts, notes = notes, onFreeSpace = onFreeSpace, onMoveAll = onMoveAll,
     )
 }
 
@@ -487,6 +491,7 @@ private fun MachineCard(
     alerts: List<HealthAlert> = emptyList(),
     notes: List<String> = emptyList(),
     onFreeSpace: (() -> Unit)? = null,
+    onMoveAll: (() -> Unit)? = null,
 ) {
     Card(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
@@ -556,6 +561,10 @@ private fun MachineCard(
             // only where the machine's harness lists the reclaim agent
             onFreeSpace?.let {
                 TextButton(onClick = it, modifier = Modifier.padding(start = 12.dp).testTag("freeSpace:$ship")) { Text("Free up space") }
+            }
+            // only where this machine and another can move a session, and one runs here
+            onMoveAll?.let {
+                TextButton(onClick = it, modifier = Modifier.padding(start = 12.dp).testTag("moveAll:$ship")) { Text("Move all sessions to…") }
             }
         }
     }

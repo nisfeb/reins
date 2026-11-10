@@ -1158,6 +1158,214 @@ class ReinsStoreTest {
         store.dispose()
     }
 
+    // -- session move --
+
+    private val moveReq = io.nisfeb.reins.reins.MoveRequest(sid, "~bus", "/w/a/p", "claude1", "personal/p", "opus", "plan",
+        toHost = "~nec", toAccount = "claude2", claudeSession = "cs-1")
+    private fun raw(s: String) = SessionEvent.Output(OutputContent.Raw(s))
+    private val preflightOut = raw("""{"movePreflight":{"cwd":"/w/a/p","claudeSession":"cs-1","account":"claude1","live":true,"fresh":false,"remote":"/r.git","branch":"master","head":"h","dirty":true,"push":false,"ahead":0,"untracked":{"count":1,"first":["notes.txt"]},"transcript":{"bytes":6,"files":1}}}""")
+    private val carriedOut = raw("""{"moveCarried":{"work":{"url":"/r.git","branch":"master","head":"h","tree":"t","root":"personal","rel":"p","prefix":"","key":"0v3.abcde.fghij","temp":{"branch":"reins/move/0v3abcdefghij","commit":"c"}},"pushed":false}}""")
+    private fun turnsTo(feed: HandoffFeedBase, host: String) =
+        feed.sent.filter { it.first == host && it.second["action"]?.toString() == "\"send-turn\"" }.map { it.second["text"].toString().trim('"') }
+    private fun actions(feed: HandoffFeedBase, action: String) = feed.sent.filter { it.second["action"]?.toString() == "\"$action\"" }
+
+    /** A move up to the export's transcript header: the look confirmed, the work carried. */
+    private suspend fun kotlinx.coroutines.test.TestScope.movedToTranscript(feed: HandoffFeedBase, store: ReinsStore, n: Int, window: Int): Sid {
+        store.move(moveReq)
+        runCurrent()
+        val ex = feed.sidOf(feed.started("handoff-move-export")!!.second)
+        feed.feed.emit(SessionUpdate(ex, 0, SessionEvent.Status("running", "ready to move")))
+        feed.feed.emit(SessionUpdate(ex, 1, preflightOut))
+        runCurrent()
+        store.confirmMove(true)
+        runCurrent()
+        feed.feed.emit(SessionUpdate(ex, 2, carriedOut))
+        feed.feed.emit(SessionUpdate(ex, 3, raw("""{"moveTranscript":{"n":$n,"sha256":"abc","bytes":6,"window":$window,"claudeSession":"cs-1","srcCwd":"/w/a/p"}}""")))
+        runCurrent()
+        return ex
+    }
+
+    @Test
+    fun aMoveLooksConfirmsCarriesAndEndsTheSourceOnlyOnceTheTargetIsUp() = runTest {
+        val feed = HandoffFeed()
+        val store = newStore(feed)
+        store.move(moveReq)
+        runCurrent()
+        val (h1, export) = feed.started("handoff-move-export")!!
+        assertEquals("~bus", h1)
+        assertEquals("""{"of":{"controller":"~zod","key":"0v3.abcde.fghij"},"cwd":"/w/a/p","account":"claude1","claudeSession":"cs-1"}""", opts(export).toString())
+        val ex = feed.sidOf(export)
+        feed.feed.emit(SessionUpdate(ex, 0, preflightOut))
+        runCurrent()
+        // the look waits for the user: nothing is pushed yet
+        val look = store.moveProgress.value as io.nisfeb.reins.reins.MoveProgress.Confirm
+        assertEquals(listOf("notes.txt"), look.preflight.untrackedFirst)
+        assertEquals(emptyList(), turnsTo(feed, "~bus"))
+        store.confirmMove(true)
+        runCurrent()
+        assertEquals(listOf("go"), turnsTo(feed, "~bus"))
+        feed.feed.emit(SessionUpdate(ex, 1, carriedOut))
+        feed.feed.emit(SessionUpdate(ex, 2, raw("""{"moveTranscript":{"n":2,"sha256":"abc","bytes":6,"window":1,"claudeSession":"cs-1","srcCwd":"/w/a/p"}}""")))
+        feed.feed.emit(SessionUpdate(ex, 3, raw("""{"handoffChunk":{"i":0,"n":2,"data":"AAA"}}""")))
+        runCurrent()
+        val (h2, import) = feed.started("handoff-move-import")!!
+        assertEquals("~nec", h2)
+        assertEquals("claude2", opts(import)["account"].toString().trim('"'))
+        assertEquals("""{"url":"/r.git","branch":"master","head":"h","tree":"t","root":"personal","rel":"p","prefix":"","key":"0v3.abcde.fghij","temp":{"branch":"reins/move/0v3abcdefghij","commit":"c"}}""", opts(import)["work"].toString())
+        val im = feed.sidOf(import)
+        // no chunk goes before the project is ready there
+        assertEquals(emptyList(), turnsTo(feed, "~nec"))
+        feed.feed.emit(SessionUpdate(im, 0, raw("""{"movePrepared":{"cwd":"/home/n/p-move-3abcdefg","top":"/home/n/p","how":"worktree","branch":"move/3abcdefg","restored":true,"note":"in a new worktree"}}""")))
+        runCurrent()
+        // the first chunk goes on, is dropped from the log here, and the next window is asked for
+        assertEquals(listOf("AAA"), turnsTo(feed, "~nec"))
+        assertEquals(listOf("go", "more"), turnsTo(feed, "~bus"))
+        assertTrue(store.sessions.value[ex]!!.log.none { (_, e) -> ((e as? SessionEvent.Output)?.content as? OutputContent.Raw)?.json?.contains("AAA") == true })
+        feed.feed.emit(SessionUpdate(ex, 4, raw("""{"handoffChunk":{"i":1,"n":2,"data":"BBB"}}""")))
+        runCurrent()
+        assertEquals(listOf("AAA", "BBB"), turnsTo(feed, "~nec"))
+        assertNull(feed.started("claude-code"))
+        feed.feed.emit(SessionUpdate(im, 1, SessionEvent.Status("done", "wrote 1 files")))
+        runCurrent()
+        val (h3, start) = feed.started("claude-code")!!
+        assertEquals("~nec", h3)
+        assertEquals("\"/home/n/p-move-3abcdefg\"", start["cwd"].toString())
+        val o = opts(start)
+        assertEquals(listOf("\"cs-1\"", "\"claude2\"", "true"), listOf(o["resume"].toString(), o["account"].toString(), o["sayReady"].toString()))
+        assertTrue("moved from ~bus/claude1: in a new worktree" in o["note"].toString())
+        assertTrue("/w/a/p is now at /home/n/p-move-3abcdefg" in o["preamble"].toString())
+        val new = feed.sidOf(start)
+        // started is not up: the source is not told yet
+        feed.feed.emit(SessionUpdate(new, 0, SessionEvent.Status("running", "")))
+        runCurrent()
+        assertEquals(listOf("go", "more"), turnsTo(feed, "~bus"))
+        feed.feed.emit(SessionUpdate(new, 1, SessionEvent.Status("running", "ready")))
+        runCurrent()
+        assertEquals(listOf("go", "more", "done"), turnsTo(feed, "~bus"))
+        feed.feed.emit(SessionUpdate(ex, 5, SessionEvent.Status("done", "moved; the session here is closed")))
+        runCurrent()
+        assertEquals(io.nisfeb.reins.reins.MoveProgress.Done(new, "~nec", "in a new worktree"), store.moveProgress.value)
+        // the session that came up is never ended, and both helpers are cleared
+        assertEquals(emptyList(), actions(feed, "end-session").filter { feed.sidOf(it.second) == new })
+        assertEquals(2, actions(feed, "forget-session").size)
+        store.dispose()
+    }
+
+    @Test
+    fun aMoveTheUserStopsAtTheLookPushesNothing() = runTest {
+        val feed = HandoffFeed()
+        val store = newStore(feed)
+        store.move(moveReq)
+        runCurrent()
+        val ex = feed.sidOf(feed.started("handoff-move-export")!!.second)
+        feed.feed.emit(SessionUpdate(ex, 0, preflightOut))
+        runCurrent()
+        store.confirmMove(false)
+        runCurrent()
+        assertEquals(listOf("abort"), turnsTo(feed, "~bus"))
+        feed.feed.emit(SessionUpdate(ex, 1, SessionEvent.Status("failed", "the move was stopped; the session here is as it was")))
+        runCurrent()
+        assertNull(store.moveProgress.value)
+        assertNull(feed.started("handoff-move-import"))
+        store.dispose()
+    }
+
+    @Test
+    fun aRefusedMoveSaysWhyAndOffersTheHandoff() = runTest {
+        val feed = HandoffFeed()
+        val store = newStore(feed)
+        store.move(moveReq)
+        runCurrent()
+        val ex = feed.sidOf(feed.started("handoff-move-export")!!.second)
+        feed.feed.emit(SessionUpdate(ex, 0, raw("""{"moveRefused":{"reason":"no-remote"}}""")))
+        feed.feed.emit(SessionUpdate(ex, 1, SessionEvent.Status("failed", "the project has no git remote to carry its work through")))
+        runCurrent()
+        val f = store.moveProgress.value as io.nisfeb.reins.reins.MoveProgress.Failed
+        assertEquals(io.nisfeb.reins.reins.MoveOffer.Handoff, f.offer)
+        assertTrue("no git remote" in f.text, f.text)
+        assertEquals(emptyList(), turnsTo(feed, "~bus"))   // it ended by itself: nothing to stop
+        store.dispose()
+    }
+
+    @Test
+    fun aTargetThatCannotPrepareStopsTheSourceAndKeepsTheBranchOnlyForAMismatch() = runTest {
+        for ((out, abort) in listOf("""{"moveFailed":{"reason":"no-root"}}""" to "abort",
+            """{"moveFailed":{"reason":"restore-mismatch","cwd":"/x","tempLeft":"reins/move/0v3abcdefghij"}}""" to "abort keep")) {
+            val feed = HandoffFeed()
+            val store = newStore(feed)
+            val ex = movedToTranscript(feed, store, n = 1, window = 8)
+            val im = feed.sidOf(feed.started("handoff-move-import")!!.second)
+            feed.feed.emit(SessionUpdate(im, 0, raw(out)))
+            feed.feed.emit(SessionUpdate(im, 1, SessionEvent.Status("failed", "it could not be made ready")))
+            runCurrent()
+            assertEquals(listOf("go", abort), turnsTo(feed, "~bus"))
+            feed.feed.emit(SessionUpdate(ex, 4, SessionEvent.Status("failed", "the move was stopped")))
+            runCurrent()
+            val f = store.moveProgress.value as io.nisfeb.reins.reins.MoveProgress.Failed
+            assertEquals("getting the project ready on ~nec: it could not be made ready", f.text)
+            assertNull(feed.started("claude-code"))
+            assertEquals(emptyList(), turnsTo(feed, "~nec"))
+            store.dispose()
+        }
+    }
+
+    @Test
+    fun aTargetSessionThatNeverComesUpIsEndedAndTheSourceKept() = runTest {
+        val feed = HandoffFeed()
+        val store = newStore(feed)
+        val ex = movedToTranscript(feed, store, n = 1, window = 8)
+        feed.feed.emit(SessionUpdate(ex, 4, raw("""{"handoffChunk":{"i":0,"n":1,"data":"AAA"}}""")))
+        val im = feed.sidOf(feed.started("handoff-move-import")!!.second)
+        feed.feed.emit(SessionUpdate(im, 0, raw("""{"movePrepared":{"cwd":"/home/n/p","top":"/home/n/p","how":"clone","branch":"master","restored":true,"note":"cloned"}}""")))
+        runCurrent()
+        feed.feed.emit(SessionUpdate(im, 1, SessionEvent.Status("done", "")))
+        runCurrent()
+        val new = feed.sidOf(feed.started("claude-code")!!.second)
+        feed.feed.emit(SessionUpdate(new, 0, SessionEvent.Status("running", "")))
+        feed.feed.emit(SessionUpdate(new, 1, SessionEvent.Status("failed", "No conversation found with session ID: cs-1")))
+        runCurrent()
+        // never told done: told to stop, so the session there goes on as it was
+        assertEquals(listOf("go", "abort"), turnsTo(feed, "~bus"))
+        feed.feed.emit(SessionUpdate(ex, 5, SessionEvent.Status("failed", "the move was stopped")))
+        runCurrent()
+        val f = store.moveProgress.value as io.nisfeb.reins.reins.MoveProgress.Failed
+        assertEquals("starting it on ~nec: No conversation found with session ID: cs-1", f.text)
+        store.dispose()
+    }
+
+    @Test
+    fun movesInAListRunOneAfterAnotherAndGoAtOnceWithNothingUntracked() = runTest {
+        val feed = HandoffFeed()
+        val store = newStore(feed)
+        val second = moveReq.copy(sid = Sid(controller, "0v4.second"), title = "second")
+        store.moveAll(listOf(moveReq.copy(title = "first"), second))
+        runCurrent()
+        assertEquals(1, actions(feed, "start-session").size)   // one at a time
+        val ex1 = feed.sidOf(feed.started("handoff-move-export")!!.second)
+        // nothing untracked: it goes without asking
+        feed.feed.emit(SessionUpdate(ex1, 0, raw("""{"movePreflight":{"cwd":"/w/a/p","claudeSession":"cs-1","live":true,"remote":"/r.git","branch":"master","dirty":false,"push":false,"untracked":{"count":0,"first":[]},"transcript":{"bytes":6,"files":1}}}""")))
+        runCurrent()
+        assertEquals(listOf("go"), turnsTo(feed, "~bus"))
+        feed.feed.emit(SessionUpdate(ex1, 1, SessionEvent.Status("failed", "pushing master to origin failed")))
+        runCurrent()
+        // the first failed and stays as it was; the second starts, and with a file to carry it asks
+        val rows = store.moveRows.value
+        assertTrue((rows[0].state as io.nisfeb.reins.reins.MoveProgress.Failed).text.endsWith("pushing master to origin failed"))
+        val ex2 = feed.sidOf(feed.started("handoff-move-export")!!.second)
+        assertTrue(ex2 != ex1)
+        assertEquals("0v4.second", ((opts(feed.started("handoff-move-export")!!.second)["of"] as JsonObject)["key"]).toString().trim('"'))
+        feed.feed.emit(SessionUpdate(ex2, 0, preflightOut))
+        runCurrent()
+        assertTrue(store.moveRows.value[1].state is io.nisfeb.reins.reins.MoveProgress.Confirm)
+        store.confirmMove(false)
+        runCurrent()
+        feed.feed.emit(SessionUpdate(ex2, 1, SessionEvent.Status("failed", "the move was stopped")))
+        runCurrent()
+        assertEquals(io.nisfeb.reins.reins.MoveProgress.Failed("skipped"), store.moveRows.value[1].state)
+        assertEquals("0 of 2 moved, 2 failed", io.nisfeb.reins.reins.moveRowsSummary(store.moveRows.value))
+        store.dispose()
+    }
+
     @Test
     fun aMachinesInventoryIsRefreshedAtMostOnceAMinute() = runTest {
         var now = 1_000_000L

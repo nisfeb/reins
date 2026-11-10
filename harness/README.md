@@ -43,6 +43,7 @@ The harness reads `~/.config/reins/harness.json`. Set `REINS_CONFIG` to use anot
 | `shell` | `true` offers the line-mode shell agent. See [Line-mode shell](#line-mode-shell). | `false` |
 | `shellControllers` | Ships allowed to start a shell, such as `["~zod"]`. | none |
 | `taskWorktrees` | `false` starts every task's session in the task's own directory, with no git worktree made for it. See [Task worktrees](#task-worktrees). | `true` |
+| `moveRemotes` | Host names a session move may push to and clone from, such as `["github.com"]`. See [Moving a session](#moving-a-session). | ssh remotes the project already has, and local paths |
 
 The harness never searches for keys. `openrouterKey` stays empty until you fill it in.
 
@@ -98,11 +99,41 @@ The controller ship's desk is backed up to `~/reins-bak-<yyyymmdd>-<hhmm>-<tag>`
 
 ## Session handoff
 
-Session handoff moves a Claude Code transcript between machines or accounts through reins alone. Three pseudo-agents ride the session routing and are not in the inventory.
+Session handoff moves a Claude Code transcript between machines or accounts through reins alone, and nothing else: the project must already be checked out on the target, and uncommitted work stays behind. [Moving a session](#moving-a-session) carries the work too. Three pseudo-agents ride the session routing and are not in the inventory.
 
 - `handoff-export` (opts `{account, cwd, claudeSession}`) reads `<configDir>/projects/<cwd slug>/<id>.jsonl` and the `<id>/` directory beside it, which holds subagent transcripts. It refuses over 20 MB. It emits `{"handoffChunk":{i,n,data}}` base64 chunks, then `{"handoffReady":{n,sha256,bytes}}`.
 - `handoff-import` (opts `{account, cwd, srcCwd, claudeSession, n, sha256}`) refuses when the project checkout `cwd` is missing here. It takes the chunks as turns and checks the sha256. It writes the files under its account's project dir for `cwd`, moving each JSON line's `cwd` from `srcCwd`.
 - `handoff-copy` (opts `{fromAccount, toAccount, cwd, claudeSession}`) does the same on one machine.
+
+## Moving a session
+
+A move takes a Claude session to another machine and leaves it resumable there with its work: its commits, its uncommitted changes and its conversation. The app drives it through two more pseudo-agents. Their ids begin `handoff-`, so the desk keeps none of the transcript they relay, and neither is in the inventory. A harness that can do this lists `move` among the `features` in the claude-code agent's meta, and the app offers a move only between two machines that both list it.
+
+`handoff-move-export` runs on the source, with opts `{of: {controller, key}}` naming the session, and for a session that is no longer running also `{cwd, claudeSession, account}`. For a live session the harness uses its own record of where the session works, never the start's word for it.
+
+1. It looks first and pushes nothing. The move is refused, with a `{"moveRefused":{"reason"}}` output and the reason in words, when the session is in the middle of a turn (`busy`), runs a background task or subagent (`background`), works under a project host root (`project-host`: that mapping is per machine, and its remote jobs would stay behind), is not in a git repository (`no-repo`), is on a detached HEAD (`detached`), has no git remote (`no-remote`), has a remote that is not allowed (`remote-not-allowed`), or has a transcript over 200 MB (`too-large`). Otherwise it sends `{"movePreflight":{...}}` with the remote URL, branch, head, whether the tree is dirty, whether the branch has commits to push, and `untracked: {count, first}`: how many untracked files will be carried and the first 20 paths. Those files leave the machine without ever having been committed, so the app shows the list before the user confirms. From here on the session takes no turn: a message sent to it is answered with a note and not delivered.
+2. On the turn `go` it carries the work. The session's branch is pushed when the remote lacks commits of it, with a plain push that is never forced. If the remote rejects it, the move stops there and nothing else is pushed. If the working tree differs from HEAD, the tree is committed and pushed to `reins/move/<session key>` on the remote (the key's letters and digits). That commit holds tracked and untracked files and no ignored ones. It is built in a temporary index and with `git commit-tree`, and pushed by its sha, so no branch or ref is made in the user's repo. The branch, HEAD, index, stash and `git status` are read before and after, and any difference stops the move before a push. It then sends `{"moveCarried":{"work":{...}}}` and `{"moveTranscript":{n,sha256,bytes,window}}`.
+3. The transcript follows as `{"handoffChunk":{i,n,data}}` outputs, `window` at a time. The turn `more` asks for the next few. It is read from disk a block at a time, once for the checksum and once to send, and is never held in memory.
+4. On the turn `done` the session on the source is ended for good, and a fleet set it held is released as on any end. The app sends `done` only after the session on the target has come up. The turn `abort`, ending the export, or 30 minutes with no turn stops the move instead: the temporary branch is deleted from the remote and the session takes turns again, exactly as it was. `abort keep` leaves the temporary branch, for a restore that did not match.
+
+`handoff-move-import` runs on the target, with opts `{account, claudeSession, srcCwd, n, sha256, bytes, work}`, the last three and `work` as the export sent them. Every field is checked before any of it reaches git.
+
+1. It gets the project ready. A project that is missing is cloned from the same remote URL under a project root: the root with the same name as on the source when there is one, else the first. Otherwise it is fetched, from the remote of the checkout that has that URL. No remote is ever added.
+2. The session's branch is checked out at the session's head. The main checkout is used when no live session works in it and it is clean, on that branch and not ahead of it (it is fast-forwarded when behind). Anything else gets a new worktree beside it, `<repo>-move-<tag>`, on the session's branch when that is free, else on a new branch `move/<tag>` made from the session's head. Nothing that exists is overwritten, reset or removed.
+3. The uncommitted work is restored as uncommitted changes: modified and deleted files unstaged, new files untracked. What was staged on the source comes back unstaged. The tree the restored directory would commit is compared with the source's. When they match, the temporary branch is deleted from the remote. When they do not, the import fails with `{"moveFailed":{"reason":"restore-mismatch","tempLeft","cwd"}}` and the temporary branch stays on the remote.
+4. It sends `{"movePrepared":{cwd,top,how,branch,restored,note}}`, where `how` is `clone`, `checkout`, `worktree` or `there` (a place an earlier try of the same move left ready), then takes the chunks as turns. Each is appended to a file under the account's project dir for `cwd`, at mode 600. When all are in and the sha256 matches, the files are unpacked through temporary files, with each JSON line's `cwd` moved from `srcCwd`, checked against any transcript already there (it is replaced only by one that holds all of it), and renamed into place. A failure, or ending the import, removes the partial file.
+
+The app then starts a Claude session on the target in `cwd`, resuming the conversation on the account the user picked, with `"sayReady": true` in its opts. A Claude session started with that opt sends a `running` status with detail `ready` once the CLI has answered the SDK's init. A resume of a conversation that is not there fails instead, without a message ever being sent. The app sends `done` to the export only after that status.
+
+When the transcript is over the cap, the app offers to continue in a fresh session there. The export is started with `"fresh": true`: on `go` the session writes its handoff summary as for a [rollover](#rollover-and-background-tasks), the work is carried the same way, and `{"moveSummary":{"preamble"}}` comes in place of a transcript. The app starts the new session on the target with that preamble.
+
+What does not move: file checkpoints, so rewind history starts fresh on the target; background tasks and remote jobs, which is why they refuse the move; and the Claude login, since the target uses its own account.
+
+### Which remotes a move may use
+
+A move pushes to and clones from only a remote the project already has. `moveRemotes` in `harness.json` lists the host names allowed, such as `["github.com"]`, on each machine for itself. When it is unset, the default applies: a remote that is a local path is allowed, and an `ssh://` or scp-style remote is allowed when its host is already a remote of the same repository or of the harness's own checkout. For a push or a fetch that is true of any ssh remote the project has. For a clone of a project that is missing, it means the host must be one the harness's own checkout uses. An `https://` remote is used only when its host is listed. A URL of any other kind is always refused. A remote that is not allowed is refused before it is contacted.
+
+Limits to know about: the session's repository must be on a branch; a branch name outside letters, digits and `._/+@-` is refused; staging is not carried; a nested repository or a submodule with changes of its own is carried only as its commit; and clean and smudge filters do not run (the harness never runs a repo's filters), so files tracked by Git LFS are carried as they are on disk and a clone made by a move holds LFS pointers until `git lfs pull` is run. A worktree a move made stays until the user removes it; [Free up space](#free-up-space) offers it once it is clean and merged.
 
 A Claude session started with opts `note` logs it as `{"note":...}`.
 
