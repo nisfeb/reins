@@ -593,10 +593,11 @@ private fun LoggedIn(
             else -> null
         }
     }
-    // A session forgotten (or gone from the ship) closes any pane showing it.
-    androidx.compose.runtime.LaunchedEffect(sessions, summaries) {
-        val after = workspace.closeGone(sessions.keys + summaries.map { it.sid })
-        if (after != workspace) workspace = after
+    // A session forgotten closes any pane showing it. Only that: a session
+    // missing from the lists is not gone (they are empty at start and after
+    // a reconnect), and closing on that lost panes in tabs not on screen.
+    androidx.compose.runtime.LaunchedEffect(store) {
+        store.forgotten.collect { sids -> workspace = workspace.closeForgotten(sids) }
     }
     val running = runningCount(summaries, sessions.mapValues { it.value.status })
     androidx.compose.runtime.LaunchedEffect(running) { onRunningChanged(running) }

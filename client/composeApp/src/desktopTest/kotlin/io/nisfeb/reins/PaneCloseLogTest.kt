@@ -12,7 +12,7 @@ import io.nisfeb.reins.reins.Sid
 import io.nisfeb.reins.ui.DesktopShell
 import io.nisfeb.reins.ui.WorkspaceState
 import io.nisfeb.reins.ui.closeBy
-import io.nisfeb.reins.ui.closeGone
+import io.nisfeb.reins.ui.closeForgotten
 import io.nisfeb.reins.ui.closeTabBy
 import io.nisfeb.reins.ui.renameTabBy
 import org.junit.Test
@@ -53,18 +53,30 @@ class PaneCloseLogTest {
     }
 
     @Test
-    fun aGoneSessionsAutoCloseIsRecordedForEachPane() {
+    fun aForgottenSessionsPanesCloseAndAreRecorded() {
         val log = fresh()
         val ws = WorkspaceState().open(a).open(b).openInNewTab(c)
-        val after = ws.closeGone(setOf(b))
+        val after = ws.closeForgotten(setOf(a, c))
         assertEquals(setOf(b), after.openSids())
         assertEquals(
-            setOf("pane.close sid=~zod/0v1.aaaaa by=session-gone panes=1", "pane.close sid=~zod/0v3.ccccc by=session-gone panes=1"),
+            setOf("pane.close sid=~zod/0v1.aaaaa by=session-forgotten panes=1", "pane.close sid=~zod/0v3.ccccc by=session-forgotten panes=1"),
             log.lines().toSet(),
         )
-        // nothing gone: the same workspace, nothing recorded
-        assertSame(after, after.closeGone(setOf(b)))
+        // none of them shown: the same workspace, nothing recorded
+        assertSame(after, after.closeForgotten(setOf(a, c)))
         assertEquals(2, log.entries().size)
+    }
+
+    @Test
+    fun panesInATabNotOnScreenSurviveATabSwitchWhateverTheListsHold() {
+        fresh()
+        // two sessions in one tab, two in a second, back to the first, back to the second
+        val d = Sid("~zod", "0v4.ddddd")
+        val ws = WorkspaceState().open(a).open(b).newTab().open(c).open(d).focusTab(0).focusTab(1)
+        assertEquals(listOf(c, d), ws.activeSids())
+        // nothing is forgotten, so nothing closes: there is no closing by absence any more
+        assertSame(ws, ws.closeForgotten(emptySet()))
+        assertEquals(setOf(a, b, c, d), ws.openSids())
     }
 
     @Test

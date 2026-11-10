@@ -52,14 +52,18 @@ fun WorkspaceState.swapBy(a: Sid, b: Sid): WorkspaceState =
     swap(a, b).also { if (it != this) Actions.record("pane.swap", "sid" to a, "with" to b) }
 
 /**
- * The workspace with every pane whose session is not in [known] (forgotten,
- * or gone from the ship) closed, each recorded as closed by "session-gone";
- * the same workspace when none is.
+ * This workspace with the panes of [forgotten] sessions closed (the ship
+ * said they are gone, or the user cleared them), each recorded as closed
+ * by "session-forgotten"; the same workspace when it shows none of them.
+ *
+ * Panes are never closed for a session merely missing from a list: a pane
+ * in a tab not on screen is known only by the fetched session list, which
+ * is empty at start and after a reconnect, and such panes were lost.
  */
-fun WorkspaceState.closeGone(known: Set<Sid>): WorkspaceState {
-    val gone = openSids() - known
+fun WorkspaceState.closeForgotten(forgotten: Set<Sid>): WorkspaceState {
+    val gone = openSids().intersect(forgotten)
     if (gone.isEmpty()) return this
     return closeAll(gone).also { after ->
-        gone.forEach { Actions.record("pane.close", "sid" to it, "by" to "session-gone", "panes" to after.openSids().size) }
+        gone.forEach { Actions.record("pane.close", "sid" to it, "by" to "session-forgotten", "panes" to after.openSids().size) }
     }
 }

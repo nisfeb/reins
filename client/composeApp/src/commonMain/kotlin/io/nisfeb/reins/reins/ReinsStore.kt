@@ -407,6 +407,16 @@ class ReinsStore(
     /** Notifications to raise; see [noticeFor]. */
     val notices: SharedFlow<Notice> = _notices.asSharedFlow()
 
+    private val _forgotten = MutableSharedFlow<Set<Sid>>(extraBufferCapacity = 64)
+    /**
+     * Sessions forgotten for good: cleared here, or said forgotten by the
+     * ship. The only word that a session is gone. Its absence from
+     * [summaries] or [sessions] is not: both are empty when the app starts
+     * and after a reconnect, and a list can be fetched before a session is
+     * in it.
+     */
+    val forgotten: SharedFlow<Set<Sid>> = _forgotten.asSharedFlow()
+
     /** The session open on screen with the window focused; it never notifies. */
     val focused = MutableStateFlow<Sid?>(null)
 
@@ -1425,6 +1435,8 @@ class ReinsStore(
     // writes to the single store thread either way.
     private fun drop(sids: Set<Sid>) {
         if (sids.isEmpty()) return
+        // said before the lists change, so who shows these sessions can let go
+        _forgotten.tryEmit(sids)
         scope.launch {
             _summaries.update { it.filterNot { s -> s.sid in sids } }
             _sessions.update { it - sids }
