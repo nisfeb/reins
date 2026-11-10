@@ -20,6 +20,8 @@ import { KeptSessions } from './persist.js';
 import { HANDOFF_AGENTS, handoffSession } from './handoff.js';
 import { askSummary, carriedPreamble, ROLLED_NOTE, ROLLOVER_MS } from './rollover.js';
 import { RECLAIM_AGENT, RECLAIM_DESCRIPTOR, ReclaimSession, type ReclaimDeps } from './reclaim.js';
+import { DRAIN_AGENT, DRAIN_DESCRIPTOR, DrainSession, type DrainDeps } from './drain-scan.js';
+import { hostFor, type ProjectHost } from './hosts.js';
 import { HARNESS_CONFIG_AGENT, HARNESS_CONFIG_DESCRIPTOR, HarnessConfigSession, type Section } from './harness-config.js';
 import { cleanToken, loginAndVerify } from './login.js';
 import { tokenPath } from './tokens.js';
@@ -102,6 +104,10 @@ export class Harness {
   // give a fake process list and temp dir); one clean at a time
   private reclaim: Partial<ReclaimDeps> | null;
   private reclaimLock = { cleaning: false };
+  // what retiring this machine would lose, the drain-scan pseudo-agent
+  // (index.ts turns it on; tests give a fake git)
+  private drain: Partial<DrainDeps> | null;
+  private hosts: ProjectHost[];
   // a worktree per task session (index.ts turns it on; tests give a state
   // file, a fake git and process list)
   private taskTrees: TaskTrees | null;
@@ -120,8 +126,11 @@ export class Harness {
                       worktrees?: { run?: Run; cwds?: () => string[] | null } | null;
                       restarts?: { exit?: () => void } | null;
                       reclaim?: Partial<ReclaimDeps> | null;
+                      drain?: Partial<DrainDeps> | null;
                       taskTrees?: TaskTreeDeps | null } = {}) {
     this.reclaim = opts.reclaim ?? null;
+    this.drain = opts.drain ?? null;
+    this.hosts = opts.cfg?.projectHosts ?? [];
     this.taskTrees = opts.taskTrees
       ? new TaskTrees({ hosts: opts.cfg?.projectHosts, say: l => console.log(`[harness] ${l}`), ...opts.taskTrees }) : null;
     this.roots = { roots: opts.cfg?.projectRoots ?? [], hostRoots: (opts.cfg?.projectHosts ?? []).map(h => h.root) };
@@ -168,6 +177,7 @@ export class Harness {
     }
     if (this.cfgPath) this.descriptors.push(HARNESS_CONFIG_DESCRIPTOR);
     if (this.reclaim) this.descriptors.push(RECLAIM_DESCRIPTOR);
+    if (this.drain) this.descriptors.push(DRAIN_DESCRIPTOR);
     this.version = await harnessVersion();
     this.checkout = (await this.headOf()) || this.version.sha;
     this.descriptors = this.stamped(this.descriptors);
@@ -216,6 +226,7 @@ export class Harness {
     }
     if (this.cfgPath) agents.push(HARNESS_CONFIG_DESCRIPTOR);
     if (this.reclaim) agents.push(RECLAIM_DESCRIPTOR);
+    if (this.drain) agents.push(DRAIN_DESCRIPTOR);
     this.descriptors = this.stamped(agents);
     this.client.sendEvent({ type: 'inventory', agents: this.descriptors });
   }
@@ -429,6 +440,14 @@ export class Harness {
               claudeSessions: () => this.kept.all().flatMap(k => (k.claudeSession ? [k.claudeSession] : [])),
               ...this.reclaim,
             });
+            this.sessions.set(key, { sid: req.sid, session });
+            this.attach(req.sid, key, session);
+            return;
+          }
+          // what retiring this machine would lose: read only, its opts unread
+          if (req.agentId === DRAIN_AGENT) {
+            if (!this.drain) return this.error(id, `unknown agent ${req.agentId}`, req.sid);
+            const session = new DrainSession({ ...this.roots, sessions: () => this.drainSessions(), ...this.drain });
             this.sessions.set(key, { sid: req.sid, session });
             this.attach(req.sid, key, session);
             return;
@@ -708,6 +727,22 @@ export class Harness {
 
   private working(except?: string): [string, Live][] {
     return [...this.sessions].filter(([k, l]) => k !== except && l.turns !== undefined && l.turns.mark !== 'idle');
+  }
+  // the live agent sessions, for a drain scan: pseudo-agents (the scan
+  // itself, an update, a handoff) have no turns and are not among them.
+  // A session's watched jobs and checkpointed directories are the kept
+  // ones until the session itself can say
+  private drainSessions() {
+    const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+    return [...this.sessions].filter(([, l]) => l.turns !== undefined).map(([k, l]) => {
+      const opts = this.kept.get(k)?.opts ?? {};
+      const host = l.cwd ? hostFor(this.hosts, l.cwd) : null;
+      return {
+        controller: l.sid.controller, key: l.sid.key, cwd: l.cwd ?? '', working: l.turns!.mark !== 'idle',
+        jobs: strings(opts.hostJobs).map(id => ({ host: host?.ssh ?? '', id })),
+        checkpoints: (l.session.checkpointDirs?.().length ?? 0) > 0 || strings(opts.checkpointDirs).length > 0,
+      };
+    });
   }
   private project(key: string, l: Live): string { return l.cwd ? basename(l.cwd) || l.cwd : key; }
 
