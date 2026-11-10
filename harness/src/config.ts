@@ -34,6 +34,9 @@ export interface Config {
   shellControllers: string[];
   // a git worktree per task session (task-worktrees.ts): on unless false
   taskWorktrees: boolean;
+  // the remote hosts a session move may push to and clone from
+  // (move-work.ts); null leaves the default rule
+  moveRemotes: string[] | null;
 }
 
 export const DEFAULT_PATH = join(homedir(), '.config', 'reins', 'harness.json');
@@ -92,6 +95,13 @@ export function loadConfig(path: string = DEFAULT_PATH, warn: (msg: string) => v
   }
   const projectHosts = hostsFrom(raw.projectHosts, warn);
   if (raw.taskWorktrees !== undefined && typeof raw.taskWorktrees !== 'boolean') warn('taskWorktrees must be true or false; task worktrees stay on');
+  let moveRemotes: string[] | null = null;
+  if (raw.moveRemotes !== undefined) {
+    // a list that is not one allows nothing: a typo never widens it
+    moveRemotes = Array.isArray(raw.moveRemotes) ? raw.moveRemotes.filter((x: unknown) => typeof x === 'string' && /^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(x)) : [];
+    if (!Array.isArray(raw.moveRemotes)) warn('moveRemotes must be a list of host names; no remote host is allowed');
+    else if (moveRemotes!.length !== raw.moveRemotes.length) warn('moveRemotes: dropped entries that are not host names');
+  }
   return {
     pier: typeof raw.pier === 'string' ? expandHome(raw.pier) : undefined,
     accounts,
@@ -113,6 +123,7 @@ export function loadConfig(path: string = DEFAULT_PATH, warn: (msg: string) => v
     shell: raw.shell === true,
     shellControllers,
     taskWorktrees: raw.taskWorktrees !== false,
+    moveRemotes,
     hermes: {
       enabled: h.enabled === true,
       bin: typeof h.bin === 'string' ? expandHome(h.bin) : 'hermes',

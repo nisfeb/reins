@@ -21,7 +21,7 @@ import { hostHandlers, hostTools, isJobId, jobOver } from '../host-tools.js';
 type QueryFn = typeof query;
 
 // start opts and control turns this harness understands (see the meta)
-export const CLAUDE_FEATURES = ['rollover', 'stop-task', 'rewind', 'host-jobs', 'task-worktrees'];
+export const CLAUDE_FEATURES = ['rollover', 'stop-task', 'rewind', 'host-jobs', 'task-worktrees', 'move'];
 const PERMISSION_TIMEOUT_MS = 10 * 60 * 1000;
 // a resumed session under a project host waits this long for its mount
 const HOST_WAIT_MS = 10 * 60 * 1000;

@@ -31,10 +31,10 @@ export function projectSlug(cwd: string): string { return cwd.replace(/[^a-zA-Z0
 // data: the file's bytes, base64 (a .jsonl is translated after decoding)
 export interface Bundle { files: { rel: string; data: string }[] }
 
-const ID = /^[\w-]+$/;
+export const ID = /^[\w-]+$/;
 
 // every path is lstat'd: a symlink is never followed out of the account dir
-function isLink(p: string): boolean { try { return lstatSync(p).isSymbolicLink(); } catch { return false; } }
+export function isLink(p: string): boolean { try { return lstatSync(p).isSymbolicLink(); } catch { return false; } }
 
 function walk(dir: string, base: string, out: { rel: string; abs: string }[]) {
   for (const name of readdirSync(dir)) {
@@ -46,8 +46,8 @@ function walk(dir: string, base: string, out: { rel: string; abs: string }[]) {
   }
 }
 
-/** A session's transcript and its sidecar directory, from an account dir; sizes are checked before anything is read. */
-export function readBundle(configDir: string, cwd: string, claudeSession: string): Bundle {
+/** A session's transcript and the files of its sidecar directory in an account dir, with their size in all; nothing is read. */
+export function bundleFiles(configDir: string, cwd: string, claudeSession: string): { files: { rel: string; abs: string; size: number }[]; bytes: number } {
   if (!ID.test(claudeSession)) throw new Error(`bad session id ${claudeSession}`);
   const proj = join(configDir, 'projects', projectSlug(cwd));
   const main = join(proj, `${claudeSession}.jsonl`);
@@ -55,9 +55,15 @@ export function readBundle(configDir: string, cwd: string, claudeSession: string
   const found = [{ rel: `${claudeSession}.jsonl`, abs: main }];
   const side = join(proj, claudeSession);
   if (existsSync(side) && !isLink(side) && lstatSync(side).isDirectory()) walk(side, proj, found);
-  const total = found.reduce((n, f) => n + lstatSync(f.abs).size, 0);
-  if (total > HANDOFF_MAX_BYTES) throw new Error(`transcript too large to hand off (${total} bytes, cap ${HANDOFF_MAX_BYTES})`);
-  return { files: found.map(f => ({ rel: f.rel, data: readFileSync(f.abs).toString('base64') })) };
+  const files = found.map(f => ({ ...f, size: lstatSync(f.abs).size }));
+  return { files, bytes: files.reduce((n, f) => n + f.size, 0) };
+}
+
+/** A session's transcript and its sidecar directory, from an account dir; sizes are checked before anything is read. */
+export function readBundle(configDir: string, cwd: string, claudeSession: string): Bundle {
+  const { files, bytes } = bundleFiles(configDir, cwd, claudeSession);
+  if (bytes > HANDOFF_MAX_BYTES) throw new Error(`transcript too large to hand off (${bytes} bytes, cap ${HANDOFF_MAX_BYTES})`);
+  return { files: files.map(f => ({ rel: f.rel, data: readFileSync(f.abs).toString('base64') })) };
 }
 
 /** Each JSON line's cwd moved from [from] to [to], where it was [from]. */
@@ -83,7 +89,7 @@ function sessionOf(path: string): string | null {
 
 // a line as compared: its JSON re-serialized (so key spacing does not
 // count), else as it is
-function canon(line: string): string {
+export function canon(line: string): string {
   try { return JSON.stringify(JSON.parse(line)); } catch { return line; }
 }
 
@@ -174,11 +180,11 @@ export function joinChunks(pieces: (string | undefined)[], sha256: string): Buff
   return createHash('sha256').update(data).digest('hex') === sha256 ? data : null;
 }
 
-function parse(opts: string): Record<string, any> {
+export function parse(opts: string): Record<string, any> {
   try { const o = JSON.parse(opts); return o && typeof o === 'object' ? o : {}; } catch { return {}; }
 }
 
-abstract class OneShot implements DriverSession {
+export abstract class OneShot implements DriverSession {
   readonly events = new EventEmitter();
   protected over = false;
   protected out(o: object) { if (!this.over) this.events.emit('output', { content: JSON.stringify(o) }); }

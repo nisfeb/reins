@@ -18,6 +18,9 @@ import { git as hardGit } from './git.js';
 import { autoRestart, blocking, npmIdle, sansElapsed, UpdateSession, UPDATE_AGENT, type UpdateSessionDeps } from './update.js';
 import { KeptSessions } from './persist.js';
 import { HANDOFF_AGENTS, handoffSession } from './handoff.js';
+import { MOVE_AGENTS, MOVE_IMPORT, MoveExportSession, MoveImportSession, type MoveExportDeps } from './move.js';
+import { MoveRefused, prepare } from './move-work.js';
+import type { ProjectHost } from './hosts.js';
 import { askSummary, carriedPreamble, ROLLED_NOTE, ROLLOVER_MS } from './rollover.js';
 import { RECLAIM_AGENT, RECLAIM_DESCRIPTOR, ReclaimSession, type ReclaimDeps } from './reclaim.js';
 import { HARNESS_CONFIG_AGENT, HARNESS_CONFIG_DESCRIPTOR, HarnessConfigSession, type Section } from './harness-config.js';
@@ -61,7 +64,9 @@ interface Live {
   sid: Sid; session: DriverSession; turns?: Turns; cwd?: string; gitStart?: string;
   worktreesAtStart?: Set<string>; ending?: boolean; up?: boolean;
   sent?: boolean;   // a message has been sent to it
+  moving?: boolean; // a move to another machine has it: it takes no turn
 }
+const MOVING_NOTE = JSON.stringify({ text: 'this session is being moved to another machine; the message was not sent' });
 const TURN_QUIET_MS = 10 * 60_000;
 
 export class Harness {
@@ -111,6 +116,12 @@ export class Harness {
   private heldFor = '';   // why the last check held the restart, said once
   // runs git for a session's state reports (tests give a slow or fake one)
   private gitRun?: Run;
+  // a session move (move.ts): the remote hosts allowed, the project hosts,
+  // and what tests set (a small block, a short wait, another checkout)
+  private moveRemotes: string[] | null;
+  private hosts: ProjectHost[];
+  private moveOpts: Partial<MoveExportDeps>;
+  private moveLock: Promise<unknown> = Promise.resolve();   // one project made ready at a time
   constructor(sockPath: string, private drivers: Driver[],
               opts: { reconnectMs?: number; cfg?: Config; cfgPath?: string; pier?: string;
                       update?: Partial<UpdateSessionDeps>; stateFile?: string; legacyStateFile?: string;
@@ -120,7 +131,11 @@ export class Harness {
                       worktrees?: { run?: Run; cwds?: () => string[] | null } | null;
                       restarts?: { exit?: () => void } | null;
                       reclaim?: Partial<ReclaimDeps> | null;
-                      taskTrees?: TaskTreeDeps | null } = {}) {
+                      taskTrees?: TaskTreeDeps | null;
+                      move?: Partial<MoveExportDeps> } = {}) {
+    this.moveRemotes = opts.cfg?.moveRemotes ?? null;
+    this.hosts = opts.cfg?.projectHosts ?? [];
+    this.moveOpts = opts.move ?? {};
     this.reclaim = opts.reclaim ?? null;
     this.taskTrees = opts.taskTrees
       ? new TaskTrees({ hosts: opts.cfg?.projectHosts, say: l => console.log(`[harness] ${l}`), ...opts.taskTrees }) : null;
@@ -454,6 +469,13 @@ export class Harness {
             this.attach(req.sid, key, session);
             return;
           }
+          // a move takes a session to another machine with its work (move.ts)
+          if (MOVE_AGENTS.has(req.agentId)) {
+            const session = this.moveSession(req.agentId, req.opts, req.sid);
+            this.sessions.set(key, { sid: req.sid, session });
+            this.attach(req.sid, key, session);
+            return;
+          }
           // a handoff moves a Claude transcript; it rides the session routing
           if (HANDOFF_AGENTS.has(req.agentId)) {
             const session = handoffSession(req.agentId, req.opts, this.accounts);
@@ -564,6 +586,8 @@ export class Harness {
         case 'send': {
           const live = this.sessions.get(key);
           if (!live) return this.error(id, `unknown session ${key}`, req.sid);
+          // its work and transcript are on their way: a turn now would be left behind
+          if (live.moving) return this.client.sendEvent({ type: 'output', sid: req.sid, content: MOVING_NOTE });
           const model = req.images.length ? null : modelCommand(req.text);
           // "/override-cap": this session may go past its cost caps
           if (!req.images.length && req.text.trim() === '/override-cap') {
@@ -631,6 +655,56 @@ export class Harness {
       // a throwing driver must not take down the daemon
       this.error(id, String(err), req.sid);
     }
+  }
+
+  // The two ends of a session move. The export sees the session it moves
+  // through this harness's own records (never the start's word for where
+  // it works), holds it while the move runs and ends it once the target
+  // has it; the import makes projects ready one at a time.
+  private moveSession(agentId: string, opts: string, sid: Sid): DriverSession {
+    const base = { accounts: this.accounts, hosts: this.hosts, roots: this.roots.roots, allow: this.moveRemotes,
+      harnessDir: HARNESS_DIR, ...this.moveOpts };
+    if (agentId === MOVE_IMPORT) {
+      return new MoveImportSession(opts, { ...base, prepare: w => {
+        const p = this.moveLock.then(() => prepare({ ...base,
+          busy: () => [...[...this.sessions.values()].flatMap(l => (l.cwd ? [l.cwd] : [])), ...(this.taskTrees?.inHand() ?? [])] }, w));
+        this.moveLock = p.catch(() => {});
+        // a clone or a worktree is a project the app has not seen
+        return p.finally(() => this.reporter.projectsSoon());
+      } });
+    }
+    const liveOf = (of: Sid) => { const l = this.sessions.get(sidKey(of)); return l && !l.ending ? l : null; };
+    return new MoveExportSession(opts, sid.controller, { ...base,
+      find: of => {
+        const live = liveOf(of);
+        if (!live) return null;
+        const kept = this.kept.get(sidKey(of));
+        if (!kept?.claudeSession || !live.cwd) return 'that session is not a Claude conversation with something to move yet';
+        return { cwd: live.cwd, claudeSession: kept.claudeSession,
+          account: typeof kept.opts.account === 'string' && kept.opts.account ? kept.opts.account : undefined,
+          idle: live.turns?.mark === 'idle',
+          tasks: (live.session.tasks?.() ?? []).map(t => t.description || t.type) };
+      },
+      hold: (of, on) => {
+        const live = liveOf(of);
+        if (!live) return;
+        if (on && live.moving) throw new MoveRefused('moving', 'that session is already being moved');
+        live.moving = on;
+      },
+      end: of => {
+        const live = liveOf(of);
+        if (!live) return;
+        this.client.sendEvent({ type: 'output', sid: live.sid, content: JSON.stringify({ note: 'moved to another machine; this session is closed' }) });
+        this.kept.remove(sidKey(of));   // ended on purpose: never resumed
+        live.ending = true;
+        live.session.kill();
+      },
+      summary: of => {
+        const live = liveOf(of);
+        if (!live) throw new Error('the session is not running here');
+        return askSummary(live.session, this.rolloverMs);
+      },
+    });
   }
 
   // Verify a Claude setup-token for [account], storing it if it works, then
