@@ -125,6 +125,12 @@ interface SessionFeed {
     /** Ask our ship to forget every finished session we control, or those idle longer than [olderThanDays]. */
     suspend fun forgetFinished(olderThanDays: Int?) {}
 
+    /** Pause, drain or resume [ship] (`set-device-state`); the ship refuses one it does not watch. */
+    suspend fun setDeviceState(ship: String, state: MachineState) {}
+
+    /** Retire [ship] (`forget-device`); without [force] the ship refuses while it has live sessions or open tasks. */
+    suspend fun forgetDevice(ship: String, force: Boolean) {}
+
     /** The sessions our ship forgets, as it forgets them (`/sessions`). */
     suspend fun openForgotten(): Flow<List<Sid>> = emptyFlow()
 
@@ -1299,6 +1305,69 @@ class ReinsStore(
         }
     }
 
+    // What a machine's state decides, read again: the devices, where new
+    // work may go (dispatch) and which tasks are held.
+    private suspend fun refreshFleet() {
+        runCatching { feed.deviceInfo() }.onSuccess { applyDevices(it) }
+        runCatching { feed.dispatch() }.onSuccess { _dispatch.value = it }
+        runCatching { feed.tasks() }.onSuccess { ts -> _tasks.value = ts.associateBy { it.id } }
+    }
+
+    /**
+     * Pause, drain or resume [ship]: no new sessions or tasks start on a
+     * machine that is not active; what runs there carries on. A refusal
+     * (a ship that is not a device) shows as a problem.
+     */
+    fun setDeviceState(ship: String, state: MachineState) {
+        launchPoke("${machineStateVerb(state)} $ship") {
+            feed.setDeviceState(ship, state)
+            refreshFleet()
+        }
+    }
+
+    /**
+     * Retire [ship]: the controller stops watching it and forgets its
+     * sessions (each announced on the forgotten feed). Without [force] the
+     * ship refuses while the machine has live sessions or open tasks, and
+     * its reason is shown; with it those tasks are cancelled.
+     */
+    fun forgetDevice(ship: String, force: Boolean) {
+        scope.launch {
+            try {
+                feed.forgetDevice(ship, force)
+                refreshFleet()
+                refreshSessions()
+            } catch (c: CancellationException) {
+                throw c
+            } catch (e: Exception) {
+                val what = "retire $ship"
+                showProblem((e as? PokeRefused)?.let { retireRefusal(ship, it.message) } ?: describe(what, e), e)
+                // what blocked it may have changed under us: show it as it is now
+                refreshFleet()
+                refreshSessions()
+            }
+        }
+    }
+
+    /**
+     * Move [task] to [device]: the ship has no reassign, so the task is
+     * added again with the new machine (same project, item, agent and
+     * model; its checkout there as the working directory) and only then is
+     * the old one deleted. A refused add leaves the old task as it was.
+     */
+    fun reassignTask(task: Task, device: String) {
+        launchPoke("task reassign") {
+            val t = reassignedTask(task, device, _dispatch.value)
+            feed.addTask(t.project, t.item, t.assignee, t.cwd)
+            feed.deleteTask(task.id)
+        }
+    }
+
+    /** Read the tasks again: which are held changes with their machines' states, and no fact says so. */
+    fun refreshTasks() {
+        scope.launch { runCatching { feed.tasks() }.onSuccess { ts -> _tasks.value = ts.associateBy { it.id } } }
+    }
+
     // when each machine's inventory was last asked for, ms; confined to the UI thread
     private val inventoryAsked = mutableMapOf<String, Long>()
 
@@ -1699,9 +1768,15 @@ class ReinsStore(
 
     private fun applyTaskUpdate(u: TaskUpdate) {
         when (u) {
-            // a snapshot never carries the result: the task keeps the one it had
-            is TaskUpdate.Snapshot ->
-                _tasks.value = _tasks.value + (u.task.id to u.task.copy(result = u.task.result ?: _tasks.value[u.task.id]?.result))
+            // a snapshot never carries the result: the task keeps the one it had,
+            // and its held mark while it is still open with no session
+            is TaskUpdate.Snapshot -> {
+                val had = _tasks.value[u.task.id]
+                _tasks.value = _tasks.value + (u.task.id to u.task.copy(
+                    result = u.task.result ?: had?.result,
+                    held = u.task.held ?: had?.held?.takeIf { u.task.status == "open" && u.task.session == null },
+                ))
+            }
             is TaskUpdate.Removed -> _tasks.value = _tasks.value - u.id
             // the host sends results after the tasks: one for a task we do not know is stale
             is TaskUpdate.Result -> _tasks.value[u.id]?.let { _tasks.value = _tasks.value + (u.id to it.copy(result = u.result)) }

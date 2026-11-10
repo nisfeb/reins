@@ -61,6 +61,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import io.nisfeb.reins.reins.healthStatus
+import io.nisfeb.reins.reins.MachineAction
+import io.nisfeb.reins.reins.MachineState
+import io.nisfeb.reins.reins.drainConfirmText
+import io.nisfeb.reins.reins.machineActions
+import io.nisfeb.reins.reins.pauseConfirmText
 import io.nisfeb.reins.reins.SessionSummary
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
@@ -146,6 +151,10 @@ fun DevicesScreen(
     harnessNotesOf: (String) -> List<String> = { emptyList() },
     /** Opens Free up space for a machine; null where its harness does not offer it (no button). */
     freeSpaceOf: (String) -> (() -> Unit)? = { null },
+    /** This ship's own machine state (it can be paused); a device's is on its row. */
+    selfState: MachineState = MachineState.Active,
+    /** Pauses, resumes or drains a machine, or opens its drain checklist; null offers none of it. */
+    onMachineAction: ((String, MachineAction) -> Unit)? = null,
 ) {
     var newShip by remember { mutableStateOf("") }
     var tab by remember { mutableStateOf(0) }
@@ -185,7 +194,7 @@ fun DevicesScreen(
                 newShip = newShip, onNewShip = { newShip = it }, onAddDevice = { onAddDevice(it); newShip = "" },
                 onSelectDevice = onSelectDevice, selfHealth = selfHealth, history = history,
                 selfHarness = selfHarness, versionLine = versionLine, capsOf = capsOf, alertsOf = alertsOf, harnessNotesOf = harnessNotesOf,
-                freeSpaceOf = freeSpaceOf,
+                freeSpaceOf = freeSpaceOf, selfState = selfState, onMachineAction = onMachineAction,
             )
         }
         return
@@ -330,7 +339,7 @@ fun DevicesScreen(
                     newShip = newShip, onNewShip = { newShip = it }, onAddDevice = { onAddDevice(it); newShip = "" },
                     onSelectDevice = onSelectDevice, selfHealth = selfHealth, history = history,
                     selfHarness = selfHarness, versionLine = versionLine, capsOf = capsOf, alertsOf = alertsOf, harnessNotesOf = harnessNotesOf,
-                freeSpaceOf = freeSpaceOf,
+                    freeSpaceOf = freeSpaceOf, selfState = selfState, onMachineAction = onMachineAction,
                 )
                 return@Column
             }
@@ -347,7 +356,7 @@ fun DevicesScreen(
                 newShip = newShip, onNewShip = { newShip = it }, onAddDevice = { onAddDevice(it); newShip = "" },
                 onSelectDevice = onSelectDevice, selfHealth = selfHealth, history = history,
                 selfHarness = selfHarness, versionLine = versionLine, capsOf = capsOf, alertsOf = alertsOf, harnessNotesOf = harnessNotesOf,
-                freeSpaceOf = freeSpaceOf,
+                freeSpaceOf = freeSpaceOf, selfState = selfState, onMachineAction = onMachineAction,
             )
         }
     }
@@ -375,7 +384,20 @@ private fun MachinesPanel(
     alertsOf: (String) -> List<HealthAlert>,
     harnessNotesOf: (String) -> List<String> = { emptyList() },
     freeSpaceOf: (String) -> (() -> Unit)? = { null },
+    selfState: MachineState = MachineState.Active,
+    onMachineAction: ((String, MachineAction) -> Unit)? = null,
 ) {
+    // Pause and Start draining ask first; Resume and the checklist go straight through
+    var asking by remember { mutableStateOf<Pair<String, MachineAction>?>(null) }
+    val act: ((String, MachineAction) -> Unit)? = onMachineAction?.let { go ->
+        { ship, a -> if (a == MachineAction.Pause || a == MachineAction.Drain) asking = ship to a else go(ship, a) }
+    }
+    asking?.let { (ship, a) ->
+        ConfirmDialog(
+            if (a == MachineAction.Pause) pauseConfirmText(ship) else drainConfirmText(ship),
+            a.label, "confirm:${a.tag}", onDismiss = { asking = null },
+        ) { asking = null; onMachineAction?.invoke(ship, a) }
+    }
     versionLine?.let {
         Text(
             it, style = MaterialTheme.typography.labelSmall,
@@ -420,12 +442,14 @@ private fun MachinesPanel(
                 alerts = alertsOf(ourPatp),
                 notes = harnessNotesOf(ourPatp),
                 onFreeSpace = freeSpaceOf(ourPatp),
+                state = selfState, onAction = act?.let { f -> { a -> f(ourPatp, a) } },
                 onClick = { onSelectDevice(ourPatp) },
             )
         }
         items(devices, key = { it.ship }) { d ->
             DeviceRow(d, history[d.ship].orEmpty(), caps = capsOf(d.ship), alerts = alertsOf(d.ship),
-                notes = harnessNotesOf(d.ship), onFreeSpace = freeSpaceOf(d.ship), onClick = { onSelectDevice(d.ship) })
+                notes = harnessNotesOf(d.ship), onFreeSpace = freeSpaceOf(d.ship),
+                onAction = act?.let { f -> { a -> f(d.ship, a) } }, onClick = { onSelectDevice(d.ship) })
         }
         // none in the cluster yet: say so, and how to add one, rather than a blank list
         if (devices.isEmpty()) item {
@@ -446,7 +470,8 @@ private fun MachinesPanel(
 @Composable
 private fun LocalDeviceRow(
     ourPatp: String, agents: List<AgentDesc>?, health: Health?, history: List<Sample>, version: HarnessVersion?, caps: String?,
-    alerts: List<HealthAlert> = emptyList(), notes: List<String> = emptyList(), onFreeSpace: (() -> Unit)? = null, onClick: () -> Unit,
+    alerts: List<HealthAlert> = emptyList(), notes: List<String> = emptyList(), onFreeSpace: (() -> Unit)? = null,
+    state: MachineState = MachineState.Active, onAction: ((MachineAction) -> Unit)? = null, onClick: () -> Unit,
 ) {
     val harness = if (agents != null) "up" else "unknown"
     MachineCard(
@@ -454,23 +479,30 @@ private fun LocalDeviceRow(
         history = history,
         status = healthStatus(true, harness, health, System.currentTimeMillis() / 1000),
         onClick = onClick, caps = caps, alerts = alerts, notes = notes, onFreeSpace = onFreeSpace,
+        state = state, actions = machineActions(state, self = true), onAction = onAction,
     )
 }
 
 @Composable
 private fun DeviceRow(
     device: Device, history: List<Sample>, caps: String? = null, alerts: List<HealthAlert> = emptyList(),
-    notes: List<String> = emptyList(), onFreeSpace: (() -> Unit)? = null, onClick: () -> Unit,
+    notes: List<String> = emptyList(), onFreeSpace: (() -> Unit)? = null,
+    onAction: ((MachineAction) -> Unit)? = null, onClick: () -> Unit,
 ) {
     MachineCard(
         ship = device.ship, detail = null, harness = device.harness, health = device.health,
         version = device.harnessVersion, history = history,
         status = healthStatus(device.online, device.harness, device.health, System.currentTimeMillis() / 1000),
         onClick = onClick, caps = caps, alerts = alerts, notes = notes, onFreeSpace = onFreeSpace,
+        state = device.state, actions = machineActions(device.state), onAction = onAction,
     )
 }
 
-/** A machine: its health dot, name and harness badge, then its health line and any reasons. */
+/**
+ * A machine: its health dot, name, state (when not active) and harness
+ * badge, then its health line and any reasons, and what can be done to it.
+ */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun MachineCard(
     ship: String, detail: String?, harness: String, health: Health?, status: HealthStatus, onClick: () -> Unit,
@@ -480,6 +512,10 @@ private fun MachineCard(
     alerts: List<HealthAlert> = emptyList(),
     notes: List<String> = emptyList(),
     onFreeSpace: (() -> Unit)? = null,
+    state: MachineState = MachineState.Active,
+    /** What its state offers (pause, resume, drain, the checklist); shown only with [onAction]. */
+    actions: List<MachineAction> = emptyList(),
+    onAction: ((MachineAction) -> Unit)? = null,
 ) {
     Card(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
@@ -490,6 +526,7 @@ private fun MachineCard(
                 HealthDot(status.level)
                 Spacer(Modifier.width(12.dp))
                 ShipLabel(ship, Modifier.weight(1f), detail = detail)
+                StateBadge(ship, state)
                 HarnessBadge(harness)
             }
             // P2: a loud error-colour marker naming each crossed threshold.
@@ -546,9 +583,17 @@ private fun MachineCard(
                     modifier = Modifier.padding(start = 24.dp, top = 2.dp),
                 )
             }
-            // only where the machine's harness lists the reclaim agent
-            onFreeSpace?.let {
-                TextButton(onClick = it, modifier = Modifier.padding(start = 12.dp).testTag("freeSpace:$ship")) { Text("Free up space") }
+            androidx.compose.foundation.layout.FlowRow(Modifier.padding(start = 12.dp)) {
+                // only where the machine's harness lists the reclaim agent
+                onFreeSpace?.let {
+                    TextButton(onClick = it, modifier = Modifier.testTag("freeSpace:$ship")) { Text("Free up space") }
+                }
+                // pause, resume, drain: what its state allows
+                onAction?.let { go ->
+                    actions.forEach { a ->
+                        TextButton(onClick = { go(a) }, modifier = Modifier.testTag("${a.tag}:$ship")) { Text(a.label) }
+                    }
+                }
             }
         }
     }
@@ -607,6 +652,19 @@ private fun HealthDot(level: HealthLevel) {
         modifier = Modifier.size(12.dp).clip(CircleShape).background(healthColor(level))
             .semantics { contentDescription = "health ${level.name.lowercase()}" },
     )
+}
+
+/** "paused" or "draining" beside the harness badge; nothing for an active machine. */
+@Composable
+private fun StateBadge(ship: String, state: MachineState) {
+    if (state == MachineState.Active) return
+    Box(
+        modifier = Modifier.padding(end = 6.dp).clip(MaterialTheme.shapes.small)
+            .background(MaterialTheme.colorScheme.tertiaryContainer)
+            .padding(horizontal = 8.dp, vertical = 4.dp).testTag("state:$ship"),
+    ) {
+        Text(state.label, style = MaterialTheme.typography.labelSmall)
+    }
 }
 
 @Composable
