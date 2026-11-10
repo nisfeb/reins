@@ -2,7 +2,7 @@
 # remove-machine.sh: the machine's side of retiring a fleet machine. Run it
 # on the main machine (foundation). See docs/FLEET.md.
 #
-#   scripts/remove-machine.sh NAME [--purge [--purge-pier]] [--dry-run]
+#   scripts/remove-machine.sh NAME [--purge [--purge-pier]] [--watched] [--dry-run]
 #
 # NAME is a host in the fleet registry (scripts/fleet-registry.sh show).
 # On that machine, over ssh, it:
@@ -17,20 +17,24 @@
 #
 # Without --purge the pier, the checkout and ~/.config/reins stay where
 # they are. Project directories are never touched, with any flag. Nothing
-# is written to the controller: it goes on listing the machine until it is
-# told to forget it (scripts/fleet-state.sh says so until then). Sessions
-# that run on the machine end with its harness: move or end them first.
+# is written to the controller. Sessions that run on the machine end with
+# its harness, so retire it in the app first (Machines: Start draining, the
+# checklist, Retire): this script refuses while the controller still lists
+# the machine, or when its device list cannot be read.
 #
+#   --watched   run although the controller still lists the machine, or
+#               cannot be asked (a dead machine, before a Force retire)
 #   --dry-run   print every step; connect to nothing, change nothing
 set -euo pipefail
 source "$(dirname "$0")/lib/ops.sh"
 cd "$REPO"
 
-name='' purge='' purgepier=''
+name='' purge='' purgepier='' watched=''
 while (($#)); do
   case $1 in
     --purge) purge=1 ;;
     --purge-pier) purgepier=1 ;;
+    --watched) watched=1 ;;
     --dry-run) DRY=1 ;;
     -h | --help) sed -n '2,/^set -euo/{/^#/p}' "$0"; exit 0 ;;
     -*) die "unknown option $1 (see --help)" ;;
@@ -55,6 +59,7 @@ say "  registry: $FLEET_SOURCE, state ${SHIP_STATE[$name]}"
 would() { say "  [dry-run] would $*"; }
 
 if [[ -n "$DRY" ]]; then
+  [[ -n "$watched" ]] || would "read the controller's device list and stop if it still lists $ship"
   would "on ${SHIP_HOST[$name]}: systemctl --user disable --now reins-harness, then reins-comet (a graceful stop)"
   would "remove ~/.config/systemd/user/reins-harness.service, reins-comet.service and ~/.local/bin/reins-comet-stop, then daemon-reload"
   if [[ -n "$purge" && -n "$co" ]]; then would "remove the harness checkout $co, unless it holds uncommitted or unpushed work"
@@ -64,6 +69,18 @@ if [[ -n "$DRY" ]]; then
   would "run: scripts/fleet-registry.sh set-state $name retired"
   say "  never touched: project directories, ~/.config/reins, the controller"
   exit 0
+fi
+
+# ---- the controller has let go of it ------------------------------------------
+ctl=$(fleet_controller)
+if [[ -z "$watched" && -n "$ctl" ]]; then
+  dj=$(ship_json "$ctl" /devices/json 2>/dev/null || true)
+  if ! jq -e '.devices | type == "array"' <<<"$dj" >/dev/null 2>&1; then
+    die "could not read $ctl's device list, so it is unknown whether $ship is still in use; nothing was changed (--watched goes ahead anyway)"
+  elif jq -e --arg s "$ship" 'any(.devices[]; .ship == $s)' <<<"$dj" >/dev/null 2>&1; then
+    die "$ctl still lists $ship; retire it in the app first (Machines: Start draining, clear the checklist, Retire). Nothing was changed (--watched goes ahead anyway, for a dead machine)"
+  fi
+  say "  $ctl no longer lists $ship"
 fi
 
 # ---- the units ----------------------------------------------------------------
@@ -131,5 +148,4 @@ if [[ "${SHIP_STATE[$name]}" == retired ]]; then say "  $name is retired in the 
 else act "mark $name retired in $FLEET_FILE" "$REPO/scripts/fleet-registry.sh" set-state "$name" retired; fi
 hr "done"
 say "  $name's units are gone from ${SHIP_HOST[$name]}. Project directories and ~/.config/reins were not touched."
-ctl=$(fleet_controller)
-[[ -z "$ctl" ]] || say "  $ctl was not written to: it still lists $ship until it is told to forget it (:reins &reins-admin [%disallow $ship] there)."
+[[ -z "$ctl" ]] || say "  $ctl was not written to$([[ -z "$watched" ]] || echo ": if it still lists $ship, Force retire in the app drops it")."

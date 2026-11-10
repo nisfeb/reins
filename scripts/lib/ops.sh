@@ -264,16 +264,20 @@ is_mcp() { [[ "${SHIP_VIA[$1]:-dojo}" == mcp ]]; }
 #   unregistered SHIP        a device the controller watches, not in the registry
 #   retired NAME SHIP        watched, but retired in the registry
 #   unwatched NAME SHIP      a host of the registry the controller does not list
+#   state NAME REG SHIP      the registry says REG, the controller's ship SHIP
+#                            (active, paused or draining; state-17 desks on)
 # Exit 1 when the JSON is not a device list.
 fleet_registry_diff() {
-  local ships s n found
+  local ships s n found st
   ships=$(jq -er 'if (.devices | type) == "array" then [.devices[].ship | strings] | join(" ") else error("no devices") end' <<<"$1" 2>/dev/null) || return 1
   for s in $ships; do
     found=''
     for n in "${FLEET_ORDER[@]}"; do
       [[ "${SHIP_NAME[$n]}" == "$s" && "${SHIP_ROLE[$n]}" == host ]] || continue
       found=1
-      [[ "${SHIP_STATE[$n]}" != retired ]] || printf 'retired %s %s\n' "$n" "$s"
+      if [[ "${SHIP_STATE[$n]}" == retired ]]; then printf 'retired %s %s\n' "$n" "$s"; continue; fi
+      st=$(jq -r --arg s "$s" '[.devices[] | select(.ship == $s) | .state | strings][0] // empty' <<<"$1" 2>/dev/null || true)
+      [[ -z "$st" || "$st" == "${SHIP_STATE[$n]}" ]] || printf 'state %s %s %s\n' "$n" "${SHIP_STATE[$n]}" "$st"
     done
     [[ -n "$found" ]] || printf 'unregistered %s\n' "$s"
   done

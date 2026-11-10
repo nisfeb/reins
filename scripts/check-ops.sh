@@ -275,12 +275,14 @@ out=$(REINS_FLEET=$work/own.json run_ops "
   echo \"none: \$(fleet_registry_diff '$(dev)' | tr '\n' ';')\"
   fleet_registry_diff '' || echo \"empty: rc \$?\"; fleet_registry_diff '{\"protocol\":1}' || echo \"shape: rc \$?\"" 2>&1) || true
 out2=$(REINS_FLEET=$work/ret.json run_ops "fleet_registry_diff '$(dev '~zod' '~sampel-palnet')'; fleet_registry_diff '$(dev '~zod')'" 2>&1) || true
+# the ship's own state for a machine (state-17 on) against the registry's
+out3=$(REINS_FLEET=$work/own.json run_ops "fleet_registry_diff '$(dev '~zod' '~sampel-palnet' | jq -c '.devices[0].state = "active" | .devices[1].state = "draining"')'" 2>&1) || true
 [[ "$out" == 'same: 
 extra: unregistered ~bus;
 missing: unwatched mini ~sampel-palnet;
 none: unwatched mini ~sampel-palnet;unwatched here ~zod;
 empty: rc 1
-shape: rc 1' && "$out2" == 'retired mini ~sampel-palnet' ]] &&
+shape: rc 1' && "$out2" == 'retired mini ~sampel-palnet' && "$out3" == 'state mini paused draining' ]] &&
   ok "fleet_registry_diff names a device the registry lacks and a host the controller does not list" ||
   no "fleet_registry_diff names a device the registry lacks and a host the controller does not list (got: $out; $out2)"
 
@@ -315,7 +317,7 @@ registry show | grep '^mini  *host  *retired  *me@mini  *2222 ' >/dev/null || ba
 
 # ---- add-machine.sh and remove-machine.sh, against a fake machine ----------------
 # the VERE lookup does not end a script on a machine without ~/software
-out=$(HOME=$work/tmp REINS_FLEET=$work/no-fleet.json REINS_FLEET_NOTED=1 bash -c "set -euo pipefail; source $(printf %q "$here/lib/ops.sh"); echo \"vere=[\$VERE]\"" 2>&1) || true
+out=$(env -u VERE HOME=$work/tmp REINS_FLEET=$work/no-fleet.json REINS_FLEET_NOTED=1 bash -c "set -euo pipefail; source $(printf %q "$here/lib/ops.sh"); echo \"vere=[\$VERE]\"" 2>&1) || true
 [[ "$out" == 'vere=[]' ]] && ok "ops.sh loads on a machine with no ~/software (no vere found)" ||
   no "ops.sh loads on a machine with no ~/software (got: $out)"
 
@@ -612,6 +614,14 @@ rrefuse 'ricsul is the controller; this script removes hosts only' ricsul --purg
 rrefuse 'foundation is this machine' foundation
 rrefuse 'unknown option --force' mini --force
 rrefuse 'one machine only' mini beast
+# the controller still lists it: retire it in the app first
+minis=$(jq -r '.machines[] | select(.name == "mini") | .ship' "$amreg")
+keep=$(cat "$F/devices-ricsul.json" 2>/dev/null || true)
+jq -n --arg s "$minis" '{protocol: 1, devices: [{ship: $s, state: "draining"}], self: {}}' >"$F/devices-ricsul.json"
+rrefuse 'still lists' mini
+echo 'not json' >"$F/devices-ricsul.json"
+rrefuse 'could not read' mini
+jq -n '{protocol: 1, devices: [], self: {}}' >"$F/devices-ricsul.json"
 out=$(rm_ mini --purge --purge-pier --dry-run) || bads+="dry run failed: $out"
 grep -q "would REMOVE THE PIER $pier" <<<"$out" && grep -q 'would run: scripts/fleet-registry.sh set-state mini retired' <<<"$out" || bads+="dry: $out"
 [[ -z "$bads" && "$(snap)" == "$before" && ! -s "$F/ssh.log" ]] && ok "remove-machine.sh refuses bad flags, the controller and this machine; its dry run changes nothing" ||

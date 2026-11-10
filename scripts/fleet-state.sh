@@ -110,7 +110,8 @@ else
   while read -r kind a b; do
     case $kind in
       unregistered) bad "$ctl watches $a, which is not in the registry (scripts/fleet-registry.sh add NAME --ship $a ..., or stop watching it on $ctl)" ;;
-      retired) bad "$ctl still watches $a ($b), retired in the registry (disallow it on $ctl, or scripts/fleet-registry.sh set-state $a active)" ;;
+      retired) bad "$ctl still watches $a ($b), retired in the registry (retire it in the app, or scripts/fleet-registry.sh set-state $a active)" ;;
+      state) read -r reg st <<<"$b"; say "  NOTE $a is $st on $ctl and $reg in the registry (scripts/fleet-registry.sh set-state $a $st makes the registry agree)" ;;
       unwatched) bad "$ctl does not list the registry's host $a ($b) (watch and allow it on $ctl, or scripts/fleet-registry.sh set-state $a retired)" ;;
     esac
   done <<<"$diffs"

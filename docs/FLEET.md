@@ -63,6 +63,8 @@ add-machine: stopped in step harness (above). Nothing after it was started.
 
 ## Removing a machine
 
+Retire the machine in the app first: on Machines, Start draining, clear its checklist (move or end its sessions, reassign its tasks), then Retire. That makes the controller forget it. See [Pausing and retiring machines](../README.md#pausing-and-retiring-machines). This script is the second half, the machine's own side, and it refuses to run while the controller still lists the machine.
+
 ```sh
 scripts/remove-machine.sh mini --dry-run
 scripts/remove-machine.sh mini                       # stop and remove the two units; keep everything else
@@ -74,7 +76,7 @@ It stops and disables `reins-harness` and then `reins-comet` (a graceful stop: C
 
 Without `--purge` the pier, the checkout and `~/.config/reins` stay. `--purge` removes the checkout unless it has uncommitted changes or commits no remote has. `--purge-pier` needs `--purge` too, and removes the pier and its `~/piers` link. The comet's keys go with it. Project directories are never touched.
 
-It writes nothing to the controller, which goes on listing the machine. `scripts/fleet-state.sh` reports that until the controller is told to forget it (`:reins &reins-admin [%disallow ~comet]` there).
+It writes nothing to the controller. For a machine that is already dead and cannot be drained, Force retire in the app drops it from the controller, and `--watched` lets this script run while the controller still lists it.
 
 ## Moving to a newer Groundwire release
 
