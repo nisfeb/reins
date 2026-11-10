@@ -299,3 +299,22 @@ test('interrupt stops the running turn and keeps the session, emitting a note', 
   assert.ok(out.some(c => c.includes('stopped by you')));         // and the session reported it
   s.kill();
 });
+
+test('a silent turn stays working while the session runs a background task, and goes unknown once it has none', async () => {
+  const ship = new FakeShip(); await ship.listen();
+  // an echo session that says it has a task running until told otherwise
+  let running = [{ type: 'local_bash', description: 'wait for CI', startedAt: 0 }];
+  const echo = new EchoDriver();
+  const start = echo.start.bind(echo);
+  echo.start = (...a: Parameters<typeof start>) => Object.assign(start(...a), { tasks: () => running });
+  const harness = new Harness(ship.sockPath, [echo], { reconnectMs: 50, turnQuietMs: 100 } as any);
+  await harness.start(); await sleep(100);
+  ship.sendReq('r1', { action: 'start', sid: sid('0v1'), agentId: 'echo', cwd: '/tmp', opts: '{}' });
+  ship.sendReq('r2', { action: 'send', sid: sid('0v1'), text: 'permit me', images: [] });
+  await sleep(450);   // several quiet periods
+  assert.deepEqual(turns(ship, '0v1'), ['working']);
+  running = [];
+  await sleep(300);
+  assert.deepEqual(turns(ship, '0v1'), ['working', 'unknown']);
+  await harness.stop(); await ship.close();
+});

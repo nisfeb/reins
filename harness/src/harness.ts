@@ -754,6 +754,10 @@ export class Harness {
     t.quiet = setTimeout(() => {
       t.quiet = null;
       if (!t.busy) return;
+      // a background task or subagent the session still runs is why it is
+      // quiet, not a sign it hung: a long build or a wait on CI says
+      // nothing for an hour. It stays working, and is asked again later
+      if (this.sessions.get(key)?.session.tasks?.().length) return this.stir(key);
       console.error(`[harness] ${key}: a turn silent for ${Math.round(this.quietMs / 1000)} s, marked unknown`);
       this.mark(key, 'unknown');
     }, this.quietMs);
