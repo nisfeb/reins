@@ -694,6 +694,8 @@ export class Harness {
       find: of => {
         const live = liveOf(of);
         if (!live) return null;
+        // held by another move since its go (a look holds nothing)
+        if (live.moving) return 'that session is already being moved';
         const kept = this.kept.get(sidKey(of));
         if (!kept?.claudeSession || !live.cwd) return 'that session is not a Claude conversation with something to move yet';
         return { cwd: live.cwd, claudeSession: kept.claudeSession,
@@ -756,8 +758,9 @@ export class Harness {
    * [except]. Pseudo-agents (an update, a handoff) have no turns and never
    * count, so two updates never wait on each other.
    */
-  // what a restart nobody asked for must wait on: turns in flight, and
-  // live sessions it would end for good (a shell; Claude's are resumed)
+  // what a restart nobody asked for must wait on: turns in flight, session
+  // moves in flight (movingBlockers), and live sessions it would end for
+  // good (a shell; Claude's are resumed)
   restartHolders(): number { return this.restartBlockers().length; }
 
   // the same, each described: the working ones, then the idle ones it would end
@@ -788,12 +791,30 @@ export class Harness {
   }
   private rolloverMs: number;
 
-  workingSessions(except?: string): number { return this.working(except).length; }
+  workingSessions(except?: string): number { return this.working(except).length + this.movingBlockers(except).length; }
 
-  // the same, each described: its project, and why it counts as working
+  // the same, each described: its project, and why it counts as working;
+  // then the session moves in flight
   workingBlockers(except?: string): string[] {
-    return this.working(except).map(([k, l]) => blocking({ project: this.project(k, l),
-      running: l.session.tasks?.(), mark: l.turns!.mark, since: l.turns!.since }));
+    return [...this.working(except).map(([k, l]) => blocking({ project: this.project(k, l),
+      running: l.session.tasks?.(), mark: l.turns!.mark, since: l.turns!.since })), ...this.movingBlockers(except)];
+  }
+
+  // Session moves (move.ts) between their go and their end, each described.
+  // A restart then would leave the work on the remote under the move's
+  // temporary branch, and the session here released while the target has
+  // it: it holds a restart as a turn in flight does.
+  private movingBlockers(except?: string): string[] {
+    const out: string[] = [];
+    for (const [k, l] of this.sessions) {
+      if (k === except) continue;
+      const s = l.session;
+      const at = s instanceof MoveExportSession || s instanceof MoveImportSession ? s.inFlight() : null;
+      if (at === null) continue;
+      const project = basename(at) || at || k;
+      out.push(`${project}: ${s instanceof MoveExportSession ? 'session being moved to another machine' : 'session being moved here'}`);
+    }
+    return out;
   }
 
   private working(except?: string): [string, Live][] {

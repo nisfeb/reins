@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import {
-  MoveRefused, branchOk, carry, checkWork, moveBranch, parseRemote, prepare, publicUrl, remoteRefusal, repoKey, stateTree, workState,
+  MoveRefused, branchOk, carry, checkWork, dropTemp, moveBranch, parseRemote, prepare, publicUrl, relRefusal, remoteRefusal, repoKey, rootOk, stateTree, workState,
   type PrepareDeps, type Work,
 } from '../src/move-work.js';
 import { loadConfig } from '../src/config.js';
@@ -311,6 +311,69 @@ test('the target refuses a remote it may not use, another project in the way, an
   await assert.rejects(prepare(r.pd, w), refused('other-repo'));
   rmSync(r.dst, { recursive: true });
   await assert.rejects(prepare(r.pd, { ...w, tree: w.head }), /not what the source described/);
+});
+
+test('the target makes the directories a project is filed under, inside the project root only', async () => {
+  const r = rig();
+  dirty(r.src);
+  const w = { ...await carried(r), rel: 'team/group/proj' };
+  const dst = join(r.roots[1], 'team', 'group', 'proj');
+  // a clone that fails leaves none of the directories made for it
+  await assert.rejects(prepare(r.pd, { ...w, url: join(r.base, 'no-such.git') }), /cloning .* failed/);
+  assert.ok(!existsSync(join(r.roots[1], 'team')));
+  // one that was there already stays, and what is in it
+  mkdirSync(join(r.roots[1], 'team')); writeFileSync(join(r.roots[1], 'team', 'note'), 'mine\n');
+  await assert.rejects(prepare(r.pd, { ...w, url: join(r.base, 'no-such.git') }), /cloning .* failed/);
+  assert.deepEqual([existsSync(join(r.roots[1], 'team', 'note')), existsSync(join(r.roots[1], 'team', 'group'))], [true, false]);
+  rmSync(join(r.roots[1], 'team'), { recursive: true });
+  // a way that leads out of the root through a symlink: nothing is made there
+  const out = join(r.base, 'outside'); mkdirSync(out);
+  symlinkSync(out, join(r.roots[1], 'team'));
+  await assert.rejects(prepare(r.pd, w), (e: any) => refused('outside-root')(e) && /would not be made inside the project root/.test(e.message));
+  assert.deepEqual(readdirSync(out), []);
+  rmSync(join(r.roots[1], 'team'));
+  // a root that is not there is not made
+  await assert.rejects(prepare({ ...r.pd, roots: [join(r.base, 'b', 'nope')] }, w), /project root .*nope does not exist/);
+  assert.ok(!existsSync(join(r.base, 'b', 'nope')));
+  // and the move itself: the temporary branch is still there to restore from
+  assert.equal(git(r.remote, 'rev-parse', `refs/heads/${TEMP}`), w.temp!.commit);
+  const p = await prepare(r.pd, w);
+  assert.deepEqual([p.how, p.cwd, p.restored], ['clone', dst, true]);
+  assert.equal(await stateTree(r.d, dst), w.tree);
+  assert.equal(git(r.remote, 'for-each-ref', '--format=%(refname)'), 'refs/heads/master');
+  rmSync(r.base, { recursive: true, force: true });
+});
+
+test('a temporary branch the remote no longer has counts as deleted', async () => {
+  const r = rig();
+  dirty(r.src);
+  const w = await carried(r);
+  assert.equal(await dropTemp(r.d, r.src, r.remote, TEMP), null);
+  assert.equal(git(r.remote, 'for-each-ref', '--format=%(refname)'), 'refs/heads/master');
+  // again, by the remote's name and by its URL: gone already, nothing to do by hand
+  assert.equal(await dropTemp(r.d, r.src, 'origin', TEMP), null);
+  assert.equal(await dropTemp(r.d, r.src, r.remote, w.temp!.branch), null);
+  // any other failure is still said, and only a move's branch is ever deleted
+  assert.ok(await dropTemp(r.d, r.src, join(r.base, 'no-such.git'), TEMP));
+  assert.match((await dropTemp(r.d, r.src, r.remote, 'master'))!, /not a move's branch/);
+  assert.equal(git(r.remote, 'for-each-ref', '--format=%(refname)'), 'refs/heads/master');
+  rmSync(r.base, { recursive: true, force: true });
+});
+
+test('a project path is one rule on both ends: three directories at most, plainly named', () => {
+  for (const rel of ['proj', 'personal/reins', 'a/b/c', 'my.proj_1-x']) assert.equal(relRefusal(rel), null, rel);
+  assert.match(relRefusal('a/b/c/d')!, /4 directories under its project root \(a\/b\/c\/d\); a move carries one at most 3 deep/);
+  assert.match(relRefusal('my proj')!, /directory name a move does not carry \("my proj"\).*no spaces/);
+  assert.match(relRefusal('team/caf\u00e9')!, /does not carry/);
+  for (const rel of ['', '../x', '/abs', 'a//b', '.', 7, undefined]) assert.ok(relRefusal(rel), String(rel));
+  assert.deepEqual(['', 'personal', 'my root', '..', 7].map(rootOk), [true, true, false, false, false]);
+  // what the source lets through is what the target takes, and the other way round
+  const ok = { url: '/srv/p.git', branch: 'master', head: 'a'.repeat(40), tree: 'b'.repeat(40), root: 'personal', rel: 'proj', prefix: '', key: KEY };
+  for (const rel of ['proj', 'a/b/c', 'a/b/c/d', 'my proj', '../x', '']) {
+    let took = true;
+    try { checkWork({ ...ok, rel }); } catch { took = false; }
+    assert.equal(took, relRefusal(rel) === null, rel);
+  }
 });
 
 test('what the target is told is checked before any of it reaches git', () => {

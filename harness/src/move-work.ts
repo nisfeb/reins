@@ -22,7 +22,7 @@
 // the hardened one (git.ts), each with a timeout.
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, rmdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { errLine, runFile, type Run } from './reports.js';
@@ -259,11 +259,18 @@ export async function carry(d: WorkDeps, st: WorkState, key: string): Promise<Ca
   return { tree, ...(commit ? { temp: { branch, commit } } : {}), pushed: st.push };
 }
 
-/** Delete the temporary branch [branch] from [remote] (a name or a URL); why it could not be, or null. */
+/**
+ * Delete the temporary branch [branch] from [remote] (a name or a URL);
+ * why it could not be, or null. A branch the remote no longer has is as
+ * good as deleted: the other end of the move got to it first.
+ */
 export async function dropTemp(d: WorkDeps, dir: string, remote: string, branch: string): Promise<string | null> {
   if (!TEMP.test(branch)) return `${branch} is not a move's branch`;
-  try { await g(d, dir, ['push', remote, '--delete', `refs/heads/${branch}`], { net: true, timeout: 2 * ASK }); return null; }
-  catch (e) { return pushWhy(e); }
+  try { await g(d, dir, ['push', remote, '--delete', `refs/heads/${branch}`], { net: true, timeout: 2 * ASK, env: { LC_ALL: 'C' } }); return null; }
+  catch (e: any) {
+    const why = pushWhy(e);
+    return /remote ref does not exist/.test(`${why}\n${String(e?.stderr ?? '')}`) ? null : why;
+  }
 }
 
 // -- the target ------------------------------------------------------------
@@ -278,6 +285,27 @@ export interface Work {
   key: string;      // the moved session's key
 }
 
+// A project's place as a move carries it: its path under a project root,
+// at most REL_DEPTH directories, each named plainly (the same on any
+// machine, and nothing a path or an option could be made of).
+const REL_DEPTH = 3;
+const seg = (s: string) => /^[\w.-]+$/.test(s) && s !== '.' && s !== '..';
+/** Is [root] a project root's name as a move sends it ('' for none)? */
+export const rootOk = (root: unknown): root is string => typeof root === 'string' && (!root || seg(root));
+/**
+ * Why a project at [rel] under its root cannot be moved, or null when it
+ * can. The source asks before it pushes anything; the target holds what
+ * it is sent to the same rule (checkWork).
+ */
+export function relRefusal(rel: unknown): string | null {
+  if (typeof rel !== 'string' || !rel) return 'the project has no path under a project root';
+  const parts = rel.split('/');
+  if (parts.length > REL_DEPTH) return `the project is ${parts.length} directories under its project root (${rel}); a move carries one at most ${REL_DEPTH} deep`;
+  const bad = parts.find(p => !seg(p));
+  return bad === undefined ? null
+    : `the project's path (${rel}) has a directory name a move does not carry (${JSON.stringify(bad)}): only letters, digits, ".", "_" and "-", so no spaces`;
+}
+
 export function checkWork(x: any): Work {
   const bad = (what: string) => new Error(`malformed move: ${what}`);
   if (!x || typeof x !== 'object') throw bad('no work');
@@ -286,9 +314,8 @@ export function checkWork(x: any): Work {
   if (!SHA.test(x.head) || !SHA.test(x.tree)) throw bad('the head or tree');
   if (typeof x.key !== 'string' || !cleanKey(x.key)) throw bad('the session key');
   if (x.temp !== undefined && (x.temp?.branch !== moveBranch(x.key) || !SHA.test(x.temp?.commit))) throw bad('the temporary branch');
-  const seg = (s: string) => /^[\w.-]+$/.test(s) && s !== '.' && s !== '..';
-  if (typeof x.rel !== 'string' || !x.rel || x.rel.split('/').length > 3 || !x.rel.split('/').every(seg)) throw bad('the project path');
-  if (typeof x.root !== 'string' || (x.root && !seg(x.root))) throw bad('the project root');
+  if (relRefusal(x.rel)) throw bad('the project path');
+  if (!rootOk(x.root)) throw bad('the project root');
   if (typeof x.prefix !== 'string' || x.prefix.startsWith('/') || x.prefix.split('/').includes('..')) throw bad('the directory');
   return { url: x.url, branch: x.branch, head: x.head, tree: x.tree, root: x.root, rel: x.rel, prefix: x.prefix, key: x.key,
     ...(x.temp ? { temp: { branch: x.temp.branch, commit: x.temp.commit } } : {}) };
@@ -311,6 +338,30 @@ export interface Prepared {
   tempLeft?: string;       // why the temporary branch is still on the remote
 }
 
+// Make the directories between the project root [root] and [parent] (a
+// project filed as group/name on a machine that has no group/ yet), and
+// say which were made, the deepest first. Only inside the root: when the
+// part of the way that exists leads out of it through a symlink, nothing
+// is made.
+async function makeParent(root: string, parent: string): Promise<string[]> {
+  if (existsSync(parent)) return [];
+  if (!existsSync(root)) throw new Error(`the project root ${root} does not exist; nothing was cloned`);
+  const missing: string[] = [];
+  let at = parent;
+  for (; !existsSync(at) && inside(at, root) && at !== root; at = dirname(at)) missing.unshift(at);
+  const [realAt, realRoot] = await Promise.all([realpath(at), realpath(root)]).catch(() => ['', '']);
+  if (!realAt || !inside(realAt, realRoot)) {
+    throw new MoveRefused('outside-root', `${parent} is missing and would not be made inside the project root ${root}; nothing was cloned`);
+  }
+  const made: string[] = [];
+  try { for (const p of missing) { await mkdir(p); made.unshift(p); } }
+  catch (e) {
+    for (const p of made) await rmdir(p).catch(() => {});
+    throw new Error(`making ${parent} failed (${errLine(e)}); nothing was cloned`);
+  }
+  return made;
+}
+
 /**
  * Make [w] ready on this machine: the project cloned when it is missing
  * (fetched otherwise), the session's branch checked out at its head in the
@@ -323,16 +374,19 @@ export async function prepare(d: PrepareDeps, w: Work): Promise<Prepared> {
   // the project where it is under any root, the root of the same name first
   const roots = [...d.roots.filter(r => basename(r) === w.root), ...d.roots.filter(r => basename(r) !== w.root)];
   if (!roots.length) throw new MoveRefused('no-root', 'this machine has no project root (projectRoots) to put the project under');
-  const dir = roots.map(r => join(r, w.rel)).find(p => existsSync(p)) ?? join(roots[0], w.rel);
+  const under = roots.find(r => existsSync(join(r, w.rel))) ?? roots[0];
+  const dir = join(under, w.rel);
   if (hostFor(d.hosts, dir)) throw new MoveRefused('project-host', `${dir} is under a project host root: it lives on another machine`);
   const harness = urlsOf(await remotesOf(d, d.harnessDir));
   let cloned = false;
   if (!existsSync(dir)) {
     const no = remoteRefusal(w.url, d.allow, harness);
     if (no) throw new MoveRefused('remote-not-allowed', `${no}; nothing was cloned`);
+    const made = await makeParent(under, dirname(dir));
     try { await g(d, dirname(dir), ['clone', '--', w.url, dir], { net: true }); }
     catch (e) {
       await rm(dir, { recursive: true, force: true });   // ours: it was not there before
+      for (const p of made) await rmdir(p).catch(() => {});   // and so were these, empty still
       throw new Error(`cloning ${publicUrl(w.url)} failed (${errLine(e)})`);
     }
     cloned = true;

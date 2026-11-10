@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { scanDrain, DrainSession, DRAIN_AGENT, DRAIN_DESCRIPTOR, type DrainDeps } from '../src/drain-scan.js';
+import { scanDrain, DrainSession, DRAIN_AGENT, DRAIN_DESCRIPTOR, DETACHED, NOT_SCANNED, type DrainDeps } from '../src/drain-scan.js';
 import { runFile, type Run } from '../src/reports.js';
 import { loadConfig } from '../src/config.js';
 import { FakeShip } from './fake-ship.js';
@@ -194,6 +194,174 @@ test('a project host root is never read', async () => {
   ran.splice(0);
   assert.deepEqual((await scanDrain({ ...r.deps, run, hostRoots: [join(r.root, 'mnt'), join(r.base, 'host')] })).dirty, []);
   assert.deepEqual(ran.filter(a => a.startsWith(`-C ${w} `)), []);
+});
+
+test('only a project host root and what is under it is passed over: a repo beside one is scanned', async () => {
+  const r = rig();
+  // the host root three levels down; its ancestors hold local repos too
+  const host = join(r.root, 'remote', 'gpu', 'proj');
+  const far = r.repo('remote/gpu/proj/far', false); writeFileSync(join(far, 'new'), 'x\n');
+  const beside = r.repo('remote/local-thing', false); writeFileSync(join(beside, 'new'), 'x\n');
+  const deeper = r.repo('remote/gpu/sibling', false);
+  const ran: string[] = [];
+  const run: Run = (cmd, args, o) => { ran.push(args.join(' ')); return runFile(cmd, args, o); };
+  const d = await scanDrain({ ...r.deps, run, hostRoots: [host] });
+  assert.deepEqual(d.unpushed.sort((a, b) => a.repo.localeCompare(b.repo)), [
+    { repo: deeper, branch: 'master', ahead: 1 },
+    { repo: beside, branch: 'master', ahead: 1 },
+  ]);
+  assert.deepEqual(d.dirty, [{ path: beside, why: '1 untracked' }]);
+  assert.equal(d.skipped, 0);
+  assert.deepEqual(ran.filter(a => a.includes(host)), [], 'no git was pointed at the host root');
+  rmSync(r.base, { recursive: true, force: true });
+});
+
+test('a checkout with a project host root inside it: its refs are read, its files are not, and it is said', async () => {
+  const r = rig();
+  const p = r.repo('holder', false);
+  mkdirSync(join(p, 'mnt')); writeFileSync(join(p, 'mnt', 'remote-file'), 'x\n'); writeFileSync(join(p, 'new'), 'x\n');
+  git(p, 'stash', '-q', '-u'); writeFileSync(join(p, 'new'), 'x\n');
+  const ran: string[] = [];
+  const run: Run = (cmd, args, o) => { ran.push(args.slice(2).join(' ')); return runFile(cmd, args, o); };
+  const d = await scanDrain({ ...r.deps, run, hostRoots: [join(p, 'mnt')] });
+  assert.deepEqual(d.unpushed, [{ repo: p, branch: 'master', ahead: 1 }]);
+  assert.equal(d.skipped, 1);
+  assert.equal(d.dirty.length, 2);
+  assert.equal(d.dirty[0].path, p);
+  assert.match(d.dirty[0].why, /^not scanned: the project host root .*mnt is inside it, so its files were not read$/);
+  assert.deepEqual(d.dirty[1], { path: p, why: '1 stash' });
+  assert.ok(!ran.some(a => a.startsWith('status')), 'no status walked into the host root');
+  rmSync(r.base, { recursive: true, force: true });
+});
+
+test('stashes are found, counted on the repo\'s main checkout', async () => {
+  const r = rig();
+  const p = r.repo('stashy'), clean = r.repo('clean');
+  writeFileSync(join(p, 'a'), 'one\n'); git(p, 'stash', '-q');
+  writeFileSync(join(p, 'a'), 'two\n'); git(p, 'stash', '-q');
+  // one made in a linked worktree is the repo's all the same
+  const w = join(r.base, 'w'); git(p, 'worktree', 'add', '-q', '-b', 'w', w);
+  writeFileSync(join(w, 'a'), 'three\n'); git(w, 'stash', '-q');
+  git(p, 'push', '-q', 'origin', 'w');
+  const d = await scanDrain(r.deps);
+  assert.deepEqual(d.dirty, [{ path: p, why: '3 stashes' }]);
+  assert.deepEqual(d.unpushed, []);
+  assert.equal(d.skipped, 0);
+  // beside uncommitted work, in one row; and a single one in the singular
+  git(p, 'stash', 'drop', '-q'); git(p, 'stash', 'drop', '-q');
+  writeFileSync(join(p, 'new'), 'x\n');
+  assert.deepEqual((await scanDrain(r.deps)).dirty, [{ path: p, why: '1 stash, 1 untracked' }]);
+  // a stash whose log is gone is still one
+  rmSync(join(p, '.git', 'logs', 'refs', 'stash'));
+  assert.deepEqual((await scanDrain(r.deps)).dirty, [{ path: p, why: '1 stash, 1 untracked' }]);
+  assert.equal(git(clean, 'stash', 'list'), '');
+  rmSync(r.base, { recursive: true, force: true });
+});
+
+test('a main checkout on a detached HEAD: the commits no branch or remote has are unpushed', async () => {
+  const r = rig();
+  const p = r.repo('detached');
+  git(p, 'checkout', '-q', '--detach');
+  // detached at a pushed commit: nothing of its own
+  assert.deepEqual(await scanDrain(r.deps), EMPTY);
+  commit(p, 'b', '2\n'); commit(p, 'c', '3\n');
+  const d = await scanDrain(r.deps);
+  assert.deepEqual(d.unpushed, [{ repo: p, branch: DETACHED, ahead: 2 }]);
+  assert.equal(DETACHED, 'detached HEAD');
+  assert.deepEqual(d.dirty, []);
+  // a branch at the same commits is what is listed then, not the HEAD too
+  git(p, 'branch', 'keep');
+  assert.deepEqual((await scanDrain(r.deps)).unpushed, [{ repo: p, branch: 'keep', ahead: 2 }]);
+  // and once that is pushed, nothing
+  git(p, 'push', '-q', 'origin', 'keep');
+  assert.deepEqual(await scanDrain(r.deps), EMPTY);
+  rmSync(r.base, { recursive: true, force: true });
+});
+
+test('a project root that is itself a repo is scanned', async () => {
+  const r = rig();
+  execFileSync('git', ['init', '-q', '-b', 'master', r.root]);
+  commit(r.root, 'a', '1\n'); writeFileSync(join(r.root, 'new'), 'x\n');
+  const d = await scanDrain(r.deps);
+  assert.deepEqual(d.unpushed, [{ repo: r.root, branch: 'master', ahead: 1 }]);
+  assert.deepEqual(d.dirty, [{ path: r.root, why: '1 untracked' }]);
+  assert.equal(d.skipped, 0);
+  // named twice, scanned once
+  assert.deepEqual((await scanDrain({ roots: [r.root, r.root] })).unpushed.length, 1);
+  rmSync(r.base, { recursive: true, force: true });
+});
+
+test('a linked worktree under the roots is scanned with its repo, also when the repo is outside them', async () => {
+  const r = rig();
+  // the main repo beside the roots, a worktree of it under them
+  const main = join(r.base, 'elsewhere');
+  execFileSync('git', ['init', '-q', '-b', 'master', main]);
+  commit(main, 'a', '1\n');
+  const w = join(r.root, 'wt'); git(main, 'worktree', 'add', '-q', '-b', 'topic', w);
+  commit(w, 'b', '2\n'); writeFileSync(join(w, 'new'), 'x\n');
+  const d = await scanDrain(r.deps);
+  assert.deepEqual(d.unpushed, [{ repo: main, branch: 'master', ahead: 1 }, { repo: main, branch: 'topic', ahead: 2 }]);
+  assert.deepEqual(d.dirty, [{ path: w, why: '1 untracked, unmerged' }]);
+  assert.equal(d.skipped, 0);
+  // a root that is itself such a worktree
+  const viaRoot = await scanDrain({ roots: [w] });
+  assert.deepEqual([viaRoot.unpushed, viaRoot.dirty, viaRoot.skipped], [d.unpushed, d.dirty, 0]);
+  // its repo under a project host root: on another machine, said and counted
+  const far = await scanDrain({ ...r.deps, hostRoots: [main] });
+  assert.equal(far.skipped, 1);
+  assert.deepEqual(far.unpushed, []);
+  assert.deepEqual(far.dirty.map(x => x.path), [w]);
+  assert.match(far.dirty[0].why, /^not scanned: its repository .*elsewhere is under a project host root$/);
+  // its repo gone: it cannot be said what it holds, so that is said
+  rmSync(main, { recursive: true, force: true });
+  const lost = await scanDrain(r.deps);
+  assert.deepEqual(lost, { ...EMPTY, skipped: 1, dirty: [{ path: w, why: `${NOT_SCANNED}it is a linked worktree whose repository could not be found` }] });
+  rmSync(r.base, { recursive: true, force: true });
+});
+
+test('a scan that runs out of directories says so, and never reads as nothing found', async () => {
+  const r = rig();
+  for (const n of ['a', 'b', 'c']) mkdirSync(join(r.root, 'plain', n), { recursive: true });
+  const p = r.repo('zz', false);
+  // enough for all of it: the root, plain and its three
+  assert.equal((await scanDrain({ ...r.deps, maxDirs: 5 })).skipped, 0);
+  const d = await scanDrain({ ...r.deps, maxDirs: 3 });
+  assert.equal(d.skipped, 1);
+  assert.equal(d.dirty.length, 1);
+  assert.ok(d.dirty[0].path.startsWith(join(r.root, 'plain')), d.dirty[0].path);
+  assert.match(d.dirty[0].why, /^not scanned: the scan stops after 3 directories: this one and the ones after it were not looked at$/);
+  // what was reached before is still reported
+  assert.deepEqual(d.unpushed, [{ repo: p, branch: 'master', ahead: 1 }]);
+  // none at all: the root itself is what was left out
+  const none = await scanDrain({ ...r.deps, maxDirs: 0 });
+  assert.deepEqual([none.skipped, none.dirty.map(x => x.path)], [1, [r.root]]);
+  // the session's last word says it too
+  const evs = await ended(new DrainSession({ ...r.deps, maxDirs: 0 }));
+  assert.equal(evs.at(-1)!.detail, '1 place not looked at');
+  rmSync(r.base, { recursive: true, force: true });
+});
+
+test('a directory that cannot be read is said and counted', { skip: process.getuid?.() === 0 && 'root reads everything' }, async () => {
+  const r = rig();
+  const shut = join(r.root, 'group', 'shut'), deep = join(r.root, 'x', 'y', 'deep');
+  mkdirSync(shut, { recursive: true }); mkdirSync(deep, { recursive: true });
+  const p = r.repo('open', false);
+  chmodSync(shut, 0o000); chmodSync(deep, 0o000);
+  try {
+    const d = await scanDrain(r.deps);
+    assert.equal(d.skipped, 2);
+    // one that would have been entered, and one at the depth where only its .git is looked for
+    assert.deepEqual(d.dirty.sort((a, b) => a.path.localeCompare(b.path)), [
+      { path: shut, why: `${NOT_SCANNED}it could not be read (EACCES)` },
+      { path: deep, why: `${NOT_SCANNED}it could not be read (EACCES)` },
+    ]);
+    assert.deepEqual(d.unpushed, [{ repo: p, branch: 'master', ahead: 1 }]);
+    const evs = await ended(new DrainSession(r.deps));
+    assert.equal(evs.at(-1)!.detail, '1 unpushed branch, 2 places not looked at');
+  } finally {
+    chmodSync(shut, 0o700); chmodSync(deep, 0o700);
+    rmSync(r.base, { recursive: true, force: true });
+  }
 });
 
 test('a repo whose git fails or times out is skipped and counted, never fatal', async () => {

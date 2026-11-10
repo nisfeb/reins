@@ -30,7 +30,7 @@ import type { Account } from './config.js';
 import type { Sid } from './envelope.js';
 import { CHUNK_CHARS, ID, OneShot, bundleFiles, canon, isLink, parse, projectSlug } from './handoff.js';
 import { hostFor, type ProjectHost } from './hosts.js';
-import { MoveRefused, carry, checkWork, dropTemp, publicUrl, workState, type Prepared, type Work, type WorkDeps } from './move-work.js';
+import { MoveRefused, carry, checkWork, dropTemp, publicUrl, relRefusal, rootOk, workState, type Prepared, type Work, type WorkDeps } from './move-work.js';
 
 export const MOVE_EXPORT = 'handoff-move-export';
 export const MOVE_IMPORT = 'handoff-move-import';
@@ -353,10 +353,17 @@ export class MoveExportSession extends OneShot {
     return got;
   }
 
-  // where the project is filed: the root it is under, by name, and its path there
+  // where the project is filed: the root it is under, by name, and its
+  // path there. Refused here, before anything is pushed, when the target
+  // would not take the path (move-work.ts's checkWork holds it to the same
+  // rule). The root's name only says which root to prefer there: one the
+  // target would not take is not sent.
   private filed(main: string): { root: string; rel: string } {
     const root = this.d.roots.map(r => resolve(r)).find(r => inside(main, r) && main !== r);
-    return root ? { root: basename(root), rel: relative(root, main) } : { root: '', rel: basename(main) };
+    const f = root ? { root: basename(root), rel: relative(root, main).split(sep).join('/') } : { root: '', rel: basename(main) };
+    const no = relRefusal(f.rel);
+    if (no) throw new MoveRefused('project-path', `${no}; nothing was pushed. Move or rename the project, or start a session for it on the other machine instead`);
+    return rootOk(f.root) ? f : { ...f, root: '' };
   }
 
   private async preflight(): Promise<void> {
@@ -366,13 +373,14 @@ export class MoveExportSession extends OneShot {
     if (fresh && !this.live) throw new MoveRefused('not-live', 'only a running session can write the summary a fresh one starts from; restart it here first');
     const st = await workState(this.d, s.cwd, this.d);
     const t = fresh ? null : this.files(s);
+    const project = this.filed(st.main);
     if (this.over) return;
     this.src = s;
-    this.d.hold(this.of!, true);
-    this.held = true;
+    // the look holds nothing: the session takes turns until the move is
+    // confirmed (go), which reads all of this again
     this.out({ movePreflight: {
       cwd: s.cwd, claudeSession: s.claudeSession, account: s.account ?? '', live: this.live, fresh,
-      project: this.filed(st.main), remote: publicUrl(st.url), branch: st.branch, head: st.head,
+      project, remote: publicUrl(st.url), branch: st.branch, head: st.head,
       dirty: st.dirty, push: st.push, ahead: st.ahead, untracked: st.untracked,
       transcript: t ? { bytes: t.bytes, files: t.files.length } : null,
     } });
@@ -386,6 +394,11 @@ export class MoveExportSession extends OneShot {
     this.phase = 'sending';
     this.events.emit('status', { status: 'running', detail: 'carrying the work' });
     const s = this.quiet();
+    // idle as of now, and held from now, with nothing awaited between: no
+    // turn slips in. It stays held until the move is done or has failed
+    this.d.hold(this.of!, true);
+    this.held = true;
+    this.src = s;
     const fresh = this.o.fresh === true;
     // the summary first: what it may still touch is carried with the rest
     const summary = fresh ? await this.d.summary(this.of!) : '';
@@ -436,6 +449,15 @@ export class MoveExportSession extends OneShot {
     if (this.live) this.d.end(this.of!);
     this.out({ moveEnded: { ended: this.live } });
     this.end('done', this.live ? 'moved; the session here is closed' : 'moved');
+  }
+
+  /**
+   * The directory of the session this move is carrying away, from its go
+   * until it is done or has failed; null before and after. A restart in
+   * between would leave the work on the remote and the session here.
+   */
+  inFlight(): string | null {
+    return !this.over && (this.phase === 'sending' || this.phase === 'sent') ? this.src?.cwd ?? '' : null;
   }
 
   send(text: string): void {
@@ -532,6 +554,15 @@ export class MoveImportSession extends OneShot {
       this.fd = openSync(this.spool, 'wx', 0o600);
     } catch (e: any) { return this.end('failed', this.said(e)); }
     this.events.emit('status', { status: 'running', detail: `waiting for ${this.n} chunks` });
+  }
+
+  /**
+   * Where this move is bringing a session to, for as long as it runs; null
+   * once it is over. Before the project is ready, its path under a root.
+   */
+  inFlight(): string | null {
+    if (this.over) return null;
+    return this.cwd || (typeof this.o.work?.rel === 'string' ? this.o.work.rel : '');
   }
 
   // a failure once the project is ready says where it is

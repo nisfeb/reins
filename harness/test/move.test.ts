@@ -2,13 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { projectSlug, HANDOFF_MAX_BYTES, CHUNK_CHARS } from '../src/handoff.js';
 import { MOVE_BLOCK, MOVE_EXPORT, MOVE_IMPORT, MoveExportSession, MoveImportSession, type MoveExportDeps, type MovedSession } from '../src/move.js';
-import { prepare, stateTree } from '../src/move-work.js';
+import { MoveRefused, prepare, stateTree } from '../src/move-work.js';
 import { CLAUDE_FEATURES } from '../src/drivers/claude-code.js';
 import { loadConfig } from '../src/config.js';
 import { FakeShip } from './fake-ship.js';
@@ -99,11 +100,15 @@ test('a move carries the work and the transcript, and ends the source only when 
   assert.equal(pre.untracked.count, 3);
   assert.ok(pre.untracked.first.includes('new file.txt'));
   assert.equal(pre.transcript.files, 3);
-  // nothing is pushed for a look, and the session is held from here on
+  // nothing is pushed for a look, and nothing held: the session takes turns until the go
   assert.equal(git(r.remote, 'for-each-ref', '--format=%(refname)'), 'refs/heads/master');
-  assert.deepEqual(ex.log.held, [true]);
+  assert.deepEqual(ex.log.held, []);
+  assert.equal(ex.s.inFlight(), null);
   ex.s.send('go');
   await until(() => ex.has('moveTranscript') || ex.ended());
+  // held from the go, and in flight until it ends
+  assert.deepEqual(ex.log.held, [true]);
+  assert.equal(ex.s.inFlight(), r.src);
   assert.equal(ex.has('moveCarried').work.temp.branch, TEMP);
   const im = importer(r, to, ex);
   await relay(ex, im);
@@ -127,6 +132,7 @@ test('a move carries the work and the transcript, and ends the source only when 
   await until(() => ex.ended());
   assert.equal(ex.st.at(-1).status, 'done');
   assert.equal(ex.log.ended, 1);
+  assert.deepEqual([ex.s.inFlight(), im.s.inFlight()], [null, null]);
   assert.deepEqual(ex.has('moveEnded'), { ended: true });
   assert.equal(git(r.remote, 'for-each-ref', '--format=%(refname)'), 'refs/heads/master');
 });
@@ -273,8 +279,116 @@ test('a session that started working after the look is not carried', async () =>
   ex.s.send('go');
   await until(() => ex.ended());
   assert.equal(ex.has('moveRefused').reason, 'busy');
-  assert.deepEqual(ex.log.held, [true, false]);
+  assert.deepEqual(ex.log.held, []);   // never held: the look holds nothing, and the go was refused
   assert.equal(git(r.remote, 'for-each-ref', '--format=%(refname)'), 'refs/heads/master');
+});
+
+test('a look that is never confirmed holds nothing, however it ends', async () => {
+  const r = rig();
+  for (const how of ['silence', 'kill', 'abort'] as const) {
+    const ex = exporter(r, account(r.src), { live: {}, deps: how === 'silence' ? { idleMs: 200 } : {} });
+    await until(() => ex.has('movePreflight'));
+    if (how === 'kill') ex.s.kill(); else if (how === 'abort') ex.s.send('abort');
+    await until(() => ex.ended());
+    assert.deepEqual(ex.log.held, [], how);
+    assert.equal(ex.s.inFlight(), null);
+  }
+  // a go that finds another move holding the session frees nothing of that move's
+  const ex = exporter(r, account(r.src), { live: {}, deps: { hold: () => { throw new MoveRefused('moving', 'that session is already being moved'); } } });
+  await until(() => ex.has('movePreflight'));
+  ex.s.send('go');
+  await until(() => ex.ended());
+  assert.equal(ex.has('moveRefused').reason, 'moving');
+  assert.equal(git(r.remote, 'for-each-ref', '--format=%(refname)'), 'refs/heads/master');
+  rmSync(r.base, { recursive: true, force: true });
+});
+
+test('a project filed where the target would not take it is refused at the look, before any push', async () => {
+  const r = rig();
+  const root = join(r.base, 'a', 'personal');
+  const clone = (...under: string[]) => {
+    const dir = join(root, ...under);
+    mkdirSync(join(dir, '..'), { recursive: true });
+    execFileSync('git', ['clone', '-q', r.remote, dir], { stdio: 'ignore' });
+    writeFileSync(join(dir, 'a.txt'), 'changed\n');   // something a go would push
+    return dir;
+  };
+  const cases: Array<[string, RegExp]> = [
+    [clone('my proj'), /directory name a move does not carry \("my proj"\).*no spaces.*nothing was pushed/],
+    [clone('one', 'two', 'three', 'deep'), /4 directories under its project root \(one\/two\/three\/deep\); a move carries one at most 3 deep; nothing was pushed/],
+  ];
+  for (const [cwd, why] of cases) {
+    const ex = exporter(r, account(cwd), { live: {}, cwd });
+    await until(() => ex.ended());
+    assert.equal(ex.st.at(-1).status, 'failed');
+    assert.match(ex.st.at(-1).detail, why);
+    assert.equal(ex.has('moveRefused').reason, 'project-path');
+    assert.equal(ex.has('movePreflight'), undefined);
+    assert.deepEqual(ex.log.held, []);
+  }
+  // under no root, the name alone is the path, and held to the same rule
+  const loose = exporter(r, account(cases[0][0]), { live: {}, cwd: cases[0][0], deps: { roots: [] } });
+  await until(() => loose.ended());
+  assert.equal(loose.has('moveRefused').reason, 'project-path');
+  assert.equal(git(r.remote, 'for-each-ref', '--format=%(refname)'), 'refs/heads/master');
+  // three deep is carried, and what it sends the target takes
+  const fine = clone('one', 'two', 'ok');
+  const ex = exporter(r, account(fine), { live: {}, cwd: fine });
+  await until(() => ex.has('movePreflight') || ex.ended());
+  assert.deepEqual(ex.has('movePreflight').project, { root: 'personal', rel: 'one/two/ok' });
+  ex.s.send('go');
+  await until(() => ex.has('moveTranscript') || ex.ended());
+  const im = importer(r, tmp(), ex, { opts: { n: 0, sha256: '', bytes: 0 } });
+  await until(() => im.ended());
+  assert.equal(im.st.at(-1).status, 'done', im.st.at(-1).detail);
+  // made on a target that had no one/two/ yet
+  assert.equal(im.has('movePrepared').cwd, join(r.roots[1], 'one', 'two', 'ok'));
+  ex.s.kill();
+  await until(() => ex.ended());
+  rmSync(r.base, { recursive: true, force: true });
+});
+
+test('a project root whose own name the target would not take is not named, and the move goes on', async () => {
+  const r = rig();
+  const root = join(r.base, 'a', 'my root'), cwd = join(root, 'proj');
+  mkdirSync(root);
+  execFileSync('git', ['clone', '-q', r.remote, cwd], { stdio: 'ignore' });
+  writeFileSync(join(cwd, 'a.txt'), 'changed\n');
+  const ex = exporter(r, account(cwd), { live: {}, cwd, deps: { roots: [root] } });
+  await until(() => ex.has('movePreflight') || ex.ended());
+  assert.deepEqual(ex.has('movePreflight').project, { root: '', rel: 'proj' });
+  ex.s.send('go');
+  await until(() => ex.has('moveTranscript') || ex.ended());
+  const im = importer(r, tmp(), ex, { opts: { n: 0, sha256: '', bytes: 0 } });
+  await until(() => im.ended());
+  assert.equal(im.st.at(-1).status, 'done', im.st.at(-1).detail);
+  assert.equal(im.has('movePrepared').cwd, join(r.roots[0], 'proj'));   // under the first root, none being named
+  ex.s.kill();
+  await until(() => ex.ended());
+  rmSync(r.base, { recursive: true, force: true });
+});
+
+test('a move that fails after the target deleted the temporary branch has nothing left to delete by hand', async () => {
+  for (const how of ['abort', 'kill'] as const) {
+    const r = rig();
+    dirty(r.src);
+    const ex = exporter(r, account(r.src), { live: {} });
+    await until(() => ex.has('movePreflight'));
+    ex.s.send('go');
+    await until(() => ex.has('moveTranscript'));
+    // the target restored the work and deleted the branch, then failed on the transcript
+    const im = importer(r, tmp(), ex);
+    await until(() => im.has('movePrepared') || im.ended());
+    assert.equal(git(r.remote, 'for-each-ref', '--format=%(refname)'), 'refs/heads/master');
+    im.s.send('not what was sent');
+    await until(() => im.ended());
+    assert.equal(im.st.at(-1).status, 'failed');
+    if (how === 'kill') ex.s.kill(); else ex.s.send('abort');
+    await until(() => ex.ended());
+    assert.equal(ex.st.at(-1).detail, how === 'kill' ? 'ended' : 'the move was stopped; the session here is as it was');
+    assert.deepEqual(ex.log.held, [true, false]);
+    rmSync(r.base, { recursive: true, force: true });
+  }
 });
 
 test('a move stopped, ended or left alone deletes the temporary branch and frees the session', async () => {
@@ -376,6 +490,18 @@ test('between two harnesses: the source keeps its session until the target is up
     await until(() => a.has('0vex', 'movePreflight') || a.ended('0vex'));
     assert.equal(a.has('0vex', 'movePreflight').live, true);
     assert.equal(a.has('0vex', 'movePreflight').account, 'main');
+    // the look holds nothing: until the go the session takes turns, and a restart is not held
+    a.req({ action: 'send', sid: sid(KEY), text: 'one more thing', images: [] });
+    await until(() => a.started[0].sent.length === 1);
+    assert.ok(!a.outs(KEY).some(o => /being moved to another machine/.test(o.text ?? '')));
+    await until(() => a.harness.workingSessions() === 0);
+    assert.deepEqual(a.harness.restartBlockers(), []);
+    a.req({ action: 'send', sid: sid('0vex'), text: 'go', images: [] });
+    await until(() => a.has('0vex', 'moveTranscript') || a.ended('0vex'));
+    const t = a.has('0vex', 'moveTranscript'), work = a.has('0vex', 'moveCarried').work;
+    // from the go: a restart nobody asked for waits for the move, named as its other blockers are
+    assert.deepEqual(a.harness.restartBlockers(), ['proj: session being moved to another machine']);
+    assert.deepEqual([a.harness.restartHolders(), a.harness.workingSessions()], [1, 1]);
     // a second move of it is refused while this one runs
     a.req({ action: 'start', sid: sid('0vex2'), agentId: MOVE_EXPORT, cwd: r.src, opts: JSON.stringify({ of: sid(KEY) }) });
     await until(() => a.ended('0vex2'));
@@ -383,20 +509,21 @@ test('between two harnesses: the source keeps its session until the target is up
     // a message to the session now would be left behind: not sent
     a.req({ action: 'send', sid: sid(KEY), text: 'carry on', images: [] });
     await until(() => a.outs(KEY).some(o => /being moved to another machine/.test(o.text ?? '')));
-    assert.deepEqual(a.started[0].sent, []);
-    a.req({ action: 'send', sid: sid('0vex'), text: 'go', images: [] });
-    await until(() => a.has('0vex', 'moveTranscript') || a.ended('0vex'));
-    const t = a.has('0vex', 'moveTranscript'), work = a.has('0vex', 'moveCarried').work;
+    assert.deepEqual(a.started[0].sent, ['one more thing']);
     // machine B: the project is not there; a session works in nothing yet
     b.req({ action: 'start', sid: sid('0vim'), agentId: MOVE_IMPORT, cwd: '', opts: JSON.stringify({ account: 'main', claudeSession: t.claudeSession, srcCwd: t.srcCwd, n: t.n, sha256: t.sha256, bytes: t.bytes, work }) });
     await until(() => b.has('0vim', 'movePrepared') || b.ended('0vim'));
     const prep = b.has('0vim', 'movePrepared');
     assert.deepEqual([prep.how, prep.cwd], ['clone', r.dst]);
+    // the target's end holds a restart there for as long as it runs
+    assert.deepEqual(b.harness.restartBlockers(), ['proj: session being moved here']);
     const chunks = a.outs('0vex').filter(o => o.handoffChunk).map(o => o.handoffChunk);
     assert.equal(chunks.length, t.n);
     for (const c of chunks) b.req({ action: 'send', sid: sid('0vim'), text: c.data, images: [] });
     await until(() => b.ended('0vim'));
     assert.equal(b.last('0vim').status, 'done', b.last('0vim').detail);
+    await until(() => b.harness.restartBlockers().length === 0);
+    assert.equal(a.harness.restartHolders(), 1);   // the source still waits for its done
     // the conversation resumes there, in the new directory
     b.req({ action: 'start', sid: sid('0vnew'), agentId: 'claude-code', cwd: prep.cwd, opts: JSON.stringify({ account: 'main', resume: t.claudeSession }) });
     await until(() => b.has('0vnew', 'claudeSession'));
@@ -413,6 +540,7 @@ test('between two harnesses: the source keeps its session until the target is up
     assert.equal(a.last(KEY).status, 'killed');
     assert.ok(a.outs(KEY).some(o => /moved to another machine/.test(o.note ?? '')));
     assert.ok(!a.harness.liveSids().some(s => s.key === KEY));
+    assert.deepEqual(a.harness.restartBlockers(), []);
     assert.equal(git(r.remote, 'for-each-ref', '--format=%(refname)'), 'refs/heads/master');
     // a session now working in the clone sends the next move there to a worktree
     assert.equal(git(r.dst, 'status', '--porcelain').length > 0, true);
