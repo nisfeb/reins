@@ -486,9 +486,7 @@ export class Harness {
           // carried it: the old session is gone by then, so a restart before
           // that message must not lose it (see resumeKept)
           const carried: Promise<string> = from
-            // (not when a message is already waiting for it: that one takes
-            // the summary along the moment the session starts)
-            ? this.rollover(from, req.sid).then(s => { if (!this.sessions.get(key)?.sent) this.kept.update(key, k => { k.opts.carried = s; }); return s; })
+            ? this.rollover(from, req.sid).then(s => { this.kept.update(key, k => { k.opts.carried = s; }); this.settleCarried(key); return s; })
             : Promise.resolve('');
           // a task session's conversation restarted by its id alone (the
           // app's restart) is found only where it ran: its worktree
@@ -590,9 +588,9 @@ export class Harness {
             if (live.session.setModel) return live.session.setModel(model.model);
             return this.client.sendEvent({ type: 'output', sid: req.sid, content: NO_MODELS });
           }
-          // a rollover's summary went with this message (the first): kept no longer
           live.sent = true;
-          this.kept.update(key, k => { k.inFlight = true; delete k.opts.carried; });
+          this.kept.update(key, k => { k.inFlight = true; });
+          this.settleCarried(key);
           const opened = req.inject ? live.session.send(req.text, req.images, { inject: true })
             : live.session.send(req.text, req.images);
           if (opened !== false && live.turns && !live.turns.reports) { live.turns.open++; this.turnBusy(key, true); }
@@ -907,6 +905,16 @@ export class Harness {
   }
 
   // what a kept session's output changes: its SDK session id, mode, model
+  // A rollover's summary stops being kept only once it is safe elsewhere:
+  // a message has taken it to the model AND the conversation it went into
+  // is on record to resume. Until both, a restart starts the session
+  // afresh with the summary, since the old session is already gone.
+  private settleCarried(key: string): void {
+    const k = this.kept.get(key);
+    if (k?.opts.carried === undefined || !k.claudeSession || !this.sessions.get(key)?.sent) return;
+    this.kept.update(key, kk => { delete kk.opts.carried; });
+  }
+
   private keepFrom(key: string, content: string): void {
     let o: any;
     try { o = JSON.parse(content); } catch { return; }
@@ -918,7 +926,10 @@ export class Harness {
       if (l) l.up = true;
     }
     if (typeof o.claudeSession === 'string') this.taskTrees?.ran(key, o.claudeSession);
-    if (typeof o.claudeSession === 'string') this.kept.update(key, k => { k.claudeSession = o.claudeSession; });
+    if (typeof o.claudeSession === 'string') {
+      this.kept.update(key, k => { k.claudeSession = o.claudeSession; });
+      this.settleCarried(key);
+    }
     // only a turn's output proves it came up: the init report above comes
     // on every resume, even one that then crashes the harness
     else if ((typeof o.text === 'string' || o.tool) && this.kept.get(key)?.attempts) this.kept.update(key, k => { delete k.attempts; });

@@ -184,9 +184,14 @@ test('a rollover\'s summary is kept until the first message has carried it, and 
     assert.equal(back.opts.resume, undefined);
     assert.equal(back.opts.carried, undefined);
     assert.equal(back.opts.model, 'm');
-    // its first message takes the summary along: no longer kept
+    // its first message takes the summary along, but it stays kept until
+    // the conversation that message went into is on record
     ship2.sendReq('r3', { action: 'send', sid: B, text: 'hello', images: [] });
     await sleep(80);
+    assert.match(kept()[0].opts.carried, /THE SUMMARY/);
+    back.events.emit('output', { content: JSON.stringify({ claudeSession: 'cs-new' }) });
+    await sleep(80);
     assert.equal(kept()[0].opts.carried, undefined);
+    assert.equal(kept()[0].claudeSession, 'cs-new');
   } finally { await again.stop(); await ship2.close(); }
 });
