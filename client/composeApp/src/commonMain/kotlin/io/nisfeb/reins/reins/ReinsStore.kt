@@ -867,6 +867,9 @@ class ReinsStore(
         file.save(controller, want.map { (s, t) -> savedSend(s, t) })
     }
 
+    // declared above the block that sets it: an initializer below it would
+    // run after, and put it back to false
+    private var outboxRestored = false
     // The outbox across restarts: read back here, before anything is sent
     // (each send with the cid it had, so the ship's queue still knows one
     // that landed just before the app went), then kept to its file at
@@ -893,7 +896,6 @@ class ReinsStore(
             outboxRestored = back.isNotEmpty()
         }
     }
-    private var outboxRestored = false
 
     /**
      * Whether a send that may have landed did: the ship's queue has its

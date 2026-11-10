@@ -60,6 +60,7 @@ interface Turns { reports: boolean; open: number; busy: boolean; mark: Mark; qui
 interface Live {
   sid: Sid; session: DriverSession; turns?: Turns; cwd?: string; gitStart?: string;
   worktreesAtStart?: Set<string>; ending?: boolean; up?: boolean;
+  sent?: boolean;   // a message has been sent to it
 }
 const TURN_QUIET_MS = 10 * 60_000;
 
@@ -485,7 +486,9 @@ export class Harness {
           // carried it: the old session is gone by then, so a restart before
           // that message must not lose it (see resumeKept)
           const carried: Promise<string> = from
-            ? this.rollover(from, req.sid).then(s => { this.kept.update(key, k => { k.opts.carried = s; }); return s; })
+            // (not when a message is already waiting for it: that one takes
+            // the summary along the moment the session starts)
+            ? this.rollover(from, req.sid).then(s => { if (!this.sessions.get(key)?.sent) this.kept.update(key, k => { k.opts.carried = s; }); return s; })
             : Promise.resolve('');
           // a task session's conversation restarted by its id alone (the
           // app's restart) is found only where it ran: its worktree
@@ -588,6 +591,7 @@ export class Harness {
             return this.client.sendEvent({ type: 'output', sid: req.sid, content: NO_MODELS });
           }
           // a rollover's summary went with this message (the first): kept no longer
+          live.sent = true;
           this.kept.update(key, k => { k.inFlight = true; delete k.opts.carried; });
           const opened = req.inject ? live.session.send(req.text, req.images, { inject: true })
             : live.session.send(req.text, req.images);
