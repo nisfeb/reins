@@ -73,7 +73,11 @@ fi
 
 # ---- the controller has let go of it ------------------------------------------
 ctl=$(fleet_controller)
-if [[ -z "$watched" && -n "$ctl" ]]; then
+if [[ -z "$watched" && -z "$ctl" ]]; then
+  say "  the registry has no controller, so whether $ship is still in use is not checked"
+elif [[ -z "$watched" ]]; then
+  # staged here, at top level, so the EXIT trap shreds it (not in a subshell)
+  if is_mcp "$ctl"; then ricsul_stage_cookie; fi
   dj=$(ship_json "$ctl" /devices/json 2>/dev/null || true)
   if ! jq -e '.devices | type == "array"' <<<"$dj" >/dev/null 2>&1; then
     die "could not read $ctl's device list, so it is unknown whether $ship is still in use; nothing was changed (--watched goes ahead anyway)"
@@ -105,7 +109,9 @@ done
 if on_host "$name" bash -c 'tmux -L gw-reins has-session -t gw-reins 2>/dev/null && exit 0
   for q in $(pgrep -u "$(id -u)" -f -- "$(basename "$1")" 2>/dev/null || true); do
     case "$(basename "$(readlink "/proc/$q/exe" 2>/dev/null)" 2>/dev/null)" in .run | gw-vere | gw-vere.real) exit 0 ;; esac
-  done; exit 1' _ "$pier"; then
+  done; exit 1' _ "$pier"; then rc=0; else rc=$?; fi
+((rc == 0 || rc == 1)) || die "could not ask ${SHIP_HOST[$name]} whether the comet still runs (ssh ended with $rc); the unit files are left in place. Run this again"
+if ((rc == 0)); then
   die "the comet on $name still runs after its unit was stopped; stop it in its dojo ($(attach_hint "$name") there, Ctrl-D) and run this again"
 fi
 # shellcheck disable=SC2016
@@ -122,7 +128,7 @@ if [[ -n "$purge" && -n "$co" ]]; then
     [[ -f "$co/harness/package.json" && -e "$co/.git" ]] || { echo not-reins; exit 0; }
     [[ -z "$(git -C "$co" status --porcelain 2>/dev/null)" ]] || { echo dirty; exit 0; }
     [[ -z "$(git -C "$co" log --branches --not --remotes --oneline 2>/dev/null | head -1)" ]] || { echo unpushed; exit 0; }
-    echo clean' _ "$co" | tail -1)
+    echo clean' _ "$co" | tail -1) || die "could not look at the checkout $co on $name (ssh failed); the units are removed, the checkout is left in place and $name is not yet marked retired. Run this again"
   case $state in
     gone) say "  the harness checkout $co is gone already" ;;
     clean) act "remove the harness checkout $co" on_host "$name" rm -rf -- "$co" ;;
