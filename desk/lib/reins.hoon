@@ -1737,6 +1737,21 @@
       =(a ~.new-project)
       =(a ~.update-harness)
   ==
+::  +runs-held: may this agent start on a machine that is paused or
+::  draining? only what places no new work there: the helpers (the drain
+::  check, the reclaim, an update, harness settings, a session's changes
+::  and backups, and a handoff that reads or copies what is already
+::  there), and a shell, which is how the owner pushes or tidies what
+::  the drain check found. a move's import is work arriving, as a
+::  coding agent is, so neither may
+::
+++  runs-held
+  |=  a=@ta
+  ^-  ?
+  ?:  =(a ~.handoff-move-import)  |
+  ?|  (helper-agent a)
+      (~(has in (silt `(list @ta)`~[%drain-scan %reclaim %harness-config %changes %backups %shell])) a)
+  ==
 ::  +en-defaults: per project, what its latest session (by start) was
 ::  started with: host, agent, account, model, mode and when. derived from
 ::  the sessions and their meta, so it needs no state of its own; helper

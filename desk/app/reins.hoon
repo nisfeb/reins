@@ -1312,7 +1312,10 @@
     =/  pend  (~(get by pending) u.req-key)
     ?~  pend  `this                          ::  already acked
     =.  pending  (~(del by pending) u.req-key)
-    =.  devices  (~(put by devices) ship.u.pend [%.n %unknown])
+    ::  only a device we still watch goes offline: one retired or
+    ::  disallowed meanwhile is not put back
+    =?  devices  (~(has by devices) ship.u.pend)
+      (~(put by devices) ship.u.pend [%.n %unknown])
     ?~  sid.u.pend  `this
     =^  cards  state  (fail-mirror:hc u.sid.u.pend 'host unreachable (timeout)')
     [cards this]
@@ -1363,12 +1366,14 @@
     ?.  ?=([%behn %wake *] sign)  `this
     =/  who  (slaw %p i.t.wire)
     ?.  ?&(?=(^ who) =(task-host who))  `this
+    ?.  (follows:hc u.who)  `this            ::  disallowed meanwhile
     ?:  (~(has by wex.bowl) [[%tasks i.t.wire ~] u.who %reins])  `this
     [[%pass [%tasks i.t.wire ~] %agent [u.who %reins] %watch /tasks]~ this]
   ?:  ?=([%task-tick-retry @ ~] wire)
     ?.  ?=([%behn %wake *] sign)  `this
     =/  who  (slaw %p i.t.wire)
     ?.  ?&(?=(^ who) =(task-host who))  `this
+    ?.  (follows:hc u.who)  `this            ::  disallowed meanwhile
     ?:  (~(has by wex.bowl) [[%task-tick i.t.wire ~] u.who %reins])  `this
     [[%pass [%task-tick i.t.wire ~] %agent [u.who %reins] %watch /task-tick]~ this]
   ?:  ?=([%rep-retry @ ~] wire)
@@ -2129,10 +2134,19 @@
   ::  clients hear of each on /sessions; a mirror is only our view, and
   ::  the machine is asked nothing). refused while a session mirrored
   ::  here is not finished or a task for it is open, unless forced (a
-  ::  machine that will not answer), which cancels those tasks
+  ::  machine that will not answer), which cancels those tasks. refused,
+  ::  forced or not, while it is our task host: the list lives there, so
+  ::  another host is chosen first (%set-task-host moves the tasks)
+  ::
+  ::  nothing may start there again: its schedules are turned off and its
+  ::  requests stopped, each saying why (+retire-work), before anything
+  ::  else, so that no queue moves on to it inside this poke; the queues
+  ::  go on, to other machines, only once it is no device (+start-refusal)
       %forget-device
     ?:  =(ship.act our.bowl)  ~|('reins: this ship cannot be retired' !!)
     ?.  (~(has by devices) ship.act)  ~|('reins: no such device' !!)
+    ?:  =(task-host `ship.act)
+      ~|('reins: this machine is the task host; choose another task host first' !!)
     =/  mine=(list session:reins)
       (skim ~(val by mirrored) |=(x=session:reins =(host.x ship.act)))
     =/  open=(list task:reins)
@@ -2142,6 +2156,7 @@
       ~|('reins: the machine still has live sessions' !!)
     ?:  &(!force.act ?=(^ open))
       ~|('reins: the machine still has open tasks' !!)
+    =^  apps=(list @t)  state  (retire-work ship.act)
     =^  tc  state  (retire-tasks open)
     =^  fc  state
       =|  cards=(list card)
@@ -2149,8 +2164,9 @@
       ?~  mine  [cards state]
       =^  caz  state  (forget sid.i.mine)
       $(mine t.mine, cards (weld cards caz))
-    ::  a command still awaiting its answer would, timing out, put the
-    ::  device back (+on-arvo): its timer is rested and it is dropped
+    ::  a command still awaiting its answer would, timing out, fail a
+    ::  mirror that is gone (+on-arvo): its timer is rested and it is
+    ::  dropped
     =/  pend=(list [k=@uv =ship sid=(unit sid:reins) deadline=@da])
       (skim ~(tap by pending) |=([@uv s=ship *] =(s ship.act)))
     =/  rests=(list card)
@@ -2161,8 +2177,80 @@
     =.  pending
       (malt (skip ~(tap by pending) |=([@uv s=ship *] =(s ship.act))))
     =^  dc  state  $(act [%disallow ship.act])
-    [:(weld tc fc rests dc) state]
+    =^  sc  state  arm-sched
+    =^  nc  state  (next-requests apps)
+    [:(weld tc fc rests dc sc nc) state]
   ==
+::  +retire-work: what would start on a machine being retired never does:
+::  each schedule aimed at it is turned off, kept for its prompt (edited
+::  to another machine, it can be turned on again), and each request
+::  queued or running for it stops. both say why. gives those requests'
+::  apps, whose queues move on once the machine is gone
+::
+++  retire-work
+  |=  who=ship
+  ^-  [(list @t) _state]
+  =.  schedules
+    %-  ~(run by schedules)
+    |=  sc=schedule:reins
+    ?.  =(host.target.sc who)  sc
+    =/  s=sid:reins  ?~(last.sc [our.bowl 0v0] sid.u.last.sc)
+    sc(enabled |, last `[now.bowl s 'turned off: its machine was retired'])
+  =/  hit=(list request:reins)
+    %+  skim  ~(val by requests)
+    |=  r=request:reins
+    ?&  ?=(?(%queued %running) status.r)
+        ?=(^ run.r)
+        =(host.u.run.r who)
+    ==
+  =.  requests
+    %-  ~(gas by requests)
+    (turn hit |=(r=request:reins [id.r r(status %stopped, note 'its machine was retired')]))
+  :_  state
+  (turn hit |=(r=request:reins app.r))
+::  +known-host: a machine sessions may start on from here: ours, or a
+::  device we watch. one retired or disallowed is neither
+::
+++  known-host
+  |=  who=ship
+  ^-  ?
+  |(=(who our.bowl) (~(has by devices) who))
+::  +follows: a ship whose task feed we go on watching: ours, a device,
+::  or one we allow. a task host disallowed since (which a retire is
+::  refused for, a plain disallow not) is not watched again
+::
+++  follows
+  |=  who=ship
+  ^-  ?
+  |((known-host who) (~(has in allow) who))
+::  +held-refusal: why [agent] may not start on [host] for its state, ~
+::  when it may: nothing new starts on a paused or draining machine but
+::  what places no work there (+runs-held:lib)
+::
+::  the state is this ship's own word: a pause set on one controller is
+::  not known to another controller of the same machine, nor to a task
+::  host that is not that controller, and each follows its own
+::
+++  held-refusal
+  |=  [host=ship agent=@ta]
+  ^-  (unit @t)
+  ?:  (runs-held:lib agent)  ~
+  =/  st  (state-of host)
+  ?-  st
+    %active    ~
+    %paused    `'reins: the machine is paused; resume it first'
+    %draining  `'reins: the machine is draining; resume it first'
+  ==
+::  +start-refusal: why a session of [agent] may not start on [host], ~
+::  when it may. a host that is neither ours nor a watched device takes
+::  none: a stale client, a schedule, a request or a re-opened task must
+::  not bring a retired machine back as a mirror and a pending command
+::
+++  start-refusal
+  |=  [host=ship agent=@ta]
+  ^-  (unit @t)
+  ?.  (known-host host)  `'reins: the machine is not a device here; add it first'
+  (held-refusal host agent)
 ::  +state-of: a machine's state; one we hold none for is active
 ::
 ++  state-of
@@ -2375,6 +2463,11 @@
   ?-    -.cmd
       %start-session
     ?<  (~(has by hosted) sid.cmd)
+    ::  paused or draining, we take no new work, from our own client or
+    ::  from another controller (which does not know our state: it is
+    ::  kept here, and the nack tells it)
+    =/  held  (held-refusal our.bowl agent-id.cmd)
+    ?^  held  ~|(u.held !!)
     ::  a forced update ends every controller's sessions here: only the
     ::  owner may force one
     ?.  |(!(update-forced:lib agent-id.cmd opts.cmd) owner)
@@ -2405,9 +2498,24 @@
     =^  cards  state  (emit-event s [%output (user-turn:lib text.cmd (lent images.cmd))])
     [(snoc cards req) state]
   ==
-::  +handle-do: local poke (client/dojo) — controller role
+::  +handle-do: local poke (client/dojo), controller role. a session
+::  start is refused (crash, so the poke nacks with the reason) on a host
+::  that is not ours or a device, or that is paused or draining
+::  (+start-refusal). only a start: a session that already runs there is
+::  sent turns, ended and driven as ever
 ::
 ++  handle-do
+  |=  d=do:reins
+  ^-  (quip card _state)
+  =/  why=(unit @t)
+    ?.  ?=(%start-session -.cmd.d)  ~
+    (start-refusal host.d agent-id.cmd.d)
+  ?^  why  ~|(u.why !!)
+  (drive d)
+::  +drive: +handle-do without its check of the host, for a start whose
+::  caller made its own (+prompt-task)
+::
+++  drive
   |=  d=do:reins
   ^-  (quip card _state)
   ?:  ?=(%forget-session -.cmd.d)  (forget-do host.d sid.cmd.d)
@@ -3164,6 +3272,8 @@
     ::  no session to nudge, and none may start on its machine
     ?:  ?&(?=(~ (task-bound u.cur)) !?=(%active (state-of device.assignee.u.cur)))
       ~|('reins: the machine is paused; resume it or reassign the task' !!)
+    ?:  ?&(?=(~ (task-bound u.cur)) !(task-host-reaches device.assignee.u.cur))
+      ~|('reins: the machine is not a device here; add it or reassign the task' !!)
     (prompt-task u.cur)
   ::
       %delete
@@ -3623,6 +3733,15 @@
     session.t
   ?:  ?=(?(%done %failed %killed %orphaned) status.u.ses)  ~
   session.t
+::  +task-host-reaches: may our task loop start a session on [host]? ours
+::  or a device we watch. a host another ship designated serves that
+::  controller's list, and the devices are the controller's to know, not
+::  ours, so there any machine may be driven, as before machine states
+::
+++  task-host-reaches
+  |=  host=ship
+  ^-  ?
+  |(?=(^ designated-by) (known-host host))
 ::  +prompt-task: drive the assignee for one due task (host role, in-core).
 ::
 ::    no bound session → mint a sid, start the session + send the item.
@@ -3645,6 +3764,11 @@
     ::  draining: the task stays open and unprompted, and its card says
     ::  why (+task-status), until the machine is active or it is reassigned
     ?.  ?=(%active (state-of host))  `state
+    ::  nor on one that is no device of ours (retired, say, and the task
+    ::  re-opened): it stays open and unprompted until it is reassigned
+    ?.  (task-host-reaches host)
+      %-  (slog leaf+"reins: task {<id.t>} is for {(scow %p host)}, not a device here; skipped" ~)
+      `state
     =/  s=sid:reins  [our.bowl (sham [eny.bowl now.bowl id.t])]
     =/  opts=@t  (en-opts model.assignee.t id.t)
     ::  ponytail: both handle-do drives mint the same req-key (same eny/now/key.s),
@@ -3652,7 +3776,8 @@
     ::  because start-session and send-turn share host+sid+deadline; acks are
     ::  idempotent. salt the key with a nonce if independent timeout tracking is
     ::  ever needed.
-    =^  c1  state  (handle-do [host %start-session s agent.assignee.t cwd.t opts])
+    ::  +drive, not +handle-do: the host was checked just above
+    =^  c1  state  (drive [host %start-session s agent.assignee.t cwd.t opts])
     ::  first prompt: the item plus the completion contract (+done-token)
     =^  c2  state  (handle-do [host %send-turn s (task-first-prompt:lib t) ~])
     =/  nt=task:reins  t(session `s, last-prompted `now.bowl)
@@ -3796,6 +3921,9 @@
   ::  nor does one start on a machine that is paused or draining
   ?.  ?=(%active (state-of host.tg))
     [~ (note state 'skipped: the machine is paused')]
+  ::  nor on one that is no device of ours (retired or disallowed)
+  ?.  (known-host host.tg)
+    [~ (note state 'skipped: the machine is not a device here')]
   =/  r
     %-  mule
     |.
@@ -3845,6 +3973,8 @@
       %start
     =/  r  (got id.rd)
     ?.  ?=(?(%held %stopped %done) status.r)  ~|  %request-not-held  !!
+    ?.  (known-host host.run.rd)
+      ~|('reins: the machine is not a device here; add it first' !!)
     =.  requests
       (~(put by requests) id.rd r(status %queued, queued `now.bowl, run `run.rd, sid ~, note ''))
     (next-request app.r)
@@ -3933,6 +4063,13 @@
   =/  r  i.waiting
   =/  rn  (need run.r)
   =/  s=sid:reins  [our.bowl (sham [eny.bowl now.bowl id.r])]
+  ::  one for a machine that is no device of ours (disallowed since it
+  ::  was queued) can never start: it stops, saying so, and the next one
+  ::  queued has its turn
+  ?.  (known-host host.rn)
+    =.  requests
+      (~(put by requests) id.r r(status %stopped, note 'the machine is not a device here'))
+    $
   ?:  &(=(our.bowl host.rn) ?=(%down harness))
     `state(requests (~(put by requests) id.r r(note 'waiting: the harness is down')))
   ::  nor on a machine that is paused or draining: it starts when the

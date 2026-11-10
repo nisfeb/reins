@@ -74,7 +74,9 @@
       ::  retire a machine: unwatch and disallow it, and forget its
       ::  reports and our mirrors of its sessions. refused while it has a
       ::  live session mirrored here or an open task, unless force (an
-      ::  unreachable machine), which cancels those tasks
+      ::  unreachable machine), which cancels those tasks. its schedules
+      ::  are turned off and its requests stopped. refused, forced or
+      ::  not, for the task host
       [%forget-device =ship force=?]
   ==
 +$  sess-status

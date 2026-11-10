@@ -1964,6 +1964,19 @@
     (expect-eq !>(`(unit json)``b+&) !>((~(get by p.i.p.ds) 'online')))
     (expect-eq !>(`(unit json)``s+'up') !>((~(get by p.i.p.ds) 'harness')))
   ==
+::  what may start on a paused or draining machine: the helpers that
+::  place no work there, and never a move's import, a coding agent or a
+::  shell
+++  test-runs-held
+  =/  yes=(list @ta)
+    :~  %drain-scan  %reclaim  %update-harness  %harness-config  %changes
+        %backups  %handoff-export  %handoff-move-export  %handoff-copy  %shell
+    ==
+  =/  no=(list @ta)  ~[%handoff-move-import %claude-code %hermes %echo]
+  ;:  weld
+    (expect-eq !>(&) !>((levy yes runs-held:reins)))
+    (expect-eq !>(|) !>((lien no runs-held:reins)))
+  ==
 ::  a task's row says what holds it, null when nothing does
 ++  test-en-task-status-held
   =/  t=task:sur  [0v1 'p' 'do it' [~nec %claude-code ''] '/tmp' %open ~2026.1.1 ~zod ~ ~]
