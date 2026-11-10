@@ -127,6 +127,8 @@ fun SessionDetailsSheet(
     /** Things to do with the whole session, e.g. export it, as buttons under the details. */
     actions: List<Pair<String, () -> Unit>> = emptyList(),
     onHandoff: (() -> Unit)? = null,
+    /** Move the session to another machine with its work; when set it takes the place of the handoff. */
+    onMove: (() -> Unit)? = null,
     /** Carry the session on in a fresh one, with a handoff summary; null hides it. */
     onRollover: (() -> Unit)? = null,
     /** Rename the session: commit a new title (blank reverts to the generated one); null hides it. */
@@ -158,7 +160,9 @@ fun SessionDetailsSheet(
             // rename it (all platforms): title lives in the session's meta
             onRename?.let { TextButton(onClick = { renaming = true }) { Text("Rename…") } }
             // move it to another machine or account (Claude Code only)
-            onHandoff?.let { TextButton(onClick = { onDismiss(); it() }) { Text("Hand off…") } }
+            // where both ends can, a move (its work goes too); else the transcript-only handoff
+            if (onMove != null) TextButton(onClick = { onDismiss(); onMove() }) { Text("Move to…") }
+            else onHandoff?.let { TextButton(onClick = { onDismiss(); it() }) { Text("Hand off…") } }
             // a long session carries on in a fresh one: this one writes a summary and closes
             onRollover?.let { TextButton(onClick = { onDismiss(); it() }) { Text("Continue in a fresh session") } }
             // switch this session to another account on the same machine (restarts it there)

@@ -365,7 +365,7 @@ sealed interface SessionEvent {
  * (`running/git`, `running/needs-attention`). They say nothing to the user,
  * so they never show as lines and never stand for a session's latest status.
  */
-val SIGNAL_STATUS_DETAILS: Set<String> = setOf("git", "needs-attention")
+val SIGNAL_STATUS_DETAILS: Set<String> = setOf("git", "needs-attention", "ready")
 
 /** Whether [e] is a signal-only status (see [SIGNAL_STATUS_DETAILS]). */
 fun isSignalStatus(e: SessionEvent): Boolean = e is SessionEvent.Status && e.detail in SIGNAL_STATUS_DETAILS

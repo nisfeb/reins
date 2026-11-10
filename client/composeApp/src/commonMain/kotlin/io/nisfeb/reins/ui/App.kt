@@ -502,6 +502,69 @@ private fun LoggedIn(
             }
         }
     }
+    // A session move: the dialog for the session it is asked on, or for every
+    // session of a machine (from Machines), and its progress.
+    var moveFor by remember { mutableStateOf<Screen.Session?>(null) }
+    var moveAllFrom by remember { mutableStateOf<String?>(null) }
+    val moveProgress by store.moveProgress.collectAsState()
+    val moveRows by store.moveRows.collectAsState()
+    val moveMachines = (listOf(ourPatp) + devices.map { it.ship }).distinct()
+    val moveAble: (String) -> Boolean = { io.nisfeb.reins.reins.MOVE_FEATURE in io.nisfeb.reins.reins.harnessFeatures(inventoryByShip[it]) }
+    val moveAccounts = dispatch?.accounts.orEmpty().map { it.account }
+    androidx.compose.runtime.LaunchedEffect(moveProgress) {
+        val done = moveProgress as? io.nisfeb.reins.reins.MoveProgress.Done ?: return@LaunchedEffect
+        val old = moveFor ?: return@LaunchedEffect
+        moveFor = null
+        store.clearMove()
+        store.adoptQueue(old.sid, done.sid)   // what was queued for it here goes on there
+        pop("move"); navigateToSession(done.sid, done.host, "moved @ ${shortShip(done.host)}", fresh = true)
+    }
+    moveFor?.let { ms ->
+        val sum = summaries.firstOrNull { it.sid == ms.sid }
+        val info = resumeInfo(sum, startInfo[ms.sid])
+        if (info != null) {
+            val st = sessions[ms.sid]
+            fun request(toHost: String, toAccount: String, fresh: Boolean = false) = io.nisfeb.reins.reins.MoveRequest(
+                ms.sid, info.host, info.cwd, info.account, info.project, st?.model ?: info.model, st?.mode ?: info.mode,
+                toHost = toHost, toAccount = toAccount, fresh = fresh)
+            MoveDialog(
+                project = info.project, account = info.account,
+                targets = io.nisfeb.reins.reins.moveTargets(info.project, info.host, moveMachines, dispatch, moveAble),
+                progress = moveProgress,
+                onGo = { toHost, toAccount -> store.move(request(toHost, toAccount)) },
+                onConfirm = { store.confirmMove(it) },
+                onDismiss = { moveFor = null; store.clearMove() },
+                accountsOf = { ship -> claudeAccounts(inventoryByShip[ship]) },
+                knownAccounts = moveAccounts,
+                labelOf = { h, a -> accountLabel(claudeLogins(inventoryByShip[h]), a) },
+                // the transcript alone, to a machine or for a project a move cannot reach
+                onHandoff = { moveFor = null; store.clearMove(); handoffFor = ms },
+                onFresh = { toHost, toAccount -> store.move(request(toHost, toAccount, fresh = true)) },
+            )
+        }
+    }
+    moveAllFrom?.let { from ->
+        val movable = io.nisfeb.reins.reins.movableSessions(summaries, from)
+        MoveAllDialog(
+            host = from, titles = movable.map { it.displayTitle() },
+            targets = io.nisfeb.reins.reins.moveTargets(null, from, moveMachines, dispatch, moveAble),
+            rows = moveRows,
+            targetsFor = { project -> io.nisfeb.reins.reins.moveTargets(project, from, moveMachines, dispatch, moveAble) },
+            onGo = { toHost, toAccount ->
+                store.moveAll(movable.mapNotNull { s ->
+                    val info = resumeInfo(s, startInfo[s.sid]) ?: return@mapNotNull null
+                    val st = sessions[s.sid]
+                    io.nisfeb.reins.reins.MoveRequest(s.sid, info.host, info.cwd, info.account, info.project,
+                        st?.model ?: info.model, st?.mode ?: info.mode, toHost = toHost, toAccount = toAccount, title = s.displayTitle())
+                })
+            },
+            onConfirm = { store.confirmMove(it) },
+            onDismiss = { moveAllFrom = null; store.clearMove(); store.refreshSessions() },
+            accountsOf = { ship -> claudeAccounts(inventoryByShip[ship]) },
+            knownAccounts = moveAccounts,
+            labelOf = { h, a -> accountLabel(claudeLogins(inventoryByShip[h]), a) },
+        )
+    }
     // Android back walks the app's own stack; only home lets it leave the app.
     // Screens with steps of their own (New session's project pick) handle it first.
     // the system back, too, puts the keyboard away before the screen goes
@@ -665,6 +728,11 @@ private fun LoggedIn(
                         reclaimShip = ship
                     }
                 }
+            },
+            // where this machine and another can move a session, and a Claude session runs here
+            moveAllOf = { ship ->
+                if (!io.nisfeb.reins.reins.canMove(ship, moveMachines, moveAble) || io.nisfeb.reins.reins.movableSessions(summaries, ship).isEmpty()) null
+                else { { store.clearMove(); moveAllFrom = ship } }
             },
             capsOf = { ship -> io.nisfeb.reins.reins.capsLine(io.nisfeb.reins.reins.claudeCaps(inventoryByShip[ship])) },
             harnessNotesOf = { ship -> harnessNotesFor(ship) },
@@ -1034,6 +1102,7 @@ private fun LoggedIn(
                     pipFor = ::pipFor,
                     restart = ::restart, rollover = ::rollover,
                     onHandoff = { handoffFor = it },
+            onMove = { store.clearMove(); moveFor = it }, moveMachines = moveMachines,
                     // the focused pane's composer takes the cursor when the signal
                     // names it (focus moved here, or Ctrl+L); a pane merely appearing
                     // (a tab switch shows them all) must not grab it
@@ -1249,6 +1318,7 @@ private fun LoggedIn(
             pipFor = ::pipFor,
             restart = ::restart, rollover = ::rollover,
             onHandoff = { handoffFor = it },
+            onMove = { store.clearMove(); moveFor = it }, moveMachines = moveMachines,
             onSpawn = { sid, h, t -> navigateToSession(sid, h, t, fresh = true) },
             onNavigate = { push(it) },
             onPop = { by -> pop(by) },
@@ -1291,6 +1361,10 @@ private fun SessionPane(
     /** Carry the session on in a fresh one: (old, host, cwd, account, project, model, mode). */
     rollover: (Sid, String, String, String?, String?, String?, String?) -> Unit = { _, _, _, _, _, _, _ -> },
     onHandoff: (Screen.Session) -> Unit,
+    /** Move the session to another machine with its work (offered where both ends can). */
+    onMove: (Screen.Session) -> Unit = {},
+    /** Every machine of the fleet, this one included: where a move could go. */
+    moveMachines: List<String> = emptyList(),
     /** Bumped (Ctrl+L) to pull focus to this pane's composer; null means no request. */
     focusComposer: Int? = null,
     /** Whether the composer takes the cursor when the pane appears; null for the platform default. */
@@ -1375,6 +1449,11 @@ private fun SessionPane(
         onRename = { store.setTitle(s.sid, s.host, it) },
         onHandoff = if ((summary?.agentId ?: "claude-code") == "claude-code" && info != null) {
             { onHandoff(s) }
+        } else null,
+        // a move carries the work too: offered where this machine's harness and another's can
+        onMove = if ((summary?.agentId ?: "claude-code") == "claude-code" && info != null &&
+            io.nisfeb.reins.reins.canMove(info.host, moveMachines) { io.nisfeb.reins.reins.MOVE_FEATURE in io.nisfeb.reins.reins.harnessFeatures(inventoryByShip[it]) }) {
+            { onMove(s) }
         } else null,
         // a live Claude session can carry on in a fresh one; a long one is nudged to
         onRollover = if ((summary?.agentId ?: "claude-code") == "claude-code" && info != null &&
