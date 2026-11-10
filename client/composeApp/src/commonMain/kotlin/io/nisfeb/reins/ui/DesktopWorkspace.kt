@@ -2,6 +2,12 @@ package io.nisfeb.reins.ui
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
@@ -165,6 +171,8 @@ fun DesktopShell(
     /** A session's project, shown prominent in the pane header; null when unknown. */
     projectOf: (Sid) -> String?,
     waiting: (Sid) -> Boolean,
+    /** A session with a turn in flight: its pane breathes, as its row in the list does. */
+    working: (Sid) -> Boolean = { false },
     /** A live session's last couple of output lines, for the pane row's subtext. */
     preview: (Sid) -> String?,
     /** What a working session's turn is doing right now (P1); null when idle/unknown. */
@@ -326,6 +334,7 @@ fun DesktopShell(
                         // the pane the drag would drop onto, for its highlight
                         val target = drag?.let { paneAt(paneBounds, it.at, exclude = it.sid, among = activeSids) }
                         WorkspacePanes(
+                            working = working,
                             node = root,
                             path = emptyList(),
                             focused = tab.focus,
@@ -584,6 +593,7 @@ private fun WorkspacePanes(
     onFocus: (Sid) -> Unit,
     onSplit: (Sid, SplitDir) -> Unit,
     onClose: (Sid) -> Unit,
+    working: (Sid) -> Boolean = { false },
     onResize: (List<Int>, Float) -> Unit,
     pane: @Composable (Sid) -> Unit,
 ) {
@@ -603,6 +613,7 @@ private fun WorkspacePanes(
                 title = title,
                 focused = focused == node.sid,
                 waiting = waiting(node.sid),
+                working = working(node.sid),
                 // picked up (this pane is dragging) / drop target under the cursor
                 dragging = draggingSid == node.sid,
                 dropTarget = dropTarget == node.sid,
@@ -646,10 +657,10 @@ private fun WorkspacePanes(
                     )
                 }
                 val first = @Composable {
-                    WorkspacePanes(node.first, path + 0, focused, paneState, paneBounds, activeSids, onSwap, draggingSid, dropTarget, onPaneDrag, onPaneDragMove, onPaneDragEnd, titleOf, projectOf, waiting, onFocus, onSplit, onClose, onResize, pane)
+                    WorkspacePanes(node.first, path + 0, focused, paneState, paneBounds, activeSids, onSwap, draggingSid, dropTarget, onPaneDrag, onPaneDragMove, onPaneDragEnd, titleOf, projectOf, waiting, onFocus, onSplit, onClose, onResize = onResize, pane = pane, working = working)
                 }
                 val second = @Composable {
-                    WorkspacePanes(node.second, path + 1, focused, paneState, paneBounds, activeSids, onSwap, draggingSid, dropTarget, onPaneDrag, onPaneDragMove, onPaneDragEnd, titleOf, projectOf, waiting, onFocus, onSplit, onClose, onResize, pane)
+                    WorkspacePanes(node.second, path + 1, focused, paneState, paneBounds, activeSids, onSwap, draggingSid, dropTarget, onPaneDrag, onPaneDragMove, onPaneDragEnd, titleOf, projectOf, waiting, onFocus, onSplit, onClose, onResize = onResize, pane = pane, working = working)
                 }
                 if (sideBySide) Row(Modifier.fillMaxSize()) {
                     Box(Modifier.fillMaxHeight().weight(node.ratio)) { first() }
@@ -719,6 +730,24 @@ private const val RESIZE_HIT = 12f
 private const val RESIZE_LINE = 2f
 private const val RESIZE_DOT = 2f
 
+/** What a pane's border says, most pressing first. */
+enum class PaneSignal { Drop, Waiting, Working, Quiet }
+
+/** A drop target outranks all; then waiting on the user; then a turn in flight. */
+fun paneSignal(dropTarget: Boolean, waiting: Boolean, working: Boolean): PaneSignal = when {
+    dropTarget -> PaneSignal.Drop
+    waiting -> PaneSignal.Waiting
+    working -> PaneSignal.Working
+    else -> PaneSignal.Quiet
+}
+
+/** The same, in words, for the header and for a screen reader. */
+fun paneSignalLabel(s: PaneSignal): String = when (s) {
+    PaneSignal.Waiting -> "waiting on you"
+    PaneSignal.Working -> "working"
+    else -> ""
+}
+
 /**
  * A single session pane: a header over its content, with a focus/waiting
  * border. The header leads with the [project] (prominent), the generated
@@ -730,6 +759,8 @@ private fun PaneFrame(
     title: String,
     focused: Boolean,
     waiting: Boolean,
+    /** Its session has a turn in flight: a breathing border, as on its row in the session list. */
+    working: Boolean = false,
     /** This pane is the one being dragged: fade it so it reads as "picked up". */
     dragging: Boolean = false,
     /** A live drag would drop here: draw the primary border + tinted scrim. */
@@ -747,15 +778,23 @@ private fun PaneFrame(
     onDragCancel: () -> Unit = {},
     content: @Composable () -> Unit,
 ) {
-    val border = when {
-        dropTarget -> MaterialTheme.colorScheme.primary
-        waiting -> MaterialTheme.colorScheme.primary
-        focused -> MaterialTheme.colorScheme.outline
-        else -> MaterialTheme.colorScheme.outlineVariant
+    // the session list's own language, so a glance at the panes answers what
+    // a look at the list would: waiting on you is a solid accent border,
+    // working a breathing one, else the quiet focus outline
+    val state = paneSignal(dropTarget, waiting, working)
+    val pulse = if (state == PaneSignal.Working) {
+        val t = rememberInfiniteTransition(label = "working")
+        t.animateFloat(0.25f, 1f, infiniteRepeatable(tween(1000), RepeatMode.Reverse), label = "pulse").value
+    } else 1f
+    val border = when (state) {
+        PaneSignal.Drop, PaneSignal.Waiting -> MaterialTheme.colorScheme.primary
+        PaneSignal.Working -> MaterialTheme.colorScheme.primary.copy(alpha = pulse)
+        PaneSignal.Quiet -> if (focused) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant
     }
     Column(Modifier.fillMaxSize().padding(2.dp)
         .alpha(if (dragging) 0.4f else 1f)
-        .border((if (dropTarget || waiting) 2 else 1).dp, border)
+        .border((if (state == PaneSignal.Quiet) 1 else 2).dp, border)
+        .semantics { stateDescription = paneSignalLabel(state) }
         .onGloballyPositioned { onBounds(it.boundsInWindow()) }) {
         Row(
             Modifier.fillMaxWidth().clickable(onClick = onFocus).padding(horizontal = 8.dp, vertical = 2.dp),
@@ -788,6 +827,11 @@ private fun PaneFrame(
                     style = MaterialTheme.typography.labelLarge)
                 if (project != null) Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
+            }
+            // the border's meaning in a word, for when colour alone is not enough
+            paneSignalLabel(state).takeIf { it.isNotEmpty() }?.let { word ->
+                Text("● $word", maxLines = 1, color = MaterialTheme.colorScheme.primary.copy(alpha = pulse),
+                    style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 6.dp))
             }
             IconTooltip("Split right") {
                 TextButton(onClick = { onSplit(SplitDir.Vertical) }, contentPadding = PaddingValues(horizontal = 6.dp),

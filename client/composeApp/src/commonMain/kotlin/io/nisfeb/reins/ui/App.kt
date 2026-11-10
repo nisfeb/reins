@@ -42,6 +42,7 @@ import io.nisfeb.reins.reins.sessionSummaryTitle
 import io.nisfeb.reins.reins.shortShip
 import io.nisfeb.reins.reins.resumeInfo
 import io.nisfeb.reins.reins.startOpts
+import io.nisfeb.reins.reins.isWorking
 import io.nisfeb.reins.ui.theme.PrefsThemePreference
 import io.nisfeb.reins.ui.theme.ReinsTheme
 import io.nisfeb.reins.ui.theme.ThemePreference
@@ -990,6 +991,7 @@ private fun LoggedIn(
             titleOf = { sid -> summaries.firstOrNull { it.sid == sid }?.sessionSummaryTitle() ?: titleOf(sid) },
             projectOf = { sid -> summaries.firstOrNull { it.sid == sid }?.project?.ifBlank { null } },
             waiting = { sid -> sessions[sid]?.pendingPermission != null },
+            working = { sid -> summaries.firstOrNull { it.sid == sid }?.isWorking() == true },
             preview = { sid -> sessions[sid]?.log?.let { lastOutputLines(it) } },
             activity = { sid -> sessions[sid]?.log?.let { activityLabel(it) } },
             problem = problem,
