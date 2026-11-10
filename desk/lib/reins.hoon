@@ -621,6 +621,16 @@
     ?~  d=(nu-at m 'olderThanDays')  ~
     `[%forget-finished `(mul ~d1 u.d)]
   ::
+      %'set-device-state'
+    =/  shp  (biff (so-at m 'ship') (cury slaw %p))
+    =/  sta  (biff (so-at m 'state') de-device-state)
+    ?:  |(?=(~ shp) ?=(~ sta))  ~
+    `[%set-device-state u.shp u.sta]
+  ::
+      %'forget-device'
+    ?~  shp=(biff (so-at m 'ship') (cury slaw %p))  ~
+    `[%forget-device u.shp (fall (bo-at m 'force') |)]
+  ::
       %'restore-state'
     ::  data is the /x/export jam as @uw
     ?~  dat=(biff (so-at m 'data') (cury slaw %uw))  ~
@@ -634,6 +644,28 @@
     ?~  dr=(slaw %dr p.u.iv)  ~
     `[%set-tick `u.dr]
   ==
+::  +de-device-state: a machine's state by name
+::
+++  de-device-state
+  |=  t=@t
+  ^-  (unit device-state:reins)
+  ?+  t  ~
+    %'active'    `%active
+    %'paused'    `%paused
+    %'draining'  `%draining
+  ==
+::  +active-hosts, +held-hosts: the hosts new work may land on, and those
+::  it may not (paused or draining); one with no state is active
+::
+++  active-hosts
+  |=  [hosts=(list [=ship hr=host-report:reins]) states=(map ship device-state:reins)]
+  ^+  hosts
+  (skim hosts |=([=ship *] ?=(%active (~(gut by states) ship %active))))
+::
+++  held-hosts
+  |=  [hosts=(list [=ship hr=host-report:reins]) states=(map ship device-state:reins)]
+  ^+  hosts
+  (skip hosts |=([=ship *] ?=(%active (~(gut by states) ship %active))))
 ::  +de-task-status: task-legal statuses only
 ::
 ++  de-task-status
@@ -1312,10 +1344,19 @@
   `@da`(roll ls max)
 ::  +en-dispatch: /x/dispatch body. every project, its ranked machines,
 ::  the ranked accounts, and spend for each host that offers hermes.
+::  a machine that is not active (paused or draining) is never among a
+::  project's machines, so no client places new work there; it is listed
+::  under the project's held instead, ranked alike and with its state,
+::  for a client that shows why it is not offered
 ::
 ++  en-dispatch
-  |=  [now=@da hosts=(list [=ship hr=host-report:reins])]
+  |=  $:  now=@da
+          hosts=(list [=ship hr=host-report:reins])
+          states=(map ship device-state:reins)
+      ==
   ^-  json
+  =/  act  (active-hosts hosts states)
+  =/  hel  (held-hosts hosts states)
   =/  hrs=(list host-report:reins)
     (turn hosts |=([* hr=host-report:reins] hr))
   ::  most recently active first (newest last commit on any machine)
@@ -1337,7 +1378,14 @@
       %-  pairs:enjs:format
       :~  ['name' s+n]
           ['lastActivity' (numb:enjs:format ?:(=(*@da l) 0 (div (sub l ~1970.1.1) ~s1)))]
-          ['machines' a+(turn (rank-machines n hosts) en-machine-rank)]
+          ['machines' a+(turn (rank-machines n act) en-machine-rank)]
+          :-  'held'
+          :-  %a
+          %+  turn  (rank-machines n hel)
+          |=  r=machine-rank:reins
+          =/  j=json  (en-machine-rank r)
+          ?>  ?=([%o *] j)
+          [%o (~(put by p.j) 'state' s+`@t`(~(gut by states) ship.r %active))]
       ==
     ::
       ['accounts' a+(turn (rank-accounts now known usage) en-account-rank)]
@@ -1512,11 +1560,14 @@
 ::  +en-task-status: a task with what the host knows of it right now: its
 ::  last and next run (unix seconds, null when unknown) and its bound
 ::  session's status, title and last activity when the session is known.
+::  held: the state of its machine (paused, draining) when that keeps the
+::  host from starting it a session, null when nothing holds it
 ::
 ++  en-task-status
   |=  $:  t=task:reins  next=(unit @da)
           ses=(unit [status=@t title=@t active=@da])
           res=(unit task-result:reins)
+          held=(unit device-state:reins)
       ==
   ^-  json
   =/  base=json  (en-task t)
@@ -1529,6 +1580,7 @@
         ['sessionTitle' ?~(ses ~ [%s title.u.ses])]
         ['sessionActive' ?~(ses ~ (unix active.u.ses))]
         ['result' ?~(res ~ (en-task-result u.res))]
+        ['held' ?~(held ~ [%s `@t`u.held])]
     ==
   [%o (~(gas by p.base) extra)]
 ::  +en-task-result: {"status", "text", "at" (unix s), "session" (a sid)}
@@ -1609,12 +1661,14 @@
   ==
 ::  +en-devices: /x/devices scry body. each device, and this ship as
 ::  self, carries its latest health (null until its harness reports one),
-::  its harness's version and its desk protocol (null until known); the
-::  top level carries this desk's protocol.
+::  its harness's version and its desk protocol (null until known), and
+::  its state (active, paused or draining); the top level carries this
+::  desk's protocol.
 ::
 ++  en-devices
   |=  $:  our=ship
-          devs=(list [=ship online=? harness=?(%up %down %unknown)])
+          self=device-state:reins
+          devs=(list [=ship online=? harness=?(%up %down %unknown) state=device-state:reins])
           health=(map ship health:reins)
           versions=(map ship version-info:reins)
       ==
@@ -1635,7 +1689,7 @@
       :-  'devices'
       :-  %a
       %+  turn  devs
-      |=  [=ship online=? harness=?(%up %down %unknown)]
+      |=  [=ship online=? harness=?(%up %down %unknown) state=device-state:reins]
       ^-  json
       =/  v  (~(get by versions) ship)
       %-  pairs:enjs:format
@@ -1645,6 +1699,7 @@
           ['health' (hl ship)]
           ['protocol' ?~(v ~ (numb:enjs:format protocol.u.v))]
           ['harnessVersion' (hv ship)]
+          ['state' [%s `@t`state]]
       ==
     ::
       :-  'self'
@@ -1653,6 +1708,7 @@
           ['health' (hl our)]
           ['protocol' (numb:enjs:format protocol)]
           ['harnessVersion' (hv our)]
+          ['state' [%s `@t`self]]
       ==
   ==
 ::  +helper-agent: a pseudo-agent that is not a coding session: a handoff
