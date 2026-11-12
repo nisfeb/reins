@@ -7,7 +7,7 @@
 /-  reins
 /+  lib=reins, default-agent, dbug
 |%
-+$  versioned-state  $%(state-0 state-1 state-2 state-3 state-4 state-5 state-6 state-7 state-8 state-9 state-10 state-11 state-12 state-13 state-14 state-15 state-16)
++$  versioned-state  $%(state-0 state-1 state-2 state-3 state-4 state-5 state-6 state-7 state-8 state-9 state-10 state-11 state-12 state-13 state-14 state-15 state-16 state-17)
 +$  state-0
   $:  %0
       allow=(set ship)
@@ -474,6 +474,49 @@
       own=host-report:reins
       reports=(map ship host-report:reins)
   ==
+::  state-17 (protocol 16), right after the tag: the last label the
+::  harness made for each session (its {"sessionTitle"} output), and the
+::  sessions renamed by hand (%set-title). a label never replaces a name
+::  given by hand; renaming such a session to nothing gives it its label
+::  back
++$  state-17
+  $:  %17
+      labels=(map sid:reins @t)
+      titled=(set sid:reins)
+      stamps=(map sid:reins (map @ud @da))
+      skew=(map sid:reins @ud)
+      requests=(map @uv request:reins)
+      schedules=(map @uv schedule:reins)
+      sched-timer=(unit @da)
+      spend=(map sid:reins sess-spend:reins)
+      history=(map ship (list sample:reins))
+      results=(map task-id:reins task-result:reins)
+      queues=(map sid:reins (list queued:reins))
+      delivering=(map sid:reins [=queued:reins acked=? worked=? lost=?])
+      injecting=(map sid:reins (list queued:reins))
+      turns=(map sid:reins [mark=?(%working %idle %unknown) at=@da])
+      designated-by=(unit ship)
+      moves=(map task-id:reins task-move:reins)
+      task-notes=(list [at=@da id=(unit task-id:reins) note=@t])
+      outbox=(map ship (list @ta))
+      waiting=(unit [host=ship dos=(list task-do:reins)])
+      versions=(map ship version-info:reins)
+      health=(map ship health:reins)
+      meta=(map sid:reins sess-meta:reins)
+      allow=(set ship)
+      harness=?(%up %down)
+      inventory=(list agent-desc:reins)
+      hosted=(map sid:reins session:reins)
+      devices=(map ship device:reins)
+      mirrored=(map sid:reins session:reins)
+      pending=(map @uv [=ship sid=(unit sid:reins) deadline=@da])
+      task-host=(unit ship)
+      tick=(unit @dr)
+      tasks=(map task-id:reins task:reins)
+      tick-timer=(unit @da)
+      own=host-report:reins
+      reports=(map ship host-report:reins)
+  ==
 +$  card  card:agent:gall
 --
 %-  agent:dbug
@@ -495,7 +538,7 @@
 ::  from a harness %report of kind login. transient: it holds no token and
 ::  need not survive a reload (a fresh /login re-reports). /x/logins reads it.
 =|  logins=(map ship (map @t login-result:reins))
-=|  state-16
+=|  state-17
 =*  state  -
 ^-  agent:gall
 =<
@@ -1458,7 +1501,7 @@
       finished  fin
       status    next
     ==
-  =.  state  state(hosted (~(put by hosted) s new), meta (touch-meta s e), spend (spend-into s e))
+  =.  state  state(hosted (~(put by hosted) s new), meta (touch-meta s e), spend (spend-into s e), labels (label-into s e))
   =.  stamps  (stamp-entry new seq)
   =^  qc  state  (queue-on-event s e)
   =^  rc  state  (result-on-event s e)
@@ -1523,6 +1566,10 @@
   =/  helper=?  ?~(ses | |((helper-agent:lib agent-id.u.ses) =(%shell agent-id.u.ses)))
   =?  title.m  ?&(=('' title.m) ?=(%output -.e) !helper)
     (fall (turn-title:lib content.e) title.m)
+  ::  the harness's label for it (protocol 16) replaces any title but one
+  ::  given by hand (+label-of, kept by +label-into)
+  =/  lab  ?.(helper (label-of e) ~)
+  =?  title.m  ?&(?=(^ lab) !(~(has in titled) s))  u.lab
   (~(put by meta) s m(active now.bowl))
 ::  +spend-into: an %output carrying {sessionSpend} sets the session's
 ::  cumulative spend; any other event leaves it as it was (an older
@@ -1545,13 +1592,42 @@
   ^+  meta
   ?.  (~(has by meta) s)  meta
   (~(jab by meta) s |=(m=sess-meta:reins m(mode mode)))
-::  +title-meta: rename a session, overriding its first-turn title
+::  +label-of: the harness's label in an event, if it is one. cheap
+::  check first: this runs on every output
+::
+++  label-of
+  |=  e=event:reins
+  ^-  (unit @t)
+  ?.  ?=(%output -.e)  ~
+  ?.  =('{"sessionTitle":' (end [3 16] content.e))  ~
+  (turn-label:lib content.e)
+::  +label-into: a session's label is kept as it comes, whether or not it
+::  is the title now, so a name given by hand can be taken off again
+::
+++  label-into
+  |=  [s=sid:reins e=event:reins]
+  ^+  labels
+  =/  lab  (label-of e)
+  ?~  lab  labels
+  (~(put by labels) s u.lab)
+::  +hand-titled: the sessions renamed by hand after a rename of [s]: a
+::  name keeps the harness's labels off it, an empty one lets them back.
+::  a session we do not know is never listed
+::
+++  hand-titled
+  |=  [s=sid:reins title=@t]
+  ^+  titled
+  ?.  (~(has by meta) s)  titled
+  ?:(=('' title) (~(del in titled) s) (~(put in titled) s))
+::  +title-meta: rename a session, overriding its first-turn title; an
+::  empty name gives it its label back, if the harness made one
 ::
 ++  title-meta
   |=  [s=sid:reins title=@t]
   ^+  meta
   ?.  (~(has by meta) s)  meta
-  (~(jab by meta) s |=(m=sess-meta:reins m(title title)))
+  =/  new=@t  ?.(=('' title) title (~(gut by labels) s ''))
+  (~(jab by meta) s |=(m=sess-meta:reins m(title new)))
 ::  +own-report: this ship's report, with its current agent list
 ::
 ++  own-report
@@ -1773,8 +1849,14 @@
   |=  old=versioned-state
   ^-  (quip card _state)
   =/  spin=(list card)  [%pass /lick %arvo %l %spin /'reins.sock']~
-  =/  was-9=?  ?=(?(%9 %10 %11 %12 %13 %14 %15 %16) -.old)
+  =/  was-9=?  ?=(?(%9 %10 %11 %12 %13 %14 %15 %16 %17) -.old)
   =.  state
+    ?:  ?=(%17 -.old)  old
+    ::  state-17 adds each session's label and the sessions renamed by
+    ::  hand, none on migrate
+    :^  %17  ~  ~
+    =<  +
+    ^-  state-16
     ?:  ?=(%16 -.old)  old
     ::  state-16 adds each entry's time, none on migrate
     :+  %16  ~
@@ -1875,9 +1957,20 @@
     ::  is taken as idle, as it was before the queue
     ?.  ?=(%running status.ses)  ~
     `[sid.ses [%idle `@da`0]]
+  ::  state 17 is new: a session renamed by hand before labels came keeps
+  ::  its name (+hand-named), so the first label does not take it
+  =?  titled  !?=(%17 -.old)
+    %-  ~(gas in *(set sid:reins))
+    %+  murn  (weld ~(val by hosted) ~(val by mirrored))
+    |=  ses=session:reins
+    ^-  (unit sid:reins)
+    =/  m  (~(get by meta) sid.ses)
+    ?~  m  ~
+    ?.  (hand-named log.ses title.u.m)  ~
+    `sid.ses
   ::  state 15 is new: each mirror's skew, from its log (+old-skew), and
   ::  before the rewatches below, which ask the host from it
-  =?  skew  !?=(?(%15 %16) -.old)
+  =?  skew  !?=(?(%15 %16 %17) -.old)
     %-  ~(gas by *(map sid:reins @ud))
     %+  murn  ~(val by mirrored)
     |=  ses=session:reins
@@ -1886,7 +1979,7 @@
     ?:(=(0 n) ~ `[sid.ses n])
   =/  rewatch=(list card)
     ;:  weld
-      ?:(?=(?(%3 %4 %5 %6 %7 %8 %9 %10 %11 %12 %13 %14 %15 %16) -.old) ~ (turn known watch-report))
+      ?:(?=(?(%3 %4 %5 %6 %7 %8 %9 %10 %11 %12 %13 %14 %15 %16 %17) -.old) ~ (turn known watch-report))
       ^-  (list card)
       (zing (turn known |=(w=ship (watch-missing w ~[%inv %hel %ver]))))
       ::  a mirror cut off by a kick may still run on its host: watch again,
@@ -2112,6 +2205,8 @@
   =.  hosted  (~(del by hosted) s)
   =.  mirrored  (~(del by mirrored) s)
   =.  meta  (~(del by meta) s)
+  =.  titled  (~(del in titled) s)
+  =.  labels  (~(del by labels) s)
   ::  a request it ran can never finish now: it stops, and its app's
   ::  queue goes on
   =/  ran=(list request:reins)
@@ -2228,7 +2323,8 @@
   ?>  =(controller.s from)                ::  only your own sessions
   ?:  ?=(%forget-session -.cmd)  (forget s)
   ::  a rename is desk-only: set the title, spit nothing to the harness
-  ?:  ?=(%set-title -.cmd)  [~ state(meta (title-meta s title.cmd))]
+  ?:  ?=(%set-title -.cmd)
+    [~ state(meta (title-meta s title.cmd), titled (hand-titled s title.cmd))]
   ?-    -.cmd
       %start-session
     ?<  (~(has by hosted) sid.cmd)
@@ -2307,6 +2403,7 @@
   =.  pending  (~(put by pending) req-key [host.d `s deadline])
   =?  meta  ?=(%set-mode -.cmd)  (mode-meta s mode.cmd)
   =?  meta  ?=(%set-title -.cmd)  (title-meta s title.cmd)
+  =?  titled  ?=(%set-title -.cmd)  (hand-titled s title.cmd)
   ?.  ?=(%start-session -.cmd)
     [cards state]
   =.  meta  (~(put by meta) s (start-meta:lib opts.cmd now.bowl))
@@ -2363,6 +2460,7 @@
   ::  its time is when we received it, not when its host logged it
   =.  stamps  (stamp-entry new seq.upd)
   =.  meta  (touch-meta sid.upd event.upd)
+  =.  labels  (label-into sid.upd event.upd)
   =.  spend  (spend-into sid.upd event.upd)
   ::  completion contract: a REMOTE loop session's output reaches the
   ::  task-host here, as a fact on its mirror.
@@ -2399,6 +2497,23 @@
   ?~  log  n
   ?.  (own-entry e.i.log)  n
   $(log t.log, n +(n))
+::  +hand-named: whether [title] was given by hand, as far as a session's
+::  log (newest first) can say: it is not what the first user turn would
+::  have made it. only a whole log tells: one trimmed at its start says
+::  nothing, and its title is left to the labels
+::
+++  hand-named
+  |=  [log=(list [seq=@ud e=event:reins]) title=@t]
+  ^-  ?
+  ?:  =('' title)  |
+  =/  old=(list [seq=@ud e=event:reins])  (flop log)
+  ?.  ?&(?=(^ old) =(0 seq.i.old))  |
+  =/  rest=(list [seq=@ud e=event:reins])  old
+  |-
+  ?~  rest  &                                 ::  no user turn made it
+  =/  t  ?.(?=(%output -.e.i.rest) ~ (turn-title:lib content.e.i.rest))
+  ?~  t  $(rest t.rest)
+  !=(u.t title)
 ::  +own-entry: an entry only a mirror logs, never its host: an
 ::  unreachable (+fail-mirror), or a status of 'feed restored'
 ::  (+restored); a host's statuses come from its harness or say

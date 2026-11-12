@@ -423,7 +423,7 @@ fun SessionScreen(
             val c = (e as? SessionEvent.Output)?.content
             // results fold into their call; usage sums into the status line
             if ((c as? OutputContent.ToolResult)?.id in called || c is OutputContent.Usage || c is OutputContent.Commands ||
-                c is OutputContent.Spend || io.nisfeb.reins.reins.isSignalStatus(e)) return@forEach
+                c is OutputContent.Spend || c is OutputContent.Label || io.nisfeb.reins.reins.isSignalStatus(e)) return@forEach
             // a subagent shows once, as its finished line; running ones sit in the strip
             if (c is OutputContent.Subagent && seq !in finishedAgents) return@forEach
             // a per-task stop is a control, not something the user said
@@ -1851,6 +1851,7 @@ private fun EventLine(
             is OutputContent.Commands -> {} // feeds the slash menu
             is OutputContent.Turn -> {}     // the turn state, shown in the list and details
             is OutputContent.Spend -> {}    // the desk's spend total
+            is OutputContent.Label -> {}    // the session's label, shown as its title
             is OutputContent.Checkpoint, is OutputContent.RewindPreview, is OutputContent.Rewound -> {} // the rewind dialog's
         }
         is SessionEvent.Status -> if (!io.nisfeb.reins.reins.isSignalStatus(event)) DimLine("· ${event.detail.ifBlank { event.status }}")

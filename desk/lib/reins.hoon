@@ -14,7 +14,7 @@
 ::  ship <-> harness or ship <-> client protocol. a harness reports the one
 ::  it expects; the client compares both with its own.
 ::
-++  protocol  15
+++  protocol  16
 ::
 ++  en-env
   |=  [id=@t kind=@t body=json]
@@ -1736,6 +1736,19 @@
   =/  t  (so-at p.u.j 'user')
   ?~  t  ~
   `(cut-chars u.t 80)
+::  +turn-label: the harness's label for a session, from an %output
+::  content cord {"sessionTitle":"..."} (protocol 16), cut to 60
+::  characters; ~ for anything else, or an empty one
+::
+++  turn-label
+  |=  content=@t
+  ^-  (unit @t)
+  =/  j  (de:json:html content)
+  ?.  ?=([~ %o *] j)  ~
+  =/  t  (so-at p.u.j 'sessionTitle')
+  ?~  t  ~
+  ?:  =('' u.t)  ~
+  `(cut-chars u.t 60)
 ::  +turn-spend: a session's cumulative spend from an %output content
 ::  cord, when it carries a {"sessionSpend":{"usd","tokens"}} block (usd
 ::  in micro-dollars); ~ for any other output (an older harness sends

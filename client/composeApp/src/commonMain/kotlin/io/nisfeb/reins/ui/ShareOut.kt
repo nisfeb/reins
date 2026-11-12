@@ -46,7 +46,7 @@ fun sessionMarkdown(
                 is OutputContent.Shell -> parts += "```\n${c.text.trimEnd()}\n```"
                 is OutputContent.Subagent -> if (c.status != "running") parts += "_${subagentLine(c)}_"
                 is OutputContent.ToolResult, is OutputContent.Usage, is OutputContent.Raw, is OutputContent.Commands, is OutputContent.Turn,
-                is OutputContent.Spend, is OutputContent.Checkpoint, is OutputContent.RewindPreview, is OutputContent.Rewound -> {}
+                is OutputContent.Spend, is OutputContent.Label, is OutputContent.Checkpoint, is OutputContent.RewindPreview, is OutputContent.Rewound -> {}
             }
             is SessionEvent.PermissionRequest -> parts += "_asked to use ${e.tool}_"
             is SessionEvent.Status, is SessionEvent.Unknown -> {}

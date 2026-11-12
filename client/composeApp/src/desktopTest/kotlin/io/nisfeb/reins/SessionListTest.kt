@@ -124,6 +124,16 @@ class SessionListTest {
     @Test
     fun titleFallsBackToAgentAndMachine() {
         assertEquals("fix it", s("a", title = "fix it").displayTitle())
+        // a titled session in a project: the project's name, then what it works on
+        assertEquals("reins · task parking", s("a", title = "task parking", project = "personal/reins").displayTitle())
+        // never the whole first turn: its first sentence
+        assertEquals("x · Fix the login bug.", s("a", title = "Fix the login bug. It crashes on submit.", project = "p/x").displayTitle())
+        // only a whole leading word counts as the project's name
+        assertEquals("app · apple pay bug", s("a", title = "apple pay bug", project = "p/app").displayTitle())
+        // a bidi override or a zero-width character never reaches a name
+        assertEquals("x · task parking", s("a", title = "task\u202E par\u200Bking", project = "p/x").displayTitle())
+        // a label that already leads with the project is not doubled
+        assertEquals("reins release notes", s("a", title = "reins release notes", project = "personal/reins").displayTitle())
         assertEquals("claude-code @ ~tyr", s("a").displayTitle())
         assertEquals("p/x", s("a", project = "p/x").displayTitle()) // untitled: its project
         // a slash command is no title: the project, or agent and machine

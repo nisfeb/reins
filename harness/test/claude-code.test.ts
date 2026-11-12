@@ -393,6 +393,26 @@ async function askOnce(suggestions: any[] | undefined, answer: (reqId: string) =
   return { reqId: reqs[0].reqId as string, result: results[0] };
 }
 
+test('a label made while a permission request is open waits for its answer', async () => {
+  const results: any[] = [];
+  const s: any = new ClaudeCodeDriver(accounts, permQuery(results) as any).start(sid, 'claude-code', '/tmp', '{}');
+  const ev = collect(s);
+  const reqs: any[] = [];
+  s.events.on('permission-request', (r: any) => reqs.push(r));
+  const labels = () => ev.filter(([k, e]) => k === 'output' && e.content.startsWith('{"sessionTitle":')).map(([, e]) => e.content);
+  s.giveLabel('first thing');                      // nothing open: at once
+  assert.deepEqual(labels(), ['{"sessionTitle":"first thing"}']);
+  s.send('go');
+  await sleep(30);
+  s.giveLabel('second thing');                     // a request is open: held
+  s.giveLabel('third thing');                      // only the newest is kept
+  assert.equal(labels().length, 1);
+  s.answerPermission(reqs[0].reqId, 'allow');
+  await sleep(30);
+  assert.deepEqual(labels(), ['{"sessionTitle":"first thing"}', '{"sessionTitle":"third thing"}']);
+  s.kill();
+});
+
 test('with SDK suggestions the request offers always, and ":always" allows with them', async () => {
   const sug = [{ type: 'addRules', rules: [{ toolName: 'Bash' }], behavior: 'allow', destination: 'session' }];
   const { reqId, result } = await askOnce(sug, r => [`${r}:always`, 'allow']);

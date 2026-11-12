@@ -41,6 +41,12 @@ class SignalStatusTest {
     }
 
     @Test
+    fun aLabelBlockParsesToItsOwnKind() {
+        assertEquals(SessionEvent.Output(OutputContent.Label("task parking")),
+            parseEvent(buildJsonObject { put("type", "output"); put("content", """{"sessionTitle":"task parking"}""") }))
+    }
+
+    @Test
     fun theLatestDetailSkipsSignals() {
         assertEquals("logged-out: Not logged in", latestStatusDetail(SessionUiState(log = log)))
         assertEquals(null, latestStatusDetail(SessionUiState(log = log.drop(1))))

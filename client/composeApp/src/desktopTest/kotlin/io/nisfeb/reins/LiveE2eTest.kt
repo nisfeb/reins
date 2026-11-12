@@ -505,6 +505,7 @@ class LiveE2eTest {
                         is OutputContent.Note -> c.text
                         is OutputContent.Shell -> c.text
                         is OutputContent.Spend -> "spend ${c.usd}"
+                        is OutputContent.Label -> "label ${c.title}"
                         is OutputContent.Commands -> "commands ${c.commands.joinToString { it.name }}"
                         is OutputContent.Checkpoint -> "checkpoint ${c.id}"
                         is OutputContent.RewindPreview -> "rewind ${c.id}"

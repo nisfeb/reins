@@ -217,6 +217,12 @@ sealed interface OutputContent {
      */
     data class Spend(val usd: Long, val tokens: Long) : OutputContent
     /**
+     * The harness's label for the session, `{"sessionTitle":"..."}` (protocol
+     * 16): a couple of words on what it works on now. The desk keeps it as the
+     * session's title unless the session was named by hand. Shows no line.
+     */
+    data class Label(val title: String) : OutputContent
+    /**
      * Every slash command the session has, `{"commands":[name | {name,description}]}`,
      * sent by the harness at start; feeds the composer's menu, not shown in the transcript.
      */

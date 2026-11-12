@@ -58,7 +58,8 @@ fun fleetRows(
                     FleetRow(
                         sid = s.sid,
                         host = s.host,
-                        title = s.displayTitle(),
+                        // the project has its own column here
+                        title = s.sessionSummaryTitle(),
                         project = s.project,
                         account = s.account,
                         model = s.sessionModel(),

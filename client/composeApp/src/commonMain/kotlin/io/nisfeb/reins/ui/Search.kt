@@ -69,6 +69,7 @@ fun searchText(e: SessionEvent, results: Map<String, OutputContent.ToolResult>, 
         is OutputContent.Usage -> ""
         is OutputContent.Commands -> "" // hidden from the transcript
         is OutputContent.Spend -> ""
+        is OutputContent.Label -> ""
         is OutputContent.Checkpoint, is OutputContent.RewindPreview, is OutputContent.Rewound -> "" // the rewind dialog's
     }
     is SessionEvent.Status -> if (io.nisfeb.reins.reins.isSignalStatus(e)) "" else "· ${e.detail.ifBlank { e.status }}"

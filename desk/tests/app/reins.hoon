@@ -425,8 +425,47 @@
       own=host-report:sur
       reports=(map ship host-report:sur)
   ==
+::  state-17-replica: state-17 adds the sessions renamed by hand
++$  state-17-replica
+  $:  %17
+      labels=(map sid:sur @t)
+      titled=(set sid:sur)
+      stamps=(map sid:sur (map @ud @da))
+      skew=(map sid:sur @ud)
+      requests=(map @uv request:sur)
+      schedules=(map @uv schedule:sur)
+      sched-timer=(unit @da)
+      spend=(map sid:sur sess-spend:sur)
+      history=(map ship (list sample:sur))
+      results=(map task-id:sur task-result:sur)
+      queues=(map sid:sur (list queued:sur))
+      delivering=(map sid:sur [=queued:sur acked=? worked=? lost=?])
+      injecting=(map sid:sur (list queued:sur))
+      turns=(map sid:sur [mark=?(%working %idle %unknown) at=@da])
+      designated-by=(unit ship)
+      moves=(map task-id:sur task-move:sur)
+      task-notes=(list [at=@da id=(unit task-id:sur) note=@t])
+      outbox=(map ship (list @ta))
+      waiting=(unit [host=ship dos=(list task-do:sur)])
+      versions=(map ship version-info:sur)
+      health=(map ship health:sur)
+      meta=(map sid:sur sess-meta:sur)
+      allow=(set ship)
+      harness=?(%up %down)
+      inventory=(list agent-desc:sur)
+      hosted=(map sid:sur session:sur)
+      devices=(map ship device:sur)
+      mirrored=(map sid:sur session:sur)
+      pending=(map @uv [ship=ship sid=(unit sid:sur) deadline=@da])
+      task-host=(unit ship)
+      tick=(unit @dr)
+      tasks=(map task-id:sur task:sur)
+      tick-timer=(unit @da)
+      own=host-report:sur
+      reports=(map ship host-report:sur)
+  ==
 ::  the agent's current state
-+$  state-now  state-16-replica
++$  state-now  state-17-replica
 ::  state-3-replica: state-3 as it was stored, with the old project shape.
 +$  state-3-replica
   $:  %3
@@ -1534,6 +1573,90 @@
     (ex-equal !>('the build') !>(title:(~(got by meta:(saved sav)) s-sid)))
   ::  and nothing was spat to the harness for it
   (ex-equal !>(`(unit @ud)`~) !>((spit-idx caz)))
+::  the harness's label replaces the first-turn title and follows the
+::  session as it changes, but never a name given by hand; renaming to
+::  nothing lets the labels back
+++  test-harness-label-titles-a-session
+  =/  label
+    |=  t=@t
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid t)])
+  =/  title-of
+    |=  sav=vase
+    title:(~(got by meta:(saved sav)) s-sid)
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *         bind:m  (do-init %reins reins-agent)
+  ;<  *         bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *         bind:m
+    (do-poke %reins-do !>(`do:sur`[~zod %start-session s-sid ~.echo '/tmp' opts-a]))
+  ;<  *         bind:m
+    (do-poke %reins-do !>(`do:sur`[~zod %send-turn s-sid 'please fix the build, it broke' ~]))
+  ;<  *         bind:m  (label '{"sessionTitle":"build fix"}')
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~         bind:m  (ex-equal !>('build fix') !>((title-of sav)))
+  ;<  *         bind:m  (label '{"sessionTitle":"release notes"}')
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~         bind:m  (ex-equal !>('release notes') !>((title-of sav)))
+  ::  an empty label changes nothing
+  ;<  *         bind:m  (label '{"sessionTitle":""}')
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~         bind:m  (ex-equal !>('release notes') !>((title-of sav)))
+  ::  a name given by hand stays
+  ;<  *         bind:m  (do-poke %reins-do !>(`do:sur`[~zod %set-title s-sid 'mine']))
+  ;<  *         bind:m  (label '{"sessionTitle":"something else"}')
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~         bind:m  (ex-equal !>('mine') !>((title-of sav)))
+  ;<  ~         bind:m  (ex-equal !>(&) !>((~(has in titled:(saved sav)) s-sid)))
+  ::  a reload keeps the name, the label under it and who was renamed
+  ;<  *         bind:m  (do-load reins-agent `sav)
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~         bind:m  (ex-equal !>('mine') !>((title-of sav)))
+  ;<  ~         bind:m  (ex-equal !>(&) !>((~(has in titled:(saved sav)) s-sid)))
+  ;<  ~         bind:m
+    (ex-equal !>(`(unit @t)``'something else') !>((~(get by labels:(saved sav)) s-sid)))
+  ::  renamed to nothing, it has the label it missed meanwhile, and takes
+  ::  the next
+  ;<  *         bind:m  (do-poke %reins-do !>(`do:sur`[~zod %set-title s-sid '']))
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~         bind:m  (ex-equal !>('something else') !>((title-of sav)))
+  ;<  ~         bind:m  (ex-equal !>(|) !>((~(has in titled:(saved sav)) s-sid)))
+  ;<  *         bind:m  (label '{"sessionTitle":"a third thing"}')
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~         bind:m  (ex-equal !>('a third thing') !>((title-of sav)))
+  ::  a rename of a session we do not know lists nothing
+  ;<  *         bind:m  (do-poke %reins-do !>(`do:sur`[~zod %set-title [~zod `@uv`0v77] 'ghost']))
+  ;<  sav=vase  bind:m  get-save
+  (ex-equal !>(|) !>((~(has in titled:(saved sav)) [~zod `@uv`0v77])))
+::  a state from before labels: a session renamed by hand keeps its name
+::  through the upgrade, one still titled by its first turn takes labels
+++  test-load-16-keeps-hand-names
+  =/  s2=sid:sur  [~zod `@uv`0v3]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *         bind:m  (do-init %reins reins-agent)
+  ;<  *         bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *         bind:m
+    (do-poke %reins-do !>(`do:sur`[~zod %start-session s-sid ~.echo '/tmp' opts-a]))
+  ;<  *         bind:m  (do-poke %reins-do !>(`do:sur`[~zod %send-turn s-sid 'fix the build' ~]))
+  ;<  *         bind:m  (do-poke %reins-do !>(`do:sur`[~zod %set-title s-sid 'prod incident']))
+  ;<  *         bind:m
+    (do-poke %reins-do !>(`do:sur`[~zod %start-session s2 ~.echo '/tmp' opts-a]))
+  ;<  *         bind:m  (do-poke %reins-do !>(`do:sur`[~zod %send-turn s2 'write the docs' ~]))
+  ;<  sav=vase  bind:m  get-save
+  ::  as a state-16 had it: no labels, no record of who was renamed
+  =/  st16=state-16-replica  [%16 +>+:(saved sav)]
+  ;<  *         bind:m  (do-load reins-agent `!>(st16))
+  ;<  sav=vase  bind:m  get-save
+  =/  st  (saved sav)
+  ;<  ~         bind:m  (ex-equal !>(`(set sid:sur)`(sy ~[s-sid])) !>(titled.st))
+  ;<  ~         bind:m  (ex-equal !>('prod incident') !>(title:(~(got by meta.st) s-sid)))
+  ;<  *         bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid '{"sessionTitle":"build fix"}')])
+  ;<  *         bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s2 '{"sessionTitle":"docs"}')])
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~         bind:m  (ex-equal !>('prod incident') !>(title:(~(got by meta:(saved sav)) s-sid)))
+  (ex-equal !>('docs') !>(title:(~(got by meta:(saved sav)) s2)))
 ::  /x/sessions rows carry the options and the first user turn as title
 ++  test-sessions-scry-has-meta-and-title
   %-  eval-mare
@@ -6040,13 +6163,18 @@
   |=  st=state-now
   ^-  *
   =/  t=z-tail-13  z-tail
-  st(tick-timer tick-timer.t, sched-timer sched-timer.t)
-::  the frozen state-16, loaded, is kept whole
+  ::  as a state-16: state-17's labels and hand-renamed sessions, which
+  ::  no frozen state has, are left off
+  [%16 +>+:st(tick-timer tick-timer.t, sched-timer sched-timer.t)]
+::  the frozen state-16, loaded, is kept whole; the one session whose
+::  title is not its first user turn counts as renamed by hand
 ++  test-frozen-load-16-keeps-everything
   %-  eval-mare
   =/  m  (mare ,~)
   ;<  sav=vase  bind:m  (z-load !>(z-16))
   =/  st  (saved sav)
+  ;<  ~  bind:m  (ex-equal !>(`(set sid:sur)`(sy ~[z-m1])) !>(titled.st))
+  ;<  ~  bind:m  (ex-equal !>(*(map sid:sur @t)) !>(labels.st))
   ;<  ~  bind:m  (ex-equal !>(2) !>(~(wyt by hosted.st)))
   ;<  ~  bind:m  (ex-equal !>(2) !>(~(wyt by mirrored.st)))
   ;<  ~  bind:m  (ex-equal !>(2) !>(~(wyt by tasks.st)))

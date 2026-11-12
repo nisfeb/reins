@@ -1238,9 +1238,14 @@ class ReinsStore(
         launchPoke("model change", sid) { feed.do_(host, setModel(sid, model)) }
     }
 
-    /** Rename [sid] on its host; a blank [title] reverts it to the generated one. The new title lands via /report. */
+    /**
+     * Rename [sid] on its host; a blank [title] gives it back to the generated
+     * labels. Our ship keeps the title as it takes the poke, so the list is
+     * read again at once (it used to wait for the next refresh, and the old
+     * title stayed on screen).
+     */
     fun setTitle(sid: Sid, host: String, title: String) {
-        launchPoke("rename", sid) { feed.do_(host, setTitle(sid, title)) }
+        launchPoke("rename", sid) { feed.do_(host, setTitle(sid, title)); refreshSessions() }
     }
 
     fun endSession(sid: Sid, host: String) {
@@ -1901,6 +1906,9 @@ class ReinsStore(
                 is SessionEvent.Output -> when (val c = event.content) {
                     is OutputContent.Mode -> next = next.copy(mode = c.mode)
                     is OutputContent.Model -> next = next.copy(model = c.model)
+                    // the ship decides whether the label becomes the title (a
+                    // session named by hand keeps its name): ask it
+                    is OutputContent.Label -> if (live) refreshSessions()
                     // any other output means the agent proceeded past any prompt
                     // it was blocked on (answered here, elsewhere, or auto-
                     // allowed), so a lingering request is resolved. The agent

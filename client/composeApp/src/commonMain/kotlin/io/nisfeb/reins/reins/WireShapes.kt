@@ -276,6 +276,7 @@ private fun parseOutputContent(content: String): OutputContent {
     (o["sessionSpend"] as? JsonObject)?.let { s ->
         return OutputContent.Spend(s["usd"].asLong() ?: 0, s["tokens"].asLong() ?: 0)
     }
+    if (o.size == 1) o["sessionTitle"].asStr()?.let { return OutputContent.Label(it) }
     (o["toolResult"] as? JsonObject)?.let { r ->
         val id = r["id"].asStr(); val ok = r["ok"].asBool()
         if (id != null && ok != null) return OutputContent.ToolResult(

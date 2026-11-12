@@ -17,11 +17,12 @@ import type { RateLimitInfo } from '../reporter.js';
 import { CLAUDE_MODELS, type ModelEntry } from '../models.js';
 import { guardLocal, hostDown, hostFor, hostGitEnv, hostNote, type ProjectHost } from '../hosts.js';
 import { hostHandlers, hostTools, isJobId, jobOver } from '../host-tools.js';
+import { Labeler, sdkLabelAsk } from '../labels.js';
 
 type QueryFn = typeof query;
 
 // start opts and control turns this harness understands (see the meta)
-export const CLAUDE_FEATURES = ['rollover', 'stop-task', 'rewind', 'host-jobs', 'task-worktrees'];
+export const CLAUDE_FEATURES = ['rollover', 'stop-task', 'rewind', 'host-jobs', 'task-worktrees', 'labels'];
 const PERMISSION_TIMEOUT_MS = 10 * 60 * 1000;
 // a resumed session under a project host waits this long for its mount
 const HOST_WAIT_MS = 10 * 60 * 1000;
@@ -106,6 +107,24 @@ class ClaudeCodeSession implements DriverSession {
   private needsAttention: string | null = null;
 
   private spend: SessionSpend | null;
+  // what the session is working on, in a couple of words (labels.ts); the
+  // model that says so is asked as this session's account, whose env is
+  // known once the session starts
+  private labeler: Labeler | null = null;
+  private envKnown: (env: NodeJS.ProcessEnv) => void = () => {};
+  private agentEnv = new Promise<NodeJS.ProcessEnv>(resolve => { this.envKnown = resolve; });
+  // a label made while a permission request is open waits for its answer:
+  // an app older than the labels takes any output it does not know as the
+  // agent moving on, and drops the request from the screen
+  private heldLabel: string | null = null;
+  private giveLabel(label: string): void {
+    if (this.pendingPerms.size) { this.heldLabel = label; return; }
+    this.heldLabel = null;
+    this.events.emit('output', { content: JSON.stringify({ sessionTitle: label }) });
+  }
+  private flushLabel(): void {
+    if (this.heldLabel !== null && !this.pendingPerms.size && !this.killed) this.giveLabel(this.heldLabel);
+  }
 
   constructor(cwd: string, opts: string, private accounts: Account[], private queryFn: QueryFn,
               private caps: CapTracker | null = null,
@@ -115,7 +134,12 @@ class ClaudeCodeSession implements DriverSession {
               // projects that live on another machine (hosts.ts); down is
               // injectable so tests need no real mount
               private hosts: ProjectHost[] = [],
-              private down: (h: ProjectHost) => Promise<string | null> = hostDown) {
+              private down: (h: ProjectHost) => Promise<string | null> = hostDown,
+              // off unless the driver asks: a test's fake SDK is not a model
+              labels = false) {
+    if (labels) {
+      this.labeler = new Labeler(sdkLabelAsk(queryFn as any, () => this.agentEnv), label => this.giveLabel(label));
+    }
     let parsed: Record<string, unknown> = {};
     try { parsed = JSON.parse(opts); } catch { /* opts optional */ }
     // counted even with no cap set, so a cap set later from the app applies at once
@@ -174,6 +198,13 @@ class ClaudeCodeSession implements DriverSession {
         // jobs it started before a restart are watched again
         if (Array.isArray(opts.hostJobs)) for (const id of opts.hostJobs) if (isJobId(id)) this.watchJob(host, cwd, id);
       }
+      const env = { ...process.env, ...extraEnv, CLAUDE_CONFIG_DIR: account.configDir,
+                    ...(oauthToken ? { CLAUDE_CODE_OAUTH_TOKEN: oauthToken } : {}),
+                    ...autocompactEnv(process.env),
+                    ...(host ? hostGitEnv(host, process.env) : {}),
+                    // session_state_changed: the CLI's own word that all its turns are over
+                    CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' };
+      this.envKnown(env);
       const response = this.queryFn({
         prompt: this.input,
         options: {
@@ -202,12 +233,7 @@ class ClaudeCodeSession implements DriverSession {
           extraArgs: { 'replay-user-messages': null },
           abortController: this.abort,
           permissionMode: mode as 'default',
-          // session_state_changed: the CLI's own word that all its turns are over
-          env: { ...process.env, ...extraEnv, CLAUDE_CONFIG_DIR: account.configDir,
-                 ...(oauthToken ? { CLAUDE_CODE_OAUTH_TOKEN: oauthToken } : {}),
-                 ...autocompactEnv(process.env),
-                 ...(host ? hostGitEnv(host, process.env) : {}),
-                 CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' },
+          env,
           ...(typeof opts.resume === 'string' ? { resume: opts.resume } : {}),
           ...(model && model !== 'default' ? { model } : {}),
           ...(effort ? { effort } : {}),
@@ -289,6 +315,7 @@ class ClaudeCodeSession implements DriverSession {
                 this.events.emit('status', { status: 'running', detail: 'needs-attention', attention: reason });
               }
               this.events.emit('output', { content: JSON.stringify({ text }) });
+              this.labeler?.said(text);
             } else if (block.type === 'tool_use') {
               this.toolInputs.set(block.id, { name: block.name, input: block.input });
               this.events.emit('output', { content: JSON.stringify({
@@ -509,6 +536,7 @@ class ClaudeCodeSession implements DriverSession {
       const timer = setTimeout(() => {
         this.pendingPerms.delete(reqId);
         resolve({ behavior: 'deny', message: 'permission request timed out (reins)' });
+        this.flushLabel();
       }, PERMISSION_TIMEOUT_MS);
       timer.unref();
       this.pendingPerms.set(reqId, { resolve: (r) => { clearTimeout(timer); resolve(r); }, timer, input, tool: toolName,
@@ -601,6 +629,7 @@ class ClaudeCodeSession implements DriverSession {
   send(text: string, images: Image[] = [], o: { inject?: boolean } = {}): void {
     const body = !this.firstSent && this.preamble ? `${this.preamble}\n\n${text}` : text;
     this.firstSent = true;
+    this.labeler?.heard(text);
     // a turn may be images only: no empty text block then
     const content: any[] = [...(body ? [{ type: 'text', text: body }] : []),
       ...images.map(i => ({ type: 'image', source: { type: 'base64', media_type: i.mime, data: i.data } }))];
@@ -625,6 +654,8 @@ class ClaudeCodeSession implements DriverSession {
     const pending = this.pendingPerms.get(reqId);
     if (!pending) return;
     this.pendingPerms.delete(reqId);
+    // after the answer is on its way (the rest of this runs first)
+    queueMicrotask(() => this.flushLabel());
     if (b64 !== null && verdict === 'allow') {
       // answers only for a request that offered them
       if (pending.tool !== 'AskUserQuestion' || !reqId.split('+').includes(ANSWERS_OFFER.slice(1))) {
@@ -803,6 +834,7 @@ class ClaudeCodeSession implements DriverSession {
   kill(): void {
     if (!this.killed) this.subagents.stopAll();
     this.killed = true;
+    this.labeler?.stop();
     this.toolInputs.clear();
     this.input.close();
     this.abort.abort();
@@ -1049,7 +1081,9 @@ export class ClaudeCodeDriver implements Driver {
     return changed;
   }
   start(_sid: Sid, _agentId: string, cwd: string, opts: string): DriverSession {
-    return new ClaudeCodeSession(cwd, opts, this.accounts, this.queryFn, this.caps, this.tokenLookup, this.hosts, this.down);
+    // labels only with the real SDK behind them
+    return new ClaudeCodeSession(cwd, opts, this.accounts, this.queryFn, this.caps, this.tokenLookup, this.hosts, this.down,
+      this.queryFn === query);
   }
 }
 

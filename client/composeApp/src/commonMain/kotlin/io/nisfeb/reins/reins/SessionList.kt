@@ -12,10 +12,18 @@ fun SessionSummary.isLive(): Boolean = status !in FINISHED_STATUSES
 /** A running session with a turn in flight: the agent is actively working, not idle. */
 fun SessionSummary.isWorking(): Boolean = status in RUNNING_STATUSES && turn == TurnState.Working
 
-/** The list's title: the first user turn, else the project, else the agent and machine. */
-fun SessionSummary.displayTitle(): String =
-    title.takeUnless { it.isBlank() || it.trimStart().startsWith("/") }   // a slash command is no title
-        ?: project.ifBlank { "$agentId @ ${shortShip(host)}" }
+/**
+ * A session's name in one line: its project's name and what it works on,
+ * "reins · task parking"; the project alone (else the agent and machine)
+ * while it has no title.
+ */
+fun SessionSummary.displayTitle(): String {
+    val what = shortTitle() ?: return project.ifBlank { "$agentId @ ${shortShip(host)}" }
+    val name = project.trimEnd('/').substringAfterLast('/')
+    // a title that already leads with the project's name is not given it twice
+    val led = what.equals(name, ignoreCase = true) || what.startsWith("$name ", ignoreCase = true)
+    return if (name.isBlank() || led) what else "$name · $what"
+}
 
 /**
  * What a row says of its status: an update-harness session started when
@@ -34,27 +42,35 @@ fun sessionStatusLabel(s: SessionSummary): String =
 const val TITLE_MAX = 60
 
 /**
- * A short generated title for a session, from its first user turn: code
- * fences and inline markdown dropped, whitespace collapsed, the first
- * sentence kept, trimmed to [TITLE_MAX]. A slash command or an empty turn
- * has no summary, so it falls back to the project then the agent and machine,
- * exactly like [displayTitle]. Client-side for now; a real model-written
- * summary can replace the body here without touching the call sites.
+ * What a session works on, in a few words, for a place that shows its
+ * project beside it: its title (the harness's label, a name given by hand,
+ * or with neither the first user turn), else as [displayTitle].
  */
-fun SessionSummary.sessionSummaryTitle(): String {
+fun SessionSummary.sessionSummaryTitle(): String = shortTitle() ?: displayTitle()
+
+/**
+ * The session's title made short: code fences and inline markdown dropped,
+ * whitespace collapsed, the first sentence kept, trimmed to [TITLE_MAX]. A
+ * label or a given name passes through as it is; this is for a title that
+ * is still the first user turn. Null for a slash command or an empty one.
+ */
+private fun SessionSummary.shortTitle(): String? {
     val raw = title.trim()
-    if (raw.isEmpty() || raw.startsWith("/")) return displayTitle()
+    if (raw.isEmpty() || raw.startsWith("/")) return null
     val flat = raw
         .replace(Regex("```[\\s\\S]*?```"), " ")
         .replace(Regex("[`*_#>]"), "")
+        // control and format characters (a bidi override, a zero-width
+        // joiner) have no place in a name, and could dress one up as another
+        .replace(Regex("[\\p{Cc}\\p{Cf}&&[^\\s]]"), "")
         .replace(Regex("\\s+"), " ")
         .trim()
-    if (flat.isEmpty()) return displayTitle()
+    if (flat.isEmpty()) return null
     // first sentence: up to a ., ! or ? that ends a word. ponytail: a title
     // heuristic, so "e.g. x" may clip early; good enough, no sentence parser.
     val sentence = Regex("^.*?[.!?](?=\\s|$)").find(flat)?.value?.trim() ?: flat
     val short = if (sentence.length <= TITLE_MAX) sentence else sentence.take(TITLE_MAX - 1).trimEnd() + "…"
-    return short.ifBlank { displayTitle() }
+    return short.ifBlank { null }
 }
 
 /**
