@@ -67,9 +67,10 @@ import io.nisfeb.reins.reins.shortShip
 import io.nisfeb.reins.reins.taskBoard
 import io.nisfeb.reins.reins.taskGroups
 
-/** A task's status as a terminal glyph: open ○, done ✓, cancelled ✗. */
+/** A task's status as a terminal glyph: open ○, parked ‖, done ✓, cancelled ✗. */
 fun taskGlyph(status: String): String = when (status) {
     "open" -> "○"
+    "parked" -> "‖"
     "done" -> "✓"
     "cancelled" -> "✗"
     else -> "?"
@@ -120,7 +121,7 @@ private enum class BoardPanel { None, NewTask, Host }
  * bound to the store actions.
  *
  * Each task is a card in the column [taskBoard] derives for it from its
- * bound session: Queued, Working, Needs you, Review, Done. Wide, the
+ * bound session: Parked, Queued, Working, Needs you, Review, Done. Wide, the
  * columns sit side by side; narrow, one shows at a time, picked from a row
  * of chips. A card's actions follow its column, the rest under its "⋯".
  * "+ New task" opens the add form, which composes an [Assignee] from the
@@ -140,6 +141,9 @@ fun TasksScreen(
     onMarkDone: (String) -> Unit,
     onCancel: (String) -> Unit,
     onDelete: (String) -> Unit,
+    /** Set a task aside, and open a parked one again. */
+    onPark: (String) -> Unit = {},
+    onResume: (String) -> Unit = {},
     onSetTaskHost: (String?) -> Unit,
     onSetTick: (String?) -> Unit,
     /** Opens the feature requests; null hides the action. */
@@ -277,6 +281,8 @@ fun TasksScreen(
                         onRunNow = { onRunNow(t.id) },
                         onMarkDone = { onMarkDone(t.id) },
                         onCancel = { onCancel(t.id) },
+                        onPark = { onPark(t.id) },
+                        onResume = { onResume(t.id) },
                         onDelete = { onDelete(t.id) },
                     )
                 }
@@ -388,6 +394,8 @@ private fun TaskCard(
     onRunNow: () -> Unit,
     onMarkDone: () -> Unit,
     onCancel: () -> Unit,
+    onPark: () -> Unit,
+    onResume: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val task = card.task
@@ -443,6 +451,7 @@ private fun TaskCard(
         FlowRow(verticalArrangement = Arrangement.Center, modifier = Modifier.fillMaxWidth()) {
             val openIt: @Composable () -> Unit = { onOpenSession?.let { Act("Open session", onClick = it) } }
             when (card.column) {
+                BoardColumn.Parked -> { Act("Resume", onClick = onResume); Act("Delete", TermDim, onDelete) }
                 BoardColumn.Queued -> { Act("Run now", onClick = onRunNow); Act("Delete", TermDim, onDelete) }
                 BoardColumn.Working -> openIt()
                 // the one thing to do here: go and answer it
@@ -464,9 +473,10 @@ private fun TaskCard(
                 listOfNotNull(
                     ("Run now" to onRunNow).takeIf { live && card.column !in setOf(BoardColumn.Queued, BoardColumn.Review) },
                     ("Mark done" to onMarkDone).takeIf { live && card.column != BoardColumn.Review },
-                    ("Cancel" to onCancel).takeIf { live },
-                    onOpenSession?.takeIf { card.column in setOf(BoardColumn.Queued, BoardColumn.Done) }?.let { "Open session" to it },
-                    ("Delete" to onDelete).takeIf { card.column !in setOf(BoardColumn.Queued, BoardColumn.Done) },
+                    ("Park" to onPark).takeIf { live },
+                    ("Cancel" to onCancel).takeIf { live || task.status == "parked" },
+                    onOpenSession?.takeIf { card.column in setOf(BoardColumn.Parked, BoardColumn.Queued, BoardColumn.Done) }?.let { "Open session" to it },
+                    ("Delete" to onDelete).takeIf { card.column !in setOf(BoardColumn.Parked, BoardColumn.Queued, BoardColumn.Done) },
                 ),
             )
         }

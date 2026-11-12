@@ -129,7 +129,7 @@ fun taskAdd(project: String, item: String, assignee: Assignee, cwd: String): Jso
     put("cwd", cwd)
 }
 
-/** `{"action":"set-status","id":…,"status":"open"|"done"|"cancelled"}`. */
+/** `{"action":"set-status","id":…,"status":"open"|"parked"|"done"|"cancelled"}`. */
 fun taskSetStatus(id: String, status: String): JsonObject = buildJsonObject {
     put("action", "set-status")
     put("id", id)

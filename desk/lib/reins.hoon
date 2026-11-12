@@ -14,7 +14,7 @@
 ::  ship <-> harness or ship <-> client protocol. a harness reports the one
 ::  it expects; the client compares both with its own.
 ::
-++  protocol  14
+++  protocol  15
 ::
 ++  en-env
   |=  [id=@t kind=@t body=json]
@@ -641,6 +641,7 @@
   ^-  (unit task-status:reins)
   ?+  t  ~
     %'open'       `%open
+    %'parked'     `%parked
     %'done'       `%done
     %'cancelled'  `%cancelled
   ==

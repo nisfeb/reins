@@ -9,7 +9,7 @@ import io.nisfeb.reins.ui.plainLines
 
 /** The board's columns, in the order they are shown. */
 enum class BoardColumn(val label: String) {
-    Queued("Queued"), Working("Working"), NeedsYou("Needs you"), Review("Review"), Done("Done")
+    Parked("Parked"), Queued("Queued"), Working("Working"), NeedsYou("Needs you"), Review("Review"), Done("Done")
 }
 
 /**
@@ -18,6 +18,7 @@ enum class BoardColumn(val label: String) {
  * [waiting] is whether that session has a permission request or question
  * open here.
  *
+ *  - parked: Parked, whatever its session does
  *  - done or cancelled: Done, whatever its session does
  *  - a live session that asks (waiting, or needs-attention raised), or
  *    that is orphaned or unreachable: Needs you
@@ -28,6 +29,7 @@ enum class BoardColumn(val label: String) {
  *    stopped, and nothing has started since), else Queued
  */
 fun taskColumn(task: Task, session: SessionSummary?, waiting: Boolean = false): BoardColumn {
+    if (task.status == "parked") return BoardColumn.Parked
     if (task.status != "open") return BoardColumn.Done
     if (session == null) {
         val r = task.result ?: return BoardColumn.Queued
@@ -57,13 +59,16 @@ data class BoardCard(
 
 /**
  * Since when [task] has stood in [column], as near as the ship's records
- * say: queued since it was made; working since its last prompt (else its
+ * say: parked since its session last moved (else its last run, else
+ * since it was made); queued since it was made; working since its last prompt (else its
  * session's start); asking or up for review since its session last moved
  * (else since its result); done since its result (else its last run).
  */
 fun columnSince(task: Task, column: BoardColumn, session: SessionSummary?): Long? {
     val moved = session?.active?.takeIf { it > 0 }
     return when (column) {
+        // ponytail: the ship keeps no parked-at time; add one if the age misleads
+        BoardColumn.Parked -> moved ?: task.lastRun ?: daToUnix(task.created)
         BoardColumn.Queued -> daToUnix(task.created)
         BoardColumn.Working -> task.lastRun ?: session?.created?.takeIf { it > 0 }
         BoardColumn.NeedsYou -> moved
@@ -125,5 +130,5 @@ fun taskBoard(
 
 /** The column a narrow board opens on: the first with cards, those that want a human first. */
 fun firstColumn(board: Map<BoardColumn, List<BoardCard>>): BoardColumn =
-    listOf(BoardColumn.NeedsYou, BoardColumn.Review, BoardColumn.Working, BoardColumn.Queued, BoardColumn.Done)
+    listOf(BoardColumn.NeedsYou, BoardColumn.Review, BoardColumn.Working, BoardColumn.Queued, BoardColumn.Parked, BoardColumn.Done)
         .firstOrNull { !board[it].isNullOrEmpty() } ?: BoardColumn.Queued

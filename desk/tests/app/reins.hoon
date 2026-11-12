@@ -655,6 +655,35 @@
   ;<  caz=(list card)  bind:m  (do-arvo /tick [%behn %wake ~])
   ;<  ~                bind:m  (ex-equal !>((drove caz)) !>(&))
   (ex-equal !>((re-armed caz)) !>(&))
+::  a parked task is left alone: the tick does not drive it and run now
+::  is refused, until it is opened again
+++  test-parked-task-is-not-driven
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  *                bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *                bind:m  (do-poke %reins-task-do !>(`task-do:sur`[%set-status `@uv`0v1 %parked]))
+  ;<  caz=(list card)  bind:m  (do-arvo /tick [%behn %wake ~])
+  ;<  ~                bind:m  (ex-equal !>(|) !>((drove caz)))
+  ;<  ~                bind:m  (ex-equal !>(&) !>((re-armed caz)))
+  ;<  ~                bind:m  (ex-fail (do-poke %reins-task-do !>(`task-do:sur`[%prompt-now `@uv`0v1])))
+  ;<  *                bind:m  (do-poke %reins-task-do !>(`task-do:sur`[%set-status `@uv`0v1 %open]))
+  ;<  caz=(list card)  bind:m  (do-arvo /tick [%behn %wake ~])
+  (ex-equal !>(&) !>((drove caz)))
+::  parking a task whose session runs interrupts its turn (a lick %spit)
+::  and keeps the session bound for later
+++  test-parking-interrupts-and-keeps-the-session
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  *                bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  caz=(list card)  bind:m  (do-poke %reins-task-do !>(`task-do:sur`[%set-status `@uv`0v1 %parked]))
+  ;<  ~                bind:m  (ex-equal !>(&) !>((drove caz)))
+  ;<  sav=vase         bind:m  get-save
+  ;<  ~                bind:m  (ex-equal !>(`task-status:sur`%parked) !>((saved-status sav)))
+  ;<  ~                bind:m  (ex-equal !>(`(unit sid:sur)``s-sid) !>((saved-binding sav)))
+  ;<  caz=(list card)  bind:m  (do-arvo /tick [%behn %wake ~])
+  (ex-equal !>(|) !>((drove caz)))
 ::  a /tick wake that carries a behn error must NOT kill the loop: it skips this
 ::  beat's work (no drive) but still re-arms, so the next tick fires. without the
 ::  fix the error branch returned `this` with no re-arm and the loop died forever.

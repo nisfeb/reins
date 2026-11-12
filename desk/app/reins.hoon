@@ -2990,6 +2990,10 @@
     =^  ec  state
       ?:  ?&(done ?=(^ session.u.cur))
         (end-task-session device.assignee.u.cur u.session.u.cur)
+      ::  parking it stops what its session is doing; the session stays,
+      ::  bound, for when the task is open again
+      ?:  ?&(?=(%parked status.act) ?=(^ session.u.cur))
+        (park-task-session u.cur u.session.u.cur)
       `state
     [:(weld rc ec [(emit-task [%snapshot new])]~) state]
   ::
@@ -3367,6 +3371,41 @@
       ==  ==
     `state
   (handle-do [dev %end-session s])
+::  +park-task-session: a parked task's session stops driving it: its
+::  nudge still waiting in the queue is taken back (the one being sent
+::  stays), and the turn it is in is interrupted. the session lives on.
+::
+++  park-task-session
+  |=  [t=task:reins s=sid:reins]
+  ^-  (quip card _state)
+  =/  nd   (task-nudge:lib t)
+  =/  fly  (in-flight s)
+  =/  l    (~(gut by queues) s ~)
+  =/  gone  (skim l |=(m=queued:reins &(=(text.m nd) !=(fly `id.m))))
+  =/  rest  (skip l |=(m=queued:reins &(=(text.m nd) !=(fly `id.m))))
+  =.  queues  ?~(rest (~(del by queues) s) (~(put by queues) s rest))
+  ::  one that was held as lost no longer holds the queue (as +unlose)
+  =/  d  (~(get by delivering) s)
+  =/  held=?
+    ?&  ?=(^ d)  lost.u.d
+        (lien gone |=(m=queued:reins =(id.m id.queued.u.d)))
+    ==
+  =?  delivering  held  (~(del by delivering) s)
+  =^  dc  state  ?.(held `state (try-deliver s))
+  =/  qc=(list card)  ?:(=(l rest) dc [(queue-fact s) dc])
+  ::  as +end-task-session: only a session we control, on a host that
+  ::  can hear it; and only one that may be in a turn
+  =/  ses  (session-of s)
+  =/  dev=ship  device.assignee.t
+  ?.  ?&  ?=(^ ses)
+          ?=(?(%starting %running) status.u.ses)
+          =(controller.s our.bowl)
+          ?|  !=(dev our.bowl)
+              ?&(=(%up harness) (~(has by hosted) s))
+      ==  ==
+    [qc state]
+  =^  ic  state  (handle-do [dev %interrupt s])
+  [(weld qc ic) state]
 ::  +give-tick: tell our controllers our schedule (/task-tick)
 ::
 ++  give-tick

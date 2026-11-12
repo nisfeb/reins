@@ -1631,6 +1631,16 @@ class ReinsStore(
         launchPoke("task update") { feed.setTaskStatus(id, "cancelled") }
     }
 
+    /** Set a task aside: the host stops driving it, and its session's turn, until it is resumed (protocol 15). */
+    fun park(id: String) {
+        launchPoke("task update") { feed.setTaskStatus(id, "parked") }
+    }
+
+    /** Open a parked task again; the host's next tick picks it up. */
+    fun resume(id: String) {
+        launchPoke("task update") { feed.setTaskStatus(id, "open") }
+    }
+
     fun deleteTask(id: String) {
         launchPoke("task delete") { feed.deleteTask(id) }
     }

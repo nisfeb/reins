@@ -205,7 +205,9 @@
 +$  task-id  @uv
 ::  who a task targets: a device, an agent on it, and a model
 +$  assignee  [device=ship agent=@ta model=@t]
-+$  task-status  ?(%open %done %cancelled)
+::  %parked (protocol 15): set aside by hand. the loop leaves it alone
+::  until it is %open again; an older desk does not know it
++$  task-status  ?(%open %parked %done %cancelled)
 +$  task
   $:  id=task-id
       project=@t

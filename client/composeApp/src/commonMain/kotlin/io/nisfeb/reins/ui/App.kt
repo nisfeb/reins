@@ -1169,6 +1169,8 @@ private fun LoggedIn(
                 onAdd = { p, i, a, c -> store.addTask(p, i, a, c) },
                 onMarkDone = { store.markDone(it) },
                 onCancel = { store.cancel(it) },
+                onPark = { store.park(it) },
+                onResume = { store.resume(it) },
                 onDelete = { store.deleteTask(it) },
                 // what this client saw live is newer than the ship's list (as the workspace does)
                 sessions = summaries.associate { sum ->

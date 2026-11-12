@@ -583,6 +583,9 @@
     %+  expect-eq  !>(~)
     !>  (de-task-do:reins set-bad)
   ::
+    %+  expect-eq  !>(`(unit task-status:sur)``%parked)
+    !>  (de-task-status:reins 'parked')
+  ::
     %+  expect-eq
       !>  `(unit task-do:sur)``[%delete 0v5]
     !>  (de-task-do:reins del)

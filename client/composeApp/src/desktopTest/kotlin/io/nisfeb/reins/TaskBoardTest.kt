@@ -64,6 +64,12 @@ class TaskBoardTest {
     }
 
     @Test
+    fun aParkedTaskIsParkedWhateverItsSessionDoes() {
+        assertEquals(BoardColumn.Parked, taskColumn(task(1, status = "parked", bound = false), null))
+        assertEquals(BoardColumn.Parked, taskColumn(task(1, status = "parked"), session(1, turn = TurnState.Working), waiting = true))
+    }
+
+    @Test
     fun aSessionWithATurnInFlightIsWorking() {
         assertEquals(BoardColumn.Working, taskColumn(task(1), session(1, turn = TurnState.Working)))
         assertEquals(BoardColumn.Working, taskColumn(task(1), session(1, "starting")))
@@ -182,6 +188,7 @@ class TaskBoardTest {
         task(4, "ship the screen"),
         task(5, "old chore", status = "done", bound = false, project = "brave/ads"),
         task(6, "dropped idea", status = "cancelled", bound = false),
+        task(7, "later, maybe", status = "parked", bound = false),
     ).associateBy { it.id }
     private val sessions = listOf(
         session(2, turn = TurnState.Working),
@@ -193,6 +200,7 @@ class TaskBoardTest {
         val opened = mutableListOf<Sid>(); val changes = mutableListOf<Sid>()
         val ran = mutableListOf<String>(); val done = mutableListOf<String>()
         val cancelled = mutableListOf<String>(); val deleted = mutableListOf<String>()
+        val parked = mutableListOf<String>(); val resumed = mutableListOf<String>()
         var added: String? = null; var host: String? = null
     }
 
@@ -207,6 +215,7 @@ class TaskBoardTest {
                 taskHost = TaskHost("~zod", "~m30"), tasksError = null, ourPatp = "~zod",
                 onAdd = { _, item, _, _ -> calls.added = item },
                 onMarkDone = { calls.done += it }, onCancel = { calls.cancelled += it }, onDelete = { calls.deleted += it },
+                onPark = { calls.parked += it }, onResume = { calls.resumed += it },
                 onSetTaskHost = { calls.host = it }, onSetTick = {}, onBack = {},
                 sessions = sessions, onOpenSession = { s, _ -> calls.opened += s }, onRunNow = { calls.ran += it },
                 clock = { now }, preview = { if (it == sid(4)) "Tests pass.\nReady for a look." else null },
@@ -265,6 +274,12 @@ class TaskBoardTest {
         onNode(androidx.compose.ui.test.hasContentDescription("Task actions") and hasAnyAncestor(hasTestTag("board-Working"))).performClick()
         onNodeWithText("Cancel").performClick()
         assertEquals(listOf("0v2"), calls.cancelled)
+        // and parked; a parked one resumes from its card
+        onNode(androidx.compose.ui.test.hasContentDescription("Task actions") and hasAnyAncestor(hasTestTag("board-Working"))).performClick()
+        onNodeWithText("Park").performClick()
+        assertEquals(listOf("0v2"), calls.parked)
+        inColumn(BoardColumn.Parked, "Resume").performClick()
+        assertEquals(listOf("0v7"), calls.resumed)
     }
 
     @Test

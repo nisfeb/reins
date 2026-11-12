@@ -483,7 +483,7 @@ class ReinsApi(
         pokeAcked("reins", "reins-task-do", taskAdd(project, item, assignee, cwd))
     }
 
-    /** Poke `reins-task-do`: set a task's status (`open`/`done`/`cancelled`). */
+    /** Poke `reins-task-do`: set a task's status (`open`/`parked`/`done`/`cancelled`). */
     override suspend fun setTaskStatus(id: String, status: String) {
         pokeAcked("reins", "reins-task-do", taskSetStatus(id, status))
     }
