@@ -43,12 +43,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -209,6 +209,21 @@ fun DesktopShell(
     var splitDir by remember { mutableStateOf(SplitDir.Vertical) }
     // keeps each pane's transcript scroll (and follow state) across close/reopen
     val paneState = rememberSaveableStateHolder()
+    // Each pane's content is movable and made once per session, so a pane
+    // that changes place in the split tree (closing its neighbour lifts it
+    // a level) moves with its state instead of being made again at the new
+    // place. Made again, its saved-state key was claimed there before the
+    // old place let it go: "Key ... was used multiple times", which crashed
+    // the app on closing a pane (beast, 2026-11-18).
+    val currentPane by rememberUpdatedState(pane)
+    val paneContent = remember { HashMap<Sid, @Composable () -> Unit>() }
+    paneContent.keys.retainAll(workspace.openSids())
+    fun paneOf(sid: Sid): @Composable () -> Unit = paneContent.getOrPut(sid) {
+        movableContentOf {
+            // keyed by the whole Sid: two controllers can share a bare key
+            paneState.SaveableStateProvider("${sid.controller}/${sid.key}") { currentPane(sid) }
+        }
+    }
     // Ctrl+F focuses the session pane's transcript-search field rather than toggling a panel
     val searchFocus = remember { FocusRequester() }
     // each pane's window rect, for resolving which pane a dragged grip is dropped on
@@ -338,7 +353,7 @@ fun DesktopShell(
                             node = root,
                             path = emptyList(),
                             focused = tab.focus,
-                            paneState = paneState,
+                            paneOf = ::paneOf,
                             paneBounds = paneBounds,
                             activeSids = activeSids,
                             onSwap = { a, b -> update { w -> w.swapBy(a, b) } },
@@ -356,7 +371,6 @@ fun DesktopShell(
                             onSplit = { sid, dir -> update { w -> w.focus(sid) }; splitDir = dir },
                             onClose = { update { w -> w.closeBy(it, "close-button") } },
                             onResize = { p, r -> update { w -> w.resize(w.activeTab, p, r) } },
-                            pane = pane,
                         )
                         // the floating ghost of the dragged pane, trailing the cursor
                         if (drag != null) {
@@ -572,7 +586,8 @@ private fun WorkspacePanes(
     node: PaneNode,
     path: List<Int>,
     focused: Sid?,
-    paneState: SaveableStateHolder,
+    /** The movable content showing a session; the same each time for a session. */
+    paneOf: (Sid) -> @Composable () -> Unit,
     paneBounds: MutableMap<Sid, Rect>,
     /** The active tab's current sids: the only panes a drop may resolve onto. */
     activeSids: Set<Sid>,
@@ -595,7 +610,6 @@ private fun WorkspacePanes(
     onClose: (Sid) -> Unit,
     working: (Sid) -> Boolean = { false },
     onResize: (List<Int>, Float) -> Unit,
-    pane: @Composable (Sid) -> Unit,
 ) {
     when (node) {
         // key by sid so a pane's composition identity follows its session, not
@@ -632,11 +646,7 @@ private fun WorkspacePanes(
                     onPaneDragEnd()
                 },
                 onDragCancel = onPaneDragEnd,
-                // key the saved state by the whole Sid, not its key alone: two
-                // sessions on different controllers can share a key, and keying by
-                // the bare key would provide the same holder slot twice -> the
-                // "Key ... was used more than once" crash
-            ) { paneState.SaveableStateProvider("${node.sid.controller}/${node.sid.key}") { pane(node.sid) } }
+            ) { paneOf(node.sid)() }
         }
         is Split -> {
             val sideBySide = node.dir == SplitDir.Vertical
@@ -657,10 +667,10 @@ private fun WorkspacePanes(
                     )
                 }
                 val first = @Composable {
-                    WorkspacePanes(node.first, path + 0, focused, paneState, paneBounds, activeSids, onSwap, draggingSid, dropTarget, onPaneDrag, onPaneDragMove, onPaneDragEnd, titleOf, projectOf, waiting, onFocus, onSplit, onClose, onResize = onResize, pane = pane, working = working)
+                    WorkspacePanes(node.first, path + 0, focused, paneOf, paneBounds, activeSids, onSwap, draggingSid, dropTarget, onPaneDrag, onPaneDragMove, onPaneDragEnd, titleOf, projectOf, waiting, onFocus, onSplit, onClose, onResize = onResize, working = working)
                 }
                 val second = @Composable {
-                    WorkspacePanes(node.second, path + 1, focused, paneState, paneBounds, activeSids, onSwap, draggingSid, dropTarget, onPaneDrag, onPaneDragMove, onPaneDragEnd, titleOf, projectOf, waiting, onFocus, onSplit, onClose, onResize = onResize, pane = pane, working = working)
+                    WorkspacePanes(node.second, path + 1, focused, paneOf, paneBounds, activeSids, onSwap, draggingSid, dropTarget, onPaneDrag, onPaneDragMove, onPaneDragEnd, titleOf, projectOf, waiting, onFocus, onSplit, onClose, onResize = onResize, working = working)
                 }
                 if (sideBySide) Row(Modifier.fillMaxSize()) {
                     Box(Modifier.fillMaxHeight().weight(node.ratio)) { first() }
