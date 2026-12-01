@@ -49,6 +49,14 @@ class AntigravityAccountTest {
     }
 
     @Test
+    fun aNewerReportWithNoWindowsDoesNotHideOneWithSome() {
+        val metas = mapOf("~a" to meta(at = 100, util = 30), "~b" to """{"signedIn":true,"usage":{"at":200,"windows":[]}}""")
+        val e = antigravityEntry(listOf("~b", "~a"), { metas[it] }, nowSec = 0)!!
+        assertEquals(100, e.at)
+        assertEquals(30L, e.windows.first().util)
+    }
+
+    @Test
     fun aSpentWindowRateLimitsTheCardUntilItResets() {
         val e = antigravityEntry(listOf("~a"), { meta(at = 1, util = 100, resets = 500) }, nowSec = 100)!!
         assertEquals(AccountState.RateLimited(500), e.rateState)

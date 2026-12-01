@@ -100,7 +100,9 @@ const USAGE = JSON.stringify({ type: 'result', num_turns: 0, command: { name: 'u
     { id: 'gemini-5h', window: '5h', remaining_fraction: 0.1, reset_time: '2026-12-01T17:00:00Z' }] },
   { name: 'Claude and GPT models', buckets: [
     { id: '3p-weekly', window: 'weekly', remaining_fraction: 1, reset_time: '1970-01-01T00:00:00Z' },
-    { id: '3p-5h', window: '5h', remaining_fraction: 0, reset_time: '2026-12-01T15:00:00Z' }] }] } } });
+    { id: '3p-5h', window: '5h', remaining_fraction: 0, reset_time: '2026-12-01T15:00:00Z' }] },
+  { name: 'Other', buckets: [
+    { id: 'o-5h', window: '5h', remaining_fraction: 0.004, reset_time: '2026-12-01T15:00:00Z' }] }] } } });
 
 test('/usage output becomes windows: percent used, reset time, status', () => {
   const r = parseAgyUsage(USAGE, '', 1_700_000_000_000);
@@ -112,6 +114,7 @@ test('/usage output becomes windows: percent used, reset time, status', () => {
     ['gemini-5h', 'Gemini Models', '5h', 90, 'allowed-warning'],
     ['3p-weekly', 'Claude and GPT models', 'weekly', 0, 'allowed'],
     ['3p-5h', 'Claude and GPT models', '5h', 100, 'rejected'],
+    ['o-5h', 'Other', '5h', 99, 'allowed-warning'],
   ]);
   assert.equal(r.usage.windows[0].resets, Date.parse('2026-12-08T12:36:42Z') / 1000);
   assert.equal(r.usage.windows[2].resets, 0, 'an untouched window has no reset');
@@ -120,6 +123,8 @@ test('/usage output becomes windows: percent used, reset time, status', () => {
 test('/usage output: signed out, a model turn, or junk', () => {
   assert.equal(parseAgyUsage('', 'Error: not signed in. Run agy --login').kind, 'signed-out');
   assert.equal(parseAgyUsage(JSON.stringify({ num_turns: 1, response: 'Usage is...' })).kind, 'not-a-command');
+  // a model reply that mentions signing in is still the model's
+  assert.equal(parseAgyUsage(JSON.stringify({ num_turns: 1, response: 'Run agy acp --login to sign in' })).kind, 'not-a-command');
   const f = parseAgyUsage('', 'spawn agy ENOENT');
   assert.equal(f.kind, 'failed');
   assert.equal(parseAgyUsage('').kind, 'failed');
@@ -134,7 +139,7 @@ test('the quota rides the agent meta; a model answer turns the checks off', asyn
   assert.deepEqual(args, ['-p', '/usage', '--output-format', 'json']);
   const meta = JSON.parse((await d.discover())[0].meta!);
   assert.equal(meta.signedIn, true);
-  assert.equal(meta.usage.windows.length, 4);
+  assert.equal(meta.usage.windows.length, 5);
   out = ''; const err = console.error; console.error = () => {};
   try {
     const signedOut: Run = async () => { calls++; return { stdout: '', stderr: 'please sign in' }; };

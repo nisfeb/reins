@@ -47,17 +47,19 @@ export function parseAgyUsage(stdout: string, stderr = '', now = Date.now()): Ag
   let o: any = null;
   try { o = JSON.parse(stdout); } catch { /* not JSON: an error printed as text */ }
   if (o?.command?.name !== 'usage') {
+    // a real turn (the model answered "/usage") turns the checks off,
+    // first: its reply may well mention signing in
+    if (o && Number(o.num_turns) > 0) return { kind: 'not-a-command' };
     const said = `${stderr}\n${o ? `${o.response ?? ''} ${o.error ?? ''}` : stdout}`;
     if (SIGNED_OUT.test(said)) return { kind: 'signed-out' };
-    // only a real turn (the model answered "/usage") turns the checks off
-    if (o && Number(o.num_turns) > 0) return { kind: 'not-a-command' };
     return { kind: 'failed', why: said.trim().slice(0, 200) || 'no output' };
   }
   const windows: AgyWindow[] = [];
   for (const g of Array.isArray(o.command.data?.groups) ? o.command.data.groups : []) {
     for (const b of Array.isArray(g?.buckets) ? g.buckets : []) {
       if (typeof b?.id !== 'string' || typeof b.remaining_fraction !== 'number') continue;
-      const util = Math.max(0, Math.min(100, Math.round((1 - b.remaining_fraction) * 100)));
+      // floored: 100% (rejected) only when nothing at all is left
+      const util = Math.max(0, Math.min(100, Math.floor((1 - b.remaining_fraction) * 100)));
       const t = Date.parse(b.reset_time ?? '');
       // an untouched window says 1970: it has no reset yet
       const resets = Number.isFinite(t) && t > 0 ? Math.floor(t / 1000) : 0;

@@ -150,7 +150,8 @@ fun antigravityWindowLabel(group: String, kind: String): String {
  * meta (`{"signedIn":bool,"usage":{"at":s,"windows":[...]}}`, the harness
  * asks agy's own /usage). [metaOf] gives a host's meta, null where the
  * machine lists no Antigravity agent. Its quota belongs to the Google login,
- * so the newest report stands for all; each machine keeps its own sign-in.
+ * so the newest report with windows stands for all (the machines are
+ * assumed signed in to one login: agy can't say which); each machine keeps its own sign-in.
  * null when no machine runs Antigravity.
  */
 fun antigravityEntry(hosts: List<String>, metaOf: (String) -> String?, nowSec: Long = nowSeconds()): AccountEntry? {
@@ -173,7 +174,10 @@ fun antigravityEntry(hosts: List<String>, metaOf: (String) -> String?, nowSec: L
                 status = wo.str("status") ?: "allowed",
             )
         }
-        if (best == null || at > best!!.at) best = AccountUsage("antigravity", windows, at)
+        // a report with no windows never hides one with some
+        val b = best
+        if (b == null || (windows.isNotEmpty() && (b.windows.isEmpty() || at > b.at)) || (b.windows.isEmpty() && at > b.at))
+            best = AccountUsage("antigravity", windows, at)
     }
     if (machines.isEmpty()) return null
     val windows = best?.windows.orEmpty().map { it.asOf(nowSec) }
