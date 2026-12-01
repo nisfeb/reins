@@ -57,6 +57,10 @@ export class AcpSession implements DriverSession {
   private chunk = '';
   private preamble = '';
   private firstSent = false;
+  // the running turn: a prompt sent during it waits for its end, as agents
+  // such as agy refuse a second session/prompt while one runs
+  private turn: Promise<void> = Promise.resolve();
+  private turns = 0;
   private dead = false;
   private finished = false;
   protected interrupted = false;
@@ -241,7 +245,13 @@ export class AcpSession implements DriverSession {
     const imageBlocks = images.map(i => ({ type: 'image', mimeType: i.mime, data: i.data }));
     const body = !this.firstSent && this.preamble ? `${this.preamble}\n\n${text}` : text;
     this.firstSent = true;
-    this.sessionId
+    if (this.turns++ > 0) this.out({ note: 'queued: sent when the running turn ends' });
+    this.turn = this.turn.then(() => this.prompt(body, imageBlocks)).finally(() => { this.turns--; });
+  }
+
+  private prompt(body: string, imageBlocks: unknown[]): Promise<void> {
+    if (this.dead) return Promise.resolve();
+    return this.sessionId
       .then(sessionId => this.rpc('session/prompt', { sessionId, prompt: [...(body ? [{ type: 'text', text: body }] : []), ...imageBlocks] }))
       .then(r => {
         if (this.finished) return;

@@ -12,7 +12,7 @@ const waiting = new Map();
 const rl = createInterface({ input: process.stdin });
 rl.on('line', async line => {
   const m = JSON.parse(line);
-  if (m.id !== undefined && !m.method) { waiting.get(m.id)?.(m.result); return; }
+  if (m.id !== undefined && !m.method) { waiting.get(m.id)?.(m.result); waiting.delete(m.id); return; }
   if (m.method === 'initialize') return out({ jsonrpc: '2.0', id: m.id, result: { protocolVersion: 1, agentCapabilities: {} } });
   if (m.method === 'session/new') {
     if (process.env.FAKE_AUTH === '1') return out({ jsonrpc: '2.0', id: m.id, error: { code: -32000, message: 'Authentication required' } });
@@ -31,6 +31,8 @@ rl.on('line', async line => {
     return;
   }
   if (m.method === 'session/prompt') {
+    // like agy: no second prompt while one waits on a permission answer
+    if (waiting.size) return out({ jsonrpc: '2.0', id: m.id, error: { code: -32603, message: 'the running prompt is waiting for a permission or question answer' } });
     const first = m.params.prompt[0];
     const text = first.type === 'text' ? first.text : `first=${first.type}`;
     const chunk = t => out({ jsonrpc: '2.0', method: 'session/update',

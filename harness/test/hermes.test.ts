@@ -56,6 +56,22 @@ test('permission requests map to reins verdicts', async () => {
   } finally { s.kill(); }
 });
 
+test('a prompt sent while a turn waits on a permission is queued, not refused', async () => {
+  const s = new HermesDriver(process.execPath, ok, [fake]).start(sid, 'hermes', '/tmp', '{}');
+  const ev = collect(s);
+  try {
+    s.send('permit me');
+    await waitFor(() => perm(ev), 10_000, 'a permission request');
+    s.send('next');
+    await sleep(300);
+    assert.ok(!ev.some(([k, e]) => k === 'status' && String(e.detail).startsWith('turn failed')), 'not refused');
+    assert.ok(ev.some(([k, e]) => k === 'output' && JSON.parse(e.content).note?.startsWith('queued')));
+    s.answerPermission(perm(ev).reqId, 'allow');
+    await waitFor(() => turnDone(ev, 2), 10_000, 'both turns done');
+    assert.deepEqual(outputs(ev).filter(Boolean), ['hello permit me', 'perm ok', 'hello next']);
+  } finally { s.kill(); }
+});
+
 test('cap refusal fails the start without spawning', async () => {
   const capped = { check: () => 'over daily cap ($5.00)', refresh: async () => {} };
   const s = new HermesDriver('/nonexistent/hermes', capped).start(sid, 'hermes', '/tmp', '{}');
