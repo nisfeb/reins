@@ -87,6 +87,11 @@ class MainActivity : ComponentActivity() {
     // Whether SessionsService is up, as far as we have told it.
     private var serviceUp = false
 
+    // Hands-free, and whether VoiceService is up: it can only start while
+    // the app is in front, so a refused start is tried again on return.
+    private var handsFree = false
+    private var voiceUp = false
+
     private val askNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     override fun onNewIntent(intent: Intent) {
@@ -136,7 +141,10 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         // the store (and its feeds) live in this activity's composition:
         // once it finishes there is nothing left for the service to keep alive
-        if (isFinishing) serviceUp = SessionsService.sync(applicationContext, 0, serviceUp)
+        if (isFinishing) {
+            serviceUp = SessionsService.sync(applicationContext, 0, serviceUp)
+            voiceUp = VoiceService.sync(applicationContext, false, voiceUp)
+        }
         super.onDestroy()
     }
 
@@ -146,6 +154,12 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         foreground.value = true
         resumed.tryEmit(Unit)
+    }
+
+    // back from the microphone permission's dialog: hands-free may start now
+    override fun onResume() {
+        super.onResume()
+        voiceUp = VoiceService.sync(applicationContext, handsFree, voiceUp)
     }
 
     override fun onStop() {
@@ -189,6 +203,10 @@ class MainActivity : ComponentActivity() {
                 onRunningChanged = { n -> serviceUp = SessionsService.sync(applicationContext, n, serviceUp) },
                 textSteps = textSteps,
                 onSessionShowing = { sessionShowing = it },
+                onHandsFree = { on ->
+                    handsFree = on
+                    voiceUp = VoiceService.sync(applicationContext, on, voiceUp)
+                },
             )
         }
     }

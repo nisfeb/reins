@@ -299,7 +299,11 @@ internal class CommandDictation(
 @Composable
 actual fun rememberDictation(): Dictation? {
     val settings = LocalVoiceSettings.current ?: return null
-    val dictation = remember(settings) { CommandDictation(command = { settings.dictationCommand }) }
+    // the command the user set, when there is one; else reins's own recognizer
+    val byCommand = settings.dictationCommand.isNotBlank() || !VoiceModels.present("stt")
+    val dictation = remember(settings, byCommand) {
+        if (byCommand) CommandDictation(command = { settings.dictationCommand }) else BuiltInDictation()
+    }
     DisposableEffect(dictation) { onDispose { dictation.cancel() } }
     return dictation
 }

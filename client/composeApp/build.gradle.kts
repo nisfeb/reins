@@ -53,7 +53,11 @@ kotlin {
         desktopMain.dependencies {
             implementation(compose.desktop.currentOs)
             implementation(libs.kotlinx.coroutines.swing)
+            // the same speech models as Android, run by sherpa-onnx's JVM build
+            implementation(files(rootProject.extra["sherpaJvm"] as File, rootProject.extra["sherpaNative"] as File))
         }
+        // the models themselves, under stt/ and tts/, copied out on first use (VoiceModels)
+        desktopMain.resources.srcDir(rootProject.extra["speechAssets"] as File)
         commonTest.dependencies {
             implementation(kotlin("test"))
             implementation(libs.kotlinx.coroutines.test)

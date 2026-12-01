@@ -61,12 +61,15 @@ private val ORDINAL = Regex("([0-9]+)(st|nd|rd|th)", RegexOption.IGNORE_CASE)
 
 /**
  * [text] as words the voice knows ([known] answers for a lower-case
- * word), keeping the punctuation that shapes how it is said.
+ * word), keeping the punctuation that shapes how it is said. Each word
+ * it had to spell out letter by letter is passed to [spelled].
  */
-fun voiceText(text: String, known: (String) -> Boolean): String =
-    text.split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ") { token(it, known) }.trim()
+fun voiceText(text: String, spelled: (String) -> Unit = {}, known: (String) -> Boolean): String {
+    val k: (String) -> Boolean = known
+    return text.split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ") { token(it, k, spelled) }.trim()
+}
 
-private fun token(t: String, known: (String) -> Boolean): String {
+private fun token(t: String, known: (String) -> Boolean, spelled: (String) -> Unit): String {
     val m = EDGE.matchEntire(t) ?: return t
     val (lead, core, trail) = m.destructured
     if (core.isEmpty()) return symbolsOnly(t)
@@ -74,13 +77,13 @@ private fun token(t: String, known: (String) -> Boolean): String {
     val after = trail.mapNotNull { if (it == '%') "percent" else null }.joinToString(" ")
     // punctuation kept for the voice's pauses: the sentence's own, not code's
     val pause = trail.filter { it in ".,!?;:" }.take(1)
-    val said = word(core, known)
+    val said = word(core, known, spelled)
     return listOf(before, said, after).filter { it.isNotEmpty() }.joinToString(" ") + pause
 }
 
 private fun symbolsOnly(t: String): String = t.mapNotNull { SYMBOLS[it]?.takeIf { s -> s.isNotEmpty() } }.joinToString(" ")
 
-private fun word(said: String, known: (String) -> Boolean): String {
+private fun word(said: String, known: (String) -> Boolean, spelled: (String) -> Unit): String {
     var w = said
     var lower = w.lowercase()
     if (known(lower)) return w
@@ -95,12 +98,12 @@ private fun word(said: String, known: (String) -> Boolean): String {
     // 3.5 or a version, 0.2.68
     if (NUMBER.matches(w)) return w.split('.').joinToString(" point ") { digitsWords(it) }
     val parts = w.split(PIECES).flatMap { it.split(CAMEL) }.map { it.trim('\'') }.filter { it.isNotEmpty() }
-    if (parts.size == 1 && parts[0] == w) return part(w, known)
-    return parts.joinToString(" ") { part(it, known) }
+    if (parts.size == 1 && parts[0] == w) return part(w, known, spelled)
+    return parts.joinToString(" ") { part(it, known, spelled) }
 }
 
 /** One plain piece not in the dictionary: two known words joined, else spelled out. */
-private fun part(p: String, known: (String) -> Boolean): String {
+private fun part(p: String, known: (String) -> Boolean, spelled: (String) -> Unit): String {
     val lower = p.lowercase()
     if (known(lower)) return lower
     if (DIGITS.matches(p)) return digitsWords(p)
@@ -109,6 +112,8 @@ private fun part(p: String, known: (String) -> Boolean): String {
         val b = lower.substring(i)
         if (known(a) && known(b)) return "$a $b"
     }
+    // a short one is an initialism, said as letters on purpose
+    if (lower.length > 3) spelled(lower)
     return lower.filter { it.isLetterOrDigit() }.map { if (it.isDigit()) ONES[it - '0'] else it.toString() }.joinToString(" ")
 }
 

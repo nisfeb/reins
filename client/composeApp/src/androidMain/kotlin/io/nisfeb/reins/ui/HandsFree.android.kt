@@ -16,7 +16,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -138,11 +137,81 @@ actual fun rememberHeadsetTaps(on: Boolean): Flow<Unit>? {
     return button?.taps
 }
 
-@Composable
-actual fun KeepScreenOn(on: Boolean) {
-    val view = LocalView.current
-    DisposableEffect(view, on) {
-        if (on) view.keepScreenOn = true
-        onDispose { if (on) view.keepScreenOn = false }
+/**
+ * A Bluetooth headset's microphone made the one in use, and held there
+ * through a hands-free conversation: setting it up takes the better part
+ * of a second each time, and words said meanwhile were lost. It is let go
+ * when hands-free ends, or after [HOLD_MS] with no dictation. While held,
+ * the headset carries the voice too, on the same link.
+ */
+internal object HeadsetRoute {
+    /** Whether the headset's microphone is the one in use now. */
+    @Volatile var held = false
+        private set
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private val release = Runnable { HeadsetLog.add("mic: link let go (idle)"); drop() }
+    private var audio: android.media.AudioManager? = null
+
+    /** The headset microphones: the classic hands-free kind, and LE Audio's (newer earbuds). */
+    val MICS = setOf(android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO, android.media.AudioDeviceInfo.TYPE_BLE_HEADSET)
+
+    /** How long a held link stays up with no dictation. */
+    const val HOLD_MS = 5 * 60_000L
+
+    /** Hold the headset's microphone (main thread); true when the link was newly set up. */
+    fun take(context: Context): Boolean {
+        main.removeCallbacks(release)
+        if (held) return false
+        val a = audio ?: context.getSystemService(android.media.AudioManager::class.java).also { audio = it } ?: return false
+        held = runCatching {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                val dev = a.availableCommunicationDevices.firstOrNull { it.type in MICS }
+                dev != null && a.setCommunicationDevice(dev)
+            } else {
+                val has = a.getDevices(android.media.AudioManager.GET_DEVICES_INPUTS).any { it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
+                @Suppress("DEPRECATION")
+                if (has && a.isBluetoothScoAvailableOffCall) { a.startBluetoothSco(); a.isBluetoothScoOn = true; true } else false
+            }
+        }.getOrDefault(false)
+        if (held) HeadsetLog.add("mic: link set up")
+        return held
+    }
+
+    /** A dictation ended: keep the link a while for the next one. */
+    fun idle() {
+        main.removeCallbacks(release)
+        if (held) main.postDelayed(release, HOLD_MS)
+    }
+
+    /** Let the link go now (main thread). */
+    fun drop() {
+        main.removeCallbacks(release)
+        if (!held) return
+        held = false
+        val a = audio ?: return
+        runCatching {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) a.clearCommunicationDevice()
+            else {
+                @Suppress("DEPRECATION")
+                run { a.isBluetoothScoOn = false; a.stopBluetoothSco() }
+            }
+        }
+    }
+}
+
+/** Hands-free's tones: on the headset's link while it is held, else as media. */
+internal object Earcon {
+    fun play(cue: Cue) = runCatching {
+        val (tone, ms) = when (cue) {
+            Cue.Listening -> android.media.ToneGenerator.TONE_PROP_BEEP to 120
+            Cue.Sent -> android.media.ToneGenerator.TONE_PROP_ACK to 200
+            Cue.Done -> android.media.ToneGenerator.TONE_PROP_BEEP2 to 250
+            Cue.NeedsYou -> android.media.ToneGenerator.TONE_CDMA_PIP to 400
+            Cue.Error -> android.media.ToneGenerator.TONE_PROP_NACK to 300
+        }
+        val stream = if (HeadsetRoute.held) android.media.AudioManager.STREAM_VOICE_CALL else android.media.AudioManager.STREAM_MUSIC
+        val g = android.media.ToneGenerator(stream, 70)
+        g.startTone(tone, ms)
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ runCatching { g.release() } }, ms + 300L)
     }
 }

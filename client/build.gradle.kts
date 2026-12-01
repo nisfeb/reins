@@ -49,6 +49,36 @@ fetchChecked(
 val sherpaClasses = File(speechDir, "sherpa-onnx-$sherpaVersion-classes.jar")
 if (!sherpaClasses.exists()) copy { from(zipTree(sherpaAar)) { include("classes.jar") }; into(speechDir); rename { sherpaClasses.name } }
 
+// sherpa-onnx for the desktop: its Java API, and the native library for
+// the machine building (a desktop package is built on the OS it is for)
+val sherpaJvm = File(speechDir, "sherpa-onnx-jvm-$sherpaVersion.jar")
+fetchChecked(
+    "https://github.com/k2-fsa/sherpa-onnx/releases/download/v$sherpaVersion/sherpa-onnx-jvm-$sherpaVersion.jar",
+    "ad69b6a54462ba3671782617b11d35975c8d6b7c84ae11765e3a06dd0c56c0e5", sherpaJvm,
+)
+val sherpaNativeSums = mapOf(
+    "linux-x64" to "42330fbcfe4f771386545397ebf8a8dd2176ff913a254331226c01ad87982e17",
+    "linux-aarch64" to "e81f84f92b3ecd724882f317c9a31893ce681b25d93a23bcc5c0a9c0c4a4df9d",
+    "osx-x64" to "9279efce3fe715a88197f97806a527ed7765bae8940ceba6aa82825e5ea107ef",
+    "osx-aarch64" to "9c85930bcf081eb285a324f0f97eec63054a2a6ba7baf47408b83683add2a675",
+    "win-x64" to "26a9072f4a47be3a73bfbbba5f25e6e8b84b24734be651de2d480ae753ae6508",
+    "win-arm64" to "8b3cb58bf3d31d9c6c80d3742455ecfea9df06ed0409d8bf90d12208063f1d30",
+)
+val sherpaHost = run {
+    val os = System.getProperty("os.name").lowercase()
+    val arm = System.getProperty("os.arch").lowercase().let { it == "aarch64" || it == "arm64" }
+    when {
+        "win" in os -> if (arm) "win-arm64" else "win-x64"
+        "mac" in os || "darwin" in os -> if (arm) "osx-aarch64" else "osx-x64"
+        else -> if (arm) "linux-aarch64" else "linux-x64"
+    }
+}
+val sherpaNative = File(speechDir, "sherpa-onnx-native-lib-$sherpaHost-$sherpaVersion.jar")
+fetchChecked(
+    "https://github.com/k2-fsa/sherpa-onnx/releases/download/v$sherpaVersion/${sherpaNative.name}",
+    sherpaNativeSums.getValue(sherpaHost), sherpaNative,
+)
+
 val speechModelTar = File(speechDir, "$speechModel.tar.bz2")
 fetchChecked(
     "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$speechModel.tar.bz2",
@@ -79,21 +109,28 @@ fetchChecked(
     "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/lexicon-en-us.txt",
     "8b67ae549a465eee78f92ecb74644ad90c3c58ce65f19c68baf85878a10ef73a", voiceLexicon,
 )
-if (!File(speechAssets, "tts/lexicon.txt").exists()) {
-    copy {
-        from(tarTree(resources.bzip2(voiceTar))) {
-            include("$voiceModel/en_US-hfc_male-medium.onnx", "$voiceModel/tokens.txt", "$voiceModel/MODEL_CARD")
-            eachFile { path = "tts/" + (if (name.endsWith(".onnx")) "voice.onnx" else name) }
-            includeEmptyDirs = false
-        }
-        into(speechAssets)
+if (!File(speechAssets, "tts/voice.onnx").exists()) copy {
+    from(tarTree(resources.bzip2(voiceTar))) {
+        include("$voiceModel/en_US-hfc_male-medium.onnx", "$voiceModel/tokens.txt", "$voiceModel/MODEL_CARD")
+        eachFile { path = "tts/" + (if (name.endsWith(".onnx")) "voice.onnx" else name) }
+        includeEmptyDirs = false
     }
-    // the dictionary lacks two everyday words; without them they are skipped
-    File(speechAssets, "tts/lexicon.txt").writeText(
-        voiceLexicon.readText().trimEnd() + "\nor || ˈ ɔː ɹ\nher || hˈ ɜː\n",
-    )
+    into(speechAssets)
+}
+// the dictionary with reins's own words (voice/lexicon-extra.txt) in place
+// of its lines for them; written again only when it would change
+run {
+    val extra = layout.projectDirectory.file("voice/lexicon-extra.txt").asFile.readLines()
+        .filter { it.isNotBlank() && !it.startsWith("#") }
+    val ours = extra.map { it.substringBefore(" || ") }.toSet()
+    val merged = voiceLexicon.readLines().filter { it.startsWith("#") || it.substringBefore(" || ") !in ours } + extra
+    val text = merged.joinToString("\n", postfix = "\n")
+    val out = File(speechAssets, "tts/lexicon.txt")
+    if (!out.exists() || out.readText() != text) out.writeText(text)
 }
 
 extra["sherpaAar"] = sherpaAar
 extra["sherpaClasses"] = sherpaClasses
+extra["sherpaJvm"] = sherpaJvm
+extra["sherpaNative"] = sherpaNative
 extra["speechAssets"] = speechAssets

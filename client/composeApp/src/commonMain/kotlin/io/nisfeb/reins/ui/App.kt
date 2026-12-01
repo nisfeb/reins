@@ -142,11 +142,13 @@ fun App(
     textSteps: Flow<Int> = emptyFlow(),
     /** Whether a session screen is showing, whenever it changes (Android takes the volume keys then). */
     onSessionShowing: (Boolean) -> Unit = {},
+    /** Whether hands-free is on, whenever it changes (Android keeps the microphone with the screen off then). */
+    onHandsFree: (Boolean) -> Unit = {},
 ) {
     var activeShip by remember { mutableStateOf(sessionStore.active()?.ship) }
 
-    val speech = rememberSpeech()
     val voice = remember { VoiceSettings(prefs) }
+    val speech = rememberSpeech(voice)
     val foreground by inForeground.collectAsState()
     androidx.compose.runtime.CompositionLocalProvider(
         LocalSpeech provides speech, LocalVoiceSettings provides voice, LocalForeground provides foreground,
@@ -165,12 +167,16 @@ fun App(
     val profileColor by uiPrefs.profileColor.collectAsState()
     val multiShip = remember(activeShip) { sessionStore.all().size >= 2 }
     val darkTheme = resolveDark(themeMode, isSystemInDarkTheme())
+    // text sizes are this device's, apart from the theme
+    val textSizes = remember { TextSizes(prefs) }
 
     ReinsTheme(
         darkTheme = darkTheme,
         accentOverride = accentOverride(accent, multiShip, profileColor?.let(::parseHexColor)),
         customTheme = themes.active,
+        textScale = textSizes.ui,
     ) {
+    androidx.compose.runtime.CompositionLocalProvider(LocalTextSizes provides textSizes) {
     Surface(modifier = Modifier.fillMaxSize()) {
         key(activeShip ?: "__loggedout__") {
                 val session = remember {
@@ -201,6 +207,7 @@ fun App(
                         onRunningChanged = onRunningChanged,
                         textSteps = textSteps,
                         onSessionShowing = onSessionShowing,
+                        onHandsFree = onHandsFree,
                         themePreference = themePreference,
                         uiPrefs = uiPrefs,
                         multiShip = multiShip,
@@ -213,6 +220,7 @@ fun App(
                     )
                 }
         }
+    }
     }
     }
     }
@@ -235,6 +243,7 @@ private fun LoggedIn(
     onRunningChanged: (Int) -> Unit,
     textSteps: Flow<Int>,
     onSessionShowing: (Boolean) -> Unit,
+    onHandsFree: (Boolean) -> Unit,
     themePreference: ThemePreference,
     uiPrefs: TalonUiPrefs,
     multiShip: Boolean,
@@ -265,8 +274,6 @@ private fun LoggedIn(
     // Follow talon's synced theme settings on the ship for this login.
     val settingsSync = remember { TalonSettingsSync(api, uiPrefs) }
     androidx.compose.runtime.LaunchedEffect(Unit) { settingsSync.run(wake = api.reconnected) }
-    // no channel is replaced while the app is away; on return a stale one is
-    androidx.compose.runtime.LaunchedEffect(api) { inForeground.collect { api.setForeground(it) } }
     // The connection pip: the channel, any slow send, and a session's host.
     fun pipFor(sid: Sid?, host: String?): Pip {
         val ch = api.channelStatus()
@@ -427,9 +434,10 @@ private fun LoggedIn(
             while (backStack.size > 1) backStack.removeAt(backStack.size - 1)
         } else push(Screen.Session(sid, host, title, fresh = fresh))
     }
-    // The session text size, stepped by Ctrl+=/-/0 or Android's volume keys.
-    var textScale by remember { mutableStateOf(TextScale.load(prefs)) }
-    fun stepText(dir: Int) { textScale = TextScale.step(textScale, dir); TextScale.save(prefs, textScale) }
+    // The session text size, stepped by Ctrl+=/-/0 or Android's volume keys, or set in Settings.
+    val textSizes = LocalTextSizes.current ?: remember { TextSizes(prefs) }
+    val textScale = textSizes.conversation
+    fun stepText(dir: Int) = textSizes.stepConversation(dir)
     androidx.compose.runtime.LaunchedEffect(textSteps) { textSteps.collect { stepText(it) } }
     val onSession = screen is Screen.Session
     androidx.compose.runtime.LaunchedEffect(onSession) { onSessionShowing(onSession) }
@@ -565,6 +573,45 @@ private fun LoggedIn(
         store.summaries.value.firstOrNull { it.sid == sid }?.host
             ?: store.startInfo.value[sid]?.host
             ?: sid.controller
+    // Hands-free (VoiceLoop.kt): the conversation runs here, above the
+    // screens, so it goes on with the screen off; the headset's button
+    // goes to it from any screen.
+    val voice = LocalVoiceSettings.current
+    val speech = LocalSpeech.current?.takeIf { it.available }
+    val dictation = LocalDictation.current?.takeIf { it.available }
+    val voiceScope = androidx.compose.runtime.rememberCoroutineScope()
+    val voiceLoop = remember(speech, dictation) {
+        if (voice == null || speech == null || dictation == null) return@remember null
+        VoiceLoop(object : VoiceDesk {
+            override val sessions get() = store.sessions
+            override val summaries get() = store.summaries
+            override fun open(sid: Sid) {
+                store.openExisting(sid, store.summaries.value.firstOrNull { it.sid == sid }?.events ?: 0)
+                if (isDesktopWorkspace) { workspace = workspace.openBy(sid, "voice"); return }
+                if ((backStack.last() as? Screen.Session)?.sid == sid) return
+                // one session in place of another, so Back still leads to the list
+                if (backStack.last() is Screen.Session) pop("voice")
+                push(Screen.Session(sid, hostOf(sid), titleOf(sid)))
+            }
+            override fun list() { while (backStack.size > 1) pop("voice") }
+            override fun send(sid: Sid, text: String) = store.sendTurn(sid, hostOf(sid), text)
+            override fun answer(sid: Sid, reqId: String, allow: Boolean) = store.answerPermission(sid, reqId, hostOf(sid), allow)
+            override fun title(sid: Sid) = titleOf(sid)
+            override fun cwd(sid: Sid) = store.summaries.value.firstOrNull { it.sid == sid }?.cwd.orEmpty()
+        }, speech, dictation, voice, voiceScope)
+    }
+    val handsFreeOn = voiceLoop != null && voice?.handsFree == true
+    androidx.compose.runtime.LaunchedEffect(voiceLoop, handsFreeOn) { voiceLoop?.enabled = handsFreeOn }
+    androidx.compose.runtime.DisposableEffect(voiceLoop) { onDispose { voiceLoop?.enabled = false } }
+    val voiceTaps = rememberHeadsetTaps(handsFreeOn)
+    androidx.compose.runtime.LaunchedEffect(voiceTaps, voiceLoop) {
+        val loop = voiceLoop ?: return@LaunchedEffect
+        voiceTaps?.collect { HeadsetLog.add("hands-free: tap"); loop.tap() }
+    }
+    androidx.compose.runtime.LaunchedEffect(handsFreeOn) { onHandsFree(handsFreeOn) }
+    // no channel is replaced while the app is away; on return a stale one is.
+    // Hands-free keeps the app awake behind a dark screen, so it counts as here.
+    androidx.compose.runtime.LaunchedEffect(api, handsFreeOn) { inForeground.collect { api.setForeground(it || handsFreeOn) } }
     var notifyPrefs by remember { mutableStateOf(NotifyPrefs.load(prefs)) }
     var showAlerts by remember { mutableStateOf(false) }
     androidx.compose.runtime.LaunchedEffect(Unit) {
@@ -970,7 +1017,7 @@ private fun LoggedIn(
 
     // every account shown by its machine's login (email), not its config id
     val accountLabelOf: (String, String) -> String = { h, a -> accountLabel(claudeLogins(inventoryByShip[h]), a) }
-    androidx.compose.runtime.CompositionLocalProvider(LocalAccountLabel provides accountLabelOf) {
+    androidx.compose.runtime.CompositionLocalProvider(LocalAccountLabel provides accountLabelOf, LocalVoiceLoop provides voiceLoop.takeIf { handsFreeOn }) {
     when (val s = screen) {
         is Screen.Workspace -> DesktopShell(
             workspace = workspace,
@@ -1041,6 +1088,7 @@ private fun LoggedIn(
                     focusComposer = focusComposer?.takeIf { it.first == sid }?.second,
                     focusOnOpen = false,
                     inPane = true,
+                    focusedPane = workspace.focused == sid,
                     // clear/cleanup spawn a new session into the workspace; other
                     // navigations (New session from a scaffold) stay full-window overlays
                     onSpawn = { s, h, t -> navigateToSession(s, h, t, fresh = true) },
@@ -1059,6 +1107,7 @@ private fun LoggedIn(
                 add(SettingsSection.Fleet)
                 add(SettingsSection.FleetUpdate)
                 add(SettingsSection.Theme)
+                add(SettingsSection.Text)
                 if (isDesktopWorkspace) add(SettingsSection.Keyboard)   // shortcuts are desktop-only
                 if (LocalVoiceSettings.current != null) add(SettingsSection.Voice)
                 if (errorLog != null) add(SettingsSection.Reports)
@@ -1083,6 +1132,7 @@ private fun LoggedIn(
                     SettingsSection.Fleet -> FleetContent(embedded = true)
                     SettingsSection.FleetUpdate -> FleetUpdateContent(embedded = true)
                     SettingsSection.Theme -> ThemeContent(embedded = true)
+                    SettingsSection.Text -> TextSizeSettings(textSizes)
                     SettingsSection.Keyboard -> KeyboardContent(embedded = true)
                     SettingsSection.Voice -> LocalVoiceSettings.current?.let {
                         VoiceSettingsContent(it, LocalDictation.current, LocalSpeech.current)
@@ -1300,6 +1350,8 @@ private fun SessionPane(
     focusOnOpen: Boolean? = null,
     /** Shown as a desktop workspace pane, which has its own close (no Back). */
     inPane: Boolean = false,
+    /** A pane with the workspace's focus, where hands-free talks. */
+    focusedPane: Boolean = false,
     /** A session this one spawns (/clear, cleanup): where to open it. */
     onSpawn: (Sid, String, String) -> Unit,
     onNavigate: (Screen) -> Unit,
@@ -1348,6 +1400,8 @@ private fun SessionPane(
             }
         },
         draftKey = s.sid,
+        sid = s.sid,
+        voiceHere = if (inPane) focusedPane else null,
         initialDraft = store.draftOf(s.sid),
         onDraftChange = { store.setDraft(s.sid, it) },
         onSend = { store.sendTurn(s.sid, s.host, it) },

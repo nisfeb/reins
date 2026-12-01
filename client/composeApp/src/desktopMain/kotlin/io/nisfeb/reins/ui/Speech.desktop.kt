@@ -93,6 +93,8 @@ internal class CommandSpeech(
         }
     }
 
+    override fun cue(cue: Cue) = Earcon.play(cue)
+
     override fun stop() {
         val p = synchronized(lock) {
             gen++
@@ -111,8 +113,12 @@ private fun onPath(name: String): Boolean =
     System.getenv("PATH").orEmpty().split(File.pathSeparator).any { File(it, name).canExecute() }
 
 @Composable
-actual fun rememberSpeech(): Speech? {
-    val speech = remember { speechCommand(System.getProperty("os.name").orEmpty(), ::onPath)?.let { CommandSpeech(it) } }
-    DisposableEffect(speech) { onDispose { speech?.stop() } }
+actual fun rememberSpeech(voice: VoiceSettings?): Speech? {
+    // reins's own voice where the build has it, as on Android; else the OS's speech command
+    val speech = remember {
+        BuiltInVoice { voice?.voiceSpeed ?: 1.0f }.takeIf { it.present }
+            ?: speechCommand(System.getProperty("os.name").orEmpty(), ::onPath)?.let { CommandSpeech(it) }
+    }
+    DisposableEffect(speech) { onDispose { (speech as? BuiltInVoice)?.shutdown() ?: speech?.stop() } }
     return speech
 }

@@ -37,13 +37,33 @@ const val DICTATION_COMMAND_EXAMPLE = "whisper-cli -m ~/models/ggml-base.en.bin 
  * This device's voice settings, kept in [prefs] and held as Compose
  * state so a change shows at once wherever it is read.
  */
-class VoiceSettings(private val prefs: Prefs) {
+class VoiceSettings(private val prefs: Prefs) : VoicePrefs {
     private var send by mutableStateOf(prefs.get(KEY_SEND) == "true")
     private var used by mutableStateOf(prefs.get(KEY_USED) == "true")
     // null until the user picks one: the default follows [dictationUsed]
     private var picked by mutableStateOf(prefs.get(KEY_READ_BACK)?.let { n -> ReadBackMode.entries.firstOrNull { it.name == n } })
     private var command by mutableStateOf(prefs.get(KEY_COMMAND).orEmpty())
     private var free by mutableStateOf(prefs.get(KEY_HANDS_FREE) == "true")
+    private var logOn by mutableStateOf(prefs.get(KEY_LOG) == "true")
+    private var pace by mutableStateOf(prefs.get(KEY_SPEED)?.toFloatOrNull()?.takeIf { it in VOICE_SPEEDS.map { s -> s.first } } ?: 1.0f)
+    private var confirm by mutableStateOf(prefs.get(KEY_CONFIRM) == "true")
+
+    init { HeadsetLog.on = logOn }
+
+    /** Keep a step-by-step log of the voice, the microphone and the headset's buttons. */
+    var voiceLog: Boolean
+        get() = logOn
+        set(on) { logOn = on; HeadsetLog.on = on; prefs.put(KEY_LOG, on.toString()) }
+
+    /** How fast reins's own voice speaks: 1 is its natural pace. */
+    override var voiceSpeed: Float
+        get() = pace
+        set(v) { pace = v; prefs.put(KEY_SPEED, v.toString()) }
+
+    /** Hands-free reads a dictated message back and waits for "send" before sending it. */
+    override var confirmBeforeSend: Boolean
+        get() = confirm
+        set(on) { confirm = on; prefs.put(KEY_CONFIRM, on.toString()) }
 
     /** Send the draft when a dictation ends, instead of leaving it to edit. */
     var sendOnStop: Boolean
@@ -74,9 +94,6 @@ class VoiceSettings(private val prefs: Prefs) {
         get() = free
         set(on) { free = on; prefs.put(KEY_HANDS_FREE, on.toString()) }
 
-    /** Hands-free asked for the session list ("sessions"): it reads them out when it shows. Not kept. */
-    var listRequested by mutableStateOf(false)
-
     /** Send when a dictation ends: the setting, or always while hands-free. */
     val sendsOnStop: Boolean get() = send || free
 
@@ -95,8 +112,14 @@ class VoiceSettings(private val prefs: Prefs) {
         const val KEY_READ_BACK = "voice.readBack"
         const val KEY_COMMAND = "voice.dictationCommand"
         const val KEY_HANDS_FREE = "voice.handsFree"
+        const val KEY_LOG = "voice.log"
+        const val KEY_SPEED = "voice.speed"
+        const val KEY_CONFIRM = "voice.confirmBeforeSend"
     }
 }
+
+/** The voice's paces offered, as speed and name. */
+val VOICE_SPEEDS = listOf(0.85f to "Slower", 1.0f to "Normal", 1.15f to "Faster", 1.3f to "Fastest")
 
 /** The app's voice settings; null (a bare screen in a test) reads as the defaults. */
 val LocalVoiceSettings = staticCompositionLocalOf<VoiceSettings?> { null }
@@ -121,11 +144,11 @@ fun VoiceSettingsContent(settings: VoiceSettings, dictation: Dictation?, speech:
                 textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
                 modifier = Modifier.fillMaxWidth().testTag("dictation-command"),
             )
-            Hint("Run on a recording of what you say, with {file} as its WAV path; what it prints is the text. " +
-                "For example: $DICTATION_COMMAND_EXAMPLE")
+            Hint("Leave it empty to use reins's own recognizer. Or a command to run on a recording of what you say, " +
+                "with {file} as its WAV path; what it prints is the text. For example: $DICTATION_COMMAND_EXAMPLE")
         }
         if (dictation?.available != true) Hint(
-            if (isDictationByCommand) "Dictation is off until a command is set and a microphone is found."
+            if (isDictationByCommand) "Dictation is off until a microphone is found."
             else "This device has no speech recognizer, so there is no microphone button.")
         Toggle("Send when I stop speaking", settings.sendOnStop) { settings.sendOnStop = it }
         Spacer(Modifier.height(16.dp))
@@ -141,19 +164,42 @@ fun VoiceSettingsContent(settings: VoiceSettings, dictation: Dictation?, speech:
             }
         }
         Hint("A session's own switch, in its top bar or menu, turns this on or off for the moment.")
-        if (!isDictationByCommand) {
+        run {
             Spacer(Modifier.height(16.dp))
             Text("Hands-free", style = MaterialTheme.typography.titleMedium)
             Toggle("Hands-free conversation", settings.handsFree) { settings.handsFree = it }
             Hint("For a headset such as Ray-Ban Meta glasses. Dictate a message and it sends when you stop; " +
-                "the reply is read aloud, then the microphone opens again. Silence ends it. A tap on the headset " +
-                "(play/pause) starts or stops listening. The headset's microphone is used, and the screen stays on " +
-                "while a session is open. Opening a session reads its state and last reply. Permission requests " +
-                "are read out: say allow or deny. On the session list a tap reads the live sessions; say a number " +
-                "or a name to open one. Say \"sessions\" in a session to go back to the list.")
-            val buttons by HeadsetLog.events.collectAsState()
-            Hint("Hands-free log (newest first):\n" + buttons.ifEmpty { listOf("none") }.joinToString("\n"))
+                "the reply is read aloud, with a tone when the turn is done, then the microphone opens again. " +
+                "Silence ends it. A tap on the headset (play/pause) starts listening, or stops what is being read. " +
+                "It keeps working with the screen off or the window in the background, and the microphone stays open between turns. " +
+                "Opening a session reads its state and last reply. Permission requests are read out: say allow or " +
+                "deny. Other sessions are announced when they need you or finish. On the session list a tap reads " +
+                "the live sessions; say a number or a name to open one. A long reply is read in part: say \"more\" " +
+                "for the rest. You can also say \"read that again\", \"slower\", \"faster\", \"next session\", " +
+                "\"sessions\" for the list, or \"that's all\" to stop.")
+            Toggle("Read my message back before sending", settings.confirmBeforeSend) { settings.confirmBeforeSend = it }
+            Hint("Hands-free says what it heard and sends it when you say \"send\". Say \"cancel\" to drop it, " +
+                "or say the message again.")
         }
+        if (speech?.paced == true) {
+            Spacer(Modifier.height(16.dp))
+            Text("Voice speed", style = MaterialTheme.typography.titleMedium)
+            VOICE_SPEEDS.forEach { (speed, name) ->
+                Row(
+                    Modifier.fillMaxWidth().selectable(selected = settings.voiceSpeed == speed, onClick = { settings.voiceSpeed = speed }),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(selected = settings.voiceSpeed == speed, onClick = null, modifier = Modifier.padding(8.dp))
+                    Text(name)
+                }
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Toggle("Voice log", settings.voiceLog) { settings.voiceLog = it }
+        val lines by HeadsetLog.events.collectAsState()
+        Hint(if (settings.voiceLog) "Each step of the voice, the microphone and the headset's buttons, newest first:\n" +
+            lines.ifEmpty { listOf("none yet") }.joinToString("\n")
+            else "Off: only problems are kept." + if (lines.isEmpty()) "" else "\n" + lines.joinToString("\n"))
     }
 }
 

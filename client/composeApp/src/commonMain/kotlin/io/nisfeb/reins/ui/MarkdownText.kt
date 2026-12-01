@@ -52,7 +52,7 @@ import androidx.compose.ui.unit.dp
 
 /** One block-level markdown element. */
 internal sealed interface MdBlock {
-    data class Code(val text: String) : MdBlock
+    data class Code(val text: String, val lang: String = "") : MdBlock
     data class Heading(val level: Int, val text: String) : MdBlock
     data class Bullet(val text: String) : MdBlock
     data class Ordered(val number: Int, val text: String) : MdBlock
@@ -109,6 +109,7 @@ internal fun parseMarkdownBlocks(src: String): List<MdBlock> {
             // ```ls``` on one line is inline code in a paragraph.
             trimmed.startsWith("```") && trimmed.indexOf("```", 3) == -1 -> {
                 flushPara()
+                val lang = trimmed.removePrefix("```").trim().substringBefore(' ')
                 val sb = StringBuilder()
                 i++
                 while (i < lines.size && !lines[i].trimStart().startsWith("```")) {
@@ -116,7 +117,7 @@ internal fun parseMarkdownBlocks(src: String): List<MdBlock> {
                     i++
                 }
                 if (i < lines.size) i++ // consume the closing fence
-                out.add(MdBlock.Code(sb.toString().trimEnd('\n')))
+                out.add(MdBlock.Code(sb.toString().trimEnd('\n'), lang))
                 continue
             }
             isTableStart(lines, i) -> {

@@ -277,6 +277,10 @@ fun SessionScreen(
      * divider to its left, so a slightly-off grab at a resize closed it.
      */
     showBack: Boolean = true,
+    /** This session, for hands-free to know where the user is. */
+    sid: io.nisfeb.reins.reins.Sid? = null,
+    /** Hands-free talks in this session: the phone's open one, or the desktop's focused pane. Null: when it has Back. */
+    voiceHere: Boolean? = null,
     /** Stop the current turn and its subagents (keeps the session); null hides the control. */
     onStop: (() -> Unit)? = null,
     /** Stop one running background task or subagent by id; null hides the per-task control. */
@@ -594,7 +598,17 @@ fun SessionScreen(
     var dictatedTurn by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var readMark by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<Long?>(null) }
     var readSince by remember { mutableStateOf(0L) }
-    val reading = speech != null && readBackOn(voice?.readBackNow ?: ReadBackMode.Off, readOverride, dictatedTurn)
+    // Hands-free (VoiceLoop.kt) briefs this session and talks in it, and
+    // reads the replies itself: read-back here stays out of its way.
+    val loop = LocalVoiceLoop.current?.takeIf { (voiceHere ?: showBack) && sid != null }
+    // with hands-free on anywhere, it alone reads aloud, not every pane
+    val anyLoop = LocalVoiceLoop.current
+    val handsFree = anyLoop != null
+    androidx.compose.runtime.DisposableEffect(loop, sid) {
+        if (loop != null && sid != null) loop.enter(sid)
+        onDispose { if (loop != null && sid != null) loop.leave(sid) }
+    }
+    val reading = speech != null && !handsFree && readBackOn(voice?.readBackNow ?: ReadBackMode.Off, readOverride, dictatedTurn)
     val readActive = reading && LocalForeground.current
     val latestLog by androidx.compose.runtime.rememberUpdatedState(state.log)
     LaunchedEffect(readActive) {
@@ -623,91 +637,34 @@ fun SessionScreen(
     // leaving the session ends its read-back
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { if (readMark != null) speech?.stop() } }
 
-    // Hands-free (HandsFree.kt): once a dictated message's turn is over and
-    // its reply read, the composer is told to listen again; [heardEnd] is
-    // the turn end last answered so, so each turn opens the microphone once.
-    val handsFree = voice?.handsFree == true && LocalDictation.current?.available == true && LocalForeground.current
+    // a dictated message's turn read, later turns (ones the agent starts
+    // itself) are not: [heardEnd] is the turn end last answered
     var heardEnd by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<Long?>(null) }
-    var listenSignal by remember { mutableStateOf(0) }
     val speakingNow = speech?.speaking?.collectAsState()?.value ?: false
-    val dictatingNow = LocalDictation.current?.state?.collectAsState()?.value?.active ?: false
-    val listenFor = handsFreeListenFor(handsFree, state.log, dictatedTurn, pending.isNotEmpty(), ask != null,
-        speakingNow, dictatingNow, heardEnd)
-    // the user stopped the reading: quiet, and the microphone stays shut
-    // until they start a dictation themselves
-    var silenced by remember { mutableStateOf(0) }
-    fun stopReading() {
-        // first: whatever waits on the reading may wake the moment it stops
-        silenced++
-        dictatedTurn = false
-        heardEnd = lastTurnEnd(latestLog) ?: heardEnd
-        speech?.stop()
-        hush()
-    }
-    LaunchedEffect(listenFor) {
-        val end = listenFor ?: return@LaunchedEffect
-        kotlinx.coroutines.delay(HANDS_FREE_LISTEN_DELAY_MS)
-        heardEnd = end
-        // the dictated message is answered: the next reply is read only if
-        // the next message is dictated too
-        dictatedTurn = false
-        listenSignal++
-    }
-    // Without hands-free: once the dictated message's turn is over and its
-    // reply read, later turns (ones the agent starts itself) are not read
     val turnEndNow = lastTurnEnd(state.log)
-    LaunchedEffect(dictatedTurn, turnEndNow, speakingNow, handsFree) {
-        if (handsFree || !dictatedTurn || turnEndNow == null || turnEndNow == heardEnd || speakingNow) return@LaunchedEffect
+    LaunchedEffect(dictatedTurn, turnEndNow, speakingNow) {
+        if (!dictatedTurn || turnEndNow == null || turnEndNow == heardEnd || speakingNow) return@LaunchedEffect
         kotlinx.coroutines.delay(500)   // the reply may only now be handed to the voice
         if (speech?.speaking?.value == true) return@LaunchedEffect
         heardEnd = turnEndNow
         dictatedTurn = false
     }
-    // Opening in hands-free briefs the session, once; then a permission
-    // request (now, or whenever one comes) is read out and answered by
-    // voice, and otherwise the microphone opens for the next message.
-    val voiceDictation = LocalDictation.current
-    var briefed by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
-    val latestState by androidx.compose.runtime.rememberUpdatedState(state)
-    val latestSummary by androidx.compose.runtime.rememberUpdatedState(summary)
-    val loaded = state.log.isNotEmpty() || (summary?.events ?: 0L) == 0L
-    LaunchedEffect(handsFree, ask?.reqId, loaded) {
-        val sp = speech ?: return@LaunchedEffect
-        val d = voiceDictation ?: return@LaunchedEffect
-        if (!handsFree) return@LaunchedEffect
-        if (!briefed) {
-            if (!loaded) return@LaunchedEffect
-            briefed = true
-            heardEnd = lastTurnEnd(latestState.log) ?: heardEnd
-            val quiet = silenced
-            sp.sayAndWait(sessionBriefing(title, latestState, latestSummary))
-            if (silenced != quiet) return@LaunchedEffect
-            if (ask == null) { kotlinx.coroutines.delay(HANDS_FREE_LISTEN_DELAY_MS); listenSignal++; return@LaunchedEffect }
-        }
-        val req = ask ?: return@LaunchedEffect
-        val prompt = toolPrompt(req.tool, req.input, cwd)
-        for (again in listOf(false, true)) {
-            val quiet = silenced
-            sp.sayAndWait(permissionQuestion(prompt, again))
-            if (silenced != quiet) return@LaunchedEffect
-            kotlinx.coroutines.delay(HANDS_FREE_LISTEN_DELAY_MS)
-            val heard = d.hearOnce() ?: break
-            val allow = permissionAnswer(heard) ?: continue
-            onAnswerPermission(req.reqId, allow)
-            dictatedTurn = true
-            sp.speak(if (allow) "Allowed." else "Denied.")
-            return@LaunchedEffect
-        }
-        sp.speak("Answer on the screen.")
+
+    // the user stopped the reading: quiet, and the microphone stays shut
+    fun stopReading() {
+        dictatedTurn = false
+        heardEnd = lastTurnEnd(latestLog) ?: heardEnd
+        if (loop != null) loop.quiet() else speech?.stop()
+        hush()
     }
-    KeepScreenOn(handsFree)
-    val headsetTaps = rememberHeadsetTaps(handsFree)
 
     fun send(text: String, images: List<PendingImage>, now: Boolean = false, dictated: Boolean = false) {
         val t = text.trim()
         if (t.isEmpty() && images.isEmpty()) return
         hush()
         dictatedTurn = dictated
+        // typed while hands-free is on: it goes quiet, and this turn's reply is not read
+        if (!dictated && sid != null) anyLoop?.typed(sid, sent = true)
         // the turn before this message is not one to answer
         heardEnd = lastTurnEnd(state.log) ?: heardEnd
         echoes.add(Echo(t, lastSeq(state.log), images))
@@ -831,7 +788,8 @@ fun SessionScreen(
             )
         },
     ) { padding ->
-      MaterialTheme(typography = MaterialTheme.typography.scaled(textScale)) {
+      // the conversation's own size, apart from the interface's around it
+      MaterialTheme(typography = io.nisfeb.reins.ui.theme.TalonTypography.scaled(textScale)) {
         Column(modifier = Modifier.fillMaxSize().padding(padding).imeAbove(padding).background(TermBg)) {
             if (searching) SearchBar(
                 query = query, onQuery = { query = it },
@@ -1040,6 +998,16 @@ fun SessionScreen(
                     }
                 }
             }
+            // hands-free: what it hears as it hears it
+            loop?.let { l ->
+                val doing by l.doing.collectAsState()
+                val heard by l.heard.collectAsState()
+                if (doing == VoiceDoing.Listening) {
+                    Text(if (heard.isBlank()) "listening…" else "hearing: $heard", color = TermDim,
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp).testTag("handsFreeHeard"))
+                }
+            }
             // signs of life: one ticker and one spinner clock, running only
             // while a subagent or a turn is, read only by the strip and the row
             var rolloverHintDismissed by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
@@ -1094,8 +1062,8 @@ fun SessionScreen(
             if (queued.isNotEmpty() || outbox.isNotEmpty()) QueueChips(queued, onEditQueued, onDeleteQueued, onMoveQueued, onSendQueuedNow, today,
                 outbox, onEditOffline, onDeleteOffline)
             Composer(
-                reading = { speech?.speaking?.value == true },
-                onStopReading = { stopReading() },
+                // hands-free: the microphone is the loop's, as the headset's button is
+                onMic = loop?.let { l -> { l.tap() } },
                 history = history,
                 ask = ask,
                 commands = slashItems(
@@ -1107,7 +1075,7 @@ fun SessionScreen(
                 onClear = onClear ?: {},
                 onSend = { t, i, dictated -> send(t, i, dictated = dictated) },
                 onSendNow = if (onSendNow != null) { t, i, dictated -> send(t, i, now = true, dictated = dictated) } else null,
-                onTyped = ::hush,
+                onTyped = { hush(); if (sid != null) anyLoop?.typed(sid) },
                 // speaking stops anything being read, whoever started it
                 onDictating = { hush(); speech?.stop() },
                 onAnswerPermission = onAnswerPermission,
@@ -1118,16 +1086,6 @@ fun SessionScreen(
                 draftKey = draftKey,
                 initialDraft = initialDraft,
                 onDraftChange = onDraftChange,
-                listenSignal = listenSignal,
-                headsetTaps = headsetTaps,
-                // hands-free: "sessions" goes back to the list, which reads them out
-                onVoiceCommand = { heard ->
-                    if (handsFree && showBack && isSessionsCommand(heard)) {
-                        voice?.listRequested = true
-                        onBack()
-                        true
-                    } else false
-                },
             )
         }
       }
@@ -1177,16 +1135,8 @@ private fun Composer(
     initialDraft: String = "",
     /** Called with the field's text whenever it changes, to keep the draft. */
     onDraftChange: (String) -> Unit = {},
-    /** Hands-free: each rise asks for a dictation to start, if none is under way. */
-    listenSignal: Int = 0,
-    /** Hands-free: the headset's button, each press starting or ending a dictation. */
-    headsetTaps: kotlinx.coroutines.flow.Flow<Unit>? = null,
-    /** Hands-free: a finished dictation that is a command, taken (true) instead of going into the draft. */
-    onVoiceCommand: (String) -> Boolean = { false },
-    /** Hands-free: whether a reply is being read aloud now. */
-    reading: () -> Boolean = { false },
-    /** Hands-free: stops the reading, and only that: no dictation follows. */
-    onStopReading: () -> Unit = {},
+    /** Hands-free: the microphone button taps the conversation instead of dictating into the draft. */
+    onMic: (() -> Unit)? = null,
 ) {
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -1326,11 +1276,6 @@ private fun Composer(
             onFinal = { words ->
                 scope.launch {
                     val into = dictating ?: return@launch
-                    if (into.before.isBlank() && into.after.isBlank() && onVoiceCommand(words)) {
-                        dictating = null
-                        show(into)
-                        return@launch
-                    }
                     show(into.heard(words))
                     dictating = null
                     dictated = true
@@ -1341,20 +1286,6 @@ private fun Composer(
         )
     }
 
-    // hands-free: the screen asks for a dictation, or the headset's button toggles one
-    val latestToggle by androidx.compose.runtime.rememberUpdatedState { toggleDictation() }
-    val latestStop by androidx.compose.runtime.rememberUpdatedState(onStopReading)
-    val idleNow by androidx.compose.runtime.rememberUpdatedState(dictating == null && !dictState.active)
-    LaunchedEffect(listenSignal) {
-        if (listenSignal > 0 && idleNow) latestToggle()
-    }
-    LaunchedEffect(headsetTaps) {
-        // a tap while something is read stops the reading, and only that
-        headsetTaps?.collect {
-            HeadsetLog.add("session: tap")
-            if (reading()) latestStop() else latestToggle()
-        }
-    }
 
     fun onKey(ev: KeyEvent): Boolean {
         if (swallow != null && ev.key == swallow) {
@@ -1515,7 +1446,11 @@ private fun Composer(
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
                 )
             }
-            if (dictation != null) {
+            if (onMic != null) {
+                val loopListening = dictState is DictationState.Listening
+                GlyphButton(if (loopListening) StopGlyph else MicGlyph, if (loopListening) "Stop listening" else "Talk",
+                    enabled = true, tint = if (dictState.active) TermAccent else TermDim, onClick = onMic)
+            } else if (dictation != null) {
                 val ours = dictating != null
                 when {
                     ours && dictState is DictationState.Starting ->
@@ -1645,9 +1580,16 @@ fun offlineLabel(s: io.nisfeb.reins.reins.TurnSend): String {
 }
 
 /**
+ * A queued message's menu takes no focus, so the composer keeps it and
+ * the keyboard stays up: taken away, it would drop and the chips would
+ * jump down under the finger, then come back after the tap.
+ */
+private val QUEUE_MENU = androidx.compose.ui.window.PopupProperties(focusable = false)
+
+/**
  * The session's queued messages, oldest first, as dim chips above the
- * composer: tap one to edit it in place; its menu moves, sends now or
- * deletes it. Each change goes to our ship, which every client follows.
+ * composer: tap one to edit it in place; its menu moves it, reads it
+ * aloud, sends it now or deletes it. Each change goes to our ship, which every client follows.
  * After them, the sends waiting here for the connection ([outbox]), in
  * their order: edited or deleted here alone, as nothing has gone yet.
  */
@@ -1665,6 +1607,8 @@ private fun QueueChips(
 ) {
     var editing by remember { mutableStateOf<String?>(null) }
     var draft by remember { mutableStateOf("") }
+    // a message waiting its turn can be heard before it goes
+    val speech = LocalSpeech.current?.takeIf { it.available }
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp).testTag("queue")) {
         Text("${queued.size + outbox.size} queued", color = TermDim, style = MaterialTheme.typography.labelSmall,
             modifier = Modifier.padding(start = 4.dp, bottom = 2.dp))
@@ -1710,9 +1654,10 @@ private fun QueueChips(
                                 .semantics { contentDescription = "Queued message ${i + 1} menu" }
                                 .clickable { menu = true }.padding(horizontal = 8.dp, vertical = 2.dp),
                         )
-                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, properties = QUEUE_MENU) {
                             if (i > 0) DropdownMenuItem(text = { Text("Move up") }, onClick = { menu = false; onMove(m.id, i - 1) })
                             if (i < queued.size - 1) DropdownMenuItem(text = { Text("Move down") }, onClick = { menu = false; onMove(m.id, i + 1) })
+                            speech?.let { sp -> DropdownMenuItem(text = { Text("Read aloud") }, onClick = { menu = false; sp.speak(speechText(m.text)) }) }
                             DropdownMenuItem(text = { Text("Send now") }, onClick = { menu = false; onNow(m.id) })
                             DropdownMenuItem(text = { Text("Delete") }, onClick = { menu = false; onDelete(m.id) })
                         }
@@ -1753,7 +1698,8 @@ private fun QueueChips(
                                 .semantics { contentDescription = "Waiting message ${i + 1} menu" }
                                 .clickable { menu = true }.padding(horizontal = 8.dp, vertical = 2.dp),
                         )
-                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, properties = QUEUE_MENU) {
+                            speech?.let { sp -> DropdownMenuItem(text = { Text("Read aloud") }, onClick = { menu = false; sp.speak(speechText(s.text)) }) }
                             DropdownMenuItem(text = { Text("Delete") }, onClick = { menu = false; onDeleteOffline(s.id) })
                         }
                     }

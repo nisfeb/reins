@@ -341,7 +341,7 @@ fun DevicesScreen(
                 Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Machines (${devices.size})") })
             }
             if (tab == 0) {
-                HandsFreeSessionPicker(sessions, waitingSession, onOpenSession)
+                HandsFreeSessionPicker()
                 SessionsList(sessions, onOpenSession, onClearSession, onClearFinished, onRestartSession)
                 return@Column
             }

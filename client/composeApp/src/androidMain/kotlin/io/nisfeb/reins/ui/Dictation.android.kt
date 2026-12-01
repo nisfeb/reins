@@ -7,7 +7,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
-import android.media.ToneGenerator
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -82,7 +81,8 @@ private class AndroidDictation(
 
     // the headset route first where hands-free wants it, and a moment for its link to come up
     private fun begin(onPartial: (String) -> Unit, onFinal: (String) -> Unit, stage: Int = firstStage) {
-        if (stage >= STAGE_PROMPT || !routeToHeadset()) { listen(onPartial, onFinal, stage); return }
+        if (stage >= STAGE_PROMPT) { unroute(); listen(onPartial, onFinal, stage); return }
+        if (!routeToHeadset()) { listen(onPartial, onFinal, stage); return }
         val mine = ++starts
         _state.value = DictationState.Starting
         main.postDelayed({
@@ -95,34 +95,19 @@ private class AndroidDictation(
         }, HEADSET_LINK_MS)
     }
 
-    /** Make a Bluetooth headset's microphone the one used; true when a route was newly set. */
+    /** Make a Bluetooth headset's microphone the one used; true when its link was newly set up. */
     private fun routeToHeadset(): Boolean {
-        val a = audio ?: return false
-        if (routed || !headset()) return false
-        routed = runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val dev = a.availableCommunicationDevices.firstOrNull { it.type in HEADSET_MICS }
-                dev != null && a.setCommunicationDevice(dev)
-            } else {
-                val has = a.getDevices(AudioManager.GET_DEVICES_INPUTS).any { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
-                @Suppress("DEPRECATION")
-                if (has && a.isBluetoothScoAvailableOffCall) { a.startBluetoothSco(); a.isBluetoothScoOn = true; true } else false
-            }
-        }.getOrDefault(false)
-        return routed
+        if (!headset()) { HeadsetRoute.drop(); routed = false; return false }
+        val fresh = HeadsetRoute.take(context)
+        routed = HeadsetRoute.held
+        return fresh
     }
 
+    // the dictation is over: hands-free keeps the link for the next one, else it goes
     private fun unroute() {
         if (!routed) return
         routed = false
-        val a = audio ?: return
-        runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) a.clearCommunicationDevice()
-            else {
-                @Suppress("DEPRECATION")
-                run { a.isBluetoothScoOn = false; a.stopBluetoothSco() }
-            }
-        }
+        if (headset()) HeadsetRoute.idle() else HeadsetRoute.drop()
     }
 
     /** Google's recognition service, named, for phones whose default one turns other apps away. */
@@ -205,7 +190,7 @@ private class AndroidDictation(
     private fun hear(onPartial: (String) -> Unit, onFinal: (String) -> Unit) {
         HeadsetLog.add("mic: built-in, routed=$routed")
         val mic = if (routed) audio?.getDevices(AudioManager.GET_DEVICES_INPUTS)
-            ?.firstOrNull { it.type in HEADSET_MICS } else null
+            ?.firstOrNull { it.type in HeadsetRoute.MICS } else null
         lateinit var s: BuiltInSpeech.Session
         s = builtIn.Session(
             mic,
@@ -213,7 +198,7 @@ private class AndroidDictation(
             onPartial = { words -> onMain { if (session === s) onPartial(words) } },
             onDone = { words, error ->
                 onMain {
-                    HeadsetLog.add("mic: done \"$words\" error=$error")
+                    if (error != null) HeadsetLog.problem("mic: $error") else HeadsetLog.add("mic: done \"$words\"")
                     if (session !== s) return@onMain
                     session = null
                     unroute()
@@ -266,11 +251,7 @@ private class AndroidDictation(
      */
     private fun hearing(headset: Boolean) {
         _state.value = DictationState.Listening
-        if (headset) runCatching {
-            val tone = ToneGenerator(AudioManager.STREAM_VOICE_CALL, 70)
-            tone.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
-            main.postDelayed({ runCatching { tone.release() } }, 400)
-        }
+        if (headset) Earcon.play(Cue.Listening)
     }
 
     private fun release() {
@@ -301,15 +282,9 @@ private class AndroidDictation(
         _state.value = DictationState.Idle
     }
 
-    fun shutdown() = cancel()
+    fun shutdown() { cancel(); onMain { HeadsetRoute.drop() } }
 
     private companion object {
-        /**
-         * A Bluetooth headset's microphone: the classic hands-free kind, and
-         * LE Audio's (newer earbuds), which Android lists as its own type.
-         */
-        val HEADSET_MICS = setOf(AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET)
-
         /** How long a Bluetooth headset's voice link takes to come up before the recognizer starts. */
         const val HEADSET_LINK_MS = 800L
 
@@ -355,5 +330,9 @@ actual fun rememberDictation(): Dictation? {
         )
     }
     DisposableEffect(dictation) { onDispose { dictation.shutdown() } }
+    // hands-free turned off: the headset's link is not held any longer
+    androidx.compose.runtime.LaunchedEffect(voice) {
+        androidx.compose.runtime.snapshotFlow { voice?.handsFree == true }.collect { if (!it) HeadsetRoute.drop() }
+    }
     return dictation
 }

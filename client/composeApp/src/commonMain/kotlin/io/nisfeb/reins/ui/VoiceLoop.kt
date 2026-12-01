@@ -1,0 +1,575 @@
+package io.nisfeb.reins.ui
+
+import io.nisfeb.reins.reins.FINISHED_STATUSES
+import io.nisfeb.reins.reins.OutputContent
+import io.nisfeb.reins.reins.SessionEvent
+import io.nisfeb.reins.reins.SessionSummary
+import io.nisfeb.reins.reins.SessionUiState
+import io.nisfeb.reins.reins.Sid
+import io.nisfeb.reins.reins.displayTitle
+import io.nisfeb.reins.reins.isLive
+import io.nisfeb.reins.reins.isWorking
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+
+/*
+ * The hands-free conversation (see HandsFree.kt), run apart from any
+ * screen so it carries on with the screen off: Compose stops drawing
+ * then, and a loop kept in the session screen stopped with it. The
+ * screens tell it where the user is ([VoiceLoop.enter], [VoiceLoop.leave])
+ * and the headset's button taps it; it reads from and writes to the
+ * store through [VoiceDesk].
+ */
+
+/** The store and the navigation, as hands-free uses them. */
+interface VoiceDesk {
+    val sessions: StateFlow<Map<Sid, SessionUiState>>
+    val summaries: StateFlow<List<SessionSummary>>
+    /** Show [sid], following its feed. */
+    fun open(sid: Sid)
+    /** Show the session list. */
+    fun list()
+    fun send(sid: Sid, text: String)
+    fun answer(sid: Sid, reqId: String, allow: Boolean)
+    fun title(sid: Sid): String
+    fun cwd(sid: Sid): String
+}
+
+/** The voice settings hands-free reads, and the pace it changes. */
+interface VoicePrefs {
+    val confirmBeforeSend: Boolean
+    var voiceSpeed: Float
+}
+
+/** What hands-free is doing, for the screen to show. */
+enum class VoiceDoing { Idle, Speaking, Listening, Waiting }
+
+/** Something said that is not a message. */
+enum class VoiceCommand { Send, Cancel, StartOver, Again, Skip, More, Slower, Faster, Sessions, Next, Stop }
+
+/** Where in the conversation words were heard: what they can mean depends on it. */
+enum class VoiceStage {
+    /** Listening for the next message. */
+    Talk,
+    /** A long reply was cut short: "more" hears the rest. */
+    More,
+    /** A dictation was read back: "send" sends it. */
+    Confirm,
+}
+
+private fun phrases(vararg p: String) = p.toSet()
+
+// Commands are whole utterances, and only ones unlikely as a message to
+// the agent: "no" or "stop" said to a question is a reply, not a command.
+private val TALK = mapOf(
+    VoiceCommand.Again to phrases("read that again", "say that again", "repeat that", "read it again", "what was that", "come again"),
+    VoiceCommand.Slower to phrases("slower", "slow down", "speak slower", "talk slower", "read slower"),
+    VoiceCommand.Faster to phrases("faster", "speed up", "speak faster", "talk faster", "read faster"),
+    VoiceCommand.Sessions to phrases(
+        "sessions", "list sessions", "show sessions", "session list", "switch session", "switch sessions",
+        "other sessions", "back to sessions", "go to sessions", "back to the list", "back to list", "the list",
+    ),
+    VoiceCommand.Next to phrases("next session", "the next session", "go to the next session", "next one"),
+    VoiceCommand.Stop to phrases(
+        "stop listening", "that's all", "thats all", "that's it for now", "goodbye", "good bye", "bye",
+        "never mind", "nevermind", "end conversation", "hands free off",
+    ),
+)
+private val MORE = mapOf(
+    VoiceCommand.More to phrases("more", "say more", "tell me more", "read more", "the rest", "read the rest", "yes", "yeah", "go on", "keep going", "continue"),
+    VoiceCommand.Skip to phrases("skip", "skip it", "skip that", "no", "nope", "no thanks"),
+)
+private val CONFIRM = mapOf(
+    VoiceCommand.Send to phrases("send", "send it", "send that", "yes", "yeah", "yep", "go ahead", "okay", "ok", "sure", "yes send it"),
+    VoiceCommand.Cancel to phrases("cancel", "cancel that", "cancel it", "no", "nope", "don't send", "dont send", "don't send it", "never mind", "nevermind", "scratch that"),
+    VoiceCommand.StartOver to phrases("start over", "start again", "say it again", "again", "redo", "try again"),
+)
+
+private fun said(heard: String): String =
+    heard.lowercase().replace(Regex("[^a-z0-9' ]"), " ").split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ")
+
+/** The command [heard] is at [stage], or null for a message (or an answer). */
+fun voiceCommand(heard: String, stage: VoiceStage = VoiceStage.Talk): VoiceCommand? {
+    val s = said(heard)
+    val table = when (stage) {
+        VoiceStage.Talk -> TALK
+        VoiceStage.More -> MORE + TALK
+        VoiceStage.Confirm -> CONFIRM + TALK.filterKeys { it == VoiceCommand.Slower || it == VoiceCommand.Faster }
+    }
+    return table.entries.firstOrNull { s in it.value }?.key
+}
+
+/** A reply longer than this is read as its first part, the rest on asking. */
+const val LONG_REPLY_CHARS = 600
+
+/** How much of a long reply is read before asking. */
+const val REPLY_GIST_CHARS = 400
+
+/** [text] as heard by ear: all of it, or for a long one its start and the rest held back. */
+fun forEar(text: String, long: Int = LONG_REPLY_CHARS, head: Int = REPLY_GIST_CHARS): Pair<String, String?> {
+    val t = text.trim()
+    if (t.length <= long) return t to null
+    val cut = t.substring(0, head)
+    val end = Regex("[.!?](\\s|$)").findAll(cut).lastOrNull()?.range?.first
+    val at = if (end != null && end >= head / 3) end + 1 else cut.lastIndexOf(' ').takeIf { it > 0 } ?: head
+    return t.substring(0, at).trim() to t.substring(at).trim().takeIf { it.isNotEmpty() }
+}
+
+/** The agent's replies in [log] after [mark], as words to say, code named rather than dropped. */
+fun spokenReplies(log: List<Pair<Long, SessionEvent>>, mark: Long): List<Pair<Long, String>> =
+    log.filter { it.first > mark }.sortedBy { it.first }.distinctBy { it.first }.mapNotNull { (seq, e) ->
+        val text = ((e as? SessionEvent.Output)?.content as? OutputContent.Text)?.text ?: return@mapNotNull null
+        speechText(text, codeSaid = true).takeIf { it.isNotBlank() }?.let { seq to it }
+    }
+
+/** The longest a message may be dictated for before it is given up. */
+const val LISTEN_MAX_MS = 120_000L
+
+private data class Notice(val sid: Sid, val cue: Cue, val text: String)
+
+/**
+ * Hands-free, the conversation itself. A session opened briefs itself,
+ * then the microphone opens; a message heard (read back first when
+ * [VoicePrefs.confirmBeforeSend]) is sent, the turn's replies read as
+ * they come (a long one cut short, the rest on "more"), a permission
+ * asked aloud, and when the turn ends a tone plays and the microphone
+ * opens again. Silence ends it. A tap on the headset stops what is being
+ * said and ends the conversation, finishes what is being heard, or
+ * otherwise starts listening. Other sessions that come to need the user
+ * or finish a turn are announced.
+ */
+class VoiceLoop(
+    private val desk: VoiceDesk,
+    private val speech: Speech,
+    private val dictation: Dictation,
+    private val prefs: VoicePrefs,
+    private val scope: CoroutineScope,
+) {
+    private val _at = MutableStateFlow<Sid?>(null)
+    /** The session hands-free is in; null on the list. */
+    val at: StateFlow<Sid?> = _at
+
+    private val _doing = MutableStateFlow(VoiceDoing.Idle)
+    val doing: StateFlow<VoiceDoing> = _doing
+
+    private val _heard = MutableStateFlow("")
+    /** The words heard so far while listening. */
+    val heard: StateFlow<String> = _heard
+
+    private val _running = MutableStateFlow(false)
+    /** A conversation, a list reading or an announcement is under way. */
+    val running: StateFlow<Boolean> = _running
+
+    private var job: Job? = null
+    private var watcher: Job? = null
+    private val notices = ArrayDeque<Notice>()
+    private var lastNoticed: Sid? = null
+    private var lastReplies: List<String> = emptyList()
+    private var more: List<String> = emptyList()
+    // the message hands-free last sent in each session, to tell a dictated turn from a typed one
+    private val spoken = mutableMapOf<Sid, String>()
+
+    /** Hands-free is on: off stops everything. */
+    var enabled: Boolean = false
+        set(on) {
+            if (field == on) return
+            field = on
+            if (on) watch() else { quiet(); watcher?.cancel(); watcher = null; _at.value = null }
+        }
+
+    // -- what the screens and the headset say
+
+    /** The user opened [sid]: brief it and listen. Nothing when hands-free opened it itself. */
+    fun enter(sid: Sid) {
+        if (!enabled || _at.value == sid) return
+        HeadsetLog.add("hands-free: in ${desk.title(sid)}")
+        _at.value = sid
+        launch("brief") { converse(sid, brief = true) }
+    }
+
+    /** The screen for [sid] closed: back on the list, quiet. */
+    fun leave(sid: Sid) {
+        if (_at.value != sid) return
+        _at.value = null
+        quiet()
+    }
+
+    /**
+     * The user typed in [sid]'s composer or sent from it: hands are on the
+     * keyboard, so hands-free there stops talking and listening, and the
+     * turn is not one whose reply is read.
+     */
+    fun typed(sid: Sid, sent: Boolean = false) {
+        if (!enabled) return
+        if (sent) spoken.remove(sid)
+        if (_at.value == sid && (job != null || speech.speaking.value || dictation.state.value.active)) {
+            HeadsetLog.add("hands-free: typing in ${desk.title(sid)}, quiet")
+            quiet()
+        }
+    }
+
+    /** The headset's button or the screen's microphone. */
+    fun tap() {
+        if (!enabled) return
+        val d = dictation.state.value
+        when {
+            speech.speaking.value -> { HeadsetLog.add("hands-free: tap stops the reading"); quiet() }
+            d is DictationState.Listening -> dictation.stop()
+            d.active -> quiet()
+            else -> start()
+        }
+    }
+
+    /** Start talking where hands-free is: the next message in a session, or the list read out. */
+    fun start() {
+        if (!enabled) return
+        val sid = _at.value
+        if (sid == null) launch("list") { pickFromList() } else launch("talk") { converse(sid, brief = false) }
+    }
+
+    /** Stop whatever is said or heard, and the conversation with it; nothing listens after. */
+    fun quiet() {
+        job?.cancel()
+        job = null
+        _running.value = false
+        _doing.value = VoiceDoing.Idle
+        _heard.value = ""
+        more = emptyList()
+        speech.stop()
+        if (dictation.state.value.active) dictation.cancel()
+    }
+
+    private fun launch(what: String, block: suspend () -> Unit) {
+        job?.cancel()
+        if (dictation.state.value.active) dictation.cancel()
+        val me = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                HeadsetLog.problem("hands-free: $what failed: ${t.message ?: t}")
+                speech.cue(Cue.Error)
+            } finally {
+                if (job === coroutineContext[Job]) {
+                    job = null
+                    _running.value = false
+                    _doing.value = VoiceDoing.Idle
+                    _heard.value = ""
+                }
+            }
+        }
+        job = me
+        _running.value = true
+        me.start()
+    }
+
+    // -- the conversation
+
+    private fun state(sid: Sid): SessionUiState? = desk.sessions.value[sid]
+    private fun summary(sid: Sid): SessionSummary? = desk.summaries.value.firstOrNull { it.sid == sid }
+
+    private suspend fun loaded(sid: Sid): SessionUiState? =
+        withTimeoutOrNull(10_000) {
+            desk.sessions.map { it[sid] }.first { st -> st != null && (st.log.isNotEmpty() || (summary(sid)?.events ?: 0L) == 0L) }
+        } ?: state(sid)
+
+    private suspend fun say(text: String) {
+        _doing.value = VoiceDoing.Speaking
+        speech.sayAndWait(text)
+        _doing.value = VoiceDoing.Idle
+    }
+
+    // until what was queued has been said
+    private suspend fun heardOut() {
+        withTimeoutOrNull(30 * 60_000L) { speech.speaking.first { !it } }
+    }
+
+    /** One dictation's words, the partial ones shown as they come; null for silence. */
+    private suspend fun listen(): String? {
+        deliverNotices()
+        delay(HANDS_FREE_LISTEN_DELAY_MS)
+        if (withTimeoutOrNull(3_000) { dictation.state.first { !it.active } } == null) return null
+        _heard.value = ""
+        _doing.value = VoiceDoing.Listening
+        val got = CompletableDeferred<String>()
+        dictation.start(onPartial = { _heard.value = it }, onFinal = { got.complete(it) })
+        if (withTimeoutOrNull(5_000) { dictation.state.first { it.active } } == null) return null
+        if (withTimeoutOrNull(LISTEN_MAX_MS) { dictation.state.first { !it.active } } == null) { dictation.cancel(); return null }
+        _doing.value = VoiceDoing.Idle
+        val words = if (got.isCompleted) got.await().trim() else ""
+        HeadsetLog.add("hands-free: heard ${if (words.isEmpty()) "nothing" else "\"$words\""}")
+        return words.takeIf { it.isNotEmpty() }
+    }
+
+    private suspend fun converse(sid: Sid, brief: Boolean) {
+        val first = loaded(sid)
+        if (first == null) { say("That session hasn't loaded."); return }
+        more = emptyList()
+        // the last reply is part of the briefing only when it answers words spoken here
+        if (brief) say(sessionBriefing(desk.title(sid), first, summary(sid), withLast = askedAloud(first.log, spoken[sid])))
+        val asked = mutableSetOf<String>()
+        var next: String? = null   // words heard at a prompt that turned out to be a message
+        while (true) {
+            val st = state(sid) ?: return
+            val p = st.pendingPermission
+            if (p != null && p.reqId !in asked) {
+                asked += p.reqId
+                if (!askPermission(sid, p)) return
+                if (!follow(sid, lastSeq(state(sid)?.log.orEmpty()), asked)) return
+                continue
+            }
+            val heard = next ?: listen() ?: return
+            next = null
+            if (more.isNotEmpty()) {
+                val rest = more
+                more = emptyList()
+                when (voiceCommand(heard, VoiceStage.More)) {
+                    VoiceCommand.More -> { read(rest); speech.cue(Cue.Done); continue }
+                    VoiceCommand.Skip -> continue
+                    else -> {}
+                }
+            }
+            when (voiceCommand(heard)) {
+                VoiceCommand.Again -> { readAgain(sid); continue }
+                VoiceCommand.Slower -> { pace(-1); continue }
+                VoiceCommand.Faster -> { pace(1); continue }
+                VoiceCommand.Sessions -> { toList(); return }
+                VoiceCommand.Next -> { nextSession(sid); return }
+                VoiceCommand.Stop -> { say("Okay."); return }
+                else -> {}
+            }
+            val text = if (prefs.confirmBeforeSend) {
+                when (val c = confirm(heard)) {
+                    is Confirmed.Send -> c.text
+                    Confirmed.Cancelled -> { say("Cancelled."); continue }
+                    Confirmed.Silence -> { say("Not sent."); return }
+                }
+            } else heard
+            val mark = lastSeq(state(sid)?.log.orEmpty())
+            HeadsetLog.add("hands-free: sending")
+            spoken[sid] = text
+            desk.send(sid, text)
+            speech.cue(Cue.Sent)
+            if (!follow(sid, mark, asked)) return
+        }
+    }
+
+    private sealed interface Confirmed {
+        data class Send(val text: String) : Confirmed
+        data object Cancelled : Confirmed
+        data object Silence : Confirmed
+    }
+
+    // the dictation read back; "send" sends it, anything else said replaces it
+    private suspend fun confirm(heard: String): Confirmed {
+        var text = heard
+        var first = true
+        while (true) {
+            say(if (first) "$text. Say send, cancel, or say it again." else "$text. Send it?")
+            first = false
+            val h = listen() ?: return Confirmed.Silence
+            when (voiceCommand(h, VoiceStage.Confirm)) {
+                VoiceCommand.Send -> return Confirmed.Send(text)
+                VoiceCommand.Cancel -> return Confirmed.Cancelled
+                VoiceCommand.StartOver -> { say("Go ahead."); text = listen() ?: return Confirmed.Silence }
+                VoiceCommand.Slower -> pace(-1)
+                VoiceCommand.Faster -> pace(1)
+                else -> text = h
+            }
+        }
+    }
+
+    /**
+     * Follow the turn after [mark] to its end, reading its replies as they
+     * come and asking its permissions. False when the conversation should
+     * end there (a request left to the screen, an error).
+     */
+    private suspend fun follow(sid: Sid, mark: Long, asked: MutableSet<String>): Boolean {
+        _doing.value = VoiceDoing.Waiting
+        var readTo = mark
+        val said = mutableListOf<String>()
+        val held = mutableListOf<String>()
+        val error = state(sid)?.error
+        while (true) {
+            val st = state(sid) ?: return false
+            for ((_, words) in spokenReplies(st.log, readTo)) {
+                val (head, rest) = forEar(words)
+                speech.enqueue(head)
+                said += words
+                if (rest != null) held += rest
+            }
+            readTo = maxOf(readTo, lastSeq(st.log))
+            if (st.error != null && st.error != error) {
+                heardOut()
+                speech.cue(Cue.Error)
+                say("That didn't work: ${gist(st.error, 160)}")
+                return false
+            }
+            val p = st.pendingPermission
+            if (p != null && p.reqId !in asked) {
+                asked += p.reqId
+                heardOut()
+                if (!askPermission(sid, p)) return false
+                _doing.value = VoiceDoing.Waiting
+                continue
+            }
+            val end = lastTurnEnd(st.log)
+            if ((end != null && end > mark) || st.status in FINISHED_STATUSES) break
+            desk.sessions.first { it[sid] !== st }
+        }
+        heardOut()
+        if (said.isNotEmpty()) lastReplies = said
+        if (held.isNotEmpty()) {
+            more = held
+            say("There's more. Say more to hear it.")
+        }
+        speech.cue(Cue.Done)
+        return true
+    }
+
+    // read out, a piece at a time, until all of it has been said
+    private suspend fun read(texts: List<String>) {
+        if (texts.isEmpty()) return
+        _doing.value = VoiceDoing.Speaking
+        texts.forEach { speech.enqueue(it) }
+        heardOut()
+        _doing.value = VoiceDoing.Idle
+    }
+
+    private suspend fun readAgain(sid: Sid) {
+        val texts = lastReplies.ifEmpty { spokenReplies(state(sid)?.log.orEmpty(), -1L).lastOrNull()?.let { listOf(it.second) }.orEmpty() }
+        if (texts.isEmpty()) say("Nothing to read yet.") else read(texts)
+    }
+
+    private suspend fun pace(step: Int) {
+        if (!speech.paced) { say("This voice's speed can't be changed here."); return }
+        val speeds = VOICE_SPEEDS.map { it.first }
+        val now = speeds.indexOfFirst { it >= prefs.voiceSpeed }.takeIf { it >= 0 } ?: speeds.lastIndex
+        val to = (now + step).coerceIn(speeds.indices)
+        if (to == now) { say(if (step < 0) "That's the slowest." else "That's the fastest."); return }
+        prefs.voiceSpeed = speeds[to]
+        say(if (step < 0) "Slower." else "Faster.")
+    }
+
+    /** A permission request asked aloud and answered: false when left to the screen. */
+    private suspend fun askPermission(sid: Sid, p: SessionEvent.PermissionRequest): Boolean {
+        speech.cue(Cue.NeedsYou)
+        val prompt = toolPrompt(p.tool, p.input, desk.cwd(sid))
+        for (again in listOf(false, true)) {
+            say(permissionQuestion(prompt, again))
+            if (state(sid)?.pendingPermission?.reqId != p.reqId) return true   // answered on the screen
+            val h = listen() ?: break
+            if (state(sid)?.pendingPermission?.reqId != p.reqId) return true
+            val allow = permissionAnswer(h) ?: continue
+            desk.answer(sid, p.reqId, allow)
+            say(if (allow) "Allowed." else "Denied.")
+            return true
+        }
+        say("Answer on the screen.")
+        return false
+    }
+
+    // -- the list
+
+    private fun waiting(s: SessionSummary): Boolean = state(s.sid)?.pendingPermission != null
+
+    private suspend fun toList() {
+        _at.value = null
+        desk.list()
+        pickFromList()
+    }
+
+    private suspend fun pickFromList() {
+        val live = desk.summaries.value.filter { it.isLive() }.sortedByDescending { it.active }
+        val spoken = spokenSessions(live, ::waiting)
+        HeadsetLog.add("hands-free: reading ${spoken.size} of ${live.size}")
+        say(sessionsBriefing(spoken, live.size))
+        if (spoken.isEmpty()) return
+        for (attempt in 0..1) {
+            val h = listen() ?: return
+            when (voiceCommand(h)) {
+                VoiceCommand.Stop -> { say("Okay."); return }
+                VoiceCommand.Again -> { say(sessionsBriefing(spoken, live.size)); continue }
+                else -> {}
+            }
+            val i = pickSession(h, spoken.map { it.summary.displayTitle() })
+            if (i != null) { go(spoken[i].summary.sid); return }
+            say(if (attempt == 0) "I didn't catch which. Say a number or a name." else "I didn't catch which session. Tap to try again.")
+        }
+    }
+
+    private suspend fun nextSession(from: Sid) {
+        val live = desk.summaries.value.filter { it.isLive() && it.sid != from }
+        val pick = lastNoticed?.takeIf { n -> live.any { it.sid == n } }
+            ?: spokenSessions(live.sortedByDescending { it.active }, ::waiting).firstOrNull()?.summary?.sid
+        if (pick == null) { say("No other live sessions."); return }
+        go(pick)
+    }
+
+    // to [sid], on the screen too, and talk there
+    private suspend fun go(sid: Sid) {
+        HeadsetLog.add("hands-free: opening ${desk.title(sid)}")
+        _at.value = sid
+        if (lastNoticed == sid) lastNoticed = null
+        notices.removeAll { it.sid == sid }
+        desk.open(sid)
+        converse(sid, brief = true)
+    }
+
+    // -- the other sessions
+
+    private fun needsYou(s: SessionSummary, states: Map<Sid, SessionUiState>): Boolean =
+        states[s.sid]?.pendingPermission != null || !s.needsAttention.isNullOrBlank()
+
+    private fun watch() {
+        watcher?.cancel()
+        watcher = scope.launch {
+            var before: Map<Sid, Pair<Boolean, Boolean>>? = null
+            combine(desk.summaries, desk.sessions) { sums, states -> sums to states }.collect { (sums, states) ->
+                val now = sums.filter { it.isLive() }.associate { it.sid to (needsYou(it, states) to it.isWorking()) }
+                val was = before
+                before = now
+                if (was == null) return@collect
+                for (s in sums) {
+                    if (s.sid == _at.value) continue
+                    val (needs, working) = now[s.sid] ?: continue
+                    val (needed, worked) = was[s.sid] ?: continue
+                    val name = spokenName(s.displayTitle()).trimEnd('.')
+                    when {
+                        needs && !needed -> notice(Notice(s.sid, Cue.NeedsYou, "$name needs you."))
+                        worked && !working && !needs -> notice(Notice(s.sid, Cue.Done, "$name finished."))
+                    }
+                }
+            }
+        }
+    }
+
+    private fun notice(n: Notice) {
+        HeadsetLog.add("hands-free: notice: ${n.text}")
+        notices.removeAll { it.sid == n.sid }
+        notices.addLast(n)
+        lastNoticed = n.sid
+        // nothing under way: say it now; else it waits for the next time the microphone opens
+        if (job == null && !speech.speaking.value && !dictation.state.value.active) launch("notice") { deliverNotices() }
+    }
+
+    private suspend fun deliverNotices() {
+        while (notices.isNotEmpty()) {
+            val n = notices.removeFirst()
+            speech.cue(n.cue)
+            say(n.text)
+        }
+    }
+}

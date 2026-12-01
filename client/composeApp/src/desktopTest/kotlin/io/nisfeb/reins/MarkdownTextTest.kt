@@ -57,7 +57,7 @@ class MarkdownTextTest {
         assertEquals(
             listOf(
                 MdBlock.Paragraph("before"),
-                MdBlock.Code("val x = 1\n  **not bold**"),
+                MdBlock.Code("val x = 1\n  **not bold**", "kotlin"),
                 MdBlock.Paragraph("after"),
             ),
             parseMarkdownBlocks(src),

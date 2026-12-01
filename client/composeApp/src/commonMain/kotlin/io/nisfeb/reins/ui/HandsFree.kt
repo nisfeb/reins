@@ -14,10 +14,11 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /*
  * Hands-free: a conversation by voice, for a headset such as Ray-Ban Meta
- * glasses. A dictated message is sent when the speaker stops, its reply
- * is read aloud, and when the turn is over and the reading done the
- * microphone opens again. Silence ends the loop; a tap on the headset
- * (its play/pause) or the microphone button starts it again.
+ * glasses, run by [VoiceLoop] so it goes on with the screen off. A
+ * dictated message is sent when the speaker stops, its reply is read
+ * aloud, and when the turn is over and the reading done the microphone
+ * opens again. Silence ends the loop; a tap on the headset (its
+ * play/pause) or the microphone button starts it again.
  *
  * Opening a session briefs it: its name, its state, what it needs and
  * the gist of its last reply. A permission request is read out in full
@@ -43,28 +44,6 @@ fun lastTurnEnd(log: List<Pair<Long, SessionEvent>>): Long? {
     return null
 }
 
-/**
- * The turn end hands-free should answer by listening, or null for none
- * now. It answers only a turn that ended after a dictated message, once
- * nothing is waiting to be sent, nothing is asked of the user, nothing is
- * being read and no dictation is under way, and never the same turn end
- * twice ([answered]): silence after the microphone opens ends the loop.
- */
-fun handsFreeListenFor(
-    on: Boolean,
-    log: List<Pair<Long, SessionEvent>>,
-    dictatedTurn: Boolean,
-    waiting: Boolean,
-    asking: Boolean,
-    speaking: Boolean,
-    dictating: Boolean,
-    answered: Long?,
-): Long? {
-    if (!on || !dictatedTurn || waiting || asking || speaking || dictating) return null
-    val end = lastTurnEnd(log) ?: return null
-    return end.takeIf { it != answered }
-}
-
 /** The longest piece of a reply a briefing reads. */
 const val BRIEF_GIST_CHARS = 280
 
@@ -87,11 +66,23 @@ fun gist(text: String, max: Int = BRIEF_GIST_CHARS): String {
 }
 
 /**
- * What a session's briefing says: its name, whether it waits on the user
- * or works or is done, a raised hand's reason, and the gist of its last
- * reply. A permission request's details are said after, by the question.
+ * Whether the newest message the user sent in [log] is [sent], the words
+ * hands-free dictated: a reply is read only to a message spoken, never to
+ * one typed.
  */
-fun sessionBriefing(title: String, state: SessionUiState, summary: SessionSummary?): String {
+fun askedAloud(log: List<Pair<Long, SessionEvent>>, sent: String?): Boolean {
+    if (sent == null) return false
+    val last = log.filter { (it.second as? SessionEvent.Output)?.content is OutputContent.User }.maxByOrNull { it.first } ?: return false
+    return ((last.second as SessionEvent.Output).content as OutputContent.User).text.trim() == sent.trim()
+}
+
+/**
+ * What a session's briefing says: its name, whether it waits on the user
+ * or works or is done, a raised hand's reason, and, when [withLast], the
+ * gist of its last reply. A permission request's details are said after,
+ * by the question.
+ */
+fun sessionBriefing(title: String, state: SessionUiState, summary: SessionSummary?, withLast: Boolean = true): String {
     val parts = mutableListOf(spokenName(title).trimEnd('.') + ".")
     parts += when {
         state.pendingPermission != null -> "Waiting on you."
@@ -105,7 +96,7 @@ fun sessionBriefing(title: String, state: SessionUiState, summary: SessionSummar
     val last = state.log.lastOrNull { ((it.second as? SessionEvent.Output)?.content is OutputContent.Text) }
         ?.let { ((it.second as SessionEvent.Output).content as OutputContent.Text).text }
         ?.let { speechText(it) }?.takeIf { it.isNotBlank() }
-    if (last != null) parts += "Last said: ${gist(last)}"
+    if (withLast && last != null) parts += "Last said: ${gist(last)}"
     return parts.joinToString(" ")
 }
 
@@ -135,14 +126,6 @@ fun permissionAnswer(heard: String): Boolean? {
         else -> null
     }
 }
-
-private val SESSIONS_COMMANDS = setOf(
-    "sessions", "list sessions", "show sessions", "session list", "switch session", "switch sessions",
-    "other sessions", "back to sessions", "go to sessions",
-)
-
-/** A whole dictation that asks for the session list rather than being a message. */
-fun isSessionsCommand(heard: String): Boolean = words(heard).joinToString(" ") in SESSIONS_COMMANDS
 
 private val NUMBERS = listOf("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")
 private val ORDINALS = listOf("", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth")
@@ -219,22 +202,6 @@ suspend fun Speech.sayAndWait(text: String) {
     withTimeoutOrNull(120_000) { speaking.first { !it } }
 }
 
-/** The longest a one-off dictation (a pick, an allow or deny) may run before it is given up. */
-const val HEAR_ONCE_MAX_MS = 20_000L
-
-/**
- * One dictation's words, not into a draft: null when nothing was heard,
- * it failed, or another dictation was already under way.
- */
-suspend fun Dictation.hearOnce(): String? {
-    if (state.value.active) return null
-    var got: String? = null
-    start(onPartial = {}, onFinal = { got = it })
-    if (withTimeoutOrNull(5_000) { state.first { it.active } } == null) return null
-    if (withTimeoutOrNull(HEAR_ONCE_MAX_MS) { state.first { !it.active } } == null) { cancel(); return null }
-    return got
-}
-
 /**
  * The headset's play/pause button (a tap on the glasses' temple), while
  * [on]: each press is one item. Null where the platform has no media
@@ -243,19 +210,28 @@ suspend fun Dictation.hearOnce(): String? {
 @Composable
 expect fun rememberHeadsetTaps(on: Boolean): Flow<Unit>?
 
-/** Keep the screen awake while [on]: the app reads aloud only in the foreground. */
-@Composable
-expect fun KeepScreenOn(on: Boolean)
+/** The hands-free conversation while hands-free is on, else null. */
+val LocalVoiceLoop = androidx.compose.runtime.staticCompositionLocalOf<VoiceLoop?> { null }
 
 /**
- * The last buttons the platform reported (key events and media-session
- * buttons, with the device they came from), shown under Settings > Voice
- * so a headset's buttons can be seen without a debugger.
+ * What the voice and its buttons did (key events, media buttons, the
+ * microphone, the voice), shown under Settings > Voice when the user
+ * turns the log on, so a headset's behaviour can be seen without a
+ * debugger. Off, only problems are kept.
  */
 object HeadsetLog {
     val events = kotlinx.coroutines.flow.MutableStateFlow<List<String>>(emptyList())
     private val start = kotlin.time.TimeSource.Monotonic.markNow()
-    fun add(what: String) {
+    /** Keep the step-by-step lines too, not only problems. */
+    @kotlin.concurrent.Volatile var on = false
+
+    /** A step, kept only while the log is on. */
+    fun add(what: String) { if (on) keep(what) }
+
+    /** Something that went wrong, always kept. */
+    fun problem(what: String) = keep(what)
+
+    private fun keep(what: String) {
         val t = start.elapsedNow().inWholeMilliseconds / 100 / 10.0
         events.value = (listOf("$t $what") + events.value).take(30)
     }

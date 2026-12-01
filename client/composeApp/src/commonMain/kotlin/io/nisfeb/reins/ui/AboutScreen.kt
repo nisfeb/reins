@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -25,6 +26,12 @@ import androidx.compose.ui.unit.dp
 import io.nisfeb.reins.reins.CLIENT_PROTOCOL
 import io.nisfeb.reins.reins.CLIENT_VERSION
 import io.nisfeb.reins.reins.HarnessVersion
+
+/** Something reins ships that is someone else's work, credited under its license. */
+data class Credit(val what: String, val by: String, val license: String, val url: String)
+
+/** The third-party work bundled into this platform's build, shown on the About screen. */
+expect val bundledCredits: List<Credit>
 
 /** Where the source and releases live, offered as the repo link. */
 const val REINS_REPO_URL = "https://github.com/nisfeb/reins"
@@ -74,7 +81,7 @@ fun AboutScreen(
     val body: @Composable (PaddingValues) -> Unit = { pad ->
         val uri = androidx.compose.ui.platform.LocalUriHandler.current
         Column(
-            Modifier.fillMaxSize().padding(pad).padding(16.dp),
+            Modifier.fillMaxSize().padding(pad).verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             ReinsLogo(size = 72.dp)
@@ -99,6 +106,15 @@ fun AboutScreen(
             TextButton(onClick = { runCatching { uri.openUri(REINS_REPO_URL) } }) {
                 Text("Source and releases", color = MaterialTheme.colorScheme.primary)
             }
+            if (bundledCredits.isNotEmpty()) {
+                Spacer(Modifier.height(16.dp))
+                Card(Modifier.fillMaxWidth().widthIn(max = 480.dp), shape = CornerSharp) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                        Text("Credits", style = MaterialTheme.typography.titleMedium)
+                        bundledCredits.forEach { c -> CreditRow(c) { runCatching { uri.openUri(c.url) } } }
+                    }
+                }
+            }
         }
     }
     if (embedded) { body(PaddingValues(0.dp)); return }
@@ -119,5 +135,17 @@ private fun InfoRow(label: String, value: String) {
     ) {
         Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
+private fun CreditRow(c: Credit, open: () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        Text(c.what, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+        Text("${c.by}. ${c.license}.", style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        TextButton(onClick = open, contentPadding = PaddingValues(0.dp)) {
+            Text(c.url, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+        }
     }
 }

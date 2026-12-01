@@ -1,14 +1,21 @@
 package io.nisfeb.reins.ui
 
 import androidx.compose.material3.Typography
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.isSpecified
 import io.nisfeb.reins.urbit.Prefs
 import kotlin.math.roundToInt
 
-/** The session's text size: 80%–180% in 10% steps, kept in [Prefs]. */
+/** A text size: 80%–180% in 10% steps, kept in [Prefs]. */
 object TextScale {
-    private const val KEY = "textScale"
+    /** The conversation's size (a session's log and composer). */
+    const val KEY = "textScale"
+    /** Everything else: lists, menus, settings, top bars. */
+    const val UI_KEY = "uiTextScale"
     private const val MIN = 8
     private const val MAX = 18
 
@@ -20,12 +27,38 @@ object TextScale {
 
     fun label(s: Float): String = "text ${tenths(s) * 10}%"
 
-    fun load(prefs: Prefs): Float = prefs.get(KEY)?.toFloatOrNull()?.let { tenths(it) / 10f } ?: 1.0f
+    /** The size as a percentage, e.g. "120%". */
+    fun percent(s: Float): String = "${tenths(s) * 10}%"
 
-    fun save(prefs: Prefs, s: Float) = prefs.put(KEY, (tenths(s) / 10f).toString())
+    fun load(prefs: Prefs, key: String = KEY): Float = prefs.get(key)?.toFloatOrNull()?.let { tenths(it) / 10f } ?: 1.0f
+
+    fun save(prefs: Prefs, s: Float, key: String = KEY) = prefs.put(key, (tenths(s) / 10f).toString())
 }
 
-private fun TextStyle.scaled(s: Float) = copy(
+/**
+ * This device's text sizes, kept apart from the theme: a theme (synced to
+ * the ship) brings colors only, and these stay as set whichever is chosen.
+ * [ui] sizes the app around the conversation; [conversation] a session's
+ * own text, on its own, so one can grow without the other.
+ */
+class TextSizes(private val prefs: Prefs) {
+    var ui by mutableStateOf(TextScale.load(prefs, TextScale.UI_KEY))
+        private set
+    var conversation by mutableStateOf(TextScale.load(prefs, TextScale.KEY))
+        private set
+
+    /** One step of the interface's size: up (+1), down (-1), or back to 100% (0). */
+    fun stepUi(dir: Int) { ui = TextScale.step(ui, dir); TextScale.save(prefs, ui, TextScale.UI_KEY) }
+
+    /** One step of the conversation's size, as [stepUi]. */
+    fun stepConversation(dir: Int) { conversation = TextScale.step(conversation, dir); TextScale.save(prefs, conversation) }
+}
+
+/** The app's text sizes; null (a bare screen in a test) leaves both at 100%. */
+val LocalTextSizes = staticCompositionLocalOf<TextSizes?> { null }
+
+/** [this] with its size and line height times [s]. */
+fun TextStyle.scaled(s: Float) = copy(
     fontSize = if (fontSize.isSpecified) fontSize * s else fontSize,
     lineHeight = if (lineHeight.isSpecified) lineHeight * s else lineHeight,
 )

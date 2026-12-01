@@ -1,5 +1,7 @@
 package io.nisfeb.reins.ui.theme
 
+import io.nisfeb.reins.ui.scaled
+
 
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
@@ -124,6 +126,8 @@ fun ReinsTheme(
     accentOverride: Color? = null,
     /** A user-made theme; it brings its own light or dark mode. */
     customTheme: CustomTheme? = null,
+    /** The interface's text size, this device's own: no theme changes it. */
+    textScale: Float = 1f,
     content: @Composable () -> Unit,
 ) {
     val dark = effectiveDark(customTheme, darkTheme)
@@ -136,7 +140,7 @@ fun ReinsTheme(
     )
     MaterialTheme(
         colorScheme = effective,
-        typography = TalonTypography,
+        typography = TalonTypography.scaled(textScale),
         // near-square corners on every Material surface (cards, dialogs,
         // text fields, chips), so the app reads less like a chat app
         shapes = TerminalShapes,

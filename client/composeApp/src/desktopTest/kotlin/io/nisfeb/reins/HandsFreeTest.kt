@@ -32,12 +32,13 @@ import io.nisfeb.reins.ui.Speech
 import io.nisfeb.reins.ui.ToolPrompt
 import io.nisfeb.reins.ui.VoiceSettings
 import io.nisfeb.reins.ui.gist
-import io.nisfeb.reins.ui.handsFreeListenFor
-import io.nisfeb.reins.ui.isSessionsCommand
+import io.nisfeb.reins.ui.VoiceCommand
+import io.nisfeb.reins.ui.voiceCommand
 import io.nisfeb.reins.ui.lastTurnEnd
 import io.nisfeb.reins.ui.permissionAnswer
 import io.nisfeb.reins.ui.permissionQuestion
 import io.nisfeb.reins.ui.pickSession
+import io.nisfeb.reins.ui.askedAloud
 import io.nisfeb.reins.ui.sessionBriefing
 import io.nisfeb.reins.ui.sessionsBriefing
 import io.nisfeb.reins.ui.spokenSessions
@@ -99,22 +100,6 @@ class HandsFreeTest {
     }
 
     @Test
-    fun itListensOnceForATurnThatAnsweredADictatedMessage() {
-        val log = listOf(0L to asked("hi"), 1L to said("Hello."), 2L to turnEnd)
-        fun at(on: Boolean = true, dictated: Boolean = true, waiting: Boolean = false, asking: Boolean = false,
-               speaking: Boolean = false, dictating: Boolean = false, answered: Long? = null) =
-            handsFreeListenFor(on, log, dictated, waiting, asking, speaking, dictating, answered)
-        assertEquals(2L, at())
-        assertNull(at(on = false))
-        assertNull(at(dictated = false), "a typed message's turn")
-        assertNull(at(waiting = true))
-        assertNull(at(asking = true), "a permission is answered first")
-        assertNull(at(speaking = true), "the reply is still being read")
-        assertNull(at(dictating = true))
-        assertNull(at(answered = 2L), "never the same turn twice")
-    }
-
-    @Test
     fun permissionAnswersAreClearOrAskedAgain() {
         assertEquals(true, permissionAnswer("Allow."))
         assertEquals(true, permissionAnswer("yes please"))
@@ -141,9 +126,9 @@ class HandsFreeTest {
         assertEquals(1, pickSession("Senses", names))
         assertNull(pickSession("seven", names))
         assertNull(pickSession("something else", names))
-        assertTrue(isSessionsCommand("Sessions."))
-        assertTrue(isSessionsCommand("switch session"))
-        assertFalse(isSessionsCommand("list the sessions that failed yesterday"))
+        assertEquals(VoiceCommand.Sessions, voiceCommand("Sessions."))
+        assertEquals(VoiceCommand.Sessions, voiceCommand("switch session"))
+        assertNull(voiceCommand("list the sessions that failed yesterday"))
     }
 
     @Test
@@ -158,6 +143,10 @@ class HandsFreeTest {
             sessionBriefing("reins", asking, summary("a", "x", needs = "review the plan")))
         val working = SessionUiState(log = listOf(0L to asked("go")), status = "running")
         assertEquals("reins. Working.", sessionBriefing("reins", working, null))
+        assertEquals("reins. Waiting for your next message.", sessionBriefing("reins", state, null, withLast = false))
+        assertTrue(askedAloud(state.log, " go "))
+        assertFalse(askedAloud(state.log, "went"))
+        assertFalse(askedAloud(state.log, null))
 
         val idle = summary("a", "idle one", "/p/idle", active = 3)
         val busy = summary("b", "busy one", "/p/busy", turn = TurnState.Working, active = 2)
@@ -167,259 +156,5 @@ class HandsFreeTest {
         assertEquals("3 live sessions. 1, asks, needs you. 2, busy one, working. 3, idle one, idle. Say a number or a name.",
             sessionsBriefing(spoken))
         assertEquals("No live sessions.", sessionsBriefing(emptyList()))
-    }
-
-    // the session screen
-
-    private var st by mutableStateOf(SessionUiState())
-    private val sent = mutableListOf<String>()
-    private val answers = mutableListOf<Pair<String, Boolean>>()
-    private var backs = 0
-
-    private fun ComposeUiTest.show(speech: Speech, voice: VoiceSettings, dictation: Dictation) {
-        setContent {
-            CompositionLocalProvider(LocalSpeech provides speech, LocalVoiceSettings provides voice,
-                LocalDictation provides dictation) {
-                SessionScreen(title = "reins · voice", state = st, onSend = { sent.add(it) },
-                    onAnswerPermission = { id, allow -> answers.add(id to allow) },
-                    onEnd = {}, onBack = { backs++ })
-            }
-        }
-    }
-
-    private fun arrive(vararg events: SessionEvent) {
-        st = st.copy(log = st.log + events.mapIndexed { i, e -> (st.log.size + i).toLong() to e })
-    }
-
-    private fun handsFree() = VoiceSettings(MemoryPrefs()).apply { handsFree = true }
-
-    @Test
-    fun stoppingTheReadingDoesNotOpenTheMicrophone() = runComposeUiTest {
-        val speech = HeldSpeech()
-        val dictation = TestDictation()
-        val voice = handsFree()
-        st = SessionUiState(log = listOf(0L to asked("old"), 1L to said("Old news."), 2L to turnEnd), status = "running")
-        show(speech, voice, dictation)
-        waitForIdle()
-        assertEquals(1, speech.said.size, "the briefing")
-        onNodeWithText("■ stop reading").performClick()
-        mainClock.advanceTimeBy(2_000)
-        waitForIdle()
-        assertEquals(0, dictation.starts, "a stopped briefing does not listen")
-        // a conversation the user starts: its reply, stopped, does not listen either
-        onNodeWithContentDescription("Dictate").performClick()
-        waitUntil(timeoutMillis = 5_000) { dictation.starts == 1 }
-        dictation.finish("Run the tests.")
-        waitForIdle()
-        arrive(asked("Run the tests."), said("All green."), turnEnd)
-        waitForIdle()
-        assertEquals("All green.", speech.said.last())
-        onNodeWithText("■ stop reading").performClick()
-        mainClock.advanceTimeBy(2_000)
-        waitForIdle()
-        assertEquals(1, dictation.starts, "a stopped reply does not listen")
-    }
-
-    @Test
-    fun openingBriefsThenAConversationRunsUntilSilence() = runComposeUiTest {
-        val speech = HeldSpeech()
-        val dictation = TestDictation()
-        val voice = handsFree()
-        assertEquals(ReadBackMode.Dictated, voice.readBackNow, "hands-free reads dictated replies with read-back off")
-        assertTrue(voice.sendsOnStop)
-        st = SessionUiState(log = listOf(0L to asked("old"), 1L to said("Old news."), 2L to turnEnd), status = "running")
-        show(speech, voice, dictation)
-        waitForIdle()
-        assertEquals(listOf("reins, voice. Waiting for your next message. Last said: Old news."), speech.said)
-        assertEquals(0, dictation.starts, "not while the briefing is said")
-        speech.done()
-        waitUntil(timeoutMillis = 5_000) { dictation.starts == 1 }
-        dictation.finish("Run the tests.")
-        waitForIdle()
-        assertEquals(listOf("Run the tests."), sent, "sent when the speaker stops")
-        arrive(asked("Run the tests."), said("All green."))
-        waitForIdle()
-        assertEquals("All green.", speech.said.last(), "the reply is read, history is not")
-        assertEquals(2, speech.said.size)
-        arrive(turnEnd)
-        mainClock.advanceTimeBy(1_000)
-        waitForIdle()
-        assertEquals(1, dictation.starts, "not while the reply is read")
-        speech.done()
-        waitUntil(timeoutMillis = 5_000) { dictation.starts == 2 }
-        dictation.silence()
-        mainClock.advanceTimeBy(2_000)
-        waitForIdle()
-        assertEquals(2, dictation.starts, "silence ends the loop")
-        assertEquals(listOf("Run the tests."), sent)
-        // a turn the agent starts on its own afterwards is not read
-        arrive(said("Background job finished."), turnEnd)
-        mainClock.advanceTimeBy(2_000)
-        waitForIdle()
-        assertEquals("All green.", speech.said.last(), "only the dictated message's reply is read")
-    }
-
-    @Test
-    fun openingASessionHandsFreeDoesNotReadWhatComesNext() = runComposeUiTest {
-        val speech = HeldSpeech()
-        val dictation = TestDictation()
-        st = SessionUiState(log = listOf(0L to asked("old"), 1L to said("Old news."), 2L to turnEnd), status = "running")
-        show(speech, handsFree(), dictation)
-        waitForIdle()
-        speech.done()
-        waitUntil(timeoutMillis = 5_000) { dictation.starts == 1 }
-        dictation.silence()
-        waitForIdle()
-        arrive(asked("typed on the desktop"), said("A reply to it."), turnEnd)
-        mainClock.advanceTimeBy(2_000)
-        waitForIdle()
-        assertEquals(1, speech.said.size, "the briefing only")
-        assertEquals(1, dictation.starts)
-    }
-
-    @Test
-    fun aWaitingPermissionIsReadOutAndAnsweredByVoice() = runComposeUiTest {
-        val speech = HeldSpeech()
-        val dictation = TestDictation()
-        st = SessionUiState(log = listOf(0L to asked("clean up")), status = "running",
-            pendingPermission = SessionEvent.PermissionRequest("r1", "Bash", """{"command":"rm -r build"}"""))
-        show(speech, handsFree(), dictation)
-        waitForIdle()
-        assertEquals("reins, voice. Waiting on you.", speech.said.single())
-        speech.done()
-        waitUntil(timeoutMillis = 5_000) { speech.said.size == 2 }
-        assertTrue(speech.said[1].endsWith("Say allow or deny."), speech.said[1])
-        assertTrue("rm -r build" in speech.said[1], speech.said[1])
-        speech.done()
-        waitUntil(timeoutMillis = 5_000) { dictation.starts == 1 }
-        dictation.finish("hmm")
-        waitUntil(timeoutMillis = 5_000) { speech.said.size == 3 }
-        assertTrue(speech.said[2].startsWith("I didn't catch that."), "asked once more")
-        speech.done()
-        waitUntil(timeoutMillis = 5_000) { dictation.starts == 2 }
-        dictation.finish("Allow.")
-        waitUntil(timeoutMillis = 5_000) { answers.isNotEmpty() }
-        assertEquals(listOf("r1" to true), answers)
-        assertEquals("Allowed.", speech.said.last())
-        assertEquals(emptyList(), sent, "an answer is never sent as a message")
-    }
-
-    @Test
-    fun twoUnclearAnswersLeaveItToTheScreen() = runComposeUiTest {
-        val speech = HeldSpeech()
-        val dictation = TestDictation()
-        st = SessionUiState(log = listOf(0L to asked("x")), status = "running",
-            pendingPermission = SessionEvent.PermissionRequest("r1", "Bash", """{"command":"ls"}"""))
-        show(speech, handsFree(), dictation)
-        repeat(2) { n ->
-            waitForIdle(); speech.done()
-            waitUntil(timeoutMillis = 5_000) { speech.said.size == n + 2 }
-            speech.done()
-            waitUntil(timeoutMillis = 5_000) { dictation.starts == n + 1 }
-            dictation.finish("maybe")
-        }
-        waitUntil(timeoutMillis = 5_000) { speech.said.last() == "Answer on the screen." }
-        assertEquals(emptyList(), answers)
-    }
-
-    @Test
-    fun sayingSessionsGoesBackToTheList() = runComposeUiTest {
-        val speech = HeldSpeech()
-        val dictation = TestDictation()
-        val voice = handsFree()
-        st = SessionUiState(status = "running")
-        show(speech, voice, dictation)
-        waitForIdle(); speech.done()
-        waitUntil(timeoutMillis = 5_000) { dictation.starts == 1 }
-        dictation.finish("Sessions.")
-        waitForIdle()
-        assertEquals(1, backs)
-        assertTrue(voice.listRequested)
-        assertEquals(emptyList(), sent)
-    }
-
-    @Test
-    fun withHandsFreeOffNothingSpeaksOrListensByItself() = runComposeUiTest {
-        val speech = HeldSpeech()
-        val dictation = TestDictation()
-        val voice = VoiceSettings(MemoryPrefs()).apply { sendOnStop = true }
-        st = SessionUiState(status = "running")
-        show(speech, voice, dictation)
-        waitForIdle()
-        assertEquals(emptyList(), speech.said, "no briefing")
-        onNodeWithContentDescription("Dictate").performClick()
-        dictation.finish("Hi.")
-        arrive(asked("Hi."), said("Hello."), turnEnd)
-        waitForIdle()
-        speech.done()
-        mainClock.advanceTimeBy(2_000)
-        waitForIdle()
-        assertEquals(1, dictation.starts)
-        onNode(hasSetTextAction()).performTextInput("typed")
-        onNodeWithContentDescription("Send").performClick()
-        waitForIdle()
-        assertEquals(listOf("Hi.", "typed"), sent)
-    }
-
-    // the session list
-
-    @Test
-    fun theListIsReadOutAndASessionPickedByVoice() = runComposeUiTest {
-        val speech = HeldSpeech()
-        val dictation = TestDictation()
-        val voice = handsFree()
-        val opened = mutableListOf<SessionSummary>()
-        val a = summary("a", "census", "/p/lattice", active = 3)
-        val b = summary("b", "task parking", "/p/reins", active = 2)
-        setContent {
-            CompositionLocalProvider(LocalSpeech provides speech, LocalVoiceSettings provides voice,
-                LocalDictation provides dictation) {
-                HandsFreeSessionPicker(listOf(a, b), waiting = { it == b }, onOpen = { opened.add(it) })
-            }
-        }
-        waitForIdle()
-        assertEquals(emptyList(), speech.said, "nothing until asked")
-        voice.listRequested = true
-        waitForIdle()
-        assertEquals("2 live sessions. 1, reins, task parking, needs you. 2, lattice, census, idle. Say a number or a name.",
-            speech.said.single())
-        assertFalse(voice.listRequested)
-        speech.done()
-        waitUntil(timeoutMillis = 5_000) { dictation.starts == 1 }
-        dictation.finish("lattice")
-        waitForIdle()
-        assertEquals(listOf(a), opened)
-    }
-
-    @Test
-    fun theListsButtonStartsAndStopsItWithoutAHeadset() = runComposeUiTest {
-        val speech = HeldSpeech()
-        val dictation = TestDictation()
-        val voice = handsFree()
-        val a = summary("a", "census", "/p/lattice", active = 1)
-        setContent {
-            CompositionLocalProvider(LocalSpeech provides speech, LocalVoiceSettings provides voice,
-                LocalDictation provides dictation) {
-                HandsFreeSessionPicker(listOf(a), waiting = { false }, onOpen = {})
-            }
-        }
-        onNodeWithTag("handsFreeList").assertTextContains("Talk", substring = true).performClick()
-        waitForIdle()
-        assertEquals("One live session. 1, lattice, census, idle. Say a number or a name.", speech.said.single())
-        onNodeWithTag("handsFreeList").assertTextContains("Stop").performClick()
-        waitForIdle()
-        assertFalse(speech.speaking.value)
-        onNodeWithTag("handsFreeList").assertTextContains("Talk", substring = true)
-    }
-
-    @Test
-    fun theListsButtonIsHiddenWithHandsFreeOff() = runComposeUiTest {
-        setContent {
-            CompositionLocalProvider(LocalSpeech provides HeldSpeech(), LocalVoiceSettings provides VoiceSettings(MemoryPrefs()),
-                LocalDictation provides TestDictation()) {
-                HandsFreeSessionPicker(emptyList(), waiting = { false }, onOpen = {})
-            }
-        }
-        onNodeWithTag("handsFreeList").assertDoesNotExist()
     }
 }

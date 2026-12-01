@@ -12,6 +12,9 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- hands-free: a Bluetooth headset's microphone for dictation -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <!-- hands-free with the screen off: VoiceService keeps the microphone and the CPU -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <!-- Android 11+: lets the app see the system's speech recognizer -->
     <queries>
@@ -61,6 +64,10 @@
             android:name=".SessionsService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+        <service
+            android:name=".VoiceService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
     </application>
 
 </manifest>

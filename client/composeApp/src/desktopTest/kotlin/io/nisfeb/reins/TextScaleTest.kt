@@ -16,6 +16,15 @@ import androidx.compose.ui.test.performClick
 import io.nisfeb.reins.reins.SessionUiState
 import io.nisfeb.reins.ui.SessionScreen
 import io.nisfeb.reins.ui.TextScale
+import io.nisfeb.reins.ui.TextSizes
+import io.nisfeb.reins.ui.TextSizeSettings
+import io.nisfeb.reins.ui.theme.CustomTheme
+import io.nisfeb.reins.ui.theme.ReinsTheme
+import io.nisfeb.reins.ui.theme.TalonTypography
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.assertTextEquals
 import io.nisfeb.reins.urbit.MemoryPrefs
 import org.junit.Rule
 import org.junit.Test
@@ -75,5 +84,43 @@ class TextScaleTest {
         onNodeWithText("text 110%").assertIsDisplayed()
         mainClock.advanceTimeBy(2000)
         onNodeWithText("text 110%").assertDoesNotExist()
+    }
+
+    @Test
+    fun theInterfaceAndTheConversationAreSizedApart() {
+        val prefs = MemoryPrefs()
+        val sizes = TextSizes(prefs)
+        sizes.stepUi(+1); sizes.stepUi(+1)
+        sizes.stepConversation(-1)
+        assertEquals(1.2f, sizes.ui)
+        assertEquals(0.9f, sizes.conversation)
+        val again = TextSizes(prefs)
+        assertEquals(1.2f, again.ui, "kept on the device")
+        assertEquals(0.9f, again.conversation)
+        again.stepUi(0)
+        assertEquals(1.0f, again.ui)
+        assertEquals(0.9f, again.conversation, "a reset of one leaves the other")
+    }
+
+    @Test
+    fun theSettingsStepEachSizeAndTheThemeKeepsItsColors() = runComposeUiTest {
+        val sizes = TextSizes(MemoryPrefs())
+        val theme = CustomTheme.blank(dark = true, id = "t").copy(primary = "#123456")
+        var seen: Pair<Float, Color>? = null
+        setContent {
+            ReinsTheme(customTheme = theme, textScale = sizes.ui) {
+                val t = MaterialTheme.typography.bodyMedium.fontSize.value / TalonTypography.bodyMedium.fontSize.value
+                seen = t to MaterialTheme.colorScheme.primary
+                TextSizeSettings(sizes)
+            }
+        }
+        onNodeWithContentDescription("Interface text larger").performClick()
+        onNodeWithContentDescription("Interface text larger").performClick()
+        onNodeWithContentDescription("Conversation text smaller").performClick()
+        waitForIdle()
+        onNodeWithContentDescription("Interface text size").assertTextEquals("120%")
+        onNodeWithContentDescription("Conversation text size").assertTextEquals("90%")
+        assertEquals(1.2f, seen!!.first, 0.001f)
+        assertEquals(Color(0xFF123456), seen!!.second, "the theme's colors are untouched")
     }
 }

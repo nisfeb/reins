@@ -54,6 +54,12 @@ class VoiceTextTest {
         assertEquals("x y z.", say("XYZ."))
     }
 
+    @Test fun spelledWordsAreReported() {
+        val spelled = mutableListOf<String>()
+        voiceText("open nisfeb and XYZ", spelled = { spelled.add(it) }) { it in dict }
+        assertEquals(listOf("nisfeb"), spelled, "an initialism is spelled on purpose, not reported")
+    }
+
     @Test fun nothingIsDropped() {
         val heard = say("Run `npm ci` in reins-voice, then check PR #42's status at 9:30.")
         for (w in listOf("n p m", "c i", "r e i n s", "voice", "number", "forty two", "nine", "thirty")) {
