@@ -772,7 +772,13 @@ fun SessionScreen(
                     val modelPick: ((String) -> Unit)? = if (shell) null else ::pickModel
                     // read replies aloud, for this session and for now; the standing choice is in Settings
                     val onReading: ((Boolean) -> Unit)? = if (speech != null && !shell) { on -> readOverride = on } else null
-                    if (narrow) SessionMenu(state.model ?: "default", modelPick, state.mode, onSetMode, onResume, onEnd,
+                    // the mode as last reported, else as the session started; the
+                    // chip is always offered where the agent has modes, so a session
+                    // whose report is out of view (or never came) can still be switched
+                    val modeNow = state.mode ?: summary?.mode?.ifBlank { null }
+                    val modeSwitch: ((String) -> Unit)? =
+                        if (!shell && (summary?.agentId?.ifBlank { null } ?: "claude-code") in MODE_AGENTS) onSetMode else null
+                    if (narrow) SessionMenu(state.model ?: "default", modelPick, modeNow, modeSwitch, onResume, onEnd,
                         reading, onReading)
                     else {
                         onReading?.let { set ->
@@ -780,7 +786,7 @@ fun SessionScreen(
                                 tint = if (reading) TermAccent else TermDim, onClick = { set(!reading) })
                         }
                         modelPick?.let { ModelChip(state.model ?: "default", it) }
-                        state.mode?.let { ModeChip(it, onSetMode) }
+                        modeSwitch?.let { ModeChip(modeNow, it) }
                         onResume?.let { TextButton(onClick = it) { Text("Resume") } }
                         TextButton(onClick = onEnd) { Text("End") }
                     }
@@ -2127,19 +2133,23 @@ private fun DimLine(text: String) {
     Text(LocalSearchMark.current.mark(AnnotatedString(text)), color = TermDim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.fillMaxWidth())
 }
 
+/** The agents whose sessions take a permission mode switch. */
+private val MODE_AGENTS = setOf("claude-code", "antigravity")
+
 /**
- * The session's permission mode as a top-bar chip. Shown only once the agent
- * has reported a mode (Claude Code does; other agents never do). Tapping it
- * opens the four modes; the chip follows what the agent reports back.
+ * The session's permission mode as a top-bar chip, offered for every
+ * session of an agent with modes. [mode] is the last reported one, null
+ * when none is in view (it then reads "Mode"). Tapping it opens the four
+ * modes; the chip follows what the agent reports back.
  */
 @Composable
-private fun ModeChip(mode: String, onSetMode: (String) -> Unit) {
+private fun ModeChip(mode: String?, onSetMode: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
         TextButton(
             onClick = { open = true },
             modifier = Modifier.semantics { contentDescription = "Permission mode" },
-        ) { Text(modeLabel(mode)) }
+        ) { Text(mode?.let(::modeLabel) ?: "Mode") }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             PERMISSION_MODES.forEach { (value, label) ->
                 DropdownMenuItem(
@@ -2157,7 +2167,7 @@ private fun ModeChip(mode: String, onSetMode: (String) -> Unit) {
  * and End.
  */
 @Composable
-private fun SessionMenu(model: String, onPickModel: ((String) -> Unit)?, mode: String?, onSetMode: (String) -> Unit,
+private fun SessionMenu(model: String, onPickModel: ((String) -> Unit)?, mode: String?, onSetMode: ((String) -> Unit)?,
                         onResume: (() -> Unit)?, onEnd: () -> Unit,
                         reading: Boolean = false, onReading: ((Boolean) -> Unit)? = null) {
     var open by remember { mutableStateOf<String?>(null) }   // "menu", "model" or "mode"
@@ -2167,7 +2177,7 @@ private fun SessionMenu(model: String, onPickModel: ((String) -> Unit)?, mode: S
         }
         DropdownMenu(expanded = open == "menu", onDismissRequest = { open = null }) {
             if (onPickModel != null) DropdownMenuItem(text = { Text("Model: ${modelLabel(model)}") }, onClick = { open = "model" })
-            if (mode != null) DropdownMenuItem(text = { Text("Mode: ${modeLabel(mode)}") }, onClick = { open = "mode" })
+            if (onSetMode != null) DropdownMenuItem(text = { Text("Mode: ${mode?.let(::modeLabel) ?: "unknown"}") }, onClick = { open = "mode" })
             onReading?.let { set ->
                 DropdownMenuItem(text = { Text("Read replies aloud: ${if (reading) "on" else "off"}") },
                     onClick = { open = null; set(!reading) })
@@ -2182,7 +2192,7 @@ private fun SessionMenu(model: String, onPickModel: ((String) -> Unit)?, mode: S
         }
         DropdownMenu(expanded = open == "mode", onDismissRequest = { open = null }) {
             PERMISSION_MODES.forEach { (value, label) ->
-                DropdownMenuItem(text = { Text(label) }, onClick = { open = null; if (value != mode) onSetMode(value) })
+                DropdownMenuItem(text = { Text(label) }, onClick = { open = null; if (value != mode) onSetMode?.invoke(value) })
             }
         }
     }

@@ -130,13 +130,14 @@ class ModeToggleTest {
     }
 
     @Test
-    fun chipHiddenWithoutModeAndMenuSetsMode() = runComposeUiTest {
+    fun chipShownBeforeAnyModeAndMenuSetsMode() = runComposeUiTest {
         var state by androidx.compose.runtime.mutableStateOf(SessionUiState())
         val chosen = mutableListOf<String>()
         setContent {
             SessionScreen("t", state, {}, { _, _ -> }, {}, {}, onSetMode = { chosen.add(it) })
         }
-        onNodeWithContentDescription("Permission mode").assertDoesNotExist()
+        // no mode reported yet: the chip still shows, so the mode can be set
+        onNodeWithText("Mode").assertExists()
         state = SessionUiState(
             log = listOf(0L to SessionEvent.Output(OutputContent.Mode("default"))),
             mode = "default",
@@ -146,6 +147,33 @@ class ModeToggleTest {
         onNodeWithContentDescription("Permission mode").performClick()
         onNodeWithText("Accept edits").performClick()
         assertEquals(listOf("acceptEdits"), chosen)
+    }
+
+    private fun summary(agent: String, mode: String = "") =
+        io.nisfeb.reins.reins.SessionSummary(sid, "~bus", agent, "/tmp", "running", 0, mode = mode)
+
+    @Test
+    fun antigravitySessionWithNoReportedModeCanBeMadeAuto() = runComposeUiTest {
+        val chosen = mutableListOf<String>()
+        setContent {
+            SessionScreen("t", SessionUiState(), {}, { _, _ -> }, {}, {},
+                onSetMode = { chosen.add(it) }, summary = summary("antigravity"))
+        }
+        onNodeWithContentDescription("Permission mode").performClick()
+        onNodeWithText("Auto").performClick()
+        assertEquals(listOf("auto"), chosen)
+    }
+
+    @Test
+    fun chipReadsTheListedModeAndHidesForAgentsWithoutModes() = runComposeUiTest {
+        var s by androidx.compose.runtime.mutableStateOf(summary("antigravity", "default"))
+        setContent {
+            SessionScreen("t", SessionUiState(), {}, { _, _ -> }, {}, {}, onSetMode = {}, summary = s)
+        }
+        onNodeWithText("Manual").assertExists()
+        s = summary("codex")
+        waitForIdle()
+        onNodeWithContentDescription("Permission mode").assertDoesNotExist()
     }
 
     private val dispatch = Dispatch(
