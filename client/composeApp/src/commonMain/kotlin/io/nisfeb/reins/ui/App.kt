@@ -1008,7 +1008,10 @@ private fun LoggedIn(
             // grouped by the real login where the machine reports it, so an id
             // mapped to different logins on two machines can't mix their limits
             loginOf = { h, a -> claudeLogins(inventoryByShip[h])?.get(a)?.ifBlank { null } },
-        )
+        ) + listOfNotNull(io.nisfeb.reins.reins.antigravityEntry(hosts, { h ->
+            // a machine runs Antigravity when its inventory lists the agent
+            inventoryByShip[h]?.firstOrNull { it.id == "antigravity" }?.meta
+        }))
         AccountsScreen(
             accounts = entries,
             nowSec = System.currentTimeMillis() / 1000,

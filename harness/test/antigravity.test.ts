@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { AntigravityDriver } from '../src/drivers/antigravity.js';
+import { AntigravityDriver, parseAgyUsage, type Run } from '../src/drivers/antigravity.js';
 import { findBin } from '../src/config.js';
 import { waitFor } from './wait.js';
 
@@ -92,4 +92,81 @@ test('the binary is found on PATH, else in the places given', () => {
   assert.equal(findBin('node', [], process.execPath.replace(/\/node$/, '')), process.execPath);
   assert.equal(findBin('no-such-bin-here', ['/nope', process.execPath], '/nowhere'), process.execPath);
   assert.equal(findBin('no-such-bin-here', [], '/nowhere'), '');
+});
+
+const USAGE = JSON.stringify({ type: 'result', num_turns: 0, command: { name: 'usage', data: { groups: [
+  { name: 'Gemini Models', buckets: [
+    { id: 'gemini-weekly', window: 'weekly', remaining_fraction: 0.97, reset_time: '2026-12-08T12:36:42Z' },
+    { id: 'gemini-5h', window: '5h', remaining_fraction: 0.1, reset_time: '2026-12-01T17:00:00Z' }] },
+  { name: 'Claude and GPT models', buckets: [
+    { id: '3p-weekly', window: 'weekly', remaining_fraction: 1, reset_time: '1970-01-01T00:00:00Z' },
+    { id: '3p-5h', window: '5h', remaining_fraction: 0, reset_time: '2026-12-01T15:00:00Z' }] }] } } });
+
+test('/usage output becomes windows: percent used, reset time, status', () => {
+  const r = parseAgyUsage(USAGE, '', 1_700_000_000_000);
+  assert.equal(r.kind, 'usage');
+  if (r.kind !== 'usage') return;
+  assert.equal(r.usage.at, 1_700_000_000);
+  assert.deepEqual(r.usage.windows.map(w => [w.window, w.group, w.kind, w.util, w.status]), [
+    ['gemini-weekly', 'Gemini Models', 'weekly', 3, 'allowed'],
+    ['gemini-5h', 'Gemini Models', '5h', 90, 'allowed-warning'],
+    ['3p-weekly', 'Claude and GPT models', 'weekly', 0, 'allowed'],
+    ['3p-5h', 'Claude and GPT models', '5h', 100, 'rejected'],
+  ]);
+  assert.equal(r.usage.windows[0].resets, Date.parse('2026-12-08T12:36:42Z') / 1000);
+  assert.equal(r.usage.windows[2].resets, 0, 'an untouched window has no reset');
+});
+
+test('/usage output: signed out, a model turn, or junk', () => {
+  assert.equal(parseAgyUsage('', 'Error: not signed in. Run agy --login').kind, 'signed-out');
+  assert.equal(parseAgyUsage(JSON.stringify({ num_turns: 1, response: 'Usage is...' })).kind, 'not-a-command');
+  const f = parseAgyUsage('', 'spawn agy ENOENT');
+  assert.equal(f.kind, 'failed');
+  assert.equal(parseAgyUsage('').kind, 'failed');
+});
+
+test('the quota rides the agent meta; a model answer turns the checks off', async () => {
+  let out = USAGE; let calls = 0; let args: string[] = [];
+  const runner: Run = async (_b, a) => { calls++; args = a; return { stdout: out, stderr: '' }; };
+  const d = new AntigravityDriver('agy', ['acp'], runner);
+  assert.deepEqual(JSON.parse((await d.discover())[0].meta!), {}, 'nothing known yet');
+  assert.equal(await d.refreshUsage(), true);
+  assert.deepEqual(args, ['-p', '/usage', '--output-format', 'json']);
+  const meta = JSON.parse((await d.discover())[0].meta!);
+  assert.equal(meta.signedIn, true);
+  assert.equal(meta.usage.windows.length, 4);
+  out = ''; const err = console.error; console.error = () => {};
+  try {
+    const signedOut: Run = async () => { calls++; return { stdout: '', stderr: 'please sign in' }; };
+    (d as any).runner = signedOut;
+    assert.equal(await d.refreshUsage(), true);
+    assert.deepEqual(JSON.parse((await d.discover())[0].meta!), { signedIn: false });
+    (d as any).runner = async () => { calls++; return { stdout: JSON.stringify({ num_turns: 1, response: 'hi' }), stderr: '' }; };
+    await d.refreshUsage();
+    const n = calls;
+    assert.equal(await d.refreshUsage(), false);
+    assert.equal(calls, n, 'never asked again');
+  } finally { console.error = err; }
+});
+
+test('two refreshes at once ask once', async () => {
+  let calls = 0;
+  const d = new AntigravityDriver('agy', ['acp'], async () => { calls++; await new Promise(r => setTimeout(r, 20)); return { stdout: USAGE, stderr: '' }; });
+  await Promise.all([d.refreshUsage(), d.refreshUsage()]);
+  assert.equal(calls, 1);
+});
+
+test('a turn ending asks for the quota soon after, and says it changed', async () => {
+  let calls = 0; let changed = 0;
+  process.env.FAKE_RICH = '1';
+  const d = new AntigravityDriver(process.execPath, [fake], async () => { calls++; return { stdout: USAGE, stderr: '' }; });
+  d.refreshDelayMs = 10;
+  d.onChange = () => { changed++; };
+  const s = d.start(sid, 'antigravity', '/tmp', '{}');
+  queueMicrotask(() => { delete process.env.FAKE_RICH; });
+  try {
+    s.send('hi');
+    await waitFor(() => changed >= 1, 10_000, 'refreshed after the turn');
+    assert.equal(calls, 1);
+  } finally { s.kill(); }
 });

@@ -74,7 +74,7 @@ fun resetsIn(resets: Long, nowSec: Long): String {
 
 /**
  * The Accounts section: one card per Claude account the cluster's machines
- * advertise. A Claude account's rate limits are account-global, so the card
+ * advertise, and one for Antigravity where a machine runs it. A Claude account's rate limits are account-global, so the card
  * shows them once (a status chip plus each window), then a compact per-machine
  * line for login state (each box has its own credential store). [nowSec] is used
  * to phrase a rate-limit's reset time. [embedded] drops the top bar so the
@@ -135,7 +135,10 @@ private fun AccountStatusCard(
                 Text("as of ${io.nisfeb.reins.reins.localTime(entry.at)}, its last report", style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
             // the per-machine login line: each box keeps its own credentials
-            entry.machines.forEach { m -> MachineLoginRow(m.host, m.loggedOut, m.account, entry.id, onLogin) }
+            entry.machines.forEach { m ->
+                if (entry.signInHint != null) MachineSignInRow(m.host, m.loggedOut, entry.signInHint)
+                else MachineLoginRow(m.host, m.loggedOut, m.account, entry.id, onLogin)
+            }
         }
     }
 }
@@ -173,6 +176,25 @@ private fun MachineLoginRow(
     )
 }
 
+/**
+ * One machine's sign-in line for an agent whose CLI keeps its own login
+ * (Antigravity): its state, and when signed out, how to sign in there.
+ * Unknown (not checked yet) reads as signed in, like a Claude login.
+ */
+@Composable
+private fun MachineSignInRow(host: String, signedOut: Boolean, hint: String) {
+    Column(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(shortShip(host), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+            if (signedOut) Text("Signed out", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+            else Text("Signed in ✓", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+        }
+        if (signedOut) Text("To sign in, $hint", style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
 /** One rate-limit window: its label, used %, a progress bar and when it resets. */
 @Composable
 private fun WindowRow(w: UsageWindow, nowSec: Long) {
@@ -191,7 +213,12 @@ private fun WindowRow(w: UsageWindow, nowSec: Long) {
             progress = { (w.util.coerceIn(0, 100)) / 100f },
             modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp), color = color,
         )
-        Text(if (w.hasReset(nowSec)) "reset since its last report" else resetsIn(w.resets, nowSec), style = MaterialTheme.typography.labelSmall,
+        Text(when {
+                // a window with no reset has not started: nothing used in it yet
+                w.resets <= 0 -> "not started"
+                w.hasReset(nowSec) -> "reset since its last report"
+                else -> resetsIn(w.resets, nowSec)
+            }, style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

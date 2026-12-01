@@ -88,12 +88,15 @@ if (cfg.hermes.enabled) {
   setInterval(() => void refreshSpend(), 5 * 60_000).unref();
 }
 // Antigravity: listed where its CLI is installed (or configured), unless turned off
+let antigravity: import('./drivers/antigravity.js').AntigravityDriver | null = null;
 if (cfg.antigravity.enabled !== false) {
   const { findBin } = await import('./config.js');
   const bin = cfg.antigravity.bin || findBin('agy', [join(homedir(), '.local', 'bin', 'agy')]);
   if (bin) {
     const { AntigravityDriver } = await import('./drivers/antigravity.js');
-    drivers.push(new AntigravityDriver(bin));
+    antigravity = new AntigravityDriver(bin);
+    antigravity.onChange = () => harness.inventoryChanged();
+    drivers.push(antigravity);
   } else if (cfg.antigravity.enabled === true) console.error('antigravity: agy not found; set antigravity.bin in harness.json');
 }
 if (caps) caps.onChange = () => harness.inventoryChanged();
@@ -102,6 +105,8 @@ changes.gitStartOf = of => harness.gitStartOf(of);
 // start path (the CLI takes a moment), then every 10 min and after a login
 const refreshLogins = async () => {
   if (claude && await claude.refreshLogins().catch(() => false)) harness.inventoryChanged();
+  // Antigravity's quota and sign-in, on the same beat (a turn also asks)
+  if (antigravity && await antigravity.refreshUsage().catch(() => false)) harness.inventoryChanged();
 };
 harness.onLogin = () => void refreshLogins();
 // each project host's mount, asked after every minute: a change shows in the app

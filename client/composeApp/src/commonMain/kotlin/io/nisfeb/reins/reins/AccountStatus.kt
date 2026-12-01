@@ -74,6 +74,12 @@ data class AccountEntry(
     val machines: List<AccountMachine>,
     /** When [windows] were reported (unix seconds), 0 when none were. */
     val at: Long = 0,
+    /**
+     * How to sign a machine in, for an agent reins can't log in itself (its
+     * CLI keeps its own login): shown in place of the setup-token action.
+     * null for a Claude account.
+     */
+    val signInHint: String? = null,
 )
 
 /**
@@ -119,4 +125,65 @@ fun accountEntries(
             .sortedWith(compareBy({ it.host }, { it.account }))
         AccountEntry(key, windows, rateState, machines, best?.at ?: 0)
     }
+}
+
+/** The Antigravity card's title: its CLI can't say which Google login it holds. */
+const val ANTIGRAVITY_ACCOUNT = "Antigravity (Gemini)"
+
+/**
+ * One Antigravity quota window's label: agy's model group without its
+ * " Models" tail ("Gemini", "Claude and GPT"), then the window's length in
+ * the words the Claude cards use.
+ */
+fun antigravityWindowLabel(group: String, kind: String): String {
+    val g = group.replace(Regex("\\s+models$", RegexOption.IGNORE_CASE), "").trim()
+    val k = when (kind) {
+        "5h" -> "Session (5h)"
+        "weekly" -> "Weekly (7d)"
+        else -> kind
+    }
+    return listOf(g, k).filter { it.isNotBlank() }.joinToString(" · ")
+}
+
+/**
+ * The cluster's one Antigravity card, from each machine's antigravity agent
+ * meta (`{"signedIn":bool,"usage":{"at":s,"windows":[...]}}`, the harness
+ * asks agy's own /usage). [metaOf] gives a host's meta, null where the
+ * machine lists no Antigravity agent. Its quota belongs to the Google login,
+ * so the newest report stands for all; each machine keeps its own sign-in.
+ * null when no machine runs Antigravity.
+ */
+fun antigravityEntry(hosts: List<String>, metaOf: (String) -> String?, nowSec: Long = nowSeconds()): AccountEntry? {
+    val machines = mutableListOf<AccountMachine>()
+    var best: AccountUsage? = null
+    hosts.distinct().forEach { host ->
+        val meta = metaOf(host) ?: return@forEach
+        val o = runCatching { kotlinx.serialization.json.Json.parseToJsonElement(meta) as? kotlinx.serialization.json.JsonObject }.getOrNull()
+        val signedIn = (o?.get("signedIn") as? kotlinx.serialization.json.JsonPrimitive)?.content
+        machines += AccountMachine(host, signedIn == "false", "antigravity")
+        val u = o?.get("usage") as? kotlinx.serialization.json.JsonObject ?: return@forEach
+        fun kotlinx.serialization.json.JsonObject.str(k: String) = (get(k) as? kotlinx.serialization.json.JsonPrimitive)?.content
+        val at = u.str("at")?.toLongOrNull() ?: 0
+        val windows = (u["windows"] as? kotlinx.serialization.json.JsonArray).orEmpty().mapNotNull { w ->
+            val wo = w as? kotlinx.serialization.json.JsonObject ?: return@mapNotNull null
+            UsageWindow(
+                window = antigravityWindowLabel(wo.str("group").orEmpty(), wo.str("kind").orEmpty()),
+                util = wo.str("util")?.toDoubleOrNull()?.toLong() ?: return@mapNotNull null,
+                resets = wo.str("resets")?.toLongOrNull() ?: 0,
+                status = wo.str("status") ?: "allowed",
+            )
+        }
+        if (best == null || at > best!!.at) best = AccountUsage("antigravity", windows, at)
+    }
+    if (machines.isEmpty()) return null
+    val windows = best?.windows.orEmpty().map { it.asOf(nowSec) }
+    val rejected = windows.firstOrNull { it.status == "rejected" }
+    return AccountEntry(
+        id = ANTIGRAVITY_ACCOUNT,
+        windows = windows,
+        rateState = if (rejected != null) AccountState.RateLimited(rejected.resets.takeIf { it > 0 }) else AccountState.OK,
+        machines = machines.sortedBy { it.host },
+        at = best?.at ?: 0,
+        signInHint = "run  agy acp --login  on it once",
+    )
 }
