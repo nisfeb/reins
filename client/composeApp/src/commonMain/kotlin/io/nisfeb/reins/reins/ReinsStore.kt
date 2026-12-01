@@ -1909,6 +1909,16 @@ class ReinsStore(
                     // the ship decides whether the label becomes the title (a
                     // session named by hand keeps its name): ask it
                     is OutputContent.Label -> if (live) refreshSessions()
+                    // the harness's own lines, not the agent's: a turn marked
+                    // working or unknown (a quiet turn waiting on a prompt is
+                    // marked unknown), the echo of a message sent, a prompt
+                    // queued behind the turn, spend and the command list.
+                    // None of them means the prompt was answered
+                    is OutputContent.Turn ->
+                        if (c.working == false) next = next.copy(pendingPermission = null)
+                    is OutputContent.User, is OutputContent.Spend, is OutputContent.Commands -> {}
+                    is OutputContent.Note ->
+                        if (!c.text.startsWith("queued:")) next = next.copy(pendingPermission = null)
                     // any other output means the agent proceeded past any prompt
                     // it was blocked on (answered here, elsewhere, or auto-
                     // allowed), so a lingering request is resolved. The agent

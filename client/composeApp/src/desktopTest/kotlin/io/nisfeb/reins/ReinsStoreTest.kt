@@ -948,6 +948,30 @@ class ReinsStoreTest {
     }
 
     @Test
+    fun harnessLinesLeaveTheOpenPermissionPrompt() = runTest {
+        val feed = FakeFeed()
+        val store = newStore(feed)
+        store.openExisting(sid)
+        advanceUntilIdle()
+        feed.feed.emit(SessionUpdate(sid, 0, SessionEvent.PermissionRequest("perm-1", "Edit", "{}")))
+        // a quiet turn marked unknown, a board nudge echoed and queued: the
+        // agent is still waiting, so the prompt stays (an Antigravity task
+        // session lost its card this way)
+        feed.feed.emit(SessionUpdate(sid, 1, SessionEvent.Output(OutputContent.Turn(null))))
+        feed.feed.emit(SessionUpdate(sid, 2, SessionEvent.Output(OutputContent.User("status check"))))
+        feed.feed.emit(SessionUpdate(sid, 3, SessionEvent.Output(OutputContent.Turn(true))))
+        feed.feed.emit(SessionUpdate(sid, 4, SessionEvent.Output(OutputContent.Note("queued: sent when the running turn ends"))))
+        feed.feed.emit(SessionUpdate(sid, 5, SessionEvent.Output(OutputContent.Mode("auto"))))
+        advanceUntilIdle()
+        assertEquals("perm-1", store.sessions.value[sid]!!.pendingPermission?.reqId)
+        // the agent going on clears it
+        feed.feed.emit(SessionUpdate(sid, 6, SessionEvent.Output(OutputContent.Text("done"))))
+        advanceUntilIdle()
+        assertNull(store.sessions.value[sid]!!.pendingPermission)
+        store.dispose()
+    }
+
+    @Test
     fun aRestartClearsTheOpenPermissionPrompt() = runTest {
         val feed = FakeFeed()
         val store = newStore(feed)
