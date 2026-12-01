@@ -178,7 +178,9 @@ class ClaudeCodeSession implements DriverSession {
       // a stored setup-token for this account logs the SDK in headlessly; the
       // token is a secret, so it rides the env and is never logged or echoed
       const oauthToken = this.tokenLookup(account.id);
-      const mode = this.pendingMode ?? (isMode(opts.permissionMode) ? opts.permissionMode : 'default');
+      // a start that names no mode (a task-board task, an older client) runs
+      // in auto: nothing starts in manual unless asked for
+      const mode = this.pendingMode ?? (isMode(opts.permissionMode) ? opts.permissionMode : 'auto');
       this.pendingMode = null;
       const model = this.pendingModel ?? (isModel(opts.model) ? opts.model : null);
       this.pendingModel = null;

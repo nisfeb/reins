@@ -277,7 +277,7 @@ fun NewSessionScreen(
                 if (useHermes) confirm = spend
                 else if (useGemini) {
                     onProjectUsed(p.name)
-                    val m2 = mode.takeIf { it in GEMINI_MODES } ?: "default"
+                    val m2 = mode.takeIf { it in GEMINI_MODES } ?: DEFAULT_PERMISSION_MODE
                     onStart(m.ship, ANTIGRAVITY, m.path, startOpts(null, p.name, geminiModel.takeIf { it != "default" }, null, m2))
                 }
                 else if (useShell) { onProjectUsed(p.name); onStart(m.ship, "shell", m.path, startOpts(null, p.name, null, null, shell = true)) }

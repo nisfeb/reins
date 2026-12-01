@@ -18,7 +18,7 @@ rl.on('line', async line => {
     if (process.env.FAKE_AUTH === '1') return out({ jsonrpc: '2.0', id: m.id, error: { code: -32000, message: 'Authentication required' } });
     // a rich agent (Antigravity's shape): modes and a model option
     if (rich) return out({ jsonrpc: '2.0', id: m.id, result: { sessionId: 's1',
-      modes: { currentModeId: 'default', availableModes: [{ id: 'default', name: 'Default' }, { id: 'plan', name: 'Plan' }, { id: 'accept-edits', name: 'Accept edits' }] },
+      modes: { currentModeId: 'default', availableModes: [{ id: 'default', name: 'Default' }, { id: 'plan', name: 'Plan' }, { id: 'accept-edits', name: 'Accept edits' }, ...(process.env.FAKE_AUTO ? [{ id: 'auto', name: 'Auto' }] : [])] },
       configOptions: [{ id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'gemini-4-neon-medium',
         options: [{ value: 'gemini-4-neon-medium', name: 'Neon' }, { value: 'gemini-4-neon-high', name: 'Neon high' }] }] } });
     return out({ jsonrpc: '2.0', id: m.id, result: { sessionId: 's1' } });

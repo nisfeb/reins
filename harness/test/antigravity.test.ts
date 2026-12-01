@@ -81,6 +81,21 @@ test('a mode switch maps reins modes to the agent\'s, and refuses one it lacks',
   } finally { s.kill(); }
 });
 
+test('a start that names no mode runs in auto where the agent has it; manual only when asked', async () => {
+  // one at a time: each start's env lasts only until its child spawns
+  const a = start({}, { FAKE_RICH: '1', FAKE_AUTO: '1' });
+  await new Promise(r => setTimeout(r, 50));
+  const m = start({ permissionMode: 'default' }, { FAKE_RICH: '1', FAKE_AUTO: '1' });
+  await new Promise(r => setTimeout(r, 50));
+  const none = start({}, { FAKE_RICH: '1' });
+  try {
+    await waitFor(() => outs(a.ev).some(x => x.mode === 'auto'), 10_000, 'auto');
+    await waitFor(() => outs(m.ev).some(x => x.mode === 'default'), 10_000, 'manual');
+    // an agent without auto keeps its own mode
+    await waitFor(() => outs(none.ev).some(x => x.mode === 'default'), 10_000, 'its own');
+  } finally { a.s.kill(); m.s.kill(); none.s.kill(); }
+});
+
 test('not signed in fails the start with how to sign in', async () => {
   const { s, ev } = start({}, { FAKE_RICH: '1', FAKE_AUTH: '1' });
   await waitFor(() => ev.some(([k, e]) => k === 'status' && e.status === 'failed'), 10_000, 'failed');

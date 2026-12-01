@@ -199,15 +199,18 @@ test('permissionMode from opts reaches the query and is reported', async () => {
   s.kill();
 });
 
-test('permissionMode defaults to default; never bypass', async () => {
+test('permissionMode defaults to auto; manual only when asked; never bypass', async () => {
   const seen: any[] = [];
   const a = new ClaudeCodeDriver(accounts, modeQuery(seen, []) as any).start(sid, 'claude-code', '/tmp', '{}');
   const b = new ClaudeCodeDriver(accounts, modeQuery(seen, []) as any)
     .start(sid, 'claude-code', '/tmp', JSON.stringify({ permissionMode: 'bypassPermissions' }));
+  const c = new ClaudeCodeDriver(accounts, modeQuery(seen, []) as any)
+    .start(sid, 'claude-code', '/tmp', JSON.stringify({ permissionMode: 'default' }));
   await sleep(20);
-  assert.equal(seen[0].permissionMode, 'default');
-  assert.equal(seen[1].permissionMode, 'default');
-  a.kill(); b.kill();
+  assert.equal(seen[0].permissionMode, 'auto');
+  assert.equal(seen[1].permissionMode, 'auto');
+  assert.equal(seen[2].permissionMode, 'default');
+  a.kill(); b.kill(); c.kill();
 });
 
 test('setMode calls setPermissionMode and reports the new mode', async () => {

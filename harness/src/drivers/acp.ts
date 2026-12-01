@@ -112,8 +112,10 @@ export class AcpSession implements DriverSession {
     if (Array.isArray(r?.configOptions)) this.options = r.configOptions;
     const model = typeof given.model === 'string' && given.model && given.model !== 'default' ? given.model : null;
     if (model) await this.applyModel(id, model, r?.models).catch(e => this.say(`model ${model} not set: ${e?.message ?? e}`));
+    // a start that names no mode runs in auto where the agent has one:
+    // nothing starts in manual unless asked for
     const asked = given.permissionMode ?? given.mode;
-    const mode = typeof asked === 'string' ? this.modeId(asked) : null;
+    const mode = this.modeId(typeof asked === 'string' ? asked : 'auto');
     if (mode && mode !== r?.modes?.currentModeId) await this.rpc('session/set_mode', { sessionId: id, modeId: mode }).catch(() => {});
     const current = mode ?? r?.modes?.currentModeId;
     if (current) this.out({ mode: reinsMode(current) });
