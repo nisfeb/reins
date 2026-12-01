@@ -697,6 +697,7 @@ private fun LoggedIn(
             },
             // what this client saw live is newer than the ship's list
             sessions = summaries.map { s -> sessions[s.sid]?.log?.let { io.nisfeb.reins.reins.turnState(it) }?.let { s.copy(turn = it) } ?: s },
+            waitingSession = { s -> sessions[s.sid]?.pendingPermission != null },
             onOpenAlerts = if (embedded) null else { { showAlerts = true } },
             onOpenTheme = if (embedded) null else { { push(Screen.Theme) } },
             onOpenFleet = if (embedded) null else { { push(Screen.Fleet) } },

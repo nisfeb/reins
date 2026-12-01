@@ -61,15 +61,27 @@ class MainActivity : ComponentActivity() {
     @Volatile private var sessionShowing = false
 
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (event.action == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0)
+            io.nisfeb.reins.ui.HeadsetLog.add("key: ${android.view.KeyEvent.keyCodeToString(event.keyCode)} " +
+                "(${event.device?.name ?: "no device"}${if (event.device?.isExternal == true) ", external" else ""})")
+        if (io.nisfeb.reins.ui.Headset.key(event)) return true
         val dir = when (event.keyCode) {
             android.view.KeyEvent.KEYCODE_VOLUME_UP -> 1
             android.view.KeyEvent.KEYCODE_VOLUME_DOWN -> -1
             else -> 0
         }
-        if (dir == 0 || !sessionShowing) return super.dispatchKeyEvent(event)
+        if (dir == 0 || !sessionShowing || !builtIn(event)) return super.dispatchKeyEvent(event)
         // take both down and up, so the volume panel never shows
         if (event.action == android.view.KeyEvent.ACTION_DOWN) textSteps.tryEmit(dir)
         return true
+    }
+
+    // The phone's own volume buttons, not a headset's (Bluetooth glasses send
+    // volume keys of their own, which must stay volume).
+    private fun builtIn(event: android.view.KeyEvent): Boolean {
+        val dev = event.device ?: return false
+        if (dev.isVirtual) return false
+        return android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q || !dev.isExternal
     }
 
     // Whether SessionsService is up, as far as we have told it.

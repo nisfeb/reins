@@ -4,9 +4,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 import kotlinx.coroutines.flow.StateFlow
 
-/** Where a dictation is: waiting, hearing the microphone, turning sound into words, or failed. */
+/**
+ * Where a dictation is: waiting, getting the microphone ready, hearing it,
+ * turning sound into words, or failed.
+ */
 sealed interface DictationState {
     data object Idle : DictationState
+    /** Started, but no sound has come from the microphone yet: anything said now is lost. */
+    data object Starting : DictationState
+    /** Sound is coming from the microphone. */
     data object Listening : DictationState
     /** The microphone is closed and the words are being worked out. */
     data object Working : DictationState
@@ -14,8 +20,9 @@ sealed interface DictationState {
     data class Error(val text: String) : DictationState
 }
 
-/** True while a dictation holds the composer: listening or working. */
-val DictationState.active: Boolean get() = this is DictationState.Listening || this is DictationState.Working
+/** True while a dictation holds the composer: starting, listening or working. */
+val DictationState.active: Boolean get() =
+    this is DictationState.Starting || this is DictationState.Listening || this is DictationState.Working
 
 /**
  * Speaking a message instead of typing it. [available] false hides the

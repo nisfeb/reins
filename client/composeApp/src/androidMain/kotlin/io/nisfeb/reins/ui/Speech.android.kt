@@ -37,11 +37,11 @@ private class AndroidSpeech(private val context: Context) : Speech {
         if (disposed) return null
         tts ?: TextToSpeech(context) { status -> onInit(status) }.also { t ->
             t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(id: String) {}
-                override fun onDone(id: String) { if (synchronized(lock) { current(id) && id == lastId }) _speaking.value = false }
+                override fun onStart(id: String) { HeadsetLog.add("tts: start $id") }
+                override fun onDone(id: String) { HeadsetLog.add("tts: done $id"); if (synchronized(lock) { current(id) && id == lastId }) _speaking.value = false }
                 @Deprecated("Deprecated in Java")
-                override fun onError(id: String) { if (current(id)) _speaking.value = false }
-                override fun onStop(id: String, interrupted: Boolean) { if (current(id)) _speaking.value = false }
+                override fun onError(id: String) { HeadsetLog.add("tts: error $id"); if (current(id)) _speaking.value = false }
+                override fun onStop(id: String, interrupted: Boolean) { HeadsetLog.add("tts: stop $id"); if (current(id)) _speaking.value = false }
             })
             tts = t
         }
@@ -50,6 +50,7 @@ private class AndroidSpeech(private val context: Context) : Speech {
     private fun onInit(status: Int) {
         val text: List<Pair<String, Boolean>> = synchronized(lock) {
             if (disposed) return
+            HeadsetLog.add("tts: init $status")
             if (status != TextToSpeech.SUCCESS) {
                 // no engine: forget it all, so the stop control does not stick
                 tts?.shutdown(); tts = null; ready = false; pending.clear()
@@ -117,7 +118,11 @@ private class AndroidSpeech(private val context: Context) : Speech {
 @Composable
 actual fun rememberSpeech(): Speech? {
     val context = LocalContext.current.applicationContext
-    val speech = remember { AndroidSpeech(context) }
-    DisposableEffect(speech) { onDispose { speech.shutdown() } }
+    // reins's own voice where the build has it: one voice on every phone, and
+    // phones with no engine of their own (GrapheneOS) still speak
+    val speech = remember { BuiltInVoice(context).takeIf { it.present } ?: AndroidSpeech(context) }
+    DisposableEffect(speech) {
+        onDispose { (speech as? BuiltInVoice)?.shutdown() ?: (speech as? AndroidSpeech)?.shutdown() }
+    }
     return speech
 }

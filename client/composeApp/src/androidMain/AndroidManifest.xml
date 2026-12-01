@@ -10,6 +10,8 @@
 
     <!-- dictation into the composer; asked at the first tap of its microphone -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- hands-free: a Bluetooth headset's microphone for dictation -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 
     <!-- Android 11+: lets the app see the system's speech recognizer -->
     <queries>

@@ -17,6 +17,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,6 +43,7 @@ class VoiceSettings(private val prefs: Prefs) {
     // null until the user picks one: the default follows [dictationUsed]
     private var picked by mutableStateOf(prefs.get(KEY_READ_BACK)?.let { n -> ReadBackMode.entries.firstOrNull { it.name == n } })
     private var command by mutableStateOf(prefs.get(KEY_COMMAND).orEmpty())
+    private var free by mutableStateOf(prefs.get(KEY_HANDS_FREE) == "true")
 
     /** Send the draft when a dictation ends, instead of leaving it to edit. */
     var sendOnStop: Boolean
@@ -61,6 +63,27 @@ class VoiceSettings(private val prefs: Prefs) {
         get() = picked ?: if (used) ReadBackMode.Dictated else ReadBackMode.Off
         set(mode) { picked = mode; prefs.put(KEY_READ_BACK, mode.name) }
 
+    /**
+     * Hands-free conversation (see HandsFree.kt): a dictated message sends
+     * when the speaker stops, its reply is read, and the microphone opens
+     * again; a headset's mic and play/pause button are used. Sessions
+     * are briefed on open, permissions answered by voice, and the list
+     * read out to pick from.
+     */
+    var handsFree: Boolean
+        get() = free
+        set(on) { free = on; prefs.put(KEY_HANDS_FREE, on.toString()) }
+
+    /** Hands-free asked for the session list ("sessions"): it reads them out when it shows. Not kept. */
+    var listRequested by mutableStateOf(false)
+
+    /** Send when a dictation ends: the setting, or always while hands-free. */
+    val sendsOnStop: Boolean get() = send || free
+
+    /** Read-back as it applies now: hands-free reads at least the replies to dictated messages. */
+    val readBackNow: ReadBackMode
+        get() = readBack.let { if (free && it == ReadBackMode.Off) ReadBackMode.Dictated else it }
+
     /** The desktop's speech-to-text command line; blank leaves dictation off there. */
     var dictationCommand: String
         get() = command
@@ -71,6 +94,7 @@ class VoiceSettings(private val prefs: Prefs) {
         const val KEY_USED = "voice.dictationUsed"
         const val KEY_READ_BACK = "voice.readBack"
         const val KEY_COMMAND = "voice.dictationCommand"
+        const val KEY_HANDS_FREE = "voice.handsFree"
     }
 }
 
@@ -117,6 +141,19 @@ fun VoiceSettingsContent(settings: VoiceSettings, dictation: Dictation?, speech:
             }
         }
         Hint("A session's own switch, in its top bar or menu, turns this on or off for the moment.")
+        if (!isDictationByCommand) {
+            Spacer(Modifier.height(16.dp))
+            Text("Hands-free", style = MaterialTheme.typography.titleMedium)
+            Toggle("Hands-free conversation", settings.handsFree) { settings.handsFree = it }
+            Hint("For a headset such as Ray-Ban Meta glasses. Dictate a message and it sends when you stop; " +
+                "the reply is read aloud, then the microphone opens again. Silence ends it. A tap on the headset " +
+                "(play/pause) starts or stops listening. The headset's microphone is used, and the screen stays on " +
+                "while a session is open. Opening a session reads its state and last reply. Permission requests " +
+                "are read out: say allow or deny. On the session list a tap reads the live sessions; say a number " +
+                "or a name to open one. Say \"sessions\" in a session to go back to the list.")
+            val buttons by HeadsetLog.events.collectAsState()
+            Hint("Hands-free log (newest first):\n" + buttons.ifEmpty { listOf("none") }.joinToString("\n"))
+        }
     }
 }
 

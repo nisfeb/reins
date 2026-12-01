@@ -102,6 +102,8 @@ fun DevicesScreen(
     onClearSession: (SessionSummary) -> Unit = {},
     onClearFinished: () -> Unit = {},
     onRestartSession: (SessionSummary) -> Unit = {},
+    /** Whether a session waits on the user (a pending permission), for hands-free's briefing. */
+    waitingSession: (SessionSummary) -> Boolean = { false },
     /** Opens the notification settings; no button when null. */
     onOpenAlerts: (() -> Unit)? = null,
     /** Refreshes the session list; only the Refresh button, not the 10 s poll. */
@@ -339,6 +341,7 @@ fun DevicesScreen(
                 Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Machines (${devices.size})") })
             }
             if (tab == 0) {
+                HandsFreeSessionPicker(sessions, waitingSession, onOpenSession)
                 SessionsList(sessions, onOpenSession, onClearSession, onClearFinished, onRestartSession)
                 return@Column
             }

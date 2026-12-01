@@ -16,3 +16,4 @@ account-tokens.json
 client/dist/
 client/composeApp/src/desktopMain/resources/icon.icns
 client/.kotlin/
+client/third_party/

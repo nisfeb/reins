@@ -46,6 +46,8 @@ kotlin {
             implementation(libs.androidx.activity.compose)
             implementation(libs.androidx.core.ktx)
             implementation(libs.kotlinx.coroutines.android)
+            // sherpa-onnx's Kotlin API; :androidApp ships the library itself
+            compileOnly(files(rootProject.extra["sherpaClasses"] as File))
         }
         val desktopMain by getting
         desktopMain.dependencies {

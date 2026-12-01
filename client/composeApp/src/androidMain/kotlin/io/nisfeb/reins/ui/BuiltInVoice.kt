@@ -1,0 +1,172 @@
+package io.nisfeb.reins.ui
+
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
+import android.os.SystemClock
+import com.k2fsa.sherpa.onnx.OfflineTts
+import com.k2fsa.sherpa.onnx.OfflineTtsConfig
+import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
+import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
+import java.util.concurrent.LinkedBlockingQueue
+import kotlin.concurrent.thread
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+
+/**
+ * Reins's own voice, for phones with no text-to-speech engine to lend
+ * (GrapheneOS has none): sherpa-onnx running Piper's hfc_male voice from
+ * the app's assets, offline. One thread makes the audio a sentence at a
+ * time and another plays it, so a sentence is made while the one before
+ * it is heard. Each [speak] starts a new run; work left from an older run
+ * is dropped, and only the current run's work keeps [speaking] true.
+ */
+internal class BuiltInVoice(private val context: Context) : Speech {
+    /** Whether this build carries the voice. */
+    val present: Boolean = runCatching { context.assets.open("tts/tokens.txt").close(); true }.getOrDefault(false)
+    override val available: Boolean get() = present
+
+    private val _speaking = MutableStateFlow(false)
+    override val speaking: StateFlow<Boolean> = _speaking
+
+    private val lock = Any()
+    private var run = 0L
+    private var pending = 0          // the current run's texts and sounds not yet done
+    private val texts = LinkedBlockingQueue<Pair<Long, String>>()
+    private val sounds = LinkedBlockingQueue<Pair<Long, FloatArray>>()
+    private var started = false
+    @Volatile private var closed = false
+
+    @Volatile private var engine: OfflineTts? = null
+    @Volatile private var known: Set<String> = emptySet()
+    @Volatile private var track: AudioTrack? = null
+
+    private fun current(r: Long) = synchronized(lock) { r == run && !closed }
+
+    private fun add(text: String, flush: Boolean) {
+        if (!present || closed) return
+        synchronized(lock) {
+            if (flush) { run++; pending = 0; texts.clear(); sounds.clear() }
+            pending++
+            texts.put(run to text)
+            _speaking.value = true
+            if (!started) { started = true; thread(name = "reins-voice-make", isDaemon = true) { make() }; thread(name = "reins-voice-play", isDaemon = true) { play() } }
+        }
+        if (flush) track?.let { t -> runCatching { t.pause(); t.flush(); t.play() } }
+    }
+
+    // one piece of the current run done; the last one done ends the speaking
+    private fun done(r: Long) = synchronized(lock) {
+        if (r != run) return
+        pending = (pending - 1).coerceAtLeast(0)
+        if (pending == 0) _speaking.value = false
+    }
+
+    override fun speak(text: String) = add(text, flush = true)
+
+    override fun enqueue(text: String) { if (text.isNotBlank()) add(text, flush = false) }
+
+    override fun stop() {
+        synchronized(lock) { run++; pending = 0; texts.clear(); sounds.clear(); _speaking.value = false }
+        track?.let { t -> runCatching { t.pause(); t.flush(); t.play() } }
+    }
+
+    fun shutdown() {
+        stop()
+        closed = true
+        texts.put(-1L to "")
+        sounds.put(-1L to FloatArray(0))
+    }
+
+    private fun load(): OfflineTts? {
+        engine?.let { return it }
+        val t0 = SystemClock.elapsedRealtime()
+        val e = runCatching {
+            OfflineTts(
+                context.assets,
+                OfflineTtsConfig(
+                    model = OfflineTtsModelConfig(
+                        vits = OfflineTtsVitsModelConfig(model = "tts/voice.onnx", lexicon = "tts/lexicon.txt", tokens = "tts/tokens.txt"),
+                        numThreads = THREADS,
+                    ),
+                ),
+            )
+        }.onFailure { HeadsetLog.add("voice: couldn't load: ${it.message ?: it}") }.getOrNull() ?: return null
+        known = runCatching {
+            context.assets.open("tts/lexicon.txt").bufferedReader().useLines { lines ->
+                lines.filter { !it.startsWith("#") }.mapNotNull { it.substringBefore(" || ", "").takeIf { w -> w.isNotEmpty() } }.toHashSet()
+            }
+        }.getOrDefault(emptySet())
+        track = AudioTrack.Builder()
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+            .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_FLOAT).setSampleRate(e.sampleRate()).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+            .setTransferMode(AudioTrack.MODE_STREAM)
+            .setBufferSizeInBytes(maxOf(AudioTrack.getMinBufferSize(e.sampleRate(), AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT), e.sampleRate() / 5 * 4))
+            .build().also { it.play() }
+        HeadsetLog.add("voice: loaded in ${SystemClock.elapsedRealtime() - t0} ms, ${known.size} words")
+        engine = e
+        return e
+    }
+
+    private fun make() {
+        while (true) {
+            val (r, text) = texts.take()
+            if (closed) break
+            try {
+                if (!current(r)) continue
+                val e = load() ?: continue
+                val words = known
+                for (s in voiceSentences(voiceText(text) { it in words })) {
+                    if (!current(r)) break
+                    val t0 = SystemClock.elapsedRealtime()
+                    val samples = e.generate(s, 0, SPEED).samples
+                    HeadsetLog.add("voice: made ${samples.size * 1000L / e.sampleRate()} ms in ${SystemClock.elapsedRealtime() - t0} ms")
+                    if (samples.isEmpty()) continue
+                    synchronized(lock) { if (r == run) { pending++; sounds.put(r to samples) } }
+                }
+            } catch (t: Throwable) {
+                HeadsetLog.add("voice: failed: ${t.message ?: t}")
+            } finally {
+                done(r)
+            }
+        }
+        runCatching { engine?.release() }
+    }
+
+    private fun play() {
+        var written = 0L       // frames written since the track last started
+        while (true) {
+            val (r, samples) = sounds.take()
+            if (closed) break
+            val t = track
+            try {
+                if (t == null || !current(r)) continue
+                if (t.playbackHeadPosition == 0) written = 0
+                var at = 0
+                while (at < samples.size && current(r)) {
+                    val n = t.write(samples, at, minOf(SLICE, samples.size - at), AudioTrack.WRITE_BLOCKING)
+                    if (n <= 0) break
+                    at += n
+                    written += n
+                }
+                // the last sound: wait until it has been heard, not only handed over
+                if (synchronized(lock) { r == run && pending == 1 }) {
+                    val until = SystemClock.elapsedRealtime() + 2_000
+                    while (current(r) && (t.playbackHeadPosition.toLong() and 0xffffffffL) < written && SystemClock.elapsedRealtime() < until) Thread.sleep(20)
+                }
+            } catch (e: Throwable) {
+                HeadsetLog.add("voice: couldn't play: ${e.message ?: e}")
+            } finally {
+                done(r)
+            }
+        }
+        runCatching { track?.release() }
+    }
+
+    private companion object {
+        const val THREADS = 3
+        const val SPEED = 1.0f
+        const val SLICE = 2048
+    }
+}

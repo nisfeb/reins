@@ -1,14 +1,19 @@
 package io.nisfeb.reins.ui
 
 import android.Manifest
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.media.ToneGenerator
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.speech.RecognitionListener
+import android.speech.RecognitionService
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -25,19 +30,32 @@ import kotlinx.coroutines.flow.StateFlow
  * it. On-device recognition is used where the system has it (its own
  * recognizer from Android 12, else the prefer-offline hint). The
  * recognizer lives on the main thread, so every call is posted there;
- * [permit] asks for the microphone at the first use.
+ * [permit] asks for the microphone at the first use. While [headset]
+ * says so (hands-free), a Bluetooth headset's microphone is made the
+ * communication device for each dictation, so the recognizer hears the
+ * glasses rather than the phone in a pocket.
  */
 private class AndroidDictation(
     private val context: Context,
     private val permit: (granted: (Boolean) -> Unit) -> Unit,
+    private val headset: () -> Boolean = { false },
+    // the system's own speech prompt (an activity), the last resort; null where there is none
+    private val prompt: ((Intent, (String?) -> Unit) -> Unit)? = null,
 ) : Dictation {
-    override val available: Boolean = runCatching { SpeechRecognizer.isRecognitionAvailable(context) }.getOrDefault(false)
+    private val builtIn = BuiltInSpeech(context)
+    override val available: Boolean = builtIn.present ||
+        runCatching { SpeechRecognizer.isRecognitionAvailable(context) }.getOrDefault(false)
     private val _state = MutableStateFlow<DictationState>(DictationState.Idle)
     override val state: StateFlow<DictationState> = _state
     private val main = Handler(Looper.getMainLooper())
     // main thread only
     private var recognizer: SpeechRecognizer? = null
+    private var session: BuiltInSpeech.Session? = null
     private var asking = false
+    private val audio: AudioManager? = context.getSystemService(AudioManager::class.java)
+    private var routed = false
+    private var starts = 0   // which start a delayed begin belongs to
+    private var firstStage = 0   // the first recognizer that worked, tried first next time
 
     private fun onMain(block: () -> Unit) {
         if (Looper.myLooper() == Looper.getMainLooper()) block() else main.post(block)
@@ -47,7 +65,7 @@ private class AndroidDictation(
         if (_state.value.active || asking || !available) return@onMain
         _state.value = DictationState.Idle   // a new try clears the last one's error
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            listen(onPartial, onFinal)
+            begin(onPartial, onFinal)
             return@onMain
         }
         asking = true
@@ -55,26 +73,99 @@ private class AndroidDictation(
             permit { granted ->
                 onMain {
                     asking = false
-                    if (granted) listen(onPartial, onFinal)
+                    if (granted) begin(onPartial, onFinal)
                     else _state.value = DictationState.Error("Dictation needs the microphone permission")
                 }
             }
         }.onFailure { asking = false; _state.value = DictationState.Error("Couldn't ask for the microphone") }
     }
 
-    private fun listen(onPartial: (String) -> Unit, onFinal: (String) -> Unit, onDevice: Boolean = true) {
-        val onDeviceRecognizer = if (onDevice && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) runCatching {
-            if (SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) SpeechRecognizer.createOnDeviceSpeechRecognizer(context) else null
-        }.getOrNull() else null
-        val local = onDeviceRecognizer != null
-        val r = onDeviceRecognizer ?: runCatching { SpeechRecognizer.createSpeechRecognizer(context) }.getOrNull()
-        if (r == null) { _state.value = DictationState.Error("No speech recognizer"); return }
+    // the headset route first where hands-free wants it, and a moment for its link to come up
+    private fun begin(onPartial: (String) -> Unit, onFinal: (String) -> Unit, stage: Int = firstStage) {
+        if (stage >= STAGE_PROMPT || !routeToHeadset()) { listen(onPartial, onFinal, stage); return }
+        val mine = ++starts
+        _state.value = DictationState.Starting
+        main.postDelayed({
+            if (mine != starts || recognizer != null || session != null) return@postDelayed
+            when (_state.value) {
+                DictationState.Starting -> listen(onPartial, onFinal, stage)
+                // stopped before it began: nothing was heard
+                else -> { unroute(); _state.value = DictationState.Idle }
+            }
+        }, HEADSET_LINK_MS)
+    }
+
+    /** Make a Bluetooth headset's microphone the one used; true when a route was newly set. */
+    private fun routeToHeadset(): Boolean {
+        val a = audio ?: return false
+        if (routed || !headset()) return false
+        routed = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val dev = a.availableCommunicationDevices.firstOrNull { it.type in HEADSET_MICS }
+                dev != null && a.setCommunicationDevice(dev)
+            } else {
+                val has = a.getDevices(AudioManager.GET_DEVICES_INPUTS).any { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
+                @Suppress("DEPRECATION")
+                if (has && a.isBluetoothScoAvailableOffCall) { a.startBluetoothSco(); a.isBluetoothScoOn = true; true } else false
+            }
+        }.getOrDefault(false)
+        return routed
+    }
+
+    private fun unroute() {
+        if (!routed) return
+        routed = false
+        val a = audio ?: return
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) a.clearCommunicationDevice()
+            else {
+                @Suppress("DEPRECATION")
+                run { a.isBluetoothScoOn = false; a.stopBluetoothSco() }
+            }
+        }
+    }
+
+    /** Google's recognition service, named, for phones whose default one turns other apps away. */
+    private fun googleService(): ComponentName? = runCatching {
+        context.packageManager.queryIntentServices(Intent(RecognitionService.SERVICE_INTERFACE), 0)
+            .map { ComponentName(it.serviceInfo.packageName, it.serviceInfo.name) }
+            .sortedBy { if (it.packageName == "com.google.android.googlequicksearchbox") 0 else 1 }
+            .firstOrNull { it.packageName.startsWith("com.google.") }
+    }.getOrNull()
+
+    /** The recognizer for [stage], or null where the phone has none of that kind. */
+    private fun recognizerFor(stage: Int): SpeechRecognizer? = runCatching {
+        when (stage) {
+            STAGE_ON_DEVICE -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) SpeechRecognizer.createOnDeviceSpeechRecognizer(context) else null
+            STAGE_GOOGLE -> googleService()?.let { SpeechRecognizer.createSpeechRecognizer(context, it) }
+            STAGE_DEFAULT -> SpeechRecognizer.createSpeechRecognizer(context)
+            else -> null
+        }
+    }.getOrNull()
+
+    private fun listen(onPartial: (String) -> Unit, onFinal: (String) -> Unit, from: Int = firstStage) {
+        if (from == STAGE_BUILT_IN) {
+            if (builtIn.present) { hear(onPartial, onFinal); return }
+            listen(onPartial, onFinal, STAGE_BUILT_IN + 1); return
+        }
+        var stage = from
+        var r: SpeechRecognizer? = null
+        while (r == null && stage < STAGE_PROMPT) { r = recognizerFor(stage); if (r == null) stage++ }
+        if (r == null) { ask(onFinal); return }
+        val viaHeadset = routed
+        // the next recognizer along, after one that turned this dictation away
+        fun next() { release(); begin(onPartial, onFinal, stage + 1) }
         recognizer = r
         fun words(b: Bundle?) = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
         // a callback from a recognizer already let go changes nothing
         fun mine() = recognizer === r
         r.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) {}
+            override fun onReadyForSpeech(params: Bundle?) {
+                if (!mine()) return
+                firstStage = stage
+                if (_state.value == DictationState.Starting) hearing(viaHeadset)
+            }
             override fun onBeginningOfSpeech() {}
             override fun onRmsChanged(rmsdB: Float) {}
             override fun onBufferReceived(buffer: ByteArray?) {}
@@ -91,17 +182,13 @@ private class AndroidDictation(
             }
             override fun onError(error: Int) {
                 if (!mine()) return
+                // a recognizer that will not take this dictation: the next one
+                if (error in TURNED_AWAY && stage < STAGE_PROMPT) { next(); return }
                 release()
-                // the on-device recognizer without this language's model: the system's default one instead
-                if (local && (error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ||
-                        error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE)) {
-                    listen(onPartial, onFinal, onDevice = false)
-                    return
-                }
                 _state.value = when (error) {
                     // silence is not a failure: the draft is as it was
                     SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> DictationState.Idle
-                    else -> DictationState.Error(errorText(error))
+                    else -> DictationState.Error(errorText(error, stage, viaHeadset))
                 }
             }
         })
@@ -110,14 +197,58 @@ private class AndroidDictation(
             .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
-        _state.value = DictationState.Listening
-        runCatching { r.startListening(intent) }.onFailure {
-            release()
-            _state.value = DictationState.Error("Couldn't start the speech recognizer")
-        }
+        _state.value = DictationState.Starting
+        runCatching { r.startListening(intent) }.onFailure { next() }
     }
 
-    private fun errorText(error: Int): String = when (error) {
+    /** Dictation by reins's own recognizer, from the headset's microphone when routed there. */
+    private fun hear(onPartial: (String) -> Unit, onFinal: (String) -> Unit) {
+        HeadsetLog.add("mic: built-in, routed=$routed")
+        val mic = if (routed) audio?.getDevices(AudioManager.GET_DEVICES_INPUTS)
+            ?.firstOrNull { it.type in HEADSET_MICS } else null
+        lateinit var s: BuiltInSpeech.Session
+        s = builtIn.Session(
+            mic,
+            onHearing = { onMain { if (session === s && _state.value == DictationState.Starting) hearing(mic != null) } },
+            onPartial = { words -> onMain { if (session === s) onPartial(words) } },
+            onDone = { words, error ->
+                onMain {
+                    HeadsetLog.add("mic: done \"$words\" error=$error")
+                    if (session !== s) return@onMain
+                    session = null
+                    unroute()
+                    if (error != null) { _state.value = DictationState.Error(error); return@onMain }
+                    words.takeIf { it.isNotBlank() }?.let(onFinal)
+                    _state.value = DictationState.Idle
+                }
+            },
+        )
+        session = s
+        _state.value = DictationState.Starting
+        s.begin()
+    }
+
+    /** The system's speech prompt, as a screen of its own: the last resort. */
+    private fun ask(onFinal: (String) -> Unit) {
+        unroute()
+        val p = prompt ?: run { _state.value = DictationState.Error("No speech recognizer would listen"); return }
+        val mine = ++starts
+        _state.value = DictationState.Listening
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+        runCatching {
+            p(intent) { text ->
+                onMain {
+                    if (mine != starts) return@onMain
+                    firstStage = STAGE_PROMPT
+                    text?.takeIf { it.isNotBlank() }?.let(onFinal)
+                    _state.value = DictationState.Idle
+                }
+            }
+        }.onFailure { _state.value = DictationState.Error("No speech recognizer would listen") }
+    }
+
+    private fun errorText(error: Int, stage: Int, viaHeadset: Boolean): String = when (error) {
         SpeechRecognizer.ERROR_AUDIO -> "Couldn't record from the microphone"
         SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Dictation needs the microphone permission"
         SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT, SpeechRecognizer.ERROR_SERVER ->
@@ -125,28 +256,77 @@ private class AndroidDictation(
         SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "The speech recognizer is busy"
         SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ->
             "The speech recognizer does not have this language"
-        else -> "Dictation failed ($error)"
+        else -> "Dictation failed ($error, ${STAGE_NAMES.getOrElse(stage) { "?" }} recognizer, " +
+            "${if (viaHeadset) "headset" else "phone"} mic)"
+    }
+
+    /**
+     * The microphone is live: say so, and on a headset (no screen to look
+     * at) sound a short beep, so nothing is said before it can be heard.
+     */
+    private fun hearing(headset: Boolean) {
+        _state.value = DictationState.Listening
+        if (headset) runCatching {
+            val tone = ToneGenerator(AudioManager.STREAM_VOICE_CALL, 70)
+            tone.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
+            main.postDelayed({ runCatching { tone.release() } }, 400)
+        }
     }
 
     private fun release() {
         recognizer?.let { r -> runCatching { r.destroy() } }
         recognizer = null
+        unroute()
     }
 
     // the results (or an error) follow in the listener
     override fun stop() = onMain {
-        if (_state.value != DictationState.Listening) return@onMain
+        val now = _state.value
+        if (now != DictationState.Listening && now != DictationState.Starting) return@onMain
+        // nothing heard yet: there is nothing to finish
+        if (now == DictationState.Starting) { cancel(); return@onMain }
+        session?.let { _state.value = DictationState.Working; it.finish(); return@onMain }
+        // still waiting on the headset: there is nothing to finish
+        if (recognizer == null) { starts++; unroute(); _state.value = DictationState.Idle; return@onMain }
         _state.value = DictationState.Working
         runCatching { recognizer?.stopListening() }
     }
 
     override fun cancel() = onMain {
+        starts++
+        session?.cancel()
+        session = null
         recognizer?.let { r -> runCatching { r.cancel() } }
         release()
         _state.value = DictationState.Idle
     }
 
     fun shutdown() = cancel()
+
+    private companion object {
+        /**
+         * A Bluetooth headset's microphone: the classic hands-free kind, and
+         * LE Audio's (newer earbuds), which Android lists as its own type.
+         */
+        val HEADSET_MICS = setOf(AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET)
+
+        /** How long a Bluetooth headset's voice link takes to come up before the recognizer starts. */
+        const val HEADSET_LINK_MS = 800L
+
+        // the recognizers tried in turn
+        const val STAGE_BUILT_IN = 0
+        const val STAGE_ON_DEVICE = 1
+        const val STAGE_GOOGLE = 2
+        const val STAGE_DEFAULT = 3
+        const val STAGE_PROMPT = 4
+        val STAGE_NAMES = listOf("built-in", "on-device", "Google", "default", "prompt")
+
+        /** Errors that mean this recognizer will not listen, rather than that nothing was said. */
+        val TURNED_AWAY = setOf(SpeechRecognizer.ERROR_CLIENT, SpeechRecognizer.ERROR_AUDIO,
+            SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE,
+            SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_SERVER_DISCONNECTED,
+            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS)
+    }
 }
 
 @Composable
@@ -157,8 +337,22 @@ actual fun rememberDictation(): Dictation? {
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         answer[0]?.also { answer[0] = null }?.invoke(granted)
     }
+    // the words from the system's speech prompt, when it is used
+    val heard = remember { arrayOfNulls<(String?) -> Unit>(1) }
+    val promptLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        val text = if (r.resultCode == android.app.Activity.RESULT_OK)
+            r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull() else null
+        heard[0]?.also { heard[0] = null }?.invoke(text)
+    }
+    // read at each dictation, so a change in Settings applies to the next one
+    val voice = LocalVoiceSettings.current
     val dictation = remember {
-        AndroidDictation(context) { granted -> answer[0] = granted; launcher.launch(Manifest.permission.RECORD_AUDIO) }
+        AndroidDictation(
+            context,
+            permit = { granted -> answer[0] = granted; launcher.launch(Manifest.permission.RECORD_AUDIO) },
+            headset = { voice?.handsFree == true },
+            prompt = { intent, got -> heard[0] = got; promptLauncher.launch(intent) },
+        )
     }
     DisposableEffect(dictation) { onDispose { dictation.shutdown() } }
     return dictation

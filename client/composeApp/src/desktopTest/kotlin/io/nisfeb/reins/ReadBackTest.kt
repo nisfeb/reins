@@ -63,7 +63,7 @@ private class QueueSpeech : Speech {
 }
 
 /** A dictation driven by the test: [hear] and [finish] play the recognizer. */
-private class FakeDictation : Dictation {
+private class FakeDictation(private val warmUp: Boolean = false) : Dictation {
     override val available = true
     override val state = MutableStateFlow<DictationState>(DictationState.Idle)
     private var partial: (String) -> Unit = {}
@@ -71,8 +71,9 @@ private class FakeDictation : Dictation {
     var cancelled = 0
     override fun start(onPartial: (String) -> Unit, onFinal: (String) -> Unit) {
         partial = onPartial; final = onFinal
-        state.value = DictationState.Listening
+        state.value = if (warmUp) DictationState.Starting else DictationState.Listening
     }
+    fun live() { state.value = DictationState.Listening }
     override fun stop() { state.value = DictationState.Working }
     override fun cancel() { cancelled++; state.value = DictationState.Idle }
     fun hear(words: String) = partial(words)
@@ -399,6 +400,25 @@ class ReadBackTest {
     // dictation in the composer
 
     @Test
+    fun itSaysSpeakOnlyOnceTheMicrophoneIsLive() = runComposeUiTest {
+        val dictation = FakeDictation(warmUp = true)
+        st = SessionUiState()
+        show(QueueSpeech(), VoiceSettings(MemoryPrefs()), dictation)
+        onNodeWithContentDescription("Dictate").performClick()
+        waitForIdle()
+        onNodeWithTag("dictation-status").assertTextEquals("getting the microphone ready… wait")
+        dictation.live()
+        waitForIdle()
+        onNodeWithTag("dictation-status").assertTextEquals("listening, speak now… tap the microphone to finish")
+        // a tap before it is live gives up: there is nothing to finish
+        dictation.state.value = DictationState.Starting
+        waitForIdle()
+        onNodeWithContentDescription("Cancel dictation").performClick()
+        waitForIdle()
+        assertEquals(DictationState.Idle, dictation.state.value)
+    }
+
+    @Test
     fun dictatedWordsGoIntoTheDraftLiveAndStayToEdit() = runComposeUiTest {
         val speech = QueueSpeech().apply { speaking.value = true }
         val dictation = FakeDictation()
@@ -409,7 +429,7 @@ class ReadBackTest {
         onNodeWithContentDescription("Dictate").performClick()
         waitForIdle()
         assertEquals(1, speech.stopped, "speaking stops what is being read")
-        onNodeWithTag("dictation-status").assertTextEquals("listening… tap the microphone to finish")
+        onNodeWithTag("dictation-status").assertTextEquals("listening, speak now… tap the microphone to finish")
         dictation.hear("buy")
         waitForIdle()
         onNode(hasSetTextAction()).assertTextEquals("note: buy")
@@ -440,6 +460,37 @@ class ReadBackTest {
         arrive(user("thanks"), text("Welcome."))
         waitForIdle()
         assertEquals(listOf("Noted."), speech.said)
+    }
+
+    @Test
+    fun onlyTheDictatedMessagesTurnIsReadNotTheOnesAfter() = runComposeUiTest {
+        val speech = QueueSpeech()
+        val dictation = FakeDictation()
+        val voice = VoiceSettings(MemoryPrefs()).apply { readBack = ReadBackMode.Dictated }
+        st = SessionUiState()
+        show(speech, voice, dictation)
+        onNodeWithContentDescription("Dictate").performClick()
+        waitForIdle()
+        onNodeWithContentDescription("Stop dictation").performClick()
+        dictation.finish("Run the tests.")
+        waitForIdle()
+        onNodeWithContentDescription("Send").performClick()
+        waitForIdle()
+        arrive(user("Run the tests."), text("All green."), SessionEvent.Status("running", "turn end"))
+        waitForIdle()
+        assertEquals(listOf("All green."), speech.said)
+        val stops = speech.stopped
+        mainClock.advanceTimeBy(1_000)
+        waitForIdle()
+        assertEquals(stops, speech.stopped, "the reply is not cut off when its turn ends")
+        speech.speaking.value = false
+        mainClock.advanceTimeBy(1_000)
+        waitForIdle()
+        // the agent carries on by itself later: not read
+        arrive(text("Background job finished."), SessionEvent.Status("running", "turn end"))
+        mainClock.advanceTimeBy(1_000)
+        waitForIdle()
+        assertEquals(listOf("All green."), speech.said)
     }
 
     @Test
