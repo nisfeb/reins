@@ -35,6 +35,7 @@ The harness reads `~/.config/reins/harness.json`. Set `REINS_CONFIG` to use anot
 | `projectRoots` | Directories scanned for git repos, three levels deep. | none |
 | `fleet` | `{ "bin", "sets" }`. `bin` is the `fleet` CLI. `sets` maps a full project name to a fleet set. The name is `<root>/<path>` as the client shows it, such as `personal/reins`. | none |
 | `hermes` | `{ "enabled", "bin", "dailyCapUsd", "openrouterKey" }` | disabled, `hermes`, 5, empty |
+| `antigravity` | `{ "enabled", "bin" }` | on where `agy` is found, found on `PATH` or in `~/.local/bin` |
 | `newProject` | `{ "bin", "root" }` | none (no new-project agent) |
 | `claudeCaps` | Cost caps for Claude sessions. See [Cost caps](#cost-caps). | none |
 | `claudeModels` | The Claude models the app offers, as `[{"id": "claude-…", "label": "…"}]`, in place of the built-in list in `src/models.ts`. See [Models](#models). | the built-in list |
@@ -244,6 +245,14 @@ Sizes come from `du`. A scan offers at most the 200 largest things. Symlinks are
 With `newProject` set and its `bin` present, the harness offers a `new-project` agent (meta `{"kind":"scaffold"}`). Starting it with opts `{"name": "<name>", "github": false}` runs `new-project <name> --root <root>` without `TMUX`, and streams each line it prints. On success the harness adds `"<root basename>/<name>": "<name>"` to `fleet.sets` in the config file and rescans projects at once. The file is written to a temp file and renamed, mode 600, with other keys kept.
 
 With `"github": true` it then makes a private `nisfeb/<name>` repo and pushes `master` over https with gh's credential helper. It refuses unless `gh api user` says `nisfeb`. A refusal ends with a detail starting `refused:`. A bad name, an existing project dir, or new-project exiting before its first `[n/9]` step is refused. A run that fails or is ended after it began making things emits `{"newProject":{"cleanupEligible":true,"name":...}}`, and its name is kept in `new-project-failed.json` beside the config. Opts `{"cleanup": true, "name": ...}` run `new-project --cleanup`, only for such a name. The client offers Clean up only then. Ending the session sends SIGTERM to the run's process group.
+
+## Antigravity
+
+Antigravity is Google's agent harness, which runs Gemini models such as Gemini 4 Neon. The harness runs its CLI unmodified as `agy acp` and speaks the Agent Client Protocol to it, as the Antigravity terms allow ("wrapping it with a third-party UI (e.g., via agent client protocol)"). The CLI signs in with its own login, kept in the system keyring. The harness never reads or reuses those credentials.
+
+The agent is offered on any machine where `agy` is installed (`curl -fsSL https://antigravity.google/cli/install.sh | bash`). To sign it in, run `agy acp --login` once on that machine; it works over ssh. Set `antigravity.enabled` to `false` to hide it, or `antigravity.bin` to point at a binary elsewhere.
+
+A session shows each tool call with its input and result. The client picks a Gemini model and a permission mode at the start. reins's modes map to Antigravity's (`default`, `auto`, `accept-edits`, `plan`), and Stop cancels the turn. The model can't be switched mid-session yet, because the desk only accepts Claude model ids.
 
 ## Hermes
 

@@ -558,7 +558,8 @@
     [%send-turn s.o t.o ~]
   ;;(command:reins n)
 ::  +model-ok: a model the harness may be asked to switch to: an alias
-::  (default, opus, sonnet, haiku) or a claude-* id, at most 64 bytes of
+::  (default, opus, sonnet, haiku), a claude-* id or (for antigravity) a
+::  gemini-* id, at most 64 bytes of
 ::  lowercase letters, digits, '.', '-', the first after claude- a letter
 ::  or digit, and a trailing [1m]. the harness
 ::  checks it again; this keeps junk off the wire
@@ -569,8 +570,8 @@
   ?:  (~(has in (silt `(list @t)`~['default' 'opus' 'sonnet' 'haiku'])) m)  &
   =/  t=tape  (trip m)
   =/  n=@ud  (lent t)
-  ?.  &((lte n 64) (gth n 7) =("claude-" (scag 7 t)))  |
-  ::  the id after claude-, less a trailing [1m] (the 1M-context variant)
+  ?.  &((lte n 64) (gth n 7) |(=("claude-" (scag 7 t)) =("gemini-" (scag 7 t))))  |
+  ::  the id after claude- or gemini-, less a trailing [1m] (the 1M-context variant)
   =/  id=tape  (slag 7 ?:(&((gth n 11) =("[1m]" (slag (sub n 4) t))) (scag (sub n 4) t) t))
   ?~  id  |
   ::  it starts with a letter or digit: never '.' or '-' (as the harness)
@@ -1436,14 +1437,15 @@
       ?=(^ (find old (trip content.e)))
       (is-user-turn content.e)
   ==
-::  +task-agent: may a task drive this agent? only the coding agents (and
+::  +task-agent: may a task drive this agent? only the coding agents, claude
+::  code, antigravity and hermes (and
 ::  the echo test agent): never the shell, an update, a handoff, harness
 ::  settings, changes, backups or a new project
 ::
 ++  task-agent
   |=  a=@ta
   ^-  ?
-  (~(has in (silt `(list @ta)`~[%claude-code %hermes %echo])) a)
+  (~(has in (silt `(list @ta)`~[%claude-code %antigravity %hermes %echo])) a)
 ::  +task-first-prompt: the full instruction sent when the loop mints a
 ::  session for a task: the item plus the completion contract.
 ::

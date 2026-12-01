@@ -210,6 +210,14 @@ suspend fun Speech.sayAndWait(text: String) {
 @Composable
 expect fun rememberHeadsetTaps(on: Boolean): Flow<Unit>?
 
+/**
+ * Whether hands-free should keep quiet now: the screen off (or locked)
+ * and Do Not Disturb on, as when the user is asleep. Read when a sound is
+ * due, so it is cheap and never blocks for long.
+ */
+@Composable
+expect fun rememberQuietNow(): () -> Boolean
+
 /** The hands-free conversation while hands-free is on, else null. */
 val LocalVoiceLoop = androidx.compose.runtime.staticCompositionLocalOf<VoiceLoop?> { null }
 

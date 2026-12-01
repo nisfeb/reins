@@ -1069,6 +1069,9 @@
     !>((de-command:reins (set-model-json 'claude-sonnet-4-5[1m]')))
     %+  expect-eq  !>(`(unit command:sur)``[%set-model [~zod 0v1] 'claude-3.5'])
     !>((de-command:reins (set-model-json 'claude-3.5')))
+    ::  antigravity's models
+    %+  expect-eq  !>(`(unit command:sur)``[%set-model [~zod 0v1] 'gemini-4-neon-high'])
+    !>((de-command:reins (set-model-json 'gemini-4-neon-high')))
     ::  64 bytes is the most
     =/  long  (crip (weld "claude-" (reap 57 'a')))
     %+  expect-eq  !>(`(unit command:sur)``[%set-model [~zod 0v1] long])
@@ -1082,6 +1085,10 @@
     !>((de-command:reins (set-model-json 'Opus')))
     %+  expect-eq  !>(`(unit command:sur)`~)
     !>((de-command:reins (set-model-json 'claude-')))
+    %+  expect-eq  !>(`(unit command:sur)`~)
+    !>((de-command:reins (set-model-json 'gemini-')))
+    %+  expect-eq  !>(`(unit command:sur)`~)
+    !>((de-command:reins (set-model-json 'gemini-X')))
     %+  expect-eq  !>(`(unit command:sur)`~)
     !>((de-command:reins (set-model-json 'claude-x y')))
     %+  expect-eq  !>(`(unit command:sur)`~)

@@ -5,6 +5,7 @@ import io.nisfeb.reins.ui.DBusOut
 import io.nisfeb.reins.ui.Earcon
 import io.nisfeb.reins.ui.MPRIS_PATH
 import io.nisfeb.reins.ui.MprisPlayer
+import io.nisfeb.reins.ui.QuietCheck
 import io.nisfeb.reins.ui.VoiceModels
 import io.nisfeb.reins.ui.Cue
 import io.nisfeb.reins.ui.dbusCall
@@ -100,5 +101,12 @@ class MprisTest {
     @Test fun modelsAreCachedPerSystem() {
         assertEquals(File("/x/reins/voice"), VoiceModels.cacheDir("Linux") { if (it == "XDG_CACHE_HOME") "/x" else null })
         assertTrue(VoiceModels.cacheDir("Windows 11") { if (it == "LOCALAPPDATA") "C:/L" else null }.path.contains("reins"))
+    }
+
+    @Test fun lockAndDoNotDisturbAreReadFromTheirCommands() {
+        assertTrue(QuietCheck.lockedHint("yes\n"))
+        assertTrue(!QuietCheck.lockedHint("no") && !QuietCheck.lockedHint(null))
+        assertTrue(QuietCheck.inhibited("b true"))
+        assertTrue(!QuietCheck.inhibited("b false") && !QuietCheck.inhibited(""))
     }
 }

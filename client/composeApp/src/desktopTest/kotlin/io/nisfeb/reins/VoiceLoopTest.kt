@@ -12,6 +12,7 @@ import io.nisfeb.reins.ui.DictationState
 import io.nisfeb.reins.ui.Speech
 import io.nisfeb.reins.ui.VoiceCommand
 import io.nisfeb.reins.ui.VoiceDesk
+import io.nisfeb.reins.ui.QUIET_GRACE_MS
 import io.nisfeb.reins.ui.VoiceLoop
 import io.nisfeb.reins.ui.VoicePrefs
 import io.nisfeb.reins.ui.VoiceStage
@@ -102,8 +103,11 @@ class VoiceLoopTest {
     private val prefs = LoopPrefs()
     private val a = summary("a", "reins").also { desk.summary(it) }.sid
 
+    private var night = false
+
     private fun TestScope.loop(): VoiceLoop =
-        VoiceLoop(desk, speech, dictation, prefs, backgroundScope).also { it.enabled = true }
+        VoiceLoop(desk, speech, dictation, prefs, backgroundScope, night = { night }, clock = { testScheduler.currentTime })
+            .also { it.enabled = true }
 
     private fun TestScope.settle(ms: Long = 1_000) { advanceTimeBy(ms); runCurrent() }
 
@@ -372,6 +376,69 @@ class VoiceLoopTest {
         settle()
         assertEquals(listOf(b.sid), desk.opened)
         assertEquals(b.sid, loop.at.value)
+    }
+
+    @Test
+    fun atNightOtherSessionsWaitUntilTheUserSpeaks() = runTest {
+        history()
+        val b = summary("b", "lattice", turn = TurnState.Working).also { desk.summary(it) }
+        desk.update(b.sid) { SessionUiState(log = listOf(0L to said("Done.")), status = "running") }
+        val loop = loop()
+        loop.enter(a)
+        settle(); speech.done(); settle()
+        dictation.silence()
+        settle(5_000)
+        night = true
+        val before = speech.said.size
+        val cues = speech.cues.size
+        desk.summary(b.copy(turn = TurnState.Idle))
+        settle(60_000)
+        assertEquals(before, speech.said.size, "a loop finishing at night says nothing")
+        assertEquals(cues, speech.cues.size, "not even a tone")
+        // morning: a tap, and the news is given before listening
+        night = false
+        loop.tap()
+        settle()
+        assertEquals("lattice finished.", speech.said.last())
+    }
+
+    @Test
+    fun atNightALongTurnEndsWithoutASoundAndWaitsForAgain() = runTest {
+        history()
+        val loop = loop()
+        loop.enter(a)
+        settle(); speech.done(); settle()
+        dictation.finish("Run the overnight job.")
+        settle()
+        night = true
+        val starts = dictation.starts
+        val cues = speech.cues.size
+        settle(QUIET_GRACE_MS + 60_000)
+        desk.arrive(a, asked("Run the overnight job."), said("All done overnight."), turnEnd)
+        settle(10_000)
+        assertFalse("All done overnight." in speech.said, "not read while the user sleeps")
+        assertEquals(cues, speech.cues.size, "no tone")
+        assertEquals(starts, dictation.starts, "and the microphone stays shut")
+        assertFalse(loop.running.value)
+        night = false
+        loop.tap(); settle()
+        dictation.finish("read that again")
+        settle()
+        assertEquals("All done overnight.", speech.said.last(), "kept for the morning")
+    }
+
+    @Test
+    fun atNightAReplyJustAskedForIsStillRead() = runTest {
+        history()
+        val loop = loop()
+        loop.enter(a)
+        settle(); speech.done(); settle()
+        night = true
+        dictation.finish("What time is it?")
+        settle()
+        desk.arrive(a, asked("What time is it?"), said("Late."), turnEnd)
+        settle()
+        assertEquals("Late.", speech.said.last(), "the user just spoke: the answer is read")
     }
 
     @Test

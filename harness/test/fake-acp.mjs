@@ -5,14 +5,31 @@ import { createInterface } from 'node:readline';
 const out = m => process.stdout.write(JSON.stringify(m) + '\n');
 let nextId = 1000;
 let costTurns = 0;
+const rich = process.env.FAKE_RICH === '1';
+const calls = [];
+let held = null;
 const waiting = new Map();
 const rl = createInterface({ input: process.stdin });
 rl.on('line', async line => {
   const m = JSON.parse(line);
   if (m.id !== undefined && !m.method) { waiting.get(m.id)?.(m.result); return; }
   if (m.method === 'initialize') return out({ jsonrpc: '2.0', id: m.id, result: { protocolVersion: 1, agentCapabilities: {} } });
-  if (m.method === 'session/new') return out({ jsonrpc: '2.0', id: m.id, result: { sessionId: 's1' } });
-  if (m.method === 'session/cancel') process.exit(0);
+  if (m.method === 'session/new') {
+    if (process.env.FAKE_AUTH === '1') return out({ jsonrpc: '2.0', id: m.id, error: { code: -32000, message: 'Authentication required' } });
+    // a rich agent (Antigravity's shape): modes and a model option
+    if (rich) return out({ jsonrpc: '2.0', id: m.id, result: { sessionId: 's1',
+      modes: { currentModeId: 'default', availableModes: [{ id: 'default', name: 'Default' }, { id: 'plan', name: 'Plan' }, { id: 'accept-edits', name: 'Accept edits' }] },
+      configOptions: [{ id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'gemini-4-neon-medium',
+        options: [{ value: 'gemini-4-neon-medium', name: 'Neon' }, { value: 'gemini-4-neon-high', name: 'Neon high' }] }] } });
+    return out({ jsonrpc: '2.0', id: m.id, result: { sessionId: 's1' } });
+  }
+  if (m.method === 'session/set_mode') { calls.push(`mode ${m.params.modeId}`); return out({ jsonrpc: '2.0', id: m.id, result: {} }); }
+  if (m.method === 'session/set_config_option') { calls.push(`${m.params.configId} ${m.params.value}`); return out({ jsonrpc: '2.0', id: m.id, result: {} }); }
+  if (m.method === 'session/cancel') {
+    if (!rich) process.exit(0);
+    if (held) { out({ jsonrpc: '2.0', id: held, result: { stopReason: 'cancelled' } }); held = null; }
+    return;
+  }
   if (m.method === 'session/prompt') {
     const first = m.params.prompt[0];
     const text = first.type === 'text' ? first.text : `first=${first.type}`;
@@ -20,6 +37,21 @@ rl.on('line', async line => {
       params: { sessionId: 's1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: t } } } });
     const imgs = m.params.prompt.filter(b => b.type === 'image')
       .map(b => ` [image ${b.mimeType} ${b.data}]`).join('');
+    const update = u => out({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 's1', update: u } });
+    if (rich && text === 'calls') { chunk(calls.join(', ')); return out({ jsonrpc: '2.0', id: m.id, result: { stopReason: 'end_turn' } }); }
+    if (rich && text === 'hold') { held = m.id; chunk('holding'); return; }
+    if (rich && text === 'tools') {
+      update({ sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'plan', description: 'make a plan' }] });
+      chunk('reading');
+      update({ sessionUpdate: 'tool_call', toolCallId: 'c1', title: 'Read README.md', kind: 'read', status: 'pending', rawInput: { path: 'README.md' } });
+      update({ sessionUpdate: 'tool_call_update', toolCallId: 'c1', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: '# reins' } }] });
+      update({ sessionUpdate: 'tool_call', toolCallId: 'c2', title: 'Run make', kind: 'execute', status: 'in_progress', rawInput: { command: 'make' } });
+      update({ sessionUpdate: 'tool_call_update', toolCallId: 'c2', status: 'failed', rawOutput: { exitCode: 2 } });
+      update({ sessionUpdate: 'session_info_update', title: 'Reading the readme' });
+      update({ sessionUpdate: 'current_mode_update', currentModeId: 'plan' });
+      chunk('done');
+      return out({ jsonrpc: '2.0', id: m.id, result: { stopReason: 'end_turn' } });
+    }
     chunk('hel'); chunk(`lo ${text}${imgs}`);
     if (text.includes('showenv')) chunk(` env ${process.env.FLEET_WHO}/${process.env.REINS_EVIL}`);
     if (process.env.FAKE_EXIT === '1') process.exit(3);

@@ -2,7 +2,7 @@
 // fields fall back to defaults; env vars in index.ts still win over it.
 import { randomBytes } from 'node:crypto';
 import {
-  chmodSync, closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeSync,
+  accessSync, chmodSync, closeSync, constants as fsConstants, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -19,6 +19,8 @@ export interface Config {
   projectRoots: string[];
   fleet: { bin: string; sets: Record<string, string> } | null;
   hermes: { enabled: boolean; bin: string; dailyCapUsd: number; openrouterKey: string };
+  // Google Antigravity's CLI over ACP: on when its binary is found, unless enabled is false
+  antigravity: { enabled: boolean | 'auto'; bin: string };
   // hoon-development's new-project; null disables the new-project driver
   newProject: { bin: string; root: string } | null;
   // optional cost guardrails for Claude sessions; null when none are set
@@ -80,6 +82,7 @@ export function loadConfig(path: string = DEFAULT_PATH, warn: (msg: string) => v
                             ...(typeof a.email === 'string' && a.email ? { email: a.email } : {}) }))
     : [{ id: 'default', configDir: join(homedir(), '.claude') }];
   const h = raw.hermes ?? {};
+  const ag = raw.antigravity ?? {};
   if (raw.shell !== undefined && typeof raw.shell !== 'boolean') warn('shell must be true or false; the shell is off');
   let shellControllers: string[] = [];
   if (raw.shellControllers !== undefined) {
@@ -118,6 +121,10 @@ export function loadConfig(path: string = DEFAULT_PATH, warn: (msg: string) => v
       bin: typeof h.bin === 'string' ? expandHome(h.bin) : 'hermes',
       dailyCapUsd: typeof h.dailyCapUsd === 'number' ? h.dailyCapUsd : 5,
       openrouterKey: typeof h.openrouterKey === 'string' ? h.openrouterKey : '',
+    },
+    antigravity: {
+      enabled: typeof ag.enabled === 'boolean' ? ag.enabled : 'auto',
+      bin: typeof ag.bin === 'string' ? expandHome(ag.bin) : '',
     },
   };
 }
@@ -187,4 +194,14 @@ export function addFleetSet(path: string, project: string, set: string): void {
     fleet.sets = { ...(fleet.sets ?? {}), [project]: set };
     raw.fleet = fleet;
   });
+}
+
+// An executable named [name] on PATH, else the first of [extra] that is
+// one (a systemd service's PATH leaves out ~/.local/bin); '' when none.
+export function findBin(name: string, extra: string[] = [], path = process.env.PATH ?? ''): string {
+  const dirs = path.split(':').filter(Boolean).map(d => join(d, name));
+  for (const f of [...dirs, ...extra]) {
+    try { accessSync(f, fsConstants.X_OK); return f; } catch { /* not here */ }
+  }
+  return '';
 }

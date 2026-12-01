@@ -334,7 +334,23 @@ fun advertiseModels(inventories: Collection<List<AgentDesc>>) {
 
 /** The label for a model id; unknown or legacy-alias models show as sent. */
 fun modelLabel(model: String): String =
-    MODELS.firstOrNull { it.first == model }?.second ?: BUILTIN_MODELS.firstOrNull { it.first == model }?.second ?: model
+    MODELS.firstOrNull { it.first == model }?.second ?: BUILTIN_MODELS.firstOrNull { it.first == model }?.second
+        ?: GEMINI_MODELS.firstOrNull { it.first == model }?.second ?: model
+
+/** The model an Antigravity session starts with unless another is picked: the latest Neon. */
+const val GEMINI_DEFAULT = "gemini-4-neon-high"
+
+/** Antigravity's models, as `agy models` names them; "default" is whatever its own settings pick. */
+val GEMINI_MODELS = listOf(
+    "gemini-4-neon-high" to "Gemini 4 Neon (high)",
+    "gemini-4-neon-xhigh" to "Gemini 4 Neon (extra high)",
+    "gemini-4-neon-medium" to "Gemini 4 Neon (medium)",
+    "gemini-4-neon-low" to "Gemini 4 Neon (low)",
+    "default" to "Antigravity's own setting",
+)
+
+/** An Antigravity session's model menu: the Gemini models, never its own setting (there is no going back to it). */
+val GEMINI_SESSION_MODELS: List<Pair<String, String>> get() = GEMINI_MODELS.filter { it.first != "default" }
 
 /**
  * The reasoning-effort levels a Claude Code session can start with, wire value

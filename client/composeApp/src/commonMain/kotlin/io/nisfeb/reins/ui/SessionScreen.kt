@@ -1355,7 +1355,7 @@ private fun Composer(
         }
         Box {
             val items = when (picker) {
-                Slash.Model -> MODELS
+                Slash.Model -> sessionModels()
                 Slash.Mode -> PERMISSION_MODES
                 else -> emptyList()
             }
@@ -2176,7 +2176,7 @@ private fun SessionMenu(model: String, onPickModel: ((String) -> Unit)?, mode: S
             DropdownMenuItem(text = { Text("End") }, onClick = { open = null; onEnd() })
         }
         DropdownMenu(expanded = open == "model", onDismissRequest = { open = null }) {
-            MODELS.forEach { (value, label) ->
+            sessionModels().forEach { (value, label) ->
                 DropdownMenuItem(text = { Text(label) }, onClick = { open = null; if (value != model) onPickModel?.invoke(value) })
             }
         }
@@ -2198,7 +2198,7 @@ private fun ModelChip(model: String, onPick: (String) -> Unit) {
             modifier = Modifier.semantics { contentDescription = "Model" },
         ) { Text(modelLabel(model)) }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            MODELS.forEach { (value, label) ->
+            sessionModels().forEach { (value, label) ->
                 DropdownMenuItem(text = { Text(label) }, onClick = { open = false; if (value != model) onPick(value) })
             }
         }
@@ -2292,3 +2292,9 @@ private fun MessageRow(
     }
 }
 
+
+/** The models a session's menus offer: its agent's ([LocalSessionModels]), else Claude's. */
+val LocalSessionModels = androidx.compose.runtime.staticCompositionLocalOf<List<Pair<String, String>>?> { null }
+
+@Composable
+private fun sessionModels(): List<Pair<String, String>> = LocalSessionModels.current ?: MODELS

@@ -13,6 +13,7 @@
 //                 NODE_USE_ENV_PROXY=1 means Node already does
 //   CLAUDE_AUTOCOMPACT_PCT_OVERRIDE  passed to Claude sessions, set to 80
 //                 when unset (drivers/claude-code.ts)
+import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Harness } from './harness.js';
 import { EchoDriver } from './drivers/echo.js';
@@ -85,6 +86,15 @@ if (cfg.hermes.enabled) {
   drivers.push(new HermesDriver(cfg.hermes.bin, { check: () => spend.check(), refresh: refreshSpend }));
   await refreshSpend();
   setInterval(() => void refreshSpend(), 5 * 60_000).unref();
+}
+// Antigravity: listed where its CLI is installed (or configured), unless turned off
+if (cfg.antigravity.enabled !== false) {
+  const { findBin } = await import('./config.js');
+  const bin = cfg.antigravity.bin || findBin('agy', [join(homedir(), '.local', 'bin', 'agy')]);
+  if (bin) {
+    const { AntigravityDriver } = await import('./drivers/antigravity.js');
+    drivers.push(new AntigravityDriver(bin));
+  } else if (cfg.antigravity.enabled === true) console.error('antigravity: agy not found; set antigravity.bin in harness.json');
 }
 if (caps) caps.onChange = () => harness.inventoryChanged();
 changes.gitStartOf = of => harness.gitStartOf(of);

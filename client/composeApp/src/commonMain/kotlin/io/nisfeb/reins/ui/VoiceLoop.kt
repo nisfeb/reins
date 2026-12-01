@@ -136,6 +136,9 @@ fun spokenReplies(log: List<Pair<Long, SessionEvent>>, mark: Long): List<Pair<Lo
 /** The longest a message may be dictated for before it is given up. */
 const val LISTEN_MAX_MS = 120_000L
 
+/** At night, how long after the user last spoke a reply may still be read. */
+const val QUIET_GRACE_MS = 2 * 60_000L
+
 private data class Notice(val sid: Sid, val cue: Cue, val text: String)
 
 /**
@@ -148,6 +151,12 @@ private data class Notice(val sid: Sid, val cue: Cue, val text: String)
  * said and ends the conversation, finishes what is being heard, or
  * otherwise starts listening. Other sessions that come to need the user
  * or finish a turn are announced.
+ *
+ * At night ([night]: the screen off and Do Not Disturb on) it says nothing
+ * the user did not just ask for: announcements wait for the next time
+ * the microphone opens, and a turn still running [QUIET_GRACE_MS] after
+ * the user last spoke ends without a sound, its replies kept for "read
+ * that again".
  */
 class VoiceLoop(
     private val desk: VoiceDesk,
@@ -155,6 +164,9 @@ class VoiceLoop(
     private val dictation: Dictation,
     private val prefs: VoicePrefs,
     private val scope: CoroutineScope,
+    /** Whether to keep quiet now: the screen off and Do Not Disturb on. */
+    private val night: () -> Boolean = { false },
+    private val clock: () -> Long = { System.currentTimeMillis() },
 ) {
     private val _at = MutableStateFlow<Sid?>(null)
     /** The session hands-free is in; null on the list. */
@@ -178,6 +190,8 @@ class VoiceLoop(
     private var lastReplies: List<String> = emptyList()
     private var more: List<String> = emptyList()
     // the message hands-free last sent in each session, to tell a dictated turn from a typed one
+    // when the user last spoke to it or tapped: what follows soon after was asked for
+    private var lastAsked = Long.MIN_VALUE / 2
     private val spoken = mutableMapOf<Sid, String>()
 
     /** Hands-free is on: off stops everything. */
@@ -222,6 +236,7 @@ class VoiceLoop(
     /** The headset's button or the screen's microphone. */
     fun tap() {
         if (!enabled) return
+        lastAsked = clock()
         val d = dictation.state.value
         when {
             speech.speaking.value -> { HeadsetLog.add("hands-free: tap stops the reading"); quiet() }
@@ -310,6 +325,7 @@ class VoiceLoop(
         _doing.value = VoiceDoing.Idle
         val words = if (got.isCompleted) got.await().trim() else ""
         HeadsetLog.add("hands-free: heard ${if (words.isEmpty()) "nothing" else "\"$words\""}")
+        if (words.isNotEmpty()) lastAsked = clock()
         return words.takeIf { it.isNotEmpty() }
     }
 
@@ -396,15 +412,21 @@ class VoiceLoop(
      * come and asking its permissions. False when the conversation should
      * end there (a request left to the screen, an error).
      */
+    /** Night, and the user has not spoken for a while: nothing is said. */
+    private fun hushed(): Boolean = night() && clock() - lastAsked > QUIET_GRACE_MS
+
     private suspend fun follow(sid: Sid, mark: Long, asked: MutableSet<String>): Boolean {
         _doing.value = VoiceDoing.Waiting
         var readTo = mark
         val said = mutableListOf<String>()
         val held = mutableListOf<String>()
+        val kept = mutableListOf<String>()   // arrived while hushed: kept for "read that again"
         val error = state(sid)?.error
         while (true) {
             val st = state(sid) ?: return false
+            val hush = hushed()
             for ((_, words) in spokenReplies(st.log, readTo)) {
+                if (hush) { kept += words; continue }
                 val (head, rest) = forEar(words)
                 speech.enqueue(head)
                 said += words
@@ -412,6 +434,7 @@ class VoiceLoop(
             }
             readTo = maxOf(readTo, lastSeq(st.log))
             if (st.error != null && st.error != error) {
+                if (hush) return asleep(said + kept)
                 heardOut()
                 speech.cue(Cue.Error)
                 say("That didn't work: ${gist(st.error, 160)}")
@@ -420,6 +443,8 @@ class VoiceLoop(
             val p = st.pendingPermission
             if (p != null && p.reqId !in asked) {
                 asked += p.reqId
+                // asleep: the request waits on the screen, unasked
+                if (hush) return asleep(said + kept)
                 heardOut()
                 if (!askPermission(sid, p)) return false
                 _doing.value = VoiceDoing.Waiting
@@ -429,6 +454,7 @@ class VoiceLoop(
             if ((end != null && end > mark) || st.status in FINISHED_STATUSES) break
             desk.sessions.first { it[sid] !== st }
         }
+        if (kept.isNotEmpty() || hushed()) return asleep(said + kept)
         heardOut()
         if (said.isNotEmpty()) lastReplies = said
         if (held.isNotEmpty()) {
@@ -437,6 +463,16 @@ class VoiceLoop(
         }
         speech.cue(Cue.Done)
         return true
+    }
+
+    // the turn ended (or stopped on something) while the user sleeps: no
+    // tone, no question, the microphone stays shut; the replies wait for "again"
+    private fun asleep(replies: List<String>): Boolean {
+        HeadsetLog.add("hands-free: quiet (screen off, Do Not Disturb): ${replies.size} replies kept")
+        speech.stop()
+        if (replies.isNotEmpty()) lastReplies = replies
+        more = emptyList()
+        return false
     }
 
     // read out, a piece at a time, until all of it has been said
@@ -561,7 +597,9 @@ class VoiceLoop(
         notices.removeAll { it.sid == n.sid }
         notices.addLast(n)
         lastNoticed = n.sid
-        // nothing under way: say it now; else it waits for the next time the microphone opens
+        // nothing under way: say it now; else it waits for the next time the microphone opens.
+        // At night it waits too.
+        if (night()) { HeadsetLog.add("hands-free: quiet, the notice waits"); return }
         if (job == null && !speech.speaking.value && !dictation.state.value.active) launch("notice") { deliverNotices() }
     }
 

@@ -107,9 +107,9 @@ export const NO_CAP = JSON.stringify({ text: 'this agent has no cost cap' });
 // the model instead of prompting: the ship relays it as an ordinary send,
 // so no new command. Only the SDK aliases or a full claude-* id reach
 // setModel; anything else gets a note. As the desk's +model-ok: an alias,
-// or claude- then a lowercase letter or digit, then lowercase letters,
+// or claude- (or gemini-, Antigravity's) then a lowercase letter or digit, then lowercase letters,
 // digits, '.' and '-', with an optional [1m], at most MODEL_MAX in all.
-const MODEL_OK = /^(default|opus|sonnet|haiku|claude-[a-z0-9][a-z0-9.\-]*(\[1m\])?)$/;
+const MODEL_OK = /^(default|opus|sonnet|haiku|(claude|gemini)-[a-z0-9][a-z0-9.\-]*(\[1m\])?)$/;
 export const MODEL_MAX = 64;
 export function isModel(x: unknown): x is string {
   return typeof x === 'string' && x.length <= MODEL_MAX && MODEL_OK.test(x);
@@ -146,7 +146,7 @@ export function modelCommand(text: string): { model: string } | { note: string }
   const m = /^\/model\s+(\S+)$/.exec(text.trim());
   if (!m) return null;
   return isModel(m[1]) ? { model: m[1] }
-    : { note: JSON.stringify({ text: `unknown model ${m[1]}: use default, opus, sonnet, haiku or a claude-* id` }) };
+    : { note: JSON.stringify({ text: `unknown model ${m[1]}: use default, opus, sonnet, haiku, a claude-* id or a gemini-* id` }) };
 }
 
 // opts.env is ship-controlled on the plain start path, so a driver takes

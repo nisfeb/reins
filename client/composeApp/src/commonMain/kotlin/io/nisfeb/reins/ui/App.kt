@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import io.nisfeb.reins.reins.GEMINI_SESSION_MODELS
 import io.nisfeb.reins.reins.ReinsApi
 import io.nisfeb.reins.reins.ErrorLog
 import io.nisfeb.reins.reins.ErrorReport
@@ -580,6 +581,8 @@ private fun LoggedIn(
     val speech = LocalSpeech.current?.takeIf { it.available }
     val dictation = LocalDictation.current?.takeIf { it.available }
     val voiceScope = androidx.compose.runtime.rememberCoroutineScope()
+    // asleep (screen off, Do Not Disturb on): hands-free says nothing unasked
+    val quietNow = rememberQuietNow()
     val voiceLoop = remember(speech, dictation) {
         if (voice == null || speech == null || dictation == null) return@remember null
         VoiceLoop(object : VoiceDesk {
@@ -598,7 +601,7 @@ private fun LoggedIn(
             override fun answer(sid: Sid, reqId: String, allow: Boolean) = store.answerPermission(sid, reqId, hostOf(sid), allow)
             override fun title(sid: Sid) = titleOf(sid)
             override fun cwd(sid: Sid) = store.summaries.value.firstOrNull { it.sid == sid }?.cwd.orEmpty()
-        }, speech, dictation, voice, voiceScope)
+        }, speech, dictation, voice, voiceScope, night = quietNow)
     }
     val handsFreeOn = voiceLoop != null && voice?.handsFree == true
     androidx.compose.runtime.LaunchedEffect(voiceLoop, handsFreeOn) { voiceLoop?.enabled = handsFreeOn }
@@ -1154,6 +1157,7 @@ private fun LoggedIn(
             dispatch = dispatch,
             // the shell is offered where a machine's harness advertises it
             shellMachines = shellMachines(inventoryByShip, deviceInfo?.protocol),
+            antigravityMachines = antigravityMachines(inventoryByShip),
             onRefresh = { store.refreshDispatch() },
             onStart = { host, agentId, cwd, opts ->
                 val sid = store.startSession(host, agentId, cwd, opts)
@@ -1381,6 +1385,11 @@ private fun SessionPane(
         ?.startsWith(io.nisfeb.reins.reins.LOGGED_OUT_PREFIX) == true
     val resumeId = st?.let { resumeOffer(info, it.status, it.log) }
     val summary = summaries.firstOrNull { it.sid == s.sid }
+    // an Antigravity session switches between Gemini models, not Claude's
+    val agentOf = summary?.agentId ?: startInfo[s.sid]?.agent
+    androidx.compose.runtime.CompositionLocalProvider(
+        LocalSessionModels provides (if (agentOf == ANTIGRAVITY) GEMINI_SESSION_MODELS else null),
+    ) {
     SessionScreen(
         shell = (summary?.agentId ?: startInfo[s.sid]?.agent) == "shell",
         title = sessionProject(summary?.project, startInfo[s.sid]?.project, summary?.cwd ?: info?.cwd ?: "", s.title),
@@ -1522,6 +1531,7 @@ private fun SessionPane(
             )
         },
     )
+    }
 }
 
 /** Prefs key for the desktop workspace layout, as [WorkspaceState] JSON. */

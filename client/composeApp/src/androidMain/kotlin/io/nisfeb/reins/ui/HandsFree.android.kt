@@ -215,3 +215,20 @@ internal object Earcon {
         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ runCatching { g.release() } }, ms + 300L)
     }
 }
+
+/** The screen off and Do Not Disturb on (any filter short of letting everything through). */
+@Composable
+actual fun rememberQuietNow(): () -> Boolean {
+    val context = LocalContext.current.applicationContext
+    return remember(context) {
+        val power = context.getSystemService(android.os.PowerManager::class.java)
+        val notes = context.getSystemService(android.app.NotificationManager::class.java)
+        val quiet: () -> Boolean = {
+            val dark = power?.isInteractive == false
+            val filter = notes?.currentInterruptionFilter ?: android.app.NotificationManager.INTERRUPTION_FILTER_UNKNOWN
+            dark && filter != android.app.NotificationManager.INTERRUPTION_FILTER_ALL &&
+                filter != android.app.NotificationManager.INTERRUPTION_FILTER_UNKNOWN
+        }
+        quiet
+    }
+}

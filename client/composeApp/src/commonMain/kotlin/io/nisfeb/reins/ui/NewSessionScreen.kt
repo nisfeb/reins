@@ -49,6 +49,15 @@ fun shellMachines(inventory: Map<String, List<io.nisfeb.reins.reins.AgentDesc>>,
     if ((ourProtocol ?: 0L) < 10L) emptySet()
     else inventory.filterValues { a -> a.any { it.type == "shell" } }.keys
 
+/** The machines whose harness offers Google Antigravity (its `agy` CLI installed there). */
+fun antigravityMachines(inventory: Map<String, List<io.nisfeb.reins.reins.AgentDesc>>): Set<String> =
+    inventory.filterValues { a -> a.any { it.type == ANTIGRAVITY } }.keys
+
+const val ANTIGRAVITY = "antigravity"
+
+/** The permission modes Antigravity has a match for (its default, auto, accept-edits and plan). */
+val GEMINI_MODES = setOf("default", "auto", "acceptEdits", "plan")
+
 /** The Hermes confirmation text, and whether a start is allowed. */
 fun hermesPrompt(s: HermesSpend): Pair<String, Boolean> {
     val today = s.todayCents ?: return "OpenRouter spend unknown on ${s.ship}; not starting." to false
@@ -91,6 +100,8 @@ fun NewSessionScreen(
     preselectShip: String? = null,
     /** Machines whose harness offers the line-mode shell (opted in on that machine). */
     shellMachines: Set<String> = emptySet(),
+    /** Machines whose harness offers Google Antigravity. */
+    antigravityMachines: Set<String> = emptySet(),
 ) {
     var query by remember { mutableStateOf("") }
     val searchFocus = remember { FocusRequester() }
@@ -105,6 +116,8 @@ fun NewSessionScreen(
     var account by remember { mutableStateOf<String?>(null) }
     var hermes by remember { mutableStateOf(false) }
     var shell by remember { mutableStateOf(false) }
+    var gemini by remember { mutableStateOf(false) }
+    var geminiModel by remember { mutableStateOf(GEMINI_DEFAULT) }
     var confirm by remember { mutableStateOf<HermesSpend?>(null) }
     var preselected by remember { mutableStateOf(false) }
     // back from a picked project returns to the project list, as the Back button does
@@ -166,6 +179,7 @@ fun NewSessionScreen(
             val useShell = shell && machine?.ship in shellMachines
             val spend = dispatch.hermes.firstOrNull { it.ship == machine?.ship }
             val useHermes = hermes && spend != null && !useShell
+            val useGemini = gemini && machine?.ship in antigravityMachines && !useShell && !useHermes
             Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
             Text("Machine", style = MaterialTheme.typography.titleSmall)
             p.machines.forEach { m ->
@@ -181,13 +195,36 @@ fun NewSessionScreen(
             }
             Spacer(Modifier.height(12.dp))
             Text("Agent", style = MaterialTheme.typography.titleSmall)
-            ChoiceRow(!useHermes && !useShell, "Claude Code") { hermes = false; shell = false }
+            ChoiceRow(!useHermes && !useShell && !useGemini, "Claude Code") { hermes = false; shell = false; gemini = false }
+            if (machine?.ship in antigravityMachines) ChoiceRow(useGemini, "Antigravity (Gemini)") { gemini = true; hermes = false; shell = false }
             if (spend != null) {
                 val label = spend.todayCents?.let { "Hermes (OpenRouter, ${dollars(it)} today)" } ?: "Hermes (OpenRouter, costs money)"
-                ChoiceRow(useHermes, label) { hermes = true; shell = false }
+                ChoiceRow(useHermes, label) { hermes = true; shell = false; gemini = false }
             }
-            if (machine?.ship in shellMachines) ChoiceRow(useShell, "Shell (runs commands as you)") { shell = true; hermes = false }
-            if (!useHermes && !useShell) {
+            if (machine?.ship in shellMachines) ChoiceRow(useShell, "Shell (runs commands as you)") { shell = true; hermes = false; gemini = false }
+            if (useGemini) {
+                Spacer(Modifier.height(12.dp))
+                Text("Model", style = MaterialTheme.typography.titleSmall)
+                Box {
+                    OutlinedButton(
+                        onClick = { modelOpen = true },
+                        modifier = Modifier.semantics { contentDescription = "Model" },
+                    ) { Text(GEMINI_MODELS.firstOrNull { it.first == geminiModel }?.second ?: geminiModel) }
+                    DropdownMenu(expanded = modelOpen, onDismissRequest = { modelOpen = false }) {
+                        GEMINI_MODELS.forEach { (value, label) ->
+                            DropdownMenuItem(text = { Text(label) }, onClick = { geminiModel = value; modelOpen = false })
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Text("Permission mode", style = MaterialTheme.typography.titleSmall)
+                FlowRow {
+                    PERMISSION_MODES.filter { it.first in GEMINI_MODES }.forEach { (value, label) ->
+                        ChoiceRow(mode == value, label, fill = false) { mode = value; onModeChosen(value) }
+                    }
+                }
+            }
+            if (!useHermes && !useShell && !useGemini) {
                 Spacer(Modifier.height(12.dp))
                 Text("Account", style = MaterialTheme.typography.titleSmall)
                 val labelOf = LocalAccountLabel.current
@@ -238,6 +275,11 @@ fun NewSessionScreen(
             Button(enabled = m != null, onClick = {
                 if (m == null) return@Button
                 if (useHermes) confirm = spend
+                else if (useGemini) {
+                    onProjectUsed(p.name)
+                    val m2 = mode.takeIf { it in GEMINI_MODES } ?: "default"
+                    onStart(m.ship, ANTIGRAVITY, m.path, startOpts(null, p.name, geminiModel.takeIf { it != "default" }, null, m2))
+                }
                 else if (useShell) { onProjectUsed(p.name); onStart(m.ship, "shell", m.path, startOpts(null, p.name, null, null, shell = true)) }
                 else { onProjectUsed(p.name); onEffortUsed(p.name, effort); onStart(m.ship, "claude-code", m.path, startOpts(account, p.name, model.takeIf { it != "default" }, null, mode, effort.takeIf { it != "default" })) }
             }) { Text("Start") }

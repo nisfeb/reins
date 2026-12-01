@@ -55,13 +55,13 @@ test('decodes a mode request for the four offered modes only', () => {
   }
 });
 
-test('decodes a model request (protocol 13) for an alias or claude-* id only', () => {
+test('decodes a model request (protocol 13) for an alias, a claude-* or a gemini-* id only', () => {
   const sid = { controller: '~zod', key: '0v1' };
-  for (const model of ['default', 'opus', 'sonnet', 'haiku', 'claude-opus-5-5', 'claude-sonnet-4-5[1m]']) {
+  for (const model of ['default', 'opus', 'sonnet', 'haiku', 'claude-opus-5-5', 'claude-sonnet-4-5[1m]', 'gemini-4-neon-high']) {
     const got = decodeMessage(shipFrame({ v: 1, id: 'm', kind: 'req', body: { action: 'model', sid, model } }));
     assert.deepEqual(got, { id: 'm', req: { action: 'model', sid, model } });
   }
-  for (const model of ['gpt-5', 'Opus', 'claude-', 'claude-x y', 7, undefined]) {
+  for (const model of ['gpt-5', 'Opus', 'claude-', 'claude-x y', 'gemini-', 'gemini-X', 7, undefined]) {
     const got = decodeMessage(shipFrame({ v: 1, id: 'm', kind: 'req', body: { action: 'model', sid, model } }));
     assert.ok(got && 'error' in got, String(model));
   }

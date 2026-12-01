@@ -1,0 +1,334 @@
+// An agent that speaks the Agent Client Protocol (newline-delimited
+// JSON-RPC 2.0 over stdio), run as a child: Hermes (`hermes acp`) and
+// Google Antigravity (`agy acp`). Message chunks are coalesced into one
+// output per stretch of text. A plain session (Hermes) shows a tool call as
+// its title only. A rich one (Antigravity) shows each tool call with its
+// input and result, its mode, its commands and its title, and can be
+// interrupted, switched between modes and given a model.
+import { EventEmitter } from 'node:events';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { createInterface } from 'node:readline';
+import { ALWAYS_OFFER, allowedEnv, splitAlways, type DriverSession } from '../driver.js';
+import type { Image } from '../envelope.js';
+
+export interface Spend { check(): string | null; refresh(): Promise<void> }
+
+export interface AcpOptions {
+  /** The agent's name in what the session says ("hermes exited 3"). */
+  name: string;
+  bin: string;
+  args: string[];
+  /** Spend guardrails: a start is refused over the cap, and each turn refreshes it. */
+  spend?: Spend | null;
+  /** Tool calls in full, modes, commands, titles, interrupt and model. */
+  rich?: boolean;
+  /** What to tell the user when the agent says it is not signed in. */
+  signIn?: string;
+}
+
+// reins's permission modes and the ACP mode ids that mean the same
+const MODE_IDS: Record<string, string[]> = {
+  default: ['default'],
+  acceptEdits: ['accept-edits', 'acceptEdits'],
+  plan: ['plan'],
+  auto: ['auto'],
+  bypassPermissions: ['bypassPermissions', 'yolo'],
+};
+
+// an agent's mode id as reins names it, where reins has one
+function reinsMode(id: string): string {
+  return Object.keys(MODE_IDS).find(k => MODE_IDS[k].includes(id)) ?? id;
+}
+
+// what a tool's result shows at most, as Claude's sessions do
+const RESULT_MAX_BYTES = 4096;
+
+export class AcpSession implements DriverSession {
+  readonly events = new EventEmitter();
+  private child: ChildProcess | null = null;
+  private nextId = 1;
+  private pending = new Map<number, (r: any) => void>();
+  protected perms = new Map<string, { id: number; options: any[] }>();
+  private permSeq = 0;
+  // Settles once the child is up and the ACP session exists. Created up front
+  // so send() before the deferred spawn queues instead of being dropped.
+  protected sessionId: Promise<string>;
+  private setSession!: (p: Promise<string>) => void;
+  private chunk = '';
+  private preamble = '';
+  private firstSent = false;
+  private dead = false;
+  private finished = false;
+  protected interrupted = false;
+  // cost so far, from ACP usage_update (cumulative); null until reported
+  private cost: number | null = null;
+  private costReported = 0;
+  // what session/new offered: modes, and the selectable options (model among them)
+  private modes: string[] = [];
+  private options: any[] = [];
+  private tools = new Map<string, string>();
+
+  constructor(private o: AcpOptions, cwd: string, opts: string) {
+    let given: Record<string, unknown> = {};
+    try { given = JSON.parse(opts); } catch { /* opaque */ }
+    this.sessionId = new Promise<string>(res => { this.setSession = p => res(p); });
+    this.sessionId.catch(() => {});
+    this.preamble = typeof given.preamble === 'string' ? given.preamble : '';
+    queueMicrotask(() => {
+      if (this.dead) return;
+      const refusal = o.spend?.check() ?? null;
+      if (refusal) { this.dead = true; return this.finish('failed', refusal); }
+      // never the harness's own directory (its checkout, under systemd)
+      if (!cwd) { this.dead = true; return this.finish('failed', 'no directory to work in'); }
+      // ship-controlled: only the harness's own keys pass (see allowedEnv)
+      const env = { ...process.env, ...allowedEnv(given.env) };
+      const child = spawn(o.bin, o.args, { cwd, env, stdio: ['pipe', 'pipe', 'inherit'] });
+      this.child = child;
+      child.on('error', e => { this.finish('failed', String(e)); this.failPending(e); });
+      child.on('exit', code => { this.finish(code === 0 || this.dead ? 'done' : 'failed', `${o.name} exited ${code}`); this.failPending(new Error(`${o.name} exited ${code}`)); });
+      createInterface({ input: child.stdout! }).on('line', l => this.onLine(l));
+      this.events.emit('status', { status: 'running', detail: '' });
+      const session = this.rpc('initialize', { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: 'reins', version: '1' } })
+        .then(() => this.rpc('session/new', { cwd, mcpServers: [] }))
+        .then(async r => {
+          const id = r.sessionId as string;
+          if (o.rich) await this.setUp(id, r, given);
+          return id;
+        });
+      session.catch(e => this.finish('failed', this.setupError(e)));
+      this.setSession(session);
+    });
+  }
+
+  private setupError(e: any): string {
+    if (e?.code === -32000 || /auth/i.test(String(e?.message ?? e))) return this.o.signIn ?? `${this.o.name} is not signed in`;
+    return `acp setup: ${e?.message ?? e}`;
+  }
+
+  // the modes and options a new session offers, then the start's mode and model
+  private async setUp(id: string, r: any, given: Record<string, unknown>): Promise<void> {
+    const available = r?.modes?.availableModes;
+    if (Array.isArray(available)) this.modes = available.map((m: any) => String(m?.id)).filter(Boolean);
+    if (Array.isArray(r?.configOptions)) this.options = r.configOptions;
+    const model = typeof given.model === 'string' && given.model && given.model !== 'default' ? given.model : null;
+    if (model) await this.applyModel(id, model, r?.models).catch(e => this.say(`model ${model} not set: ${e?.message ?? e}`));
+    const asked = given.permissionMode ?? given.mode;
+    const mode = typeof asked === 'string' ? this.modeId(asked) : null;
+    if (mode && mode !== r?.modes?.currentModeId) await this.rpc('session/set_mode', { sessionId: id, modeId: mode }).catch(() => {});
+    const current = mode ?? r?.modes?.currentModeId;
+    if (current) this.out({ mode: reinsMode(current) });
+    if (model) this.out({ model });
+  }
+
+  // a model, as the agent takes it: a model option, or (unstable) session/set_model
+  protected async applyModel(sessionId: string, model: string, models?: any): Promise<void> {
+    const opt = this.options.find(c => c?.category === 'model' || c?.id === 'model');
+    if (opt) {
+      await this.rpc('session/set_config_option', { sessionId, configId: opt.id, value: model });
+      return;
+    }
+    if (models || this.options.length === 0) {
+      await this.rpc('session/set_model', { sessionId, modelId: model });
+      return;
+    }
+    throw new Error('this agent offers no model choice');
+  }
+
+  protected modeId(mode: string): string | null {
+    if (this.modes.includes(mode)) return mode;
+    return (MODE_IDS[mode] ?? []).find(m => this.modes.includes(m)) ?? null;
+  }
+
+  protected write(m: unknown) { this.child?.stdin?.write(JSON.stringify(m) + '\n'); }
+  protected out(o: unknown) { this.events.emit('output', { content: JSON.stringify(o) }); }
+  protected say(text: string) { this.out({ text }); }
+  private failPending(e: Error) {
+    const waiting = [...this.pending.values()];
+    this.pending.clear();
+    for (const w of waiting) w({ error: { message: e.message } });
+  }
+  protected rpc(method: string, params: unknown): Promise<any> {
+    const id = this.nextId++;
+    this.write({ jsonrpc: '2.0', id, method, params });
+    return new Promise((res, rej) => this.pending.set(id, r => r.error
+      ? rej(Object.assign(new Error(r.error.message), { code: r.error.code })) : res(r.result)));
+  }
+
+  private onLine(line: string) {
+    let m: any;
+    try { m = JSON.parse(line); } catch { return; }
+    if (m.id !== undefined && !m.method) { this.pending.get(m.id)?.(m); this.pending.delete(m.id); return; }
+    if (m.method === 'session/update') return this.onUpdate(m.params?.update);
+    if (m.method === 'session/request_permission') {
+      this.flush();
+      const options = m.params?.options ?? [];
+      const always = options.some((o: any) => o?.kind === 'allow_always');
+      const reqId = `perm-${++this.permSeq}${always ? ALWAYS_OFFER : ''}`;
+      this.perms.set(reqId, { id: m.id, options });
+      const call = m.params?.toolCall ?? {};
+      const title = call.title ?? (call.toolCallId ? this.tools.get(call.toolCallId) : undefined);
+      this.events.emit('permission-request', { reqId, tool: String(title ?? 'tool'),
+        input: JSON.stringify(this.o.rich && call.rawInput !== undefined ? call.rawInput : call) });
+      return;
+    }
+    if (m.id !== undefined && m.method) this.write({ jsonrpc: '2.0', id: m.id, error: { code: -32601, message: 'not supported' } });
+  }
+
+  private onUpdate(u: any) {
+    const kind = u?.sessionUpdate;
+    if (kind === 'agent_message_chunk' && u.content?.type === 'text') { this.chunk += u.content.text; return; }
+    if (kind === 'usage_update' && typeof u.cost?.amount === 'number' && (u.cost.currency ?? 'USD') === 'USD') { this.cost = u.cost.amount; return; }
+    if (!this.o.rich) {
+      if (kind === 'tool_call') this.out({ toolUse: { name: String(u.title ?? 'tool'), input: '' } });
+      return;
+    }
+    switch (kind) {
+      case 'tool_call': {
+        this.flush();
+        const id = String(u.toolCallId ?? `t${this.tools.size + 1}`);
+        const name = String(u.title ?? u.kind ?? 'tool');
+        this.tools.set(id, name);
+        this.out({ tool: { id, name, input: u.rawInput !== undefined && typeof u.rawInput === 'object' ? u.rawInput : {} } });
+        this.toolEnd(id, u);
+        return;
+      }
+      case 'tool_call_update': {
+        const id = String(u.toolCallId ?? '');
+        if (id && this.tools.has(id)) this.toolEnd(id, u);
+        return;
+      }
+      case 'current_mode_update':
+        if (typeof u.currentModeId === 'string') this.out({ mode: reinsMode(u.currentModeId) });
+        return;
+      case 'available_commands_update':
+        if (Array.isArray(u.availableCommands)) this.out({ commands: u.availableCommands
+          .filter((c: any) => typeof c?.name === 'string' && c.name)
+          .map((c: any) => ({ name: c.name, description: String(c.description ?? '') })) });
+        return;
+      case 'session_info_update':
+        if (typeof u.title === 'string' && u.title.trim()) this.out({ sessionTitle: u.title.trim() });
+        return;
+      case 'config_option_update':
+        if (Array.isArray(u.configOptions)) this.options = u.configOptions;
+        return;
+    }
+  }
+
+  // a tool call's result, once it is over
+  private toolEnd(id: string, u: any) {
+    if (u.status !== 'completed' && u.status !== 'failed') return;
+    this.tools.delete(id);
+    const parts: string[] = [];
+    for (const c of Array.isArray(u.content) ? u.content : []) {
+      if (c?.type === 'content' && c.content?.type === 'text') parts.push(String(c.content.text));
+      else if (c?.type === 'diff' && typeof c.path === 'string') parts.push(`${c.oldText == null ? 'wrote' : 'edited'} ${c.path}`);
+    }
+    if (!parts.length && typeof u.rawOutput === 'string') parts.push(u.rawOutput);
+    else if (!parts.length && u.rawOutput !== undefined && u.rawOutput !== null) parts.push(JSON.stringify(u.rawOutput));
+    const { text, truncated } = cutBytes(parts.join('\n'), RESULT_MAX_BYTES);
+    this.out({ toolResult: { id, ok: u.status === 'completed', text, truncated } });
+  }
+
+  private flush() {
+    if (this.chunk) this.say(this.chunk);
+    this.chunk = '';
+  }
+
+  send(text: string, images: Image[] = []): void {
+    if (this.dead) return;
+    const imageBlocks = images.map(i => ({ type: 'image', mimeType: i.mime, data: i.data }));
+    const body = !this.firstSent && this.preamble ? `${this.preamble}\n\n${text}` : text;
+    this.firstSent = true;
+    this.sessionId
+      .then(sessionId => this.rpc('session/prompt', { sessionId, prompt: [...(body ? [{ type: 'text', text: body }] : []), ...imageBlocks] }))
+      .then(r => {
+        if (this.finished) return;
+        this.flush();
+        this.emitUsage(r?.usage);
+        if (r?.stopReason === 'cancelled' && this.interrupted) this.out({ note: 'stopped by you' });
+        this.interrupted = false;
+        this.events.emit('status', { status: 'running', detail: r?.stopReason === 'end_turn' ? 'turn done' : `turn ended: ${r?.stopReason}` });
+        void this.o.spend?.refresh();
+      }, e => { if (this.finished) return; this.flush(); this.events.emit('status', { status: 'running', detail: `turn failed: ${e?.message ?? e}` }); });
+  }
+
+  // ACP's (unstable) prompt result usage; cost only when the agent reported one
+  private emitUsage(u: any): void {
+    if (!u || typeof u !== 'object') return;
+    const n = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : 0);
+    const usage: Record<string, number> = {
+      inputTokens: n(u.inputTokens), outputTokens: n(u.outputTokens), cacheRead: n(u.cachedReadTokens),
+    };
+    if (this.cost !== null && this.cost !== this.costReported) {
+      usage.costUsd = Math.round((this.cost - this.costReported) * 1e6) / 1e6;
+      this.costReported = this.cost;
+    }
+    this.out({ usage });
+  }
+
+  answerPermission(answer: string, verdict: 'allow' | 'deny'): void {
+    const { reqId, always } = splitAlways(answer);
+    const p = this.perms.get(reqId);
+    if (!p) return;
+    this.perms.delete(reqId);
+    const want = verdict === 'deny' ? /^reject/ : always ? /^allow_always$/ : /^allow_once$/;
+    const opt = p.options.find((o: any) => want.test(String(o.kind)))
+      // a plain allow falls back to another one-time allow, never allow_always
+      ?? (verdict === 'allow' && !always
+        ? p.options.find((o: any) => /^allow/.test(String(o.kind)) && o.kind !== 'allow_always') : undefined);
+    this.write({ jsonrpc: '2.0', id: p.id,
+      result: { outcome: opt ? { outcome: 'selected', optionId: opt.optionId } : { outcome: 'cancelled' } } });
+  }
+
+  kill(): void {
+    if (this.dead) return;
+    this.dead = true;
+    const child = this.child;
+    void this.sessionId.then(sessionId => this.write({ jsonrpc: '2.0', method: 'session/cancel', params: { sessionId } }))
+      .catch(() => {}).finally(() => child?.stdin?.end());
+    setTimeout(() => this.child?.kill('SIGTERM'), 2000).unref();
+    this.finish('killed', '');
+  }
+
+  private finish(status: 'done' | 'failed' | 'killed', detail: string) {
+    if (this.finished) return;
+    this.finished = true;
+    this.flush();
+    this.events.emit('status', { status, detail });
+  }
+}
+
+/** A rich ACP session's extras: stop the turn, switch mode or model. */
+export class RichAcpSession extends AcpSession {
+  interrupt(): void {
+    this.interrupted = true;
+    // a pending permission is abandoned by the cancel; answer it so the agent isn't left waiting
+    for (const [reqId] of this.perms) this.answerPermission(reqId, 'deny');
+    void this.sessionId.then(sessionId =>
+      this.write({ jsonrpc: '2.0', method: 'session/cancel', params: { sessionId } })).catch(() => {});
+  }
+
+  setMode(mode: string): void {
+    // the modes are known once the session is
+    void this.sessionId.then(sessionId => {
+      const id = this.modeId(mode);
+      if (!id) return this.say(`this agent has no ${mode} mode`);
+      return this.rpc('session/set_mode', { sessionId, modeId: id })
+        .then(() => this.out({ mode: reinsMode(id) }), e => this.say(`mode change failed: ${e?.message ?? e}`));
+    }).catch(() => {});
+  }
+
+  setModel(model: string): void {
+    void this.sessionId
+      .then(sessionId => this.applyModel(sessionId, model))
+      .then(() => this.out({ model }), e => this.say(`model change failed: ${e?.message ?? e}`));
+  }
+}
+
+function cutBytes(s: string, max: number): { text: string; truncated: boolean } {
+  const buf = Buffer.from(s, 'utf8');
+  if (buf.length <= max) return { text: s, truncated: false };
+  let end = max;
+  while (end > 0 && (buf[end] & 0xc0) === 0x80) end--;
+  return { text: buf.subarray(0, end).toString('utf8'), truncated: true };
+}
