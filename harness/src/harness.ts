@@ -621,8 +621,11 @@ export class Harness {
             if (live.session.rewind) return live.session.rewind(rewind.id, rewind.confirm);
             return this.client.sendEvent({ type: 'output', sid: req.sid, content: NO_REWIND });
           }
-          // "/review [neon|claude] [pr=N] ...": a peer review of this session's work
-          const review = req.images.length ? null : reviewCommand(req.text);
+          // "/review [neon|claude] [pr=N] ...": a peer review of this session's
+          // work. Only Claude and Antigravity are reviewed; another agent gets
+          // the text, as it may have a /review of its own.
+          const reviewable = live.agent === 'claude-code' || live.agent === ANTIGRAVITY_AGENT;
+          const review = req.images.length || !reviewable ? null : reviewCommand(req.text);
           if (review) return this.reviewCommand(key, live, review);
           if (model && 'note' in model) return this.client.sendEvent({ type: 'output', sid: req.sid, content: model.note });
           if (model) {

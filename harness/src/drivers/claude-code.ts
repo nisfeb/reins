@@ -30,7 +30,7 @@ export const CLAUDE_FEATURES = ['rollover', 'stop-task', 'rewind', 'host-jobs', 
 export const GENERAL_SYSTEM_PROMPT =
   'You are a helpful general-purpose assistant. This session is not associated with any project or codebase; answer directly and concisely, using tools only when helpful.';
 // tools a reviewer never gets: anything that writes, or starts an agent
-export const REVIEW_DENIED_TOOLS = ['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Task', 'Agent', 'KillShell', 'WebFetch', 'WebSearch'];
+export const REVIEW_DENIED_TOOLS = ['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Task', 'Agent', 'Bash', 'BashOutput', 'KillShell', 'WebFetch', 'WebSearch'];
 const PERMISSION_TIMEOUT_MS = 10 * 60 * 1000;
 // a resumed session under a project host waits this long for its mount
 const HOST_WAIT_MS = 10 * 60 * 1000;

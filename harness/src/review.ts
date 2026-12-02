@@ -19,7 +19,7 @@
 //      comment=off.
 // Nothing of a review survives a harness restart: the reviewer goes with
 // it, and the author's log says the review ended.
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { DriverSession } from './driver.js';
@@ -74,71 +74,24 @@ export function reviewCommand(text: string): { start: ReviewArgs } | { stop: tru
 
 // --- the reviewer's read-only policy ------------------------------------
 
-// A command a reviewer may run: one program, no shell syntax, and a
-// read-only use of it. It is split into words the way a shell would
-// (quotes joined and removed), and every check is on those words, so a
-// quoted flag ('-delete') is the flag it means.
-const SHELL_SYNTAX = /[;&|<>`$\\\n\r]|\(\s*\)/;
-const PROGRAMS = new Set(['ls', 'cat', 'head', 'tail', 'wc', 'grep', 'rg', 'tree', 'file', 'stat', 'pwd', 'find']);
-const GIT_READS = new Set(['diff', 'log', 'show', 'blame', 'status', 'rev-parse', 'merge-base', 'ls-files', 'grep', 'cat-file']);
-const GH_PR_READS = new Set(['view', 'diff', 'checks']);
-// flags that make a program run another program or write a file:
-// rg --pre, --hostname-bin and -z run programs; tree -o, file -C and
-// find's -fprint* and -fls write files; find -exec and -ok run them
-const RUNS_OR_WRITES: Record<string, RegExp> = {
-  rg: /^(--pre(-glob)?|--hostname-bin|--search-zip)(=|$)|^-[A-Za-z]*z/,
-  tree: /^--?o|^-[A-Za-z]*o/,
-  file: /^--?c|^-[A-Za-z]*C/i,
-  find: /^-(exec|execdir|ok|okdir|delete|fprint|fprint0|fprintf|fls)$/,
-};
-// git's long options that write a file, run a program or set config; git
-// takes any unambiguous start of a long option, so --out is --output
-const GIT_LONG = ['--output', '--ext-diff', '--exec-path', '--upload-pack', '--open-files-in-pager', '--config-env', '--paginate'];
-
-/** [command] split into words as a shell would, or null when its quotes do not close. */
-export function shellWords(command: string): string[] | null {
-  const words: string[] = [];
-  let w = '', inWord = false, quote = '';
-  for (const ch of command) {
-    if (quote) { if (ch === quote) quote = ''; else w += ch; continue; }
-    if (ch === '"' || ch === "'") { quote = ch; inWord = true; continue; }
-    if (/\s/.test(ch)) { if (inWord) words.push(w); w = ''; inWord = false; continue; }
-    w += ch; inWord = true;
-  }
-  if (quote) return null;
-  if (inWord) words.push(w);
-  return words;
-}
-
-// a word after git's verb: -O opens files in a pager (git grep), alone or
-// bundled with other short flags, and a
-// long option is refused when it starts any of GIT_LONG. The verb comes
-// first, so git's own -c and -p never reach here.
-function gitFlagOk(a: string): boolean {
-  if (/^-[^-]*O/.test(a)) return false;   // -O, and -O bundled: -iOrm
-  if (!a.startsWith('--') || a === '--') return true;
-  const name = a.split('=')[0];
-  return !GIT_LONG.some(l => l.startsWith(name));
-}
-
-// --- where a reviewer may read: inside the repository only ---------------
+// A reviewer runs no commands at all: it reads and searches files, inside
+// the repository only. Every string in a request's input is checked as a
+// path (a regex or a phrase names no file, so it passes), and a path is
+// judged by where it really leads, symlinks followed.
 
 /**
- * Whether [word] may name a file outside [root]: an absolute path, one
- * from ~, or one that climbs out with .., resolved from [cwd]. A plain
- * path counts when it exists outside [root] (one that names no file, a
- * pattern say, reads nothing). One with a wildcard counts when its
- * deepest existing directory is outside [root], since a shell or a glob
- * would expand it there; with .. as well, or a brace list a shell would
- * expand ({/etc/passwd,x}), it always counts.
+ * Whether [word], as a path from [cwd], may lead outside [root]. One that
+ * names no file reads nothing and passes. One with a wildcard is judged at
+ * its deepest existing directory; with .. as well, or as a brace list
+ * ({/etc/passwd,x}), it always counts, and so does ~user.
  */
 export function outsideRoot(word: string, root: string, cwd = root): boolean {
   if (/\{[^}]*(,|\.\.)[^}]*\}/.test(word)) return true;
   const v = word.replace(/^--?[A-Za-z][\w-]*=/, '');   // --path=/x: the value
-  if (!(v.startsWith('/') || v.startsWith('~') || /(^|\/)\.\.(\/|$)/.test(v))) return false;
+  if (/^~[^/]/.test(v)) return true;                    // ~user, ~+, ~-
   const wild = /[*?[]/.test(v);
-  if (wild && /\.\./.test(v)) return true;
-  const fixed = wild ? v.slice(0, v.search(/[*?[]/)).replace(/[^/]*$/, '') || '/' : v;
+  if (wild && /(^|\/)\.\.(\/|$)/.test(v)) return true;
+  const fixed = wild ? v.slice(0, v.search(/[*?[]/)).replace(/[^/]*$/, '') : v;
   let p = resolve(cwd, fixed.startsWith('~') ? homedir() + fixed.slice(1) : fixed);
   if (wild) while (!existsSync(p) && p !== dirname(p)) p = dirname(p);
   else if (!existsSync(p)) return false;
@@ -155,47 +108,32 @@ function strings(o: unknown, out: string[] = []): string[] {
   return out;
 }
 
-/**
- * Whether a reviewer may run [command]: read-only, nothing a shell would
- * interpret, and, given the repository's [root], no file outside it.
- */
-export function readOnlyCommand(command: string, root?: string, cwd?: string): boolean {
-  const c = command.trim();
-  if (!c || SHELL_SYNTAX.test(c)) return false;
-  const words = shellWords(c);
-  if (!words?.length) return false;
-  if (root && words.some(w => outsideRoot(w, root, cwd))) return false;
-  const [prog, ...args] = words;
-  if (prog === 'git') {
-    if (!GIT_READS.has(args[0]) && !(args[0] === 'branch' && args.length === 2 && args[1] === '--show-current')) return false;
-    return args.slice(1).every(gitFlagOk);
-  }
-  if (prog === 'gh') return args[0] === 'pr' && GH_PR_READS.has(args[1]) && !args.some(a => /^--?w(eb)?$/.test(a));
-  if (!PROGRAMS.has(prog)) return false;
-  const bad = RUNS_OR_WRITES[prog];
-  return !bad || !args.some(a => bad.test(a));
-}
-
 // Claude's read-only tools, and Antigravity's tools by their titles
 const READ_TOOLS = new Set(['Read', 'Grep', 'Glob', 'LS', 'NotebookRead', 'TodoWrite']);
 const READ_TITLE = /^(read|view|list|search|grep|find|glob|open|show|look)\b/i;
 
 /**
- * The answer to a reviewer's permission request: allow what only reads,
- * and given the repository's [root], only inside it; deny the rest.
+ * The answer to a reviewer's permission request: deny every command, and
+ * allow what only reads, given the repository's [root] only inside it.
+ * A string is checked from [cwd] and from every directory the request
+ * names, since a tool may take a pattern relative to its path.
  */
 export function reviewerVerdict(tool: string, input: string, root?: string, cwd?: string): 'allow' | 'deny' {
   let o: any = null;
   try { o = JSON.parse(input); } catch { /* not JSON */ }
   // Claude's Bash and ACP agents say command; Antigravity says CommandLine
-  const raw = o?.command ?? o?.CommandLine;
-  const command = typeof raw === 'string' ? raw
-    : Array.isArray(raw) && raw.every((x: unknown) => typeof x === 'string') ? raw.join(' ') : null;
-  if (tool === 'Bash' || command !== null) return command !== null && readOnlyCommand(command, root, cwd) ? 'allow' : 'deny';
-  if (root && strings(o).some(w => outsideRoot(w, root, cwd))) return 'deny';
+  if (/^(Bash|BashOutput|KillShell)$/.test(tool) || o?.command != null || o?.CommandLine != null) return 'deny';
+  if (root) {
+    const words = strings(o);
+    const from = cwd ?? root;
+    const bases = [from, ...words.map(w => resolve(from, w)).filter(d => {
+      try { return statSync(d).isDirectory(); } catch { return false; }
+    })];
+    if (words.some(w => bases.some(b => outsideRoot(w, root, b)))) return 'deny';
+  }
   if (READ_TOOLS.has(tool)) return 'allow';
   if (/^(Write|Edit|MultiEdit|NotebookEdit)$/.test(tool)) return 'deny';
-  return READ_TITLE.test(tool) && !/\b(write|edit|delete|remove|create|run|exec)/i.test(tool) ? 'allow' : 'deny';
+  return READ_TITLE.test(tool) && !/\b(write|edit|delete|remove|create|run|exec|command|terminal|shell)/i.test(tool) ? 'allow' : 'deny';
 }
 
 // --- prompts and the reviewer's answer ------------------------------------
@@ -208,7 +146,7 @@ export interface Verdict { verdict: 'pass' | 'changes'; findings: Finding[]; sum
 
 export const REVIEW_SYSTEM_PROMPT =
   'You are a peer code reviewer. Another coding agent wrote the change you are shown, and you review it read-only: ' +
-  'you can read files and run read-only git and gh commands, and nothing else. Report only real problems: ' +
+  'you can read and search the files in the repository, and nothing else: no commands. Report only real problems: ' +
   'correctness bugs, security holes, broken project rules, and risky changes with no tests. Skip style and taste ' +
   'unless the project rules ask for them. Be specific: file, line, what breaks and how to fix it.';
 
@@ -229,7 +167,7 @@ export function firstPrompt(o: {
     o.focus ? `Look especially at: ${o.focus}` : '',
     o.rules ? `The project's rules:\n<rules>\n${o.rules}\n</rules>` : '',
     `Files changed:\n${o.stat.trim() || '(none)'}`,
-    `The diff${o.cut ? ` (cut at ${DIFF_MAX} characters: read the rest with git diff yourself)` : ''}:\n\`\`\`diff\n${o.diff}\n\`\`\``,
+    `The diff${o.cut ? ` (cut at ${DIFF_MAX} characters: read the changed files themselves for the rest)` : ''}:\n\`\`\`diff\n${o.diff}\n\`\`\``,
     BLOCK_RULES,
   ].filter(Boolean).join('\n\n');
 }
@@ -249,8 +187,8 @@ export function nextPrompt(o: { round: number; rounds: number; reply: string; di
 // a denied request can end the reviewer's turn (Antigravity's does): it is
 // told why and goes on, without spending its one retry
 export const DENIED_PROMPT =
-  'A command you asked for was denied. As a reviewer you may run one read-only git, gh or file command at a time, ' +
-  'with no &&, pipes, redirection or $(...). Go on with the review, and end with the ```review block.';
+  'A request was denied. As a reviewer you may read and search files inside the repository, and run no commands. ' +
+  'Go on with the review from the diff and the files, and end with the ```review block.';
 const DENIED_NUDGES = 4;
 export const UNREADABLE_PROMPT = 'Your answer had no ```review block I could read. Answer again with only that block.';
 

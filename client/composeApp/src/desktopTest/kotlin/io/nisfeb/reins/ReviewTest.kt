@@ -60,6 +60,8 @@ class ReviewTest {
         assertEquals(setOf(2L, 3L), shownReviewSeqs(log))
         assertEquals("reviewing", runningReview(log)?.status)
         assertNull(runningReview(log + (4L to SessionEvent.Output(rv(2, "pass")))))
+        // a harness that restarted mid-review answers Stop with this note
+        assertNull(runningReview(log + (4L to SessionEvent.Output(OutputContent.Note("no review is running")))))
         assertEquals("Neon", reviewerFor("claude-code"))
         assertEquals("Claude", reviewerFor("antigravity"))
         assertNull(reviewerFor("shell"))

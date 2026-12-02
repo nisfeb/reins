@@ -20,9 +20,19 @@ fun shownReviewSeqs(log: List<Pair<Long, SessionEvent>>): Set<Long> {
 
 private val LIVE = setOf("reviewing", "author")
 
-/** The review still running in this log, at its latest block, or null. */
-fun runningReview(log: List<Pair<Long, SessionEvent>>): OutputContent.Review? =
-    reviewBlocks(log).lastOrNull()?.second?.takeIf { it.status in LIVE }
+/**
+ * The review still running in this log, at its latest block, or null. A
+ * harness that restarts mid-review sends no end, so a later "no review is
+ * running" (the answer to Stop) ends it too.
+ */
+fun runningReview(log: List<Pair<Long, SessionEvent>>): OutputContent.Review? {
+    val (seq, last) = reviewBlocks(log).lastOrNull() ?: return null
+    if (last.status !in LIVE) return null
+    val gone = log.any { (s, e) ->
+        s > seq && ((e as? SessionEvent.Output)?.content as? OutputContent.Note)?.text?.startsWith("no review is running") == true
+    }
+    return last.takeIf { !gone }
+}
 
 /** Who reviews a session of [agentId]: Neon for Claude, Claude for Antigravity, else nobody. */
 fun reviewerFor(agentId: String): String? = when (agentId) {

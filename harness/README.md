@@ -207,9 +207,9 @@ What a rewind restores, and what it does not:
 
 ### Peer review
 
-The turn `/review [neon|claude] [pr=N] [base=REF] [rounds=N] [comment=off] [focus...]` on a Claude or Antigravity session starts a peer review, and `/review stop` ends one. The harness takes both itself. Neither is sent to the agent.
+The turn `/review [neon|claude] [pr=N] [base=REF] [rounds=N] [comment=off] [focus...]` on a Claude or Antigravity session starts a peer review, and `/review stop` ends one. The harness takes both itself, and neither is sent to the agent. On any other agent the text goes to the agent as usual.
 
-The reviewer is the other family's agent on the same machine: Neon (Antigravity) for a Claude session, Claude for an Antigravity one. `neon` or `claude` picks one. The reviewer runs in the session's directory, is never relayed to the ship, and cannot write. Neon runs in plan mode. Claude runs in default mode with no Write, Edit, MultiEdit, NotebookEdit, Task, WebFetch or WebSearch tools, and with no CLAUDE.md, settings, plugins, skills or MCP servers. The harness answers every permission request the reviewer makes. It allows reading files, and running a single read-only git, gh or file command with no shell syntax. It denies everything else. No card reaches the user.
+The reviewer is the other family's agent on the same machine: Neon (Antigravity) for a Claude session, Claude for an Antigravity one. `neon` or `claude` picks one. The reviewer runs in the session's directory, is never relayed to the ship, and cannot write. Neon runs in plan mode. Claude runs in default mode with no Write, Edit, MultiEdit, NotebookEdit, Task, Agent, Bash, WebFetch or WebSearch tools, and with no CLAUDE.md, settings, plugins, skills or MCP servers. The harness answers every permission request the reviewer makes. It allows reading and searching files inside the repository, with symlinks followed to where they lead. It denies every command, and everything else. No card reaches the user.
 
 A round goes like this:
 

@@ -2,12 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import {
-  Reviews, authorPrompt, parseVerdict, readOnlyCommand, reviewCommand, reviewerVerdict, passComment,
+  Reviews, authorPrompt, parseVerdict, reviewCommand, reviewerVerdict, passComment,
   type ReviewDeps, type ReviewerKind,
 } from '../src/review.js';
 import { runFile, type Run } from '../src/reports.js';
@@ -32,36 +32,23 @@ test('the review command: arguments, stop, and errors', () => {
   assert.deepEqual(reviewCommand('/review base=--output=x'), { start: { rounds: 3, comment: true, focus: 'base=--output=x' } });
 });
 
-test('a reviewer runs only read-only commands, with no shell syntax', () => {
-  for (const ok of ['git diff main...HEAD', 'git log --oneline -5', 'gh pr view 3', 'rg -n foo src', 'cat a.ts', 'find . -name "*.ts"', 'rg -n --hidden foo', 'tree -L 2', 'file a.ts', 'git grep -n foo',
-    'rg "foo bar" src', "git log --format='%h %s' -3", 'git diff --stat main...HEAD', 'git show -p HEAD', 'git log --oneline', 'git branch --show-current'])
-    assert.ok(readOnlyCommand(ok), ok);
-  for (const bad of ['git push', 'git checkout -b x', 'rm -rf x', 'cat a | sh', 'ls; rm x', 'echo $(id)', 'git diff --output=/tmp/x',
-    'git -c core.pager=sh diff', 'git diff --ext-diff', 'find . -delete', 'find . -exec rm {} ;', 'gh pr merge 3', 'cat a > b', 'npm test',
-    // flags that run a program or write a file
-    'rg --pre rm x .', 'rg --pre=rm x', 'rg --hostname-bin rm x', 'rg -z x', 'rg -nz x', 'rg --search-zip x',
-    'tree -o out', 'tree -ao out', 'tree --output=out', 'file -C -m x', 'find . -fprint0 out', 'find . -fprint out', 'find . -fls out',
-    'git grep -O foo', 'git grep -Ovim foo', 'git grep --open-files-in-pager=rm foo',
-    // quoted, joined or shortened, a flag is still the flag
-    "find . '-delete'", 'find . -del"ete"', "rg '--pre=sh' x .", 'rg "--pre" sh x', "git diff '--output=../x'", 'git diff --out=x',
-    'git grep --open=sh x', 'git log --ext=x', "'rm' -rf x", '"git" push', 'cat "unclosed', "tree '-o' out", 'gh pr view 3 --web',
-    'git -c core.pager=sh log', 'git -C /x log', 'git branch -D x', 'git grep -iOrm TODO', 'git grep -lO"curl x" .', 'git grep -nIO x'])
-    assert.ok(!readOnlyCommand(bad), bad);
+test('a reviewer runs no commands, and reads only', () => {
+  for (const c of ['git status', 'cat a.ts', 'ls'])
+    assert.equal(reviewerVerdict('Bash', JSON.stringify({ command: c })), 'deny', c);
+  assert.equal(reviewerVerdict('BashOutput', '{"bash_id":"1"}'), 'deny');
   assert.equal(reviewerVerdict('Read', '{"file_path":"/x"}'), 'allow');
-  assert.equal(reviewerVerdict('Bash', '{"command":"git status"}'), 'allow');
-  assert.equal(reviewerVerdict('Bash', '{"command":"git commit -am x"}'), 'deny');
   assert.equal(reviewerVerdict('Edit', '{}'), 'deny');
   assert.equal(reviewerVerdict('Write', '{}'), 'deny');
   // Antigravity's requests, by title, and a command it carries as argv
   assert.equal(reviewerVerdict('Read src/a.ts', '{}'), 'allow');
   assert.equal(reviewerVerdict('Search for "auth"', '{}'), 'allow');
   assert.equal(reviewerVerdict('Edit src/a.ts', '{}'), 'deny');
-  assert.equal(reviewerVerdict('Run command', '{"command":["git","log"]}'), 'allow');
-  assert.equal(reviewerVerdict('Run command', '{"command":["git","push"]}'), 'deny');
+  assert.equal(reviewerVerdict('Run command', '{"command":["git","log"]}'), 'deny');
+  assert.equal(reviewerVerdict('Show log', '{"command":["git","log"]}'), 'deny');
   assert.equal(reviewerVerdict('Fetch https://x', '{}'), 'deny');
   // Antigravity's own shape: CommandLine, under a title that is the command
-  assert.equal(reviewerVerdict('git log -5', '{"CommandLine":"git log -5","toolSummary":"x"}'), 'allow');
-  assert.equal(reviewerVerdict('git status && ls', '{"CommandLine":"git status && ls"}'), 'deny');
+  assert.equal(reviewerVerdict('git log -5', '{"CommandLine":"git log -5","toolSummary":"x"}'), 'deny');
+  assert.equal(reviewerVerdict('Show the log', '{"CommandLine":"git log -5"}'), 'deny');
 });
 
 test('the verdict is the last readable review block', () => {
@@ -165,7 +152,7 @@ test('a review round trip: findings to the author, its fix checked, a pass comme
   assert.equal(r.blocks.at(-1).status, 'reviewing');
 
   // its permission requests are answered here, read-only
-  r.fake.events.emit('permission-request', { reqId: 'p1', tool: 'Bash', input: '{"command":"git log"}' });
+  r.fake.events.emit('permission-request', { reqId: 'p1', tool: 'Read', input: JSON.stringify({ file_path: join(dir, 'a.ts') }) });
   r.fake.events.emit('permission-request', { reqId: 'p2', tool: 'Bash', input: '{"command":"git push"}' });
   assert.deepEqual(r.fake.answers, [['p1', 'allow'], ['p2', 'deny']]);
 
@@ -268,7 +255,7 @@ test('stop, a second start, the author ending, and a reviewer that cannot start'
   await until(() => q.notes.some(t => /nothing changed/.test(t)));
 });
 
-test('the harness answers /review itself, and refuses it on an agent it cannot review', async () => {
+test('the harness answers /review only on an agent it reviews, and hands it on to the rest', async () => {
   const ship = new FakeShip();
   await ship.listen();
   const harness = new Harness(ship.sockPath, [new EchoDriver()], { reconnectMs: 50, stateFile: join(mkdtempSync(join(tmpdir(), 'reins-rv-')), 's.json') });
@@ -281,9 +268,9 @@ test('the harness answers /review itself, and refuses it on an agent it cannot r
     ship.sendReq('b', { action: 'send', sid, text: '/review neon' });
     await sleep(80);
     const outs = ship.received.filter((m: any) => m.event?.type === 'output' && m.event.sid?.key === '0v1').map((m: any) => m.event.content as string);
-    assert.ok(outs.some(c => c.includes('only a Claude or Antigravity session can be reviewed')), outs.join('\n'));
-    // never sent to the agent as a turn
-    assert.ok(!outs.some(c => c.includes('echo: /review')), outs.join('\n'));
+    // the echo agent gets the text as a turn, as Codex would its own /review
+    assert.ok(outs.some(c => c.includes('echo: /review neon')), outs.join('\n'));
+    assert.ok(!outs.some(c => c.includes('only a Claude or Antigravity')), outs.join('\n'));
   } finally { await harness.stop(); await ship.close(); }
 });
 
@@ -344,19 +331,27 @@ test('a pass comments on a PR only when the PR holds what was reviewed', async (
 test('a reviewer reads inside the repository only', () => {
   const dir = repo();
   const sub = join(dir, 'src'); mkdirSync(sub);
-  for (const ok of ['cat a.ts', 'cat src/*.ts', `cat ${dir}/*.ts`, 'rg -n "x{2}" .', `cat ${dir}/a.ts`, 'rg -n foo .', "rg '/api/v1' src", 'cat ../a.ts', 'git diff --stat'])
-    assert.ok(readOnlyCommand(ok, dir, sub), ok);
-  for (const bad of ['cat /etc/passwd', 'cat ~/.bashrc', 'ls ../../', 'find / -name id_rsa', `rg foo ${tmpdir()}`, 'git diff --no-index /etc/hosts a.ts',
-    'rg --file=/etc/hosts x', 'cat ../../../../../../etc/passwd',
-    // wildcards a shell would expand outside, and brace lists
-    'cat ~/.ssh/id_*', 'cat /etc/pass*', 'cat /nope/*/x', 'cat */../../x', 'cat {/etc/passwd,a.ts}', 'cat a{..}b', 'ls ~/.*'])
-    assert.ok(!readOnlyCommand(bad, dir, sub), bad);
-  assert.equal(reviewerVerdict('Read', JSON.stringify({ file_path: join(dir, 'a.ts') }), dir), 'allow');
-  assert.equal(reviewerVerdict('Read', JSON.stringify({ file_path: '/etc/passwd' }), dir), 'deny');
-  assert.equal(reviewerVerdict('Grep', JSON.stringify({ pattern: 'x', path: homedir() }), dir), 'deny');
-  assert.equal(reviewerVerdict('Glob', JSON.stringify({ pattern: '/etc/**/*' }), dir), 'deny');
-  assert.equal(reviewerVerdict('Glob', JSON.stringify({ pattern: '/etc/pass*' }), dir), 'deny');
-  assert.equal(reviewerVerdict('Glob', JSON.stringify({ pattern: join(dir, 'src/*.ts') }), dir), 'allow');
-  assert.equal(reviewerVerdict('View file', JSON.stringify({ AbsolutePath: '/etc/hosts' }), dir), 'deny');
-  assert.equal(reviewerVerdict('View file', JSON.stringify({ AbsolutePath: join(dir, 'a.ts') }), dir), 'allow');
+  writeFileSync(join(sub, 'b.ts'), 'export const b = 1;\n');
+  // a committed symlink out of the repository, to a directory and a file
+  const out = mkdtempSync(join(tmpdir(), 'reins-out-'));
+  writeFileSync(join(out, 'secret'), 'x');
+  symlinkSync(out, join(dir, 'ref'));
+  symlinkSync(join(out, 'secret'), join(sub, 'key'));
+  const verdict = (tool: string, input: object) => reviewerVerdict(tool, JSON.stringify(input), dir, sub);
+  for (const [tool, input] of [
+    ['Read', { file_path: join(dir, 'a.ts') }], ['Read', { file_path: 'b.ts' }], ['Read', { file_path: '../a.ts' }],
+    ['Grep', { pattern: 'x{2}', path: '.' }], ['Grep', { pattern: '/api/v1', path: sub }], ['Grep', { pattern: 'a|b', glob: '*.ts' }],
+    ['Glob', { pattern: join(dir, 'src/*.ts') }], ['Glob', { pattern: '**/*.ts', path: dir }],
+    ['View file', { AbsolutePath: join(dir, 'a.ts') }],
+  ] as const) assert.equal(verdict(tool, input), 'allow', JSON.stringify(input));
+  for (const [tool, input] of [
+    ['Read', { file_path: '/etc/passwd' }], ['Read', { file_path: '../../../../../../etc/passwd' }], ['Grep', { pattern: 'x', path: homedir() }],
+    ['Glob', { pattern: '/etc/**/*' }], ['Glob', { pattern: '/etc/pass*' }], ['Glob', { pattern: '/nope/*/x' }], ['Glob', { pattern: '*/../../x' }],
+    ['Glob', { pattern: '{/etc/passwd,a.ts}' }], ['Read', { file_path: '~/.bashrc' }], ['Glob', { pattern: '~/.ssh/id_*' }],
+    ['Read', { file_path: '~root/.ssh/id_ed25519' }], ['Read', { file_path: '~+/x' }],
+    // through the symlinks, absolute, relative, or relative to the tool's path
+    ['Read', { file_path: join(dir, 'ref/secret') }], ['Read', { file_path: '../ref/secret' }], ['Read', { file_path: 'key' }],
+    ['Grep', { pattern: 'x', path: '../ref' }], ['Glob', { pattern: 'ref/*', path: dir }], ['Glob', { pattern: '../ref/*' }],
+    ['View file', { AbsolutePath: '/etc/hosts' }],
+  ] as const) assert.equal(verdict(tool, input), 'deny', JSON.stringify(input));
 });
