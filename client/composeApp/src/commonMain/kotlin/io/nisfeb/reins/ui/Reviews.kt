@@ -145,6 +145,20 @@ fun reviewOver(log: List<Pair<Long, SessionEvent>>, mark: Long): Boolean = log.a
     }
 }
 
+/**
+ * Whether the harness took the review asked for after [mark]: it answers a
+ * review turn at once with a note or a block. An older harness hands the
+ * turn to the agent instead, so a turn that ends with neither means no
+ * review is coming.
+ */
+fun reviewHeard(log: List<Pair<Long, SessionEvent>>, mark: Long): Boolean = log.any { (seq, e) ->
+    seq > mark && when (val c = (e as? SessionEvent.Output)?.content) {
+        is OutputContent.Review -> true
+        is OutputContent.Note -> c.text.startsWith("starting a review") || REVIEW_REFUSED.containsMatchIn(c.text)
+        else -> false
+    }
+}
+
 /** A review's note, said aloud while one is followed. */
 fun spokenReviewNote(c: OutputContent.Note): String? =
     c.text.takeIf { REVIEW_REFUSED.containsMatchIn(it) }?.removePrefix("/review: ")?.replaceFirstChar { it.uppercase() }

@@ -33,14 +33,19 @@ test('the review command: arguments, stop, and errors', () => {
 });
 
 test('a reviewer runs only read-only commands, with no shell syntax', () => {
-  for (const ok of ['git diff main...HEAD', 'git log --oneline -5', 'gh pr view 3', 'rg -n foo src', 'cat a.ts', 'find . -name "*.ts"', 'rg -n --hidden foo', 'tree -L 2', 'file a.ts', 'git grep -n foo'])
+  for (const ok of ['git diff main...HEAD', 'git log --oneline -5', 'gh pr view 3', 'rg -n foo src', 'cat a.ts', 'find . -name "*.ts"', 'rg -n --hidden foo', 'tree -L 2', 'file a.ts', 'git grep -n foo',
+    'rg "foo bar" src', "git log --format='%h %s' -3", 'git diff --stat main...HEAD', 'git show -p HEAD', 'git log --oneline', 'git branch --show-current'])
     assert.ok(readOnlyCommand(ok), ok);
   for (const bad of ['git push', 'git checkout -b x', 'rm -rf x', 'cat a | sh', 'ls; rm x', 'echo $(id)', 'git diff --output=/tmp/x',
     'git -c core.pager=sh diff', 'git diff --ext-diff', 'find . -delete', 'find . -exec rm {} ;', 'gh pr merge 3', 'cat a > b', 'npm test',
     // flags that run a program or write a file
     'rg --pre rm x .', 'rg --pre=rm x', 'rg --hostname-bin rm x', 'rg -z x', 'rg -nz x', 'rg --search-zip x',
     'tree -o out', 'tree -ao out', 'tree --output=out', 'file -C -m x', 'find . -fprint0 out', 'find . -fprint out', 'find . -fls out',
-    'git grep -O foo', 'git grep -Ovim foo', 'git grep --open-files-in-pager=rm foo'])
+    'git grep -O foo', 'git grep -Ovim foo', 'git grep --open-files-in-pager=rm foo',
+    // quoted, joined or shortened, a flag is still the flag
+    "find . '-delete'", 'find . -del"ete"', "rg '--pre=sh' x .", 'rg "--pre" sh x', "git diff '--output=../x'", 'git diff --out=x',
+    'git grep --open=sh x', 'git log --ext=x', "'rm' -rf x", '"git" push', 'cat "unclosed', "tree '-o' out", 'gh pr view 3 --web',
+    'git -c core.pager=sh log', 'git -C /x log', 'git branch -D x'])
     assert.ok(!readOnlyCommand(bad), bad);
   assert.equal(reviewerVerdict('Read', '{"file_path":"/x"}'), 'allow');
   assert.equal(reviewerVerdict('Bash', '{"command":"git status"}'), 'allow');
@@ -276,4 +281,36 @@ test('the harness answers /review itself, and refuses it on an agent it cannot r
     // never sent to the agent as a turn
     assert.ok(!outs.some(c => c.includes('echo: /review')), outs.join('\n'));
   } finally { await harness.stop(); await ship.close(); }
+});
+
+test('a review stopped while it starts, then asked for again, runs only the new one', async () => {
+  const dir = repo();
+  const sessions: FakeSession[] = [];
+  const gates: Array<() => void> = [];
+  const notes: string[] = [];
+  const reviews = new Reviews({
+    startReviewer: async () => {
+      const s = new FakeSession(); sessions.push(s);
+      await new Promise<void>(res => gates.push(res));
+      return { session: s, model: 'Gemini' };
+    },
+    emit: (_key, content) => { const c = JSON.parse(content); if (c.note) notes.push(c.note); },
+    sendAuthor: () => true, newId: () => 'rv1',
+  });
+  const start = () => reviews.command('s1', { cwd: dir, kind: 'claude' }, reviewCommand('/review')! as any);
+  start();
+  // let the first get as far as starting its reviewer, then stop it and ask again
+  await until(() => gates.length === 1);
+  reviews.command('s1', { cwd: dir, kind: 'claude' }, { stop: true });
+  assert.equal(notes.at(-1), 'review cancelled');
+  start();
+  await until(() => gates.length === 2);
+  gates[0]();
+  await until(() => sessions[0].killed);
+  assert.ok(reviews.has('s1'), 'the new start is still under way');
+  gates[1]();
+  await until(() => sessions[1].sent.length === 1);
+  assert.equal(sessions[1].killed, false);
+  assert.ok(reviews.has('s1'));
+  reviews.stopAll();
 });

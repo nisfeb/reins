@@ -74,33 +74,67 @@ export function reviewCommand(text: string): { start: ReviewArgs } | { stop: tru
 
 // --- the reviewer's read-only policy ------------------------------------
 
-// a command a reviewer may run: one program, no shell syntax, and a read-only use of it
+// A command a reviewer may run: one program, no shell syntax, and a
+// read-only use of it. It is split into words the way a shell would
+// (quotes joined and removed), and every check is on those words, so a
+// quoted flag ('-delete') is the flag it means.
 const SHELL_SYNTAX = /[;&|<>`$\\\n\r]|\(\s*\)/;
-const READ_ONLY_CMD = [
-  /^git\s+(diff|log|show|blame|status|rev-parse|merge-base|ls-files|grep|branch\s+--show-current|cat-file)(\s|$)/,
-  /^gh\s+pr\s+(view|diff|checks)(\s|$)/,
-  /^(ls|cat|head|tail|wc|grep|rg|tree|file|stat|pwd)(\s|$)/,
-  /^find\s/,
-];
-// flags that make a listed program run another program or write a file:
+const PROGRAMS = new Set(['ls', 'cat', 'head', 'tail', 'wc', 'grep', 'rg', 'tree', 'file', 'stat', 'pwd', 'find']);
+const GIT_READS = new Set(['diff', 'log', 'show', 'blame', 'status', 'rev-parse', 'merge-base', 'ls-files', 'grep', 'cat-file']);
+const GH_PR_READS = new Set(['view', 'diff', 'checks']);
+// flags that make a program run another program or write a file:
 // rg --pre, --hostname-bin and -z run programs; tree -o, file -C and
-// find's -fprint* and -fls write files; git grep -O opens a pager
+// find's -fprint* and -fls write files; find -exec and -ok run them
 const RUNS_OR_WRITES: Record<string, RegExp> = {
-  rg: /^(--pre(-glob)?|--hostname-bin|--search-zip|-[A-Za-z]*z)(=|$)/,
-  tree: /^(-o|--output)(=|$)|^-[A-Za-z]*o/,
-  file: /^(-C|--compile)$|^-[A-Za-z]*C/,
+  rg: /^(--pre(-glob)?|--hostname-bin|--search-zip)(=|$)|^-[A-Za-z]*z/,
+  tree: /^--?o|^-[A-Za-z]*o/,
+  file: /^--?c|^-[A-Za-z]*C/i,
   find: /^-(exec|execdir|ok|okdir|delete|fprint|fprint0|fprintf|fls)$/,
 };
+// git's long options that write a file, run a program or set config; git
+// takes any unambiguous start of a long option, so --out is --output
+const GIT_LONG = ['--output', '--ext-diff', '--exec-path', '--upload-pack', '--open-files-in-pager', '--config-env', '--paginate'];
+
+/** [command] split into words as a shell would, or null when its quotes do not close. */
+export function shellWords(command: string): string[] | null {
+  const words: string[] = [];
+  let w = '', inWord = false, quote = '';
+  for (const ch of command) {
+    if (quote) { if (ch === quote) quote = ''; else w += ch; continue; }
+    if (ch === '"' || ch === "'") { quote = ch; inWord = true; continue; }
+    if (/\s/.test(ch)) { if (inWord) words.push(w); w = ''; inWord = false; continue; }
+    w += ch; inWord = true;
+  }
+  if (quote) return null;
+  if (inWord) words.push(w);
+  return words;
+}
+
+// a word after git's verb: -O opens files in a pager (git grep), and a
+// long option is refused when it starts any of GIT_LONG. The verb comes
+// first, so git's own -c and -p never reach here.
+function gitFlagOk(a: string): boolean {
+  if (/^-O/.test(a)) return false;
+  if (!a.startsWith('--') || a === '--') return true;
+  const name = a.split('=')[0];
+  return !GIT_LONG.some(l => l.startsWith(name));
+}
+
 /** Whether a reviewer may run [command]: read-only, and nothing a shell would interpret. */
 export function readOnlyCommand(command: string): boolean {
   const c = command.trim();
   if (!c || SHELL_SYNTAX.test(c)) return false;
-  // git's -c and --output write config or files; --ext-diff runs a program
-  if (/^git\s/.test(c) && /\s(-c|--output|--ext-diff|--exec-path|--upload-pack|-o|-O\S*|--open-files-in-pager)(\s|=|$)/.test(` ${c}`)) return false;
-  const [prog, ...args] = c.split(/\s+/);
+  const words = shellWords(c);
+  if (!words?.length) return false;
+  const [prog, ...args] = words;
+  if (prog === 'git') {
+    if (!GIT_READS.has(args[0]) && !(args[0] === 'branch' && args.length === 2 && args[1] === '--show-current')) return false;
+    return args.slice(1).every(gitFlagOk);
+  }
+  if (prog === 'gh') return args[0] === 'pr' && GH_PR_READS.has(args[1]) && !args.some(a => /^--?w(eb)?$/.test(a));
+  if (!PROGRAMS.has(prog)) return false;
   const bad = RUNS_OR_WRITES[prog];
-  if (bad && args.some(a => bad.test(a))) return false;
-  return READ_ONLY_CMD.some(r => r.test(c));
+  return !bad || !args.some(a => bad.test(a));
 }
 
 // Claude's read-only tools, and Antigravity's tools by their titles
@@ -264,7 +298,9 @@ const NAMES: Record<ReviewerKind, string> = { neon: 'Neon', claude: 'Claude' };
 
 export class Reviews {
   private byKey = new Map<string, Review>();
-  private starting = new Set<string>();   // being set up: a stop now cancels it
+  // being set up, each start by its own token: a stop now cancels it, and
+  // a start cancelled and asked for again never mistakes the new one for its own
+  private starting = new Map<string, object>();
   private run: Run;
 
   constructor(private d: ReviewDeps) { this.run = d.run ?? runFile; }
@@ -281,14 +317,15 @@ export class Reviews {
       return this.end(r, 'stopped', 'stopped by you');
     }
     if (this.has(key)) return this.note(key, 'a review is already running: /review stop ends it');
-    this.starting.add(key);
+    const token = {};
+    this.starting.set(key, token);
     this.note(key, 'starting a review');
-    void this.start(key, author, cmd.start)
+    void this.start(key, author, cmd.start, token)
       .catch(e => this.note(key, `review not started: ${errLine(e)}`))
-      .finally(() => this.starting.delete(key));
+      .finally(() => { if (this.starting.get(key) === token) this.starting.delete(key); });
   }
 
-  private async start(key: string, author: Author, args: ReviewArgs): Promise<void> {
+  private async start(key: string, author: Author, args: ReviewArgs, token: object): Promise<void> {
     const reviewer: ReviewerKind = args.reviewer ?? (author.kind === 'claude' ? 'neon' : 'claude');
     const g = (a: string[]) => git(author.cwd, a, {}, this.run).then(s => s.trim());
     const top = await g(['rev-parse', '--show-toplevel']).catch(() => '');
@@ -303,10 +340,10 @@ export class Reviews {
     if (!stat.trim()) return this.note(key, `review not started: nothing changed since ${baseRef}`);
     const full = await g(['diff', '--no-ext-diff', '--no-textconv', base, now]).catch(() => '');
     const head = await g(['rev-parse', 'HEAD']);
-    if (!this.starting.has(key)) return;   // cancelled while it was set up
+    if (this.starting.get(key) !== token) return;   // cancelled while it was set up
     const started = await this.d.startReviewer(key, reviewer, author.cwd);
     if ('error' in started) return this.note(key, `review not started: ${started.error}`);
-    if (!this.starting.has(key)) { started.session.kill(); return; }
+    if (this.starting.get(key) !== token) { started.session.kill(); return; }
     const r: Review = {
       id: this.d.newId?.() ?? `rv${Date.now().toString(36)}`, key, cwd: author.cwd, args, reviewer, name: NAMES[reviewer],
       model: started.model, session: started.session, round: 1, base, last: now,

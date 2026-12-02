@@ -575,6 +575,23 @@ class VoiceLoopTest {
     }
 
     @Test
+    fun anOlderHarnessThatTakesNoReviewIsNotWaitedOn() = runTest {
+        history()
+        val loop = loop()
+        loop.enter(a)
+        settle(); speech.done(); settle()
+        dictation.finish("review this")
+        settle()
+        assertEquals(listOf(a to "/review"), desk.sent)
+        // no note, no review block: the agent got the turn and answered it
+        desk.arrive(a, said("Looks fine to me."), turnEnd)
+        settle()
+        assertEquals("Looks fine to me.", speech.said.last())
+        speech.done(); settle()
+        assertEquals(2, dictation.starts, "the microphone opens again")
+    }
+
+    @Test
     fun aSessionThatCannotBeReviewedSaysSo() = runTest {
         desk.summary(summary("a", "reins").copy(agentId = "shell"))
         history()

@@ -478,7 +478,12 @@ class VoiceLoop(
             }
             // a review runs over many turns: it is followed to its end
             val end = lastTurnEnd(st.log)
-            if (review) { if (reviewOver(st.log, mark) || st.status in FINISHED_STATUSES) break }
+            // (an older harness gives the agent the turn instead: when it ends
+            // unanswered by a review, none is coming)
+            if (review) {
+                if (reviewOver(st.log, mark) || st.status in FINISHED_STATUSES ||
+                    (end != null && end > mark && !reviewHeard(st.log, mark))) break
+            }
             else if ((end != null && end > mark) || st.status in FINISHED_STATUSES) break
             desk.sessions.first { it[sid] !== st }
         }
