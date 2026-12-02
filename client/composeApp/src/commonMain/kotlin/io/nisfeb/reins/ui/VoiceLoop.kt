@@ -7,6 +7,7 @@ import io.nisfeb.reins.reins.SessionSummary
 import io.nisfeb.reins.reins.SessionUiState
 import io.nisfeb.reins.reins.Sid
 import io.nisfeb.reins.reins.displayTitle
+import io.nisfeb.reins.reins.isGeneral
 import io.nisfeb.reins.reins.isLive
 import io.nisfeb.reins.reins.isWorking
 import kotlinx.coroutines.CancellationException
@@ -126,11 +127,20 @@ fun forEar(text: String, long: Int = LONG_REPLY_CHARS, head: Int = REPLY_GIST_CH
     return t.substring(0, at).trim() to t.substring(at).trim().takeIf { it.isNotEmpty() }
 }
 
-/** The agent's replies in [log] after [mark], as words to say, code named rather than dropped. */
-fun spokenReplies(log: List<Pair<Long, SessionEvent>>, mark: Long): List<Pair<Long, String>> =
+/**
+ * The agent's replies in [log] after [mark], as words to say, code named
+ * rather than dropped, and where a peer review stands. With [review] (a
+ * review asked for by voice), what the harness answers it with too.
+ */
+fun spokenReplies(log: List<Pair<Long, SessionEvent>>, mark: Long, review: Boolean = false): List<Pair<Long, String>> =
     log.filter { it.first > mark }.sortedBy { it.first }.distinctBy { it.first }.mapNotNull { (seq, e) ->
-        val text = ((e as? SessionEvent.Output)?.content as? OutputContent.Text)?.text ?: return@mapNotNull null
-        speechText(text, codeSaid = true).takeIf { it.isNotBlank() }?.let { seq to it }
+        val words = when (val c = (e as? SessionEvent.Output)?.content) {
+            is OutputContent.Text -> speechText(c.text, codeSaid = true)
+            is OutputContent.Review -> spokenReview(c)
+            is OutputContent.Note -> if (review) spokenReviewNote(c) else null
+            else -> null
+        }
+        words?.takeIf { it.isNotBlank() }?.let { seq to it }
     }
 
 /** The longest a message may be dictated for before it is given up. */
@@ -366,6 +376,22 @@ class VoiceLoop(
                 VoiceCommand.Stop -> { say("Okay."); return }
                 else -> {}
             }
+            // "review this", "have Neon review PR 12", "stop the review": a
+            // control turn, sent at once, and the whole review followed aloud
+            val review = reviewVoiceTurn(heard)
+            if (review != null) {
+                val sum = summary(sid)
+                if (sum != null && (reviewerFor(sum.agentId) == null || sum.isGeneral())) {
+                    say("Only a Claude or Antigravity project session can be reviewed.")
+                    continue
+                }
+                val mark = lastSeq(state(sid)?.log.orEmpty())
+                HeadsetLog.add("hands-free: ${review.removePrefix("/")}")
+                desk.send(sid, review)
+                speech.cue(Cue.Sent)
+                if (!follow(sid, mark, asked, review = true)) return
+                continue
+            }
             val text = if (prefs.confirmBeforeSend) {
                 when (val c = confirm(heard)) {
                     is Confirmed.Send -> c.text
@@ -415,7 +441,7 @@ class VoiceLoop(
     /** Night, and the user has not spoken for a while: nothing is said. */
     private fun hushed(): Boolean = night() && clock() - lastAsked > QUIET_GRACE_MS
 
-    private suspend fun follow(sid: Sid, mark: Long, asked: MutableSet<String>): Boolean {
+    private suspend fun follow(sid: Sid, mark: Long, asked: MutableSet<String>, review: Boolean = false): Boolean {
         _doing.value = VoiceDoing.Waiting
         var readTo = mark
         val said = mutableListOf<String>()
@@ -425,7 +451,7 @@ class VoiceLoop(
         while (true) {
             val st = state(sid) ?: return false
             val hush = hushed()
-            for ((_, words) in spokenReplies(st.log, readTo)) {
+            for ((_, words) in spokenReplies(st.log, readTo, review)) {
                 if (hush) { kept += words; continue }
                 val (head, rest) = forEar(words)
                 speech.enqueue(head)
@@ -450,8 +476,10 @@ class VoiceLoop(
                 _doing.value = VoiceDoing.Waiting
                 continue
             }
+            // a review runs over many turns: it is followed to its end
             val end = lastTurnEnd(st.log)
-            if ((end != null && end > mark) || st.status in FINISHED_STATUSES) break
+            if (review) { if (reviewOver(st.log, mark) || st.status in FINISHED_STATUSES) break }
+            else if ((end != null && end > mark) || st.status in FINISHED_STATUSES) break
             desk.sessions.first { it[sid] !== st }
         }
         if (kept.isNotEmpty() || hushed()) return asleep(said + kept)

@@ -18,6 +18,9 @@ import io.nisfeb.reins.ui.VoicePrefs
 import io.nisfeb.reins.ui.VoiceStage
 import io.nisfeb.reins.ui.forEar
 import io.nisfeb.reins.ui.spokenReplies
+import io.nisfeb.reins.ui.reviewVoiceTurn
+import io.nisfeb.reins.ui.spokenReview
+import io.nisfeb.reins.reins.ReviewFinding
 import io.nisfeb.reins.ui.voiceCommand
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -500,5 +503,87 @@ class VoiceLoopTest {
         val (head, rest) = forEar(long)
         assertTrue(head.endsWith(".") && head.length <= 400, head)
         assertEquals(long, "$head $rest")
+    }
+
+    @Test
+    fun aReviewIsAskedForInPlainWordsOnly() {
+        assertEquals("/review", reviewVoiceTurn("Review this."))
+        assertEquals("/review", reviewVoiceTurn("start a peer review"))
+        assertEquals("/review", reviewVoiceTurn("Please do a review"))
+        assertEquals("/review neon", reviewVoiceTurn("Have Neon review this"))
+        assertEquals("/review neon pr=12", reviewVoiceTurn("ask Gemini to review PR 12"))
+        assertEquals("/review claude pr=7", reviewVoiceTurn("review pull request 7 with Claude"))
+        assertEquals("/review pr=3", reviewVoiceTurn("review PR number 3"))
+        assertEquals("/review stop", reviewVoiceTurn("Stop the review."))
+        assertEquals("/review stop", reviewVoiceTurn("cancel review"))
+        // work for the agent, not a review
+        assertNull(reviewVoiceTurn("review"))
+        assertNull(reviewVoiceTurn("review the parser and fix the bug"))
+        assertNull(reviewVoiceTurn("review this and then push"))
+        assertNull(reviewVoiceTurn("reviewer"))
+        assertNull(reviewVoiceTurn("what did the review say"))
+    }
+
+    @Test
+    fun aReviewIsSaidAsItMoves() {
+        fun rv(round: Int, status: String, open: Int = 0, comment: String? = null) = OutputContent.Review(
+            "rv1", "neon", null, round, 3, status, summary = "isEven is inverted.",
+            findings = List(open) { ReviewFinding(it + 1, "major", "bug $it") }, comment = comment)
+        assertEquals("Neon is reviewing.", spokenReview(rv(1, "reviewing")))
+        assertEquals("Neon is checking the fix.", spokenReview(rv(2, "reviewing")))
+        assertEquals("Neon found 2 issues and sent them to the agent. isEven is inverted.", spokenReview(rv(1, "author", 2)))
+        assertEquals("Neon passed the review after 2 rounds, and commented on the PR.", spokenReview(rv(2, "pass", comment = "https://x")))
+        assertEquals("Neon still sees 1 issue after 3 rounds. It's over to you.", spokenReview(rv(3, "cap", 1)))
+    }
+
+    @Test
+    fun aSpokenReviewIsSentAtOnceAndFollowedToItsEnd() = runTest {
+        prefs.confirmBeforeSend = true   // a review is a command: never read back
+        history()
+        val loop = loop()
+        loop.enter(a)
+        settle(); speech.done(); settle()
+        dictation.finish("Have Neon review PR 12")
+        settle()
+        assertEquals(listOf(a to "/review neon pr=12"), desk.sent)
+        fun rv(round: Int, status: String, open: Int = 0) = SessionEvent.Output(OutputContent.Review(
+            "rv1", "neon", null, round, 3, status, findings = List(open) { ReviewFinding(it + 1, "major", "bug") }))
+        desk.arrive(a, SessionEvent.Output(OutputContent.Note("starting a review")), rv(1, "reviewing"))
+        settle()
+        assertEquals("Neon is reviewing.", speech.said.last())
+        desk.arrive(a, rv(1, "author", 1), said("Fixed it."), turnEnd)
+        settle()
+        assertEquals(listOf("Neon found 1 issue and sent it to the agent.", "Fixed it."), speech.said.takeLast(2))
+        speech.done(); settle()
+        assertEquals(1, dictation.starts, "the author's turn ending is not the end of the review")
+        desk.arrive(a, rv(2, "reviewing"), rv(2, "pass"))
+        settle()
+        assertEquals("Neon passed the review after 2 rounds.", speech.said.last())
+        speech.done(); settle()
+        assertEquals(Cue.Done, speech.cues.last())
+        assertEquals(2, dictation.starts, "then the microphone opens again")
+
+        // a review that cannot start says why, and ends there
+        dictation.finish("stop the review")
+        settle()
+        assertEquals(a to "/review stop", desk.sent.last())
+        desk.arrive(a, SessionEvent.Output(OutputContent.Note("no review is running")))
+        settle()
+        assertEquals("No review is running", speech.said.last())
+        speech.done(); settle()
+        assertEquals(3, dictation.starts)
+    }
+
+    @Test
+    fun aSessionThatCannotBeReviewedSaysSo() = runTest {
+        desk.summary(summary("a", "reins").copy(agentId = "shell"))
+        history()
+        val loop = loop()
+        loop.enter(a)
+        settle(); speech.done(); settle()
+        dictation.finish("review this")
+        settle()
+        assertTrue(desk.sent.isEmpty())
+        assertEquals("Only a Claude or Antigravity project session can be reviewed.", speech.said.last())
     }
 }
