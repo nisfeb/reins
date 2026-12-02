@@ -11,6 +11,7 @@ import { addFleetSet, loadConfig, type Config } from './config.js';
 import { basename, sep } from 'node:path';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { AutoAllow, waitLabel } from './auto-allow.js';
 import { Fleet, holderTag } from './fleet.js';
 import { DeferredSession } from './deferred.js';
 import type { AgentDescriptor, ShipRequest, Sid } from './envelope.js';
@@ -89,6 +90,9 @@ export class Harness {
   private connected: Promise<void>;
   // the Claude cost caps the app's harness settings change in place
   private caps: CapTracker | null;
+  // unanswered permission requests allowed after a wait (auto-allow.ts)
+  private autoAllowSeconds: number | null = null;
+  private autoAllow: AutoAllow;
 
   // the account-login verifier; injectable so tests need not run the real
   // bundled claude binary (slow, non-deterministic). Defaults to loginAndVerify.
@@ -116,7 +120,7 @@ export class Harness {
   constructor(sockPath: string, private drivers: Driver[],
               opts: { reconnectMs?: number; cfg?: Config; cfgPath?: string; pier?: string;
                       update?: Partial<UpdateSessionDeps>; stateFile?: string; legacyStateFile?: string;
-                      turnQuietMs?: number; rolloverMs?: number; caps?: CapTracker | null; projectsSoonMs?: number;
+                      turnQuietMs?: number; rolloverMs?: number; autoAllowUnitMs?: number; caps?: CapTracker | null; projectsSoonMs?: number;
                       loginFn?: typeof loginAndVerify; gitRun?: Run;
                       headOf?: () => Promise<string>;
                       worktrees?: { run?: Run; cwds?: () => string[] | null } | null;
@@ -133,6 +137,14 @@ export class Harness {
     this.gitRun = opts.gitRun;
     this.loginFn = opts.loginFn ?? loginAndVerify;
     this.caps = opts.caps ?? null;
+    this.autoAllowSeconds = opts.cfg?.autoAllowSeconds ?? null;
+    this.autoAllow = new AutoAllow(() => this.autoAllowSeconds, (key, answer, tool, waited) => {
+      const live = this.sessions.get(key);
+      if (!live) return;
+      this.client.sendEvent({ type: 'output', sid: live.sid,
+        content: JSON.stringify({ note: `auto-allowed ${tool}: no answer in ${waitLabel(waited)}` }) });
+      live.session.answerPermission(answer, 'allow');
+    }, opts.autoAllowUnitMs);
     this.quietMs = opts.turnQuietMs ?? TURN_QUIET_MS;
     this.rolloverMs = opts.rolloverMs ?? ROLLOVER_MS;
     this.cfgPath = opts.cfgPath;
@@ -300,6 +312,11 @@ export class Harness {
         else applied.push(k);
       } else if (k === 'shellControllers') {
         if (shell) { shell.setControllers(after.shellControllers); applied.push(k); } else restart.push(k);
+      } else if (k === 'autoAllowSeconds') {
+        // takes the requests asked from now; turned off, none still open is allowed
+        this.autoAllowSeconds = after.autoAllowSeconds;
+        if (!after.autoAllowSeconds) this.autoAllow.clear();
+        applied.push(k);
       }
     }
     void this.refreshInventory().catch(e => console.error(`[harness] inventory refresh: ${e}`));
@@ -605,6 +622,7 @@ export class Harness {
         case 'permission': {
           const live = this.sessions.get(key);
           if (!live) return this.error(id, `unknown session ${key}`, req.sid);
+          this.autoAllow.answered(key, req.reqId);
           return live.session.answerPermission(req.reqId, req.verdict);
         }
         case 'kill': {
@@ -851,7 +869,10 @@ export class Harness {
   }
 
   private attach(sid: Sid, key: string, session: DriverSession): void {
-    session.events.on('turn', ({ working }: { working: boolean }) => this.turnBusy(key, working));
+    session.events.on('turn', ({ working }: { working: boolean }) => {
+      if (!working) this.autoAllow.dropped(key);
+      this.turnBusy(key, working);
+    });
     session.events.on('no-turn', () => this.closeTurn(key));
     // remote jobs a session watches (hosts.ts), kept so a resume watches on
     session.events.on('host-jobs', ({ ids }: { ids: string[] }) => this.kept.update(key, k => { k.opts.hostJobs = ids; }));
@@ -867,8 +888,10 @@ export class Harness {
       if (this.kept.get(key)) this.keepFrom(key, content);
     });
     session.events.on('permission-request',
-      ({ reqId, tool, input }: { reqId: string; tool: string; input: string }) =>
-        this.client.sendEvent({ type: 'permission-request', sid, reqId, tool, input }));
+      ({ reqId, tool, input }: { reqId: string; tool: string; input: string }) => {
+        this.client.sendEvent({ type: 'permission-request', sid, reqId, tool, input });
+        this.autoAllow.asked(key, reqId, tool, input);
+      });
     // one event may carry several windows (infos), sent as one report
     session.events.on('usage', ({ account, info, infos }: { account: string; info?: RateLimitInfo; infos?: RateLimitInfo[] }) =>
       this.reporter.recordUsages(account, infos ?? (info ? [info] : [])));
@@ -902,6 +925,7 @@ export class Harness {
         if (turnEnd) this.closeTurn(key);
         if (turnEnd) this.kept.update(key, k => { k.inFlight = false; });
         if (terminal) {
+          this.autoAllow.dropped(key);
           this.kept.remove(key);
           const live = this.sessions.get(key);
           if (live) this.reapAfter(live);

@@ -13,7 +13,7 @@ import { BackupsDriver } from '../src/backups.js';
 import { ShellDriver } from '../src/drivers/shell.js';
 import { CapTracker } from '../src/caps.js';
 
-const OFF: ConfigSections = { claudeCaps: null, backups: null, shell: false, shellControllers: [] };
+const OFF: ConfigSections = { claudeCaps: null, backups: null, shell: false, shellControllers: [], autoAllowSeconds: null };
 const ON: ConfigSections = { ...OFF, shell: true, shellControllers: ['~zod'] };
 const B = { sshTarget: 'neagan@foundation', sshPort: 22, glob: '~/reins-bak-*', keep: 5 };
 const req = (o: unknown, cur = OFF) => parseConfigRequest(JSON.stringify(o), cur);
@@ -121,12 +121,12 @@ test('the harness lists harness-config and refuses a start the desk did not vouc
   } finally { await r.done(); }
 });
 
-test('get returns only the four sections, never a secret or another key', async () => {
+test('get returns only the five sections, never a secret or another key', async () => {
   const r = await rig({ cfg: { claudeCaps: { perDayUsd: 5 } } });
   try {
     const { out, status } = await r.run({ action: 'get' });
     assert.equal(status.status, 'done');
-    assert.deepEqual(out, { harnessConfig: { claudeCaps: { perDayUsd: 5 }, backups: null, shell: false, shellControllers: [] }, applied: [], restart: [] });
+    assert.deepEqual(out, { harnessConfig: { claudeCaps: { perDayUsd: 5 }, backups: null, shell: false, shellControllers: [], autoAllowSeconds: null }, applied: [], restart: [] });
     const wire = JSON.stringify(r.ship.received);
     assert.ok(!wire.includes('sk-or-SECRET') && !wire.includes('newProject'));
   } finally { await r.done(); }

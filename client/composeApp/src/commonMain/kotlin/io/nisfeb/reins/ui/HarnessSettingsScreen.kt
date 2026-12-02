@@ -1,6 +1,8 @@
 package io.nisfeb.reins.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,6 +15,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -29,7 +32,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import io.nisfeb.reins.reins.AUTO_ALLOW_CHOICES
 import io.nisfeb.reins.reins.BACKUPS_GLOB
+import io.nisfeb.reins.reins.autoAllowLabel
 import io.nisfeb.reins.reins.HarnessSettingsView
 import io.nisfeb.reins.reins.SettingsForm
 import io.nisfeb.reins.reins.parseSettingsForm
@@ -39,6 +44,7 @@ import io.nisfeb.reins.reins.settingsSetOpts
 
 private val SECTION_NAMES = mapOf(
     "claudeCaps" to "cost caps", "backups" to "backups", "shell" to "shell", "shellControllers" to "shell controllers",
+    "autoAllowSeconds" to "auto-allow",
 )
 
 /**
@@ -138,6 +144,7 @@ private fun Field(label: String, value: String, tag: String, onChange: (String) 
         modifier = Modifier.fillMaxWidth().testTag(tag))
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SettingsFields(f: SettingsForm, set: (SettingsForm) -> Unit) {
     Card(Modifier.fillMaxWidth()) {
@@ -166,6 +173,23 @@ private fun SettingsFields(f: SettingsForm, set: (SettingsForm) -> Unit) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Toggle("Shell", f.shell, "shellToggle") { set(f.copy(shell = it)) }
             Field("Shell controllers (ships, space separated)", f.controllers, "shellControllers") { set(f.copy(controllers = it)) }
+        }
+    }
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Auto-allow", style = MaterialTheme.typography.titleSmall)
+            Text("A permission request nobody answers is allowed after this wait, once. " +
+                "A question gets \"no answer in time\" and the agent goes on.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            // a wait set by hand (in harness.json) that is not a choice is shown as one too
+            val choices = (listOf<Int?>(null) + AUTO_ALLOW_CHOICES +
+                listOfNotNull(f.autoAllowSeconds?.takeIf { it !in AUTO_ALLOW_CHOICES })).distinct()
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                choices.forEach { c ->
+                    FilterChip(selected = f.autoAllowSeconds == c, onClick = { set(f.copy(autoAllowSeconds = c)) },
+                        label = { Text(autoAllowLabel(c)) }, modifier = Modifier.testTag("autoAllow-${c ?: "off"}"))
+                }
+            }
         }
     }
 }

@@ -13,9 +13,9 @@ import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.put
 
 /**
- * A machine's harness settings: the harness-config pseudo-agent edits four
- * sections of its harness.json (cost caps, backups, the shell and who may
- * open one). Each look and each save is one short session. Only the
+ * A machine's harness settings: the harness-config pseudo-agent edits five
+ * sections of its harness.json (cost caps, backups, the shell, who may
+ * open one, and auto-allow). Each look and each save is one short session. Only the
  * machine's owner may (its comet itself, or its only allowed ship): the
  * host's desk nacks anyone else.
  */
@@ -39,7 +39,19 @@ data class CapsSettings(
 data class BackupSettings(val sshTarget: String, val sshPort: Int, val glob: String = BACKUPS_GLOB, val keep: Int)
 data class HarnessSettings(
     val claudeCaps: CapsSettings?, val backups: BackupSettings?, val shell: Boolean, val shellControllers: List<String>,
+    /** Seconds after which the harness allows a permission request no one answered; null leaves it waiting. */
+    val autoAllowSeconds: Int? = null,
 )
+
+/** The waits the settings screen offers for auto-allow, in seconds (the harness takes 10 to 540). */
+val AUTO_ALLOW_CHOICES = listOf(30, 60, 120, 300)
+
+fun autoAllowLabel(seconds: Int?): String = when {
+    seconds == null -> "Off"
+    seconds < 60 -> "$seconds s"
+    seconds % 60 == 0 -> "${seconds / 60} min"
+    else -> "${seconds / 60} min ${seconds % 60} s"
+}
 
 /** A settings session as the screen shows it: still going, the settings it sent, or why it could not. */
 data class HarnessSettingsView(
@@ -67,7 +79,7 @@ private fun parseSettings(o: JsonObject): HarnessSettings? {
     }
     val shell = (o["shell"] as? JsonPrimitive)?.content == "true"
     val ctl = (o["shellControllers"] as? JsonArray).orEmpty().mapNotNull { it.asStr() }
-    return HarnessSettings(caps, backups, shell, ctl)
+    return HarnessSettings(caps, backups, shell, ctl, o["autoAllowSeconds"].asLong()?.toInt())
 }
 
 fun harnessSettingsView(st: SessionUiState?): HarnessSettingsView {
@@ -119,6 +131,9 @@ fun settingsSetOpts(before: HarnessSettings, after: HarnessSettings): String? {
             put("shellControllers", JsonArray(after.shellControllers.map { JsonPrimitive(it) }))
         }
         if (turningOn) put("confirmShell", true)
+        if (after.autoAllowSeconds != before.autoAllowSeconds) {
+            put("autoAllowSeconds", after.autoAllowSeconds?.let { JsonPrimitive(it) } ?: JsonNull)
+        }
     }
     return if (o.size > 1) o.toString() else null
 }
@@ -134,6 +149,7 @@ data class SettingsForm(
     val capsOn: Boolean, val perSessionUsd: String, val perDayUsd: String, val warnPct: String,
     val backupsOn: Boolean, val sshTarget: String, val sshPort: String, val keep: String,
     val shell: Boolean, val controllers: String,
+    val autoAllowSeconds: Int? = null,
 )
 
 private fun money(d: Double?): String = d?.let { if (it == Math.floor(it)) it.toLong().toString() else it.toString() }.orEmpty()
@@ -142,7 +158,7 @@ fun settingsForm(s: HarnessSettings): SettingsForm = SettingsForm(
     s.claudeCaps != null, money(s.claudeCaps?.perSessionUsd), money(s.claudeCaps?.perDayUsd),
     s.claudeCaps?.warnPct?.toString().orEmpty(),
     s.backups != null, s.backups?.sshTarget.orEmpty(), s.backups?.sshPort?.toString() ?: "22", s.backups?.keep?.toString() ?: "5",
-    s.shell, s.shellControllers.joinToString(" "),
+    s.shell, s.shellControllers.joinToString(" "), s.autoAllowSeconds,
 )
 
 private val TARGET = Regex("^[a-z_][a-z0-9_-]{0,31}@[A-Za-z0-9][A-Za-z0-9.-]{0,252}$")
@@ -178,7 +194,7 @@ fun parseSettingsForm(f: SettingsForm, loaded: HarnessSettings): Pair<HarnessSet
     if (ctl.size != ctl.distinct().size) errs += "A shell controller is listed twice"
     if (ctl.size > 16) errs += "At most 16 shell controllers"
     if (f.shell && ctl.isEmpty()) errs += "The shell needs at least one controller"
-    val s = HarnessSettings(caps, backups, f.shell, ctl)
+    val s = HarnessSettings(caps, backups, f.shell, ctl, f.autoAllowSeconds)
     return if (errs.isEmpty()) s to emptyList() else null to errs
 }
 

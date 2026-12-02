@@ -49,11 +49,11 @@ test('a mutation that throws writes nothing and leaves no temp file', () => {
   assert.deepEqual(readdirSync(d), ['harness.json']);
 });
 
-test('configSections shows only the four editable sections, never another key', () => {
+test('configSections shows only the five editable sections, never another key', () => {
   const d = dir(), p = join(d, 'harness.json');
   writeFileSync(p, JSON.stringify({ ...OTHERS, claudeCaps: { perDayUsd: 5, warnPct: 70 }, shell: true, shellControllers: ['~zod'] }));
   assert.deepEqual(configSections(loadConfig(p, () => {})), {
-    claudeCaps: { perDayUsd: 5, warnPct: 70 }, backups: null, shell: true, shellControllers: ['~zod'],
+    claudeCaps: { perDayUsd: 5, warnPct: 70 }, backups: null, shell: true, shellControllers: ['~zod'], autoAllowSeconds: null,
   });
 });
 
@@ -62,10 +62,10 @@ test('every value the settings screen can write reads back through loadConfig un
   const samples: ConfigSections[] = [
     { claudeCaps: { perSessionUsd: 2.5, perDayUsd: 10000, perSessionTokens: 1, perDayTokens: 5_000_000, warnPct: 1 },
       backups: { sshTarget: 'jo_e-1@host.example-1.com', sshPort: 1, glob: '~/reins-bak-*', keep: 100 },
-      shell: true, shellControllers: ['~zod', '~mister-botter-dozzod-nisfeb'] },
+      shell: true, shellControllers: ['~zod', '~mister-botter-dozzod-nisfeb'], autoAllowSeconds: 10 },
     { claudeCaps: { perDayUsd: 0.01, warnPct: 99 },
-      backups: { sshTarget: 'a@b', sshPort: 65535, glob: '~/reins-bak-*', keep: 1 }, shell: false, shellControllers: [] },
-    { claudeCaps: null, backups: null, shell: false, shellControllers: ['~sampel-palnet'] },
+      backups: { sshTarget: 'a@b', sshPort: 65535, glob: '~/reins-bak-*', keep: 1 }, shell: false, shellControllers: [], autoAllowSeconds: 540 },
+    { claudeCaps: null, backups: null, shell: false, shellControllers: ['~sampel-palnet'], autoAllowSeconds: null },
   ];
   for (const s of samples) {
     writeFileSync(p, JSON.stringify(OTHERS), { mode: 0o600 });

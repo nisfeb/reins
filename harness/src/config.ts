@@ -36,6 +36,9 @@ export interface Config {
   shellControllers: string[];
   // a git worktree per task session (task-worktrees.ts): on unless false
   taskWorktrees: boolean;
+  // a permission request no one answers is allowed after this many
+  // seconds (auto-allow.ts); null leaves it waiting
+  autoAllowSeconds: number | null;
 }
 
 export const DEFAULT_PATH = join(homedir(), '.config', 'reins', 'harness.json');
@@ -116,6 +119,7 @@ export function loadConfig(path: string = DEFAULT_PATH, warn: (msg: string) => v
     shell: raw.shell === true,
     shellControllers,
     taskWorktrees: raw.taskWorktrees !== false,
+    autoAllowSeconds: autoAllowFrom(raw.autoAllowSeconds, warn),
     hermes: {
       enabled: h.enabled === true,
       bin: typeof h.bin === 'string' ? expandHome(h.bin) : 'hermes',
@@ -136,9 +140,26 @@ export interface ConfigSections {
   backups: BackupsConfig | null;
   shell: boolean;
   shellControllers: string[];
+  autoAllowSeconds: number | null;
 }
 export function configSections(cfg: Config): ConfigSections {
-  return { claudeCaps: cfg.claudeCaps, backups: cfg.backups, shell: cfg.shell, shellControllers: cfg.shellControllers };
+  return { claudeCaps: cfg.claudeCaps, backups: cfg.backups, shell: cfg.shell, shellControllers: cfg.shellControllers,
+           autoAllowSeconds: cfg.autoAllowSeconds };
+}
+
+// Auto-allow's wait: a whole number of seconds from AUTO_ALLOW_MIN to
+// AUTO_ALLOW_MAX. The most is under the Claude driver's own ten minute
+// timeout, which denies.
+export const AUTO_ALLOW_MIN = 10;
+export const AUTO_ALLOW_MAX = 540;
+export function autoAllowOk(v: unknown): v is number {
+  return Number.isInteger(v) && (v as number) >= AUTO_ALLOW_MIN && (v as number) <= AUTO_ALLOW_MAX;
+}
+function autoAllowFrom(v: unknown, warn: (m: string) => void): number | null {
+  if (v === undefined || v === null) return null;
+  if (autoAllowOk(v)) return v;
+  warn(`autoAllowSeconds must be a whole number from ${AUTO_ALLOW_MIN} to ${AUTO_ALLOW_MAX}; auto-allow is off`);
+  return null;
 }
 
 // Change harness.json through [mutate] on its parsed object: written to a

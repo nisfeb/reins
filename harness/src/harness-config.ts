@@ -1,6 +1,7 @@
 // The app's harness settings: the harness-config pseudo-agent. A session
-// started with it reads or changes four sections of harness.json
-// (claudeCaps, backups, shell, shellControllers) and nothing else. Only the
+// started with it reads or changes five sections of harness.json
+// (claudeCaps, backups, shell, shellControllers, autoAllowSeconds) and
+// nothing else. Only the
 // machine's owner may: the desk sets "owner" on the start for its own ship
 // or its only allowed ship and nacks anyone else, and a start without it
 // (an older desk) is refused here. Every field is checked; an unknown key
@@ -9,7 +10,7 @@ import { EventEmitter } from 'node:events';
 import type { DriverSession } from './driver.js';
 import type { Caps } from './caps.js';
 import { GLOB, type BackupsConfig } from './backups.js';
-import { CAP_KEYS, configSections, loadConfig, writeConfigSections, type ConfigSections } from './config.js';
+import { AUTO_ALLOW_MAX, AUTO_ALLOW_MIN, CAP_KEYS, autoAllowOk, configSections, loadConfig, writeConfigSections, type ConfigSections } from './config.js';
 import { isCanonicalPatp } from './patp.js';
 
 export const HARNESS_CONFIG_AGENT = 'harness-config';
@@ -21,7 +22,7 @@ export type ConfigRequest =
   | { action: 'set'; patch: Partial<ConfigSections> }
   | { error: string };
 
-const SECTIONS: Section[] = ['claudeCaps', 'backups', 'shell', 'shellControllers'];
+const SECTIONS: Section[] = ['claudeCaps', 'backups', 'shell', 'shellControllers', 'autoAllowSeconds'];
 const MAX_USD = 10_000;
 const MAX_CONTROLLERS = 16;
 
@@ -114,6 +115,11 @@ export function parseConfigRequest(opts: string, current: ConfigSections): Confi
     const c = checkControllers(o.shellControllers);
     if (typeof c === 'string') return { error: c };
     patch.shellControllers = c;
+  }
+  if ('autoAllowSeconds' in o) {
+    const v = o.autoAllowSeconds;
+    if (v !== null && !autoAllowOk(v)) return { error: `autoAllowSeconds must be null or a whole number from ${AUTO_ALLOW_MIN} to ${AUTO_ALLOW_MAX}` };
+    patch.autoAllowSeconds = v as number | null;
   }
   if ('shell' in o) {
     if (typeof o.shell !== 'boolean') return { error: 'shell must be true or false' };

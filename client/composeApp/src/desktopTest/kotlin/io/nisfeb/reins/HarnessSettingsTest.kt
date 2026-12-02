@@ -4,6 +4,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.runComposeUiTest
 import io.nisfeb.reins.reins.AgentDesc
@@ -138,11 +139,33 @@ class HarnessSettingsTest {
         }
         onNodeWithTag("shellToggle").performClick()
         onNodeWithTag("shellControllers").performTextInput("~zod")
-        onNodeWithText("Save").performClick()
+        onNodeWithText("Save").performScrollTo().performClick()
         onNodeWithText("Turn on the shell on ~bus", substring = true).assertExists()
         assertTrue(sent.isEmpty())
         onNodeWithText("Confirm").performClick()
         assertEquals(obj("""{"action":"set","shell":true,"shellControllers":["~zod"],"confirmShell":true}"""), obj(sent.single()))
+    }
+
+    @Test
+    fun autoAllowReadsSendsAndIsPickedOnTheScreen() = runComposeUiTest {
+        // read from the block; absent (an older harness) is off
+        val withWait = fullJson.replace("\"shellControllers\":[\"~zod\"]}", "\"shellControllers\":[\"~zod\"],\"autoAllowSeconds\":120}")
+        assertEquals(120, harnessSettingsView(SessionUiState(status = "done", log = listOf(0L to raw(withWait)))).settings?.autoAllowSeconds)
+        assertNull(full.autoAllowSeconds)
+        // sent only when it changes, so an older harness never sees the key otherwise
+        assertEquals(obj("""{"action":"set","autoAllowSeconds":60}"""), obj(settingsSetOpts(full, full.copy(autoAllowSeconds = 60))!!))
+        assertEquals(obj("""{"action":"set","autoAllowSeconds":null}"""),
+            obj(settingsSetOpts(full.copy(autoAllowSeconds = 60), full)!!))
+        assertEquals(60, parseSettingsForm(settingsForm(full).copy(autoAllowSeconds = 60), full).first?.autoAllowSeconds)
+        val sent = mutableListOf<String>()
+        setContent {
+            HarnessSettingsScreen("~bus", harnessSettingsView(SessionUiState(status = "done", log = listOf(0L to raw(fullJson)))),
+                onSave = { sent += it }, onReload = {}, onBack = {})
+        }
+        onNodeWithText("Auto-allow").assertExists()
+        onNodeWithTag("autoAllow-120").performScrollTo().performClick()
+        onNodeWithText("Save").performScrollTo().performClick()
+        assertEquals(obj("""{"action":"set","autoAllowSeconds":120}"""), obj(sent.single()))
     }
 
     @Test
@@ -154,7 +177,7 @@ class HarnessSettingsTest {
         }
         onNodeWithText("Restart the harness on ~bus", substring = true).assertExists()
         onNodeWithTag("capsToggle").performClick()
-        onNodeWithText("Save").performClick()
+        onNodeWithText("Save").performScrollTo().performClick()
         onNodeWithText("Remove the cost caps", substring = true).assertExists()
         onNodeWithText("Confirm").performClick()
         assertEquals(obj("""{"action":"set","claudeCaps":null}"""), obj(sent.single()))
