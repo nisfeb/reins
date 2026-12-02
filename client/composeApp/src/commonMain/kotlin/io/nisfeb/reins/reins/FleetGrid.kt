@@ -60,7 +60,7 @@ fun fleetRows(
                         host = s.host,
                         // the project has its own column here
                         title = s.sessionSummaryTitle(),
-                        project = s.project,
+                        project = s.project.ifBlank { if (s.isGeneral()) "general" else "" },
                         account = s.account,
                         model = s.sessionModel(),
                         events = s.events,

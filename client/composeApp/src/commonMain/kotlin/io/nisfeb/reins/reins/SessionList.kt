@@ -12,13 +12,18 @@ fun SessionSummary.isLive(): Boolean = status !in FINISHED_STATUSES
 /** A running session with a turn in flight: the agent is actively working, not idle. */
 fun SessionSummary.isWorking(): Boolean = status in RUNNING_STATUSES && turn == TurnState.Working
 
+/** Whether this session is a general-purpose (no-project) session. */
+fun SessionSummary.isGeneral(): Boolean = isGeneralOpts(opts)
+
 /**
  * A session's name in one line: its project's name and what it works on,
- * "reins · task parking"; the project alone (else the agent and machine)
- * while it has no title.
+ * "reins · task parking"; the project alone (else General or agent and
+ * machine) while it has no title.
  */
 fun SessionSummary.displayTitle(): String {
-    val what = shortTitle() ?: return project.ifBlank { "$agentId @ ${shortShip(host)}" }
+    val what = shortTitle() ?: return project.ifBlank {
+        if (isGeneral()) "General · $agentId @ ${shortShip(host)}" else "$agentId @ ${shortShip(host)}"
+    }
     val name = project.trimEnd('/').substringAfterLast('/')
     // a title that already leads with the project's name is not given it twice
     val led = what.equals(name, ignoreCase = true) || what.startsWith("$name ", ignoreCase = true)
@@ -98,17 +103,20 @@ fun SessionSummary.toStartInfo(): StartInfo =
             (kotlinx.serialization.json.Json.parseToJsonElement(opts) as? kotlinx.serialization.json.JsonObject)
                 ?.get("model").asStr()
         }.getOrNull(),
+        general = isGeneral(),
     )
 
 /**
  * The set of work a session belongs to: its project's root ("personal" of
- * personal/reins, "brave" of brave/payments-service), else the directory
- * its own sits in (a session started outside any listed project), else
- * "other" (an update, a handoff: no project and no directory).
+ * personal/reins, "brave" of brave/payments-service), else "general" for a
+ * general (no-project) session, else the directory its own sits in (a session
+ * started outside any listed project), else "other" (an update, a handoff:
+ * no project and no directory).
  */
 fun sessionGroup(s: SessionSummary): String =
     s.project.substringBefore('/', "").ifBlank {
-        s.cwd.trimEnd('/').substringBeforeLast('/', "").substringAfterLast('/').ifBlank { "other" }
+        if (s.isGeneral()) "general"
+        else s.cwd.trimEnd('/').substringBeforeLast('/', "").substringAfterLast('/').ifBlank { "other" }
     }
 
 /** The groups among [all], most sessions first; empty unless there are two or more, since one needs no filter. */
@@ -124,7 +132,7 @@ fun sessionGroups(all: List<SessionSummary>): List<String> =
  */
 fun groupSessions(all: List<SessionSummary>, query: String, group: String? = null): Pair<List<SessionSummary>, List<SessionSummary>> {
     val newest = all.filter { group == null || sessionGroup(it) == group }.sortedByDescending { it.active }
-    val hits = fuzzyFilterBy(newest, query) { listOf(it.title, it.project, it.host) }
+    val hits = fuzzyFilterBy(newest, query) { listOf(it.title, it.project.ifBlank { if (it.isGeneral()) "general" else "" }, it.host) }
     return hits.partition { it.isLive() }
 }
 
@@ -162,9 +170,13 @@ fun restartLabel(agentId: String, status: String): String? = when {
     else -> "Start again"
 }
 
-/** A session's project for its title: the ship's record, then this device's start, then the cwd's last two parts. */
-fun sessionProject(summaryProject: String?, startProject: String?, cwd: String, fallback: String): String =
+/** A session's project for its title: the ship's record, then this device's start, else General when general, then the cwd's last two parts. */
+fun sessionProject(
+    summaryProject: String?, startProject: String?, cwd: String, fallback: String,
+    general: Boolean = false,
+): String =
     summaryProject?.ifBlank { null } ?: startProject?.ifBlank { null }
+        ?: (if (general) "General" else null)
         ?: cwd.split('/').filter { it.isNotEmpty() }.takeLast(2).joinToString("/").ifEmpty { null }
         ?: fallback
 

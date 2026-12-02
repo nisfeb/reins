@@ -2949,6 +2949,21 @@
     (do-poke %reins-do !>(`do:sur`[~nec %start-session [~zod `@uv`0v9] ~.claude-code '/tmp' '{}']))
   ;<  res=(unit (unit cage))  bind:m  (get-peek /x/dispatch)
   (ex-equal !>(`(unit (map @t json))`~) !>((defaults-for res 'personal/reins')))
+::  general (no-project) sessions record defaults under ''
+++  test-dispatch-defaults-keep-general-sessions
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  =/  gen  '{"general":true,"account":"work","model":"opus","permissionMode":"auto"}'
+  ;<  *  bind:m
+    (do-poke %reins-do !>(`do:sur`[~zod %start-session s-sid ~.claude-code '/tmp' gen]))
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/dispatch)
+  =/  d  (defaults-for res '')
+  ?>  ?=(^ d)
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``s+'~zod') !>((~(get by u.d) 'host')))
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``s+'work') !>((~(get by u.d) 'account')))
+  (ex-equal !>(`(unit json)``s+'opus') !>((~(get by u.d) 'model')))
 ::  every mark's default sample validates, and garbage does not
 ::  (scripts/check-desk-guard.py wants one such arm per mark; see TESTING.md)
 ++  test-admin-mark-default-sample-validates

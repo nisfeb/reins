@@ -57,6 +57,7 @@ import androidx.compose.ui.semantics.semantics
 import kotlinx.coroutines.delay
 import io.nisfeb.reins.reins.displayTitle
 import io.nisfeb.reins.reins.groupSessions
+import io.nisfeb.reins.reins.isGeneral
 import io.nisfeb.reins.reins.isWorking
 import io.nisfeb.reins.reins.modeLabel
 import io.nisfeb.reins.reins.sessionSummaryTitle
@@ -306,11 +307,16 @@ private fun GroupHeader(label: String) {
     )
 }
 
-/** The second line: project, machine (short), account and mode, whichever are known. */
+/** The second line: project (or General), machine (short), account and mode, whichever are known. */
 fun sessionDetails(s: SessionSummary, labelOf: (host: String, account: String) -> String = { _, a -> a }): String =
-    listOf(s.project, shortShip(s.host), s.account.ifEmpty { null }?.let { labelOf(s.host, it) }.orEmpty(), s.mode.takeIf { it.isNotEmpty() }?.let(::modeLabel).orEmpty(),
+    listOf(
+        s.project.ifBlank { if (s.isGeneral()) "General" else "" },
+        shortShip(s.host),
+        s.account.ifEmpty { null }?.let { labelOf(s.host, it) }.orEmpty(),
+        s.mode.takeIf { it.isNotEmpty() }?.let(::modeLabel).orEmpty(),
         // a running session: whether a turn is in flight, when known
-        s.turn?.takeIf { s.status in io.nisfeb.reins.reins.RUNNING_STATUSES }?.name?.lowercase().orEmpty())
+        s.turn?.takeIf { s.status in io.nisfeb.reins.reins.RUNNING_STATUSES }?.name?.lowercase().orEmpty(),
+    )
         .filter { it.isNotEmpty() }
         .joinToString(" · ")
 
@@ -344,8 +350,8 @@ private fun SessionRow(s: SessionSummary, now: Long, onOpen: (SessionSummary) ->
         Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 if (prominentProject) {
-                    // project is the strong element; the generated title sits under it
-                    Text(s.project.ifBlank { s.displayTitle() }, fontWeight = FontWeight.SemiBold,
+                    // project (or General) is the strong element; the generated title sits under it
+                    Text(s.project.ifBlank { if (s.isGeneral()) "General" else s.displayTitle() }, fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(s.sessionSummaryTitle(), style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)

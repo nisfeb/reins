@@ -43,9 +43,11 @@ fun HandoffDialog(
     labelOf: (host: String, account: String) -> String = { _, a -> a.ifBlank { "default" } },
     /** Restart the source session after a failed handoff stopped it; null hides it. */
     onRestartSource: (() -> Unit)? = null,
+    /** Whether this is a general (no-project) session. */
+    general: Boolean = false,
 ) {
     // the session's own machine is always a choice (an account switch there)
-    val targets = handoffTargets(project, dispatch).let { t -> if (t.none { it.first == host }) t + (host to "") else t }
+    val targets = handoffTargets(project, dispatch, general = general).let { t -> if (t.none { it.first == host }) t + (host to "") else t }
     var toHost by remember { mutableStateOf(host) }
     // the target's own accounts when its inventory says; else every account known
     val accounts = accountsOf(toHost)?.ifEmpty { null }
@@ -53,7 +55,7 @@ fun HandoffDialog(
     var toAccount by remember { mutableStateOf(account ?: accounts.firstOrNull() ?: "") }
     if (toAccount !in accounts && accounts.isNotEmpty()) toAccount = accounts.first()
     val running = progress is HandoffProgress.Step
-    val refusal = handoffRefusal(project, dispatch, host, account, toHost, toAccount)
+    val refusal = handoffRefusal(project, dispatch, host, account, toHost, toAccount, general = general)
     AlertDialog(
         onDismissRequest = { if (!running) onDismiss() },
         title = { Text("Hand off this session") },
@@ -83,7 +85,7 @@ fun HandoffDialog(
         confirmButton = {
             TextButton(enabled = refusal == null && !running, onClick = {
                 val cwd = targets.firstOrNull { it.first == toHost }?.second?.ifBlank { null }
-                    ?: handoffTargets(project, dispatch).firstOrNull { it.first == host }?.second ?: ""
+                    ?: handoffTargets(project, dispatch, general = general).firstOrNull { it.first == host }?.second ?: ""
                 onGo(toHost, cwd, toAccount)
             }) { Text("Hand off") }
         },

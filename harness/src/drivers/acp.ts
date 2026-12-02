@@ -7,6 +7,7 @@
 // interrupted, switched between modes and given a model.
 import { EventEmitter } from 'node:events';
 import { spawn, type ChildProcess } from 'node:child_process';
+import { tmpdir } from 'node:os';
 import { createInterface } from 'node:readline';
 import { ALWAYS_OFFER, allowedEnv, splitAlways, type DriverSession } from '../driver.js';
 import type { Image } from '../envelope.js';
@@ -82,18 +83,20 @@ export class AcpSession implements DriverSession {
       if (this.dead) return;
       const refusal = o.spend?.check() ?? null;
       if (refusal) { this.dead = true; return this.finish('failed', refusal); }
-      // never the harness's own directory (its checkout, under systemd)
-      if (!cwd) { this.dead = true; return this.finish('failed', 'no directory to work in'); }
+      // never the harness's own directory (its checkout, under systemd);
+      // a general (no-project) session defaults to the OS temp directory
+      const dir = cwd || (given.general === true ? tmpdir() : '');
+      if (!dir) { this.dead = true; return this.finish('failed', 'no directory to work in'); }
       // ship-controlled: only the harness's own keys pass (see allowedEnv)
       const env = { ...process.env, ...allowedEnv(given.env) };
-      const child = spawn(o.bin, o.args, { cwd, env, stdio: ['pipe', 'pipe', 'inherit'] });
+      const child = spawn(o.bin, o.args, { cwd: dir, env, stdio: ['pipe', 'pipe', 'inherit'] });
       this.child = child;
       child.on('error', e => { this.finish('failed', String(e)); this.failPending(e); });
       child.on('exit', code => { this.finish(code === 0 || this.dead ? 'done' : 'failed', `${o.name} exited ${code}`); this.failPending(new Error(`${o.name} exited ${code}`)); });
       createInterface({ input: child.stdout! }).on('line', l => this.onLine(l));
       this.events.emit('status', { status: 'running', detail: '' });
       const session = this.rpc('initialize', { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: 'reins', version: '1' } })
-        .then(() => this.rpc('session/new', { cwd, mcpServers: [] }))
+        .then(() => this.rpc('session/new', { cwd: dir, mcpServers: [] }))
         .then(async r => {
           const id = r.sessionId as string;
           if (o.rich) await this.setUp(id, r, given);

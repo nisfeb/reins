@@ -3,6 +3,7 @@
 // is handled here.
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
+import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { query, type SDKUserMessage, type PermissionResult, type RewindFilesResult } from '@anthropic-ai/claude-agent-sdk';
 import { ALWAYS_OFFER, ANSWERS_OFFER, allowedEnv, decodeAnswers, isModel, splitAlways, splitAnswers, turnHash, type Driver, type DriverSession } from '../driver.js';
@@ -22,7 +23,11 @@ import { Labeler, sdkLabelAsk } from '../labels.js';
 type QueryFn = typeof query;
 
 // start opts and control turns this harness understands (see the meta)
-export const CLAUDE_FEATURES = ['rollover', 'stop-task', 'rewind', 'host-jobs', 'task-worktrees', 'labels'];
+export const CLAUDE_FEATURES = ['rollover', 'stop-task', 'rewind', 'host-jobs', 'task-worktrees', 'labels', 'general'];
+// lightweight system prompt for a general (no-project) session: no coding-project
+// instructions, no CLAUDE.md, no user/project plugins, skills, or MCP servers
+export const GENERAL_SYSTEM_PROMPT =
+  'You are a helpful general-purpose assistant. This session is not associated with any project or codebase; answer directly and concisely, using tools only when helpful.';
 const PERMISSION_TIMEOUT_MS = 10 * 60 * 1000;
 // a resumed session under a project host waits this long for its mount
 const HOST_WAIT_MS = 10 * 60 * 1000;
@@ -162,11 +167,15 @@ class ClaudeCodeSession implements DriverSession {
     // synchronous constructor call chain.
     await Promise.resolve();
     try {
-      // never the harness's own directory (its checkout, under systemd)
-      if (!cwd) {
+      const general = opts.general === true;
+      // never the harness's own directory (its checkout, under systemd);
+      // a general (no-project) session defaults to the OS temp directory
+      const dir = cwd || (general ? tmpdir() : '');
+      if (!dir) {
         this.events.emit('status', { status: 'failed', detail: 'no directory to work in' });
         return;
       }
+      this.cwd = dir;
       const accountId = typeof opts.account === 'string' ? opts.account : this.accounts[0]?.id;
       const account = this.accounts.find(a => a.id === accountId);
       if (!account) {
@@ -188,8 +197,9 @@ class ClaudeCodeSession implements DriverSession {
       // reasoning effort: start-only, the SDK's Query exposes no setter
       const effort = isEffort(opts.effort) ? opts.effort : null;
       // a project on another machine: its mount must answer first. A
-      // resumed session waits for it (a restart may beat the mount back)
-      const host = hostFor(this.hosts, cwd);
+      // resumed session waits for it (a restart may beat the mount back).
+      // A general session is never bound to a project host.
+      const host = general ? null : hostFor(this.hosts, dir);
       if (host) {
         const gone = await this.awaitHost(host, typeof opts.resume === 'string');
         if (this.killed) return;
@@ -198,7 +208,7 @@ class ClaudeCodeSession implements DriverSession {
           return;
         }
         // jobs it started before a restart are watched again
-        if (Array.isArray(opts.hostJobs)) for (const id of opts.hostJobs) if (isJobId(id)) this.watchJob(host, cwd, id);
+        if (Array.isArray(opts.hostJobs)) for (const id of opts.hostJobs) if (isJobId(id)) this.watchJob(host, dir, id);
       }
       const env = { ...process.env, ...extraEnv, CLAUDE_CONFIG_DIR: account.configDir,
                     ...(oauthToken ? { CLAUDE_CODE_OAUTH_TOKEN: oauthToken } : {}),
@@ -210,29 +220,39 @@ class ClaudeCodeSession implements DriverSession {
       const response = this.queryFn({
         prompt: this.input,
         options: {
-          cwd,
-          // the user's Claude Code prompt, CLAUDE.md, plugins and MCP, like the CLI
-          systemPrompt: { type: 'preset', preset: 'claude_code', ...(host ? { append: hostNote(host, cwd) } : {}) },
-          // its commands run there through these tools, and the toolchain
-          // is kept from running here on its files
-          ...(host ? {
-            mcpServers: { reins: hostTools(host, cwd, {
-              onStarted: id => this.watchJob(host, cwd, id),
-              onEnded: id => this.unwatchJob(id),
-            }) },
-            hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [async (input: any) => {
-              const why = typeof input?.tool_input?.command === 'string'
-                ? guardLocal(host, typeof input.cwd === 'string' ? input.cwd : cwd, input.tool_input.command) : null;
-              return why ? { hookSpecificOutput: { hookEventName: 'PreToolUse' as const, permissionDecision: 'deny' as const, permissionDecisionReason: why } } : {};
-            }] }] },
-          } : {}),
-          settingSources: ['user', 'project', 'local'],
-          // the CLI backs up each file its tools change, so the files can
-          // be rewound to before any user message (rewind, below); with
-          // replay-user-messages it says each user message back with its
-          // uuid when it takes it, and that is the checkpoint's moment
-          enableFileCheckpointing: true,
-          extraArgs: { 'replay-user-messages': null },
+          cwd: dir,
+          ...(general ? {
+            // general-purpose inference: minimal prompt, no CLAUDE.md, no
+            // plugins/skills (e.g. hoon dev tools), no MCP servers, no checkpoints
+            systemPrompt: GENERAL_SYSTEM_PROMPT,
+            settingSources: [],
+            mcpServers: {},
+            strictMcpConfig: true,
+            skills: [],
+          } : {
+            // the user's Claude Code prompt, CLAUDE.md, plugins and MCP, like the CLI
+            systemPrompt: { type: 'preset', preset: 'claude_code', ...(host ? { append: hostNote(host, dir) } : {}) },
+            // its commands run there through these tools, and the toolchain
+            // is kept from running here on its files
+            ...(host ? {
+              mcpServers: { reins: hostTools(host, dir, {
+                onStarted: id => this.watchJob(host, dir, id),
+                onEnded: id => this.unwatchJob(id),
+              }) },
+              hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [async (input: any) => {
+                const why = typeof input?.tool_input?.command === 'string'
+                  ? guardLocal(host, typeof input.cwd === 'string' ? input.cwd : dir, input.tool_input.command) : null;
+                return why ? { hookSpecificOutput: { hookEventName: 'PreToolUse' as const, permissionDecision: 'deny' as const, permissionDecisionReason: why } } : {};
+              }] }] },
+            } : {}),
+            settingSources: ['user', 'project', 'local'],
+            // the CLI backs up each file its tools change, so the files can
+            // be rewound to before any user message (rewind, below); with
+            // replay-user-messages it says each user message back with its
+            // uuid when it takes it, and that is the checkpoint's moment
+            enableFileCheckpointing: true,
+            extraArgs: { 'replay-user-messages': null },
+          }),
           abortController: this.abort,
           permissionMode: mode as 'default',
           env,

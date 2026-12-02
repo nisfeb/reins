@@ -604,24 +604,27 @@ fun parseTaskHost(el: JsonElement): TaskHost {
 private fun strings(el: JsonElement?): List<String> =
     (el as? JsonArray)?.mapNotNull { it.asStr() } ?: emptyList()
 
+private fun parseMachineRanks(el: JsonElement?): List<MachineRank> =
+    (el as? JsonArray)?.mapNotNull { m ->
+        val mo = m as? JsonObject ?: return@mapNotNull null
+        MachineRank(
+            ship = mo["ship"].asStr() ?: return@mapNotNull null,
+            path = mo["path"].asStr() ?: return@mapNotNull null,
+            branch = mo["branch"].asStr() ?: "",
+            dirty = mo["dirty"].asBool() ?: false,
+            ahead = mo["ahead"].asLong() ?: 0, behind = mo["behind"].asLong() ?: 0,
+            reasons = strings(mo["reasons"]),
+        )
+    } ?: emptyList()
+
 fun parseDispatch(el: JsonElement?): Dispatch {
     val o = el as? JsonObject ?: return Dispatch(emptyList(), emptyList(), emptyList())
     val projects = (o["projects"] as? JsonArray)?.mapNotNull { p ->
         val po = p as? JsonObject ?: return@mapNotNull null
         val name = po["name"].asStr() ?: return@mapNotNull null
-        val machines = (po["machines"] as? JsonArray)?.mapNotNull { m ->
-            val mo = m as? JsonObject ?: return@mapNotNull null
-            MachineRank(
-                ship = mo["ship"].asStr() ?: return@mapNotNull null,
-                path = mo["path"].asStr() ?: return@mapNotNull null,
-                branch = mo["branch"].asStr() ?: "",
-                dirty = mo["dirty"].asBool() ?: false,
-                ahead = mo["ahead"].asLong() ?: 0, behind = mo["behind"].asLong() ?: 0,
-                reasons = strings(mo["reasons"]),
-            )
-        } ?: emptyList()
-        ProjectChoice(name, machines, po["lastActivity"].asLong() ?: 0)
+        ProjectChoice(name, parseMachineRanks(po["machines"]), po["lastActivity"].asLong() ?: 0)
     } ?: emptyList()
+    val machines = parseMachineRanks(o["machines"])
     val accounts = (o["accounts"] as? JsonArray)?.mapNotNull { a ->
         val ao = a as? JsonObject ?: return@mapNotNull null
         AccountRank(ao["account"].asStr() ?: return@mapNotNull null, ao["worst"].asLong() ?: 0,
@@ -642,7 +645,7 @@ fun parseDispatch(el: JsonElement?): Dispatch {
         project to ProjectDefaults(host, d["agent"].asStr() ?: "", d["account"].asStr() ?: "",
             d["model"].asStr() ?: "", d["mode"].asStr() ?: "")
     }?.toMap().orEmpty()
-    return Dispatch(projects, accounts, hermes, scaffold, defaults)
+    return Dispatch(projects, accounts, hermes, scaffold, defaults, machines)
 }
 
 /** Session opts for a dispatched start. Null fields are left out. */
@@ -653,8 +656,11 @@ fun startOpts(
     effort: String? = null,
     /** A line-mode shell: the harness opens one only when asked in so many words. */
     shell: Boolean = false,
+    /** A general-purpose session not associated with a project: lightweight context in /tmp. */
+    general: Boolean = false,
 ): String = buildJsonObject {
     if (shell) put("shell", true)
+    if (general) put("general", true)
     account?.let { put("account", it) }
     project?.let { put("project", it) }
     model?.let { put("model", it) }
@@ -662,6 +668,14 @@ fun startOpts(
     permissionMode?.let { put("permissionMode", it) }
     effort?.let { put("effort", it) }
 }.toString()
+
+/** Whether [opts] (start opts JSON) marks a general (no-project) session. */
+fun isGeneralOpts(opts: String?): Boolean {
+    if (opts.isNullOrBlank()) return false
+    return runCatching {
+        (Json.parseToJsonElement(opts) as? JsonObject)?.get("general").asBool() == true
+    }.getOrDefault(false)
+}
 
 /** The Claude session id the harness logged, if any (for Resume). */
 fun claudeSessionId(log: List<Pair<Long, SessionEvent>>): String? =

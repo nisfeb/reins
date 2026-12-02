@@ -448,27 +448,28 @@ private fun LoggedIn(
     // conversation (its logged session id, fetched if not held), else a fresh start.
     val restartScope = androidx.compose.runtime.rememberCoroutineScope()
     fun restart(old: Sid, agentId: String, host: String, cwd: String, account: String?, project: String?,
-                model: String?, mode: String?, rawOpts: String) {
+                model: String?, mode: String?, rawOpts: String, general: Boolean = io.nisfeb.reins.reins.isGeneralOpts(rawOpts)) {
         restartScope.launch {
             val claude = agentId == "claude-code"
             val resume = if (claude) store.claudeSessionOf(old) else null
-            val opts = if (claude) startOpts(account, project, model, resume, mode) else rawOpts.ifBlank { "{}" }
+            val opts = if (claude) startOpts(account, project, model, resume, mode, general = general)
+                else rawOpts.ifBlank { if (general) """{"general":true}""" else "{}" }
             val sid = store.startSession(host, agentId, cwd, opts)
             store.adoptQueue(old, sid)   // what was queued for the old one goes on here
             store.refreshSessions()
-            navigateToSession(sid, host, "${project ?: agentId} @ ${shortShip(host)}", fresh = true)
+            navigateToSession(sid, host, "${project ?: if (general) "General" else agentId} @ ${shortShip(host)}", fresh = true)
         }
     }
     // Carry a long Claude session on in a fresh one: the host has the old one
     // write a handoff summary and end, and starts this one with it
     // (rolloverFrom, harness v0.2.62). Same machine, directory and settings.
-    fun rollover(old: Sid, host: String, cwd: String, account: String?, project: String?, model: String?, mode: String?) {
+    fun rollover(old: Sid, host: String, cwd: String, account: String?, project: String?, model: String?, mode: String?, general: Boolean = false) {
         restartScope.launch {
-            val opts = io.nisfeb.reins.reins.rolloverOpts(startOpts(account, project, model, null, mode), old)
+            val opts = io.nisfeb.reins.reins.rolloverOpts(startOpts(account, project, model, null, mode, general = general), old)
             val sid = store.startSession(host, "claude-code", cwd, opts)
             store.adoptQueue(old, sid)
             store.refreshSessions()
-            navigateToSession(sid, host, "${project ?: "claude-code"} @ ${shortShip(host)}", fresh = true)
+            navigateToSession(sid, host, "${project ?: if (general) "General" else "claude-code"} @ ${shortShip(host)}", fresh = true)
         }
     }
     // A session handoff: the dialog for the session it is asked on, and its progress.
@@ -491,6 +492,7 @@ private fun LoggedIn(
                 store.handoff(io.nisfeb.reins.reins.HandoffRequest(
                     hs.sid, info.host, info.cwd, info.account, info.project, st?.model ?: info.model, st?.mode ?: info.mode,
                     toHost = toHost, toCwd = if (toHost == info.host) info.cwd else toCwd, toAccount = toAccount,
+                    general = info.general,
                 ))
             },
             onDismiss = { handoffFor = null; store.clearHandoff() },
@@ -501,12 +503,13 @@ private fun LoggedIn(
                 handoffFor = null; store.clearHandoff()
                 val st = sessions[hs.sid]
                 restart(hs.sid, "claude-code", info.host, info.cwd, info.account, info.project,
-                    st?.model ?: info.model, st?.mode ?: info.mode, sum?.opts ?: "")
+                    st?.model ?: info.model, st?.mode ?: info.mode, sum?.opts ?: "", info.general)
             },
+            general = info.general,
         )
         // the targets' inventories, for their accounts
         androidx.compose.runtime.LaunchedEffect(hs.sid) {
-            io.nisfeb.reins.reins.handoffTargets(info?.project, dispatch).forEach { (ship, _) ->
+            io.nisfeb.reins.reins.handoffTargets(info?.project, dispatch, general = info?.general == true).forEach { (ship, _) ->
                 store.refreshInventory(if (ship == ourPatp) null else ship)
             }
         }
@@ -568,7 +571,7 @@ private fun LoggedIn(
     }
     fun titleOf(sid: Sid): String =
         store.summaries.value.firstOrNull { it.sid == sid }?.displayTitle()
-            ?: store.startInfo.value[sid]?.let { it.project ?: "session @ ${shortShip(it.host)}" }
+            ?: store.startInfo.value[sid]?.let { it.project ?: if (it.general) "General @ ${shortShip(it.host)}" else "session @ ${shortShip(it.host)}" }
             ?: "reins session"
     fun hostOf(sid: Sid): String =
         store.summaries.value.firstOrNull { it.sid == sid }?.host
@@ -1044,7 +1047,11 @@ private fun LoggedIn(
             },
             // generated short titles for panes and tabs; project shown prominent separately
             titleOf = { sid -> summaries.firstOrNull { it.sid == sid }?.sessionSummaryTitle() ?: titleOf(sid) },
-            projectOf = { sid -> summaries.firstOrNull { it.sid == sid }?.project?.ifBlank { null } },
+            projectOf = { sid ->
+                summaries.firstOrNull { it.sid == sid }?.let {
+                    it.project.ifBlank { if (io.nisfeb.reins.reins.isGeneralOpts(it.opts)) "General" else null }
+                } ?: startInfo[sid]?.let { it.project ?: if (it.general) "General" else null }
+            },
             waiting = { sid -> sessions[sid]?.pendingPermission != null },
             working = { sid -> summaries.firstOrNull { it.sid == sid }?.isWorking() == true },
             preview = { sid -> sessions[sid]?.log?.let { lastOutputLines(it) } },
@@ -1153,8 +1160,10 @@ private fun LoggedIn(
         is Screen.NewSession -> run {
             androidx.compose.runtime.LaunchedEffect(Unit) { store.refreshDevices() }   // our desk's protocol
             androidx.compose.runtime.LaunchedEffect(dispatch) {
-                dispatch?.projects?.flatMap { pc -> pc.machines.map { it.ship } }?.distinct()
-                    ?.forEach { store.refreshInventory(if (it == ourPatp) null else it) }
+                (dispatch?.projects?.flatMap { pc -> pc.machines.map { it.ship } }.orEmpty() +
+                    io.nisfeb.reins.reins.generalMachines(dispatch).map { it.ship })
+                    .distinct()
+                    .forEach { store.refreshInventory(if (it == ourPatp) null else it) }
             }
             NewSessionScreen(
             dispatch = dispatch,
@@ -1164,7 +1173,8 @@ private fun LoggedIn(
             onRefresh = { store.refreshDispatch() },
             onStart = { host, agentId, cwd, opts ->
                 val sid = store.startSession(host, agentId, cwd, opts)
-                pop("started"); navigateToSession(sid, host, "$agentId @ ${shortShip(host)}", fresh = true)
+                val label = if (io.nisfeb.reins.reins.isGeneralOpts(opts)) "General @ ${shortShip(host)}" else "$agentId @ ${shortShip(host)}"
+                pop("started"); navigateToSession(sid, host, label, fresh = true)
             },
             onBack = { pop() },
             initialMode = prefs.get(MODE_PREF) ?: DEFAULT_PERMISSION_MODE,
@@ -1347,9 +1357,9 @@ private fun SessionPane(
     onStepText: (Int) -> Unit,
     onHeldShareConsumed: () -> Unit,
     pipFor: (Sid?, String?) -> Pip,
-    restart: (Sid, String, String, String, String?, String?, String?, String?, String) -> Unit,
-    /** Carry the session on in a fresh one: (old, host, cwd, account, project, model, mode). */
-    rollover: (Sid, String, String, String?, String?, String?, String?) -> Unit = { _, _, _, _, _, _, _ -> },
+    restart: (Sid, String, String, String, String?, String?, String?, String?, String, Boolean) -> Unit,
+    /** Carry the session on in a fresh one: (old, host, cwd, account, project, model, mode, general). */
+    rollover: (Sid, String, String, String?, String?, String?, String?, Boolean) -> Unit = { _, _, _, _, _, _, _, _ -> },
     onHandoff: (Screen.Session) -> Unit,
     /** Bumped (Ctrl+L) to pull focus to this pane's composer; null means no request. */
     focusComposer: Int? = null,
@@ -1393,9 +1403,10 @@ private fun SessionPane(
     androidx.compose.runtime.CompositionLocalProvider(
         LocalSessionModels provides (if (agentOf == ANTIGRAVITY) GEMINI_SESSION_MODELS else null),
     ) {
+    val isGeneral = summary?.let { io.nisfeb.reins.reins.isGeneralOpts(it.opts) } == true || info?.general == true
     SessionScreen(
         shell = (summary?.agentId ?: startInfo[s.sid]?.agent) == "shell",
-        title = sessionProject(summary?.project, startInfo[s.sid]?.project, summary?.cwd ?: info?.cwd ?: "", s.title),
+        title = sessionProject(summary?.project, startInfo[s.sid]?.project, summary?.cwd ?: info?.cwd ?: "", s.title, general = isGeneral),
         subtitle = sessionSubtitle(summary?.agentId, s.host, info?.account, st?.model ?: info?.model),
         state = st ?: SessionUiState(),
         // a finished session restarts from its footer: Claude Code resumes
@@ -1408,7 +1419,7 @@ private fun SessionPane(
         onRestart = info?.let { i ->
             {
                 restart(s.sid, summary?.agentId ?: "claude-code", i.host, i.cwd, i.account, i.project,
-                    st?.model ?: i.model, st?.mode ?: i.mode, summary?.opts ?: "")
+                    st?.model ?: i.model, st?.mode ?: i.mode, summary?.opts ?: "", isGeneral)
             }
         },
         draftKey = s.sid,
@@ -1448,7 +1459,7 @@ private fun SessionPane(
         // a live Claude session can carry on in a fresh one; a long one is nudged to
         onRollover = if ((summary?.agentId ?: "claude-code") == "claude-code" && info != null &&
             "rollover" in hostFeatures && st?.status !in setOf("done", "failed", "killed")) {
-            { rollover(s.sid, info.host, info.cwd, info.account, info.project, st?.model ?: info.model, st?.mode ?: info.mode) }
+            { rollover(s.sid, info.host, info.cwd, info.account, info.project, st?.model ?: info.model, st?.mode ?: info.mode, isGeneral) }
         } else null,
         longSession = io.nisfeb.reins.reins.isLongSession(summary?.events),
         // one background task stopped: a turn the harness takes itself, sent at once
@@ -1467,7 +1478,7 @@ private fun SessionPane(
         } else emptyList(),
         onSwitchAccount = if ((summary?.agentId ?: "claude-code") == "claude-code" && info != null) {
             { acc -> restart(s.sid, summary?.agentId ?: "claude-code", info.host, info.cwd, acc, info.project,
-                st?.model ?: info.model, st?.mode ?: info.mode, summary?.opts ?: "") }
+                st?.model ?: info.model, st?.mode ?: info.mode, summary?.opts ?: "", isGeneral) }
         } else null,
         // surface the switch prominently when this account is blocked (logged out / rate-limited)
         accountBlocked = info?.account?.let { acc ->
@@ -1502,19 +1513,19 @@ private fun SessionPane(
         summary = summary,
         // the session's commits and diffs, where its machine's harness can show them
         onOpenChanges = if ((summary?.agentId ?: "claude-code") == "claude-code" && info != null && info.cwd.isNotBlank() &&
-            io.nisfeb.reins.reins.canShowChanges(inventoryByShip[s.host])) {
+            !isGeneral && io.nisfeb.reins.reins.canShowChanges(inventoryByShip[s.host])) {
             { onNavigate(Screen.Changes(s.sid, s.host, s.title)) }
         } else null,
         onClear = info?.let { i ->
             {
-                // same project, machine, account, mode and model; a fresh conversation
+                // same project (or general), machine, account, mode and model; a fresh conversation
                 val agentId = summaries.firstOrNull { it.sid == s.sid }?.agentId ?: "claude-code"
                 val sid = store.startSession(
                     i.host, agentId, i.cwd,
-                    startOpts(i.account, i.project, st?.model ?: i.model, null, st?.mode ?: i.mode),
+                    startOpts(i.account, i.project, st?.model ?: i.model, null, st?.mode ?: i.mode, general = isGeneral),
                 )
                 store.refreshSessions()
-                onPop("clear"); onSpawn(sid, i.host, "${i.project ?: agentId} @ ${shortShip(i.host)}")
+                onPop("clear"); onSpawn(sid, i.host, "${i.project ?: if (isGeneral) "General" else agentId} @ ${shortShip(i.host)}")
             }
         },
         onEnd = { store.endSession(s.sid, s.host); onPop("end") },

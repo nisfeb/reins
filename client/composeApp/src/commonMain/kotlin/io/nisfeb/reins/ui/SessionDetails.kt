@@ -64,7 +64,8 @@ fun sessionDetails(
         if (!value.isNullOrBlank()) add(DetailRow(label, value, copyable, level))
     }
     val log = state?.log.orEmpty()
-    add("Project", summary?.project?.ifBlank { null } ?: start?.project)
+    val general = summary?.let { io.nisfeb.reins.reins.isGeneralOpts(it.opts) } == true || start?.general == true
+    add("Project", summary?.project?.ifBlank { null } ?: start?.project ?: if (general) "None (general)" else null)
     add("Directory", summary?.cwd?.ifBlank { null } ?: start?.cwd, copyable = true)
     // F2: the cwd's git state (read-only), e.g. "main +2 ~3 c1"; absent when unknown
     add("Git", summary?.git?.label()?.ifBlank { null })

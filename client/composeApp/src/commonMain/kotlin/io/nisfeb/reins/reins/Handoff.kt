@@ -18,6 +18,8 @@ data class HandoffRequest(
     val toHost: String, val toCwd: String, val toAccount: String,
     /** The Claude session id; fetched from the session's log when null. */
     val claudeSession: String? = null,
+    /** Whether this is a general (no-project) session. */
+    val general: Boolean = false,
 )
 
 sealed interface HandoffProgress {
@@ -27,16 +29,52 @@ sealed interface HandoffProgress {
     data class Done(val sid: Sid, val host: String) : HandoffProgress
 }
 
-/** The machines holding [project]'s checkout, with its path there: the only places a handoff can go. */
-fun handoffTargets(project: String?, dispatch: Dispatch?): List<Pair<String, String>> {
-    if (project.isNullOrBlank() || dispatch == null) return emptyList()
+/**
+ * Machines that can host a general (no-project) session, best first: the
+ * ship's ranked [Dispatch.machines], else (for an older desk) distinct
+ * machines seen across projects, Hermes, and scaffold hosts, defaulting to `/tmp`.
+ */
+fun generalMachines(dispatch: Dispatch?): List<MachineRank> {
+    if (dispatch == null) return emptyList()
+    if (dispatch.machines.isNotEmpty()) return dispatch.machines
+    val seen = LinkedHashMap<String, MachineRank>()
+    for (p in dispatch.projects) {
+        for (m in p.machines) {
+            seen.putIfAbsent(m.ship, MachineRank(
+                ship = m.ship, path = "/tmp", branch = "", dirty = false, ahead = 0, behind = 0,
+                reasons = m.reasons.filterNot { it == "dirty" || it.endsWith(" unpushed") || it.endsWith(" behind") },
+            ))
+        }
+    }
+    for (h in dispatch.hermes) {
+        seen.putIfAbsent(h.ship, MachineRank(h.ship, "/tmp", "", false, 0, 0, emptyList()))
+    }
+    for (s in dispatch.scaffold) {
+        seen.putIfAbsent(s.ship, MachineRank(s.ship, "/tmp", "", false, 0, 0, emptyList()))
+    }
+    return seen.values.toList()
+}
+
+/** The machines holding [project]'s checkout (or any live machine for a general session), with its path there. */
+fun handoffTargets(project: String?, dispatch: Dispatch?, general: Boolean = false): List<Pair<String, String>> {
+    if (dispatch == null) return emptyList()
+    if (general && project.isNullOrBlank()) {
+        return generalMachines(dispatch).map { it.ship to it.path.ifBlank { "/tmp" } }
+    }
+    if (project.isNullOrBlank()) return emptyList()
     return dispatch.projects.firstOrNull { it.name == project }?.machines.orEmpty().map { it.ship to it.path }
 }
 
 /** Why a handoff from host/account to toHost/toAccount cannot go, or null when it can. */
-fun handoffRefusal(project: String?, dispatch: Dispatch?, host: String, account: String?, toHost: String, toAccount: String): String? = when {
+fun handoffRefusal(
+    project: String?, dispatch: Dispatch?, host: String, account: String?, toHost: String, toAccount: String,
+    general: Boolean = false,
+): String? = when {
     host == toHost && account == toAccount -> "it is already there"
     host == toHost -> null
+    general && project.isNullOrBlank() ->
+        if (handoffTargets(project, dispatch, general = true).none { it.first == toHost }) "${shortShip(toHost)} is not available"
+        else null
     project.isNullOrBlank() -> "the session has no project to find on another machine"
     handoffTargets(project, dispatch).none { it.first == toHost } -> "$project is not checked out on ${shortShip(toHost)}"
     else -> null

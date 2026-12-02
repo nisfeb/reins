@@ -844,3 +844,41 @@ test('a start model that is not a model id is not passed to the SDK', async () =
   assert.equal(seen[0].model, undefined);
   s.kill();
 });
+
+test('a general session runs with minimal prompt, no settings, skills, MCP servers or checkpoints', async () => {
+  const { tmpdir } = await import('node:os');
+  const { GENERAL_SYSTEM_PROMPT } = await import('../src/drivers/claude-code.js');
+  const seen: any[] = [];
+  // even when a project host covers tmpdir, a general session ignores it
+  const fakeHost = { root: tmpdir(), ssh: 'u@h', port: null, remoteRoot: '/remote', guard: ['cargo'], mounted: false, list: false };
+  const driver = new ClaudeCodeDriver(accounts, fakeQuery(seen) as any, null, () => undefined,
+    undefined, undefined, [fakeHost]);
+  const s = driver.start(sid, 'claude-code', '', JSON.stringify({ general: true, account: 'work' }));
+  collect(s);
+  s.send('hello');
+  await sleep(20);
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].cwd, tmpdir());
+  assert.equal(seen[0].systemPrompt, GENERAL_SYSTEM_PROMPT);
+  assert.deepEqual(seen[0].settingSources, []);
+  assert.deepEqual(seen[0].mcpServers, {});
+  assert.equal(seen[0].strictMcpConfig, true);
+  assert.deepEqual(seen[0].skills, []);
+  assert.equal(seen[0].enableFileCheckpointing, undefined);
+  assert.equal(seen[0].extraArgs, undefined);
+  assert.equal(seen[0].hooks, undefined);
+  s.kill();
+
+  // a normal project session keeps the full Claude Code preset, settings and checkpoints
+  const normal: any[] = [];
+  const n = new ClaudeCodeDriver(accounts, fakeQuery(normal) as any)
+    .start(sid, 'claude-code', '/tmp', JSON.stringify({ account: 'work', project: 'personal/reins' }));
+  collect(n);
+  n.send('hi');
+  await sleep(20);
+  assert.deepEqual(normal[0].settingSources, ['user', 'project', 'local']);
+  assert.equal(normal[0].systemPrompt?.preset, 'claude_code');
+  assert.equal(normal[0].strictMcpConfig, undefined);
+  assert.equal(normal[0].enableFileCheckpointing, true);
+  n.kill();
+});

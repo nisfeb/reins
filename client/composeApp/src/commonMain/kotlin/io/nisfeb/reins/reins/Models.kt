@@ -492,8 +492,10 @@ data class ScaffoldHost(val ship: String, val memFreeMb: Long?)
 data class Dispatch(
     val projects: List<ProjectChoice>, val accounts: List<AccountRank>, val hermes: List<HermesSpend>,
     val scaffold: List<ScaffoldHost> = emptyList(),
-    /** Per project, what its last session was started with (a v0.2.9 ship); empty on older ones. */
+    /** Per project (and "" for general sessions), what its last session was started with (a v0.2.9 ship); empty on older ones. */
     val defaults: Map<String, ProjectDefaults> = emptyMap(),
+    /** Every online machine with a live harness, ranked by free resources, for a general (no-project) session. */
+    val machines: List<MachineRank> = emptyList(),
 )
 
 /** What a project's last session was started with: machine, agent, account, model and mode ("" when unset). */

@@ -903,6 +903,26 @@
     !>  ~['dirty' '3 unpushed' '2 behind' 'mem 50% free' 'load 25% per core']
     !>  reasons:(snag 0 (rank-machines:reins 'personal/reins' ~[a]))
 ::
+++  test-rank-all-machines-orders-by-resources
+  =/  low  [~nec (host ~ 20 100)]
+  =/  hi   [~bud (host ~ 80 200)]
+  =/  none  [~zod *host-report:sur]
+  =/  res  (rank-all-machines:reins ~[low hi none])
+  ;:  weld
+    (expect-eq !>(~[~bud ~nec ~zod]) !>((turn res |=(r=machine-rank:sur ship.r))))
+    (expect-eq !>('/tmp') !>(path:(snag 0 res)))
+    (expect-eq !>(~['mem 80% free' 'load 50% per core']) !>(reasons:(snag 0 res)))
+    (expect-eq !>(~['no machine report']) !>(reasons:(snag 2 res)))
+  ==
+::
+++  test-general-opts-detects-flag
+  ;:  weld
+    (expect-eq !>(&) !>((general-opts:reins '{"general":true,"account":"work"}')))
+    (expect-eq !>(|) !>((general-opts:reins '{"general":false}')))
+    (expect-eq !>(|) !>((general-opts:reins '{}')))
+    (expect-eq !>(|) !>((general-opts:reins 'not json')))
+  ==
+::
 ++  now  ~2026.10.12
 ++  win
   |=  [u=@ud s=rate-status:sur r=@da]
@@ -970,6 +990,7 @@
   ;:  weld
     (expect-eq !>(&) !>((~(has by p.j) 'projects')))
     (expect-eq !>(&) !>((~(has by p.j) 'accounts')))
+    (expect-eq !>(&) !>((~(has by p.j) 'machines')))
     %+  expect-eq
       !>  `[%a ~[(pairs:enjs:format ~[['ship' s+'~nec'] ['todayCents' (numb:enjs:format 120)] ['capCents' (numb:enjs:format 500)] ['remainingCents' ~]])]]
       !>  (~(get by p.j) 'hermes')

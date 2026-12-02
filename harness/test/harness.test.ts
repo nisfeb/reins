@@ -703,3 +703,42 @@ test('a request that does not parse is answered with an error naming its session
     assert.equal(errs.find(e => e.reqId === 'bad2').sid, undefined);
   } finally { await harness.stop(); await ship.close(); }
 });
+
+test('a general session skips fleet sets and git tracking and falls back to tmpdir', async () => {
+  const s = stub();
+  const cfg = { ...loadConfig('/nonexistent'), fleet: { bin: s.bin, sets: { 'personal/reins': 'reins' } } };
+  process.env.FLEET_HOME = s.home;
+  let gitCalls = 0;
+  const gitRun = async () => { gitCalls++; return { stdout: '' }; };
+  const cwds: string[] = [];
+  let ev!: EventEmitter;
+  const d: Driver = {
+    type: 'echo',
+    discover: async () => [{ id: 'echo', type: 'echo', name: 'Rec', meta: '{}' }],
+    start: (_sid, _a, cwd) => {
+      cwds.push(cwd);
+      ev = new EventEmitter();
+      queueMicrotask(() => ev.emit('status', { status: 'running', detail: '' }));
+      return { events: ev, send() {}, answerPermission() {}, kill() { ev.emit('status', { status: 'killed', detail: '' }); } };
+    },
+  };
+  const ship = new FakeShip();
+  await ship.listen();
+  const harness = new Harness(ship.sockPath, [d], { reconnectMs: 50, cfg, gitRun });
+  try {
+    await harness.start();
+    await hello(ship);
+    ship.sendReq('g1', { action: 'start', sid, agentId: 'echo', cwd: '', opts: JSON.stringify({ general: true, project: 'personal/reins' }) });
+    await has(ship, e => e.type === 'status' && e.status === 'running');
+    assert.deepEqual(cwds, [tmpdir()]);
+    assert.deepEqual(s.log(), []);   // no fleet claim/reset
+    ev.emit('status', { status: 'running', detail: 'turn done' });
+    await sleep(50);
+    assert.equal(gitCalls, 0);
+    assert.equal(harness.gitStartOf(sid), undefined);
+    assert.ok(harness.restartBlockers().some(b => b.startsWith('general:')));
+  } finally {
+    delete process.env.FLEET_HOME;
+    await harness.stop(); await ship.close();
+  }
+});

@@ -1230,6 +1230,39 @@
     ?.  =(l.k.a l.k.b)  (lth l.k.a l.k.b)
     (lth v.k.a v.k.b)
   |=([* r=machine-rank:reins] r)
+::  +rank-all-machines: every host with a live harness, best first, for a
+::  general session not tied to a project. sort key, in order: most free
+::  memory (percent); lowest load per core; fewest live sessions.
+::
+++  rank-all-machines
+  |=  hosts=(list [=ship hr=host-report:reins])
+  ^-  (list machine-rank:reins)
+  =/  cands=(list [k=[f=@ud l=@ud v=@ud] r=machine-rank:reins])
+    %+  turn  hosts
+    |=  [=ship hr=host-report:reins]
+    ^-  [[@ud @ud @ud] machine-rank:reins]
+    =/  mr  machine.hr
+    =/  free=@ud
+      ?~  mr  0
+      ?:  =(0 mem-total.u.mr)  0
+      (div (mul 100 mem-free.u.mr) mem-total.u.mr)
+    ::  load1 is x100, so this is percent per core
+    =/  lpc=@ud  ?~(mr 1.000.000 (div load1.u.mr (max 1 cores.u.mr)))
+    =/  live=@ud  ?~(mr 0 live.u.mr)
+    =/  reasons=(list @t)
+      ?~  mr  ~['no machine report']
+      :~  (crip "mem {(a-co:co free)}% free")
+          (crip "load {(a-co:co lpc)}% per core")
+      ==
+    [[free lpc live] ship '/tmp' '' | 0 0 reasons]
+  %+  turn
+    %+  sort  cands
+    |=  [a=[k=[f=@ud l=@ud v=@ud] r=machine-rank:reins] b=[k=[f=@ud l=@ud v=@ud] r=machine-rank:reins]]
+    ?.  =(f.k.a f.k.b)  (gth f.k.a f.k.b)
+    ?.  =(l.k.a l.k.b)  (lth l.k.a l.k.b)
+    ?.  =(v.k.a v.k.b)  (lth v.k.a v.k.b)
+    (aor (scot %p ship.r.a) (scot %p ship.r.b))
+  |=([* r=machine-rank:reins] r)
 ::  +rank-accounts: accounts best first.
 ::    windows whose reset has passed are ignored. tiers: fresh under 80% or
 ::    no data (0), stale over 6h (1), fresh at 80% or more (2), limited (3).
@@ -1343,6 +1376,8 @@
       ==
     ::
       ['accounts' a+(turn (rank-accounts now known usage) en-account-rank)]
+    ::
+      ['machines' a+(turn (rank-all-machines hosts) en-machine-rank)]
     ::
       :-  'hermes'
       :-  %a
@@ -1684,10 +1719,18 @@
       =(a ~.new-project)
       =(a ~.update-harness)
   ==
-::  +en-defaults: per project, what its latest session (by start) was
-::  started with: host, agent, account, model, mode and when. derived from
-::  the sessions and their meta, so it needs no state of its own; helper
-::  agents and sessions without a project leave none.
+::  +general-opts: is this start opts JSON a general (no-project) session?
+::
+++  general-opts
+  |=  opts=@t
+  ^-  ?
+  =/  j  (de:json:html opts)
+  ?.  ?=([~ %o *] j)  |
+  =(`& (bo-at p.u.j 'general'))
+::  +en-defaults: per project (and '' for general sessions), what its latest
+::  session (by start) was started with: host, agent, account, model, mode
+::  and when. derived from the sessions and their meta, so it needs no state
+::  of its own; helper agents and plain projectless sessions leave none.
 ::
 ++  en-defaults
   |=  rows=(list [s=session:reins m=sess-meta:reins])
@@ -1695,7 +1738,8 @@
   =/  best=(map @t [s=session:reins m=sess-meta:reins])
     %+  roll  rows
     |=  [r=[s=session:reins m=sess-meta:reins] acc=(map @t [s=session:reins m=sess-meta:reins])]
-    ?:  |(=('' project.m.r) (helper-agent agent-id.s.r))  acc
+    ?:  (helper-agent agent-id.s.r)  acc
+    ?:  &(=('' project.m.r) !(general-opts opts.m.r))  acc
     =/  cur  (~(get by acc) project.m.r)
     ?:  &(?=(^ cur) (gth created.s.u.cur created.s.r))  acc
     (~(put by acc) project.m.r r)

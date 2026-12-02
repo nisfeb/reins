@@ -10,6 +10,7 @@ import { TaskTrees, type Placed, type TaskTreeDeps } from './task-worktrees.js';
 import { addFleetSet, loadConfig, type Config } from './config.js';
 import { basename, sep } from 'node:path';
 import { existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { Fleet, holderTag } from './fleet.js';
 import { DeferredSession } from './deferred.js';
 import type { AgentDescriptor, ShipRequest, Sid } from './envelope.js';
@@ -61,6 +62,7 @@ interface Live {
   sid: Sid; session: DriverSession; turns?: Turns; cwd?: string; gitStart?: string;
   worktreesAtStart?: Set<string>; ending?: boolean; up?: boolean;
   sent?: boolean;   // a message has been sent to it
+  general?: boolean;   // not tied to a project: no git/fleet/worktrees
 }
 const TURN_QUIET_MS = 10 * 60_000;
 
@@ -352,8 +354,9 @@ export class Harness {
         }, { abandon });
       }), driver.reportsTurns === true);
       // resumed with no prompt: idle
-      this.sessions.set(key, { sid: k.sid, session, turns: this.newTurns(session), cwd: k.cwd || undefined });
-      this.recordGitStart(key);
+      const general = k.opts.general === true;
+      this.sessions.set(key, { sid: k.sid, session, turns: this.newTurns(session), cwd: k.cwd || undefined, general });
+      if (!general) this.recordGitStart(key);
       this.attach(k.sid, key, session);
     }
   }
@@ -475,7 +478,10 @@ export class Harness {
             const o = JSON.parse(req.opts);
             if (o && typeof o === 'object' && !Array.isArray(o)) opts = o;
           } catch { /* opaque */ }
-          const set = this.fleet && typeof opts.project === 'string' ? this.fleet.setFor(opts.project) : null;
+          // a general (no-project) session runs in tmp with no fleet set,
+          // no task worktree and no git tracking
+          const general = opts.general === true;
+          const set = !general && this.fleet && typeof opts.project === 'string' ? this.fleet.setFor(opts.project) : null;
           let session: DriverSession;
           // a fresh session that carries on from another (rollover.ts): that
           // one writes a summary and ends, and this one starts with it. Said
@@ -490,13 +496,13 @@ export class Harness {
             : Promise.resolve('');
           // a task session's conversation restarted by its id alone (the
           // app's restart) is found only where it ran: its worktree
-          const back = driver.type === RESUMABLE && opts.task === undefined && typeof opts.resume === 'string' && opts.resume
+          const back = !general && driver.type === RESUMABLE && opts.task === undefined && typeof opts.resume === 'string' && opts.resume
             ? this.taskTrees?.resumed(opts.resume, key) ?? null : null;
-          const cwd = back?.cwd ?? req.cwd;
+          const cwd = back?.cwd ?? (req.cwd || (general ? tmpdir() : ''));
           // a task's session works in a worktree of its own (task-worktrees.ts),
           // found or made once any rollover is through; the session's cwd,
           // kept record and git snapshot follow where it really starts
-          const trees = driver.type === RESUMABLE && this.taskTrees?.wanted(opts.task) ? this.taskTrees : null;
+          const trees = !general && driver.type === RESUMABLE && this.taskTrees?.wanted(opts.task) ? this.taskTrees : null;
           const placed: Promise<Placed> | null = trees && carried.then(() => trees.place(req.cwd, opts.task, key, p => {
             const live = this.sessions.get(key);
             if (!live || live.sid !== req.sid) return;   // ended while it was made
@@ -548,15 +554,15 @@ export class Harness {
           } else {
             // a look at a task session's changes goes where it works(ed), not
             // where the controller thinks: its worktree
-            session = driver.start(req.sid, req.agentId, this.changesCwd(driver, opts) ?? req.cwd, req.opts);
+            session = driver.start(req.sid, req.agentId, this.changesCwd(driver, opts) ?? cwd, req.opts);
           }
           // register before attach so a synchronously-emitting driver can't leave a ghost entry
           if (PSEUDO_DRIVERS.has(driver.type)) this.sessions.set(key, { sid: req.sid, session });
           else {
-            this.sessions.set(key, { sid: req.sid, session, turns: this.newTurns(session), cwd: cwd || undefined });
+            this.sessions.set(key, { sid: req.sid, session, turns: this.newTurns(session), cwd: cwd || undefined, general });
             // F2: snapshot HEAD so session commits count from now (a task's
             // session once it is placed)
-            if (!placed) this.recordGitStart(key);
+            if (!placed && !general) this.recordGitStart(key);
           }
           this.attach(req.sid, key, session);
           return;
@@ -709,7 +715,7 @@ export class Harness {
   private working(except?: string): [string, Live][] {
     return [...this.sessions].filter(([k, l]) => k !== except && l.turns !== undefined && l.turns.mark !== 'idle');
   }
-  private project(key: string, l: Live): string { return l.cwd ? basename(l.cwd) || l.cwd : key; }
+  private project(key: string, l: Live): string { return l.general ? 'general' : l.cwd ? basename(l.cwd) || l.cwd : key; }
 
   private quietMs: number;
   private newTurns(session: DriverSession): Turns {
@@ -838,7 +844,7 @@ export class Harness {
   // running status after its terminal one would revive it on the ship.
   private async reportGit(key: string): Promise<void> {
     const live = this.sessions.get(key);
-    if (!live?.cwd) return;
+    if (!live?.cwd || live.general) return;
     const gs = await sessionGitState(live.cwd, live.gitStart, this.gitRun);
     if (!gs || this.sessions.get(key) !== live) return;
     this.client.sendEvent({ type: 'status', sid: live.sid, status: 'running', detail: 'git', git: gs });

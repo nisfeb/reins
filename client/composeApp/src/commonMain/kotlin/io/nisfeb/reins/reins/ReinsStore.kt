@@ -1,6 +1,7 @@
 package io.nisfeb.reins.reins
 
 import io.nisfeb.reins.ui.PendingImage
+import io.nisfeb.reins.urbit.asBool
 import io.nisfeb.reins.urbit.asStr
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -188,6 +189,7 @@ data class StartInfo(
     val mode: String? = null,
     val model: String? = null,
     val agent: String? = null,
+    val general: Boolean = false,
 )
 
 /** How often the Devices screen may fetch health history: the ship's sampling interval. */
@@ -520,6 +522,7 @@ class ReinsStore(
                 (sid to StartInfo(
                     host, cwd, o?.get("account").asStr(), o?.get("project").asStr(),
                     o?.get("permissionMode").asStr(), o?.get("model").asStr(), agentId,
+                    general = o?.get("general").asBool() == true,
                 )) }
             _sessions.update { it + (sid to SessionUiState()) }
             startCommands[sid] = host to command
@@ -1540,7 +1543,7 @@ class ReinsStore(
             step("starting it on ${shortShip(r.toHost)}")
             val note = "handed off from ${shortShip(r.host)}/${r.account ?: "default"}"
             val new = startSession(r.toHost, "claude-code", r.toCwd,
-                withNote(startOpts(r.toAccount, r.project, r.model, claude, r.mode), note))
+                withNote(startOpts(r.toAccount, r.project, r.model, claude, r.mode, general = r.general), note))
             refreshSessions()
             _handoff.value = HandoffProgress.Done(new, r.toHost)
         } catch (c: CancellationException) {

@@ -39,6 +39,10 @@ fun preselect(pc: ProjectChoice, dispatch: Dispatch, fallbackMode: String): Pres
     return Preselection(machine, account, d?.model?.ifBlank { null } ?: "default", d?.mode?.ifBlank { null } ?: fallbackMode, hermes)
 }
 
+/** Preselection for a general (no-project) session: its last general start, falling back to dispatch's top machine and account. */
+fun preselectGeneral(machines: List<MachineRank>, dispatch: Dispatch, fallbackMode: String): Preselection =
+    preselect(ProjectChoice("", machines), dispatch, fallbackMode)
+
 /**
  * The machines to offer the line-mode shell on: those whose harness
  * advertises it, and none unless our own desk ([ourProtocol], from
@@ -112,6 +116,7 @@ fun NewSessionScreen(
     var effort by remember { mutableStateOf("default") }
     var effortOpen by remember { mutableStateOf(false) }
     var project by remember { mutableStateOf<ProjectChoice?>(null) }
+    var general by remember { mutableStateOf(false) }
     var machine by remember { mutableStateOf<MachineRank?>(null) }
     var account by remember { mutableStateOf<String?>(null) }
     var hermes by remember { mutableStateOf(false) }
@@ -120,14 +125,16 @@ fun NewSessionScreen(
     var geminiModel by remember { mutableStateOf(GEMINI_DEFAULT) }
     var confirm by remember { mutableStateOf<HermesSpend?>(null) }
     var preselected by remember { mutableStateOf(false) }
-    // back from a picked project returns to the project list, as the Back button does
-    PlatformBackHandler(enabled = project != null) { project = null }
+    val picked = project != null || general
+    // back from a picked project or general session returns to the picker, as the Back button does
+    PlatformBackHandler(enabled = picked) { project = null; general = false }
     LaunchedEffect(dispatch) {
         if (preselected || preselectProject == null || dispatch == null) return@LaunchedEffect
         val pc = dispatch.projects.firstOrNull { it.name.substringAfterLast('/') == preselectProject }
             ?: return@LaunchedEffect
         preselected = true
         project = pc
+        general = false
         val pick = preselect(pc, dispatch, mode)
         machine = pc.machines.firstOrNull { it.ship == preselectShip } ?: pick.machine
         account = pick.account; model = pick.model; mode = pick.mode
@@ -138,8 +145,8 @@ fun NewSessionScreen(
     BoxWithConstraints(Modifier.fillMaxSize()) {
     val narrow = maxWidth < NARROW_SCREEN
     Scaffold(topBar = {
-        TopAppBar(title = { OneLine(project?.name ?: "New session") },
-            navigationIcon = { BackIcon(onClick = { if (project != null) project = null else onBack() }) },
+        TopAppBar(title = { OneLine(when { general -> "General (no project)"; project != null -> project!!.name; else -> "New session" }) },
+            navigationIcon = { BackIcon(onClick = { if (picked) { project = null; general = false } else onBack() }) },
             actions = {
                 onNewProject?.let { BarAction(PlusGlyph, "New project", narrow, it) }
                 BarAction(RefreshGlyph, "Refresh", narrow, onRefresh)
@@ -147,8 +154,7 @@ fun NewSessionScreen(
     }) { pad ->
         Column(Modifier.padding(pad).imeAbove(pad).padding(16.dp).fillMaxSize()) {
             if (dispatch == null) { Text("Loading…"); return@Column }
-            val p = project
-            if (p == null) {
+            if (!picked) {
                 OutlinedTextField(
                     query, { query = it },
                     placeholder = { Text("Search projects") },
@@ -158,22 +164,49 @@ fun NewSessionScreen(
                 LaunchedEffect(Unit) { runCatching { searchFocus.requestFocus() } }
                 val now = System.currentTimeMillis() / 1000
                 val shown = fuzzyFilter(sortProjects(dispatch.projects, lastUsed), query)
-                LazyColumn { items(shown) { pc ->
-                    Row(Modifier.fillMaxWidth().clickable {
-                        // the project's last start, so starting again is one tap
-                        val pick = preselect(pc, dispatch, mode)
-                        project = pc; machine = pick.machine
-                        account = pick.account; model = pick.model; mode = pick.mode; hermes = pick.hermes
-                        effort = effortFor(pc.name) ?: "default"
-                    }.padding(vertical = 8.dp)) {
-                        Text(pc.name, Modifier.weight(1f))
-                        Text(relativeAge(now, activity(pc, lastUsed)),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.labelSmall)
+                val showGeneral = query.isBlank() ||
+                    fuzzyFilterBy(listOf(Unit), query) { listOf("General (no project)", "no project", "general", "scratch", "tmp") }.isNotEmpty()
+                LazyColumn {
+                    if (showGeneral) {
+                        item(key = "__general__") {
+                            Column(Modifier.fillMaxWidth().clickable {
+                                val ms = generalMachines(dispatch)
+                                val pick = preselectGeneral(ms, dispatch, mode)
+                                general = true; project = null; machine = pick.machine
+                                account = pick.account; model = pick.model; mode = pick.mode; hermes = pick.hermes
+                                gemini = false; shell = false
+                                effort = effortFor("") ?: "default"
+                            }.padding(vertical = 8.dp)) {
+                                Text("General (no project)", color = MaterialTheme.colorScheme.primary)
+                                Text(
+                                    "A light session in /tmp, with no project context or dev tools",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                            if (shown.isNotEmpty()) HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                        }
                     }
-                } }
+                    items(shown) { pc ->
+                        Row(Modifier.fillMaxWidth().clickable {
+                            // the project's last start, so starting again is one tap
+                            val pick = preselect(pc, dispatch, mode)
+                            project = pc; general = false; machine = pick.machine
+                            account = pick.account; model = pick.model; mode = pick.mode; hermes = pick.hermes
+                            gemini = false; shell = false
+                            effort = effortFor(pc.name) ?: "default"
+                        }.padding(vertical = 8.dp)) {
+                            Text(pc.name, Modifier.weight(1f))
+                            Text(relativeAge(now, activity(pc, lastUsed)),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
                 return@Column
             }
+            val p = project
+            val machines = if (general) generalMachines(dispatch) else p?.machines.orEmpty()
             // the choices scroll; Start stays pinned below them, so a short
             // window (or large text, or the keyboard up) can always finish
             val useShell = shell && machine?.ship in shellMachines
@@ -182,10 +215,14 @@ fun NewSessionScreen(
             val useGemini = gemini && machine?.ship in antigravityMachines && !useShell && !useHermes
             Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
             Text("Machine", style = MaterialTheme.typography.titleSmall)
-            p.machines.forEach { m ->
-                ChoiceRow(machine == m, "${shortShip(m.ship)}: ${m.reasons.joinToString(", ")}") { machine = m }
+            if (machines.isEmpty()) {
+                Text("No machines available", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            p.machines.filter { it != machine && (it.dirty || it.ahead > 0 || it.behind > 0) }.forEach {
+            machines.forEach { m ->
+                val label = if (m.reasons.isNotEmpty()) "${shortShip(m.ship)}: ${m.reasons.joinToString(", ")}" else shortShip(m.ship)
+                ChoiceRow(machine == m, label) { machine = m }
+            }
+            if (!general) p?.machines?.filter { it != machine && (it.dirty || it.ahead > 0 || it.behind > 0) }?.forEach {
                 val what = listOfNotNull(
                     "dirty".takeIf { _ -> it.dirty },
                     "${it.ahead} unpushed".takeIf { _ -> it.ahead > 0 },
@@ -274,14 +311,23 @@ fun NewSessionScreen(
             val m = machine
             Button(enabled = m != null, onClick = {
                 if (m == null) return@Button
+                val cwd = m.path.ifBlank { "/tmp" }
+                val projName = p?.name
                 if (useHermes) confirm = spend
                 else if (useGemini) {
-                    onProjectUsed(p.name)
+                    projName?.let(onProjectUsed)
                     val m2 = mode.takeIf { it in GEMINI_MODES } ?: DEFAULT_PERMISSION_MODE
-                    onStart(m.ship, ANTIGRAVITY, m.path, startOpts(null, p.name, geminiModel.takeIf { it != "default" }, null, m2))
+                    onStart(m.ship, ANTIGRAVITY, cwd, startOpts(null, projName, geminiModel.takeIf { it != "default" }, null, m2, general = general))
                 }
-                else if (useShell) { onProjectUsed(p.name); onStart(m.ship, "shell", m.path, startOpts(null, p.name, null, null, shell = true)) }
-                else { onProjectUsed(p.name); onEffortUsed(p.name, effort); onStart(m.ship, "claude-code", m.path, startOpts(account, p.name, model.takeIf { it != "default" }, null, mode, effort.takeIf { it != "default" })) }
+                else if (useShell) {
+                    projName?.let(onProjectUsed)
+                    onStart(m.ship, "shell", cwd, startOpts(null, projName, null, null, shell = true, general = general))
+                }
+                else {
+                    projName?.let(onProjectUsed)
+                    onEffortUsed(projName ?: "", effort)
+                    onStart(m.ship, "claude-code", cwd, startOpts(account, projName, model.takeIf { it != "default" }, null, mode, effort.takeIf { it != "default" }, general = general))
+                }
             }) { Text("Start") }
         }
     }
@@ -293,7 +339,7 @@ fun NewSessionScreen(
                 confirm = null
                 machine?.let {
                     project?.let { pr -> onProjectUsed(pr.name) }
-                    onStart(it.ship, "hermes", it.path, startOpts(null, project?.name, null, null))
+                    onStart(it.ship, "hermes", it.path.ifBlank { "/tmp" }, startOpts(null, project?.name, null, null, general = general))
                 }
             }) { Text("Start Hermes") } },
             dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel") } })
