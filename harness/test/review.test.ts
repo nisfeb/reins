@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import {
@@ -45,7 +45,7 @@ test('a reviewer runs only read-only commands, with no shell syntax', () => {
     // quoted, joined or shortened, a flag is still the flag
     "find . '-delete'", 'find . -del"ete"', "rg '--pre=sh' x .", 'rg "--pre" sh x', "git diff '--output=../x'", 'git diff --out=x',
     'git grep --open=sh x', 'git log --ext=x', "'rm' -rf x", '"git" push', 'cat "unclosed', "tree '-o' out", 'gh pr view 3 --web',
-    'git -c core.pager=sh log', 'git -C /x log', 'git branch -D x'])
+    'git -c core.pager=sh log', 'git -C /x log', 'git branch -D x', 'git grep -iOrm TODO', 'git grep -lO"curl x" .', 'git grep -nIO x'])
     assert.ok(!readOnlyCommand(bad), bad);
   assert.equal(reviewerVerdict('Read', '{"file_path":"/x"}'), 'allow');
   assert.equal(reviewerVerdict('Bash', '{"command":"git status"}'), 'allow');
@@ -118,7 +118,7 @@ function repo(): string {
   return d;
 }
 
-function rig(o: { reviewer?: FakeSession | { error: string } } = {}) {
+function rig(o: { reviewer?: FakeSession | { error: string }; prHead?: string } = {}) {
   const fake = new FakeSession();
   const blocks: any[] = [];
   const notes: string[] = [];
@@ -128,6 +128,8 @@ function rig(o: { reviewer?: FakeSession | { error: string } } = {}) {
   const run: Run = async (cmd, args, opts) => {
     if (cmd !== 'gh') return runFile(cmd, args, opts);
     gh.push(args);
+    if (args[1] === 'view' && args.includes('headRefOid'))
+      return { stdout: JSON.stringify({ headRefOid: o.prHead ?? execFileSync('git', ['-C', opts!.cwd!, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim() }) };
     if (args[1] === 'view') return { stdout: JSON.stringify({ title: 'Make a two', body: 'Why: tests', url: 'https://github.com/o/r/pull/5', baseRefName: 'main' }) };
     if (args[1] === 'comment') { ghBody = readFileSync(args[args.indexOf('--body-file') + 1], 'utf8'); return { stdout: 'https://github.com/o/r/pull/5#issuecomment-1\n' }; }
     throw new Error(`unexpected gh ${args.join(' ')}`);
@@ -189,6 +191,8 @@ test('a review round trip: findings to the author, its fix checked, a pass comme
   assert.match(second, /-export const a = 2;\n\+export const a = 3;/);
   assert.match(second, /\+export const b = 1;/);   // an untracked file is part of it
 
+  // committed and pushed: the PR's head is this tree's
+  execFileSync('git', ['-C', dir, 'add', '-A']); execFileSync('git', ['-C', dir, 'commit', '-qm', 'fix a']);
   r.fake.say(verdict({ verdict: 'pass', summary: 'all good', findings: [{ id: 1, severity: 'major', issue: 'a must be 3', status: 'fixed' }] }));
   await until(() => r.blocks.at(-1).status === 'pass');
   const done = r.blocks.at(-1);
@@ -313,4 +317,42 @@ test('a review stopped while it starts, then asked for again, runs only the new 
   assert.equal(sessions[1].killed, false);
   assert.ok(reviews.has('s1'));
   reviews.stopAll();
+});
+
+test('a pass comments on a PR only when the PR holds what was reviewed', async () => {
+  const pass = verdict({ verdict: 'pass', summary: 'fine', findings: [] });
+  // the PR's head is another commit
+  const a = rig({ prHead: 'f'.repeat(40) });
+  a.reviews.command('s1', { cwd: repo(), kind: 'claude' }, reviewCommand('/review pr=5')! as any);
+  await until(() => a.fake.sent.length === 1);
+  a.fake.say(pass);
+  await until(() => a.blocks.at(-1).status === 'pass');
+  assert.match(a.blocks.at(-1).detail, /no PR comment: #5's head is ffffffff, and this tree is at /);
+  assert.ok(!a.gh.some(x => x[1] === 'comment'));
+  // the head matches, but the tree has uncommitted work
+  const dir = repo();
+  const b = rig();
+  b.reviews.command('s1', { cwd: dir, kind: 'claude' }, reviewCommand('/review pr=5')! as any);
+  await until(() => b.fake.sent.length === 1);
+  writeFileSync(join(dir, 'a.ts'), 'export const a = 9;\n');
+  b.fake.say(pass);
+  await until(() => b.blocks.at(-1).status === 'pass');
+  assert.match(b.blocks.at(-1).detail, /no PR comment: the fixes are not committed and pushed/);
+  assert.ok(!b.gh.some(x => x[1] === 'comment'));
+});
+
+test('a reviewer reads inside the repository only', () => {
+  const dir = repo();
+  const sub = join(dir, 'src'); mkdirSync(sub);
+  for (const ok of ['cat a.ts', `cat ${dir}/a.ts`, 'rg -n foo .', "rg '/api/v1' src", 'cat ../a.ts', 'git diff --stat'])
+    assert.ok(readOnlyCommand(ok, dir, sub), ok);
+  for (const bad of ['cat /etc/passwd', 'cat ~/.bashrc', 'ls ../../', 'find / -name id_rsa', `rg foo ${tmpdir()}`, 'git diff --no-index /etc/hosts a.ts',
+    'rg --file=/etc/hosts x', 'cat ../../../../../../etc/passwd'])
+    assert.ok(!readOnlyCommand(bad, dir, sub), bad);
+  assert.equal(reviewerVerdict('Read', JSON.stringify({ file_path: join(dir, 'a.ts') }), dir), 'allow');
+  assert.equal(reviewerVerdict('Read', JSON.stringify({ file_path: '/etc/passwd' }), dir), 'deny');
+  assert.equal(reviewerVerdict('Grep', JSON.stringify({ pattern: 'x', path: homedir() }), dir), 'deny');
+  assert.equal(reviewerVerdict('Glob', JSON.stringify({ pattern: '/etc/**/*' }), dir), 'deny');
+  assert.equal(reviewerVerdict('View file', JSON.stringify({ AbsolutePath: '/etc/hosts' }), dir), 'deny');
+  assert.equal(reviewerVerdict('View file', JSON.stringify({ AbsolutePath: join(dir, 'a.ts') }), dir), 'allow');
 });

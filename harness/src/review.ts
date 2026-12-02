@@ -19,9 +19,9 @@
 //      comment=off.
 // Nothing of a review survives a harness restart: the reviewer goes with
 // it, and the author's log says the review ended.
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { isAbsolute, join, relative, resolve } from 'node:path';
 import type { DriverSession } from './driver.js';
 import { git } from './git.js';
 import { errLine, runFile, type Run } from './reports.js';
@@ -110,22 +110,54 @@ export function shellWords(command: string): string[] | null {
   return words;
 }
 
-// a word after git's verb: -O opens files in a pager (git grep), and a
+// a word after git's verb: -O opens files in a pager (git grep), alone or
+// bundled with other short flags, and a
 // long option is refused when it starts any of GIT_LONG. The verb comes
 // first, so git's own -c and -p never reach here.
 function gitFlagOk(a: string): boolean {
-  if (/^-O/.test(a)) return false;
+  if (/^-[^-]*O/.test(a)) return false;   // -O, and -O bundled: -iOrm
   if (!a.startsWith('--') || a === '--') return true;
   const name = a.split('=')[0];
   return !GIT_LONG.some(l => l.startsWith(name));
 }
 
-/** Whether a reviewer may run [command]: read-only, and nothing a shell would interpret. */
-export function readOnlyCommand(command: string): boolean {
+// --- where a reviewer may read: inside the repository only ---------------
+
+/**
+ * Whether [word] names a file outside [root]: an absolute path, one from
+ * ~, or one that climbs out with .., resolved from [cwd] up to its first
+ * wildcard, that exists and is not under [root]. A word that names no
+ * file (a pattern, a ref) reads nothing.
+ */
+export function outsideRoot(word: string, root: string, cwd = root): boolean {
+  const v = word.replace(/^--?[A-Za-z][\w-]*=/, '');   // --path=/x: the value
+  if (!(v.startsWith('/') || v.startsWith('~') || /(^|\/)\.\.(\/|$)/.test(v))) return false;
+  const fixed = v.split(/[*?[{]/)[0] || '/';
+  const p = resolve(cwd, fixed.startsWith('~') ? homedir() + fixed.slice(1) : fixed);
+  if (!existsSync(p)) return false;
+  const real = (x: string) => { try { return realpathSync(x); } catch { return x; } };
+  const rel = relative(real(root), real(p));
+  return rel.startsWith('..') || isAbsolute(rel);
+}
+
+// every string in a tool's input, however deep
+function strings(o: unknown, out: string[] = []): string[] {
+  if (typeof o === 'string') out.push(o);
+  else if (Array.isArray(o)) o.forEach(x => strings(x, out));
+  else if (o && typeof o === 'object') Object.values(o).forEach(x => strings(x, out));
+  return out;
+}
+
+/**
+ * Whether a reviewer may run [command]: read-only, nothing a shell would
+ * interpret, and, given the repository's [root], no file outside it.
+ */
+export function readOnlyCommand(command: string, root?: string, cwd?: string): boolean {
   const c = command.trim();
   if (!c || SHELL_SYNTAX.test(c)) return false;
   const words = shellWords(c);
   if (!words?.length) return false;
+  if (root && words.some(w => outsideRoot(w, root, cwd))) return false;
   const [prog, ...args] = words;
   if (prog === 'git') {
     if (!GIT_READS.has(args[0]) && !(args[0] === 'branch' && args.length === 2 && args[1] === '--show-current')) return false;
@@ -141,15 +173,19 @@ export function readOnlyCommand(command: string): boolean {
 const READ_TOOLS = new Set(['Read', 'Grep', 'Glob', 'LS', 'NotebookRead', 'TodoWrite']);
 const READ_TITLE = /^(read|view|list|search|grep|find|glob|open|show|look)\b/i;
 
-/** The answer to a reviewer's permission request: allow what only reads, deny the rest. */
-export function reviewerVerdict(tool: string, input: string): 'allow' | 'deny' {
+/**
+ * The answer to a reviewer's permission request: allow what only reads,
+ * and given the repository's [root], only inside it; deny the rest.
+ */
+export function reviewerVerdict(tool: string, input: string, root?: string, cwd?: string): 'allow' | 'deny' {
   let o: any = null;
   try { o = JSON.parse(input); } catch { /* not JSON */ }
   // Claude's Bash and ACP agents say command; Antigravity says CommandLine
   const raw = o?.command ?? o?.CommandLine;
   const command = typeof raw === 'string' ? raw
     : Array.isArray(raw) && raw.every((x: unknown) => typeof x === 'string') ? raw.join(' ') : null;
-  if (tool === 'Bash' || command !== null) return command !== null && readOnlyCommand(command) ? 'allow' : 'deny';
+  if (tool === 'Bash' || command !== null) return command !== null && readOnlyCommand(command, root, cwd) ? 'allow' : 'deny';
+  if (root && strings(o).some(w => outsideRoot(w, root, cwd))) return 'deny';
   if (READ_TOOLS.has(tool)) return 'allow';
   if (/^(Write|Edit|MultiEdit|NotebookEdit)$/.test(tool)) return 'deny';
   return READ_TITLE.test(tool) && !/\b(write|edit|delete|remove|create|run|exec)/i.test(tool) ? 'allow' : 'deny';
@@ -284,7 +320,7 @@ export interface ReviewDeps {
 }
 
 interface Review {
-  id: string; key: string; cwd: string; args: ReviewArgs; reviewer: ReviewerKind; name: string; model?: string;
+  id: string; key: string; cwd: string; top: string; args: ReviewArgs; reviewer: ReviewerKind; name: string; model?: string;
   session: DriverSession; round: number; base: string; last: string;
   pr?: { number: number; title: string; body: string; url: string };
   phase: 'starting' | 'reviewing' | 'author' | 'over';
@@ -345,7 +381,7 @@ export class Reviews {
     if ('error' in started) return this.note(key, `review not started: ${started.error}`);
     if (this.starting.get(key) !== token) { started.session.kill(); return; }
     const r: Review = {
-      id: this.d.newId?.() ?? `rv${Date.now().toString(36)}`, key, cwd: author.cwd, args, reviewer, name: NAMES[reviewer],
+      id: this.d.newId?.() ?? `rv${Date.now().toString(36)}`, key, cwd: author.cwd, top, args, reviewer, name: NAMES[reviewer],
       model: started.model, session: started.session, round: 1, base, last: now,
       ...(pr ? { pr: { number: args.pr!, title: pr.title, body: pr.body, url: pr.url } } : {}),
       phase: 'reviewing', answer: '', reply: '', retried: false, seen: new Map(), heard: false, denied: false, nudges: 0,
@@ -370,7 +406,7 @@ export class Reviews {
       if (typeof o?.text === 'string' && r.phase === 'reviewing') r.answer += `${o.text}\n`;
     });
     s.on('permission-request', ({ reqId, tool, input }: { reqId: string; tool: string; input: string }) => {
-      const v = reviewerVerdict(tool, input);
+      const v = reviewerVerdict(tool, input, r.top, r.cwd);
       if (v === 'deny') { r.denied = true; this.d.say?.(`review ${r.id}: denied ${tool} ${input.slice(0, 120)}`); }
       r.session.answerPermission(reqId, v);
     });
@@ -467,7 +503,9 @@ export class Reviews {
     r.session.kill();
     let comment: string | undefined;
     let detail = `passed in ${r.round} round${r.round === 1 ? '' : 's'}`;
-    if (r.pr && r.args.comment) {
+    const unpushed = r.pr && r.args.comment ? await this.notOnPr(r) : null;
+    if (unpushed) detail += `; no PR comment: ${unpushed}`;
+    else if (r.pr && r.args.comment) {
       const body = passComment({ name: r.name, model: r.model, rounds: r.round, seen: [...r.seen.values()], summary: v.summary });
       const dir = mkdtempSync(join(tmpdir(), 'reins-review-'));
       try {
@@ -526,6 +564,21 @@ export class Reviews {
       if ((await git(cwd, ['rev-parse', '--verify', '--quiet', b], {}, this.run).catch(() => '')).trim()) return b;
     }
     return 'HEAD~1';
+  }
+
+  // why the PR does not hold what was reviewed, or null when it does: its
+  // head is this tree's HEAD and nothing is left uncommitted
+  private async notOnPr(r: Review): Promise<string | null> {
+    const pr = r.pr!.number;
+    try {
+      const out = await this.run('gh', ['pr', 'view', String(pr), '--json', 'headRefOid'], { cwd: r.cwd, timeout: 30_000 });
+      const head = String(JSON.parse(out.stdout)?.headRefOid ?? '');
+      const here = (await git(r.cwd, ['rev-parse', 'HEAD'], {}, this.run)).trim();
+      if (head !== here) return `#${pr}'s head is ${head.slice(0, 8) || 'unknown'}, and this tree is at ${here.slice(0, 8)} (push the fixes, then comment)`;
+      const dirty = (await git(r.cwd, ['status', '--porcelain'], {}, this.run)).trim();
+      if (dirty) return 'the fixes are not committed and pushed';
+      return null;
+    } catch (e) { return `could not check #${pr}: ${errLine(e)}`; }
   }
 
   private async prOf(cwd: string, n: number): Promise<{ title: string; body: string; url: string; base: string } | undefined> {
