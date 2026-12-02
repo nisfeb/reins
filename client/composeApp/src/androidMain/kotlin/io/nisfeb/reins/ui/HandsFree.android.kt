@@ -19,6 +19,7 @@ import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.launch
 
 /**
  * A media session that takes the headset's play/pause (a single tap on
@@ -138,29 +139,22 @@ actual fun rememberHeadsetTaps(on: Boolean): Flow<Unit>? {
 }
 
 /**
- * A Bluetooth headset's microphone made the one in use, and held there
- * through a hands-free conversation: setting it up takes the better part
- * of a second each time, and words said meanwhile were lost. It is let go
- * when hands-free ends, or after [HOLD_MS] with no dictation. While held,
- * the headset carries the voice too, on the same link.
+ * A Bluetooth headset's microphone made the one in use for one dictation.
+ * The link puts the headset in call mode (call-quality audio for
+ * everything, music too), so it is let go as soon as the dictation ends,
+ * and the read-back plays as media.
  */
 internal object HeadsetRoute {
     /** Whether the headset's microphone is the one in use now. */
     @Volatile var held = false
         private set
-    private val main = android.os.Handler(android.os.Looper.getMainLooper())
-    private val release = Runnable { HeadsetLog.add("mic: link let go (idle)"); drop() }
     private var audio: android.media.AudioManager? = null
 
     /** The headset microphones: the classic hands-free kind, and LE Audio's (newer earbuds). */
     val MICS = setOf(android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO, android.media.AudioDeviceInfo.TYPE_BLE_HEADSET)
 
-    /** How long a held link stays up with no dictation. */
-    const val HOLD_MS = 5 * 60_000L
-
     /** Hold the headset's microphone (main thread); true when the link was newly set up. */
     fun take(context: Context): Boolean {
-        main.removeCallbacks(release)
         if (held) return false
         val a = audio ?: context.getSystemService(android.media.AudioManager::class.java).also { audio = it } ?: return false
         held = runCatching {
@@ -177,17 +171,11 @@ internal object HeadsetRoute {
         return held
     }
 
-    /** A dictation ended: keep the link a while for the next one. */
-    fun idle() {
-        main.removeCallbacks(release)
-        if (held) main.postDelayed(release, HOLD_MS)
-    }
-
     /** Let the link go now (main thread). */
     fun drop() {
-        main.removeCallbacks(release)
         if (!held) return
         held = false
+        HeadsetLog.add("mic: link let go")
         val a = audio ?: return
         runCatching {
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) a.clearCommunicationDevice()
@@ -230,5 +218,45 @@ actual fun rememberQuietNow(): () -> Boolean {
                 filter != android.app.NotificationManager.INTERRUPTION_FILTER_UNKNOWN
         }
         quiet
+    }
+}
+
+/**
+ * Other audio (music, a podcast) paused while reins speaks, and let go on
+ * when it stops: the read-back plays as media over it, never by turning
+ * the headset to call mode.
+ */
+internal object VoiceFocus {
+    private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main)
+    private var held = 0
+    private var request: android.media.AudioFocusRequest? = null
+
+    /** Hold the focus whenever [speaking] is true. */
+    fun follow(context: Context, speaking: kotlinx.coroutines.flow.StateFlow<Boolean>) {
+        val a = context.applicationContext.getSystemService(android.media.AudioManager::class.java) ?: return
+        scope.launch {
+            var on = false
+            speaking.collect { now ->
+                if (now == on) return@collect
+                on = now
+                if (now) take(a) else give(a)
+            }
+        }
+    }
+
+    private fun take(a: android.media.AudioManager) {
+        if (held++ > 0) return
+        val r = android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+            .build()
+        request = r
+        runCatching { a.requestAudioFocus(r) }
+    }
+
+    private fun give(a: android.media.AudioManager) {
+        if (held == 0 || --held > 0) return
+        request?.let { r -> runCatching { a.abandonAudioFocusRequest(r) } }
+        request = null
     }
 }

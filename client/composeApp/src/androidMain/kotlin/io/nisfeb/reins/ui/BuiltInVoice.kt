@@ -34,6 +34,7 @@ internal class BuiltInVoice(
 
     private val _speaking = MutableStateFlow(false)
     override val speaking: StateFlow<Boolean> = _speaking
+    init { VoiceFocus.follow(context, speaking) }
 
     private val lock = Any()
     private var run = 0L

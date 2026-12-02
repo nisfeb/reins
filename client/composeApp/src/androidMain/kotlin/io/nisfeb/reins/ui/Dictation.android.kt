@@ -103,11 +103,12 @@ private class AndroidDictation(
         return fresh
     }
 
-    // the dictation is over: hands-free keeps the link for the next one, else it goes
+    // the dictation is over: the link goes at once. Held, it keeps the headset
+    // in call mode, and music and the read-back play in call quality
     private fun unroute() {
         if (!routed) return
         routed = false
-        if (headset()) HeadsetRoute.idle() else HeadsetRoute.drop()
+        HeadsetRoute.drop()
     }
 
     /** Google's recognition service, named, for phones whose default one turns other apps away. */
