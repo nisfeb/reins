@@ -173,6 +173,12 @@ enum class TurnState { Working, Idle, Unknown }
  * `content` as a raw JSON *string*; we best-effort parse it into one of these
  * variants, never throwing — unrecognized/invalid content lands in [Raw].
  */
+/** One finding of a [OutputContent.Review]; [status] is open, fixed or withdrawn on a later round. */
+data class ReviewFinding(
+    val id: Int, val severity: String, val issue: String, val file: String? = null, val line: Int? = null,
+    val fix: String? = null, val status: String? = null,
+)
+
 sealed interface OutputContent {
     data class Text(val text: String) : OutputContent
     data class ToolUse(val name: String, val input: String) : OutputContent
@@ -193,6 +199,17 @@ sealed interface OutputContent {
         val id: String, val type: String, val description: String, val status: String, val activity: String,
         val tokens: Long? = null, val durationMs: Long? = null, val summary: String? = null,
         val startedAt: Long? = null,
+    ) : OutputContent
+    /**
+     * A peer review's state, `{"review":{...}}`: the harness runs a reviewer of
+     * the other agent family over this session's work. One block per change;
+     * the latest per ([id], [round]) is the one shown. [status] is reviewing,
+     * author (findings sent to this session), pass, cap, stopped or failed.
+     */
+    data class Review(
+        val id: String, val reviewer: String, val model: String?, val round: Int, val rounds: Int, val status: String,
+        val verdict: String? = null, val summary: String? = null, val findings: List<ReviewFinding> = emptyList(),
+        val pr: Int? = null, val comment: String? = null, val detail: String? = null,
     ) : OutputContent
     /** A note from the harness about the session itself, `{"note":"..."}` (e.g. resumed after a restart). */
     /** [action]: what the note offers, e.g. "override-cap" on a turn refused over a cost cap. */

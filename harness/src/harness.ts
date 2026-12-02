@@ -2,6 +2,8 @@
 // back to the ship. Driver-agnostic; protocol knowledge lives in envelope.ts.
 import { SHELL_AGENT, SHELL_PROTOCOL, refusedShell } from './drivers/shell.js';
 import { LickClient } from './lick-client.js';
+import { Reviews, reviewCommand, type ReviewerKind } from './review.js';
+import { ANTIGRAVITY_AGENT } from './drivers/antigravity.js';
 import { sidKey, NO_MODES, NO_MODELS, NO_CAP, NO_REWIND, modelCommand, rewindCommand, stopTaskCommand, type Driver, type DriverSession } from './driver.js';
 import { Reporter, type RateLimitInfo } from './reporter.js';
 import { sessionGitState, gitHeadSha, type Run } from './reports.js';
@@ -14,7 +16,7 @@ import { tmpdir } from 'node:os';
 import { AutoAllow, waitLabel } from './auto-allow.js';
 import { Fleet, holderTag } from './fleet.js';
 import { DeferredSession } from './deferred.js';
-import type { AgentDescriptor, ShipRequest, Sid } from './envelope.js';
+import type { AgentDescriptor, Image, ShipRequest, Sid } from './envelope.js';
 import { checkoutSha, harnessVersion, stampCheckout, HARNESS_DIR, type HarnessVersion } from './version.js';
 import { git as hardGit } from './git.js';
 import { autoRestart, blocking, npmIdle, sansElapsed, UpdateSession, UPDATE_AGENT, type UpdateSessionDeps } from './update.js';
@@ -64,12 +66,15 @@ interface Live {
   worktreesAtStart?: Set<string>; ending?: boolean; up?: boolean;
   sent?: boolean;   // a message has been sent to it
   general?: boolean;   // not tied to a project: no git/fleet/worktrees
+  agent?: string;   // its driver's type
 }
 const TURN_QUIET_MS = 10 * 60_000;
 
 export class Harness {
   private client: LickClient;
   private sessions = new Map<string, Live>();
+  // peer reviews the harness runs between an agent session and the other family's agent
+  readonly reviews: Reviews;
   private agentIndex = new Map<string, Driver>();   // agentId → driver
   private descriptors: AgentDescriptor[] = [];
   readonly reporter: Reporter;
@@ -145,6 +150,16 @@ export class Harness {
         content: JSON.stringify({ note: `auto-allowed ${tool}: no answer in ${waitLabel(waited)}` }) });
       live.session.answerPermission(answer, 'allow');
     }, opts.autoAllowUnitMs);
+    this.reviews = new Reviews({
+      startReviewer: (key, kind, cwd) => this.startReviewer(key, kind, cwd),
+      emit: (key, content) => {
+        const live = this.sessions.get(key);
+        if (live) this.client.sendEvent({ type: 'output', sid: live.sid, content });
+      },
+      sendAuthor: (key, text) => this.sendTurn(key, text),
+      run: opts.gitRun,
+      say: l => console.log(`[harness] ${l}`),
+    });
     this.quietMs = opts.turnQuietMs ?? TURN_QUIET_MS;
     this.rolloverMs = opts.rolloverMs ?? ROLLOVER_MS;
     this.cfgPath = opts.cfgPath;
@@ -576,7 +591,7 @@ export class Harness {
           // register before attach so a synchronously-emitting driver can't leave a ghost entry
           if (PSEUDO_DRIVERS.has(driver.type)) this.sessions.set(key, { sid: req.sid, session });
           else {
-            this.sessions.set(key, { sid: req.sid, session, turns: this.newTurns(session), cwd: cwd || undefined, general });
+            this.sessions.set(key, { sid: req.sid, session, turns: this.newTurns(session), cwd: cwd || undefined, general, agent: driver.type });
             // F2: snapshot HEAD so session commits count from now (a task's
             // session once it is placed)
             if (!placed && !general) this.recordGitStart(key);
@@ -606,17 +621,15 @@ export class Harness {
             if (live.session.rewind) return live.session.rewind(rewind.id, rewind.confirm);
             return this.client.sendEvent({ type: 'output', sid: req.sid, content: NO_REWIND });
           }
+          // "/review [neon|claude] [pr=N] ...": a peer review of this session's work
+          const review = req.images.length ? null : reviewCommand(req.text);
+          if (review) return this.reviewCommand(key, live, review);
           if (model && 'note' in model) return this.client.sendEvent({ type: 'output', sid: req.sid, content: model.note });
           if (model) {
             if (live.session.setModel) return live.session.setModel(model.model);
             return this.client.sendEvent({ type: 'output', sid: req.sid, content: NO_MODELS });
           }
-          live.sent = true;
-          this.kept.update(key, k => { k.inFlight = true; });
-          this.settleCarried(key);
-          const opened = req.inject ? live.session.send(req.text, req.images, { inject: true })
-            : live.session.send(req.text, req.images);
-          if (opened !== false && live.turns && !live.turns.reports) { live.turns.open++; this.turnBusy(key, true); }
+          this.sendTurn(key, req.text, req.images, req.inject);
           return;
         }
         case 'permission': {
@@ -752,10 +765,14 @@ export class Harness {
     const t = this.sessions.get(key)?.turns;
     if (!t) return;
     if (busy && !t.busy) t.since = Date.now();
+    const was = t.busy;
     t.busy = busy;
     if (!busy) {
       if (t.quiet) { clearTimeout(t.quiet); t.quiet = null; }
-      return this.mark(key, 'idle');
+      this.mark(key, 'idle');
+      // every turn of the author's is over: a review's reviewer looks again
+      if (was) this.reviews.authorTurnEnded(key);
+      return;
     }
     this.mark(key, 'working');
     this.stir(key);
@@ -868,6 +885,50 @@ export class Harness {
     this.client.sendEvent({ type: 'status', sid: live.sid, status: 'running', detail: 'git', git: gs });
   }
 
+  // A turn to a session, as from the ship: counted, kept in flight, and
+  // opened as a turn for a driver that does not report its own. False when
+  // the session cannot take it.
+  private sendTurn(key: string, text: string, images: Image[] = [], inject?: boolean): boolean {
+    const live = this.sessions.get(key);
+    if (!live) return false;
+    live.sent = true;
+    this.kept.update(key, k => { k.inFlight = true; });
+    this.settleCarried(key);
+    const opened = inject ? live.session.send(text, images, { inject: true }) : live.session.send(text, images);
+    if (opened !== false && live.turns && !live.turns.reports) { live.turns.open++; this.turnBusy(key, true); }
+    return opened !== false;
+  }
+
+  private reviewCommand(key: string, live: Live, cmd: NonNullable<ReturnType<typeof reviewCommand>>): void {
+    const note = (text: string) => this.client.sendEvent({ type: 'output', sid: live.sid, content: JSON.stringify({ note: text }) });
+    if ('error' in cmd) return note(cmd.error);
+    const kind = live.agent === 'claude-code' ? 'claude' : live.agent === ANTIGRAVITY_AGENT ? 'antigravity' : null;
+    if (!kind) return note('/review: only a Claude or Antigravity session can be reviewed');
+    if (!live.cwd || live.general) return note('/review: this session has no project to review');
+    this.reviews.command(key, { cwd: live.cwd, kind }, cmd);
+  }
+
+  // The reviewer: the other family's agent on this machine, in the
+  // author's directory, never relayed to the ship. Neon runs in plan
+  // mode, Claude with no tool that writes; review.ts answers the rest.
+  private async startReviewer(key: string, kind: ReviewerKind, cwd: string)
+    : Promise<{ session: DriverSession; model?: string } | { error: string }> {
+    const live = this.sessions.get(key);
+    if (!live) return { error: 'the session ended' };
+    const type = kind === 'neon' ? ANTIGRAVITY_AGENT : 'claude-code';
+    const driver = this.drivers.find(d => d.type === type);
+    if (!driver) return { error: `${kind === 'neon' ? 'Antigravity' : 'Claude Code'} is not set up on this machine` };
+    if (kind === 'neon') {
+      const meta = (await driver.discover())[0]?.meta;
+      let signedIn: unknown;
+      try { signedIn = meta ? JSON.parse(meta).signedIn : undefined; } catch { /* no meta */ }
+      if (signedIn === false) return { error: 'Antigravity is signed out on this machine' };
+    }
+    const opts = kind === 'neon' ? { permissionMode: 'plan' } : { review: true, permissionMode: 'default' };
+    const session = driver.start({ controller: live.sid.controller, key: `${key}-review` }, type, cwd, JSON.stringify(opts));
+    return { session, model: kind === 'neon' ? 'Gemini' : undefined };
+  }
+
   private attach(sid: Sid, key: string, session: DriverSession): void {
     session.events.on('turn', ({ working }: { working: boolean }) => {
       if (!working) this.autoAllow.dropped(key);
@@ -886,6 +947,7 @@ export class Harness {
     session.events.on('output', ({ content }: { content: string }) => {
       this.client.sendEvent({ type: 'output', sid, content });
       if (this.kept.get(key)) this.keepFrom(key, content);
+      this.reviews.authorOutput(key, content);
     });
     session.events.on('permission-request',
       ({ reqId, tool, input }: { reqId: string; tool: string; input: string }) => {
@@ -899,6 +961,7 @@ export class Harness {
       ({ status, detail, attention }:
         { status: 'running' | 'done' | 'failed' | 'killed'; detail: string; attention?: string }) => {
         const terminal = status === 'done' || status === 'failed' || status === 'killed';
+        if (terminal) this.reviews.authorEnded(key);
         // F3: a needs-attention status just carries the reason (or '' to clear);
         // forward it additively and do nothing else — it is not a turn boundary
         if (attention !== undefined) {
@@ -985,6 +1048,7 @@ export class Harness {
       if (l.up && this.kept.get(key)?.attempts) this.kept.update(key, k => { delete k.attempts; });
     }
     this.reporter.stop();
+    this.reviews.stopAll();
     for (const { session } of this.sessions.values()) session.kill();
     await this.client.stop();
   }

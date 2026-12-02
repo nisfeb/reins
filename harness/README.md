@@ -205,6 +205,21 @@ What a rewind restores, and what it does not:
 - It does not rewind the conversation. The model still remembers its later work, so the harness puts a `[reins]` line ahead of the next message it gets. The line says which message the files went back to and names up to 10 of the restored paths. A restart before that message keeps the line.
 - A tracked path that has become a symlink, or whose directory has moved, is left alone and counted in `skippedLinks`.
 
+### Peer review
+
+The turn `/review [neon|claude] [pr=N] [base=REF] [rounds=N] [comment=off] [focus...]` on a Claude or Antigravity session starts a peer review, and `/review stop` ends one. The harness takes both itself. Neither is sent to the agent.
+
+The reviewer is the other family's agent on the same machine: Neon (Antigravity) for a Claude session, Claude for an Antigravity one. `neon` or `claude` picks one. The reviewer runs in the session's directory, is never relayed to the ship, and cannot write. Neon runs in plan mode. Claude runs in default mode with no Write, Edit, MultiEdit, NotebookEdit, Task, WebFetch or WebSearch tools, and with no CLAUDE.md, settings, plugins, skills or MCP servers. The harness answers every permission request the reviewer makes. It allows reading files, and running a single read-only git, gh or file command with no shell syntax. It denies everything else. No card reaches the user.
+
+A round goes like this:
+
+1. The reviewer gets the diff from the merge base to the working tree, including uncommitted and new untracked files. It also gets the PR's title and body when `pr=N` is given, and the project's CLAUDE.md and AGENTS.md. The base is `base=`, else the PR's base branch, else the remote's default branch.
+2. It answers with a fenced `review` block of JSON holding a verdict, a summary and numbered findings. An answer with no readable block is asked for once more and then ends the review as failed.
+3. Findings still open go straight to the session as its next turn. When every turn of the session is over, the reviewer gets the agent's reply and what changed in the tree since its last look, and answers again.
+4. The review ends on a pass (or minor findings only), at the round cap (`rounds`, 3 by default, 6 at most), on `/review stop`, or when either side fails or ends. A pass with `pr=N` posts one PR comment through `gh pr comment`, unless `comment=off`.
+
+Each change in a review's state goes to the session's log as `{"review":{"id","reviewer","model"?,"round","rounds","status","verdict"?,"summary"?,"findings"?:[{"id","severity","file"?,"line"?,"issue","fix"?,"status"?}],"pr"?,"comment"?,"detail"?}}`. `status` is one of reviewing, author, pass, cap, stopped or failed. The app shows the latest block of each round. A review does not survive a harness restart.
+
 The backups live under the account's config directory, in `<configDir>/file-history/<SDK session id>/`, one file for each version of each tracked file. The transcript holds the index. They are not in the project, the worktree or the temp directory, so no cleanup of those removes a backup. A resumed session can still rewind to a checkpoint from before the restart. A session handed off to another account or machine cannot: the transcript moves and the backups do not, so a rewind there says there is no checkpoint.
 
 The harness never removes a session's backups when the session ends, is killed or rolls over. They stay for a later resume. "Free up space" offers them once they are 30 days old (the `checkpoints` kind below). The CLI sweeps old transcripts by its own `cleanupPeriodDays` setting, and the harness does not rely on that for the backups.

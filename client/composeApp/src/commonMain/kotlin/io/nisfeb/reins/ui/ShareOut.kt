@@ -45,6 +45,7 @@ fun sessionMarkdown(
                 is OutputContent.Note -> parts += "_${c.text}_"
                 is OutputContent.Shell -> parts += "```\n${c.text.trimEnd()}\n```"
                 is OutputContent.Subagent -> if (c.status != "running") parts += "_${subagentLine(c)}_"
+                is OutputContent.Review -> if (c.status != "reviewing") parts += "_${reviewLine(c)}_\n\n${reviewMarkdown(c)}"
                 is OutputContent.ToolResult, is OutputContent.Usage, is OutputContent.Raw, is OutputContent.Commands, is OutputContent.Turn,
                 is OutputContent.Spend, is OutputContent.Label, is OutputContent.Checkpoint, is OutputContent.RewindPreview, is OutputContent.Rewound -> {}
             }

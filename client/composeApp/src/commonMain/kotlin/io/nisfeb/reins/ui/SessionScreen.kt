@@ -97,6 +97,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import io.nisfeb.reins.reins.persists
 import io.nisfeb.reins.reins.OutputContent
+import io.nisfeb.reins.reins.isGeneral
 import io.nisfeb.reins.reins.PERMISSION_MODES
 import io.nisfeb.reins.reins.SessionEvent
 import io.nisfeb.reins.reins.SentTurn
@@ -419,7 +420,8 @@ fun SessionScreen(
     val results = remember(state.log) { toolResults(state.log) }
     val called = remember(state.log) { toolIds(state.log) }
     val finishedAgents = remember(state.log) { finishedSubagentSeqs(state.log) }
-    val lines: List<Line> = remember(state.log, pending, ask, thumbs, called, finishedAgents) { buildList {
+    val shownReviews = remember(state.log) { shownReviewSeqs(state.log) }
+    val lines: List<Line> = remember(state.log, pending, ask, thumbs, called, finishedAgents, shownReviews) { buildList {
         var asked = false
         // a seq logged twice still gets a key of its own
         val seen = HashMap<Long, Int>()
@@ -430,6 +432,8 @@ fun SessionScreen(
                 c is OutputContent.Spend || c is OutputContent.Label || io.nisfeb.reins.reins.isSignalStatus(e)) return@forEach
             // a subagent shows once, as its finished line; running ones sit in the strip
             if (c is OutputContent.Subagent && seq !in finishedAgents) return@forEach
+            // a review shows each round once, at its latest block
+            if (c is OutputContent.Review && seq !in shownReviews) return@forEach
             // a per-task stop is a control, not something the user said
             if (c is OutputContent.User && io.nisfeb.reins.reins.isStopTask(c.text)) return@forEach
             // nor a rewind's two turns, and what the harness answers them
@@ -732,6 +736,12 @@ fun SessionScreen(
                         fun report() = summary?.let { sessionReport(it, state.log) }
                         val actions = buildList {
                             onOpenChanges?.let { open -> add("Changes…" to { showDetails = false; open() }) }
+                            // a peer review by the other agent family, run by the harness
+                            val reviewer = summary?.takeIf { !it.isGeneral() && !shell }?.let { reviewerFor(it.agentId) }
+                            if (reviewer != null) {
+                                if (runningReview(state.log) != null) add("Stop review" to { showDetails = false; send("/review stop", emptyList()) })
+                                else add("Review with $reviewer" to { showDetails = false; send("/review", emptyList()) })
+                            }
                             add("Copy as markdown" to { clipboard.setText(androidx.compose.ui.text.AnnotatedString(markdown())) })
                             add("Save as file" to { shareOut.save(exportFileName(title), markdown()) })
                             add("Share session" to { shareOut.share(title, markdown()) })
@@ -875,7 +885,8 @@ fun SessionScreen(
             // long-press selects across lines and Ctrl+C copies on desktop.
             // The Box holds the weight: SelectionContainer does not pass it on.
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-              CompositionLocalProvider(LocalSendTurn provides { t: String -> send(t, emptyList()) }) {
+              val liveReview = remember(state.log) { runningReview(state.log)?.let { it.id to it.round } }
+              CompositionLocalProvider(LocalSendTurn provides { t: String -> send(t, emptyList()) }, LocalLiveReview provides liveReview) {
                 val stamps = state.stamps
                 // A prominent selection colour so a drag reads clearly, even
                 // through a translucent code chip or tinted on top of one.
@@ -1521,6 +1532,9 @@ private fun SearchBar(query: String, onQuery: (String) -> Unit, count: String, o
 /** Sends a turn from inside the transcript (a note's action); null outside a session screen. */
 val LocalSendTurn = androidx.compose.runtime.staticCompositionLocalOf<((String) -> Unit)?> { null }
 
+/** The running review's (id, round): only its card offers Stop. */
+val LocalLiveReview = androidx.compose.runtime.compositionLocalOf<Pair<String, Int>?> { null }
+
 /** The smallest tap target for a finger. */
 private val TOUCH_TARGET = 48.dp
 
@@ -1914,6 +1928,7 @@ private fun EventLine(
             }
             is OutputContent.Usage -> {}
             is OutputContent.Subagent -> SubagentLine(c)
+            is OutputContent.Review -> ReviewCard(c)
             is OutputContent.Mode -> DimLine("· mode: ${modeLabel(c.mode)}")
             is OutputContent.Model -> DimLine("· model: ${modelLabel(c.model)}")
             is OutputContent.Note -> if (c.action == "override-cap") {
@@ -2103,6 +2118,25 @@ private fun userTurnText(text: String, p: TerminalPalette, note: String? = null,
         withStyle(androidx.compose.ui.text.SpanStyle(color = p.userText, fontWeight = FontWeight.SemiBold)) { append(text) }
         note?.let { withStyle(androidx.compose.ui.text.SpanStyle(color = noteColor)) { append("  $it") } }
     }
+
+/** A peer review's round: its headline, then its findings; Stop while it runs. */
+@Composable
+private fun ReviewCard(r: OutputContent.Review) {
+    val body = remember(r) { reviewMarkdown(r) }
+    val sendTurn = LocalSendTurn.current
+    MessageRow(listOf("Copy" to listOf(reviewLine(r), body).filter { it.isNotBlank() }.joinToString("\n\n"))) {
+        Column(modifier = Modifier.fillMaxWidth().testTag("review-card")) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(reviewLine(r), color = when (r.status) { "pass" -> TermAccent; "cap", "failed" -> TermWarn; else -> TermDim },
+                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                if (LocalLiveReview.current == (r.id to r.round)) {
+                    TextButton(onClick = { sendTurn?.invoke("/review stop") }) { Text("Stop review", color = TermAccent) }
+                }
+            }
+            if (body.isNotBlank()) Box(Modifier.padding(start = 16.dp)) { MarkdownText(body) }
+        }
+    }
+}
 
 /** A finished subagent: one line; a tap shows its summary when it sent one. */
 @Composable

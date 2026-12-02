@@ -66,6 +66,7 @@ fun searchText(e: SessionEvent, results: Map<String, OutputContent.ToolResult>, 
         is OutputContent.Turn -> ""
         is OutputContent.Shell -> c.text
         is OutputContent.Subagent -> subagentLine(c)
+        is OutputContent.Review -> "${reviewLine(c)}\n${reviewMarkdown(c)}"
         is OutputContent.Usage -> ""
         is OutputContent.Commands -> "" // hidden from the transcript
         is OutputContent.Spend -> ""

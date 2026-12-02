@@ -5,6 +5,7 @@ import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
+import { REVIEW_SYSTEM_PROMPT } from '../review.js';
 import { query, type SDKUserMessage, type PermissionResult, type RewindFilesResult } from '@anthropic-ai/claude-agent-sdk';
 import { ALWAYS_OFFER, ANSWERS_OFFER, allowedEnv, decodeAnswers, isModel, splitAlways, splitAnswers, turnHash, type Driver, type DriverSession } from '../driver.js';
 import { isEffort, isMode, type AgentDescriptor, type Image, type Sid } from '../envelope.js';
@@ -28,6 +29,8 @@ export const CLAUDE_FEATURES = ['rollover', 'stop-task', 'rewind', 'host-jobs', 
 // instructions, no CLAUDE.md, no user/project plugins, skills, or MCP servers
 export const GENERAL_SYSTEM_PROMPT =
   'You are a helpful general-purpose assistant. This session is not associated with any project or codebase; answer directly and concisely, using tools only when helpful.';
+// tools a reviewer never gets: anything that writes, or starts an agent
+export const REVIEW_DENIED_TOOLS = ['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Task', 'Agent', 'KillShell', 'WebFetch', 'WebSearch'];
 const PERMISSION_TIMEOUT_MS = 10 * 60 * 1000;
 // a resumed session under a project host waits this long for its mount
 const HOST_WAIT_MS = 10 * 60 * 1000;
@@ -168,6 +171,9 @@ class ClaudeCodeSession implements DriverSession {
     await Promise.resolve();
     try {
       const general = opts.general === true;
+      // a peer reviewer the harness runs (review.ts): trimmed like a general
+      // session, but in the project, with no tool that writes
+      const review = opts.review === true;
       // never the harness's own directory (its checkout, under systemd);
       // a general (no-project) session defaults to the OS temp directory
       const dir = cwd || (general ? tmpdir() : '');
@@ -199,7 +205,7 @@ class ClaudeCodeSession implements DriverSession {
       // a project on another machine: its mount must answer first. A
       // resumed session waits for it (a restart may beat the mount back).
       // A general session is never bound to a project host.
-      const host = general ? null : hostFor(this.hosts, dir);
+      const host = general || review ? null : hostFor(this.hosts, dir);
       if (host) {
         const gone = await this.awaitHost(host, typeof opts.resume === 'string');
         if (this.killed) return;
@@ -221,7 +227,14 @@ class ClaudeCodeSession implements DriverSession {
         prompt: this.input,
         options: {
           cwd: dir,
-          ...(general ? {
+          ...(review ? {
+            systemPrompt: REVIEW_SYSTEM_PROMPT,
+            settingSources: [],
+            mcpServers: {},
+            strictMcpConfig: true,
+            skills: [],
+            disallowedTools: REVIEW_DENIED_TOOLS,
+          } : general ? {
             // general-purpose inference: minimal prompt, no CLAUDE.md, no
             // plugins/skills (e.g. hoon dev tools), no MCP servers, no checkpoints
             systemPrompt: GENERAL_SYSTEM_PROMPT,

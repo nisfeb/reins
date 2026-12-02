@@ -259,6 +259,7 @@ private fun parseOutputContent(content: String): OutputContent {
             a["tokens"].asLong(), a["durationMs"].asLong(), a["summary"].asStr(), a["startedAt"].asLong(),
         )
     }
+    (o["review"] as? JsonObject)?.let { r -> parseReview(r)?.let { return it } }
     (o["usage"] as? JsonObject)?.let { u ->
         val input = u["inputTokens"].asLong(); val out = u["outputTokens"].asLong()
         if (input != null && out != null) return OutputContent.Usage(
@@ -770,3 +771,24 @@ fun parseQueue(el: JsonElement): Pair<Sid, List<QueuedMsg>>? {
  * carry it: the ship reads it with `slaw %ud`, which refuses "1502".
  */
 fun udText(n: Long): String = n.toString().reversed().chunked(3).joinToString(".").reversed()
+
+/** A `{"review":{...}}` block, or null when it lacks what one needs. */
+fun parseReview(r: JsonObject): OutputContent.Review? {
+    val id = r["id"].asStr() ?: return null
+    val status = r["status"].asStr() ?: return null
+    val round = r["round"].asLong()?.toInt() ?: return null
+    return OutputContent.Review(
+        id = id, reviewer = r["reviewer"].asStr() ?: "reviewer", model = r["model"].asStr(),
+        round = round, rounds = r["rounds"].asLong()?.toInt() ?: round, status = status,
+        verdict = r["verdict"].asStr(), summary = r["summary"].asStr(),
+        findings = (r["findings"] as? JsonArray).orEmpty().mapNotNull { f ->
+            val o = f as? JsonObject ?: return@mapNotNull null
+            val issue = o["issue"].asStr() ?: return@mapNotNull null
+            ReviewFinding(
+                id = o["id"].asLong()?.toInt() ?: 0, severity = o["severity"].asStr() ?: "major", issue = issue,
+                file = o["file"].asStr(), line = o["line"].asLong()?.toInt(), fix = o["fix"].asStr(), status = o["status"].asStr(),
+            )
+        },
+        pr = r["pr"].asLong()?.toInt(), comment = r["comment"].asStr(), detail = r["detail"].asStr(),
+    )
+}

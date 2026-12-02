@@ -882,3 +882,22 @@ test('a general session runs with minimal prompt, no settings, skills, MCP serve
   assert.equal(normal[0].enableFileCheckpointing, true);
   n.kill();
 });
+
+test('a reviewer runs in its project, trimmed, in default mode, with no tool that writes', async () => {
+  const { REVIEW_DENIED_TOOLS } = await import('../src/drivers/claude-code.js');
+  const { REVIEW_SYSTEM_PROMPT } = await import('../src/review.js');
+  const seen: any[] = [];
+  const s = new ClaudeCodeDriver(accounts, fakeQuery(seen) as any)
+    .start(sid, 'claude-code', '/tmp', JSON.stringify({ review: true, permissionMode: 'default' }));
+  collect(s);
+  s.send('review this');
+  await sleep(20);
+  assert.equal(seen[0].cwd, '/tmp');
+  assert.equal(seen[0].systemPrompt, REVIEW_SYSTEM_PROMPT);
+  assert.equal(seen[0].permissionMode, 'default');
+  assert.deepEqual(seen[0].settingSources, []);
+  assert.deepEqual(seen[0].disallowedTools, REVIEW_DENIED_TOOLS);
+  for (const t of ['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Task']) assert.ok(seen[0].disallowedTools.includes(t), t);
+  assert.equal(seen[0].enableFileCheckpointing, undefined);
+  s.kill();
+});

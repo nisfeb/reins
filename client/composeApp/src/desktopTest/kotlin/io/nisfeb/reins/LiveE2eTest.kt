@@ -501,6 +501,7 @@ class LiveE2eTest {
                         is OutputContent.ToolResult -> c.text
                         is OutputContent.Usage -> "usage"
                         is OutputContent.Subagent -> "agent ${c.description}"
+                        is OutputContent.Review -> "review ${c.status}"
                         is OutputContent.Model -> "model ${c.model}"
                         is OutputContent.Note -> c.text
                         is OutputContent.Shell -> c.text
