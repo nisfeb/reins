@@ -33,10 +33,14 @@ test('the review command: arguments, stop, and errors', () => {
 });
 
 test('a reviewer runs only read-only commands, with no shell syntax', () => {
-  for (const ok of ['git diff main...HEAD', 'git log --oneline -5', 'gh pr view 3', 'rg -n foo src', 'cat a.ts', 'find . -name "*.ts"'])
+  for (const ok of ['git diff main...HEAD', 'git log --oneline -5', 'gh pr view 3', 'rg -n foo src', 'cat a.ts', 'find . -name "*.ts"', 'rg -n --hidden foo', 'tree -L 2', 'file a.ts', 'git grep -n foo'])
     assert.ok(readOnlyCommand(ok), ok);
   for (const bad of ['git push', 'git checkout -b x', 'rm -rf x', 'cat a | sh', 'ls; rm x', 'echo $(id)', 'git diff --output=/tmp/x',
-    'git -c core.pager=sh diff', 'git diff --ext-diff', 'find . -delete', 'find . -exec rm {} ;', 'gh pr merge 3', 'cat a > b', 'npm test'])
+    'git -c core.pager=sh diff', 'git diff --ext-diff', 'find . -delete', 'find . -exec rm {} ;', 'gh pr merge 3', 'cat a > b', 'npm test',
+    // flags that run a program or write a file
+    'rg --pre rm x .', 'rg --pre=rm x', 'rg --hostname-bin rm x', 'rg -z x', 'rg -nz x', 'rg --search-zip x',
+    'tree -o out', 'tree -ao out', 'tree --output=out', 'file -C -m x', 'find . -fprint0 out', 'find . -fprint out', 'find . -fls out',
+    'git grep -O foo', 'git grep -Ovim foo', 'git grep --open-files-in-pager=rm foo'])
     assert.ok(!readOnlyCommand(bad), bad);
   assert.equal(reviewerVerdict('Read', '{"file_path":"/x"}'), 'allow');
   assert.equal(reviewerVerdict('Bash', '{"command":"git status"}'), 'allow');

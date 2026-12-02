@@ -80,14 +80,26 @@ const READ_ONLY_CMD = [
   /^git\s+(diff|log|show|blame|status|rev-parse|merge-base|ls-files|grep|branch\s+--show-current|cat-file)(\s|$)/,
   /^gh\s+pr\s+(view|diff|checks)(\s|$)/,
   /^(ls|cat|head|tail|wc|grep|rg|tree|file|stat|pwd)(\s|$)/,
-  /^find\s(?!.*\s-(exec|execdir|ok|okdir|delete|fprint|fprintf|fls)\b)/,
+  /^find\s/,
 ];
+// flags that make a listed program run another program or write a file:
+// rg --pre, --hostname-bin and -z run programs; tree -o, file -C and
+// find's -fprint* and -fls write files; git grep -O opens a pager
+const RUNS_OR_WRITES: Record<string, RegExp> = {
+  rg: /^(--pre(-glob)?|--hostname-bin|--search-zip|-[A-Za-z]*z)(=|$)/,
+  tree: /^(-o|--output)(=|$)|^-[A-Za-z]*o/,
+  file: /^(-C|--compile)$|^-[A-Za-z]*C/,
+  find: /^-(exec|execdir|ok|okdir|delete|fprint|fprint0|fprintf|fls)$/,
+};
 /** Whether a reviewer may run [command]: read-only, and nothing a shell would interpret. */
 export function readOnlyCommand(command: string): boolean {
   const c = command.trim();
   if (!c || SHELL_SYNTAX.test(c)) return false;
   // git's -c and --output write config or files; --ext-diff runs a program
-  if (/^git\s/.test(c) && /\s(-c|--output|--ext-diff|--exec-path|--upload-pack|-o)(\s|=|$)/.test(` ${c}`)) return false;
+  if (/^git\s/.test(c) && /\s(-c|--output|--ext-diff|--exec-path|--upload-pack|-o|-O\S*|--open-files-in-pager)(\s|=|$)/.test(` ${c}`)) return false;
+  const [prog, ...args] = c.split(/\s+/);
+  const bad = RUNS_OR_WRITES[prog];
+  if (bad && args.some(a => bad.test(a))) return false;
   return READ_ONLY_CMD.some(r => r.test(c));
 }
 

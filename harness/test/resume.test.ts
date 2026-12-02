@@ -446,3 +446,19 @@ test('a crash mid-turn: the next start says idle for each kept session', async (
   // check (its own stop would mark the session idle on its own ship)
   await a.harness.stop();
 });
+
+test('a resumed session can still be reviewed', async () => {
+  const file = join(stateDir(), 'sessions.json');
+  writeFileSync(file, JSON.stringify({ sessions: [
+    { sid, agentId: 'claude-code', cwd: '/w/p', opts: {}, claudeSession: 'cs-4', inFlight: false },
+  ] }));
+  const { d } = claudeLike();
+  const { ship, harness } = await harnessWith(d, file);
+  await sleep(100);
+  ship.sendReq('r1', { action: 'send', sid, text: '/review stop' });
+  await sleep(100);
+  const notes = events(ship).filter(e => e.type === 'output' && e.sid.key === '0v9').map(e => JSON.parse(e.content).note).filter(Boolean);
+  assert.ok(!notes.some((n: string) => /only a Claude or Antigravity/.test(n)), notes.join(' | '));
+  assert.ok(notes.some((n: string) => /no review is running/.test(n)), notes.join(' | '));
+  await harness.stop(); await ship.close();
+});

@@ -387,7 +387,7 @@ export class Harness {
       }), driver.reportsTurns === true);
       // resumed with no prompt: idle
       const general = k.opts.general === true;
-      this.sessions.set(key, { sid: k.sid, session, turns: this.newTurns(session), cwd: k.cwd || undefined, general });
+      this.sessions.set(key, { sid: k.sid, session, turns: this.newTurns(session), cwd: k.cwd || undefined, general, agent: driver.type });
       if (!general) this.recordGitStart(key);
       this.attach(k.sid, key, session);
     }
