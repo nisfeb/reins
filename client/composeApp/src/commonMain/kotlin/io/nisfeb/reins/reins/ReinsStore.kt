@@ -1919,9 +1919,11 @@ class ReinsStore(
                     // None of them means the prompt was answered
                     is OutputContent.Turn ->
                         if (c.working == false) next = next.copy(pendingPermission = null)
-                    is OutputContent.User, is OutputContent.Spend, is OutputContent.Commands -> {}
+                    // and a peer review's cards and notes, which the harness
+                    // writes while the agent may still be waiting on a prompt
+                    is OutputContent.User, is OutputContent.Spend, is OutputContent.Commands, is OutputContent.Review -> {}
                     is OutputContent.Note ->
-                        if (!c.text.startsWith("queued:")) next = next.copy(pendingPermission = null)
+                        if (!c.text.startsWith("queued:") && !isReviewNote(c.text)) next = next.copy(pendingPermission = null)
                     // any other output means the agent proceeded past any prompt
                     // it was blocked on (answered here, elsewhere, or auto-
                     // allowed), so a lingering request is resolved. The agent

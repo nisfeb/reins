@@ -344,15 +344,19 @@ test('a pass comments on a PR only when the PR holds what was reviewed', async (
 test('a reviewer reads inside the repository only', () => {
   const dir = repo();
   const sub = join(dir, 'src'); mkdirSync(sub);
-  for (const ok of ['cat a.ts', `cat ${dir}/a.ts`, 'rg -n foo .', "rg '/api/v1' src", 'cat ../a.ts', 'git diff --stat'])
+  for (const ok of ['cat a.ts', 'cat src/*.ts', `cat ${dir}/*.ts`, 'rg -n "x{2}" .', `cat ${dir}/a.ts`, 'rg -n foo .', "rg '/api/v1' src", 'cat ../a.ts', 'git diff --stat'])
     assert.ok(readOnlyCommand(ok, dir, sub), ok);
   for (const bad of ['cat /etc/passwd', 'cat ~/.bashrc', 'ls ../../', 'find / -name id_rsa', `rg foo ${tmpdir()}`, 'git diff --no-index /etc/hosts a.ts',
-    'rg --file=/etc/hosts x', 'cat ../../../../../../etc/passwd'])
+    'rg --file=/etc/hosts x', 'cat ../../../../../../etc/passwd',
+    // wildcards a shell would expand outside, and brace lists
+    'cat ~/.ssh/id_*', 'cat /etc/pass*', 'cat /nope/*/x', 'cat */../../x', 'cat {/etc/passwd,a.ts}', 'cat a{..}b', 'ls ~/.*'])
     assert.ok(!readOnlyCommand(bad, dir, sub), bad);
   assert.equal(reviewerVerdict('Read', JSON.stringify({ file_path: join(dir, 'a.ts') }), dir), 'allow');
   assert.equal(reviewerVerdict('Read', JSON.stringify({ file_path: '/etc/passwd' }), dir), 'deny');
   assert.equal(reviewerVerdict('Grep', JSON.stringify({ pattern: 'x', path: homedir() }), dir), 'deny');
   assert.equal(reviewerVerdict('Glob', JSON.stringify({ pattern: '/etc/**/*' }), dir), 'deny');
+  assert.equal(reviewerVerdict('Glob', JSON.stringify({ pattern: '/etc/pass*' }), dir), 'deny');
+  assert.equal(reviewerVerdict('Glob', JSON.stringify({ pattern: join(dir, 'src/*.ts') }), dir), 'allow');
   assert.equal(reviewerVerdict('View file', JSON.stringify({ AbsolutePath: '/etc/hosts' }), dir), 'deny');
   assert.equal(reviewerVerdict('View file', JSON.stringify({ AbsolutePath: join(dir, 'a.ts') }), dir), 'allow');
 });

@@ -21,7 +21,7 @@
 // it, and the author's log says the review ended.
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { DriverSession } from './driver.js';
 import { git } from './git.js';
 import { errLine, runFile, type Run } from './reports.js';
@@ -124,17 +124,24 @@ function gitFlagOk(a: string): boolean {
 // --- where a reviewer may read: inside the repository only ---------------
 
 /**
- * Whether [word] names a file outside [root]: an absolute path, one from
- * ~, or one that climbs out with .., resolved from [cwd] up to its first
- * wildcard, that exists and is not under [root]. A word that names no
- * file (a pattern, a ref) reads nothing.
+ * Whether [word] may name a file outside [root]: an absolute path, one
+ * from ~, or one that climbs out with .., resolved from [cwd]. A plain
+ * path counts when it exists outside [root] (one that names no file, a
+ * pattern say, reads nothing). One with a wildcard counts when its
+ * deepest existing directory is outside [root], since a shell or a glob
+ * would expand it there; with .. as well, or a brace list a shell would
+ * expand ({/etc/passwd,x}), it always counts.
  */
 export function outsideRoot(word: string, root: string, cwd = root): boolean {
+  if (/\{[^}]*(,|\.\.)[^}]*\}/.test(word)) return true;
   const v = word.replace(/^--?[A-Za-z][\w-]*=/, '');   // --path=/x: the value
   if (!(v.startsWith('/') || v.startsWith('~') || /(^|\/)\.\.(\/|$)/.test(v))) return false;
-  const fixed = v.split(/[*?[{]/)[0] || '/';
-  const p = resolve(cwd, fixed.startsWith('~') ? homedir() + fixed.slice(1) : fixed);
-  if (!existsSync(p)) return false;
+  const wild = /[*?[]/.test(v);
+  if (wild && /\.\./.test(v)) return true;
+  const fixed = wild ? v.slice(0, v.search(/[*?[]/)).replace(/[^/]*$/, '') || '/' : v;
+  let p = resolve(cwd, fixed.startsWith('~') ? homedir() + fixed.slice(1) : fixed);
+  if (wild) while (!existsSync(p) && p !== dirname(p)) p = dirname(p);
+  else if (!existsSync(p)) return false;
   const real = (x: string) => { try { return realpathSync(x); } catch { return x; } };
   const rel = relative(real(root), real(p));
   return rel.startsWith('..') || isAbsolute(rel);

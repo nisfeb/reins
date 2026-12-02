@@ -962,10 +962,13 @@ class ReinsStoreTest {
         feed.feed.emit(SessionUpdate(sid, 3, SessionEvent.Output(OutputContent.Turn(true))))
         feed.feed.emit(SessionUpdate(sid, 4, SessionEvent.Output(OutputContent.Note("queued: sent when the running turn ends"))))
         feed.feed.emit(SessionUpdate(sid, 5, SessionEvent.Output(OutputContent.Mode("auto"))))
+        // a peer review's note and card, written into the agent's log
+        feed.feed.emit(SessionUpdate(sid, 6, SessionEvent.Output(OutputContent.Note("starting a review"))))
+        feed.feed.emit(SessionUpdate(sid, 7, SessionEvent.Output(OutputContent.Review("rv1", "neon", null, 1, 3, "reviewing"))))
         advanceUntilIdle()
         assertEquals("perm-1", store.sessions.value[sid]!!.pendingPermission?.reqId)
         // the agent going on clears it
-        feed.feed.emit(SessionUpdate(sid, 6, SessionEvent.Output(OutputContent.Text("done"))))
+        feed.feed.emit(SessionUpdate(sid, 8, SessionEvent.Output(OutputContent.Text("done"))))
         advanceUntilIdle()
         assertNull(store.sessions.value[sid]!!.pendingPermission)
         store.dispose()

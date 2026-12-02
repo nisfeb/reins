@@ -520,3 +520,8 @@ data class ProjectDefaults(val host: String, val agent: String, val account: Str
 
 /** A slash command a session offers, by name (without the slash), and what it does when known. */
 data class SessionCommand(val name: String, val description: String = "")
+
+private val REVIEW_NOTE = Regex("""^(?:/review:|starting a review|review not started|review cancelled|no review is running|a review is already running)""")
+
+/** Whether a note is the harness's word on a peer review, not the agent's doing. */
+fun isReviewNote(text: String): Boolean = REVIEW_NOTE.containsMatchIn(text)
