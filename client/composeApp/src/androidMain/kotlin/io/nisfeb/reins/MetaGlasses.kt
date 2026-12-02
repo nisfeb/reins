@@ -23,10 +23,14 @@ import com.meta.wearable.dat.core.selectors.AutoDeviceSelector
 import com.meta.wearable.dat.core.session.DeviceSessionState
 import com.meta.wearable.dat.core.types.Permission
 import com.meta.wearable.dat.core.types.PermissionStatus
+import com.meta.wearable.dat.core.types.DeviceSessionError
 import com.meta.wearable.dat.core.types.RegistrationState
+import io.nisfeb.reins.ui.HeadsetLog
 import io.nisfeb.reins.ui.GlassesCamera
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -61,6 +65,9 @@ class MetaGlasses(private val activity: ComponentActivity) : GlassesCamera {
         cameraAnswer?.complete(r.getOrNull() == PermissionStatus.Granted)
     }
     private val one = Mutex()
+    // one for the app's life, as Meta's samples keep it: a fresh one has
+    // not yet seen the glasses
+    private val selector = AutoDeviceSelector()
 
     override val available: Boolean
         get() = META_AI.any { pkg ->
@@ -73,7 +80,10 @@ class MetaGlasses(private val activity: ComponentActivity) : GlassesCamera {
                 ready(interactive)
                 shoot()
             }
-        }.onFailure { if (it !is GlassesError) Log.w(TAG, "capture", it) }
+        }.onFailure {
+            if (it !is GlassesError) Log.w(TAG, "capture", it)
+            HeadsetLog.problem("glasses: ${it.message ?: it}")
+        }
             .recoverCatching { if (it is GlassesError) throw it else fail(it.message ?: "the glasses didn't answer") }
     }
 
@@ -90,6 +100,7 @@ class MetaGlasses(private val activity: ComponentActivity) : GlassesCamera {
         val seen = withTimeoutOrNull(5_000) {
             Wearables.registrationState.first { it == RegistrationState.REGISTERED || it == RegistrationState.AVAILABLE }
         }
+        note("registration $seen")
         if (seen == null) fail("Meta AI can't be reached; is Developer Mode on in Meta AI?")
         if (seen != RegistrationState.REGISTERED) {
             if (!interactive) fail("reins isn't connected to Meta AI yet; use the glasses button once")
@@ -100,6 +111,7 @@ class MetaGlasses(private val activity: ComponentActivity) : GlassesCamera {
         // with no glasses on the link the check fails rather than answers;
         // the session below then says what is wrong
         val granted = Wearables.checkPermissionStatus(Permission.CAMERA).getOrNull()
+        note("camera permission ${granted ?: "unknown"}")
         if (granted == PermissionStatus.Denied) {
             if (!interactive) fail("reins doesn't have the glasses camera yet; use the glasses button once")
             val answer = CompletableDeferred<Boolean>().also { cameraAnswer = it }
@@ -108,38 +120,83 @@ class MetaGlasses(private val activity: ComponentActivity) : GlassesCamera {
         }
     }
 
-    private suspend fun shoot(): ByteArray {
-        val session = Wearables.createSession(AutoDeviceSelector())
-            .fold({ it }, { e, _ -> fail("no glasses: ${e.description}") })
+    private suspend fun shoot(): ByteArray = coroutineScope {
+        // the glasses Meta AI has on its link; the selector learns of them
+        // a moment after the toolkit starts
+        val device = withTimeoutOrNull(DEVICE_MS) { selector.activeDeviceFlow().first { it != null } }
+        note("device ${device ?: "none"}; known ${Wearables.devices.value.size}")
+        if (device == null) fail("no glasses on Meta AI's link; are they on, out of the case and connected in Meta AI?")
+        val session = Wearables.createSession(selector)
+            .fold({ it }, { e, _ -> fail(said(e)) })
+        // the session's errors come apart from its state: the glasses
+        // wanting an update, say, arrives once and the session stops
+        val errors = mutableListOf<DeviceSessionError>()
+        val heard = launch { session.errors.collect { errors.add(it); note("session error $it") } }
+        val states = launch { session.state.collect { note("session $it") } }
         try {
             session.start()
             val up = withTimeoutOrNull(STEP_MS) {
                 session.state.first { it == DeviceSessionState.STARTED || it == DeviceSessionState.STOPPED }
             }
-            if (up != DeviceSessionState.STARTED) fail("the glasses didn't connect; are they on and out of the case?")
+            if (up != DeviceSessionState.STARTED) {
+                errors.firstOrNull()?.let { fail(said(it)) }
+                fail("the glasses didn't start a session (${session.state.value})")
+            }
             val camera = session.addCamera(StreamConfiguration(videoQuality = VideoQuality.HIGH, compressVideo = true))
-                .fold({ it }, { e, _ -> fail("the glasses camera wouldn't start: ${e.description}") })
+                .fold({ it }, { e, _ -> fail(said(e)) })
             try {
                 val stream = camera.stream
-                stream.start().errorOrNull()?.let { fail("the glasses camera wouldn't start: ${it.description}") }
-                val live = withTimeoutOrNull(STEP_MS) {
-                    stream.state.first { it == StreamState.STREAMING || it == StreamState.STOPPED || it == StreamState.CLOSED }
+                val streamStates = launch { stream.state.collect { note("stream $it") } }
+                try {
+                    stream.start().errorOrNull()?.let { fail("the glasses camera wouldn't start: ${it.description}") }
+                    val live = withTimeoutOrNull(STEP_MS) {
+                        stream.state.first { it == StreamState.STREAMING || it == StreamState.STOPPED || it == StreamState.CLOSED }
+                    }
+                    if (live != StreamState.STREAMING) {
+                        errors.firstOrNull()?.let { fail(said(it)) }
+                        fail("the glasses camera didn't start (${stream.state.value})")
+                    }
+                    val taken = withTimeoutOrNull(STEP_MS) { stream.capturePhoto() } ?: fail("the picture didn't arrive")
+                    val photo = taken.fold({ it }, { e, _ -> fail("the picture failed: ${e.description}") })
+                    withContext(Dispatchers.Default) { jpeg(photo) } ?: fail("the picture couldn't be read")
+                } finally {
+                    streamStates.cancel()
                 }
-                if (live != StreamState.STREAMING) fail("the glasses camera didn't start")
-                val taken = withTimeoutOrNull(STEP_MS) { stream.capturePhoto() } ?: fail("the picture didn't arrive")
-                val photo = taken.fold({ it }, { e, _ -> fail("the picture failed: ${e.description}") })
-                return withContext(Dispatchers.Default) { jpeg(photo) } ?: fail("the picture couldn't be read")
             } finally {
                 runCatching { camera.stop() }
             }
         } finally {
             runCatching { session.stop() }
+            heard.cancel()
+            states.cancel()
         }
     }
 
     companion object {
         private const val TAG = "reins-glasses"
-        private const val STEP_MS = 15_000L
+        private const val STEP_MS = 20_000L
+        private const val DEVICE_MS = 10_000L
+
+        /** A step, for the headset log in Voice settings. */
+        private fun note(what: String) {
+            Log.i(TAG, what)
+            HeadsetLog.add("glasses: $what")
+        }
+
+        /** What a session error means, said plainly. */
+        private fun said(e: DeviceSessionError): String = when (e) {
+            DeviceSessionError.DAT_APP_ON_THE_GLASSES_UPDATE_REQUIRED ->
+                "the glasses need a software update; update them in Meta AI"
+            DeviceSessionError.NO_ELIGIBLE_DEVICE -> "no glasses on Meta AI's link; are they on and connected?"
+            DeviceSessionError.DEVICE_DISCONNECTED -> "the glasses disconnected"
+            DeviceSessionError.NOT_REGISTERED -> "reins isn't connected to Meta AI; use the glasses button again"
+            DeviceSessionError.CAPABILITY_DENIED -> "the glasses camera isn't allowed for reins in Meta AI"
+            DeviceSessionError.SESSION_ALREADY_EXISTS -> "another app is using the glasses"
+            DeviceSessionError.INSUFFICIENT_SDK_VERSION -> "Meta AI or the glasses are too old for reins; update them"
+            DeviceSessionError.THERMAL_CRITICAL, DeviceSessionError.THERMAL_EMERGENCY -> "the glasses are too hot"
+            DeviceSessionError.BATTERY_CRITICAL, DeviceSessionError.PEAK_POWER_SHUTDOWN -> "the glasses' battery is too low"
+            else -> "the glasses refused: $e"
+        }
         private val META_AI = listOf("com.facebook.stella", "com.facebook.stella_debug")
         private var started = false
 
