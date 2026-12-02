@@ -1026,7 +1026,22 @@ private fun LoggedIn(
 
     // every account shown by its machine's login (email), not its config id
     val accountLabelOf: (String, String) -> String = { h, a -> accountLabel(claudeLogins(inventoryByShip[h]), a) }
-    androidx.compose.runtime.CompositionLocalProvider(LocalAccountLabel provides accountLabelOf, LocalVoiceLoop provides voiceLoop.takeIf { handsFreeOn }) {
+    // every clicked link in the app: web links out to the browser, lattice
+    // pages to lattice's desktop app or to the web app on this ship
+    val platformUri = androidx.compose.ui.platform.LocalUriHandler.current
+    val linkHandler = remember(session, platformUri) {
+        ReinsUriHandler(
+            ourShip = { session.shipName ?: ourPatp },
+            base = { session.baseUrl?.toString() },
+            latticeApp = { latticeAppHandlesUrb() },
+            open = { openOutside(it, platformUri) },
+        )
+    }
+    androidx.compose.runtime.CompositionLocalProvider(
+        LocalAccountLabel provides accountLabelOf,
+        LocalVoiceLoop provides voiceLoop.takeIf { handsFreeOn },
+        androidx.compose.ui.platform.LocalUriHandler provides linkHandler,
+    ) {
     when (val s = screen) {
         is Screen.Workspace -> DesktopShell(
             workspace = workspace,

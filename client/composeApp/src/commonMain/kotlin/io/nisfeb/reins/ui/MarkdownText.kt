@@ -200,9 +200,6 @@ fun highlightCode(code: String, string: Color, comment: Color, number: Color): A
         append(code.substring(last))
     }
 
-/** Link schemes that become clickable. Anything else stays plain text. */
-private val SAFE_LINK = Regex("""^(https?:|mailto:)""", RegexOption.IGNORE_CASE)
-
 /**
  * The closing `**` for a bold run opened at [from]. A candidate is taken
  * only when the body holds an even number of stars, so the inner italic
@@ -266,11 +263,25 @@ private fun AnnotatedString.Builder.appendInline(text: String, codeBg: Color) {
                 if (end == -1) {
                     append(run); i += run.length
                 } else {
-                    withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = codeBg)) {
-                        append(text.substring(i + run.length, end))
+                    val code = text.substring(i + run.length, end)
+                    val link = codeSpanLink(code)
+                    if (link != null) {
+                        withLink(LinkAnnotation.Url(url = link, styles = TextLinkStyles(style = LINK_SPAN))) {
+                            withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = codeBg)) { append(code) }
+                        }
+                    } else {
+                        withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = codeBg)) { append(code) }
                     }
                     i = end + run.length
                 }
+            }
+            text.startsWith("[[", i) && text.indexOf("]]", i + 2) > i + 2 &&
+                wikiLink(text.substring(i + 2, text.indexOf("]]", i + 2))) != null -> {
+                // `[[page]]` or `[[page|label]]`: a lattice wiki page
+                val end = text.indexOf("]]", i + 2)
+                val (link, label) = wikiLink(text.substring(i + 2, end))!!
+                withLink(LinkAnnotation.Url(url = link, styles = TextLinkStyles(style = LINK_SPAN))) { append(label) }
+                i = end + 2
             }
             text[i] == '[' -> {
                 // `[label](url)`. The label ends at the ']' that balances
@@ -285,8 +296,10 @@ private fun AnnotatedString.Builder.appendInline(text: String, codeBg: Color) {
                 } else {
                     val url = text.substring(close + 2, end)
                     val label = text.substring(i + 1, close)
-                    if (SAFE_LINK.containsMatchIn(url)) {
-                        withLink(LinkAnnotation.Url(url = url, styles = TextLinkStyles(style = LINK_SPAN))) {
+                    // a web or urb address, or a wiki page name as the target
+                    val target = if (SAFE_LINK.containsMatchIn(url)) url else codeSpanLink(url)
+                    if (target != null) {
+                        withLink(LinkAnnotation.Url(url = target, styles = TextLinkStyles(style = LINK_SPAN))) {
                             appendInline(label, codeBg)
                         }
                     } else {
@@ -296,7 +309,17 @@ private fun AnnotatedString.Builder.appendInline(text: String, codeBg: Color) {
                 }
             }
             else -> {
-                append(text[i]); i++
+                // a bare address or page name: http(s)://, urb://, reports/...
+                val bare = if (text[i] in "hHurpsn") bareLinkAt(text, i) else null
+                if (bare != null) {
+                    val (link, len) = bare
+                    withLink(LinkAnnotation.Url(url = link, styles = TextLinkStyles(style = LINK_SPAN))) {
+                        append(text.substring(i, i + len))
+                    }
+                    i += len
+                } else {
+                    append(text[i]); i++
+                }
             }
         }
     }
