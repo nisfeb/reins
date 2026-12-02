@@ -18,7 +18,8 @@ kotlin {
         // no longer share a module with Kotlin Multiplatform.
         namespace = "io.nisfeb.reins"
         compileSdk = 35
-        minSdk = 26
+        // 29: the Meta glasses toolkit needs Android 10
+        minSdk = 29
         compilerOptions { jvmTarget.set(JvmTarget.JVM_17) }
         // Off by default under this plugin, unlike com.android.library.
         // Without it no R class is generated and the launcher icon, theme
@@ -46,6 +47,8 @@ kotlin {
             implementation(libs.androidx.activity.compose)
             implementation(libs.androidx.core.ktx)
             implementation(libs.kotlinx.coroutines.android)
+            implementation(libs.mwdat.core)
+            implementation(libs.mwdat.camera)
             // sherpa-onnx's Kotlin API; :androidApp ships the library itself
             compileOnly(files(rootProject.extra["sherpaClasses"] as File))
         }

@@ -1194,6 +1194,23 @@ private fun Composer(
         }
     }
     val pick = rememberImagePicker(::attachRaw)
+    // a picture from the glasses (Android, with Meta AI installed)
+    val glasses = LocalGlassesCamera.current?.takeIf { it.available }
+    var shooting by remember { mutableStateOf(false) }
+    fun shoot() {
+        val cam = glasses ?: return
+        if (shooting) return
+        if (images.size >= MAX_IMAGES) { notice = "at most $MAX_IMAGES images per turn"; return }
+        shooting = true
+        notice = "taking a picture on the glasses…"
+        scope.launch {
+            val shot = cam.capture(interactive = true)
+            shooting = false
+            notice = null
+            shot.onSuccess { attachRaw(listOf(it)) }
+                .onFailure { notice = "no picture: ${it.message ?: "the glasses didn't answer"}" }
+        }
+    }
     LaunchedEffect(incomingImages) {
         if (incomingImages.isNotEmpty()) { attach(incomingImages); onIncomingConsumed() }
     }
@@ -1447,6 +1464,8 @@ private fun Composer(
             verticalAlignment = Alignment.Bottom,
         ) {
             GlyphButton(PaperclipGlyph, "Attach", enabled = true, tint = TermDim, onClick = pick)
+            if (glasses != null)
+                GlyphButton(GlassesGlyph, "Picture from the glasses", enabled = !shooting, tint = TermDim, onClick = ::shoot)
             // one line sits level with the buttons beside it, finger-sized or not
             val lineMin = if (LocalTouchTargets.current) TOUCH_TARGET else 32.dp
             Row(modifier = Modifier.weight(1f).heightIn(min = lineMin).padding(horizontal = 4.dp),

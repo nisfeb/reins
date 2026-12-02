@@ -93,6 +93,8 @@ class MainActivity : ComponentActivity() {
     private var voiceUp = false
 
     private val askNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    // registers its permission prompts, so it is made before the activity starts
+    private val glasses = MetaGlasses(this)
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -197,6 +199,7 @@ class MainActivity : ComponentActivity() {
                 appResumed = resumed,
                 inForeground = foreground,
                 sharedImages = shared,
+                glasses = glasses,
                 notifier = { n -> notifySession(applicationContext, n) },
                 onPermissionSettled = { sid, req -> cancelPermissionNotification(applicationContext, sid, req) },
                 openRequest = openRequest,

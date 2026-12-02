@@ -41,7 +41,7 @@ interface VoiceDesk {
     fun open(sid: Sid)
     /** Show the session list. */
     fun list()
-    fun send(sid: Sid, text: String)
+    fun send(sid: Sid, text: String, images: List<PendingImage> = emptyList())
     fun answer(sid: Sid, reqId: String, allow: Boolean)
     fun title(sid: Sid): String
     fun cwd(sid: Sid): String
@@ -177,6 +177,8 @@ class VoiceLoop(
     /** Whether to keep quiet now: the screen off and Do Not Disturb on. */
     private val night: () -> Boolean = { false },
     private val clock: () -> Long = { System.currentTimeMillis() },
+    /** The glasses' camera, for "look"; null where there is none. */
+    private val glasses: GlassesCamera? = null,
 ) {
     private val _at = MutableStateFlow<Sid?>(null)
     /** The session hands-free is in; null on the list. */
@@ -392,6 +394,13 @@ class VoiceLoop(
                 if (!follow(sid, mark, asked, review = true)) return
                 continue
             }
+            // "look", "take a picture and read the sign": a picture from the
+            // glasses goes with the words, sent at once
+            val looked = lookVoiceTurn(heard)
+            if (looked != null) {
+                if (!look(sid, looked, asked)) return
+                continue
+            }
             val text = if (prefs.confirmBeforeSend) {
                 when (val c = confirm(heard)) {
                     is Confirmed.Send -> c.text
@@ -406,6 +415,25 @@ class VoiceLoop(
             speech.cue(Cue.Sent)
             if (!follow(sid, mark, asked)) return
         }
+    }
+
+    // a picture from the glasses, sent with [text]; false when the
+    // conversation should end there
+    private suspend fun look(sid: Sid, text: String, asked: MutableSet<String>): Boolean {
+        val cam = glasses?.takeIf { it.available }
+        if (cam == null) { say("There's no glasses camera here."); return true }
+        say("Looking.")
+        HeadsetLog.add("hands-free: glasses picture")
+        val shot = cam.capture(interactive = false).mapCatching { raw -> prepareImage(raw).getOrThrow() }
+        val image = shot.getOrElse { e ->
+            say("No picture: ${e.message ?: "the glasses didn't answer"}.")
+            return true
+        }
+        val mark = lastSeq(state(sid)?.log.orEmpty())
+        spoken[sid] = text
+        desk.send(sid, text, listOf(image))
+        speech.cue(Cue.Sent)
+        return follow(sid, mark, asked)
     }
 
     private sealed interface Confirmed {

@@ -28,6 +28,13 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import io.nisfeb.reins.ui.GlassesCamera
+import io.nisfeb.reins.ui.LOOK_DEFAULT
+import io.nisfeb.reins.ui.PendingImage
+import io.nisfeb.reins.ui.lookVoiceTurn
+import java.awt.image.BufferedImage
+import java.io.ByteArrayOutputStream
+import javax.imageio.ImageIO
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -75,7 +82,11 @@ private class LoopDesk : VoiceDesk {
     var listed = 0
     override fun open(sid: Sid) { opened.add(sid) }
     override fun list() { listed++ }
-    override fun send(sid: Sid, text: String) { sent.add(sid to text) }
+    val pictures = mutableListOf<List<PendingImage>>()
+    override fun send(sid: Sid, text: String, images: List<PendingImage>) {
+        sent.add(sid to text)
+        if (images.isNotEmpty()) pictures.add(images)
+    }
     override fun answer(sid: Sid, reqId: String, allow: Boolean) {
         answers.add(reqId to allow)
         update(sid) { it.copy(pendingPermission = null) }
@@ -503,6 +514,78 @@ class VoiceLoopTest {
         val (head, rest) = forEar(long)
         assertTrue(head.endsWith(".") && head.length <= 400, head)
         assertEquals(long, "$head $rest")
+    }
+
+    @Test
+    fun aLookIsAskedForInPlainWordsOnly() {
+        assertEquals(LOOK_DEFAULT, lookVoiceTurn("Look."))
+        assertEquals(LOOK_DEFAULT, lookVoiceTurn("take a picture"))
+        assertEquals(LOOK_DEFAULT, lookVoiceTurn("What am I looking at?"))
+        assertEquals(LOOK_DEFAULT, lookVoiceTurn("please have a look"))
+        assertEquals("Look, what plant is this?", lookVoiceTurn("Look, what plant is this?"))
+        assertEquals("Take a picture and read the sign.", lookVoiceTurn("Take a picture and read the sign."))
+        assertEquals("look and tell me the price", lookVoiceTurn("look and tell me the price"))
+        assertNull(lookVoiceTurn("Look into the failing test."))
+        assertNull(lookVoiceTurn("look at this function again"))
+        assertNull(lookVoiceTurn("Run the tests."))
+        assertNull(lookVoiceTurn("I took a picture yesterday"))
+    }
+
+    private class Lens(override val available: Boolean = true, val result: () -> Result<ByteArray>) : GlassesCamera {
+        val asks = mutableListOf<Boolean>()
+        override suspend fun capture(interactive: Boolean): Result<ByteArray> { asks.add(interactive); return result() }
+    }
+
+    private fun jpeg(): ByteArray = ByteArrayOutputStream().also {
+        ImageIO.write(BufferedImage(40, 30, BufferedImage.TYPE_INT_RGB), "jpg", it)
+    }.toByteArray()
+
+    private fun TestScope.lookLoop(lens: Lens): VoiceLoop =
+        VoiceLoop(desk, speech, dictation, prefs, backgroundScope, night = { night }, clock = { testScheduler.currentTime }, glasses = lens)
+            .also { it.enabled = true }
+
+    @Test
+    fun aLookSendsAPictureFromTheGlassesWithoutAsking() = runTest {
+        history()
+        prefs.confirmBeforeSend = true
+        val lens = Lens { Result.success(jpeg()) }
+        val loop = lookLoop(lens)
+        loop.enter(a)
+        settle(); speech.done(); settle()
+        dictation.finish("Look, what plant is this?")
+        settle(); speech.done(); settle()
+        assertEquals(listOf(false), lens.asks, "hands-free never starts the Meta AI setup")
+        assertEquals(listOf(a to "Look, what plant is this?"), desk.sent, "sent at once, not read back")
+        assertEquals(1, desk.pictures.single().size)
+        assertTrue("Looking." in speech.said)
+        assertTrue(Cue.Sent in speech.cues)
+    }
+
+    @Test
+    fun aLookThatFailsSaysWhyAndSendsNothing() = runTest {
+        history()
+        val lens = Lens { Result.failure(IllegalStateException("the glasses didn't connect")) }
+        val loop = lookLoop(lens)
+        loop.enter(a)
+        settle(); speech.done(); settle()
+        dictation.finish("take a picture")
+        settle(); speech.done(); settle()
+        assertTrue(desk.sent.isEmpty())
+        assertTrue("No picture: the glasses didn't connect." in speech.said)
+        speech.done(); settle()
+        assertEquals(2, dictation.starts, "and listens again")
+    }
+
+    @Test
+    fun aLookWithNoGlassesSaysSo() = runTest {
+        history()
+        val loop = lookLoop(Lens(available = false) { error("not asked") })
+        loop.enter(a)
+        settle(); speech.done(); settle()
+        dictation.finish("look")
+        settle()
+        assertTrue(desk.sent.isEmpty())
+        assertTrue("There's no glasses camera here." in speech.said)
     }
 
     @Test

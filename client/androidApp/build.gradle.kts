@@ -34,10 +34,14 @@ android {
 
     defaultConfig {
         applicationId = "io.nisfeb.reins"
-        minSdk = 26
+        minSdk = 29
         targetSdk = 35
         versionCode = reinsVersionCode
         versionName = reinsVersionName
+        // Meta's glasses toolkit in Developer Mode: "0" for both, and no
+        // attestation (Meta AI > Settings > App Info, tap the version 5x)
+        manifestPlaceholders["mwdat_application_id"] = "0"
+        manifestPlaceholders["mwdat_client_token"] = "0"
     }
 
     compileOptions {

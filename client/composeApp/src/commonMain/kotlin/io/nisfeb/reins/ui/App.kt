@@ -145,6 +145,8 @@ fun App(
     onSessionShowing: (Boolean) -> Unit = {},
     /** Whether hands-free is on, whenever it changes (Android keeps the microphone with the screen off then). */
     onHandsFree: (Boolean) -> Unit = {},
+    /** The camera on Meta glasses (Android), for the composer and hands-free. */
+    glasses: GlassesCamera? = null,
 ) {
     var activeShip by remember { mutableStateOf(sessionStore.active()?.ship) }
 
@@ -153,6 +155,7 @@ fun App(
     val foreground by inForeground.collectAsState()
     androidx.compose.runtime.CompositionLocalProvider(
         LocalSpeech provides speech, LocalVoiceSettings provides voice, LocalForeground provides foreground,
+        LocalGlassesCamera provides glasses,
     ) {
     // inside the provider: the desktop's dictation reads its command from the voice settings
     val dictation = rememberDictation()
@@ -586,6 +589,7 @@ private fun LoggedIn(
     val voiceScope = androidx.compose.runtime.rememberCoroutineScope()
     // asleep (screen off, Do Not Disturb on): hands-free says nothing unasked
     val quietNow = rememberQuietNow()
+    val glasses = LocalGlassesCamera.current
     val voiceLoop = remember(speech, dictation) {
         if (voice == null || speech == null || dictation == null) return@remember null
         VoiceLoop(object : VoiceDesk {
@@ -600,11 +604,11 @@ private fun LoggedIn(
                 push(Screen.Session(sid, hostOf(sid), titleOf(sid)))
             }
             override fun list() { while (backStack.size > 1) pop("voice") }
-            override fun send(sid: Sid, text: String) = store.sendTurn(sid, hostOf(sid), text)
+            override fun send(sid: Sid, text: String, images: List<PendingImage>) = store.sendTurn(sid, hostOf(sid), text, images)
             override fun answer(sid: Sid, reqId: String, allow: Boolean) = store.answerPermission(sid, reqId, hostOf(sid), allow)
             override fun title(sid: Sid) = titleOf(sid)
             override fun cwd(sid: Sid) = store.summaries.value.firstOrNull { it.sid == sid }?.cwd.orEmpty()
-        }, speech, dictation, voice, voiceScope, night = quietNow)
+        }, speech, dictation, voice, voiceScope, night = quietNow, glasses = glasses)
     }
     val handsFreeOn = voiceLoop != null && voice?.handsFree == true
     androidx.compose.runtime.LaunchedEffect(voiceLoop, handsFreeOn) { voiceLoop?.enabled = handsFreeOn }
