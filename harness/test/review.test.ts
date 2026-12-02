@@ -50,6 +50,9 @@ test('a reviewer runs only read-only commands, with no shell syntax', () => {
   assert.equal(reviewerVerdict('Run command', '{"command":["git","log"]}'), 'allow');
   assert.equal(reviewerVerdict('Run command', '{"command":["git","push"]}'), 'deny');
   assert.equal(reviewerVerdict('Fetch https://x', '{}'), 'deny');
+  // Antigravity's own shape: CommandLine, under a title that is the command
+  assert.equal(reviewerVerdict('git log -5', '{"CommandLine":"git log -5","toolSummary":"x"}'), 'allow');
+  assert.equal(reviewerVerdict('git status && ls', '{"CommandLine":"git status && ls"}'), 'deny');
 });
 
 test('the verdict is the last readable review block', () => {
@@ -210,6 +213,11 @@ test('the round cap hands it back to you; an unreadable answer is asked again, t
   const u = rig();
   u.reviews.command('s1', { cwd: repo(), kind: 'claude' }, reviewCommand('/review')! as any);
   await until(() => u.fake.sent.length === 1);
+  // a denial that ends its turn is explained, and costs no retry
+  u.fake.events.emit('permission-request', { reqId: 'p1', tool: 'git status && ls', input: '{"CommandLine":"git status && ls"}' });
+  u.fake.say('');
+  assert.match(u.fake.sent[1], /was denied/);
+  u.fake.sent.splice(1, 1);
   u.fake.say('looks fine to me');
   assert.match(u.fake.sent[1], /no ```review block/);
   u.fake.say('still no block');

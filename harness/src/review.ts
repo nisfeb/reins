@@ -99,8 +99,10 @@ const READ_TITLE = /^(read|view|list|search|grep|find|glob|open|show|look)\b/i;
 export function reviewerVerdict(tool: string, input: string): 'allow' | 'deny' {
   let o: any = null;
   try { o = JSON.parse(input); } catch { /* not JSON */ }
-  const command = typeof o?.command === 'string' ? o.command
-    : Array.isArray(o?.command) && o.command.every((x: unknown) => typeof x === 'string') ? o.command.join(' ') : null;
+  // Claude's Bash and ACP agents say command; Antigravity says CommandLine
+  const raw = o?.command ?? o?.CommandLine;
+  const command = typeof raw === 'string' ? raw
+    : Array.isArray(raw) && raw.every((x: unknown) => typeof x === 'string') ? raw.join(' ') : null;
   if (tool === 'Bash' || command !== null) return command !== null && readOnlyCommand(command) ? 'allow' : 'deny';
   if (READ_TOOLS.has(tool)) return 'allow';
   if (/^(Write|Edit|MultiEdit|NotebookEdit)$/.test(tool)) return 'deny';
@@ -155,6 +157,12 @@ export function nextPrompt(o: { round: number; rounds: number; reply: string; di
   ].join('\n\n');
 }
 
+// a denied request can end the reviewer's turn (Antigravity's does): it is
+// told why and goes on, without spending its one retry
+export const DENIED_PROMPT =
+  'A command you asked for was denied. As a reviewer you may run one read-only git, gh or file command at a time, ' +
+  'with no &&, pipes, redirection or $(...). Go on with the review, and end with the ```review block.';
+const DENIED_NUDGES = 4;
 export const UNREADABLE_PROMPT = 'Your answer had no ```review block I could read. Answer again with only that block.';
 
 /** The reviewer's verdict from its answer: the last ```review (or ```json) block's JSON. */
@@ -236,6 +244,8 @@ interface Review {
   phase: 'starting' | 'reviewing' | 'author' | 'over';
   answer: string; reply: string; retried: boolean; seen: Map<number, Finding>;
   heard: boolean;   // the reviewer did something since its last prompt: a turn end counts
+  denied: boolean;   // it was denied something since its last prompt
+  nudges: number;    // DENIED_PROMPTs sent
 }
 
 const NAMES: Record<ReviewerKind, string> = { neon: 'Neon', claude: 'Claude' };
@@ -289,7 +299,7 @@ export class Reviews {
       id: this.d.newId?.() ?? `rv${Date.now().toString(36)}`, key, cwd: author.cwd, args, reviewer, name: NAMES[reviewer],
       model: started.model, session: started.session, round: 1, base, last: now,
       ...(pr ? { pr: { number: args.pr!, title: pr.title, body: pr.body, url: pr.url } } : {}),
-      phase: 'reviewing', answer: '', reply: '', retried: false, seen: new Map(), heard: false,
+      phase: 'reviewing', answer: '', reply: '', retried: false, seen: new Map(), heard: false, denied: false, nudges: 0,
     };
     this.byKey.set(key, r);
     this.listen(r);
@@ -312,7 +322,7 @@ export class Reviews {
     });
     s.on('permission-request', ({ reqId, tool, input }: { reqId: string; tool: string; input: string }) => {
       const v = reviewerVerdict(tool, input);
-      if (v === 'deny') this.d.say?.(`review ${r.id}: denied ${tool} ${input.slice(0, 120)}`);
+      if (v === 'deny') { r.denied = true; this.d.say?.(`review ${r.id}: denied ${tool} ${input.slice(0, 120)}`); }
       r.session.answerPermission(reqId, v);
     });
     s.on('turn', ({ working }: { working: boolean }) => { if (working) r.heard = true; else this.reviewerDone(r); });
@@ -333,6 +343,13 @@ export class Reviews {
     if (r.phase !== 'reviewing' || !r.heard) return;
     r.heard = false;
     const v = parseVerdict(r.answer);
+    const denied = r.denied;
+    r.denied = false;
+    if (!v && denied && r.nudges < DENIED_NUDGES) {
+      r.nudges++;
+      r.session.send(DENIED_PROMPT);
+      return;
+    }
     if (!v) {
       if (r.retried) return this.end(r, 'failed', `${r.name}'s answer had no verdict to read`, r.answer.trim().slice(-2000));
       r.retried = true;
