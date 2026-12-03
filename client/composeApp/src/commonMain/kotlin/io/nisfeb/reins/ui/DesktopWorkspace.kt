@@ -94,6 +94,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import io.nisfeb.reins.reins.SessionSummary
 import io.nisfeb.reins.reins.Sid
+import io.nisfeb.reins.reins.displayTitle
+import io.nisfeb.reins.reins.isLive
 
 /** Ctrl/Cmd + 1..9 focuses the Nth pane of the active tab. */
 private val PANE_NUMBER_KEYS = listOf(Key.One, Key.Two, Key.Three, Key.Four, Key.Five, Key.Six, Key.Seven, Key.Eight, Key.Nine)
@@ -296,8 +298,6 @@ fun DesktopShell(
     }
     Box(Modifier.fillMaxSize().onPreviewKeyEvent(::onShellKey)) {
     Column(Modifier.fillMaxSize()) {
-        // refused/failed actions, dismissable (nothing showed them on desktop before)
-        if (problem != null) ErrorBanner(problem, onClose = onClearProblem)
         Row(Modifier.fillMaxSize()) {
             // Toolbar rail: the ☰ toggle (layout chrome), then the three feature
             // buttons. Everything else (devices, fleet, theme, keyboard, providers,
@@ -415,6 +415,23 @@ fun DesktopShell(
             }
         }
     }
+    // refused or failed actions stay until dismissed; a session you are not
+    // looking at that starts needing you, or fails, passes by in the corner
+    val toasts = remember { androidx.compose.runtime.mutableStateListOf<Toast>() }
+    val asking = listSessions.filter { it.isLive() && (waiting(it.sid) || it.needsAttention != null) }.map { it.sid }.toSet()
+    var askedBefore by remember { mutableStateOf<Set<Sid>?>(null) }
+    androidx.compose.runtime.LaunchedEffect(asking) {
+        for (sid in newlyAsking(askedBefore, asking, workspace.focused)) {
+            val s = listSessions.firstOrNull { it.sid == sid } ?: continue
+            val st = io.nisfeb.reins.reins.rowStatus(s, waiting(sid))
+            toasts.removeAll { it.id == "ask-$sid" }
+            toasts += Toast("ask-$sid", st.tone, s.displayTitle(), st.message, action = "Open" to { openInto(s) })
+        }
+        askedBefore = asking
+    }
+    val shownToasts = listOfNotNull(problem?.let { Toast("problem", StatusTone.Error, it, ttlMs = null) }) + toasts
+    ToastHost(shownToasts, onDismiss = { id -> if (id == "problem") onClearProblem() else toasts.removeAll { it.id == id } },
+        modifier = Modifier.align(Alignment.BottomEnd))
     when (picker) {
         KeyCommand.SessionPicker -> QuickPicker(
             placeholder = "Switch to a session",

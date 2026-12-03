@@ -24,6 +24,10 @@ import io.nisfeb.reins.reins.TurnState
 import io.nisfeb.reins.ui.DesktopShell
 import io.nisfeb.reins.ui.Keymap
 import io.nisfeb.reins.ui.QuickPicker
+import io.nisfeb.reins.ui.Toast
+import io.nisfeb.reins.ui.ToastHost
+import io.nisfeb.reins.reins.StatusTone
+import androidx.compose.ui.Alignment
 import io.nisfeb.reins.ui.commandPicks
 import io.nisfeb.reins.ui.sessionPicks
 import io.nisfeb.reins.ui.SplitDir
@@ -145,6 +149,20 @@ class DesignShots {
             Box(Modifier.fillMaxSize()) {
                 shellContent()
                 QuickPicker("Run a command", commandPicks(Keymap.defaults(), {}, {}), onDismiss = {})
+            }
+        }
+    }
+
+    @Test
+    fun toasts() {
+        assumeTrue(out != null)
+        shot("toasts") {
+            Box(Modifier.fillMaxSize()) {
+                shellContent()
+                ToastHost(listOf(
+                    Toast("p", StatusTone.Error, "send refused: the ship did not answer"),
+                    Toast("a", StatusTone.Attention, "orrery · Weekly orrery digest", "permission: Bash rm -rf build", "Open" to {}),
+                ), onDismiss = {}, modifier = Modifier.align(Alignment.BottomEnd))
             }
         }
     }
