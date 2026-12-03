@@ -897,7 +897,7 @@ private fun LoggedIn(
                 else -> shareNote ?: problem
             },
             // what this client saw live is newer than the ship's list
-            sessions = summaries.map { s -> sessions[s.sid]?.log?.let { io.nisfeb.reins.reins.turnState(it) }?.let { s.copy(turn = it) } ?: s },
+            sessions = io.nisfeb.reins.reins.withLiveTurns(summaries, sessions),
             waitingSession = { s -> sessions[s.sid]?.pendingPermission != null },
             onOpenAlerts = if (embedded) null else { { showAlerts = true } },
             onOpenTheme = if (embedded) null else { { push(Screen.Theme) } },
@@ -1192,6 +1192,8 @@ private fun LoggedIn(
         LocalVoiceLoop provides voiceLoop.takeIf { handsFreeOn },
         androidx.compose.ui.platform.LocalUriHandler provides linkHandler,
     ) {
+    // the list with the turns seen live: the sidebar, panes and tabs all read it
+    val liveSummaries = remember(summaries, sessions) { io.nisfeb.reins.reins.withLiveTurns(summaries, sessions) }
     when (val s = screen) {
         is Screen.Workspace -> DesktopShell(
             workspace = workspace,
@@ -1202,7 +1204,7 @@ private fun LoggedIn(
             sidePaneWidth = sidePaneWidth,
             onSidePaneWidth = { sidePaneWidth = clampSidePaneWidth(it) },
             // what this client saw live is newer than the ship's list (as Devices does)
-            listSessions = summaries.map { sum -> sessions[sum.sid]?.log?.let { io.nisfeb.reins.reins.turnState(it) }?.let { sum.copy(turn = it) } ?: sum },
+            listSessions = liveSummaries,
             // the shell tiles it into the workspace (its split-direction / new-tab choice)
             onOpenSession = { sum -> store.openExisting(sum.sid, sum.events) },
             onClearSession = { store.forget(it.sid, it.host) },
@@ -1219,7 +1221,7 @@ private fun LoggedIn(
                 } ?: startInfo[sid]?.let { it.project ?: if (it.general) "General" else null }
             },
             waiting = { sid -> sessions[sid]?.pendingPermission != null },
-            working = { sid -> summaries.firstOrNull { it.sid == sid }?.isWorking() == true },
+            working = { sid -> liveSummaries.firstOrNull { it.sid == sid }?.isWorking() == true },
             preview = { sid -> sessions[sid]?.log?.let { lastOutputLines(it) } },
             activity = { sid -> sessions[sid]?.log?.let { activityLabel(it) } },
             problem = problem,

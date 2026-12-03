@@ -144,6 +144,15 @@ fun turnState(log: List<Pair<Long, SessionEvent>>): TurnState? {
 }
 
 /**
+ * The ship's list with each session's turn as this client saw it live: the
+ * last turn mark in its log beats the list's, which is only as new as its
+ * last fetch. Every view that shows a session working reads this one list,
+ * so the sidebar, a pane's header and its tab never disagree.
+ */
+fun withLiveTurns(summaries: List<SessionSummary>, sessions: Map<Sid, SessionUiState>): List<SessionSummary> =
+    summaries.map { sum -> sessions[sum.sid]?.log?.let { turnState(it) }?.let { sum.copy(turn = it) } ?: sum }
+
+/**
  * Sessions on [host] that would block a harness update: running with a
  * turn in flight, or running with the turn state unknown (an older
  * harness), taken as working. [live] statuses and [liveWorking] (what this

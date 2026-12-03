@@ -19,6 +19,8 @@ import io.nisfeb.reins.reins.parseEvent
 import io.nisfeb.reins.reins.parseSessions
 import io.nisfeb.reins.reins.TurnState
 import io.nisfeb.reins.reins.turnState
+import io.nisfeb.reins.reins.withLiveTurns
+import io.nisfeb.reins.reins.isWorking
 import io.nisfeb.reins.reins.workingOn
 import io.nisfeb.reins.ui.SessionScreen
 import io.nisfeb.reins.ui.SessionsList
@@ -66,6 +68,21 @@ class TurnStateTest {
         assertEquals(TurnState.Unknown, turnState(listOf(0L to user, 1L to turn(false), 2L to turn(null))))
         // the working row's turn ends at an idle mark too
         assertNull(inFlightTurn(listOf(0L to user, 1L to turn(true), 2L to turn(false))))
+    }
+
+    // the ship's list is only as new as its last fetch: a session it still
+    // lists as working whose log has since marked the turn idle reads idle
+    // everywhere, the sidebar and the pane's header and tab alike
+    @Test
+    fun aLiveMarkBeatsTheListsStaleTurn() {
+        val s = summary("0v1.aaaaa", "~fus", turn = TurnState.Working)
+        val t = summary("0v1.bbbbb", "~fus", turn = TurnState.Working)
+        val idleLog = SessionUiState(log = listOf(0L to SessionEvent.Output(OutputContent.User("hi", 0)), 1L to turn(true), 2L to turn(false)))
+        val live = withLiveTurns(listOf(s, t), mapOf(s.sid to idleLog))
+        assertEquals(TurnState.Idle, live[0].turn)
+        assertEquals(false, live[0].isWorking())
+        // a session with no log here keeps the list's word
+        assertEquals(true, live[1].isWorking())
     }
 
     @Test
