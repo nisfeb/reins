@@ -135,11 +135,20 @@ fun runningCount(summaries: List<SessionSummary>, live: Map<Sid, String>): Int {
     return status.values.count { it in RUNNING_STATUSES }
 }
 
-/** Sessions hosted on [host] running now, by the same rule as [runningCount]. */
-/** The session's turn state from its last turn mark; null before any. */
+/**
+ * The session's turn state from its last turn mark; null before any. A
+ * message sent after that mark whose turn has not ended outranks it: the
+ * turn is under way even if its working mark never reached this client,
+ * which is how a pane's working row reads the same log.
+ */
 fun turnState(log: List<Pair<Long, SessionEvent>>): TurnState? {
-    val t = log.lastOrNull { (it.second as? SessionEvent.Output)?.content is OutputContent.Turn }
-        ?.let { (it.second as SessionEvent.Output).content as OutputContent.Turn } ?: return null
+    val i = log.indexOfLast { (it.second as? SessionEvent.Output)?.content is OutputContent.Turn }
+    // a driver that never marks turns (a shell) has no turn state to outrank
+    if (i < 0) return null
+    val after = log.subList(i + 1, log.size)
+    val sent = after.indexOfLast { (it.second as? SessionEvent.Output)?.content is OutputContent.User }
+    if (sent >= 0 && after.subList(sent + 1, after.size).none { isTurnEnd(it.second) }) return TurnState.Working
+    val t = (log[i].second as SessionEvent.Output).content as OutputContent.Turn
     return when (t.working) { true -> TurnState.Working; false -> TurnState.Idle; null -> TurnState.Unknown }
 }
 

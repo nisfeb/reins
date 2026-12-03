@@ -85,6 +85,25 @@ class TurnStateTest {
         assertEquals(true, live[1].isWorking())
     }
 
+    // a message sent after the last mark is a turn under way, even when its
+    // working mark never reached this client: the sidebar agrees with the
+    // pane's working row, which reads the same log
+    @Test
+    fun aMessageSentAfterAnIdleMarkReadsWorking() {
+        fun user(t: String) = SessionEvent.Output(OutputContent.User(t, 0))
+        val missed = listOf(0L to user("hi"), 1L to turn(true), 2L to turn(false), 3L to user("again"))
+        assertEquals(TurnState.Working, turnState(missed))
+        val s = summary("0v1.aaaaa", "~fus", turn = TurnState.Idle)
+        assertEquals(true, withLiveTurns(listOf(s), mapOf(s.sid to SessionUiState(log = missed)))[0].isWorking())
+        // its turn ending, by a mark or the harness's turn-end status, settles it
+        assertEquals(TurnState.Idle, turnState(missed + (4L to turn(false))))
+        assertEquals(TurnState.Unknown, turnState(missed + (4L to turn(null))))
+        assertEquals(TurnState.Idle, turnState(missed + (4L to SessionEvent.Status("running", "turn done"))))
+        // before any mark (a driver that never marks turns) it stays unknown here
+        assertNull(turnState(listOf(0L to user("hi"))))
+        assertNull(turnState(emptyList()))
+    }
+
     @Test
     fun onlyWorkingSessionsBlockAnUpdate() {
         val s = listOf(summary("0v1", "~dux", turn = TurnState.Idle), summary("0v2", "~dux", turn = TurnState.Working),
