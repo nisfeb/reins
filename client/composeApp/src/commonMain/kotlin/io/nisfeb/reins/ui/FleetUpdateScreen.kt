@@ -48,7 +48,7 @@ fun FleetUpdateScreen(
     val finished = started && steps.none { (_, s) -> s is StepState.Waiting || s is StepState.Updating || s is StepState.Restarting }
     val body: @Composable (PaddingValues) -> Unit = { padding ->
         LazyColumn(
-            Modifier.fillMaxSize().padding(padding),
+            Modifier.fillMaxSize().readable().padding(padding),
             contentPadding = PaddingValues(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -73,7 +73,7 @@ fun FleetUpdateScreen(
     if (embedded) { body(PaddingValues(0.dp)); return }
     Scaffold(
         topBar = {
-            TopAppBar(
+            ReinsTopBar(
                 title = { Text("Fleet update") },
                 navigationIcon = { BackIcon(onClick = onBack) },
             )
@@ -83,7 +83,7 @@ fun FleetUpdateScreen(
 
 @Composable
 private fun MachineCard(m: MachinePlan, step: StepState?) {
-    Card(Modifier.fillMaxWidth()) {
+    ReinsCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(shortShip(m.ship), style = MaterialTheme.typography.bodyMedium)
             val harness = when {

@@ -15,6 +15,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
+import io.nisfeb.reins.reins.StatusTone
+import io.nisfeb.reins.ui.theme.tint
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -102,7 +104,7 @@ fun AccountsScreen(
     }
     if (embedded) body(Modifier)
     else Scaffold(topBar = {
-        androidx.compose.material3.TopAppBar(
+        ReinsTopBar(
             title = { Text("Accounts") },
             navigationIcon = { BackIcon(onBack) },
         )
@@ -114,7 +116,7 @@ private fun AccountStatusCard(
     entry: AccountEntry, nowSec: Long,
     onLogin: (host: String, account: String, token: String) -> Unit,
 ) {
-    Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+    ReinsCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
         Column(Modifier.fillMaxWidth().padding(12.dp)) {
             // header: the account id and its account-global status chip
             Row(
@@ -212,6 +214,7 @@ private fun WindowRow(w: UsageWindow, nowSec: Long) {
         LinearProgressIndicator(
             progress = { (w.util.coerceIn(0, 100)) / 100f },
             modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp), color = color,
+            trackColor = tint(color, 0.18f), gapSize = 0.dp, drawStopIndicator = {},
         )
         Text(when {
                 // a window with no reset has not started: nothing used in it yet
@@ -260,27 +263,12 @@ fun LoginDialog(account: String, onDismiss: () -> Unit, onSubmit: (token: String
     )
 }
 
-/** A small status pill, in the sharp-cornered terminal style used elsewhere. */
+/** A small status pill in its tone: OK quiet, rate-limited waiting, logged out an error. */
 @Composable
-fun AccountStatusChip(state: AccountState, nowSec: Long) {
-    val (text, bg, fg) = when (state) {
-        is AccountState.OK -> Triple("OK", MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary)
-        is AccountState.LoggedOut -> Triple("Logged out", MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.onError)
-        is AccountState.RateLimited -> {
-            val reset = state.resetsAt?.let { " · ${resetsIn(it, nowSec)}" } ?: ""
-            Triple("Rate-limited$reset", MaterialTheme.colorScheme.tertiary, MaterialTheme.colorScheme.onTertiary)
-        }
-    }
-    Chip(text, bg, fg)
+fun AccountStatusChip(state: AccountState, nowSec: Long) = when (state) {
+    is AccountState.OK -> TonePill("OK", StatusTone.Quiet)
+    is AccountState.LoggedOut -> TonePill("Logged out", StatusTone.Error)
+    is AccountState.RateLimited ->
+        TonePill("Rate-limited" + (state.resetsAt?.let { " · ${resetsIn(it, nowSec)}" } ?: ""), StatusTone.Attention)
 }
 
-@Composable
-private fun Chip(text: String, bg: Color, fg: Color) {
-    Text(
-        text,
-        modifier = Modifier.background(bg, CornerSoft).padding(horizontal = 8.dp, vertical = 3.dp),
-        color = fg,
-        style = MaterialTheme.typography.labelSmall,
-        fontWeight = FontWeight.SemiBold,
-    )
-}

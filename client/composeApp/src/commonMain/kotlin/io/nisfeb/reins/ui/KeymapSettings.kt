@@ -12,7 +12,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
+import io.nisfeb.reins.ui.theme.Radii
+import io.nisfeb.reins.ui.theme.tint
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -77,8 +81,11 @@ fun KeymapSettingsScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(16.dp),
             )
-            LazyColumn(Modifier.fillMaxSize()) {
-                items(KeyCommand.entries.toList(), key = { it.name }) { cmd ->
+            GroupHeader("Shortcuts", count = KeyCommand.entries.size)
+            LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false).padding(horizontal = 8.dp)
+                .clip(Radii.lg).background(panelColor())) {
+                itemsIndexed(KeyCommand.entries.toList(), key = { _, it -> it.name }) { i, cmd ->
+                    if (i > 0) PanelDivider()
                     val chord = keymap.chordFor(cmd)
                     val conflicted = chord != null && (conflicts[chord]?.size ?: 0) > 1
                     KeymapRow(
@@ -112,7 +119,7 @@ fun KeymapSettingsScreen(
     if (embedded) { body(PaddingValues(0.dp)); return }
     Scaffold(
         topBar = {
-            TopAppBar(
+            ReinsTopBar(
                 title = { Text("Keyboard") },
                 navigationIcon = { TextButton(onClick = onBack) { Text("‹ Back") } },
                 actions = {
@@ -151,21 +158,25 @@ private fun KeymapRow(
         return true
     }
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+        Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
         val chipColor = when {
-            capturing -> MaterialTheme.colorScheme.primaryContainer
-            conflicted -> MaterialTheme.colorScheme.errorContainer
-            else -> MaterialTheme.colorScheme.surfaceVariant
+            capturing -> tint(MaterialTheme.colorScheme.primary, 0.16f)
+            conflicted -> tint(MaterialTheme.colorScheme.error, 0.16f)
+            else -> cardColor()
         }
         Surface(
             color = chipColor,
-            shape = CornerSoft,
+            shape = Radii.sm,
             modifier = Modifier
-                .border(1.dp, if (capturing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, CornerSoft)
+                .border(1.dp, when {
+                    capturing -> MaterialTheme.colorScheme.primary
+                    conflicted -> MaterialTheme.colorScheme.error
+                    else -> MaterialTheme.colorScheme.outlineVariant
+                }, Radii.sm)
                 .focusRequester(focus)
                 .focusable()
                 .onPreviewKeyEvent(::onKey)

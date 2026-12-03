@@ -1,5 +1,10 @@
 package io.nisfeb.reins.ui
 
+import io.nisfeb.reins.reins.StatusTone
+import io.nisfeb.reins.reins.modelLabel
+import io.nisfeb.reins.ui.theme.Radii
+import io.nisfeb.reins.ui.theme.tint
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -175,7 +180,7 @@ fun TasksScreen(
     onOpenChanges: ((Sid, String) -> Unit)? = null,
     /** This ship's own machine state (it can be paused); a device's is on its row. */
     selfState: MachineState = MachineState.Active,
-) = TerminalTheme {
+) {
     val deviceOptions = listOf(ourPatp) + devices.map { it.ship }
     // a new task goes only to an active machine; the rest are named with why
     val placeable = placeableMachines(ourPatp, selfState, devices)
@@ -201,7 +206,7 @@ fun TasksScreen(
     Scaffold(
         containerColor = TermBg,
         topBar = {
-            TopAppBar(
+            ReinsTopBar(
                 title = {
                     Column {
                         OneLine("Tasks", style = MaterialTheme.typography.titleMedium)
@@ -221,7 +226,6 @@ fun TasksScreen(
                     // feature requests: written now, started later, queued per app
                     onOpenRequests?.let { TextButton(onClick = it) { Text("Requests") } }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = TermBg),
             )
         },
     ) { padding ->
@@ -235,14 +239,16 @@ fun TasksScreen(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                     )
                 }
-                TaskHostLine(taskHost, nextTick?.let { if (it <= now + 30) "now" else relativeAge(it, now) })
+                Box(Modifier.padding(start = 4.dp, top = 6.dp, bottom = 2.dp)) {
+                    TaskHostLine(taskHost, nextTick?.let { if (it <= now + 30) "now" else relativeAge(it, now) })
+                }
             }
             if (groups.isNotEmpty()) {
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = group == null, onClick = { groupPick = null }, label = { Text("All") })
+                    ChoiceChip(selected = group == null, onClick = { groupPick = null }, label = { Text("All") })
                     groups.forEach { g ->
-                        FilterChip(selected = group == g, onClick = { groupPick = if (group == g) null else g },
+                        ChoiceChip(selected = group == g, onClick = { groupPick = if (group == g) null else g },
                             label = { Text(g) })
                     }
                 }
@@ -252,8 +258,8 @@ fun TasksScreen(
                 val side: @Composable (Modifier) -> Unit = { m ->
                     Column(m.verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(if (panel == BoardPanel.NewTask) "› new task" else "› task host", color = TermAccent,
-                                style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                            Text(if (panel == BoardPanel.NewTask) "New task" else "Task host",
+                                style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                             Act("Close", TermDim) { panel = BoardPanel.None }
                         }
                         if (panel == BoardPanel.NewTask) AddTaskForm(
@@ -303,15 +309,16 @@ fun TasksScreen(
                     else -> Row(Modifier.fillMaxSize()) {
                         if (panel != BoardPanel.None) {
                             side(Modifier.width(360.dp).fillMaxHeight())
-                            Box(Modifier.width(1.dp).fillMaxHeight().background(TermLine))
                         }
-                        if (tasks.isEmpty()) Text("· no tasks yet", color = TermDim, style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(12.dp))
+                        if (tasks.isEmpty()) Text("No tasks yet", color = TermDim, style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(16.dp))
                         else BoardColumn.entries.forEach { col ->
                             val cards = board[col].orEmpty()
-                            Column(Modifier.weight(1f).fillMaxHeight().padding(horizontal = 4.dp)) {
+                            // each column a rounded lane, one tonal step up from the page
+                            Column(Modifier.weight(1f).fillMaxHeight().padding(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 8.dp)
+                                .clip(Radii.lg).background(panelColor())) {
                                 ColumnHeader(col, cards.size)
-                                BoardList(col, cards, card)
+                                Box(Modifier.padding(horizontal = 6.dp)) { BoardList(col, cards, card) }
                             }
                         }
                     }
@@ -321,15 +328,20 @@ fun TasksScreen(
     }
 }
 
-/** A column's name and how many cards it holds. */
+/** A column's name in small caps and how many cards it holds, as a sidebar group's heading. */
 @Composable
 private fun ColumnHeader(col: BoardColumn, count: Int) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        OneLine(col.label, color = if (col == BoardColumn.NeedsYou && count > 0) TermWarn else TermAccent,
-            fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-        Text("$count", color = TermDim, style = MaterialTheme.typography.labelMedium,
-            modifier = Modifier.semantics { contentDescription = "${col.label}: $count" })
-    }
+    SectionHeader(col.label, count,
+        Modifier.semantics(mergeDescendants = true) { contentDescription = "${col.label}: $count" },
+        tone = columnTone(col).takeIf { col == BoardColumn.NeedsYou && count > 0 })
+}
+
+/** The status mark a column's cards carry: needs you asks, working spins, the rest are quiet. */
+private fun columnTone(col: BoardColumn): StatusTone = when (col) {
+    BoardColumn.NeedsYou -> StatusTone.Attention
+    BoardColumn.Working -> StatusTone.Working
+    BoardColumn.Done -> StatusTone.Done
+    else -> StatusTone.Quiet
 }
 
 /** One column's cards, scrolling on their own. */
@@ -340,7 +352,7 @@ private fun BoardList(col: BoardColumn, cards: List<BoardCard>, card: @Composabl
         contentPadding = PaddingValues(bottom = 12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        if (cards.isEmpty()) item { Text("· none", color = TermDim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(4.dp)) }
+        if (cards.isEmpty()) item { Text("Nothing here", color = TermDim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) }
         // cancelled ones sit last in Done, under their own muted heading
         val (cancelled, rest) = cards.partition { it.task.status == "cancelled" }
         items(rest, key = { it.task.id }) { card(it) }
@@ -364,11 +376,11 @@ private fun NarrowBoard(board: Map<BoardColumn, List<BoardCard>>, empty: Boolean
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             BoardColumn.entries.forEach { c ->
-                FilterChip(selected = c == col, onClick = { onPick(c.name) },
+                ChoiceChip(selected = c == col, onClick = { onPick(c.name) },
                     label = { Text("${c.label} ${board[c].orEmpty().size}") })
             }
         }
-        if (empty) Text("· no tasks yet", color = TermDim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(12.dp))
+        if (empty) Text("No tasks yet", color = TermDim, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(16.dp))
         else Box(Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 6.dp)) { BoardList(col, board[col].orEmpty(), card) }
     }
 }
@@ -412,32 +424,33 @@ private fun TaskCard(
     val a = task.assignee
     val live = task.status == "open"
     val asks = card.column == BoardColumn.NeedsYou
-    val glyphColor = when (task.status) {
-        "open" -> TermAccent
-        "done" -> TermAdd
-        else -> TermDim
-    }
+    val colors = MaterialTheme.colorScheme
+    // a card that needs you is washed and edged in the accent, as its session's sidebar row is
     Column(
-        modifier = Modifier.fillMaxWidth()
-            .border(if (asks) 2.dp else 1.dp, if (asks) TermWarn else TermLine, CornerSoft)
-            .background(TermPanel, CornerSoft)
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+        modifier = Modifier.fillMaxWidth().clip(Radii.md)
+            .background(if (asks) tint(colors.primary, 0.10f) else cardColor())
+            .then(if (asks) Modifier.border(1.dp, colors.primary.copy(alpha = 0.5f), Radii.md) else Modifier)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(1.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(taskGlyph(task.status), color = glyphColor, style = MaterialTheme.typography.labelMedium)
-            Spacer(Modifier.width(6.dp))
-            OneLine(task.project.ifBlank { "(no project)" }, color = if (live) TermAccent else TermDim,
-                fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
-            Spacer(Modifier.width(6.dp))
-            Text(age, color = if (asks) TermWarn else TermDim, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            AgentCapsule(a.agent)
+            OneLine(task.project.ifBlank { "(no project)" }, color = if (live) colors.onSurface else TermDim,
+                fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f)
+                    .semantics { contentDescription = "${taskGlyph(task.status)} ${task.project}" })
+            StatusDot(if (task.status == "cancelled") StatusTone.Done else columnTone(card.column))
         }
         Text(
             task.item,
             color = if (live) TermBright else TermDim,
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium,
             maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
         )
-        OneLine("${shortShip(a.device)} · ${a.agent} · ${a.model}", style = MaterialTheme.typography.labelSmall, color = TermDim)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OneLine("${shortShip(a.device)} · ${modelLabel(a.model)}", style = MaterialTheme.typography.labelSmall, color = TermDim,
+                modifier = Modifier.weight(1f))
+            Text(age, color = if (asks) TermAccent else TermDim, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+        }
         // the clock times on a long press (touch) or hover (desktop), when there are any
         if (clockTimes == null) {
             OneLine(times, style = MaterialTheme.typography.labelSmall, color = TermDim)
@@ -458,7 +471,7 @@ private fun TaskCard(
             OneLine(it, style = MaterialTheme.typography.labelSmall, color = TermWarn, modifier = Modifier.testTag("held:${task.id}"))
         }
         card.line?.let {
-            Text(it, color = if (asks) TermWarn else TermFg, style = MaterialTheme.typography.bodySmall,
+            Text(it, color = if (asks) TermAccent else TermFg, style = MaterialTheme.typography.bodySmall,
                 maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 modifier = Modifier.padding(top = 2.dp))
         }
@@ -470,8 +483,8 @@ private fun TaskCard(
                 BoardColumn.Working -> openIt()
                 // the one thing to do here: go and answer it
                 BoardColumn.NeedsYou -> onOpenSession?.let {
-                    OutlinedButton(onClick = it, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                        modifier = Modifier.heightIn(min = 28.dp)) { Text("Open session", style = MaterialTheme.typography.labelMedium) }
+                    androidx.compose.material3.Button(onClick = it, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        modifier = Modifier.padding(top = 4.dp).heightIn(min = 30.dp)) { Text("Open session", style = MaterialTheme.typography.labelMedium) }
                 }
                 BoardColumn.Review -> {
                     openIt()

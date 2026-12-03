@@ -34,7 +34,7 @@ class NewSessionScrollTest {
         // Start is pinned below the choices, on screen without any scrolling
         onNodeWithText("Start").assertIsDisplayed()
         // the last choice is off the bottom of a 320px window, but scrolls into view
-        onNodeWithText("Permission mode").performScrollTo().assertIsDisplayed()
+        onNodeWithText("Permission mode", ignoreCase = true).performScrollTo().assertIsDisplayed()
         onNodeWithText("Start").assertIsDisplayed().performClick()
         assertTrue(started)
     }

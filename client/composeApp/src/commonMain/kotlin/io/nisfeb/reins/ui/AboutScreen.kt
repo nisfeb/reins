@@ -96,7 +96,7 @@ fun AboutScreen(
                 color = MaterialTheme.colorScheme.primary,
             )
             Spacer(Modifier.height(20.dp))
-            Card(Modifier.fillMaxWidth().widthIn(max = 480.dp), shape = CornerSoft) {
+            ReinsCard(Modifier.fillMaxWidth().widthIn(max = 480.dp), ) {
                 Column(Modifier.fillMaxWidth().padding(16.dp)) {
                     aboutInfo(CLIENT_VERSION, CLIENT_PROTOCOL, platform, ourPatp, shipProtocol, selfHarness)
                         .forEach { (label, value) -> InfoRow(label, value) }
@@ -108,9 +108,9 @@ fun AboutScreen(
             }
             if (bundledCredits.isNotEmpty()) {
                 Spacer(Modifier.height(16.dp))
-                Card(Modifier.fillMaxWidth().widthIn(max = 480.dp), shape = CornerSoft) {
+                ReinsCard(Modifier.fillMaxWidth().widthIn(max = 480.dp), ) {
                     Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                        Text("Credits", style = MaterialTheme.typography.titleMedium)
+                        FieldHeader("Credits")
                         bundledCredits.forEach { c -> CreditRow(c) { runCatching { uri.openUri(c.url) } } }
                     }
                 }
@@ -119,7 +119,7 @@ fun AboutScreen(
     }
     if (embedded) { body(PaddingValues(0.dp)); return }
     Scaffold(topBar = {
-        TopAppBar(
+        ReinsTopBar(
             title = { Text("About") },
             navigationIcon = { BackIcon(onBack) },
         )

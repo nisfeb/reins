@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.AlertDialog
@@ -31,6 +32,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
+import io.nisfeb.reins.ui.theme.Radii
+import io.nisfeb.reins.ui.theme.tint
 
 /**
  * The settings sections, each a pane of the restructured Settings screen. Order
@@ -77,7 +82,7 @@ fun SettingsScreen(
     val logout = rememberConfirmedLogout(onLogout)
     Scaffold(
         topBar = {
-            TopAppBar(
+            ReinsTopBar(
                 title = { Text("Settings") },
                 navigationIcon = { BackIcon(onBack) },
             )
@@ -86,11 +91,10 @@ fun SettingsScreen(
         if (isDesktopWorkspace) {
             Row(Modifier.fillMaxSize().padding(padding)) {
                 SettingsNav(sections, selected, onSelect, onAlerts, logout, onCopyDiagnostics)
-                HorizontalDivider(
-                    Modifier.fillMaxHeight().width(1.dp),
-                    color = MaterialTheme.colorScheme.outlineVariant,
-                )
-                Box(Modifier.weight(1f).fillMaxHeight()) { content(selected) }
+                // the section in a readable column, not stretched across a wide window
+                Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
+                    Box(Modifier.widthIn(max = 880.dp).fillMaxHeight().padding(horizontal = 16.dp, vertical = 8.dp)) { content(selected) }
+                }
             }
         } else {
             Column(Modifier.fillMaxSize().padding(padding)) {
@@ -120,7 +124,7 @@ fun rememberConfirmedLogout(onLogout: () -> Unit): () -> Unit {
     return { asking = true }
 }
 
-/** The desktop left nav: the sections as a selectable list, Alerts and Log out at the foot. */
+/** The desktop left nav, styled as the session sidebar: the sections as rounded rows, Alerts and Log out at the foot. */
 @Composable
 private fun SettingsNav(
     sections: List<SettingsSection>,
@@ -131,52 +135,43 @@ private fun SettingsNav(
     onCopyDiagnostics: (() -> Unit)? = null,
 ) {
     Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = Modifier.width(220.dp).fillMaxHeight(),
     ) {
-        Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().padding(horizontal = 8.dp)) {
+            GroupHeader("Settings")
             Column(Modifier.weight(1f).fillMaxWidth()) {
                 sections.forEach { section ->
                     NavItem(section.label, selected == section) { onSelect(section) }
                 }
             }
-            HorizontalDivider()
-            NavAction("Alerts", onAlerts)
-            onCopyDiagnostics?.let { NavAction("Copy diagnostics", it) }
-            NavAction("Log out", onLogout)
-            Spacer(Modifier.padding(bottom = 4.dp))
+            HorizontalDivider(Modifier.padding(horizontal = 8.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            NavItem("Alerts", false, quiet = true, onClick = onAlerts)
+            onCopyDiagnostics?.let { NavItem("Copy diagnostics", false, quiet = true, onClick = it) }
+            NavItem("Log out", false, quiet = true, onClick = onLogout)
+            Spacer(Modifier.padding(bottom = 6.dp))
         }
     }
 }
 
-/** One section row in the desktop nav: highlighted when it is the selected one. */
+/** One row in the desktop nav, washed in the accent when it is the selected section; [quiet] rows are actions. */
 @Composable
-private fun NavItem(label: String, selected: Boolean, onClick: () -> Unit) {
-    Surface(
-        color = if (selected) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant,
-        shape = CornerSoft,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 1.dp)
-            .selectable(selected = selected, onClick = onClick),
-    ) {
-        Text(
-            label,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-        )
-    }
-}
-
-/** A pinned action at the foot of the desktop nav (Alerts, Log out). */
-@Composable
-private fun NavAction(label: String, onClick: () -> Unit) {
-    TextButton(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
-    ) {
-        Text(label, Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodyMedium)
-    }
+private fun NavItem(label: String, selected: Boolean, quiet: Boolean = false, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Text(
+        label,
+        style = MaterialTheme.typography.bodyMedium,
+        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+        color = when {
+            selected -> colors.primary
+            quiet -> colors.onSurfaceVariant
+            else -> colors.onSurface
+        },
+        modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp).clip(Radii.md)
+            .background(if (selected) tint(colors.primary, 0.14f) else androidx.compose.ui.graphics.Color.Transparent)
+            .selectable(selected = selected, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+    )
 }
 
 /** The phone's horizontally scrollable section tabs, with Alerts and Log out at the end. */
@@ -195,7 +190,7 @@ private fun SettingsTabs(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         sections.forEach { section ->
-            FilterChip(
+            ChoiceChip(
                 selected = selected == section,
                 onClick = { onSelect(section) },
                 label = { Text(section.label) },

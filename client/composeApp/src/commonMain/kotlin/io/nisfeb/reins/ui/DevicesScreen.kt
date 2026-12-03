@@ -175,12 +175,12 @@ fun DevicesScreen(
     if (embedded) {
         Column(modifier = Modifier.fillMaxSize()) {
             banner?.let {
-                Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+                ReinsCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
                     Text(it, modifier = Modifier.padding(12.dp))
                 }
             }
             if (versionWarnings.isNotEmpty()) {
-                Card(
+                ReinsCard(
                     colors = androidx.compose.material3.CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.errorContainer,
                         contentColor = MaterialTheme.colorScheme.onErrorContainer,
@@ -212,7 +212,7 @@ fun DevicesScreen(
                 // On the desktop workspace this screen is an overlay reached from the
                 // rail gear: a plain back header, with only the desktop-unique actions
                 // (Alerts/Backups/Reports and the update link) left in the overflow.
-                TopAppBar(
+                ReinsTopBar(
                     title = { Text("Machines") },
                     navigationIcon = { BackIcon(onBack) },
                     modifier = Modifier.testTag("homeTopBar"),
@@ -247,7 +247,7 @@ fun DevicesScreen(
                 )
                 return@Scaffold
             }
-            TopAppBar(
+            ReinsTopBar(
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         ReinsLogo(); statusPip()
@@ -260,7 +260,7 @@ fun DevicesScreen(
                     BarIcon(RefreshGlyph, "Refresh") { onRefresh(); onRefreshSessions() }
                     if (onOpenSettings != null) {
                         BarIcon(SettingsGlyph, "Settings", onOpenSettings)
-                        return@TopAppBar
+                        return@ReinsTopBar
                     }
                     var menuOpen by remember { mutableStateOf(false) }
                     Box {
@@ -306,12 +306,12 @@ fun DevicesScreen(
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding).imeAbove(padding)) {
             banner?.let {
-                Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+                ReinsCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
                     Text(it, modifier = Modifier.padding(12.dp))
                 }
             }
             if (versionWarnings.isNotEmpty()) {
-                Card(
+                ReinsCard(
                     colors = androidx.compose.material3.CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.errorContainer,
                         contentColor = MaterialTheme.colorScheme.onErrorContainer,
@@ -327,7 +327,7 @@ fun DevicesScreen(
             // the gear opens Settings, which has no overflow for the update link
             if (onOpenSettings != null) appUpdate?.let { rel ->
                 val uri = androidx.compose.ui.platform.LocalUriHandler.current
-                Card(
+                ReinsCard(
                     onClick = { runCatching { uri.openUri(rel.url) } },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                 ) {
@@ -441,7 +441,7 @@ private fun MachinesPanel(
         modifier = Modifier.padding(horizontal = 8.dp).testTag("addMachine"),
     ) { Text("Add machine") }
     if (addingMachine) AddMachineDialog(devices) { addingMachine = false }
-    HorizontalDivider()
+    PanelDivider()
 
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         // Our own local machine.
@@ -532,7 +532,7 @@ private fun MachineCard(
     actions: List<MachineAction> = emptyList(),
     onAction: ((MachineAction) -> Unit)? = null,
 ) {
-    Card(
+    ReinsCard(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
             .clickable(onClick = onClick),
     ) {

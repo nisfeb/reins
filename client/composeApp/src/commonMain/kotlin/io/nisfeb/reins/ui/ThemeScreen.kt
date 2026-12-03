@@ -86,30 +86,28 @@ fun ThemeScreen(
                 .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(
-                "Appearance",
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-            )
+            FieldHeader("Appearance")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ThemePreference.Mode.entries.forEach { m ->
-                    FilterChip(
+                    ChoiceChip(
                         selected = mode == m,
                         onClick = { onMode(m) },
                         label = { Text(m.label()) },
                     )
                 }
             }
-            Spacer(Modifier.height(8.dp))
-            Text("Motion", style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(4.dp))
+            FieldHeader("Motion")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 io.nisfeb.reins.ui.theme.Motion.entries.forEach { m ->
-                    FilterChip(selected = design.motion == m, onClick = { onDesign(design.copy(motion = m)) }, label = { Text(m.label) })
+                    ChoiceChip(selected = design.motion == m, onClick = { onDesign(design.copy(motion = m)) }, label = { Text(m.label) })
                 }
             }
-            Text("Density", style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(4.dp))
+            FieldHeader("Density")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 io.nisfeb.reins.ui.theme.RowDensity.entries.forEach { d ->
-                    FilterChip(selected = design.density == d, onClick = { onDesign(design.copy(density = d)) }, label = { Text(d.label) })
+                    ChoiceChip(selected = design.density == d, onClick = { onDesign(design.copy(density = d)) }, label = { Text(d.label) })
                 }
             }
             Spacer(Modifier.height(8.dp))
@@ -117,7 +115,7 @@ fun ThemeScreen(
             // ── Custom themes ───────────────────────────────────────
             var themeDraft by remember { mutableStateOf<CustomTheme?>(null) }
             val darkNow = MaterialTheme.colorScheme.background.luminance() < 0.5f
-            Text("Custom themes", style = MaterialTheme.typography.bodyMedium)
+            FieldHeader("Custom themes")
             if (!themesKnown || !accentKnown) {
                 Text(
                     "Loading your talon theme…",
@@ -135,14 +133,14 @@ fun ThemeScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
             ) {
-                FilterChip(
+                ChoiceChip(
                     selected = themes.activeId == null,
                     enabled = themesKnown,
                     onClick = { onThemes(themes.copy(activeId = null)) },
                     label = { Text("Built-in") },
                 )
                 themes.themes.forEach { t ->
-                    FilterChip(
+                    ChoiceChip(
                         selected = themes.activeId == t.id,
                         enabled = themesKnown,
                         onClick = { onThemes(themes.copy(activeId = t.id)) },
@@ -197,12 +195,12 @@ fun ThemeScreen(
             )
             if (accentEnabled && accentKnown) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
+                    ChoiceChip(
                         selected = accent.mode == AccentMode.Profile,
                         onClick = { onAccent(accent.copy(mode = AccentMode.Profile)) },
                         label = { Text("Profile color") },
                     )
-                    FilterChip(
+                    ChoiceChip(
                         selected = accent.mode == AccentMode.Custom,
                         onClick = { onAccent(accent.copy(mode = AccentMode.Custom)) },
                         label = { Text("Custom hex") },
@@ -244,7 +242,7 @@ fun ThemeScreen(
     if (embedded) { body(PaddingValues(0.dp)); return }
     Scaffold(
         topBar = {
-            TopAppBar(
+            ReinsTopBar(
                 title = { Text("Theme") },
                 navigationIcon = { BackIcon(onClick = onBack) },
             )
@@ -345,7 +343,7 @@ private fun CustomThemeEditor(
     onCancel: () -> Unit,
     onSave: () -> Unit,
 ) {
-    Card(modifier = Modifier.fillMaxWidth()) {
+    ReinsCard(modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(
                 value = draft.name,
@@ -355,8 +353,8 @@ private fun CustomThemeEditor(
                 modifier = Modifier.fillMaxWidth(),
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(!draft.dark, { onDraft(draft.copy(dark = false)) }, { Text("Light") })
-                FilterChip(draft.dark, { onDraft(draft.copy(dark = true)) }, { Text("Dark") })
+                ChoiceChip(!draft.dark, { onDraft(draft.copy(dark = false)) }, { Text("Light") })
+                ChoiceChip(draft.dark, { onDraft(draft.copy(dark = true)) }, { Text("Dark") })
             }
             ColorRow("Primary", draft.primary) { onDraft(draft.copy(primary = it)) }
             ColorRow("Secondary", draft.secondary) { onDraft(draft.copy(secondary = it)) }
@@ -371,7 +369,7 @@ private fun CustomThemeEditor(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Preview", style = MaterialTheme.typography.titleSmall)
+                        FieldHeader("Preview")
                         Surface(
                             color = MaterialTheme.colorScheme.surface,
                             contentColor = MaterialTheme.colorScheme.onSurface,
@@ -384,7 +382,7 @@ private fun CustomThemeEditor(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Button(onClick = {}) { Text("Primary") }
-                            FilterChip(true, {}, { Text("Selected") })
+                            ChoiceChip(true, {}, { Text("Selected") })
                             Text("Tertiary", color = MaterialTheme.colorScheme.tertiary)
                         }
                     }

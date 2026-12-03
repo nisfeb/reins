@@ -1,5 +1,6 @@
 package io.nisfeb.reins
 
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
@@ -139,7 +140,8 @@ class UiSmokeTest {
         // assignee string all show.
         onNodeWithText("reins").assertIsDisplayed()
         onNodeWithText("ship the screen").assertIsDisplayed()
-        onNodeWithText("~tyr · echo · opus").assertIsDisplayed()
+        onNodeWithText("~tyr · ${io.nisfeb.reins.reins.modelLabel("opus")}").assertIsDisplayed()
+        onNodeWithContentDescription("echo").assertIsDisplayed()
     }
 
     @Test
@@ -216,8 +218,10 @@ class UiSmokeTest {
             )
         }
         onNodeWithText("host ~lodnyd--daplyd · armed · tick ~m30").assertExists()
-        for (glyph in listOf("○", "✓", "✗")) onNodeWithText(glyph).assertExists()
-        onNodeWithText("~lodnyd--daplyd · echo · opus").assertExists()
+        // the status glyph is in each card's label; the agent is its capsule
+        for (glyph in listOf("○", "✓", "✗")) onAllNodesWithContentDescription(glyph, substring = true).onFirst().assertExists()
+        onAllNodesWithContentDescription("echo").onFirst().assertExists()
+        onNodeWithText("~lodnyd--daplyd · ${io.nisfeb.reins.reins.modelLabel("opus")}").assertExists()
         // which actions each offers: see TaskStatusTest (up front, or in the card's menu)
     }
 
@@ -313,7 +317,7 @@ class UiSmokeTest {
         onNodeWithText("personal/reins").performClick()
         onNodeWithText("Hermes (OpenRouter, \$1.20 today)").performClick()
         onNodeWithText("~dux: dirty, 2 unpushed").performClick()
-        onNodeWithText("Account").assertExists()
+        onNodeWithText("Account", ignoreCase = true).assertExists()
         onNodeWithText("Start").performClick()
         assertEquals(listOf("~dux", "claude-code", "/b/reins", """{"account":"work","project":"personal/reins","permissionMode":"auto"}"""), started)
     }

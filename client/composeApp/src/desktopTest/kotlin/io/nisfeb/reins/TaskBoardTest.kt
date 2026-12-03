@@ -244,7 +244,7 @@ class TaskBoardTest {
         inColumn(BoardColumn.NeedsYou, "needs you 3m").assertIsDisplayed()
         inColumn(BoardColumn.Review, "review 12m").assertIsDisplayed()
         inColumn(BoardColumn.Review, "Ready for a look.").assertIsDisplayed()
-        inColumn(BoardColumn.Review, "~tyr · claude-code · opus").assertIsDisplayed()
+        inColumn(BoardColumn.Review, "~tyr · ${io.nisfeb.reins.reins.modelLabel("opus")}").assertIsDisplayed()
         // the host stays in view in a line; its controls wait behind the gear
         onNodeWithText("host ~zod · armed · tick ~m30", substring = true).assertIsDisplayed()
         onNodeWithText("Set tick").assertDoesNotExist()
@@ -334,7 +334,7 @@ class TaskBoardTest {
     @Test
     fun anEmptyBoardSaysSo() = runComposeUiTest {
         board(tasks = emptyMap())
-        onNodeWithText("· no tasks yet").assertIsDisplayed()
+        onNodeWithText("No tasks yet").assertIsDisplayed()
         onNodeWithText("+ New task").assertIsDisplayed()
     }
 }

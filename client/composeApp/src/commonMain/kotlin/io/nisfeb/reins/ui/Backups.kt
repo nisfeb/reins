@@ -97,7 +97,7 @@ fun BackupsScreen(
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             items(view.backups, key = { it.name }) { b ->
-                Card(Modifier.fillMaxWidth()) {
+                ReinsCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp)) {
                         Text(b.date.ifBlank { b.name }, style = MaterialTheme.typography.bodyMedium)
                         Text("${b.name} · ${b.sizeMb} MB", style = MaterialTheme.typography.bodySmall,
@@ -114,7 +114,7 @@ fun BackupsScreen(
         body(PaddingValues(0.dp))
     } else Scaffold(
         topBar = {
-            TopAppBar(
+            ReinsTopBar(
                 title = { Text("Backups") },
                 navigationIcon = { BackIcon(onClick = onBack) },
                 actions = { TextButton(onClick = onRefresh, enabled = !view.loading) { Text("Refresh") } },

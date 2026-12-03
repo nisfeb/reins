@@ -60,7 +60,7 @@ fun AgentsScreen(
     val narrow = maxWidth < NARROW_SCREEN
     Scaffold(
         topBar = {
-            TopAppBar(
+            ReinsTopBar(
                 title = { OneLine(io.nisfeb.reins.reins.shortShip(deviceShip)) },
                 navigationIcon = { BackIcon(onClick = onBack) },
                 actions = {
@@ -72,18 +72,16 @@ fun AgentsScreen(
             )
         },
     ) { padding ->
-        Column(modifier = Modifier.fillMaxSize().padding(padding).imeAbove(padding)) {
+        Column(modifier = Modifier.fillMaxSize().readable().padding(padding).imeAbove(padding)) {
             if (notes.isNotEmpty()) {
-                Card(
-                    colors = androidx.compose.material3.CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.errorContainer,
-                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                    ),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                Panel(
+                    tone = io.nisfeb.reins.reins.StatusTone.Attention,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    padding = false,
                 ) {
                     androidx.compose.foundation.layout.Row(
                         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                        modifier = Modifier.padding(12.dp),
+                        modifier = Modifier.padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                     ) {
                         Column(Modifier.weight(1f)) {
                             notes.forEach { Text(it, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold) }
@@ -167,7 +165,7 @@ fun AgentsScreen(
 
 @Composable
 private fun AgentRow(agent: AgentDesc, onClick: () -> Unit) {
-    Card(
+    ReinsCard(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
             .clickable(onClick = onClick),
     ) {

@@ -34,7 +34,7 @@ fun TextSizeSettings(sizes: TextSizes) {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("Text size", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+        FieldHeader("Text size")
         Text(
             "Kept on this device and apart from the theme: changing the theme leaves these as they are.",
             style = MaterialTheme.typography.labelSmall,
@@ -58,10 +58,10 @@ fun TextSizeSettings(sizes: TextSizes) {
 
 @Composable
 private fun SizeRow(label: String, help: String, value: Float, step: (Int) -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(label, style = MaterialTheme.typography.bodyLarge)
+    Panel(Modifier.padding(top = 4.dp)) {
+        Text(label, style = MaterialTheme.typography.bodyLarge, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium)
         Text(help, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { step(-1) }, modifier = Modifier.semantics { contentDescription = "$label text smaller" }) { Text("A−") }
             Text(
                 TextScale.percent(value), style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,

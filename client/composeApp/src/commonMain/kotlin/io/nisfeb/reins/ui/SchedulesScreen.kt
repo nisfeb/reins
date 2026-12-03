@@ -102,7 +102,7 @@ fun SchedulesScreen(
         }
     }
     if (embedded) body(Modifier) else Scaffold(topBar = {
-        TopAppBar(title = { Text("Schedules") }, navigationIcon = { BackIcon(onBack) })
+        ReinsTopBar(title = { Text("Schedules") }, navigationIcon = { BackIcon(onBack) })
     }) { pad -> body(Modifier.padding(pad)) }
 
     editing?.let { d ->
@@ -128,7 +128,7 @@ private fun ScheduleCard(
     onToggle: (Boolean) -> Unit, onRunNow: () -> Unit, onEdit: () -> Unit, onRemove: () -> Unit,
 ) {
     val opts = draftOf(s)
-    Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+    ReinsCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
         Column(Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -216,10 +216,10 @@ private fun ScheduleForm(start: ScheduleDraft, dispatch: Dispatch?, onCancel: ()
                 Choice("Model", modelLabel(d.model), MODELS.map { it.first }, show = ::modelLabel) { d = d.copy(model = it) }
                 Choice("Permission mode", modeLabel(d.mode), PERMISSION_MODES.map { it.first }, show = ::modeLabel) { d = d.copy(mode = it) }
                 Spacer(Modifier.height(8.dp))
-                Text("When", style = MaterialTheme.typography.titleSmall)
+                FieldHeader("When")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     KINDS.forEachIndexed { i, k ->
-                        FilterChip(selected = kindOf(d.cadence) == i, onClick = onClick@{
+                        ChoiceChip(selected = kindOf(d.cadence) == i, onClick = onClick@{
                             // the picked kind again keeps its fields, blank ones too
                             if (kindOf(d.cadence) == i) return@onClick
                             blank = emptySet()

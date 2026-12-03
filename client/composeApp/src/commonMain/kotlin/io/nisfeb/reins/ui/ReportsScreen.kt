@@ -49,13 +49,13 @@ fun ReportsScreen(
             Text("Nothing has gone wrong here.", color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(padding).padding(16.dp))
         } else LazyColumn(
-            Modifier.fillMaxSize().padding(padding),
+            Modifier.fillMaxSize().readable().padding(padding),
             contentPadding = PaddingValues(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             items(reports) { r ->
                 var open by remember(r) { mutableStateOf(false) }
-                Card(Modifier.fillMaxWidth()) {
+                ReinsCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.clickable { open = !open }.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(r.message.lineSequence().firstOrNull().orEmpty(), style = MaterialTheme.typography.bodyMedium,
                             maxLines = if (open) Int.MAX_VALUE else 2)
@@ -77,7 +77,7 @@ fun ReportsScreen(
     if (embedded) { body(PaddingValues(0.dp)); return }
     Scaffold(
         topBar = {
-            TopAppBar(
+            ReinsTopBar(
                 title = { Text("Reports") },
                 navigationIcon = { BackIcon(onClick = onBack) },
                 actions = {

@@ -87,11 +87,11 @@ fun NewProjectScreen(
     BoxWithConstraints(Modifier.fillMaxSize()) {
     val narrow = maxWidth < NARROW_SCREEN
     Scaffold(topBar = {
-        TopAppBar(title = { Text("New project") },
+        ReinsTopBar(title = { Text("New project") },
             navigationIcon = { BackIcon(onClick = onBack) },
             actions = { BarAction(RefreshGlyph, "Refresh", narrow, onRefresh) })
     }) { pad ->
-        Column(Modifier.padding(pad).imeAbove(pad).padding(16.dp).fillMaxSize()) {
+        Column(Modifier.padding(pad).imeAbove(pad).fillMaxSize().readable(760.dp).padding(16.dp)) {
             if (dispatch == null) { Text("Loading…"); return@Column }
             val error = projectNameError(name, dispatch.projects.map { it.name })
             // the choices scroll; Start stays pinned below them, so the
@@ -106,7 +106,7 @@ fun NewProjectScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(12.dp))
-            Text("Machine", style = MaterialTheme.typography.titleSmall)
+            FieldHeader("Machine")
             if (hosts.isEmpty()) {
                 Text("No machine with its harness up offers new-project. Set newProject in its harness.json.",
                     color = MaterialTheme.colorScheme.error)
@@ -127,7 +127,7 @@ fun NewProjectScreen(
             }
             if (plain) {
                 Spacer(Modifier.height(12.dp))
-                Text("Root", style = MaterialTheme.typography.titleSmall)
+                FieldHeader("Root")
                 if (roots.isEmpty()) {
                     Text("This machine reports no project roots. Set projectRoots in its harness.json.",
                         color = MaterialTheme.colorScheme.error)

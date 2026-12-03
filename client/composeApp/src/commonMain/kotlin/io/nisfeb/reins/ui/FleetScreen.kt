@@ -1,5 +1,12 @@
 package io.nisfeb.reins.ui
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.OutlinedButton
+import io.nisfeb.reins.ui.theme.toneColor
+import io.nisfeb.reins.ui.theme.tint
+import io.nisfeb.reins.ui.theme.Radii
+import io.nisfeb.reins.reins.StatusTone
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -59,13 +66,13 @@ fun FleetScreen(
             if (groups.isEmpty()) {
                 Text("No sessions across the fleet", Modifier.padding(16.dp),
                     style = MaterialTheme.typography.bodyMedium)
-            } else LazyColumn(Modifier.fillMaxSize()) {
+            } else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 for (g in groups) {
                     stickyHeader(key = "h-" + g.host) { MachineHeader(g) }
                     items(g.rows, key = { it.sid.key }) { row ->
                         FleetRowView(row, onOpen = { onOpen(row.sid, row.host) },
                             onStop = { onStop(row.sid, row.host) })
-                        HorizontalDivider()
                     }
                 }
             }
@@ -75,7 +82,7 @@ fun FleetScreen(
     Scaffold(
         topBar = {
             @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
-            TopAppBar(
+            ReinsTopBar(
                 title = { Text("Fleet") },
                 navigationIcon = { BackIcon(onBack) },
                 actions = { TextButton(onClick = onRefresh) { Text("Refresh") } },
@@ -84,57 +91,43 @@ fun FleetScreen(
     ) { padding -> body(padding) }
 }
 
-/** A sticky header for one machine: its short ship and how many of its sessions are working. */
+/** A sticky header for one machine, as a sidebar group's: its short ship, its count, and how many work. */
 @Composable
 private fun MachineHeader(g: FleetGroup) {
     val working = g.rows.count { it.working }
-    Row(
-        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant)
-            .padding(horizontal = 16.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(shortShip(g.host), fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleSmall)
-        Spacer(Modifier.width(8.dp))
-        Text("${g.rows.size} session${if (g.rows.size == 1) "" else "s"}" +
-            if (working > 0) " · $working working" else "",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)) {
+        SectionHeader(shortShip(g.host), g.rows.size, Modifier.padding(start = 0.dp)) {
+            if (working > 0) TonePill("$working working", StatusTone.Working)
+        }
     }
 }
 
-/** One dense grid row for a session. */
+/** One session, as a sidebar row: its status mark, title, what it is doing, and where it runs. */
 @Composable
 private fun FleetRowView(row: FleetRow, onOpen: () -> Unit, onStop: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val tone = when {
+        row.needsAttention != null -> StatusTone.Attention
+        row.working -> StatusTone.Working
+        else -> StatusTone.Quiet
+    }
     Row(
-        Modifier.fillMaxWidth().clickable { onOpen() }.padding(horizontal = 16.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth().clip(Radii.md)
+            .background(if (row.needsAttention != null) tint(colors.primary, 0.10f) else panelColor())
+            .clickable { onOpen() }.padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // a session raising its hand (F3) shows a loud error-colour dot; else
-        // the working dot, or a muted idle dot
-        Box(Modifier.size(8.dp).clip(CircleShape).background(
-            when {
-                row.needsAttention != null -> MaterialTheme.colorScheme.error
-                row.working -> MaterialTheme.colorScheme.primary
-                else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-            }))
-        Spacer(Modifier.width(10.dp))
+        Box(Modifier.width(14.dp), contentAlignment = Alignment.Center) { StatusDot(tone) }
         Column(Modifier.weight(1f)) {
-            Text(row.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            // F3: a standing needs-attention reason is the loudest line, in the
-            // error colour, above the working/idle line
+            Text(row.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodyMedium)
+            // a standing needs-attention reason is the loudest line, in the accent
             if (row.needsAttention != null) {
                 Text("needs attention: ${row.needsAttention}", style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            // working: the P1 activity label when the log is loaded, else just "working"; idle otherwise
-            val second = when {
-                row.working -> row.activity ?: "working"
-                else -> "idle"
-            }
-            Text(second, style = MaterialTheme.typography.bodySmall,
-                color = if (row.working) MaterialTheme.colorScheme.primary
-                else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = colors.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            } else Text(if (row.working) row.activity ?: "working" else "idle", style = MaterialTheme.typography.bodySmall,
+                color = if (row.working) toneColor(StatusTone.Working) else colors.onSurfaceVariant,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             val meta = listOf(
                 row.project.ifBlank { null },
@@ -144,16 +137,11 @@ private fun FleetRowView(row: FleetRow, onOpen: () -> Unit, onStop: () -> Unit) 
                 row.spend.ifBlank { null },
                 row.git.ifBlank { null },
             ).filterNotNull().joinToString(" · ")
-            Text(meta, style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            Text(meta, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Spacer(Modifier.width(8.dp))
-        Column(horizontalAlignment = Alignment.End) {
-            Text(row.status, style = MaterialTheme.typography.labelSmall)
-            if (row.working) TextButton(onClick = onStop, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
-                Text("Stop")
-            }
-        }
+        Text(row.status, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+        if (row.working) OutlinedButton(onClick = onStop, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+            modifier = Modifier.heightIn(min = 30.dp)) { Text("Stop", style = MaterialTheme.typography.labelMedium) }
     }
 }

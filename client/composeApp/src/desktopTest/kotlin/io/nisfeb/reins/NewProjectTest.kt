@@ -123,10 +123,10 @@ class NewProjectTest {
         val name = onNode(hasSetTextAction())
         name.performTextInput("demo-5")
         // the root picker is hidden until Blank is on
-        onNodeWithText("Root").assertDoesNotExist()
+        onNodeWithText("Root", ignoreCase = true).assertDoesNotExist()
         onNodeWithContentDescription("Blank (no hoon)").performClick()
         waitForIdle()
-        onNodeWithText("Root").assertExists()
+        onNodeWithText("Root", ignoreCase = true).assertExists()
         // the first root defaults selected; choose the second
         onNodeWithContentDescription("Root /home/x/software/personal").assertIsSelected()
         onNodeWithContentDescription("Root /home/x/software/work").performClick()

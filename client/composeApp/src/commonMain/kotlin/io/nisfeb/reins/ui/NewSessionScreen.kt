@@ -1,5 +1,14 @@
 package io.nisfeb.reins.ui
 
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.verticalScroll
@@ -155,28 +164,32 @@ fun NewSessionScreen(
     BoxWithConstraints(Modifier.fillMaxSize()) {
     val narrow = maxWidth < NARROW_SCREEN
     Scaffold(topBar = {
-        TopAppBar(title = { OneLine(when { general -> "General (no project)"; project != null -> project!!.name; else -> "New session" }) },
+        ReinsTopBar(title = { OneLine(when { general -> "General (no project)"; project != null -> project!!.name; else -> "New session" }) },
             navigationIcon = { BackIcon(onClick = { if (picked) { project = null; general = false } else onBack() }) },
             actions = {
                 onNewProject?.let { BarAction(PlusGlyph, "New project", narrow, it) }
                 BarAction(RefreshGlyph, "Refresh", narrow, onRefresh)
             })
     }) { pad ->
-        Column(Modifier.padding(pad).imeAbove(pad).padding(16.dp).fillMaxSize()) {
+        // a readable column, centred, rather than rows stretched across a wide window
+        Box(Modifier.padding(pad).imeAbove(pad).fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.TopCenter) {
+        Column(Modifier.widthIn(max = 760.dp).padding(16.dp).fillMaxSize()) {
             if (dispatch == null) { Text("Loading…"); return@Column }
             if (!picked) {
                 OutlinedTextField(
                     query, { query = it },
                     placeholder = { Text("Search projects") },
                     singleLine = true,
+                    shape = io.nisfeb.reins.ui.theme.Radii.md,
                     modifier = Modifier.fillMaxWidth().focusRequester(searchFocus),
                 )
+                Spacer(Modifier.height(8.dp))
                 LaunchedEffect(Unit) { runCatching { searchFocus.requestFocus() } }
                 val now = System.currentTimeMillis() / 1000
                 val shown = fuzzyFilter(sortProjects(dispatch.projects, lastUsed), query)
                 val showGeneral = query.isBlank() ||
                     fuzzyFilterBy(listOf(Unit), query) { listOf("General (no project)", "no project", "general", "scratch", "tmp") }.isNotEmpty()
-                LazyColumn {
+                LazyColumn(Modifier.clip(io.nisfeb.reins.ui.theme.Radii.lg).background(panelColor())) {
                     if (showGeneral) {
                         item(key = "__general__") {
                             Column(Modifier.fillMaxWidth().clickable {
@@ -186,15 +199,15 @@ fun NewSessionScreen(
                                 account = pick.account; model = pick.model; mode = pick.mode; hermes = pick.hermes
                                 gemini = false; shell = false
                                 effort = effortFor("") ?: "default"
-                            }.padding(vertical = 8.dp)) {
-                                Text("General (no project)", color = MaterialTheme.colorScheme.primary)
+                            }.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                                Text("General (no project)", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium)
                                 Text(
                                     "A light session in /tmp, with no project context or dev tools",
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     style = MaterialTheme.typography.bodySmall,
                                 )
                             }
-                            if (shown.isNotEmpty()) HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                            if (shown.isNotEmpty()) PanelDivider()
                         }
                     }
                     items(shown) { pc ->
@@ -205,8 +218,8 @@ fun NewSessionScreen(
                             account = pick.account; model = pick.model; mode = pick.mode; hermes = pick.hermes
                             gemini = false; shell = false
                             effort = effortFor(pc.name) ?: "default"
-                        }.padding(vertical = 8.dp)) {
-                            Text(pc.name, Modifier.weight(1f))
+                        }.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            Text(pc.name, Modifier.weight(1f), fontWeight = FontWeight.Medium)
                             Text(relativeAge(now, activity(pc, lastUsed)),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 style = MaterialTheme.typography.labelSmall)
@@ -225,7 +238,7 @@ fun NewSessionScreen(
             val useHermes = hermes && spend != null && !useShell
             val useGemini = gemini && machine?.ship in antigravityMachines && !useShell && !useHermes
             Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-            Text("Machine", style = MaterialTheme.typography.titleSmall)
+            FieldHeader("Machine")
             val offered = offeredMachines(choice, stateOf)
             if (offered.isEmpty()) {
                 Text(if (general) "No machines available" else "No machine takes new sessions for this project now.",
@@ -249,7 +262,7 @@ fun NewSessionScreen(
                 Text("Warning: ${shortShip(it.ship)} copy is ${what.joinToString(", ")}", color = MaterialTheme.colorScheme.error)
             }
             Spacer(Modifier.height(12.dp))
-            Text("Agent", style = MaterialTheme.typography.titleSmall)
+            FieldHeader("Agent")
             ChoiceRow(!useHermes && !useShell && !useGemini, "Claude Code") { hermes = false; shell = false; gemini = false }
             if (machine?.ship in antigravityMachines) ChoiceRow(useGemini, "Antigravity (Gemini)") { gemini = true; hermes = false; shell = false }
             if (spend != null) {
@@ -259,7 +272,7 @@ fun NewSessionScreen(
             if (machine?.ship in shellMachines) ChoiceRow(useShell, "Shell (runs commands as you)") { shell = true; hermes = false; gemini = false }
             if (useGemini) {
                 Spacer(Modifier.height(12.dp))
-                Text("Model", style = MaterialTheme.typography.titleSmall)
+                FieldHeader("Model")
                 Box {
                     OutlinedButton(
                         onClick = { modelOpen = true },
@@ -272,7 +285,7 @@ fun NewSessionScreen(
                     }
                 }
                 Spacer(Modifier.height(12.dp))
-                Text("Permission mode", style = MaterialTheme.typography.titleSmall)
+                FieldHeader("Permission mode")
                 FlowRow {
                     PERMISSION_MODES.filter { it.first in GEMINI_MODES }.forEach { (value, label) ->
                         ChoiceRow(mode == value, label, fill = false) { mode = value; onModeChosen(value) }
@@ -281,7 +294,7 @@ fun NewSessionScreen(
             }
             if (!useHermes && !useShell && !useGemini) {
                 Spacer(Modifier.height(12.dp))
-                Text("Account", style = MaterialTheme.typography.titleSmall)
+                FieldHeader("Account")
                 val labelOf = LocalAccountLabel.current
                 dispatch.accounts.forEach { a ->
                     // named by its login on the chosen machine, where that machine says
@@ -289,7 +302,7 @@ fun NewSessionScreen(
                     ChoiceRow(account == a.account, "$name: ${a.reasons.joinToString(", ")}") { account = a.account }
                 }
                 Spacer(Modifier.height(12.dp))
-                Text("Model", style = MaterialTheme.typography.titleSmall)
+                FieldHeader("Model")
                 Box {
                     OutlinedButton(
                         onClick = { modelOpen = true },
@@ -303,7 +316,7 @@ fun NewSessionScreen(
                 }
                 Spacer(Modifier.height(12.dp))
                 // reasoning effort, start-only: the SDK can't change it mid-session
-                Text("Effort", style = MaterialTheme.typography.titleSmall)
+                FieldHeader("Effort")
                 Box {
                     OutlinedButton(
                         onClick = { effortOpen = true },
@@ -316,7 +329,7 @@ fun NewSessionScreen(
                     }
                 }
                 Spacer(Modifier.height(12.dp))
-                Text("Permission mode", style = MaterialTheme.typography.titleSmall)
+                FieldHeader("Permission mode")
                 // wraps rather than running off a narrow screen or large text
                 FlowRow {
                     PERMISSION_MODES.forEach { (value, label) ->
@@ -347,7 +360,8 @@ fun NewSessionScreen(
                     onEffortUsed(projName ?: "", effort)
                     onStart(m.ship, "claude-code", cwd, startOpts(account, projName, model.takeIf { it != "default" }, null, mode, effort.takeIf { it != "default" }, general = general))
                 }
-            }) { Text("Start") }
+            }, modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)) { Text("Start") }
+        }
         }
     }
     }
@@ -365,19 +379,26 @@ fun NewSessionScreen(
     }
 }
 
+/** A field's heading in small caps, as the sidebar's group headings. */
+
 /**
  * One choice: its pip and its label, centred on each other at any text
  * size, the label on one line (ellipsized), the whole row the tap target.
+ * The chosen one is washed in the accent, as a selected sidebar row is.
  */
 @Composable
 private fun ChoiceRow(selected: Boolean, label: String, fill: Boolean = true, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
     Row(
-        (if (fill) Modifier.fillMaxWidth() else Modifier.padding(end = 12.dp))
-            .heightIn(min = 48.dp).clickable(onClick = onClick),
+        (if (fill) Modifier.fillMaxWidth() else Modifier.padding(end = 8.dp))
+            .padding(vertical = 1.dp).clip(io.nisfeb.reins.ui.theme.Radii.md)
+            .background(if (selected) io.nisfeb.reins.ui.theme.tint(colors.primary, 0.12f) else androidx.compose.ui.graphics.Color.Transparent)
+            .heightIn(min = 44.dp).clickable(onClick = onClick).padding(end = 12.dp),
         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
     ) {
         RadioButton(selected = selected, onClick = onClick,
             modifier = Modifier.testTag("pip:$label"))
-        OneLine(label, Modifier.testTag("label:$label").let { if (fill) it.weight(1f, fill = false) else it })
+        OneLine(label, Modifier.testTag("label:$label").let { if (fill) it.weight(1f, fill = false) else it },
+            color = if (selected) colors.onSurface else colors.onSurfaceVariant)
     }
 }

@@ -130,7 +130,7 @@ fun VoiceSettingsContent(settings: VoiceSettings, dictation: Dictation?, speech:
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp).widthIn(max = 560.dp),
     ) {
-        Text("Dictation", style = MaterialTheme.typography.titleMedium)
+        FieldHeader("Dictation")
         Spacer(Modifier.height(4.dp))
         if (isDictationByCommand) {
             // typed freely, kept as typed; saved on each change
@@ -152,7 +152,7 @@ fun VoiceSettingsContent(settings: VoiceSettings, dictation: Dictation?, speech:
             else "This device has no speech recognizer, so there is no microphone button.")
         Toggle("Send when I stop speaking", settings.sendOnStop) { settings.sendOnStop = it }
         Spacer(Modifier.height(16.dp))
-        Text("Read replies aloud", style = MaterialTheme.typography.titleMedium)
+        FieldHeader("Read replies aloud")
         if (speech?.available != true) Hint("Nothing on this device can read text aloud.")
         ReadBackMode.entries.forEach { mode ->
             Row(
@@ -166,7 +166,7 @@ fun VoiceSettingsContent(settings: VoiceSettings, dictation: Dictation?, speech:
         Hint("A session's own switch, in its top bar or menu, turns this on or off for the moment.")
         run {
             Spacer(Modifier.height(16.dp))
-            Text("Hands-free", style = MaterialTheme.typography.titleMedium)
+            FieldHeader("Hands-free")
             Toggle("Hands-free conversation", settings.handsFree) { settings.handsFree = it }
             Hint("For a headset such as Ray-Ban Meta glasses. Dictate a message and it sends when you stop; " +
                 "the reply is read aloud, with a tone when the turn is done, then the microphone opens again. " +
@@ -183,7 +183,7 @@ fun VoiceSettingsContent(settings: VoiceSettings, dictation: Dictation?, speech:
         }
         if (speech?.paced == true) {
             Spacer(Modifier.height(16.dp))
-            Text("Voice speed", style = MaterialTheme.typography.titleMedium)
+            FieldHeader("Voice speed")
             VOICE_SPEEDS.forEach { (speed, name) ->
                 Row(
                     Modifier.fillMaxWidth().selectable(selected = settings.voiceSpeed == speed, onClick = { settings.voiceSpeed = speed }),

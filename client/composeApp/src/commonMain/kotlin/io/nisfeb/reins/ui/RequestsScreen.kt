@@ -5,6 +5,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.PaddingValues
+import io.nisfeb.reins.reins.StatusTone
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -76,7 +79,7 @@ fun RequestsScreen(
     var starting by remember { mutableStateOf<Request?>(null) }
     var removing by remember { mutableStateOf<Request?>(null) }
     Scaffold(topBar = {
-        TopAppBar(
+        ReinsTopBar(
             title = { Text("Feature requests") },
             navigationIcon = { BackIcon(onBack) },
             actions = { if (requests != null) TextButton(onClick = { newOne = true }) { Text("New request") } },
@@ -88,11 +91,11 @@ fun RequestsScreen(
                     Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 requests.isEmpty() -> Text("None yet. Write one for an app; it waits until you start it.",
                     Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                else -> LazyColumn(Modifier.fillMaxSize()) {
+                else -> LazyColumn(Modifier.fillMaxSize().readable(),
+                    contentPadding = PaddingValues(bottom = 16.dp)) {
                     requestsByApp(requests).forEach { (app, list) ->
                         item(key = "app:$app") {
-                            Text(app, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp))
+                            GroupHeader(app, count = list.size)
                         }
                         items(list, key = { it.id }) { r ->
                             RequestCard(r, queuePlace(r, requests),
@@ -142,19 +145,20 @@ private fun RequestCard(
     onStart: () -> Unit, onEdit: () -> Unit, onUnqueue: () -> Unit, onMove: (Boolean) -> Unit,
     onStop: () -> Unit, onRemove: () -> Unit, onOpen: () -> Unit,
 ) {
-    Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+    ReinsCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
         Column(Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(requestStatusLabel(r, place), style = MaterialTheme.typography.labelMedium,
-                    color = when (r.status) {
-                        RequestStatus.Running -> MaterialTheme.colorScheme.primary
-                        RequestStatus.Stopped -> MaterialTheme.colorScheme.error
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                    }, modifier = Modifier.weight(1f))
+                TonePill(requestStatusLabel(r, place), when (r.status) {
+                    RequestStatus.Running -> StatusTone.Working
+                    RequestStatus.Stopped -> StatusTone.Error
+                    RequestStatus.Done -> StatusTone.Done
+                    else -> StatusTone.Quiet
+                })
+                Spacer(Modifier.weight(1f))
                 r.run?.let { Text(shortShip(it.host), style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
-            Text(r.text, maxLines = 6, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+            Text(r.text, maxLines = 6, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
             if (r.note.isNotBlank() && r.note != "done") Text(r.note, style = MaterialTheme.typography.labelSmall,
                 color = if (r.status == RequestStatus.Stopped) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
             FlowRow(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {

@@ -68,7 +68,7 @@ fun HarnessSettingsScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
+            ReinsTopBar(
                 title = { Text("Harness settings") },
                 navigationIcon = { BackIcon(onClick = onBack) },
                 actions = { TextButton(onClick = onReload, enabled = !view.loading) { Text("Reload") } },
@@ -76,7 +76,7 @@ fun HarnessSettingsScreen(
         },
     ) { padding ->
         Column(
-            Modifier.fillMaxSize().padding(padding).imeAbove(padding).verticalScroll(rememberScrollState()).padding(12.dp),
+            Modifier.fillMaxSize().readable().padding(padding).imeAbove(padding).verticalScroll(rememberScrollState()).padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(ship, style = MaterialTheme.typography.titleSmall)
@@ -147,7 +147,7 @@ private fun Field(label: String, value: String, tag: String, onChange: (String) 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SettingsFields(f: SettingsForm, set: (SettingsForm) -> Unit) {
-    Card(Modifier.fillMaxWidth()) {
+    ReinsCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Toggle("Claude cost caps", f.capsOn, "capsToggle") { set(f.copy(capsOn = it)) }
             if (f.capsOn) {
@@ -157,7 +157,7 @@ private fun SettingsFields(f: SettingsForm, set: (SettingsForm) -> Unit) {
             }
         }
     }
-    Card(Modifier.fillMaxWidth()) {
+    ReinsCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Toggle("Desk backups", f.backupsOn, "backupsToggle") { set(f.copy(backupsOn = it)) }
             if (f.backupsOn) {
@@ -169,13 +169,13 @@ private fun SettingsFields(f: SettingsForm, set: (SettingsForm) -> Unit) {
             }
         }
     }
-    Card(Modifier.fillMaxWidth()) {
+    ReinsCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Toggle("Shell", f.shell, "shellToggle") { set(f.copy(shell = it)) }
             Field("Shell controllers (ships, space separated)", f.controllers, "shellControllers") { set(f.copy(controllers = it)) }
         }
     }
-    Card(Modifier.fillMaxWidth()) {
+    ReinsCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Auto-allow", style = MaterialTheme.typography.titleSmall)
             Text("A permission request nobody answers is allowed after this wait, once. " +
@@ -186,7 +186,7 @@ private fun SettingsFields(f: SettingsForm, set: (SettingsForm) -> Unit) {
                 listOfNotNull(f.autoAllowSeconds?.takeIf { it !in AUTO_ALLOW_CHOICES })).distinct()
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 choices.forEach { c ->
-                    FilterChip(selected = f.autoAllowSeconds == c, onClick = { set(f.copy(autoAllowSeconds = c)) },
+                    ChoiceChip(selected = f.autoAllowSeconds == c, onClick = { set(f.copy(autoAllowSeconds = c)) },
                         label = { Text(autoAllowLabel(c)) }, modifier = Modifier.testTag("autoAllow-${c ?: "off"}"))
                 }
             }
