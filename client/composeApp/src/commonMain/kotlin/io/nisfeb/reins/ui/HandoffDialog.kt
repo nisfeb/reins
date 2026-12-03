@@ -22,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.nisfeb.reins.reins.Dispatch
 import io.nisfeb.reins.reins.HandoffProgress
+import io.nisfeb.reins.reins.MachineState
 import io.nisfeb.reins.reins.handoffRefusal
 import io.nisfeb.reins.reins.handoffTargets
 import io.nisfeb.reins.reins.shortShip
@@ -45,9 +46,11 @@ fun HandoffDialog(
     onRestartSource: (() -> Unit)? = null,
     /** Whether this is a general (no-project) session. */
     general: Boolean = false,
+    /** A machine's fleet state; a general session is not handed to a paused or draining one. */
+    stateOf: (String) -> MachineState = { MachineState.Active },
 ) {
     // the session's own machine is always a choice (an account switch there)
-    val targets = handoffTargets(project, dispatch, general = general).let { t -> if (t.none { it.first == host }) t + (host to "") else t }
+    val targets = handoffTargets(project, dispatch, general = general, stateOf = stateOf).let { t -> if (t.none { it.first == host }) t + (host to "") else t }
     var toHost by remember { mutableStateOf(host) }
     // the target's own accounts when its inventory says; else every account known
     val accounts = accountsOf(toHost)?.ifEmpty { null }
@@ -55,7 +58,7 @@ fun HandoffDialog(
     var toAccount by remember { mutableStateOf(account ?: accounts.firstOrNull() ?: "") }
     if (toAccount !in accounts && accounts.isNotEmpty()) toAccount = accounts.first()
     val running = progress is HandoffProgress.Step
-    val refusal = handoffRefusal(project, dispatch, host, account, toHost, toAccount, general = general)
+    val refusal = handoffRefusal(project, dispatch, host, account, toHost, toAccount, general = general, stateOf = stateOf)
     AlertDialog(
         onDismissRequest = { if (!running) onDismiss() },
         title = { Text("Hand off this session") },
@@ -85,7 +88,7 @@ fun HandoffDialog(
         confirmButton = {
             TextButton(enabled = refusal == null && !running, onClick = {
                 val cwd = targets.firstOrNull { it.first == toHost }?.second?.ifBlank { null }
-                    ?: handoffTargets(project, dispatch, general = general).firstOrNull { it.first == host }?.second ?: ""
+                    ?: handoffTargets(project, dispatch, general = general, stateOf = stateOf).firstOrNull { it.first == host }?.second ?: ""
                 onGo(toHost, cwd, toAccount)
             }) { Text("Hand off") }
         },

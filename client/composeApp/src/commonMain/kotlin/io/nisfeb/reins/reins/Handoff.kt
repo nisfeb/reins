@@ -55,11 +55,19 @@ fun generalMachines(dispatch: Dispatch?): List<MachineRank> {
     return seen.values.toList()
 }
 
-/** The machines holding [project]'s checkout (or any live machine for a general session), with its path there. */
-fun handoffTargets(project: String?, dispatch: Dispatch?, general: Boolean = false): List<Pair<String, String>> {
+/**
+ * The machines holding [project]'s checkout (or any live machine for a general session), with its path there.
+ * A general session's list leaves out machines that are paused or draining ([stateOf]); a project's list
+ * comes already without them from the desk.
+ */
+fun handoffTargets(
+    project: String?, dispatch: Dispatch?, general: Boolean = false,
+    stateOf: (String) -> MachineState = { MachineState.Active },
+): List<Pair<String, String>> {
     if (dispatch == null) return emptyList()
     if (general && project.isNullOrBlank()) {
-        return generalMachines(dispatch).map { it.ship to it.path.ifBlank { "/tmp" } }
+        return generalMachines(dispatch).filter { stateOf(it.ship) == MachineState.Active }
+            .map { it.ship to it.path.ifBlank { "/tmp" } }
     }
     if (project.isNullOrBlank()) return emptyList()
     return dispatch.projects.firstOrNull { it.name == project }?.machines.orEmpty().map { it.ship to it.path }
@@ -69,11 +77,12 @@ fun handoffTargets(project: String?, dispatch: Dispatch?, general: Boolean = fal
 fun handoffRefusal(
     project: String?, dispatch: Dispatch?, host: String, account: String?, toHost: String, toAccount: String,
     general: Boolean = false,
+    stateOf: (String) -> MachineState = { MachineState.Active },
 ): String? = when {
     host == toHost && account == toAccount -> "it is already there"
     host == toHost -> null
     general && project.isNullOrBlank() ->
-        if (handoffTargets(project, dispatch, general = true).none { it.first == toHost }) "${shortShip(toHost)} is not available"
+        if (handoffTargets(project, dispatch, general = true, stateOf = stateOf).none { it.first == toHost }) "${shortShip(toHost)} is not available"
         else null
     project.isNullOrBlank() -> "the session has no project to find on another machine"
     handoffTargets(project, dispatch).none { it.first == toHost } -> "$project is not checked out on ${shortShip(toHost)}"

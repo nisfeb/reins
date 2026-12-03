@@ -1788,13 +1788,13 @@
 ::  check, the reclaim, an update, harness settings, a session's changes
 ::  and backups, and a handoff that reads or copies what is already
 ::  there), and a shell, which is how the owner pushes or tidies what
-::  the drain check found. a move's import is work arriving, as a
-::  coding agent is, so neither may
+::  the drain check found. a handoff's or a move's import is work
+::  arriving, as a coding agent is, so none of them may
 ::
 ++  runs-held
   |=  a=@ta
   ^-  ?
-  ?:  =(a ~.handoff-move-import)  |
+  ?:  (~(has in (silt `(list @ta)`~[%handoff-import %handoff-move-import])) a)  |
   ?|  (helper-agent a)
       (~(has in (silt `(list @ta)`~[%drain-scan %reclaim %harness-config %changes %backups %shell])) a)
   ==

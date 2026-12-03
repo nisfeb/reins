@@ -10,6 +10,7 @@ import io.nisfeb.reins.reins.AccountRank
 import io.nisfeb.reins.reins.Dispatch
 import io.nisfeb.reins.reins.HermesSpend
 import io.nisfeb.reins.reins.MachineRank
+import io.nisfeb.reins.reins.MachineState
 import io.nisfeb.reins.reins.ProjectChoice
 import io.nisfeb.reins.reins.ProjectDefaults
 import io.nisfeb.reins.reins.SessionSummary
@@ -214,5 +215,9 @@ class GeneralSessionTest {
         // handoff targets any online machine for a general session
         assertEquals(listOf("~fus" to "/tmp", "~dux" to "/tmp"), handoffTargets(null, dispatch, general = true))
         assertNull(handoffRefusal(null, dispatch, "~fus", "work", "~dux", "work", general = true))
+        // but not a machine that is paused or draining
+        val held: (String) -> MachineState = { if (it == "~dux") MachineState.Draining else MachineState.Active }
+        assertEquals(listOf("~fus" to "/tmp"), handoffTargets(null, dispatch, general = true, stateOf = held))
+        assertEquals("~dux is not available", handoffRefusal(null, dispatch, "~fus", "work", "~dux", "work", general = true, stateOf = held))
     }
 }

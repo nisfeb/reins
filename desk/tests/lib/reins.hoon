@@ -1996,14 +1996,14 @@
     (expect-eq !>(`(unit json)``s+'up') !>((~(get by p.i.p.ds) 'harness')))
   ==
 ::  what may start on a paused or draining machine: the helpers that
-::  place no work there, and never a move's import, a coding agent or a
-::  shell
+::  place no work there and a shell, and never a handoff's or a move's
+::  import or a coding agent
 ++  test-runs-held
   =/  yes=(list @ta)
     :~  %drain-scan  %reclaim  %update-harness  %harness-config  %changes
         %backups  %handoff-export  %handoff-move-export  %handoff-copy  %shell
     ==
-  =/  no=(list @ta)  ~[%handoff-move-import %claude-code %hermes %echo]
+  =/  no=(list @ta)  ~[%handoff-import %handoff-move-import %claude-code %hermes %echo]
   ;:  weld
     (expect-eq !>(&) !>((levy yes runs-held:reins)))
     (expect-eq !>(|) !>((lien no runs-held:reins)))

@@ -509,6 +509,9 @@ private fun LoggedIn(
                     st?.model ?: info.model, st?.mode ?: info.mode, sum?.opts ?: "", info.general)
             },
             general = info.general,
+            stateOf = { ship ->
+                io.nisfeb.reins.reins.machineStateOf(ship, ourPatp, deviceInfo?.selfState ?: io.nisfeb.reins.reins.MachineState.Active, devices)
+            },
         )
         // the targets' inventories, for their accounts
         androidx.compose.runtime.LaunchedEffect(hs.sid) {
