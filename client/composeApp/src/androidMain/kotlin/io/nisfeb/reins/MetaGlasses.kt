@@ -66,8 +66,10 @@ class MetaGlasses(private val activity: ComponentActivity) : GlassesCamera {
     }
     private val one = Mutex()
     // one for the app's life, as Meta's samples keep it: a fresh one has
-    // not yet seen the glasses
-    private val selector = AutoDeviceSelector()
+    // not yet seen the glasses. Made only once the toolkit has started:
+    // its constructor reaches into the toolkit, and made with the activity
+    // it crashed reins on launch.
+    private val selector by lazy { AutoDeviceSelector() }
 
     override val available: Boolean
         get() = META_AI.any { pkg ->
