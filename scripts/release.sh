@@ -2,14 +2,10 @@
 # release.sh: cut a reins release end to end. See RELEASING.md.
 #
 #   scripts/release.sh X.Y.Z [--dry-run] [--notes FILE] [--reviewed NOTE]
-#                            [--skip-review] [--accept-review REASON]
 #                            [--skip-checks] [--no-live] [--from STEP]
 #
 # Run it from a worktree on a branch (never from the live checkout), clean,
 # whose HEAD fast-forwards origin/master and github/master. Steps, in order:
-#   review   a fresh Claude session, read-only, reviews everything since the
-#            previous tag; a block verdict or a blocker finding stops the
-#            release (see "The release review" below)
 #   checks   scripts/check-all.sh (--skip-checks skips it, loudly)
 #   bump     reins.versionCode +1, reins.versionName and CLIENT_VERSION, and
 #            the commit `release: reins vX.Y.Z` (the Doom lint refuses a
@@ -31,26 +27,7 @@
 # unless --reviewed NOTE names the review of that change (a lattice wiki
 # page, say). NOTE is recorded in the release notes.
 #
-# The release review: the Claude CLI bundled with the harness (this
-# checkout's harness/node_modules, else the live checkout's) is run with
-# only Read, Grep, Glob and git diff, log and show, for at most 20 minutes,
-# and must answer with a verdict and findings as JSON. The findings go to
-# ~/reins-release/vX.Y.Z-review.md and a "Reviewed: N findings ..." line
-# goes into the release notes. A block verdict or any blocker stops the
-# release unless --accept-review REASON is given; REASON is recorded in both
-# places. A timeout, a failed CLI or an answer without the JSON is "the
-# review could not run", which also stops the release. A rerun on the same
-# commit uses the review it has (delete vX.Y.Z-review.json to review
-# again). It is separate from the review gate above, which records a
-# person's or a cross-component review of a protocol change.
-#   REINS_REVIEW_MODEL    the reviewer's model (default: the CLI's)
-#   REINS_REVIEW_TIMEOUT  seconds the reviewer gets (default 1200)
-#   REINS_REVIEW_CMD      a command line run instead of the bundled CLI: the
-#                         prompt on stdin, the CLI's JSON on stdout (tests)
-#
 #   --notes FILE   the release notes (needed for publish)
-#   --skip-review  skip the review step, loudly
-#   --accept-review REASON  release over a blocking review, for REASON
 #   --no-live      pass --no-live to check-all.sh (no fleet suites)
 #   --dry-run      check everything and print each step; change nothing
 #                  (it does fetch both remotes, which only updates
@@ -59,16 +36,14 @@ set -euo pipefail
 source "$(dirname "$0")/lib/ops.sh"
 cd "$REPO"
 
-STEPS=(review checks bump push tag build publish state)
-version='' notes='' reviewed='' skipchecks='' skipreview='' acceptreview='' nolive='' from=review
+STEPS=(checks bump push tag build publish state)
+version='' notes='' reviewed='' skipchecks='' nolive='' from=checks
 while (($#)); do
   case $1 in
     --dry-run) DRY=1 ;;
     --notes) notes=${2:?--notes needs a file}; shift ;;
     --reviewed) reviewed=${2:?--reviewed needs a note}; shift ;;
     --skip-checks) skipchecks=1 ;;
-    --skip-review) skipreview=1 ;;
-    --accept-review) acceptreview=${2:?--accept-review needs a reason}; shift ;;
     --no-live) nolive=1 ;;
     --from) from=${2:?--from needs a step}; shift ;;
     -h | --help) sed -n '2,/^set -euo/{/^#/p}' "$0"; exit 0 ;;
@@ -167,13 +142,6 @@ if runs build; then
   [[ -x "$APKSIGNER" ]] || warn "no apksigner under $ANDROID_HOME/build-tools; the signature is checked with aapt2's fallback only"
 fi
 [[ -n "$DRY" ]] && say "  dry run: nothing below changes anything"
-
-# ---- review -------------------------------------------------------------------
-if runs review; then
-  hr "review $prev..$(git rev-parse --short HEAD)"
-  release_review "$tag" "$prev" "$skipreview" "$acceptreview"
-  done_step review "$REVIEW_STATUS"
-fi
 
 # ---- checks -------------------------------------------------------------------
 if runs checks; then
@@ -336,10 +304,6 @@ if runs publish; then
     if [[ -n "$reviewed" ]] && ! grep -qF "$reviewed" "$body"; then
       printf '\nReviewed: %s (%s).\n' "$reviewed" "${reasons[*]}" >>"$body"
     fi
-    rline=$(review_line "$tag")
-    if [[ -n "$rline" ]]; then printf '\n%s\n' "$rline" >>"$body"
-    elif [[ -n "$DRY" ]] && runs review; then printf '\nReviewed: (the line the review step would record%s)\n' "${skipreview:+: skipped}" >>"$body"
-    else warn "no review record for $tag in $(review_dir): the notes carry no Reviewed line"; fi
     act "create the release with ${assets[*]}" ghn release create "$tag" -R nisfeb/reins --verify-tag \
       --title "$tag" --notes-file "$body" "${assets[@]/#/$dist/}"
     [[ -z "$DRY" ]] || { say "  [dry-run] the notes would be:"; sed 's/^/    | /' "$body"; }

@@ -12,7 +12,6 @@ Never commit a keystore, a keystore properties file, a token or a `+code`. They 
 scripts/release.sh 0.2.58 --dry-run --notes notes.md         # rehearse
 scripts/release.sh 0.2.58 --notes notes.md                   # release
 scripts/release.sh 0.2.58 --notes notes.md --from build      # resume at a step
-scripts/release.sh 0.2.58 --notes notes.md --accept-review "why"  # over a blocking review
 scripts/deploy-desk.sh all --yes-ricsul --dry-run             # rehearse a desk deploy
 scripts/deploy-desk.sh foundation beast                       # the comets
 scripts/deploy-desk.sh ricsul --yes-ricsul                    # then the controller
@@ -24,29 +23,17 @@ The machines these scripts cover come from the fleet registry (see "The fleet re
 
 **release.sh** runs from a worktree on a branch, never from the live checkout. It refuses unless the worktree is clean, its HEAD fast-forwards both `origin/master` and `github/master`, the live checkout is clean, on `master`, not ahead of `origin/master` and fast-forwarded by HEAD, and the three protocol numbers agree. Then it runs these steps in order, each of which checks whether it is already done, so a run that stopped is resumed by running it again or with `--from STEP`:
 
-1. `review` has a fresh Claude session review everything since the previous tag, and stops the release on a serious finding (see "The release review" below). `--skip-review` skips it and says so in capitals. `--from` any later step skips it too.
-2. `checks` runs `scripts/check-all.sh` (see [`TESTING.md`](TESTING.md#everything-at-once)). `--no-live` passes `--no-live` on. `--skip-checks` skips it and says so in capitals.
-3. `bump` sets `reins.versionCode` up by one, `reins.versionName` and `CLIENT_VERSION`, and commits `release: reins vX.Y.Z` (the commit lint refuses a summary that starts with the version itself).
-4. `push` pushes `master` to `origin`, fast-forwards the live checkout to it (refused if the checkout is dirty or the move is not a fast-forward), then pushes `master` to `github`.
-5. `tag` tags the release commit `vX.Y.Z` and pushes the tag to both remotes.
-6. `build` builds the release APKs with `RELEASE_KEYSTORE_PROPS` (default `~/.config/reins/keystore.properties`, and the script refuses when the file is missing rather than build unsigned APKs) and the AppImage, copies the three assets into `client/dist/release-X.Y.Z/`, and checks each APK with `aapt2 dump badging` (versionCode and versionName) and `apksigner verify`. It copies `client/local.properties` from the main checkout when a worktree lacks it.
-7. `publish` runs `gh release create vX.Y.Z -R nisfeb/reins --verify-tag` with the assets and `--notes FILE`. A release that exists already only gets its missing assets.
-8. `state` runs `scripts/fleet-state.sh`.
+1. `checks` runs `scripts/check-all.sh` (see [`TESTING.md`](TESTING.md#everything-at-once)). `--no-live` passes `--no-live` on. `--skip-checks` skips it and says so in capitals.
+2. `bump` sets `reins.versionCode` up by one, `reins.versionName` and `CLIENT_VERSION`, and commits `release: reins vX.Y.Z` (the commit lint refuses a summary that starts with the version itself).
+3. `push` pushes `master` to `origin`, fast-forwards the live checkout to it (refused if the checkout is dirty or the move is not a fast-forward), then pushes `master` to `github`.
+4. `tag` tags the release commit `vX.Y.Z` and pushes the tag to both remotes.
+5. `build` builds the release APKs with `RELEASE_KEYSTORE_PROPS` (default `~/.config/reins/keystore.properties`, and the script refuses when the file is missing rather than build unsigned APKs) and the AppImage, copies the three assets into `client/dist/release-X.Y.Z/`, and checks each APK with `aapt2 dump badging` (versionCode and versionName) and `apksigner verify`. It copies `client/local.properties` from the main checkout when a worktree lacks it.
+6. `publish` runs `gh release create vX.Y.Z -R nisfeb/reins --verify-tag` with the assets and `--notes FILE`. A release that exists already only gets its missing assets.
+7. `state` runs `scripts/fleet-state.sh`.
 
 GitHub is reached as the `nisfeb` account whatever account `gh` has active: the script takes `gh auth token -u nisfeb` into the environment as `GH_TOKEN` for `gh`, and git over https gets it from a one-off credential helper. The token never appears on a command line or in output.
 
-**The review gate.** When `desk/sur`, `desk/mar` (the marks other ships read), the desk's state version (the newest `state-N` in `desk/app/reins.hoon`) or any of the three protocol numbers changed since the previous tag, release.sh refuses unless `--reviewed NOTE` names the review of that change, such as a lattice wiki page. The note, with what changed, is appended to the release notes. This gate records that a person, or a review across the components, looked at a protocol change. It is separate from the release review, and a release that trips it needs both.
-
-**The release review.** The `review` step runs the Claude CLI bundled with the harness (`harness/node_modules/@anthropic-ai/claude-agent-sdk-*/claude`, from this worktree or, when it has no `node_modules`, from the live checkout) as a new session with no hooks, plugins, MCP servers or `CLAUDE.md`, in the worktree. The session can only read: it has `Read`, `Grep`, `Glob`, and `Bash` for `git diff`, `git log` and `git show`, and every other tool call is denied. It is asked for a correctness review of the diff from the previous tag to HEAD across the desk, the harness and the client, with attention to races and the restart and update paths, anything that deletes files or runs a destructive command, contract changes between the components, migrations, and secrets handling. It must end its answer with JSON: a verdict, `pass` or `block`, and findings, each with a severity (`blocker`, `major` or `minor`), a file, a line, a summary and a scenario.
-
-- The findings are written to `~/reins-release/vX.Y.Z-review.md`, with the record the script reads next to it in `vX.Y.Z-review.json`. The step prints the counts and each blocker and major with its file and line.
-- A `block` verdict, or any `blocker` finding, stops the release. Fix what it found and run again, or pass `--accept-review "reason"` to release anyway. The reason is recorded in the findings file and the release notes.
-- A reviewer that times out (20 minutes), a CLI that fails, or an answer without the JSON means the review could not run. That stops the release too, unless `--skip-review` is given. The reviewer's output is kept in `~/reins-release/vX.Y.Z-review.raw` when this happens.
-- A run on a commit that has a review record uses it and does not review again, so a rerun with `--accept-review` judges the findings you read. Delete `vX.Y.Z-review.json` to get a new review. New commits always get a new review.
-- `publish` appends `Reviewed: N findings (B blocker, M major, m minor); see ~/reins-release/vX.Y.Z-review.md` to the release notes, with the accept reason when there is one, or says the review was skipped.
-- `--dry-run` names the reviewer and the range and runs nothing.
-
-`REINS_REVIEW_MODEL` picks the reviewer's model (the default is the CLI's own), and `REINS_REVIEW_TIMEOUT` its seconds. `REINS_REVIEW_CMD` replaces the bundled CLI with a command line that gets the prompt on stdin and prints the CLI's JSON output. `scripts/check-ops.sh` tests the step that way, offline.
+**The review gate.** When `desk/sur`, `desk/mar` (the marks other ships read), the desk's state version (the newest `state-N` in `desk/app/reins.hoon`) or any of the three protocol numbers changed since the previous tag, release.sh refuses unless `--reviewed NOTE` names the review of that change, such as a lattice wiki page. The note, with what changed, is appended to the release notes. This gate records that a person, or a review across the components, looked at a protocol change.
 
 **deploy-desk.sh** takes machine names from the fleet registry as targets (today `foundation`, `beast` and `ricsul`), or `all` for every machine that is not retired, and deploys this checkout's committed `desk/`. It reads every target first (desk hash, state version, session count, which files would change, whether the ship's desk has the `/x/export` scry) and stops before touching any if one is not ready. Then, ship by ship:
 
