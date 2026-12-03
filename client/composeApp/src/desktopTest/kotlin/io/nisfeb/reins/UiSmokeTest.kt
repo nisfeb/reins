@@ -1,5 +1,6 @@
 package io.nisfeb.reins
 
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollAction
@@ -98,8 +99,8 @@ class UiSmokeTest {
         }
         onNodeWithText("reins · fix the build").assertIsDisplayed()
         onNodeWithText("old work").assertIsDisplayed()
-        onNodeWithText("Live").assertIsDisplayed()
-        onNodeWithText("Finished").assertIsDisplayed()
+        onAllNodesWithText("Idle", ignoreCase = true).onFirst().assertIsDisplayed()
+        onNodeWithText("Finished", ignoreCase = true).assertIsDisplayed()
         onNode(hasSetTextAction()).performTextInput("old")
         mainClock.advanceTimeBy(100)
         onNodeWithText("reins · fix the build").assertDoesNotExist()

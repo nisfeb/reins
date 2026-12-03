@@ -59,7 +59,7 @@ class DesignShots {
             project = "personal/reins", account = "", turn = TurnState.Unknown),
         SessionSummary(sid("a7"), "~zod", "claude-code", "/w/talon", "done", 900, title = "Talon login screen polish",
             project = "personal/talon", account = "work", turn = TurnState.Idle),
-        SessionSummary(sid("a8"), "~dux", "claude-code", "/w/calendar", "exited", 45, title = "Calendar v21 tests",
+        SessionSummary(sid("a8"), "~dux", "claude-code", "/w/calendar", "failed", 45, title = "Calendar v21 tests",
             project = "personal/calendar", account = "work"),
     )
     private val byKey = sessions.associateBy { it.sid }
@@ -104,7 +104,7 @@ class DesignShots {
                 onOpenSession = {}, onClearSession = {}, onClearFinished = {}, onRestartSession = {},
                 titleOf = { byKey[it]?.title ?: it.key },
                 projectOf = { byKey[it]?.project },
-                waiting = { byKey[it]?.needsAttention != null },
+                waiting = { it == sid("a1") },
                 working = { byKey[it]?.turn == TurnState.Working },
                 preview = { "Reading harness/src/move-work.ts" },
                 activity = { if (byKey[it]?.turn == TurnState.Working) "Running tests" else null },

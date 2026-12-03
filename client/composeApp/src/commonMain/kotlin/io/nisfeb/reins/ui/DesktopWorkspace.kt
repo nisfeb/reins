@@ -312,6 +312,8 @@ fun DesktopShell(
                         onOpenResult = onOpenResult,
                         searchFocus = searchFocus,
                         onOpenInNewTab = ::openInNewTab,
+                        isOpen = { it in workspace.openSids() },
+                        focused = workspace.tabs.getOrNull(workspace.activeTab)?.focus,
                     )
                 }
             }

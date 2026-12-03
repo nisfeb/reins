@@ -59,11 +59,11 @@ class DesktopShellTest {
         }
         // empty workspace shows the placeholder; the row and its preview show
         onNodeWithText("Pick a session").assertIsDisplayed()
-        onNodeWithText("fix the build").assertIsDisplayed()
+        onNodeWithText("fix the build", substring = true).assertIsDisplayed()
         onNodeWithText("working on it").assertIsDisplayed()
 
         // clicking the row opens the store feed and tiles it into a pane
-        onNodeWithText("fix the build").performClick()
+        onNodeWithText("fix the build", substring = true).performClick()
         assertEquals("0v1.aaaaa", opened?.key)
         // the clock is paused, so the workspace change needs a frame to
         // recompose; Compose 1.11 no longer recomposes on the idle wait alone

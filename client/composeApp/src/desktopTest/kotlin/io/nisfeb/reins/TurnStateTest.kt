@@ -1,5 +1,7 @@
 package io.nisfeb.reins
 
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithText
@@ -102,9 +104,9 @@ class TurnStateTest {
             SessionsList(listOf(summary("0v1", "~dux", turn = TurnState.Idle), summary("0v2", "~dux", turn = TurnState.Working),
                 summary("0v3", "~dux", turn = TurnState.Unknown)), {})
         }
-        onNodeWithText("idle", substring = true).assertIsDisplayed()
-        onNodeWithText("working", substring = true).assertIsDisplayed()
-        onNodeWithText("unknown", substring = true).assertIsDisplayed()
+        // the sidebar groups by turn: a working turn under Working, idle and unknown under Idle
+        onAllNodesWithText("Working", ignoreCase = true).onFirst().assertIsDisplayed()
+        onAllNodesWithText("Idle", ignoreCase = true).onFirst().assertIsDisplayed()
     }
 
     @Test

@@ -1,0 +1,67 @@
+package io.nisfeb.reins.ui.theme
+
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.unit.dp
+import io.nisfeb.reins.reins.StatusTone
+
+/** The corner radii every surface picks from: controls, rows and cards, panels and overlays. */
+object Radii {
+    val sm = RoundedCornerShape(6.dp)
+    val md = RoundedCornerShape(10.dp)
+    val lg = RoundedCornerShape(14.dp)
+    val pill = RoundedCornerShape(50)
+}
+
+/** How things move: Snappy (short springs), Natural (softer), or Off (no motion at all). */
+enum class Motion(val label: String) {
+    Snappy("Snappy"), Natural("Natural"), Off("Off");
+
+    /** The spring a value of type [T] moves by; Off jumps. */
+    fun <T> spec(): FiniteAnimationSpec<T> = when (this) {
+        Snappy -> spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
+        Natural -> spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessLow)
+        Off -> snap()
+    }
+
+    /** A small bounce, for a mark that has just started asking for attention. */
+    fun <T> bounce(): FiniteAnimationSpec<T> = when (this) {
+        Off -> snap()
+        else -> spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium)
+    }
+}
+
+/** Row and header density. */
+enum class RowDensity(val label: String) { Comfortable("Comfortable"), Compact("Compact") }
+
+/** The design settings the whole UI reads. */
+data class Design(val motion: Motion = Motion.Snappy, val density: RowDensity = RowDensity.Comfortable)
+
+val LocalDesign = staticCompositionLocalOf { Design() }
+
+/** The colour of a status [tone]: attention is the accent, error is error, quiet and done are muted. */
+@Composable
+@ReadOnlyComposable
+fun toneColor(tone: StatusTone): Color = with(MaterialTheme.colorScheme) {
+    when (tone) {
+        StatusTone.Attention -> primary
+        StatusTone.Error -> error
+        StatusTone.Working -> tertiary
+        StatusTone.Quiet -> onSurfaceVariant
+        StatusTone.Done -> outline
+    }
+}
+
+/** [color] laid thinly over the surface, for a tinted row or chip. */
+@Composable
+@ReadOnlyComposable
+fun tint(color: Color, alpha: Float = 0.10f): Color = color.copy(alpha = alpha).compositeOver(MaterialTheme.colorScheme.surface)
