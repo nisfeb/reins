@@ -25,6 +25,7 @@ import io.nisfeb.reins.reins.SessionEvent
 import io.nisfeb.reins.reins.OutputContent
 import io.nisfeb.reins.reins.SessionUiState
 import io.nisfeb.reins.ui.SessionScreen
+import io.nisfeb.reins.ui.SessionsList
 import io.nisfeb.reins.ui.DesktopShell
 import io.nisfeb.reins.ui.Keymap
 import io.nisfeb.reins.ui.QuickPicker
@@ -204,6 +205,23 @@ class DesignShots {
                         {}, { _, _ -> }, {}, {}, showBack = false)
                 },
             )
+        }
+    }
+
+    /** The phone list, called as DevicesScreen calls it: no waiting, activity or preview. */
+    @Test
+    fun phoneList() {
+        assumeTrue(out != null)
+        shot("phone-list", 412, 880) { SessionsList(sessions, {}) }
+    }
+
+    @Test
+    fun phoneSession() {
+        assumeTrue(out != null)
+        shot("phone-session", 412, 880) {
+            SessionScreen("personal/reins", SessionUiState(log = log, status = "running",
+                pendingPermission = SessionEvent.PermissionRequest("r1", "Bash", """{"command":"git push origin master"}""")),
+                {}, { _, _ -> }, {}, {}, showBack = true)
         }
     }
 }
