@@ -210,7 +210,7 @@ data class WorkspaceState(val tabs: List<Tab> = emptyList(), val activeTab: Int 
 /** No pane may shrink below this fraction of its split. */
 const val MIN_RATIO = 0.1f
 
-private fun PaneNode.sids(): List<Sid> = when (this) {
+internal fun PaneNode.sids(): List<Sid> = when (this) {
     is Leaf -> listOf(sid)
     is Split -> first.sids() + second.sids()
 }

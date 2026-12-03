@@ -1,6 +1,16 @@
 package io.nisfeb.reins.ui
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import io.nisfeb.reins.reins.StatusTone
+import io.nisfeb.reins.ui.theme.LocalDesign
+import io.nisfeb.reins.ui.theme.Radii
+import io.nisfeb.reins.ui.theme.tint
+import io.nisfeb.reins.ui.theme.toneColor
 import androidx.compose.foundation.background
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -319,7 +329,7 @@ fun DesktopShell(
             }
             Column(Modifier.weight(1f).fillMaxHeight()) {
                 TabStrip(
-                    workspace = workspace, titleOf = titleOf,
+                    workspace = workspace, titleOf = titleOf, waiting = waiting, working = working,
                     splitDir = splitDir, onToggleSplitDir = { splitDir = if (splitDir == SplitDir.Vertical) SplitDir.Horizontal else SplitDir.Vertical },
                     onFocusTab = { update { w -> w.focusTab(it) } },
                     onCloseTab = { update { w -> w.closeTabBy(it, "tab-close") } },
@@ -328,7 +338,7 @@ fun DesktopShell(
                 // the workspace's own window origin, so the ghost can convert the
                 // drag's window coords into this Box's local offset
                 var boxOrigin by remember { mutableStateOf(Offset.Zero) }
-                Box(Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { boxOrigin = it.positionInWindow() }) {
+                Box(Modifier.weight(1f).fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLow).padding(horizontal = 3.dp, vertical = 1.dp).onGloballyPositioned { boxOrigin = it.positionInWindow() }) {
                     val tab = workspace.active
                     val root = tab?.root
                     if (root == null) {
@@ -440,6 +450,8 @@ private fun SidePane(width: Float, onWidth: (Float) -> Unit, content: @Composabl
 private fun TabStrip(
     workspace: WorkspaceState,
     titleOf: (Sid) -> String,
+    waiting: (Sid) -> Boolean,
+    working: (Sid) -> Boolean,
     splitDir: SplitDir,
     onToggleSplitDir: () -> Unit,
     onFocusTab: (Int) -> Unit,
@@ -453,21 +465,40 @@ private fun TabStrip(
     var menuTab by remember { mutableStateOf<Int?>(null) }
     // the last click on a tab label (which tab, when), to tell a double click
     var lastClick by remember { mutableStateOf<Pair<Int, Long>?>(null) }
-    Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
+    val colors = MaterialTheme.colorScheme
+    val motion = LocalDesign.current.motion
+    Surface(color = colors.surfaceContainerLow) {
         Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp),
+            Modifier.fillMaxWidth().height(40.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             workspace.tabs.forEachIndexed { i, tab ->
                 val active = i == workspace.activeTab
                 val label = tab.name ?: tab.focus?.let(titleOf) ?: "New tab"
+                // the tab's badge: the most pressing state among its panes
+                val sids = tab.root?.sids().orEmpty()
+                val asking = sids.count(waiting)
+                val tone = when {
+                    asking > 0 -> StatusTone.Attention
+                    sids.any(working) -> StatusTone.Working
+                    else -> null
+                }
+                val hover = remember { MutableInteractionSource() }
+                val hovered by hover.collectIsHoveredAsState()
+                val bg by animateColorAsState(when {
+                    active -> colors.surface
+                    hovered -> colors.surfaceContainerHigh
+                    else -> colors.surfaceContainerLow
+                }, motion.spec(), label = "tab")
                 Box {
-                    Surface(
-                        color = if (active) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant,
-                        shape = CornerSharp,
+                    Row(
                         // a left click selects; a right click anywhere on the tab (label
                         // included) opens the context menu below
-                        modifier = Modifier.padding(2.dp).clickable { onFocusTab(i) }
+                        Modifier.height(30.dp).clip(Radii.md).background(bg)
+                            .then(if (active) Modifier.border(1.dp, colors.outlineVariant, Radii.md) else Modifier)
+                            .hoverable(hover)
+                            .clickable { onFocusTab(i) }
                             .pointerInput(i) {
                                 awaitPointerEventScope {
                                     while (true) {
@@ -478,32 +509,40 @@ private fun TabStrip(
                                         }
                                     }
                                 }
-                            },
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 8.dp)) {
-                            if (editing == i) {
-                                TabNameField(
-                                    initial = label,
-                                    onCommit = { onRenameTab(i, it); editing = null },
-                                    onCancel = { editing = null },
-                                )
-                            } else {
-                                Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    // a plain click, so selecting is immediate (no double-tap
-                                    // wait). A double click renames; a single click on the
-                                    // tab you are on used to, and text meant for a session
-                                    // went into the tab's name.
-                                    modifier = Modifier.widthIn(max = 160.dp).clickable {
-                                        val now = System.currentTimeMillis()
-                                        val again = lastClick?.let { (t, at) -> t == i && now - at < DOUBLE_CLICK_MS } == true
-                                        lastClick = i to now
-                                        if (again) { lastClick = null; onFocusTab(i); editing = i } else onFocusTab(i)
-                                    }.semantics { contentDescription = "Tab ${i + 1}: $label" })
                             }
-                            TextButton(onClick = { onCloseTab(i) }, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("✕") }
+                            .padding(start = 10.dp, end = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (tone != null) StatusDot(tone, size = 7.dp)
+                        if (editing == i) {
+                            TabNameField(
+                                initial = label,
+                                onCommit = { onRenameTab(i, it); editing = null },
+                                onCancel = { editing = null },
+                            )
+                        } else {
+                            Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (active) colors.onSurface else colors.onSurfaceVariant,
+                                style = MaterialTheme.typography.labelMedium,
+                                // a plain click, so selecting is immediate (no double-tap
+                                // wait). A double click renames; a single click on the
+                                // tab you are on used to, and text meant for a session
+                                // went into the tab's name.
+                                modifier = Modifier.widthIn(max = 180.dp).clickable(
+                                    interactionSource = null, indication = null,
+                                ) {
+                                    val now = System.currentTimeMillis()
+                                    val again = lastClick?.let { (t, at) -> t == i && now - at < DOUBLE_CLICK_MS } == true
+                                    lastClick = i to now
+                                    if (again) { lastClick = null; onFocusTab(i); editing = i } else onFocusTab(i)
+                                }.semantics { contentDescription = "Tab ${i + 1}: $label" })
                         }
+                        // more than one pane asking: say how many
+                        if (asking > 1) Text("$asking", style = MaterialTheme.typography.labelSmall,
+                            color = colors.onPrimary, modifier = Modifier.background(colors.primary, Radii.pill).padding(horizontal = 5.dp))
+                        Box(Modifier.alpha(if (active || hovered) 1f else 0f)) { PaneControl("×", "Close tab") { onCloseTab(i) } }
                     }
                     DropdownMenu(expanded = menuTab == i, onDismissRequest = { menuTab = null }) {
                         DropdownMenuItem(text = { Text("Rename") }, onClick = { onFocusTab(i); editing = i; menuTab = null })
@@ -513,8 +552,9 @@ private fun TabStrip(
             }
             Spacer(Modifier.weight(1f))
             // the next open's tiling direction
-            TextButton(onClick = onToggleSplitDir) {
-                Text(if (splitDir == SplitDir.Vertical) "split →" else "split ↓", style = MaterialTheme.typography.labelMedium)
+            TextButton(onClick = onToggleSplitDir, contentPadding = PaddingValues(horizontal = 10.dp)) {
+                Text(if (splitDir == SplitDir.Vertical) "split →" else "split ↓", style = MaterialTheme.typography.labelMedium,
+                    color = colors.onSurfaceVariant)
             }
         }
     }
@@ -628,6 +668,7 @@ private fun WorkspacePanes(
                 project = projectOf(node.sid),
                 title = title,
                 focused = focused == node.sid,
+                dimmed = focused != null && focused != node.sid && focused in activeSids,
                 waiting = waiting(node.sid),
                 working = working(node.sid),
                 // picked up (this pane is dragging) / drop target under the cursor
@@ -761,9 +802,11 @@ fun paneSignalLabel(s: PaneSignal): String = when (s) {
 }
 
 /**
- * A single session pane: a header over its content, with a focus/waiting
- * border. The header leads with the [project] (prominent), the generated
- * [title] under it, then split-right, split-down and close controls.
+ * A single session pane: a rounded card with a slim header over its content.
+ * The header leads with a status mark, then the [project] and the generated
+ * [title], and its split and close controls show on hover or focus. The
+ * focused pane carries an accent edge along its top; the others are [dimmed].
+ * A pane waiting on you is outlined in the accent whether focused or not.
  */
 @Composable
 private fun PaneFrame(
@@ -771,8 +814,10 @@ private fun PaneFrame(
     title: String,
     focused: Boolean,
     waiting: Boolean,
-    /** Its session has a turn in flight: a breathing border, as on its row in the session list. */
+    /** Its session has a turn in flight: a spinner in the header, as on its row in the session list. */
     working: Boolean = false,
+    /** Another pane in this tab has focus: lay a faint scrim over this one. */
+    dimmed: Boolean = false,
     /** This pane is the one being dragged: fade it so it reads as "picked up". */
     dragging: Boolean = false,
     /** A live drag would drop here: draw the primary border + tinted scrim. */
@@ -790,28 +835,47 @@ private fun PaneFrame(
     onDragCancel: () -> Unit = {},
     content: @Composable () -> Unit,
 ) {
-    // the session list's own language, so a glance at the panes answers what
-    // a look at the list would: waiting on you is a solid accent border,
-    // working a breathing one, else the quiet focus outline
+    val colors = MaterialTheme.colorScheme
+    val motion = LocalDesign.current.motion
     val state = paneSignal(dropTarget, waiting, working)
-    val pulse = if (state == PaneSignal.Working) {
-        val t = rememberInfiniteTransition(label = "working")
-        t.animateFloat(0.25f, 1f, infiniteRepeatable(tween(1000), RepeatMode.Reverse), label = "pulse").value
-    } else 1f
-    val border = when (state) {
-        PaneSignal.Drop, PaneSignal.Waiting -> MaterialTheme.colorScheme.primary
-        PaneSignal.Working -> MaterialTheme.colorScheme.primary.copy(alpha = pulse)
-        PaneSignal.Quiet -> if (focused) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant
+    val tone = when (state) {
+        PaneSignal.Drop, PaneSignal.Waiting -> StatusTone.Attention
+        PaneSignal.Working -> StatusTone.Working
+        PaneSignal.Quiet -> StatusTone.Quiet
     }
-    Column(Modifier.fillMaxSize().padding(2.dp)
+    val border by animateColorAsState(when (state) {
+        PaneSignal.Drop, PaneSignal.Waiting -> colors.primary
+        else -> if (focused) colors.outline else colors.outlineVariant
+    }, motion.spec(), label = "paneBorder")
+    val scrim by animateFloatAsState(if (dimmed && !dropTarget) 0.4f else 0f, motion.spec(), label = "paneDim")
+    val hover = remember { MutableInteractionSource() }
+    val hovered by hover.collectIsHoveredAsState()
+    val controls by animateFloatAsState(if (hovered || focused) 1f else 0f, motion.spec(), label = "paneControls")
+    val scrimColor = colors.background
+    val accent = colors.primary
+    Column(Modifier.fillMaxSize().padding(3.dp)
         .alpha(if (dragging) 0.4f else 1f)
-        .border((if (state == PaneSignal.Quiet) 1 else 2).dp, border)
+        .clip(Radii.lg)
+        .background(colors.background)
+        .border(if (state == PaneSignal.Quiet) 1.dp else 1.5.dp, border, Radii.lg)
+        .hoverable(hover)
         .semantics { stateDescription = paneSignalLabel(state) }
         .onGloballyPositioned { onBounds(it.boundsInWindow()) }) {
         Row(
-            Modifier.fillMaxWidth().clickable(onClick = onFocus).padding(horizontal = 8.dp, vertical = 2.dp),
+            Modifier.fillMaxWidth().height(38.dp)
+                .background(when {
+                    state == PaneSignal.Waiting -> tint(colors.primary, 0.08f)
+                    focused -> colors.surfaceContainer
+                    else -> colors.surfaceContainerLow
+                })
+                .drawBehind {
+                    // the focused pane's accent edge, under the card's rounded top
+                    if (focused) drawRect(accent, topLeft = Offset(0f, 0f),
+                        size = androidx.compose.ui.geometry.Size(size.width, 3.dp.toPx()))
+                }
+                .clickable(onClick = onFocus).padding(start = 6.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             // drag this grip onto another pane to swap their sessions
             var gripOrigin by remember { mutableStateOf(Offset.Zero) }
@@ -820,7 +884,7 @@ private fun PaneFrame(
             val move by rememberUpdatedState(onDragMove)
             val drop by rememberUpdatedState(onDrop)
             val cancel by rememberUpdatedState(onDragCancel)
-            Text("⠿", color = MaterialTheme.colorScheme.outline, style = MaterialTheme.typography.labelLarge,
+            Text("⠿", color = colors.outline.copy(alpha = 0.4f + 0.6f * controls), style = MaterialTheme.typography.labelLarge,
                 modifier = Modifier
                     .onGloballyPositioned { gripOrigin = it.positionInWindow() }
                     .pointerInput(Unit) {
@@ -832,36 +896,46 @@ private fun PaneFrame(
                             onDragCancel = { cancel() },
                         )
                     })
-            Column(Modifier.weight(1f)) {
-                // project prominent; the generated title is the secondary line
+            StatusDot(tone)
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                // project leads; the generated title follows, muted
                 Text(project ?: title, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary,
-                    style = MaterialTheme.typography.labelLarge)
-                if (project != null) Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (focused) colors.onSurface else colors.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f, fill = false))
+                if (project != null) Text("  $title", maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.weight(1f, fill = false))
             }
-            // the border's meaning in a word, for when colour alone is not enough
+            // the status in a word, for when colour alone is not enough
             paneSignalLabel(state).takeIf { it.isNotEmpty() }?.let { word ->
-                Text("● $word", maxLines = 1, color = MaterialTheme.colorScheme.primary.copy(alpha = pulse),
-                    style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 6.dp))
+                Text(word, maxLines = 1, color = toneColor(tone), style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.background(tint(toneColor(tone), 0.12f), Radii.pill).padding(horizontal = 8.dp, vertical = 2.dp))
             }
-            IconTooltip("Split right") {
-                TextButton(onClick = { onSplit(SplitDir.Vertical) }, contentPadding = PaddingValues(horizontal = 6.dp),
-                    modifier = Modifier.semantics { contentDescription = "Split right" }) { Text("⊞") }
-            }
-            IconTooltip("Split down") {
-                TextButton(onClick = { onSplit(SplitDir.Horizontal) }, contentPadding = PaddingValues(horizontal = 6.dp),
-                    modifier = Modifier.semantics { contentDescription = "Split down" }) { Text("⊟") }
-            }
-            IconTooltip("Close pane") {
-                TextButton(onClick = onClose, contentPadding = PaddingValues(horizontal = 6.dp),
-                    modifier = Modifier.semantics { contentDescription = "Close pane" }) { Text("✕") }
+            Row(Modifier.alpha(controls)) {
+                PaneControl("⊞", "Split right") { onSplit(SplitDir.Vertical) }
+                PaneControl("⊟", "Split down") { onSplit(SplitDir.Horizontal) }
+                PaneControl("×", "Close pane", onClose)
             }
         }
-        Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().drawWithContent {
+            drawContent()
+            // unfocused panes recede; the drop target lights up
+            if (scrim > 0f) drawRect(scrimColor.copy(alpha = scrim))
+            if (dropTarget) drawRect(accent.copy(alpha = 0.12f))
+        }) {
             content()
-            // a faint primary scrim over the content marks the live drop target
-            if (dropTarget) Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)))
         }
+    }
+}
+
+/** A small square header control: a glyph, named by [label] for screen readers and its tooltip. */
+@Composable
+private fun PaneControl(glyph: String, label: String, onClick: () -> Unit) {
+    IconTooltip(label) {
+        Box(
+            Modifier.size(26.dp).clip(Radii.sm).clickable(onClick = onClick).semantics { contentDescription = label },
+            contentAlignment = Alignment.Center,
+        ) { Text(glyph, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.titleSmall) }
     }
 }
