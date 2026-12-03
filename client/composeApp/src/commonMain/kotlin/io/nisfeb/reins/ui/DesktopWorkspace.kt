@@ -256,15 +256,10 @@ fun DesktopShell(
     // Ctrl/Cmd + 1..9 stays a fixed family that focuses the Nth pane. Moving
     // focus to a pane also puts the cursor in its composer (the caller follows
     // [WorkspaceState.focused]). Plain keys fall through to that composer.
-    fun onShellKey(ev: KeyEvent): Boolean {
-        if (ev.type != KeyEventType.KeyDown) return false
-        // the fixed pane-number family, never rebindable
-        val ctrlOnly = (ev.isCtrlPressed || ev.isMetaPressed) && !ev.isAltPressed && !ev.isShiftPressed
-        if (ctrlOnly) {
-            val n = PANE_NUMBER_KEYS.indexOf(ev.key)
-            if (n >= 0) { workspace.activeSids().getOrNull(n)?.let { update { w -> w.focus(it) } }; return true }
-        }
-        when (keymap.match(ev)) {
+    // which quick picker is open over the shell, or null
+    var picker by remember { mutableStateOf<KeyCommand?>(null) }
+    fun run(cmd: KeyCommand) {
+        when (cmd) {
             KeyCommand.NewSession -> onNewSession()
             KeyCommand.NewProject -> onNewProject()
             KeyCommand.NewTab -> update { w -> w.newTabBy("keyboard") }
@@ -283,11 +278,24 @@ fun DesktopShell(
             KeyCommand.OpenSearch -> runCatching { searchFocus.requestFocus() }
             KeyCommand.StopTurn -> workspace.focused?.let(onStopSession)
             KeyCommand.ToggleSessions -> onTogglePane()
-            null -> return false
+            // the same chord again closes it
+            KeyCommand.SessionPicker, KeyCommand.CommandPalette -> picker = if (picker == cmd) null else cmd
         }
+    }
+    fun onShellKey(ev: KeyEvent): Boolean {
+        if (ev.type != KeyEventType.KeyDown) return false
+        // the fixed pane-number family, never rebindable
+        val ctrlOnly = (ev.isCtrlPressed || ev.isMetaPressed) && !ev.isAltPressed && !ev.isShiftPressed
+        if (ctrlOnly) {
+            val n = PANE_NUMBER_KEYS.indexOf(ev.key)
+            if (n >= 0) { workspace.activeSids().getOrNull(n)?.let { update { w -> w.focus(it) } }; return true }
+        }
+        val cmd = keymap.match(ev) ?: return false
+        run(cmd)
         return true
     }
-    Column(Modifier.fillMaxSize().onPreviewKeyEvent(::onShellKey)) {
+    Box(Modifier.fillMaxSize().onPreviewKeyEvent(::onShellKey)) {
+    Column(Modifier.fillMaxSize()) {
         // refused/failed actions, dismissable (nothing showed them on desktop before)
         if (problem != null) ErrorBanner(problem, onClose = onClearProblem)
         Row(Modifier.fillMaxSize()) {
@@ -389,13 +397,13 @@ fun DesktopShell(
                             val density = LocalDensity.current
                             val local = drag.at - boxOrigin
                             Surface(
-                                shape = CornerSharp,
+                                shape = Radii.md,
                                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.6f),
                                 tonalElevation = 6.dp,
                                 shadowElevation = 6.dp,
                                 modifier = Modifier
                                     .offset { with(density) { IntOffset((local.x + 8.dp.toPx()).toInt(), (local.y + 8.dp.toPx()).toInt()) } }
-                                    .border(1.dp, MaterialTheme.colorScheme.primary, CornerSharp),
+                                    .border(1.dp, MaterialTheme.colorScheme.primary, Radii.md),
                             ) {
                                 Text(drag.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                     color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelMedium,
@@ -406,6 +414,23 @@ fun DesktopShell(
                 }
             }
         }
+    }
+    when (picker) {
+        KeyCommand.SessionPicker -> QuickPicker(
+            placeholder = "Switch to a session",
+            items = remember(listSessions, workspace) { sessionPicks(listSessions, waiting, activity, preview, workspace.openSids(),
+                onOpen = { s, newTab -> if (newTab) openInNewTab(s) else openInto(s) }) },
+            onDismiss = { picker = null },
+            empty = "No session matches",
+        )
+        KeyCommand.CommandPalette -> QuickPicker(
+            placeholder = "Run a command",
+            items = remember(keymap) { commandPicks(keymap, ::run, onOpenOverlay) },
+            onDismiss = { picker = null },
+            empty = "No command matches",
+        )
+        else -> {}
+    }
     }
 }
 

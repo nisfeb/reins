@@ -30,6 +30,8 @@ enum class KeyCommand(val label: String) {
     OpenSearch("Open search"),
     StopTurn("Stop turn / interrupt"),
     ToggleSessions("Show / hide the session list"),
+    SessionPicker("Switch session"),
+    CommandPalette("Command palette"),
 }
 
 /**
@@ -134,6 +136,8 @@ data class Keymap(val bindings: Map<KeyCommand, KeyChord>) {
             KeyCommand.OpenSearch to KeyChord(Key.F, ctrl = true),
             KeyCommand.StopTurn to KeyChord(Key.Period, ctrl = true),
             KeyCommand.ToggleSessions to KeyChord(Key.B, ctrl = true),
+            KeyCommand.SessionPicker to KeyChord(Key.K, ctrl = true),
+            KeyCommand.CommandPalette to KeyChord(Key.P, ctrl = true, shift = true),
         )
 
         fun defaults(): Keymap = Keymap(DEFAULTS)

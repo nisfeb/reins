@@ -22,6 +22,10 @@ import io.nisfeb.reins.reins.SessionSummary
 import io.nisfeb.reins.reins.Sid
 import io.nisfeb.reins.reins.TurnState
 import io.nisfeb.reins.ui.DesktopShell
+import io.nisfeb.reins.ui.Keymap
+import io.nisfeb.reins.ui.QuickPicker
+import io.nisfeb.reins.ui.commandPicks
+import io.nisfeb.reins.ui.sessionPicks
 import io.nisfeb.reins.ui.SplitDir
 import io.nisfeb.reins.ui.WorkspaceState
 import io.nisfeb.reins.ui.theme.ReinsTheme
@@ -92,27 +96,56 @@ class DesignShots {
         }
     }
 
+    @Composable
+    private fun shellContent() {
+        DesktopShell(
+            workspace = workspace, onWorkspace = {},
+            paneOpen = true, onTogglePane = {},
+            sidePaneWidth = 300f, onSidePaneWidth = {},
+            listSessions = sessions,
+            onOpenSession = {}, onClearSession = {}, onClearFinished = {}, onRestartSession = {},
+            titleOf = { byKey[it]?.title ?: it.key },
+            projectOf = { byKey[it]?.project },
+            waiting = waiting,
+            working = { byKey[it]?.turn == TurnState.Working },
+            preview = { "Reading harness/src/move-work.ts" },
+            activity = activity,
+            problem = null, onClearProblem = {},
+            search = { emptyList() }, onOpenResult = {},
+            onOpenOverlay = {}, onLogout = {},
+            pane = { fakePane(it) },
+        )
+    }
+
+    private val waiting = { s: Sid -> s == sid("a1") }
+    private val activity = { s: Sid -> if (byKey[s]?.turn == TurnState.Working) "Running tests" else null }
+
     @Test
     fun shell() {
         assumeTrue(out != null)
-        shot("shell") {
-            DesktopShell(
-                workspace = workspace, onWorkspace = {},
-                paneOpen = true, onTogglePane = {},
-                sidePaneWidth = 300f, onSidePaneWidth = {},
-                listSessions = sessions,
-                onOpenSession = {}, onClearSession = {}, onClearFinished = {}, onRestartSession = {},
-                titleOf = { byKey[it]?.title ?: it.key },
-                projectOf = { byKey[it]?.project },
-                waiting = { it == sid("a1") },
-                working = { byKey[it]?.turn == TurnState.Working },
-                preview = { "Reading harness/src/move-work.ts" },
-                activity = { if (byKey[it]?.turn == TurnState.Working) "Running tests" else null },
-                problem = null, onClearProblem = {},
-                search = { emptyList() }, onOpenResult = {},
-                onOpenOverlay = {}, onLogout = {},
-                pane = { fakePane(it) },
-            )
+        shot("shell") { shellContent() }
+    }
+
+    @Test
+    fun picker() {
+        assumeTrue(out != null)
+        shot("picker") {
+            Box(Modifier.fillMaxSize()) {
+                shellContent()
+                QuickPicker("Switch to a session",
+                    sessionPicks(sessions, waiting, activity, { null }, workspace.openSids()) { _, _ -> }, onDismiss = {})
+            }
+        }
+    }
+
+    @Test
+    fun palette() {
+        assumeTrue(out != null)
+        shot("palette") {
+            Box(Modifier.fillMaxSize()) {
+                shellContent()
+                QuickPicker("Run a command", commandPicks(Keymap.defaults(), {}, {}), onDismiss = {})
+            }
         }
     }
 }
