@@ -152,15 +152,17 @@ const val QUIET_GRACE_MS = 2 * 60_000L
 private data class Notice(val sid: Sid, val cue: Cue, val text: String)
 
 /**
- * Hands-free, the conversation itself. A session opened briefs itself,
- * then the microphone opens; a message heard (read back first when
+ * Hands-free, the conversation itself. Nothing is read unasked: opening
+ * a session says nothing, and a tap on the headset (or the microphone)
+ * starts the conversation there. A message heard (read back first when
  * [VoicePrefs.confirmBeforeSend]) is sent, the turn's replies read as
  * they come (a long one cut short, the rest on "more"), a permission
  * asked aloud, and when the turn ends a tone plays and the microphone
  * opens again. Silence ends it. A tap on the headset stops what is being
  * said and ends the conversation, finishes what is being heard, or
  * otherwise starts listening. Other sessions that come to need the user
- * or finish a turn are announced.
+ * or finish a turn get a tone; their names are said the next time the
+ * microphone opens.
  *
  * At night ([night]: the screen off and Do Not Disturb on) it says nothing
  * the user did not just ask for: announcements wait for the next time
@@ -216,12 +218,16 @@ class VoiceLoop(
 
     // -- what the screens and the headset say
 
-    /** The user opened [sid]: brief it and listen. Nothing when hands-free opened it itself. */
+    /**
+     * The user opened [sid]: hands-free is there, quietly. Nothing is read
+     * and nothing listens until the user taps; what is looked at is not
+     * read aloud.
+     */
     fun enter(sid: Sid) {
         if (!enabled || _at.value == sid) return
         HeadsetLog.add("hands-free: in ${desk.title(sid)}")
+        if (_at.value != null) quiet()
         _at.value = sid
-        launch("brief") { converse(sid, brief = true) }
     }
 
     /** The screen for [sid] closed: back on the list, quiet. */
@@ -658,17 +664,13 @@ class VoiceLoop(
         notices.removeAll { it.sid == n.sid }
         notices.addLast(n)
         lastNoticed = n.sid
-        // nothing under way: say it now; else it waits for the next time the microphone opens.
-        // At night it waits too.
+        // only a tone now, nothing read unasked: the words wait for the
+        // next time the user talks to hands-free. At night not even the tone.
         if (night()) { HeadsetLog.add("hands-free: quiet, the notice waits"); return }
-        if (job == null && !speech.speaking.value && !dictation.state.value.active) launch("notice") { deliverNotices() }
+        if (!speech.speaking.value && !dictation.state.value.active) speech.cue(n.cue)
     }
 
     private suspend fun deliverNotices() {
-        while (notices.isNotEmpty()) {
-            val n = notices.removeFirst()
-            speech.cue(n.cue)
-            say(n.text)
-        }
+        while (notices.isNotEmpty()) say(notices.removeFirst().text)
     }
 }

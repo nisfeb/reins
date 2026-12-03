@@ -130,15 +130,19 @@ class VoiceLoopTest {
     }
 
     @Test
-    fun openingBriefsThenAConversationRunsUntilSilence() = runTest {
+    fun openingSaysNothingAndATapStartsAConversationThatRunsUntilSilence() = runTest {
         history()
         val loop = loop()
         loop.enter(a)
+        settle(5_000)
+        assertTrue(speech.said.isEmpty(), "what is looked at is not read")
+        assertEquals(0, dictation.starts, "and nothing listens unasked")
+        desk.arrive(a, said("Something new."))
+        settle(5_000)
+        assertTrue(speech.said.isEmpty(), "nor what arrives while it is looked at")
+        loop.tap()
         settle()
-        assertEquals(listOf("reins. Waiting for your next message."), speech.said, "a reply to a typed message is not read")
-        assertEquals(0, dictation.starts, "not while the briefing is said")
-        speech.done()
-        settle()
+        assertTrue(speech.said.isEmpty(), "a tap listens at once, with no briefing")
         assertEquals(1, dictation.starts)
         dictation.hearing("Run the")
         assertEquals("Run the", loop.heard.value, "what is heard shows as it comes")
@@ -166,10 +170,10 @@ class VoiceLoopTest {
     }
 
     @Test
-    fun typingQuietsItAndOnlyADictatedTurnIsBriefedAgain() = runTest {
+    fun typingQuietsItAndOnlyADictatedTurnIsRead() = runTest {
         history()
         val loop = loop()
-        loop.enter(a)
+        loop.enter(a); loop.tap()
         settle(); speech.done(); settle()
         assertEquals(1, dictation.starts)
         loop.typed(a)
@@ -187,31 +191,31 @@ class VoiceLoopTest {
         desk.arrive(a, asked("Spoken ask."), said("Spoken reply."), turnEnd)
         settle(); speech.done(); settle()
         assertEquals("Spoken reply.", speech.said.last())
+        val said = speech.said.size
         loop.leave(a); settle()
-        loop.enter(a); settle()
-        assertEquals("reins. Waiting for your next message. Last said: Spoken reply.", speech.said.last())
-        loop.leave(a)
-        loop.typed(a, sent = true)
-        desk.arrive(a, asked("typed again"), said("Another."), turnEnd)
-        loop.enter(a); settle()
-        assertEquals("reins. Waiting for your next message.", speech.said.last(), "a later typed turn drops it again")
+        loop.enter(a); settle(5_000)
+        assertEquals(said, speech.said.size, "coming back reads nothing")
     }
 
     @Test
     fun aTapWhileReadingStopsItAndNothingListens() = runTest {
         history()
         val loop = loop()
-        loop.enter(a)
+        loop.enter(a); loop.tap()
+        settle()
+        dictation.finish("Explain it.")
+        settle()
+        desk.arrive(a, asked("Explain it."), said("A long answer."))
         settle()
         assertTrue(speech.speaking.value)
         loop.tap()
         settle(5_000)
         assertFalse(speech.speaking.value)
-        assertEquals(0, dictation.starts, "a stopped briefing does not listen")
+        assertEquals(1, dictation.starts, "a stopped reading does not listen")
         assertFalse(loop.running.value)
         loop.tap()
         settle()
-        assertEquals(1, dictation.starts, "a tap with nothing going on listens")
+        assertEquals(2, dictation.starts, "a tap with nothing going on listens")
         loop.tap()
         assertEquals(DictationState.Working, dictation.state.value, "a tap while listening finishes the dictation")
     }
@@ -222,18 +226,15 @@ class VoiceLoopTest {
             SessionUiState(log = listOf(0L to asked("clean up")), status = "running",
                 pendingPermission = SessionEvent.PermissionRequest("r1", "Bash", """{"command":"rm -r build"}"""))
         }
-        loop().enter(a)
+        loop().run { enter(a); tap() }
         settle()
-        assertEquals("reins. Waiting on you.", speech.said.single())
-        speech.done()
-        settle()
-        assertEquals(Cue.NeedsYou, speech.cues.last())
-        assertTrue("rm -r build" in speech.said[1] && speech.said[1].endsWith("Say allow or deny."), speech.said[1])
+        assertEquals(Cue.NeedsYou, speech.cues.last(), "asked only once tapped")
+        assertTrue("rm -r build" in speech.said[0] && speech.said[0].endsWith("Say allow or deny."), speech.said[0])
         speech.done()
         settle()
         dictation.finish("hmm")
         settle()
-        assertTrue(speech.said[2].startsWith("I didn't catch that."), "asked once more")
+        assertTrue(speech.said[1].startsWith("I didn't catch that."), "asked once more")
         speech.done()
         settle()
         dictation.finish("Allow.")
@@ -249,7 +250,7 @@ class VoiceLoopTest {
                 pendingPermission = SessionEvent.PermissionRequest("r1", "Bash", """{"command":"ls"}"""))
         }
         val loop = loop()
-        loop.enter(a)
+        loop.enter(a); loop.tap()
         settle(); speech.done(); settle()   // the briefing, then the question
         repeat(2) {
             speech.done(); settle()
@@ -267,7 +268,7 @@ class VoiceLoopTest {
     fun aMessageIsReadBackAndSentOnlyOnSend() = runTest {
         history()
         prefs.confirmBeforeSend = true
-        loop().enter(a)
+        loop().run { enter(a); tap() }
         settle(); speech.done(); settle()
         dictation.finish("Fix it")
         settle()
@@ -287,7 +288,7 @@ class VoiceLoopTest {
     fun aCancelledMessageIsNotSentAndTheMicrophoneOpensAgain() = runTest {
         history()
         prefs.confirmBeforeSend = true
-        loop().enter(a)
+        loop().run { enter(a); tap() }
         settle(); speech.done(); settle()
         dictation.finish("Delete everything")
         settle(); speech.done(); settle()
@@ -302,7 +303,7 @@ class VoiceLoopTest {
     @Test
     fun aLongReplyIsReadInPartAndTheRestOnMore() = runTest {
         history()
-        loop().enter(a)
+        loop().run { enter(a); tap() }
         settle(); speech.done(); settle()
         dictation.finish("Explain it.")
         settle()
@@ -323,7 +324,7 @@ class VoiceLoopTest {
     @Test
     fun slowerSlowsTheVoiceAndListensAgain() = runTest {
         history()
-        loop().enter(a)
+        loop().run { enter(a); tap() }
         settle(); speech.done(); settle()
         dictation.finish("Slower.")
         settle()
@@ -337,7 +338,7 @@ class VoiceLoopTest {
     @Test
     fun readThatAgainRepeatsTheLastReply() = runTest {
         history()
-        loop().enter(a)
+        loop().run { enter(a); tap() }
         settle(); speech.done(); settle()
         dictation.finish("read that again")
         settle()
@@ -350,7 +351,7 @@ class VoiceLoopTest {
         val b = summary("b", "lattice", active = 5).also { desk.summary(it) }.sid
         desk.update(b) { SessionUiState(log = listOf(0L to said("Ready.")), status = "running") }
         val loop = loop()
-        loop.enter(a)
+        loop.enter(a); loop.tap()
         settle(); speech.done(); settle()
         dictation.finish("Sessions.")
         settle()
@@ -371,21 +372,22 @@ class VoiceLoopTest {
         val b = summary("b", "lattice", turn = TurnState.Working).also { desk.summary(it) }
         desk.update(b.sid) { SessionUiState(log = listOf(0L to said("Done.")), status = "running") }
         val loop = loop()
-        loop.enter(a)
+        loop.enter(a); loop.tap()
         settle(); speech.done(); settle()
         dictation.silence()
         settle(5_000)
+        val said = speech.said.size
         desk.summary(b.copy(turn = TurnState.Idle))
         settle()
-        assertEquals("lattice finished.", speech.said.last())
-        assertEquals(Cue.Done, speech.cues.last())
-        speech.done(); settle()
+        assertEquals(Cue.Done, speech.cues.last(), "a tone")
         desk.summary(b.copy(turn = TurnState.Idle, needsAttention = "pick a branch"))
         settle()
-        assertEquals("lattice needs you.", speech.said.last())
-        speech.done(); settle()
+        assertEquals(Cue.NeedsYou, speech.cues.last())
+        assertEquals(said, speech.said.size, "but nothing said unasked")
         loop.tap()
         settle()
+        assertEquals("lattice needs you.", speech.said.last(), "said when the user next talks")
+        speech.done(); settle()
         dictation.finish("next session")
         settle()
         assertEquals(listOf(b.sid), desk.opened)
@@ -398,7 +400,7 @@ class VoiceLoopTest {
         val b = summary("b", "lattice", turn = TurnState.Working).also { desk.summary(it) }
         desk.update(b.sid) { SessionUiState(log = listOf(0L to said("Done.")), status = "running") }
         val loop = loop()
-        loop.enter(a)
+        loop.enter(a); loop.tap()
         settle(); speech.done(); settle()
         dictation.silence()
         settle(5_000)
@@ -420,7 +422,7 @@ class VoiceLoopTest {
     fun atNightALongTurnEndsWithoutASoundAndWaitsForAgain() = runTest {
         history()
         val loop = loop()
-        loop.enter(a)
+        loop.enter(a); loop.tap()
         settle(); speech.done(); settle()
         dictation.finish("Run the overnight job.")
         settle()
@@ -445,7 +447,7 @@ class VoiceLoopTest {
     fun atNightAReplyJustAskedForIsStillRead() = runTest {
         history()
         val loop = loop()
-        loop.enter(a)
+        loop.enter(a); loop.tap()
         settle(); speech.done(); settle()
         night = true
         dictation.finish("What time is it?")
@@ -460,7 +462,7 @@ class VoiceLoopTest {
         history()
         desk.summary(summary("a", "reins", turn = TurnState.Working))
         val loop = loop()
-        loop.enter(a)
+        loop.enter(a); loop.tap()
         settle(); speech.done(); settle()
         dictation.silence()
         settle(5_000)
@@ -474,15 +476,17 @@ class VoiceLoopTest {
     fun offStopsEverything() = runTest {
         history()
         val loop = loop()
-        loop.enter(a)
+        loop.enter(a); loop.tap()
         settle()
+        assertEquals(1, dictation.starts)
         loop.enabled = false
         settle(5_000)
         assertFalse(speech.speaking.value)
-        assertEquals(0, dictation.starts)
+        assertEquals(DictationState.Idle, dictation.state.value)
+        assertFalse(loop.running.value)
         loop.tap()
         settle()
-        assertEquals(0, dictation.starts, "a tap does nothing with hands-free off")
+        assertEquals(1, dictation.starts, "a tap does nothing with hands-free off")
     }
 
     // pure parts
@@ -550,7 +554,7 @@ class VoiceLoopTest {
         prefs.confirmBeforeSend = true
         val lens = Lens { Result.success(jpeg()) }
         val loop = lookLoop(lens)
-        loop.enter(a)
+        loop.enter(a); loop.tap()
         settle(); speech.done(); settle()
         dictation.finish("Look, what plant is this?")
         settle(); speech.done(); settle()
@@ -566,7 +570,7 @@ class VoiceLoopTest {
         history()
         val lens = Lens { Result.failure(IllegalStateException("the glasses didn't connect")) }
         val loop = lookLoop(lens)
-        loop.enter(a)
+        loop.enter(a); loop.tap()
         settle(); speech.done(); settle()
         dictation.finish("take a picture")
         settle(); speech.done(); settle()
@@ -580,7 +584,7 @@ class VoiceLoopTest {
     fun aLookWithNoGlassesSaysSo() = runTest {
         history()
         val loop = lookLoop(Lens(available = false) { error("not asked") })
-        loop.enter(a)
+        loop.enter(a); loop.tap()
         settle(); speech.done(); settle()
         dictation.finish("look")
         settle()
@@ -624,7 +628,7 @@ class VoiceLoopTest {
         prefs.confirmBeforeSend = true   // a review is a command: never read back
         history()
         val loop = loop()
-        loop.enter(a)
+        loop.enter(a); loop.tap()
         settle(); speech.done(); settle()
         dictation.finish("Have Neon review PR 12")
         settle()
@@ -661,7 +665,7 @@ class VoiceLoopTest {
     fun anOlderHarnessThatTakesNoReviewIsNotWaitedOn() = runTest {
         history()
         val loop = loop()
-        loop.enter(a)
+        loop.enter(a); loop.tap()
         settle(); speech.done(); settle()
         dictation.finish("review this")
         settle()
@@ -679,7 +683,7 @@ class VoiceLoopTest {
         desk.summary(summary("a", "reins").copy(agentId = "shell"))
         history()
         val loop = loop()
-        loop.enter(a)
+        loop.enter(a); loop.tap()
         settle(); speech.done(); settle()
         dictation.finish("review this")
         settle()
