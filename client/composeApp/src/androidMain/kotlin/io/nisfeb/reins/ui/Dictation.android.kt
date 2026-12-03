@@ -23,6 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
 
 /**
  * The system SpeechRecognizer, one per dictation and destroyed after
@@ -55,6 +56,8 @@ private class AndroidDictation(
     private var routed = false
     private var starts = 0   // which start a delayed begin belongs to
     private var firstStage = 0   // the first recognizer that worked, tried first next time
+    // other audio paused from the start of each dictation to its end
+    init { VoiceFocus.follow(context, state.map { it.active }) }
 
     private fun onMain(block: () -> Unit) {
         if (Looper.myLooper() == Looper.getMainLooper()) block() else main.post(block)
@@ -81,6 +84,8 @@ private class AndroidDictation(
 
     // the headset route first where hands-free wants it, and a moment for its link to come up
     private fun begin(onPartial: (String) -> Unit, onFinal: (String) -> Unit, stage: Int = firstStage) {
+        // active at once, so the music pauses before the headset's link goes to call mode
+        _state.value = DictationState.Starting
         if (stage >= STAGE_PROMPT) { unroute(); listen(onPartial, onFinal, stage); return }
         if (!routeToHeadset()) { listen(onPartial, onFinal, stage); return }
         val mine = ++starts

@@ -222,21 +222,27 @@ actual fun rememberQuietNow(): () -> Boolean {
 }
 
 /**
- * Other audio (music, a podcast) paused while reins speaks, and let go on
- * when it stops: the read-back plays as media over it, never by turning
- * the headset to call mode.
+ * Other audio (music, a podcast) paused while reins listens or speaks,
+ * and resumed when it is done: one thing in the ears at a time. Each
+ * dictation and each reading holds the focus; it is let go a moment
+ * after the last one ends, so a reading that runs straight into a
+ * dictation (hands-free) does not let the music back in between.
  */
 internal object VoiceFocus {
-    private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main)
+    private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate)
     private var held = 0
     private var request: android.media.AudioFocusRequest? = null
+    private var letting: kotlinx.coroutines.Job? = null
 
-    /** Hold the focus whenever [speaking] is true. */
-    fun follow(context: Context, speaking: kotlinx.coroutines.flow.StateFlow<Boolean>) {
+    /** How long the focus outlives its last holder. */
+    private const val GRACE_MS = 700L
+
+    /** Hold the focus whenever [busy] is true. */
+    fun follow(context: Context, busy: kotlinx.coroutines.flow.Flow<Boolean>) {
         val a = context.applicationContext.getSystemService(android.media.AudioManager::class.java) ?: return
         scope.launch {
             var on = false
-            speaking.collect { now ->
+            busy.collect { now ->
                 if (now == on) return@collect
                 on = now
                 if (now) take(a) else give(a)
@@ -244,19 +250,32 @@ internal object VoiceFocus {
         }
     }
 
+    // main thread
     private fun take(a: android.media.AudioManager) {
-        if (held++ > 0) return
-        val r = android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
-            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+        letting?.cancel(); letting = null
+        if (held++ > 0 || request != null) return
+        // exclusive: the other app pauses rather than ducks
+        val r = android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+            .setWillPauseWhenDucked(true)
             .build()
         request = r
-        runCatching { a.requestAudioFocus(r) }
+        val got = runCatching { a.requestAudioFocus(r) }.getOrDefault(-1)
+        HeadsetLog.add("focus: taken ($got)")
     }
 
+    // main thread
     private fun give(a: android.media.AudioManager) {
         if (held == 0 || --held > 0) return
-        request?.let { r -> runCatching { a.abandonAudioFocusRequest(r) } }
-        request = null
+        letting?.cancel()
+        letting = scope.launch {
+            kotlinx.coroutines.delay(GRACE_MS)
+            letting = null
+            if (held > 0) return@launch
+            request?.let { r -> runCatching { a.abandonAudioFocusRequest(r) } }
+            request = null
+            HeadsetLog.add("focus: let go")
+        }
     }
 }
