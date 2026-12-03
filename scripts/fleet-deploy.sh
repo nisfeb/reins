@@ -33,7 +33,7 @@ done
 [[ -f "$pier/base/sys.kelvin" ]] || die "%base is not mounted on the ship at $pier"
 ship=$(basename "$pier")
 session=${FLEET_SESSION:-fleet}
-VERE=${VERE:-$(find "$HOME"/software -maxdepth 1 -name 'vere-*-linux-x86_64' | sort -V | tail -1)}
+VERE=${VERE:-$({ find "$HOME"/software -maxdepth 1 -name 'vere-*-linux-x86_64' 2>/dev/null || true; } | sort -V | tail -1)}
 export VERE
 
 dojo() { # type one line into the ship's dojo

@@ -70,20 +70,26 @@ data class LoginResult(val account: String, val ok: Boolean, val detail: String,
 /**
  * A device the controller can reach. From `/x/devices`; [health] null until
  * it reports, [protocol] (its desk's) and [harnessVersion] null until known
- * or from an older desk.
+ * or from an older desk. [state] is whether new work may start there
+ * (active from a ship that sends none).
  */
 data class Device(
     val ship: String, val online: Boolean, val harness: String, val health: Health? = null,
     val protocol: Long? = null, val harnessVersion: HarnessVersion? = null,
+    val state: MachineState = MachineState.Active,
 )
 
 /**
  * `/x/devices` whole: the devices, this ship's own health, its desk
- * [protocol] and its harness's version (nulls from an older ship).
+ * [protocol], its harness's version (nulls from an older ship) and its
+ * own machine's state ([selfState]: it can be paused too).
  */
 data class DeviceInfo(
     val devices: List<Device>, val self: Health? = null,
     val protocol: Long? = null, val selfHarness: HarnessVersion? = null,
+    val selfState: MachineState = MachineState.Active,
+    /** Whether this ship's desk keeps machine states at all: an older one sends none and refuses the pokes. */
+    val hasStates: Boolean = false,
 )
 
 /** An agent advertised by a harness. From `/x/inventory`. */
@@ -404,7 +410,7 @@ sealed interface SessionEvent {
  * (`running/git`, `running/needs-attention`). They say nothing to the user,
  * so they never show as lines and never stand for a session's latest status.
  */
-val SIGNAL_STATUS_DETAILS: Set<String> = setOf("git", "needs-attention")
+val SIGNAL_STATUS_DETAILS: Set<String> = setOf("git", "needs-attention", "ready")
 
 /** Whether [e] is a signal-only status (see [SIGNAL_STATUS_DETAILS]). */
 fun isSignalStatus(e: SessionEvent): Boolean = e is SessionEvent.Status && e.detail in SIGNAL_STATUS_DETAILS
@@ -441,6 +447,8 @@ data class Task(
     val lastRun: Long? = daToUnix(lastPrompted),
     /** How its session last ended, from the task host (v0.2.18); null when it has not, or an older desk. */
     val result: TaskResult? = null,
+    /** Its machine's state when that keeps the task host from starting it (paused or draining); null otherwise, or an older desk. */
+    val held: MachineState? = null,
 )
 
 /**
@@ -499,8 +507,16 @@ data class MachineRank(
     val ship: String, val path: String, val branch: String,
     val dirty: Boolean, val ahead: Long, val behind: Long, val reasons: List<String>,
 )
-/** [lastActivity]: unix seconds of the newest commit on any machine, 0 if unknown. */
-data class ProjectChoice(val name: String, val machines: List<MachineRank>, val lastActivity: Long = 0)
+/** A machine that holds a project but takes no new work now, and why ([state]: paused or draining). */
+data class HeldMachine(val machine: MachineRank, val state: MachineState)
+/**
+ * [lastActivity]: unix seconds of the newest commit on any machine, 0 if unknown.
+ * [machines] are the active ones; [held] those paused or draining (none from an older ship).
+ */
+data class ProjectChoice(
+    val name: String, val machines: List<MachineRank>, val lastActivity: Long = 0,
+    val held: List<HeldMachine> = emptyList(),
+)
 data class AccountRank(val account: String, val worst: Long, val limited: Boolean, val reasons: List<String>)
 /** OpenRouter spend on a host that offers Hermes, in cents. Nulls mean no read yet. */
 data class HermesSpend(val ship: String, val todayCents: Long?, val capCents: Long?, val remainingCents: Long?)

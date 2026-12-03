@@ -51,7 +51,7 @@ for (const name of wanted) {
 }
 
 // running Claude sessions are kept here across a restart (or a crash)
-const harness = new Harness(sockPath, drivers, { cfg, cfgPath, pier, stateFile: join(dirname(cfgPath), 'harness-sessions.json'), legacyStateFile: join(dirname(cfgPath), 'sessions.json'), caps, worktrees: {}, restarts: {}, reclaim: {},
+const harness = new Harness(sockPath, drivers, { cfg, cfgPath, pier, stateFile: join(dirname(cfgPath), 'harness-sessions.json'), legacyStateFile: join(dirname(cfgPath), 'sessions.json'), caps, worktrees: {}, restarts: {}, reclaim: {}, drain: {},
   // made only while the config allows; the ones already made are still swept
   taskTrees: { file: join(dirname(cfgPath), 'task-worktrees.json'), create: cfg.taskWorktrees } });
 // the line-mode shell, only when this machine opts in

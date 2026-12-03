@@ -20,7 +20,8 @@
 #   build    the signed release APKs and the AppImage, checked: versionCode,
 #            versionName, and the APK's signature
 #   publish  gh release create on nisfeb/reins with the three assets
-#   state    scripts/fleet-state.sh, the state of the world after it
+#   state    scripts/fleet-state.sh, the state of the world after it, for
+#            every machine of the fleet registry that is not retired
 # Every step checks whether it is already done and says so, so a run that
 # stopped midway is resumed by running it again, or with --from STEP.
 #
@@ -125,6 +126,7 @@ git merge-base --is-ancestor "$(git -C "$LIVE" rev-parse master)" HEAD ||
 pd=$(proto_desk) ph=$(proto_harness) pc=$(proto_client)
 [[ "$pd" == "$ph" && "$ph" == "$pc" ]] || die "protocol numbers disagree: desk $pd, harness $ph, client $pc"
 say "  protocol $pd everywhere; live checkout clean at $(git -C "$LIVE" rev-parse --short master)"
+say "  fleet ($FLEET_SOURCE): $(fleet_machines | tr '\n' ' ' | sed 's/ $//')"
 
 # the previous release: the newest v* tag behind HEAD that is not this one
 prev=$(git tag -l 'v[0-9]*' --sort=-v:refname --merged HEAD | grep -vx "$tag" | head -1 || true)

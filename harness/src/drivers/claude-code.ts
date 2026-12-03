@@ -24,13 +24,15 @@ import { Labeler, sdkLabelAsk } from '../labels.js';
 type QueryFn = typeof query;
 
 // start opts and control turns this harness understands (see the meta)
-export const CLAUDE_FEATURES = ['rollover', 'stop-task', 'rewind', 'host-jobs', 'task-worktrees', 'labels', 'general'];
+export const CLAUDE_FEATURES = ['rollover', 'stop-task', 'rewind', 'host-jobs', 'task-worktrees', 'labels', 'general', 'move'];
 // lightweight system prompt for a general (no-project) session: no coding-project
 // instructions, no CLAUDE.md, no user/project plugins, skills, or MCP servers
 export const GENERAL_SYSTEM_PROMPT =
   'You are a helpful general-purpose assistant. This session is not associated with any project or codebase; answer directly and concisely, using tools only when helpful.';
 // tools a reviewer never gets: anything that writes, or starts an agent
 export const REVIEW_DENIED_TOOLS = ['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Task', 'Agent', 'Bash', 'BashOutput', 'KillShell', 'WebFetch', 'WebSearch'];
+// the status detail a session started with sayReady gives once the CLI is up
+export const READY_DETAIL = 'ready';
 const PERMISSION_TIMEOUT_MS = 10 * 60 * 1000;
 // a resumed session under a project host waits this long for its mount
 const HOST_WAIT_MS = 10 * 60 * 1000;
@@ -283,6 +285,14 @@ class ClaudeCodeSession implements DriverSession {
       if (effort) this.events.emit('output', { content: JSON.stringify({ effort }) });
       // a note from whoever started it (a handoff: where it came from)
       if (typeof opts.note === 'string' && opts.note) this.events.emit('output', { content: JSON.stringify({ note: opts.note }) });
+      // a start that asks is told when the CLI has come up (a move ends the
+      // session it came from only then): its answer to the SDK's init, which
+      // a resume of a conversation that is not here never gives
+      if (opts.sayReady === true) {
+        void (response as any).initializationResult?.().then(() => {
+          if (!this.killed) this.events.emit('status', { status: 'running', detail: READY_DETAIL });
+        }, () => { /* the session's own failure says why */ });
+      }
       for await (const message of response) {
         if (message.type === 'system' && (message as any).subtype === 'session_state_changed') {
           // the CLI's own word on its turns: with it, idle (and only idle)

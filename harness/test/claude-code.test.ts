@@ -39,6 +39,18 @@ test('account picks CLAUDE_CONFIG_DIR; usage and session id are emitted', async 
   assert.ok(ev.some(([k, e]) => k === 'output' && e.content.includes('got PRE\\n\\nhi')));
 });
 
+test('a start that asks is told when the CLI has come up, and only then', async () => {
+  // a query whose init answers (the CLI found its conversation), and one whose init never does
+  const q = (init: Promise<unknown>) => () => Object.assign((async function* () { await new Promise(() => {}); })(), { initializationResult: () => init });
+  const ready = (ev: any[]) => ev.filter(([k, e]) => k === 'status' && e.detail === 'ready').length;
+  const up = collect(new ClaudeCodeDriver(accounts, q(Promise.resolve({})) as any).start(sid, 'claude-code', '/tmp', JSON.stringify({ sayReady: true, resume: 'r1' })));
+  const quiet = collect(new ClaudeCodeDriver(accounts, q(Promise.resolve({})) as any).start(sid, 'claude-code', '/tmp', JSON.stringify({ resume: 'r1' })));
+  const never = collect(new ClaudeCodeDriver(accounts, q(Promise.reject(new Error('No conversation found'))) as any).start(sid, 'claude-code', '/tmp', JSON.stringify({ sayReady: true, resume: 'r1' })));
+  await sleep(30);
+  assert.deepEqual([ready(up), ready(quiet), ready(never)], [1, 0, 0]);
+  assert.deepEqual(up.filter(([k]) => k === 'status').map(([, e]) => e.detail), ['', 'ready']);
+});
+
 test('a stored setup-token rides CLAUDE_CODE_OAUTH_TOKEN; none omits it', async () => {
   const seen: any[] = [];
   // a lookup that only has a token for 'work'

@@ -335,6 +335,8 @@ fun SessionScreen(
     shell: Boolean = false,
     /** Hand the session off to another machine or account, from its details sheet; null hides it. */
     onHandoff: (() -> Unit)? = null,
+    /** Move the session to another machine with its work; when set, the details sheet offers it instead of the handoff. */
+    onMove: (() -> Unit)? = null,
     /** Rename the session from its details sheet: a new title (blank reverts); null hides it. */
     onRename: ((String) -> Unit)? = null,
     /** The other Claude accounts on this session's machine, to switch to; empty hides the control. */
@@ -753,7 +755,7 @@ fun SessionScreen(
                             }
                         }
                         SessionDetailsSheet(details, onDismiss = { showDetails = false }, actions = actions,
-                            onHandoff = onHandoff, onRollover = onRollover, onRename = onRename, currentTitle = title,
+                            onHandoff = onHandoff, onMove = onMove, onRollover = onRollover, onRename = onRename, currentTitle = title,
                             switchAccounts = switchAccounts,
                             onSwitchAccount = onSwitchAccount?.let { sw -> { acc -> showDetails = false; sw(acc) } },
                             accountName = accountName)

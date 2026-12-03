@@ -22,8 +22,12 @@ import { git as hardGit } from './git.js';
 import { autoRestart, blocking, npmIdle, sansElapsed, UpdateSession, UPDATE_AGENT, type UpdateSessionDeps } from './update.js';
 import { KeptSessions } from './persist.js';
 import { HANDOFF_AGENTS, handoffSession } from './handoff.js';
+import { MOVE_AGENTS, MOVE_IMPORT, MoveExportSession, MoveImportSession, type MoveExportDeps } from './move.js';
+import { MoveRefused, prepare } from './move-work.js';
 import { askSummary, carriedPreamble, ROLLED_NOTE, ROLLOVER_MS } from './rollover.js';
 import { RECLAIM_AGENT, RECLAIM_DESCRIPTOR, ReclaimSession, type ReclaimDeps } from './reclaim.js';
+import { DRAIN_AGENT, DRAIN_DESCRIPTOR, DrainSession, type DrainDeps } from './drain-scan.js';
+import { hostFor, type ProjectHost } from './hosts.js';
 import { HARNESS_CONFIG_AGENT, HARNESS_CONFIG_DESCRIPTOR, HarnessConfigSession, type Section } from './harness-config.js';
 import { cleanToken, loginAndVerify } from './login.js';
 import { tokenPath } from './tokens.js';
@@ -67,7 +71,9 @@ interface Live {
   sent?: boolean;   // a message has been sent to it
   general?: boolean;   // not tied to a project: no git/fleet/worktrees
   agent?: string;   // its driver's type
+  moving?: boolean; // a move to another machine has it: it takes no turn
 }
+const MOVING_NOTE = JSON.stringify({ text: 'this session is being moved to another machine; the message was not sent' });
 const TURN_QUIET_MS = 10 * 60_000;
 
 export class Harness {
@@ -113,6 +119,9 @@ export class Harness {
   // give a fake process list and temp dir); one clean at a time
   private reclaim: Partial<ReclaimDeps> | null;
   private reclaimLock = { cleaning: false };
+  // what retiring this machine would lose, the drain-scan pseudo-agent
+  // (index.ts turns it on; tests give a fake git)
+  private drain: Partial<DrainDeps> | null;
   // a worktree per task session (index.ts turns it on; tests give a state
   // file, a fake git and process list)
   private taskTrees: TaskTrees | null;
@@ -122,6 +131,12 @@ export class Harness {
   private heldFor = '';   // why the last check held the restart, said once
   // runs git for a session's state reports (tests give a slow or fake one)
   private gitRun?: Run;
+  // a session move (move.ts): the remote hosts allowed, the project hosts,
+  // and what tests set (a small block, a short wait, another checkout)
+  private moveRemotes: string[] | null;
+  private hosts: ProjectHost[];
+  private moveOpts: Partial<MoveExportDeps>;
+  private moveLock: Promise<unknown> = Promise.resolve();   // one project made ready at a time
   constructor(sockPath: string, private drivers: Driver[],
               opts: { reconnectMs?: number; cfg?: Config; cfgPath?: string; pier?: string;
                       update?: Partial<UpdateSessionDeps>; stateFile?: string; legacyStateFile?: string;
@@ -131,8 +146,14 @@ export class Harness {
                       worktrees?: { run?: Run; cwds?: () => string[] | null } | null;
                       restarts?: { exit?: () => void } | null;
                       reclaim?: Partial<ReclaimDeps> | null;
-                      taskTrees?: TaskTreeDeps | null } = {}) {
+                      drain?: Partial<DrainDeps> | null;
+                      taskTrees?: TaskTreeDeps | null;
+                      move?: Partial<MoveExportDeps> } = {}) {
+    this.moveRemotes = opts.cfg?.moveRemotes ?? null;
+    this.moveOpts = opts.move ?? {};
     this.reclaim = opts.reclaim ?? null;
+    this.drain = opts.drain ?? null;
+    this.hosts = opts.cfg?.projectHosts ?? [];
     this.taskTrees = opts.taskTrees
       ? new TaskTrees({ hosts: opts.cfg?.projectHosts, say: l => console.log(`[harness] ${l}`), ...opts.taskTrees }) : null;
     this.roots = { roots: opts.cfg?.projectRoots ?? [], hostRoots: (opts.cfg?.projectHosts ?? []).map(h => h.root) };
@@ -197,6 +218,7 @@ export class Harness {
     }
     if (this.cfgPath) this.descriptors.push(HARNESS_CONFIG_DESCRIPTOR);
     if (this.reclaim) this.descriptors.push(RECLAIM_DESCRIPTOR);
+    if (this.drain) this.descriptors.push(DRAIN_DESCRIPTOR);
     this.version = await harnessVersion();
     this.checkout = (await this.headOf()) || this.version.sha;
     this.descriptors = this.stamped(this.descriptors);
@@ -245,6 +267,7 @@ export class Harness {
     }
     if (this.cfgPath) agents.push(HARNESS_CONFIG_DESCRIPTOR);
     if (this.reclaim) agents.push(RECLAIM_DESCRIPTOR);
+    if (this.drain) agents.push(DRAIN_DESCRIPTOR);
     this.descriptors = this.stamped(agents);
     this.client.sendEvent({ type: 'inventory', agents: this.descriptors });
   }
@@ -468,6 +491,14 @@ export class Harness {
             this.attach(req.sid, key, session);
             return;
           }
+          // what retiring this machine would lose: read only, its opts unread
+          if (req.agentId === DRAIN_AGENT) {
+            if (!this.drain) return this.error(id, `unknown agent ${req.agentId}`, req.sid);
+            const session = new DrainSession({ ...this.roots, sessions: () => this.drainSessions(), ...this.drain });
+            this.sessions.set(key, { sid: req.sid, session });
+            this.attach(req.sid, key, session);
+            return;
+          }
           if (req.agentId === UPDATE_AGENT) {
             // an update that has earned its restart, or the harness on its
             // way down, takes no second one: its npm ci would be cut short
@@ -485,6 +516,13 @@ export class Harness {
               ...this.update,
               restarting: on => { this.updateRestart = on; },
             });
+            this.sessions.set(key, { sid: req.sid, session });
+            this.attach(req.sid, key, session);
+            return;
+          }
+          // a move takes a session to another machine with its work (move.ts)
+          if (MOVE_AGENTS.has(req.agentId)) {
+            const session = this.moveSession(req.agentId, req.opts, req.sid);
             this.sessions.set(key, { sid: req.sid, session });
             this.attach(req.sid, key, session);
             return;
@@ -602,6 +640,8 @@ export class Harness {
         case 'send': {
           const live = this.sessions.get(key);
           if (!live) return this.error(id, `unknown session ${key}`, req.sid);
+          // its work and transcript are on their way: a turn now would be left behind
+          if (live.moving) return this.client.sendEvent({ type: 'output', sid: req.sid, content: MOVING_NOTE });
           const model = req.images.length ? null : modelCommand(req.text);
           // "/override-cap": this session may go past its cost caps
           if (!req.images.length && req.text.trim() === '/override-cap') {
@@ -673,6 +713,58 @@ export class Harness {
     }
   }
 
+  // The two ends of a session move. The export sees the session it moves
+  // through this harness's own records (never the start's word for where
+  // it works), holds it while the move runs and ends it once the target
+  // has it; the import makes projects ready one at a time.
+  private moveSession(agentId: string, opts: string, sid: Sid): DriverSession {
+    const base = { accounts: this.accounts, hosts: this.hosts, roots: this.roots.roots, allow: this.moveRemotes,
+      harnessDir: HARNESS_DIR, ...this.moveOpts };
+    if (agentId === MOVE_IMPORT) {
+      return new MoveImportSession(opts, { ...base, prepare: w => {
+        const p = this.moveLock.then(() => prepare({ ...base,
+          busy: () => [...[...this.sessions.values()].flatMap(l => (l.cwd ? [l.cwd] : [])), ...(this.taskTrees?.inHand() ?? [])] }, w));
+        this.moveLock = p.catch(() => {});
+        // a clone or a worktree is a project the app has not seen
+        return p.finally(() => this.reporter.projectsSoon());
+      } });
+    }
+    const liveOf = (of: Sid) => { const l = this.sessions.get(sidKey(of)); return l && !l.ending ? l : null; };
+    return new MoveExportSession(opts, sid.controller, { ...base,
+      find: of => {
+        const live = liveOf(of);
+        if (!live) return null;
+        // held by another move since its go (a look holds nothing)
+        if (live.moving) return 'that session is already being moved';
+        const kept = this.kept.get(sidKey(of));
+        if (!kept?.claudeSession || !live.cwd) return 'that session is not a Claude conversation with something to move yet';
+        return { cwd: live.cwd, claudeSession: kept.claudeSession,
+          account: typeof kept.opts.account === 'string' && kept.opts.account ? kept.opts.account : undefined,
+          idle: live.turns?.mark === 'idle',
+          tasks: (live.session.tasks?.() ?? []).map(t => t.description || t.type) };
+      },
+      hold: (of, on) => {
+        const live = liveOf(of);
+        if (!live) return;
+        if (on && live.moving) throw new MoveRefused('moving', 'that session is already being moved');
+        live.moving = on;
+      },
+      end: of => {
+        const live = liveOf(of);
+        if (!live) return;
+        this.client.sendEvent({ type: 'output', sid: live.sid, content: JSON.stringify({ note: 'moved to another machine; this session is closed' }) });
+        this.kept.remove(sidKey(of));   // ended on purpose: never resumed
+        live.ending = true;
+        live.session.kill();
+      },
+      summary: of => {
+        const live = liveOf(of);
+        if (!live) throw new Error('the session is not running here');
+        return askSummary(live.session, this.rolloverMs);
+      },
+    });
+  }
+
   // Verify a Claude setup-token for [account], storing it if it works, then
   // report the result (kind 'login') so the client can show success or
   // failure. The token is a secret: it is never logged here, and
@@ -706,8 +798,9 @@ export class Harness {
    * [except]. Pseudo-agents (an update, a handoff) have no turns and never
    * count, so two updates never wait on each other.
    */
-  // what a restart nobody asked for must wait on: turns in flight, and
-  // live sessions it would end for good (a shell; Claude's are resumed)
+  // what a restart nobody asked for must wait on: turns in flight, session
+  // moves in flight (movingBlockers), and live sessions it would end for
+  // good (a shell; Claude's are resumed)
   restartHolders(): number { return this.restartBlockers().length; }
 
   // the same, each described: the working ones, then the idle ones it would end
@@ -738,16 +831,50 @@ export class Harness {
   }
   private rolloverMs: number;
 
-  workingSessions(except?: string): number { return this.working(except).length; }
+  workingSessions(except?: string): number { return this.working(except).length + this.movingBlockers(except).length; }
 
-  // the same, each described: its project, and why it counts as working
+  // the same, each described: its project, and why it counts as working;
+  // then the session moves in flight
   workingBlockers(except?: string): string[] {
-    return this.working(except).map(([k, l]) => blocking({ project: this.project(k, l),
-      running: l.session.tasks?.(), mark: l.turns!.mark, since: l.turns!.since }));
+    return [...this.working(except).map(([k, l]) => blocking({ project: this.project(k, l),
+      running: l.session.tasks?.(), mark: l.turns!.mark, since: l.turns!.since })), ...this.movingBlockers(except)];
+  }
+
+  // Session moves (move.ts) between their go and their end, each described.
+  // A restart then would leave the work on the remote under the move's
+  // temporary branch, and the session here released while the target has
+  // it: it holds a restart as a turn in flight does.
+  private movingBlockers(except?: string): string[] {
+    const out: string[] = [];
+    for (const [k, l] of this.sessions) {
+      if (k === except) continue;
+      const s = l.session;
+      const at = s instanceof MoveExportSession || s instanceof MoveImportSession ? s.inFlight() : null;
+      if (at === null) continue;
+      const project = basename(at) || at || k;
+      out.push(`${project}: ${s instanceof MoveExportSession ? 'session being moved to another machine' : 'session being moved here'}`);
+    }
+    return out;
   }
 
   private working(except?: string): [string, Live][] {
     return [...this.sessions].filter(([k, l]) => k !== except && l.turns !== undefined && l.turns.mark !== 'idle');
+  }
+  // the live agent sessions, for a drain scan: pseudo-agents (the scan
+  // itself, an update, a handoff) have no turns and are not among them.
+  // A session's watched jobs and checkpointed directories are the kept
+  // ones until the session itself can say
+  private drainSessions() {
+    const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+    return [...this.sessions].filter(([, l]) => l.turns !== undefined).map(([k, l]) => {
+      const opts = this.kept.get(k)?.opts ?? {};
+      const host = l.cwd ? hostFor(this.hosts, l.cwd) : null;
+      return {
+        controller: l.sid.controller, key: l.sid.key, cwd: l.cwd ?? '', working: l.turns!.mark !== 'idle',
+        jobs: strings(opts.hostJobs).map(id => ({ host: host?.ssh ?? '', id })),
+        checkpoints: (l.session.checkpointDirs?.().length ?? 0) > 0 || strings(opts.checkpointDirs).length > 0,
+      };
+    });
   }
   private project(key: string, l: Live): string { return l.general ? 'general' : l.cwd ? basename(l.cwd) || l.cwd : key; }
 

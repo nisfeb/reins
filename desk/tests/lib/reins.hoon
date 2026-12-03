@@ -985,7 +985,7 @@
       agents  ~[[~.hermes 'hermes' 'Hermes' '{}']]
       spend   `[120 500 ~]
     ==
-  =/  j  (en-dispatch:reins now ~[[~nec hr]])
+  =/  j  (en-dispatch:reins now ~[[~nec hr]] ~)
   ?>  ?=([%o *] j)
   ;:  weld
     (expect-eq !>(&) !>((~(has by p.j) 'projects')))
@@ -1148,7 +1148,7 @@
   ::  ~bud has a newer commit of a/old: the newest across machines counts
   =/  bud=host-report:sur
     %*(. *host-report:sur projects ~[(pr 'a/old' ~2026.5.1) (pr 'd/also-none' *@da)])
-  =/  j  (en-dispatch:reins now ~[[~nec nec] [~bud bud]])
+  =/  j  (en-dispatch:reins now ~[[~nec nec] [~bud bud]] ~)
   ?>  ?=([%o *] j)
   =/  ps  (~(got by p.j) 'projects')
   ?>  ?=([%a *] ps)
@@ -1250,7 +1250,7 @@
   =/  nec=host-report:sur  %*(. (host ~ 50 100) agents ~[np])
   =/  bud=host-report:sur  %*(. *host-report:sur agents ~[np])
   =/  zod=host-report:sur  (host ~ 70 100)
-  =/  j  (en-dispatch:reins now ~[[~nec nec] [~bud bud] [~zod zod]])
+  =/  j  (en-dispatch:reins now ~[[~nec nec] [~bud bud] [~zod zod]] ~)
   ?>  ?=([%o *] j)
   %+  expect-eq
     !>  ^-  (unit json)
@@ -1898,4 +1898,124 @@
   ?>  ?=([%a *] j)
   =/  ids  (turn p.j |=(e=json ?>(?=([%o *] e) (~(got by p.e) 'id'))))
   (expect-eq !>(`(list json)`~[s+'0v3' s+'0v2' s+'0v4' s+'0v1']) !>(ids))
+::  machine states (state-18)
+++  test-de-admin-set-device-state
+  =/  mk
+    |=  [shp=@t sta=@t]
+    %-  pairs:enjs:format
+    ~[['action' s+'set-device-state'] ['ship' s+shp] ['state' s+sta]]
+  ;:  weld
+    %+  expect-eq  !>(`(unit admin:sur)``[%set-device-state ~nec %paused])
+    !>((de-admin:reins (mk '~nec' 'paused')))
+    %+  expect-eq  !>(`(unit admin:sur)``[%set-device-state ~nec %draining])
+    !>((de-admin:reins (mk '~nec' 'draining')))
+    %+  expect-eq  !>(`(unit admin:sur)``[%set-device-state ~nec %active])
+    !>((de-admin:reins (mk '~nec' 'active')))
+    ::  retired is no state: a machine is retired by forgetting it
+    (expect-eq !>(`(unit admin:sur)`~) !>((de-admin:reins (mk '~nec' 'retired'))))
+    (expect-eq !>(`(unit admin:sur)`~) !>((de-admin:reins (mk 'nec' 'paused'))))
+    %+  expect-eq  !>(`(unit admin:sur)`~)
+    !>  %-  de-admin:reins
+        (pairs:enjs:format ~[['action' s+'set-device-state'] ['ship' s+'~nec']])
+  ==
+::
+++  test-de-admin-forget-device
+  =/  mk
+    |=  extra=(list [@t json])
+    (pairs:enjs:format (weld ~[['action' s+'forget-device']] extra))
+  ;:  weld
+    %+  expect-eq  !>(`(unit admin:sur)``[%forget-device ~nec |])
+    !>((de-admin:reins (mk ~[['ship' s+'~nec']])))
+    %+  expect-eq  !>(`(unit admin:sur)``[%forget-device ~nec &])
+    !>((de-admin:reins (mk ~[['ship' s+'~nec'] ['force' b+&]])))
+    (expect-eq !>(`(unit admin:sur)`~) !>((de-admin:reins (mk ~))))
+    (expect-eq !>(`(unit admin:sur)`~) !>((de-admin:reins (mk ~[['ship' s+'nec']]))))
+  ==
+::  a project's machines, and its held ones, as ship names
+++  dispatch-ships
+  |=  [j=json key=@t]
+  ^-  (list json)
+  ?>  ?=([%o *] j)
+  =/  ps  (~(got by p.j) 'projects')
+  ?>  ?=([%a [%o *] ~] ps)
+  =/  ms  (~(got by p.i.p.ps) key)
+  ?>  ?=([%a *] ms)
+  (turn p.ms |=(m=json ?>(?=([%o *] m) (~(got by p.m) 'ship'))))
+::  a machine that is paused or draining is never among a project's
+::  machines: it is listed as held, with its state
+++  test-en-dispatch-leaves-out-held-machines
+  =/  hosts  ~[[~nec (host ~[(proj | 0)] 90 0)] [~bud (host ~[(proj | 0)] 50 0)] [~zod (host ~[(proj | 0)] 10 0)]]
+  =/  states=(map ship device-state:sur)  (my ~[[~nec %paused] [~zod %draining] [~bud %active]])
+  =/  j  (en-dispatch:reins now hosts states)
+  =/  all  (en-dispatch:reins now hosts ~)
+  ?>  ?=([%o *] j)
+  =/  ps  (~(got by p.j) 'projects')
+  ?>  ?=([%a [%o *] ~] ps)
+  =/  hs  (~(got by p.i.p.ps) 'held')
+  ?>  ?=([%a [%o *] [%o *] ~] hs)
+  ;:  weld
+    (expect-eq !>(`(list json)`~[s+'~bud']) !>((dispatch-ships j 'machines')))
+    (expect-eq !>(`(list json)`~[s+'~nec' s+'~zod']) !>((dispatch-ships j 'held')))
+    (expect-eq !>(`(unit json)``s+'paused') !>((~(get by p.i.p.hs) 'state')))
+    (expect-eq !>(`(unit json)``s+'draining') !>((~(get by p.i.t.p.hs) 'state')))
+    (expect-eq !>(`(unit json)``s+'/p/reins') !>((~(get by p.i.p.hs) 'path')))
+    ::  with no states every machine is offered and none is held
+    (expect-eq !>(`(list json)`~[s+'~nec' s+'~bud' s+'~zod']) !>((dispatch-ships all 'machines')))
+    (expect-eq !>(`(list json)`~) !>((dispatch-ships all 'held')))
+  ==
+::
+++  test-active-hosts-skips-paused-and-draining
+  =/  hosts  ~[[~nec (host ~ 90 0)] [~bud (host ~ 50 0)] [~zod (host ~ 10 0)]]
+  =/  states=(map ship device-state:sur)  (my ~[[~nec %paused] [~zod %draining]])
+  ;:  weld
+    %+  expect-eq  !>(`(list ship)`~[~bud])
+    !>((turn (active-hosts:reins hosts states) |=([s=ship *] s)))
+    %+  expect-eq  !>(`(list ship)`~[~nec ~zod])
+    !>((turn (held-hosts:reins hosts states) |=([s=ship *] s)))
+  ==
+::  /x/devices carries each machine's state, and our own
+++  test-en-devices-carries-state
+  =/  j
+    %:  en-devices:reins
+      ~zod  %paused
+      ~[[~nec & %up %draining] [~bud | %unknown %active]]
+      ~  ~
+    ==
+  ?>  ?=([%o *] j)
+  =/  ds  (~(got by p.j) 'devices')
+  =/  me  (~(got by p.j) 'self')
+  ?>  ?=([%a [%o *] [%o *] ~] ds)
+  ?>  ?=([%o *] me)
+  ;:  weld
+    (expect-eq !>(`(unit json)``s+'draining') !>((~(get by p.i.p.ds) 'state')))
+    (expect-eq !>(`(unit json)``s+'active') !>((~(get by p.i.t.p.ds) 'state')))
+    (expect-eq !>(`(unit json)``s+'paused') !>((~(get by p.me) 'state')))
+    ::  the fields an older client reads are as they were
+    (expect-eq !>(`(unit json)``s+'~nec') !>((~(get by p.i.p.ds) 'ship')))
+    (expect-eq !>(`(unit json)``b+&) !>((~(get by p.i.p.ds) 'online')))
+    (expect-eq !>(`(unit json)``s+'up') !>((~(get by p.i.p.ds) 'harness')))
+  ==
+::  what may start on a paused or draining machine: the helpers that
+::  place no work there, and never a move's import, a coding agent or a
+::  shell
+++  test-runs-held
+  =/  yes=(list @ta)
+    :~  %drain-scan  %reclaim  %update-harness  %harness-config  %changes
+        %backups  %handoff-export  %handoff-move-export  %handoff-copy  %shell
+    ==
+  =/  no=(list @ta)  ~[%handoff-move-import %claude-code %hermes %echo]
+  ;:  weld
+    (expect-eq !>(&) !>((levy yes runs-held:reins)))
+    (expect-eq !>(|) !>((lien no runs-held:reins)))
+  ==
+::  a task's row says what holds it, null when nothing does
+++  test-en-task-status-held
+  =/  t=task:sur  [0v1 'p' 'do it' [~nec %claude-code ''] '/tmp' %open ~2026.1.1 ~zod ~ ~]
+  =/  held  (en-task-status:reins t ~ ~ ~ `%paused)
+  =/  free  (en-task-status:reins t ~ ~ ~ ~)
+  ?>  &(?=([%o *] held) ?=([%o *] free))
+  ;:  weld
+    (expect-eq !>(`(unit json)``s+'paused') !>((~(get by p.held) 'held')))
+    (expect-eq !>(`(unit json)``~) !>((~(get by p.free) 'held')))
+  ==
 --

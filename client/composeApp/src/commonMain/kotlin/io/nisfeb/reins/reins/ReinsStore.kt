@@ -4,6 +4,7 @@ import io.nisfeb.reins.ui.PendingImage
 import io.nisfeb.reins.urbit.asBool
 import io.nisfeb.reins.urbit.asStr
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -125,6 +126,12 @@ interface SessionFeed {
 
     /** Ask our ship to forget every finished session we control, or those idle longer than [olderThanDays]. */
     suspend fun forgetFinished(olderThanDays: Int?) {}
+
+    /** Pause, drain or resume [ship] (`set-device-state`); the ship refuses one it does not watch. */
+    suspend fun setDeviceState(ship: String, state: MachineState) {}
+
+    /** Retire [ship] (`forget-device`); without [force] the ship refuses while it has live sessions or open tasks. */
+    suspend fun forgetDevice(ship: String, force: Boolean) {}
 
     /** The sessions our ship forgets, as it forgets them (`/sessions`). */
     suspend fun openForgotten(): Flow<List<Sid>> = emptyFlow()
@@ -1307,6 +1314,69 @@ class ReinsStore(
         }
     }
 
+    // What a machine's state decides, read again: the devices, where new
+    // work may go (dispatch) and which tasks are held.
+    private suspend fun refreshFleet() {
+        runCatching { feed.deviceInfo() }.onSuccess { applyDevices(it) }
+        runCatching { feed.dispatch() }.onSuccess { _dispatch.value = it }
+        runCatching { feed.tasks() }.onSuccess { ts -> _tasks.value = ts.associateBy { it.id } }
+    }
+
+    /**
+     * Pause, drain or resume [ship]: no new sessions or tasks start on a
+     * machine that is not active; what runs there carries on. A refusal
+     * (a ship that is not a device) shows as a problem.
+     */
+    fun setDeviceState(ship: String, state: MachineState) {
+        launchPoke("${machineStateVerb(state)} $ship") {
+            feed.setDeviceState(ship, state)
+            refreshFleet()
+        }
+    }
+
+    /**
+     * Retire [ship]: the controller stops watching it and forgets its
+     * sessions (each announced on the forgotten feed). Without [force] the
+     * ship refuses while the machine has live sessions or open tasks, and
+     * its reason is shown; with it those tasks are cancelled.
+     */
+    fun forgetDevice(ship: String, force: Boolean) {
+        scope.launch {
+            try {
+                feed.forgetDevice(ship, force)
+                refreshFleet()
+                refreshSessions()
+            } catch (c: CancellationException) {
+                throw c
+            } catch (e: Exception) {
+                val what = "retire $ship"
+                showProblem((e as? PokeRefused)?.let { retireRefusal(ship, it.message) } ?: describe(what, e), e)
+                // what blocked it may have changed under us: show it as it is now
+                refreshFleet()
+                refreshSessions()
+            }
+        }
+    }
+
+    /**
+     * Move [task] to [device]: the ship has no reassign, so the task is
+     * added again with the new machine (same project, item, agent and
+     * model; its checkout there as the working directory) and only then is
+     * the old one deleted. A refused add leaves the old task as it was.
+     */
+    fun reassignTask(task: Task, device: String) {
+        launchPoke("task reassign") {
+            val t = reassignedTask(task, device, _dispatch.value)
+            feed.addTask(t.project, t.item, t.assignee, t.cwd)
+            feed.deleteTask(task.id)
+        }
+    }
+
+    /** Read the tasks again: which are held changes with their machines' states, and no fact says so. */
+    fun refreshTasks() {
+        scope.launch { runCatching { feed.tasks() }.onSuccess { ts -> _tasks.value = ts.associateBy { it.id } } }
+    }
+
     // when each machine's inventory was last asked for, ms; confined to the UI thread
     private val inventoryAsked = mutableMapOf<String, Long>()
 
@@ -1567,6 +1637,175 @@ class ReinsStore(
         }
     }
 
+    // -- session move (harness move.ts) --
+
+    private val _move = MutableStateFlow<MoveProgress?>(null)
+    /** The move in progress, the look it waits on the user for, or its outcome; null when none was asked for. */
+    val moveProgress: StateFlow<MoveProgress?> = _move.asStateFlow()
+    private val _moveRows = MutableStateFlow<List<MoveRow>>(emptyList())
+    /** A list of sessions being moved one after another, each with how far it is. */
+    val moveRows: StateFlow<List<MoveRow>> = _moveRows.asStateFlow()
+    private var moveAnswer: CompletableDeferred<Boolean>? = null
+    private var moveBusy = false
+
+    /** The user has read what a move will carry: go on, or stop with nothing pushed. */
+    fun confirmMove(go: Boolean) { moveAnswer?.complete(go) }
+    /** Forget a finished move's outcome (a running one goes on). */
+    fun clearMove() {
+        if (moveBusy) return
+        _move.value = null
+        _moveRows.value = emptyList()
+    }
+
+    /** Move a Claude session to another machine with its work (see [MoveRequest]); it lands in [moveProgress]. */
+    fun move(r: MoveRequest): Job = scope.launch {
+        if (moveBusy) return@launch
+        moveBusy = true
+        val out = try { moveOne(r, auto = false) { _move.value = it } } finally { moveBusy = false }
+        _move.value = out
+    }
+
+    /**
+     * Move sessions one after another to one machine; each lands in its row
+     * of [moveRows]. A session with untracked files to carry waits for the
+     * user ([confirmMove]) as a single move does; the others go at once.
+     */
+    fun moveAll(rs: List<MoveRequest>): Job = scope.launch {
+        if (moveBusy || rs.isEmpty()) return@launch
+        moveBusy = true
+        try {
+            _moveRows.value = rs.map { MoveRow(it, null) }
+            rs.forEachIndexed { i, r ->
+                val set = { p: MoveProgress? -> _moveRows.update { rows -> rows.mapIndexed { j, row -> if (j == i) row.copy(state = p) else row } } }
+                val out = moveOne(r, auto = true, set) ?: MoveProgress.Failed("skipped")
+                // what was queued for it here goes on there, as a single move does
+                (out as? MoveProgress.Done)?.let { adoptQueue(r.sid, it.sid) }
+                set(out)
+            }
+        } finally { moveBusy = false }
+    }
+
+    /** Wait until [sid]'s log says what [f] looks for; a session that ends first fails the step with its detail. */
+    private suspend fun <T : Any> awaitSaid(sid: Sid, step: String, timeoutMs: Long, f: (List<Pair<Long, SessionEvent>>) -> T?): T {
+        val st = withTimeoutOrNull(timeoutMs) {
+            _sessions.map { it[sid] }.first { s -> s != null && (f(s.log) != null || s.status in FINISHED_STATUSES) }
+        } ?: throw HandoffFailed("$step: no answer (its harness may need an update)")
+        return f(st!!.log) ?: throw HandoffFailed("$step: ${latestStatus(st.log)?.detail?.ifBlank { null } ?: st.status}")
+    }
+
+    /** A relayed chunk's bytes dropped from the export's log here: a long transcript is never held whole. */
+    private fun scrubChunk(sid: Sid, i: Int) {
+        _sessions.update { all ->
+            val st = all[sid] ?: return@update all
+            all + (sid to st.copy(log = st.log.map { (seq, e) ->
+                val raw = ((e as? SessionEvent.Output)?.content as? OutputContent.Raw)?.json
+                if (raw != null && isMoveChunk(raw, i)) seq to SessionEvent.Output(OutputContent.Raw("""{"handoffChunk":{"i":$i}}""")) else seq to e
+            }))
+        }
+    }
+
+    /**
+     * One move, start to end; [show] gets each step. The outcome, or null
+     * when the user stopped it at the look. However it ends short of done,
+     * the source is told to stop (it deletes its temporary branch and the
+     * session there takes turns again) and a session started on the target
+     * that never came up is ended.
+     */
+    private suspend fun moveOne(r: MoveRequest, auto: Boolean, show: (MoveProgress?) -> Unit): MoveProgress? {
+        fun step(t: String) = show(MoveProgress.Step(t))
+        fun logOf(sid: Sid) = _sessions.value[sid]?.log.orEmpty()
+        val helpers = mutableListOf<Pair<Sid, String>>()
+        var ex: Sid? = null        // the export, while the source has not been told the move is done
+        var started: Sid? = null   // the session started on the target, until it is up
+        var keepTemp = false       // the target's restore did not match: the temporary branch stays
+        try {
+            val looking = "looking at the session on ${shortShip(r.host)}"
+            step(looking)
+            val claude = r.claudeSession ?: claudeSessionOf(r.sid)
+            // recorded before the start, so a start that fails is still cleared
+            val e = Sid(controller, UvKey.random()).also { helpers += it to r.host }
+            startSession(r.host, MOVE_EXPORT, r.cwd, sid = e, opts = moveExportOpts(r, claude))
+            ex = e
+            val pre = awaitSaid(e, looking, STEP_MS) { movePreflight(it) }
+            if (!auto || pre.untracked > 0) {
+                val answer = CompletableDeferred<Boolean>()
+                moveAnswer = answer
+                show(MoveProgress.Confirm(r, pre))
+                val go = withTimeoutOrNull(CONFIRM_MS) { answer.await() } ?: false
+                moveAnswer = null
+                if (!go) return null
+            }
+            val carrying = "carrying the work from ${shortShip(r.host)}"
+            step(carrying)
+            feed.do_(r.host, sendTurn(e, "go"))
+            val t = awaitSaid(e, carrying, LONG_STEP_MS) { moveTranscript(it) }
+            val work = moveWork(logOf(e)) ?: throw HandoffFailed("$carrying: the work came incomplete")
+            val preparing = "getting the project ready on ${shortShip(r.toHost)}"
+            step(preparing)
+            val im = Sid(controller, UvKey.random()).also { helpers += it to r.toHost }
+            startSession(r.toHost, MOVE_IMPORT, r.cwd, sid = im, opts = moveImportOpts(r.toAccount, t, work))
+            val prep = try { awaitSaid(im, preparing, LONG_STEP_MS) { movePrepared(it) } }
+                catch (f: HandoffFailed) { keepTemp = moveTempLeft(logOf(im)) != null; throw f }
+            val sending = "sending the conversation to ${shortShip(r.toHost)}"
+            // one at a time, in order: each waits for the ship's ack, or times out
+            for (i in 0 until t.n) {
+                step("$sending (${i + 1} of ${t.n})")
+                // until it is in the export's log, or the export has ended without it
+                val c = withTimeoutOrNull(CHUNK_MS) {
+                    _sessions.map { it[e] }.first { st -> st == null || st.status in FINISHED_STATUSES || moveChunk(st.log, i) != null }
+                }?.let { moveChunk(it.log, i) } ?: throw HandoffFailed("$sending: chunk ${i + 1} of ${t.n} did not come")
+                withTimeoutOrNull(CHUNK_MS) { feed.do_(r.toHost, sendTurn(im, c)) }
+                    ?: throw HandoffFailed("$sending: chunk ${i + 1} of ${t.n} was not answered")
+                scrubChunk(e, i)
+                if (moveAsksMore(i, t)) feed.do_(r.host, sendTurn(e, "more"))
+            }
+            awaitStatus(im, if (t.n > 0) sending else preparing, LONG_STEP_MS) { it == "done" }
+            val starting = "starting it on ${shortShip(r.toHost)}"
+            step(starting)
+            val base = startOpts(r.toAccount, r.project, r.model, if (r.fresh) null else t.claudeSession.ifBlank { null }, r.mode)
+            val opts = withPreamble(base, if (!r.fresh) moveTell(t.srcCwd, prep.cwd)
+                else moveSummary(logOf(e)) ?: throw HandoffFailed("$carrying: no summary came"))
+            val new = startSession(r.toHost, "claude-code", prep.cwd, withReady(withNote(opts, moveNote(r, prep))))
+            started = new
+            // up: the CLI there has answered, which a conversation it cannot find never does
+            awaitSaid(new, starting, STEP_MS) { log -> if (moveIsUp(log)) true else null }
+            started = null
+            step("closing it on ${shortShip(r.host)}")
+            // ex stays set until the source has taken this: if it cannot be told, it is told to stop instead
+            withTimeoutOrNull(CHUNK_MS) { feed.do_(r.host, sendTurn(e, "done")) }
+                ?: throw HandoffFailed("it is running on ${shortShip(r.toHost)}, but ${shortShip(r.host)} did not answer: end the session there by hand")
+            ex = null
+            runCatching { awaitStatus(e, "closing it", STEP_MS) { it in FINISHED_STATUSES } }
+            refreshSessions()
+            return MoveProgress.Done(new, r.toHost, prep.note)
+        } catch (c: CancellationException) {
+            throw c
+        } catch (x: Exception) {
+            val why = if (x is HandoffFailed) x.message ?: "move failed" else describe("move", x)
+            val offer = moveOffer(helpers.firstNotNullOfOrNull { moveRefusal(logOf(it.first)) })
+            return MoveProgress.Failed(moveFailureText(why, offer), offer)
+        } finally {
+            withContext(NonCancellable) {
+                moveAnswer = null
+                started?.let { runCatching { feed.do_(r.toHost, endSession(it)) } }
+                ex?.let { e ->
+                    if (_sessions.value[e]?.status !in FINISHED_STATUSES) {
+                        runCatching { withTimeoutOrNull(CHUNK_MS) { feed.do_(r.host, sendTurn(e, if (keepTemp) "abort keep" else "abort")) } }
+                        withTimeoutOrNull(60_000) { _sessions.map { it[e]?.status }.first { it in FINISHED_STATUSES } }
+                    }
+                }
+                // the helpers' logs hold the transcript: clear them however it ended
+                for ((h, host) in helpers) {
+                    if (_sessions.value[h]?.status !in FINISHED_STATUSES) {
+                        runCatching { feed.do_(host, endSession(h)) }
+                        withTimeoutOrNull(10_000) { _sessions.map { it[h]?.status }.first { it in FINISHED_STATUSES } }
+                    }
+                    forget(h, host)
+                }
+            }
+        }
+    }
+
     /** Clear a finished session: gone here at once, then the ship forgets it. */
     fun forget(sid: Sid, host: String) {
         drop(setOf(sid))
@@ -1717,9 +1956,15 @@ class ReinsStore(
 
     private fun applyTaskUpdate(u: TaskUpdate) {
         when (u) {
-            // a snapshot never carries the result: the task keeps the one it had
-            is TaskUpdate.Snapshot ->
-                _tasks.value = _tasks.value + (u.task.id to u.task.copy(result = u.task.result ?: _tasks.value[u.task.id]?.result))
+            // a snapshot never carries the result: the task keeps the one it had,
+            // and its held mark while it is still open with no session
+            is TaskUpdate.Snapshot -> {
+                val had = _tasks.value[u.task.id]
+                _tasks.value = _tasks.value + (u.task.id to u.task.copy(
+                    result = u.task.result ?: had?.result,
+                    held = u.task.held ?: had?.held?.takeIf { u.task.status == "open" && u.task.session == null },
+                ))
+            }
             is TaskUpdate.Removed -> _tasks.value = _tasks.value - u.id
             // the host sends results after the tasks: one for a task we do not know is stale
             is TaskUpdate.Result -> _tasks.value[u.id]?.let { _tasks.value = _tasks.value + (u.id to it.copy(result = u.result)) }
@@ -1960,6 +2205,13 @@ class ReinsStore(
 
         // how long one transcript chunk may wait for its ack
         const val CHUNK_MS = 60_000L
+
+        // a move's slow steps: a push or a clone of a large project, a long transcript unpacked
+        const val LONG_STEP_MS = 15 * 60_000L
+
+        // how long a move waits for the user to read what it will carry
+        // (the harness gives up on its own after 30 minutes)
+        const val CONFIRM_MS = 25 * 60_000L
     }
 
     // last, so every property above is set before the outbox worker reads any

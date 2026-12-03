@@ -430,6 +430,48 @@
   $:  %17
       labels=(map sid:sur @t)
       titled=(set sid:sur)
+      $=  rest
+      $:  stamps=(map sid:sur (map @ud @da))
+          skew=(map sid:sur @ud)
+          requests=(map @uv request:sur)
+          schedules=(map @uv schedule:sur)
+          sched-timer=(unit @da)
+          spend=(map sid:sur sess-spend:sur)
+          history=(map ship (list sample:sur))
+          results=(map task-id:sur task-result:sur)
+          queues=(map sid:sur (list queued:sur))
+          delivering=(map sid:sur [=queued:sur acked=? worked=? lost=?])
+          injecting=(map sid:sur (list queued:sur))
+          turns=(map sid:sur [mark=?(%working %idle %unknown) at=@da])
+          designated-by=(unit ship)
+          moves=(map task-id:sur task-move:sur)
+          task-notes=(list [at=@da id=(unit task-id:sur) note=@t])
+          outbox=(map ship (list @ta))
+          waiting=(unit [host=ship dos=(list task-do:sur)])
+          versions=(map ship version-info:sur)
+          health=(map ship health:sur)
+          meta=(map sid:sur sess-meta:sur)
+          allow=(set ship)
+          harness=?(%up %down)
+          inventory=(list agent-desc:sur)
+          hosted=(map sid:sur session:sur)
+          devices=(map ship device:sur)
+          mirrored=(map sid:sur session:sur)
+          pending=(map @uv [ship=ship sid=(unit sid:sur) deadline=@da])
+          task-host=(unit ship)
+          tick=(unit @dr)
+          tasks=(map task-id:sur task:sur)
+          tick-timer=(unit @da)
+          own=host-report:sur
+          reports=(map ship host-report:sur)
+      ==
+  ==
+::  state-18-replica: state-18 adds each machine's state, right after the tag
++$  state-18-replica
+  $:  %18
+      dev-states=(map ship device-state:sur)
+      labels=(map sid:sur @t)
+      titled=(set sid:sur)
       stamps=(map sid:sur (map @ud @da))
       skew=(map sid:sur @ud)
       requests=(map @uv request:sur)
@@ -465,7 +507,7 @@
       reports=(map ship host-report:sur)
   ==
 ::  the agent's current state
-+$  state-now  state-17-replica
++$  state-now  state-18-replica
 ::  state-3-replica: state-3 as it was stored, with the old project shape.
 +$  state-3-replica
   $:  %3
@@ -930,6 +972,7 @@
   =/  m  (mare ,~)
   ;<  *                bind:m  (do-init %reins reins-agent)
   ;<  *                bind:m  (do-load reins-agent `!>(state-with-remote-task))
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~tyr]))
   ;<  *                bind:m  (do-arvo /tick [%behn %wake ~])
   ;<  sav=vase         bind:m  get-save
   =/  s  (saved-binding sav)
@@ -1184,6 +1227,7 @@
   =/  m  (mare ,~)
   ;<  *                bind:m  (do-init %reins reins-agent)
   ;<  *                bind:m  (do-load reins-agent `!>(state-with-remote-task))
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~tyr]))
   ;<  *                bind:m  (do-arvo /tick [%behn %wake ~])
   ;<  sav=vase         bind:m  get-save
   =/  s  (saved-binding sav)
@@ -1420,6 +1464,42 @@
   =/  st  (saved sav)
   ;<  ~  bind:m  (ex-equal !>(*(map sid:sur sess-spend:sur)) !>(spend.st))
   (ex-equal !>(`(unit session:sur)``ses) !>((~(get by hosted.st) s-sid)))
+::  state-16 -> state-17: every device we watch is active, the rest kept
+::  as is
+++  test-load-16-sets-every-device-active
+  =/  ses=session:sur  [s-sid ~zod ~.echo '/tmp' %running `@da`~2024.1.1 ~ ~ 0]
+  =/  st16=state-16-replica  *state-16-replica
+  =.  harness.st16  %up
+  =.  hosted.st16  (malt ~[[s-sid ses]])
+  =.  devices.st16  (my ~[[~nec [& %up]] [~bud [| %unknown]]])
+  =.  allow.st16  (sy ~[~nec ~bud])
+  =.  skew.st16  (my ~[[s-sid 1]])
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *         bind:m  (do-init %reins reins-agent)
+  ;<  *         bind:m  (do-load reins-agent `!>(st16))
+  ;<  sav=vase  bind:m  get-save
+  =/  st  (saved sav)
+  ;<  ~  bind:m
+    %+  ex-equal
+      !>(`(map ship device-state:sur)`(my ~[[~nec %active] [~bud %active]]))
+    !>(dev-states.st)
+  ;<  ~  bind:m  (ex-equal !>(devices.st16) !>(devices.st))
+  ;<  ~  bind:m  (ex-equal !>(`(unit session:sur)``ses) !>((~(get by hosted.st) s-sid)))
+  ;<  ~  bind:m  (ex-equal !>(`(map sid:sur @ud)`(my ~[[s-sid 1]])) !>(skew.st))
+  ;<  ~  bind:m  (ex-equal !>(`*`+.st16) !>(`*`+>+>.st))
+  ::  and /x/devices says so
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/devices)
+  ?>  ?=([~ ~ %json *] res)
+  =/  j  !<(json q.u.u.res)
+  ?>  ?=([%o *] j)
+  =/  ds  (~(got by p.j) 'devices')
+  ?>  ?=([%a *] ds)
+  %+  ex-equal  !>(`(list json)`~[s+'active' s+'active'])
+  !>  %+  turn  p.ds
+      |=  d=json
+      ?>  ?=([%o *] d)
+      (~(got by p.d) 'state')
 ::  state-15 -> state-16: no stamps, the rest kept as is
 ++  test-load-15-adds-no-stamps
   =/  st15=state-15-replica  *state-15-replica
@@ -1517,6 +1597,7 @@
   %-  eval-mare
   =/  m  (mare ,~)
   ;<  *         bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
   ;<  =bowl     bind:m  get-bowl
   ;<  *         bind:m
     (do-poke %reins-do !>(`do:sur`[~nec %start-session s-sid ~.echo '/tmp' opts-a]))
@@ -1530,6 +1611,7 @@
   =/  m  (mare ,~)
   ;<  *         bind:m  (do-init %reins reins-agent)
   ;<  *         bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
   ;<  *         bind:m
     (do-poke %reins-do !>(`do:sur`[~zod %start-session s-sid ~.echo '/tmp' opts-a]))
   =/  r=sid:sur  [~zod `@uv`0v9]
@@ -1644,7 +1726,7 @@
   ;<  *         bind:m  (do-poke %reins-do !>(`do:sur`[~zod %send-turn s2 'write the docs' ~]))
   ;<  sav=vase  bind:m  get-save
   ::  as a state-16 had it: no labels, no record of who was renamed
-  =/  st16=state-16-replica  [%16 +>+:(saved sav)]
+  =/  st16=state-16-replica  [%16 +>+>:(saved sav)]
   ;<  *         bind:m  (do-load reins-agent `!>(st16))
   ;<  sav=vase  bind:m  get-save
   =/  st  (saved sav)
@@ -1774,6 +1856,7 @@
   =/  m  (mare ,~)
   ;<  *  bind:m  (do-init %reins reins-agent)
   ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
   ;<  *  bind:m
     (do-poke %reins-do !>(`do:sur`[~zod %start-session s-sid ~.echo '/tmp' opts-a]))
   ;<  *  bind:m  (do-poke %reins-do !>(`do:sur`[~zod %send-turn s-sid 'first' ~]))
@@ -1862,6 +1945,7 @@
   =/  m  (mare ,~)
   ;<  *  bind:m  (do-init %reins reins-agent)
   ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
   ;<  *  bind:m  (do-watch /session/~zod/0v2/5)
   ;<  *  bind:m  (do-watch /session/~zod/0v2)
   ;<  *  bind:m  (do-watch /session/~zod/0v22/3)
@@ -2237,6 +2321,7 @@
   %-  eval-mare
   =/  m  (mare ,~)
   ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
   ;<  caz=(list card)  bind:m
     (do-poke %reins-admin !>(`admin:sur`[%update-harness ~nec 0v7 |]))
   ;<  ~  bind:m
@@ -2484,6 +2569,7 @@
   =/  m  (mare ,~)
   ;<  *  bind:m  (do-init %reins reins-agent)
   ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
   ;<  *  bind:m
     (do-poke %reins-do !>(`do:sur`[~nec %start-session r ~.echo '/tmp' '{}']))
   ;<  *  bind:m
@@ -2542,6 +2628,7 @@
   =/  m  (mare ,~)
   ;<  *  bind:m  (do-init %reins reins-agent)
   ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
   ;<  *  bind:m  (do-poke %reins-do !>(`do:sur`[~nec %start-session r ~.echo '/tmp' '{}']))
   ;<  *  bind:m
     (do-agent /sess/~zod/0v9 [~nec %reins] %fact %reins-update !>(`update:sur`[r 0 %status %done '']))
@@ -2576,6 +2663,7 @@
   =/  m  (mare ,~)
   ;<  *  bind:m  (do-init %reins reins-agent)
   ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %killed ~zod)))
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
   ;<  *  bind:m  (do-poke %reins-do !>(`do:sur`[~nec %start-session r ~.echo '/tmp' '{}']))
   ;<  *  bind:m  (do-watch /sessions)
   ;<  caz=(list card)  bind:m  (do-poke %reins-admin !>(`admin:sur`[%forget-finished ~]))
@@ -2672,6 +2760,7 @@
   =/  m  (mare ,~)
   ;<  *  bind:m  (do-init %reins reins-agent)
   ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
   ;<  *  bind:m  (do-poke %reins-do !>(`do:sur`[~nec %start-session r ~.echo '/tmp' '{}']))
   ;<  *  bind:m
     (do-agent /sess/~zod/0v9 [~nec %reins] %fact %reins-update !>(`update:sur`[r 0 %status %unreachable 'gone']))
@@ -2886,6 +2975,7 @@
   =/  m  (mare ,~)
   ;<  *  bind:m  (do-init %reins reins-agent)
   ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
   ;<  *  bind:m
     (do-poke %reins-do !>(`do:sur`[~zod %start-session s-sid ~.handoff-import '/tmp' '{}']))
   ;<  *  bind:m  (do-poke %reins-do !>(`do:sur`[~zod %send-turn s-sid 'eyJzZWNyZXQiOiJ5ZXMifQ' ~]))
@@ -2924,6 +3014,7 @@
   =/  m  (mare ,~)
   ;<  *  bind:m  (do-init %reins reins-agent)
   ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
   ;<  *  bind:m
     (do-poke %reins-do !>(`do:sur`[~zod %start-session s-sid ~.claude-code '/tmp' opts-a]))
   ;<  ~  bind:m  (wait ~m1)
@@ -2943,6 +3034,7 @@
   =/  m  (mare ,~)
   ;<  *  bind:m  (do-init %reins reins-agent)
   ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
   ;<  *  bind:m
     (do-poke %reins-do !>(`do:sur`[~zod %start-session s-sid ~.handoff-copy '/tmp' opts-a]))
   ;<  *  bind:m
@@ -3010,6 +3102,7 @@
   =/  m  (mare ,~)
   ;<  *  bind:m  (do-init %reins reins-agent)
   ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
   ;<  *  bind:m
     (do-poke %reins-do !>(`do:sur`[~zod %start-session s-sid ~.shell '/tmp' '{}']))
   ;<  *  bind:m
@@ -3301,6 +3394,7 @@
   %-  eval-mare
   =/  m  (mare ,~)
   ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
   ;<  caz=(list card)  bind:m  (do-poke %reins-admin !>(`admin:sur`[%set-task-host `~nec]))
   ;<  ~  bind:m  (ex-equal !>(&) !>((lien caz watches-tick-nec)))
   ;<  caz2=(list card)  bind:m  (do-agent /task-tick/~nec [~nec %reins] %kick ~)
@@ -3382,6 +3476,7 @@
   =/  m  (mare ,~)
   ;<  *  bind:m  (do-init %reins reins-agent)
   ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
   ;<  *  bind:m
     (do-poke %reins-do !>(`do:sur`[~nec %start-session r ~.handoff-export '/tmp' '{}']))
   ;<  caz=(list card)  bind:m
@@ -3958,6 +4053,7 @@
   =/  m  (mare ,~)
   ;<  *  bind:m  (do-init %reins reins-agent)
   ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
   ;<  res=(unit (unit cage))  bind:m  (get-peek /x/sessions)
   ;<  ~  bind:m  (ex-equal !>(`(unit json)``~) !>((~(get by (session-row res s-sid)) 'working')))
   ;<  caz=(list card)  bind:m
@@ -4214,6 +4310,7 @@
   =/  m  (mare ,~)
   ;<  *  bind:m  (do-init %reins reins-agent)
   ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
   ;<  *  bind:m  (do-poke %reins-do !>(`do:sur`[~nec %start-session r ~.echo '/tmp' '{}']))
   ;<  *  bind:m  (fact 0 '{"turn":"working"}')
   ;<  ~  bind:m  (set-src ~zod)
@@ -4334,6 +4431,7 @@
   =/  m  (mare ,(list @uv))
   ;<  *  bind:m  (do-init %reins reins-agent)
   ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
   ;<  *  bind:m  (do-poke %reins-do !>(`do:sur`[~nec %start-session r-sid ~.echo '/tmp' '{}']))
   ;<  *  bind:m  (r-fact 0 '{"turn":"working"}')
   ;<  ~  bind:m  (set-src ~zod)
@@ -4984,6 +5082,7 @@
   =/  m  (mare ,~)
   ;<  *                bind:m  (do-init %reins reins-agent)
   ;<  *                bind:m  (do-load reins-agent `!>((sched-state %up)))
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
   ;<  ~                bind:m  at-ten
   ;<  *                bind:m  (do-poke %reins-schedule !>((add-daily-9 ~nec)))
   ;<  ~                bind:m  (at ~2026.10.17..13.00.00)
@@ -5342,6 +5441,7 @@
   %-  eval-mare
   =/  m  (mare ,~)
   ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
   ;<  *  bind:m  (do-poke %reins-admin !>(`admin:sur`[%set-task-host `~nec]))
   ;<  caz=(list card)  bind:m  (do-agent /tasks/~nec [~nec %reins] %kick ~)
   ;<  ~  bind:m  (ex-equal !>(|) !>((lien caz watches-tasks)))
@@ -5400,6 +5500,7 @@
   =/  m  (mare ,~)
   ;<  *  bind:m  (do-init %reins reins-agent)
   ;<  *  bind:m  (do-load reins-agent `!>((req-state %up)))
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
   ;<  *  bind:m  (add-req 'p' 'one')
   ;<  *  bind:m  (add-req 'p' 'two')
   ;<  sav=vase  bind:m  get-save
@@ -5704,6 +5805,7 @@
   =/  m  (mare ,~)
   ;<  *  bind:m  (do-init %reins reins-agent)
   ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
   ;<  *  bind:m  (do-poke %reins-do !>(`do:sur`[~nec %start-session r ~.echo '/tmp' '{}']))
   ;<  *  bind:m
     (do-agent /sess/~zod/0v9 [~nec %reins] %fact %reins-update !>(`update:sur`[r 0 %status %running '']))
@@ -5741,6 +5843,7 @@
   =/  m  (mare ,~)
   ;<  *  bind:m  (do-init %reins reins-agent)
   ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
   ;<  *  bind:m  (do-poke %reins-do !>(`do:sur`[~nec %start-session r ~.echo '/tmp' '{}']))
   ;<  *  bind:m
     (do-agent /sess/~zod/0v9 [~nec %reins] %fact %reins-update !>(`update:sur`[r 0 %status %done '']))
@@ -5986,6 +6089,16 @@
       requests=(map @uv z-request)
       rest=z-tail-13
   ==
++$  z-state-18
+  $:  %18
+      dev-states=(map ship ?(%active %paused %draining))
+      labels=(map z-sid @t)
+      titled=(set z-sid)
+      stamps=(map z-sid (map @ud @da))
+      skew=(map z-sid @ud)
+      requests=(map @uv z-request)
+      rest=z-tail-13
+  ==
 ::  state-13 less its tag: the tail every later state keeps as is
 +$  z-tail-13
   $:  schedules=(map @uv z-schedule)
@@ -6150,6 +6263,18 @@
   :~  [z-h1 (my ~[[2 ~2026.10.1..10.00.00] [3 ~2026.10.1..10.00.05]])]
       [z-m2 (my ~[[2 ~2026.10.5..09.30.00]])]
   ==
+::  a saved state-18: a machine draining, a label, a session renamed by hand
+++  z-18
+  ^-  z-state-18
+  =/  t  z-tail
+  =/  devs  (~(run by devices.t) |=(* `?(%active %paused %draining)`%active))
+  =/  who=ship  -:(head ~(tap by devs))
+  :*  %18
+      (~(put by devs) who %draining)
+      (my ~[[z-m2 'a label']])
+      (sy ~[z-m1])
+      z-stamps  (my ~[[z-m2 1]])  z-requests  t
+  ==
 ++  z-16  ^-  z-state-16  [%16 z-stamps (my ~[[z-m2 1]]) z-requests z-tail]
 ++  z-15  ^-  z-state-15  [%15 (my ~[[z-m2 1]]) z-requests z-tail]
 ++  z-14  ^-  z-state-14  [%14 z-requests z-tail]
@@ -6178,11 +6303,12 @@
   |=  st=state-now
   ^-  *
   =/  t=z-tail-13  z-tail
-  ::  as a state-16: state-17's labels and hand-renamed sessions, which
-  ::  no frozen state has, are left off
-  [%16 +>+:st(tick-timer tick-timer.t, sched-timer sched-timer.t)]
-::  the frozen state-16, loaded, is kept whole; the one session whose
-::  title is not its first user turn counts as renamed by hand
+  ::  as a state-16: state-18's machine states and state-17's labels and
+  ::  hand-renamed sessions, which no older frozen state has, are left off
+  [%16 +>+>:st(tick-timer tick-timer.t, sched-timer sched-timer.t)]
+::  the frozen state-16, loaded, is kept whole; its devices are all
+::  active, and the one session whose title is not its first user turn
+::  counts as renamed by hand
 ++  test-frozen-load-16-keeps-everything
   %-  eval-mare
   =/  m  (mare ,~)
@@ -6200,7 +6326,20 @@
     (ex-equal !>(4) !>((lent log:(~(got by hosted.st) z-h1))))
   ;<  ~  bind:m
     (ex-equal !>(`(unit @da)``~2026.10.1..10.00.05) !>((~(get by (~(got by stamps.st) z-h1)) 3)))
+  ;<  ~  bind:m  (ex-equal !>(~(wyt by devices.st)) !>(~(wyt by dev-states.st)))
+  ;<  ~  bind:m
+    (ex-equal !>(&) !>((levy ~(val by dev-states.st) |=(d=device-state:sur =(%active d)))))
   (ex-equal !>(`*`z-16) !>((z-untimed st)))
+::  the frozen state-18, loaded, is kept whole: its machines' states,
+::  labels and hand-renamed sessions too
+++  test-frozen-load-18-keeps-everything
+  =/  old  z-18
+  =/  t=z-tail-13  z-tail
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  sav=vase  bind:m  (z-load !>(old))
+  =/  st  (saved sav)
+  (ex-equal !>(`*`old) !>(`*`st(tick-timer tick-timer.t, sched-timer sched-timer.t)))
 ::  the frozen state-15 gains no stamps, the rest kept whole
 ++  test-frozen-load-15-keeps-everything
   %-  eval-mare
@@ -6264,6 +6403,8 @@
   ;<  *  bind:m  (do-init %reins reins-agent)
   ;<  *  bind:m  (do-load reins-agent `!>(z-16))
   ;<  ~  bind:m  (ex-fail (do-load reins-agent `!>([%16 %not-a-state])))
+  ;<  ~  bind:m  (ex-fail (do-load reins-agent `!>([%17 %not-a-state])))
+  ;<  ~  bind:m  (ex-fail (do-load reins-agent `!>([%18 %not-a-state])))
   ;<  ~  bind:m  (ex-fail (do-load reins-agent `!>([%99 ~])))
   ::  and the state it had is still there
   ;<  sav=vase  bind:m  get-save
@@ -6278,6 +6419,7 @@
   %-  eval-mare
   =/  m  (mare ,~)
   ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
   ;<  *  bind:m  (do-poke %reins-do !>(`do:sur`[~nec %start-session r1 ~.echo '/tmp' '{}']))
   ;<  *  bind:m  (do-poke %reins-do !>(`do:sur`[~nec %start-session r2 ~.echo '/tmp' '{}']))
   ::  ~nec, on r1's feed, about r2
@@ -6337,6 +6479,7 @@
   %-  eval-mare
   =/  m  (mare ,~)
   ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
   ;<  *  bind:m  (do-poke %reins-do !>(`do:sur`[~nec %start-session r ~.echo '/tmp' '{}']))
   ;<  *  bind:m
     (do-agent /sess/~zod/0v9 [~nec %reins] %fact %json !>((en-side:lib r `g `'look')))
@@ -6642,6 +6785,7 @@
   =/  m  (mare ,~)
   ;<  *  bind:m  (do-init %reins reins-agent)
   ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
   ;<  *  bind:m  (do-poke %reins-do !>(`do:sur`[~nec %start-session r ~.echo '/tmp' '{}']))
   ;<  ~  bind:m  (at ~2026.10.30..12.00.00)
   ;<  *  bind:m
@@ -6859,4 +7003,694 @@
     %-  ex-fail
     ((do-as ~nec) (do-poke %reins-admin !>(`admin:sur`[%restore-state dat])))
   (ex-fail ((do-as ~nec) (do-poke %noun !>(`admin:sur`[%restore-state dat]))))
+::  machine states (state-17): pause, drain, retire
+::
+++  set-dev
+  |=  [who=ship st=device-state:sur]
+  (do-poke %reins-admin !>(`admin:sur`[%set-device-state who st]))
+++  forget-dev
+  |=  [who=ship force=?]
+  (do-poke %reins-admin !>(`admin:sur`[%forget-device who force]))
+::  a device's state in the /x/devices body, ~ when it is not listed
+++  dev-state
+  |=  [res=(unit (unit cage)) who=@t]
+  ^-  (unit json)
+  =/  ds  (~(got by (devices-json res)) 'devices')
+  ?>  ?=([%a *] ds)
+  =/  hit
+    %+  skim  p.ds
+    |=(d=json ?>(?=([%o *] d) =(`s+who (~(get by p.d) 'ship'))))
+  ?~  hit  ~
+  ?>  ?=([%o *] i.hit)
+  (~(get by p.i.hit) 'state')
+++  f-sid  ^-  sid:sur  [~zod `@uv`0v9]
+::  ~zod, its own task host, watching ~nec, which drains: with a mirror
+::  of a session there at [ses] (none for ~), and an open task for it
+++  fleet-state
+  |=  [ses=(unit sess-status:sur) task=?]
+  ^-  state-now
+  =/  st  *state-now
+  =/  t  a-task
+  %_  st
+    harness     %up
+    allow       (sy ~[~nec])
+    devices     (my ~[[~nec [& %up]]])
+    dev-states  (my ~[[~nec %draining]])
+    reports     (my ~[[~nec a-host-report]])
+    health      (my ~[[~nec a-health]])
+    task-host   `~zod
+    mirrored    ?~(ses ~ (my ~[[f-sid [f-sid ~nec ~.echo '/tmp' u.ses ~2024.1.1 ~ ~ 0]]]))
+    tasks       ?.(task ~ (my ~[[`@uv`0v1 t(assignee [~nec ~.echo ''])]]))
+  ==
+::  a project's machines (or held ones) in the /x/dispatch body, by ship
+++  dispatch-ships
+  |=  [res=(unit (unit cage)) key=@t]
+  ^-  (list json)
+  ?>  ?=([~ ~ %json *] res)
+  =/  j  !<(json q.u.u.res)
+  ?>  ?=([%o *] j)
+  =/  ps  (~(got by p.j) 'projects')
+  ?>  ?=([%a [%o *] ~] ps)
+  =/  ms  (~(got by p.i.p.ps) key)
+  ?>  ?=([%a *] ms)
+  (turn p.ms |=(m=json ?>(?=([%o *] m) (~(got by p.m) 'ship'))))
+::  a watched device starts active; pausing, draining and resuming it show
+::  in /x/devices
+++  test-set-device-state-pauses-and-resumes
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
+  ;<  r0=(unit (unit cage))  bind:m  (get-peek /x/devices)
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``s+'active') !>((dev-state r0 '~nec')))
+  ;<  *  bind:m  (set-dev ~nec %paused)
+  ;<  r1=(unit (unit cage))  bind:m  (get-peek /x/devices)
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``s+'paused') !>((dev-state r1 '~nec')))
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~  bind:m
+    %+  ex-equal  !>(`(map ship device-state:sur)`(my ~[[~nec %paused]]))
+    !>(dev-states:(saved sav))
+  ;<  *  bind:m  (set-dev ~nec %draining)
+  ;<  r2=(unit (unit cage))  bind:m  (get-peek /x/devices)
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``s+'draining') !>((dev-state r2 '~nec')))
+  ;<  *  bind:m  (do-poke %noun !>(`admin:sur`[%set-device-state ~nec %active]))
+  ;<  r3=(unit (unit cage))  bind:m  (get-peek /x/devices)
+  (ex-equal !>(`(unit json)``s+'active') !>((dev-state r3 '~nec')))
+::  our own machine can be paused too: /x/devices says so under self
+++  test-set-device-state-of-ourselves
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (set-dev ~zod %paused)
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/devices)
+  =/  me  (~(got by (devices-json res)) 'self')
+  ?>  ?=([%o *] me)
+  (ex-equal !>(`(unit json)``s+'paused') !>((~(get by p.me) 'state')))
+::  refused for a ship we do not watch, and from any ship but ours
+++  test-set-device-state-refused
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~nec]))
+  ;<  ~  bind:m  (ex-fail (set-dev ~nec %paused))
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
+  ;<  ~  bind:m  (ex-fail ((do-as ~nec) (set-dev ~nec %paused)))
+  ;<  ~  bind:m
+    %-  ex-fail
+    ((do-as ~nec) (do-poke %noun !>(`admin:sur`[%set-device-state ~nec %paused])))
+  ;<  sav=vase  bind:m  get-save
+  %+  ex-equal  !>(`(map ship device-state:sur)`(my ~[[~nec %active]]))
+  !>(dev-states:(saved sav))
+::  a disallowed device's state goes with it
+++  test-disallow-drops-the-device-state
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
+  ;<  *  bind:m  (set-dev ~nec %paused)
+  ;<  *  bind:m  (do-poke %noun !>([%disallow ~nec]))
+  ;<  sav=vase  bind:m  get-save
+  (ex-equal !>(*(map ship device-state:sur)) !>(dev-states:(saved sav)))
+::  a machine with a session mirrored here that is not finished is not
+::  retired: running, or cut off (it may still run there)
+++  test-forget-device-refused-with-live-sessions
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((fleet-state `%running |)))
+  ;<  ~  bind:m  (ex-fail (forget-dev ~nec |))
+  ;<  *  bind:m  (do-load reins-agent `!>((fleet-state `%unreachable |)))
+  ;<  ~  bind:m  (ex-fail (forget-dev ~nec |))
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(&) !>((~(has by devices:(saved sav)) ~nec)))
+  (ex-equal !>(&) !>((~(has by mirrored:(saved sav)) f-sid)))
+::  nor one with an open task assigned to it
+++  test-forget-device-refused-with-open-tasks
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((fleet-state ~ &)))
+  ;<  ~  bind:m  (ex-fail (forget-dev ~nec |))
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(&) !>((~(has by devices:(saved sav)) ~nec)))
+  (ex-equal !>(`task-status:sur`%open) !>((saved-status sav)))
+::  nor a ship we do not watch, ourselves, or on another ship's word
+++  test-forget-device-refused-unknown-self-stranger
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((fleet-state ~ |)))
+  ;<  ~  bind:m  (ex-fail (forget-dev ~bud |))
+  ;<  ~  bind:m  (ex-fail (forget-dev ~bud &))
+  ;<  ~  bind:m  (ex-fail (forget-dev ~zod &))
+  ;<  ~  bind:m  (ex-fail ((do-as ~nec) (forget-dev ~nec &)))
+  ;<  sav=vase  bind:m  get-save
+  (ex-equal !>(&) !>((~(has by devices:(saved sav)) ~nec)))
+::  a drained machine is retired: unwatched, disallowed, its reports and
+::  health dropped, and our mirror of its finished session forgotten, which
+::  our clients hear on /sessions. it is asked nothing
+++  test-forget-device-retires-a-drained-machine
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((fleet-state `%done |)))
+  ;<  caz=(list card)  bind:m  (forget-dev ~nec |)
+  ;<  ~  bind:m  (ex-equal !>(&) !>((forgot-fact caz f-sid)))
+  ;<  ~  bind:m
+    %+  ex-equal  !>(&)
+    !>((lien caz |=(c=card ?=([%pass [%sess *] %agent [%~nec %reins] %leave ~] c))))
+  ;<  ~  bind:m
+    %+  ex-equal  !>(4)
+    !>  %-  lent
+        %+  skim  caz
+        |=(c=card ?=([%pass [?(%inv %rep %hel %ver) @ ~] %agent [%~nec %reins] %leave ~] c))
+  ;<  ~  bind:m
+    %+  ex-equal  !>(|)
+    !>((lien caz |=(c=card ?=([%pass * %agent [%~nec %reins] %poke *] c))))
+  ;<  sav=vase  bind:m  get-save
+  =/  st  (saved sav)
+  ;<  ~  bind:m  (ex-equal !>(*(map ship device:sur)) !>(devices.st))
+  ;<  ~  bind:m  (ex-equal !>(*(map ship device-state:sur)) !>(dev-states.st))
+  ;<  ~  bind:m  (ex-equal !>(*(set ship)) !>(allow.st))
+  ;<  ~  bind:m  (ex-equal !>(*(map ship host-report:sur)) !>(reports.st))
+  ;<  ~  bind:m  (ex-equal !>(*(map ship health:sur)) !>(health.st))
+  ;<  ~  bind:m  (ex-equal !>(*(map sid:sur session:sur)) !>(mirrored.st))
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/devices)
+  (ex-equal !>(`(unit json)`~) !>((dev-state res '~nec')))
+::  forced, a machine is retired whatever it holds: a live mirror is
+::  forgotten, its open task cancelled, and a command still waiting for
+::  its answer dropped, so its timeout cannot put the device back
+++  test-force-forget-device
+  =/  st  (fleet-state `%running &)
+  =.  pending.st  (my ~[[req-key [~nec `f-sid ~2024.1.1]]])
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(st))
+  ;<  caz=(list card)  bind:m  (forget-dev ~nec &)
+  ;<  ~  bind:m  (ex-equal !>(&) !>((forgot-fact caz f-sid)))
+  ;<  ~  bind:m
+    %+  ex-equal  !>(&)
+    !>  %+  lien  caz
+        |=  c=card
+        =(c [%pass /timeout/(scot %uv req-key) %arvo %b %rest ~2024.1.1])
+  ;<  ~  bind:m
+    %+  ex-equal  !>(|)
+    !>((lien caz |=(c=card ?=([%pass * %agent [%~nec %reins] %poke *] c))))
+  ;<  ~  bind:m
+    %+  ex-equal  !>(&)
+    !>  %+  lien  caz
+        |=  c=card
+        ?.  ?=([%give %fact [[%tasks ~] ~] %reins-task-update *] c)  |
+        =/  upd  !<(task-update:sur q.cage.p.c)
+        ?&(?=(%snapshot -.upd) ?=(%cancelled status.task.upd))
+  ;<  sav=vase  bind:m  get-save
+  =/  now  (saved sav)
+  ;<  ~  bind:m  (ex-equal !>(`task-status:sur`%cancelled) !>((saved-status sav)))
+  ;<  ~  bind:m  (ex-equal !>(0) !>(~(wyt by pending.now)))
+  ;<  ~  bind:m  (ex-equal !>(0) !>(~(wyt by mirrored.now)))
+  ;<  ~  bind:m  (ex-equal !>(0) !>(~(wyt by devices.now)))
+  ::  the late wake of that timer changes nothing
+  ;<  *  bind:m  (do-arvo /timeout/(scot %uv req-key) [%behn %wake ~])
+  ;<  sav2=vase  bind:m  get-save
+  (ex-equal !>(0) !>(~(wyt by devices:(saved sav2))))
+::  a paused machine is left out of a project's machines in /x/dispatch
+::  and listed as held; active again, it is offered
+++  test-dispatch-scry-leaves-out-a-paused-machine
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~nec]))
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
+  ;<  *  bind:m
+    (do-agent /inv/~nec [~nec %reins] %fact %reins-inventory !>(`inventory-update:sur`[%up ~]))
+  ;<  *  bind:m
+    (do-agent /rep/~nec [~nec %reins] %fact %reins-report !>(a-host-report))
+  ;<  *  bind:m  (set-src ~zod)
+  ;<  r0=(unit (unit cage))  bind:m  (get-peek /x/dispatch)
+  ;<  ~  bind:m  (ex-equal !>(`(list json)`~[s+'~nec']) !>((dispatch-ships r0 'machines')))
+  ;<  *  bind:m  (set-dev ~nec %paused)
+  ;<  r1=(unit (unit cage))  bind:m  (get-peek /x/dispatch)
+  ;<  ~  bind:m  (ex-equal !>(`(list json)`~) !>((dispatch-ships r1 'machines')))
+  ;<  ~  bind:m  (ex-equal !>(`(list json)`~[s+'~nec']) !>((dispatch-ships r1 'held')))
+  ;<  *  bind:m  (set-dev ~nec %active)
+  ;<  r2=(unit (unit cage))  bind:m  (get-peek /x/dispatch)
+  ;<  ~  bind:m  (ex-equal !>(`(list json)`~[s+'~nec']) !>((dispatch-ships r2 'machines')))
+  (ex-equal !>(`(list json)`~) !>((dispatch-ships r2 'held')))
+::  the task host starts no session on a paused machine: the due task
+::  stays open and unbound, its row says what holds it, and the loop goes
+::  on; active again, the next tick starts it
+++  test-tick-starts-no-session-on-a-paused-machine
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  *                bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *                bind:m  (set-dev ~zod %paused)
+  ;<  caz=(list card)  bind:m  (do-arvo /tick [%behn %wake ~])
+  ;<  ~                bind:m  (ex-equal !>((drove caz)) !>(|))
+  ;<  ~                bind:m  (ex-equal !>((re-armed caz)) !>(&))
+  ;<  sav=vase         bind:m  get-save
+  ;<  ~                bind:m  (ex-equal !>((saved-binding sav)) !>(`(unit sid:sur)`~))
+  ;<  ~                bind:m  (ex-equal !>(`task-status:sur`%open) !>((saved-status sav)))
+  ;<  r1=(unit (unit cage))  bind:m  (get-peek /x/tasks)
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``s+'paused') !>((~(get by (first-task r1)) 'held')))
+  ;<  *                bind:m  (set-dev ~zod %active)
+  ;<  r2=(unit (unit cage))  bind:m  (get-peek /x/tasks)
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``~) !>((~(get by (first-task r2)) 'held')))
+  ;<  c2=(list card)   bind:m  (do-arvo /tick [%behn %wake ~])
+  ;<  ~                bind:m  (ex-equal !>((drove c2)) !>(&))
+  ;<  sav2=vase        bind:m  get-save
+  (ex-equal !>(&) !>(?=(^ (saved-binding sav2))))
+::  a draining machine holds a task the same way
+++  test-tick-starts-no-session-on-a-draining-machine
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  *                bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *                bind:m  (set-dev ~zod %draining)
+  ;<  caz=(list card)  bind:m  (do-arvo /tick [%behn %wake ~])
+  ;<  ~                bind:m  (ex-equal !>((drove caz)) !>(|))
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/tasks)
+  (ex-equal !>(`(unit json)``s+'draining') !>((~(get by (first-task res)) 'held')))
+::  a task whose session already runs on a paused machine keeps being
+::  nudged: pause only stops new placement
+++  test-tick-nudges-a-session-on-a-paused-machine
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  *                bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  *                bind:m  (set-dev ~zod %paused)
+  ;<  caz=(list card)  bind:m  (do-arvo /tick [%behn %wake ~])
+  ;<  ~                bind:m  (ex-equal !>((drove caz)) !>(&))
+  ;<  sav=vase         bind:m  get-save
+  ;<  ~                bind:m  (ex-equal !>((saved-binding sav)) !>(`s-sid))
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/tasks)
+  (ex-equal !>(`(unit json)``~) !>((~(get by (first-task res)) 'held')))
+::  prompting a held task by hand is refused, with the reason
+++  test-prompt-now-refused-on-a-paused-machine
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m  (set-dev ~zod %paused)
+  ;<  ~  bind:m
+    (ex-fail (do-poke %reins-task-do !>(`task-do:sur`[%prompt-now `@uv`0v1])))
+  ;<  *  bind:m  (set-dev ~zod %active)
+  ;<  caz=(list card)  bind:m
+    (do-poke %reins-task-do !>(`task-do:sur`[%prompt-now `@uv`0v1]))
+  (ex-equal !>((drove caz)) !>(&))
+::  a schedule due on a paused machine is skipped and says so; the loop
+::  survives
+++  test-schedule-skips-a-paused-machine
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  *                bind:m  (do-load reins-agent `!>((sched-state %up)))
+  ;<  ~                bind:m  at-ten
+  ;<  *                bind:m  (do-poke %reins-schedule !>((add-daily-9 ~zod)))
+  ;<  *                bind:m  (set-dev ~zod %paused)
+  ;<  ~                bind:m  (at ~2026.10.17..13.00.00)
+  ;<  caz=(list card)  bind:m  (do-arvo /schedule [%behn %wake ~])
+  ;<  sav=vase         bind:m  get-save
+  =/  sc  (only-sched sav)
+  ?>  ?=(^ last.sc)
+  ;<  ~  bind:m  (ex-equal !>('skipped: the machine is paused') !>(result.u.last.sc))
+  ;<  ~  bind:m  (ex-equal !>(|) !>((spits-act caz 'start')))
+  (ex-equal !>(&) !>((waits-sched caz ~2026.10.18..13.00.00)))
+::  a request started for a paused machine waits in its queue, and runs
+::  when the machine is active again
+++  test-request-waits-for-a-paused-machine
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *          bind:m  (do-init %reins reins-agent)
+  ;<  *          bind:m  (do-load reins-agent `!>((req-state %up)))
+  ;<  *          bind:m  (set-dev ~zod %paused)
+  ;<  *          bind:m  (add-req 'p' 'one')
+  ;<  sav=vase   bind:m  get-save
+  ;<  *          bind:m  (start-req id:(req-by-text sav 'one'))
+  ;<  sav2=vase  bind:m  get-save
+  =/  r  (req-by-text sav2 'one')
+  ;<  ~          bind:m  (ex-equal !>(`request-status:sur`%queued) !>(status.r))
+  ;<  ~          bind:m  (ex-equal !>('waiting: the machine is paused') !>(note.r))
+  ;<  caz=(list card)  bind:m  (set-dev ~zod %active)
+  ;<  ~          bind:m  (ex-equal !>(&) !>((spits-act caz 'start')))
+  ;<  sav3=vase  bind:m  get-save
+  (ex-equal !>(`request-status:sur`%running) !>(status:(req-by-text sav3 'one')))
+::  what a retired, paused or unknown machine may still be asked
+::
+::  a poke, or a watch, sent to ~nec
+++  pokes-nec
+  |=  caz=(list card)
+  ^-  ?
+  (lien caz |=(c=card ?=([%pass * %agent [%~nec %reins] %poke *] c)))
+++  watches-nec
+  |=  caz=(list card)
+  ^-  ?
+  (lien caz |=(c=card ?=([%pass * %agent [%~nec %reins] %watch *] c)))
+::  our client starts a session of [agent] on [host], its key from the agent
+++  start-on
+  |=  [host=ship agent=@ta]
+  (do-poke %reins-do !>(`do:sur`[host %start-session [~zod `@uv`(mug agent)] agent '/tmp' '{}']))
+++  nec-run  `request-run:sur`[~nec %claude-code '/w/p' '{"project":"p"}']
+::  +fleet-state with work aimed at ~nec and at ~zod: a schedule for each,
+::  and in app p a request queued for ~nec ahead of one queued for ~zod.
+::  with [ran], one more runs in ~nec's mirrored session, ahead of both
+++  work-state
+  |=  [ses=(unit sess-status:sur) ran=?]
+  ^-  state-now
+  =/  st  (fleet-state ses |)
+  =/  far=schedule:sur
+    [`@uv`0v5 'far' & (sched-tgt ~nec) [%daily 9 0] [| 240] ~2026.10.17..13.00.00 ~]
+  =/  near=schedule:sur
+    [`@uv`0v6 'near' & (sched-tgt ~zod) [%daily 9 0] [| 240] ~2026.10.18..13.00.00 ~]
+  =/  rs=(list request:sur)
+    :~  [`@uv`0v8 'p' 'far' %queued ~2024.1.1 `~2024.1.2 `nec-run ~ '']
+        [`@uv`0v9 'p' 'near' %queued ~2024.1.1 `~2024.1.3 `req-run ~ '']
+    ==
+  =?  rs  ran
+    :_  rs
+    [`@uv`0v7 'p' 'ran' %running ~2024.1.1 `~2024.1.1 `nec-run `f-sid '']
+  %_  st
+    schedules  (my ~[[id.far far] [id.near near]])
+    requests   (malt (turn rs |=(r=request:sur [id.r r])))
+  ==
+::  a command's timeout marks a watched device offline, and never adds a
+::  ship we do not watch (one retired or disallowed since) as a device
+++  test-timeout-adds-no-device
+  =/  st  *state-now
+  =.  pending.st  (my ~[[req-key [~nec ~ ~2024.1.1]]])
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(st))
+  ;<  *  bind:m  (do-arvo /timeout/(scot %uv req-key) [%behn %wake ~])
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(*(map ship device:sur)) !>(devices:(saved sav)))
+  ;<  ~  bind:m  (ex-equal !>(0) !>(~(wyt by pending:(saved sav))))
+  ;<  *  bind:m  (do-load reins-agent `!>(st(devices (my ~[[~nec [& %up]]]))))
+  ;<  *  bind:m  (do-arvo /timeout/(scot %uv req-key) [%behn %wake ~])
+  ;<  sav2=vase  bind:m  get-save
+  %+  ex-equal  !>(`(unit device:sur)``[| %unknown])
+  !>((~(get by devices:(saved sav2)) ~nec))
+::  retired, a machine's schedule is turned off and its queued request
+::  stopped, each saying why; the schedule and the request for another
+::  machine go on, the timer for the one left and the queue to the next
+++  test-forget-device-turns-off-what-would-start-there
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((work-state `%done |)))
+  ;<  ~  bind:m  at-ten
+  ;<  caz=(list card)  bind:m  (forget-dev ~nec |)
+  ;<  ~  bind:m  (ex-equal !>(|) !>((pokes-nec caz)))
+  ;<  ~  bind:m  (ex-equal !>(|) !>((watches-nec caz)))
+  ;<  ~  bind:m  (ex-equal !>(&) !>((waits-sched caz ~2026.10.18..13.00.00)))
+  ;<  ~  bind:m  (ex-equal !>(&) !>((spits-act caz 'start')))
+  ;<  sav=vase  bind:m  get-save
+  =/  st  (saved sav)
+  =/  far  (~(got by schedules.st) `@uv`0v5)
+  =/  near  (~(got by schedules.st) `@uv`0v6)
+  ?>  ?=(^ last.far)
+  ;<  ~  bind:m  (ex-equal !>(|) !>(enabled.far))
+  ;<  ~  bind:m
+    (ex-equal !>('turned off: its machine was retired') !>(result.u.last.far))
+  ;<  ~  bind:m  (ex-equal !>(&) !>(enabled.near))
+  ;<  ~  bind:m  (ex-equal !>(`(unit @da)``~2026.10.18..13.00.00) !>(sched-timer.st))
+  =/  rf  (req-by-text sav 'far')
+  ;<  ~  bind:m  (ex-equal !>(`request-status:sur`%stopped) !>(status.rf))
+  ;<  ~  bind:m  (ex-equal !>('its machine was retired') !>(note.rf))
+  ;<  ~  bind:m
+    (ex-equal !>(`request-status:sur`%running) !>(status:(req-by-text sav 'near')))
+  ;<  ~  bind:m  (ex-equal !>(0) !>(~(wyt by mirrored.st)))
+  (ex-equal !>(0) !>(~(wyt by pending.st)))
+::  a forced retire of an active machine starts nothing there: the request
+::  its session ran stops, and so does the one queued behind it for the
+::  same machine, which the queue would else have started in the same poke
+++  test-force-forget-device-starts-nothing-there
+  =/  st  (work-state `%running &)
+  =.  dev-states.st  (my ~[[~nec %active]])
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(st))
+  ;<  caz=(list card)  bind:m  (forget-dev ~nec &)
+  ;<  ~  bind:m  (ex-equal !>(|) !>((pokes-nec caz)))
+  ;<  ~  bind:m  (ex-equal !>(|) !>((watches-nec caz)))
+  ;<  ~  bind:m  (ex-equal !>(&) !>((forgot-fact caz f-sid)))
+  ;<  sav=vase  bind:m  get-save
+  =/  now  (saved sav)
+  ;<  ~  bind:m  (ex-equal !>(0) !>(~(wyt by mirrored.now)))
+  ;<  ~  bind:m  (ex-equal !>(0) !>(~(wyt by pending.now)))
+  ;<  ~  bind:m  (ex-equal !>(0) !>(~(wyt by devices.now)))
+  ;<  ~  bind:m
+    (ex-equal !>(`request-status:sur`%stopped) !>(status:(req-by-text sav 'ran')))
+  ;<  ~  bind:m  (ex-equal !>('its machine was retired') !>(note:(req-by-text sav 'ran')))
+  ;<  ~  bind:m
+    (ex-equal !>(`request-status:sur`%stopped) !>(status:(req-by-text sav 'far')))
+  ;<  ~  bind:m
+    (ex-equal !>(`request-status:sur`%running) !>(status:(req-by-text sav 'near')))
+  (ex-equal !>(&) !>((spits-act caz 'start')))
+::  a session starts only on our own machine or a device we watch: a
+::  stale client cannot bring a retired machine back as a mirror
+++  test-start-refused-on-a-ship-that-is-no-device
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  ~  bind:m  (ex-fail (start-on ~nec ~.echo))
+  ;<  ~  bind:m  (ex-fail (start-on ~nec ~.update-harness))
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(0) !>(~(wyt by mirrored:(saved sav))))
+  ;<  ~  bind:m  (ex-equal !>(0) !>(~(wyt by pending:(saved sav))))
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
+  ;<  caz=(list card)  bind:m  (start-on ~nec ~.echo)
+  ;<  ~  bind:m  (ex-equal !>(&) !>((pokes-nec caz)))
+  ;<  *  bind:m  (forget-dev ~nec &)
+  ;<  ~  bind:m  (ex-fail (start-on ~nec ~.claude-code))
+  ;<  sav2=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(0) !>(~(wyt by mirrored:(saved sav2))))
+  ;<  ~  bind:m  (ex-equal !>(0) !>(~(wyt by pending:(saved sav2))))
+  (ex-equal !>(0) !>(~(wyt by devices:(saved sav2))))
+::  a schedule due for a ship that is no device is skipped and says so
+++  test-schedule-skips-a-ship-that-is-no-device
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  *                bind:m  (do-load reins-agent `!>((sched-state %up)))
+  ;<  ~                bind:m  at-ten
+  ;<  *                bind:m  (do-poke %reins-schedule !>((add-daily-9 ~nec)))
+  ;<  ~                bind:m  (at ~2026.10.17..13.00.00)
+  ;<  caz=(list card)  bind:m  (do-arvo /schedule [%behn %wake ~])
+  ;<  sav=vase         bind:m  get-save
+  =/  sc  (only-sched sav)
+  ?>  ?=(^ last.sc)
+  ;<  ~  bind:m
+    (ex-equal !>('skipped: the machine is not a device here') !>(result.u.last.sc))
+  ;<  ~  bind:m  (ex-equal !>(|) !>((pokes-nec caz)))
+  ;<  ~  bind:m  (ex-equal !>(0) !>(~(wyt by mirrored:(saved sav))))
+  (ex-equal !>(&) !>((waits-sched caz ~2026.10.18..13.00.00)))
+::  a request is not started for a ship that is no device; one queued for
+::  a device disallowed since stops, saying so, and the next has its turn
+++  test-request-never-starts-on-a-ship-that-is-no-device
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((req-state %up)))
+  ;<  *  bind:m  (add-req 'p' 'one')
+  ;<  *  bind:m  (add-req 'p' 'two')
+  ;<  *  bind:m  (add-req 'p' 'three')
+  ;<  sav=vase  bind:m  get-save
+  =/  one  id:(req-by-text sav 'one')
+  ;<  ~  bind:m
+    (ex-fail (do-poke %reins-request !>(`request-do:sur`[%start one nec-run])))
+  ;<  sav1=vase  bind:m  get-save
+  ;<  ~  bind:m
+    (ex-equal !>(`request-status:sur`%held) !>(status:(req-by-text sav1 'one')))
+  ::  queued for ~nec while it is a device, paused, with two behind it
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
+  ;<  *  bind:m  (set-dev ~nec %paused)
+  ;<  *  bind:m  (do-poke %reins-request !>(`request-do:sur`[%start one nec-run]))
+  ;<  *  bind:m  (wait ~s1)
+  ;<  *  bind:m  (start-req id:(req-by-text sav 'two'))
+  ;<  *  bind:m  (do-poke %noun !>([%disallow ~nec]))
+  ;<  *  bind:m  (wait ~s1)
+  ;<  caz=(list card)  bind:m  (start-req id:(req-by-text sav 'three'))
+  ;<  ~  bind:m  (ex-equal !>(|) !>((pokes-nec caz)))
+  ;<  ~  bind:m  (ex-equal !>(&) !>((spits-act caz 'start')))
+  ;<  sav2=vase  bind:m  get-save
+  =/  r1  (req-by-text sav2 'one')
+  ;<  ~  bind:m  (ex-equal !>(`request-status:sur`%stopped) !>(status.r1))
+  ;<  ~  bind:m  (ex-equal !>('the machine is not a device here') !>(note.r1))
+  ;<  ~  bind:m
+    (ex-equal !>(`request-status:sur`%running) !>(status:(req-by-text sav2 'two')))
+  (ex-equal !>(0) !>(~(wyt by mirrored:(saved sav2))))
+::  ~zod, its own task host, with one open task for ~nec, no device of its
+++  far-task-state
+  ^-  state-now
+  =/  t  a-task
+  =/  st  *state-now
+  %_  st
+    harness    %up
+    task-host  `~zod
+    tick       `~s5
+    tasks      (my ~[[`@uv`0v1 t(assignee [~nec ~.echo ''])]])
+  ==
+::  our task loop starts no session on a ship that is no device (a task
+::  re-opened after its machine was retired): the task stays open and
+::  unbound, the loop goes on, and prompting it by hand is refused
+++  test-tick-starts-no-session-on-a-ship-that-is-no-device
+  =/  st  far-task-state
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  *                bind:m  (do-load reins-agent `!>(st))
+  ;<  caz=(list card)  bind:m  (do-arvo /tick [%behn %wake ~])
+  ;<  ~                bind:m  (ex-equal !>(|) !>((pokes-nec caz)))
+  ;<  ~                bind:m  (ex-equal !>(&) !>((re-armed caz)))
+  ;<  sav=vase         bind:m  get-save
+  ;<  ~                bind:m  (ex-equal !>((saved-binding sav)) !>(`(unit sid:sur)`~))
+  ;<  ~                bind:m  (ex-equal !>(0) !>(~(wyt by mirrored:(saved sav))))
+  ;<  ~  bind:m
+    (ex-fail (do-poke %reins-task-do !>(`task-do:sur`[%prompt-now `@uv`0v1])))
+  ;<  *                bind:m  (do-poke %noun !>([%watch-device ~nec]))
+  ;<  c2=(list card)   bind:m  (do-arvo /tick [%behn %wake ~])
+  (ex-equal !>(&) !>((pokes-nec c2)))
+::  a host another ship designated drives any machine: the devices are
+::  that controller's to know, not the host's
+++  test-a-designated-host-drives-a-ship-that-is-no-device
+  =/  st  far-task-state
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  *                bind:m  (do-load reins-agent `!>(st(designated-by `~bud)))
+  ;<  caz=(list card)  bind:m  (do-arvo /tick [%behn %wake ~])
+  ;<  ~                bind:m  (ex-equal !>(&) !>((pokes-nec caz)))
+  ;<  sav=vase         bind:m  get-save
+  (ex-equal !>(&) !>(?=(^ (saved-binding sav))))
+::  no session starts on a paused or draining device, but the helpers
+::  that place no work there; a move's import is work arriving. a session
+::  that already runs there is still sent turns and ended
+++  test-start-refused-on-a-paused-device
+  =/  r=sid:sur  [~zod `@uv`0v9]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
+  ;<  *  bind:m  (do-poke %reins-do !>(`do:sur`[~nec %start-session r ~.echo '/tmp' '{}']))
+  ;<  *  bind:m  (set-dev ~nec %paused)
+  ;<  ~  bind:m  (ex-fail (start-on ~nec ~.echo))
+  ;<  ~  bind:m  (ex-fail (start-on ~nec ~.claude-code))
+  ;<  ~  bind:m  (ex-fail (start-on ~nec ~.handoff-move-import))
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(1) !>(~(wyt by mirrored:(saved sav))))
+  ;<  c1=(list card)  bind:m  (do-poke %reins-do !>(`do:sur`[~nec %send-turn r 'go on' ~]))
+  ;<  ~  bind:m  (ex-equal !>(&) !>((pokes-nec c1)))
+  ;<  *  bind:m  (set-dev ~nec %draining)
+  ;<  ~  bind:m  (ex-fail (start-on ~nec ~.echo))
+  ;<  ~  bind:m  (ex-fail (start-on ~nec ~.claude-code))
+  ;<  ~  bind:m  (ex-fail (start-on ~nec ~.handoff-move-import))
+  ::  a shell still starts: it is how what the drain check found is pushed
+  ;<  c0=(list card)  bind:m  (start-on ~nec ~.shell)
+  ;<  ~  bind:m  (ex-equal !>(&) !>((pokes-nec c0)))
+  ;<  c2=(list card)  bind:m  (start-on ~nec ~.drain-scan)
+  ;<  ~  bind:m  (ex-equal !>(&) !>((pokes-nec c2)))
+  ;<  c3=(list card)  bind:m  (start-on ~nec ~.reclaim)
+  ;<  ~  bind:m  (ex-equal !>(&) !>((pokes-nec c3)))
+  ;<  c4=(list card)  bind:m  (start-on ~nec ~.update-harness)
+  ;<  ~  bind:m  (ex-equal !>(&) !>((pokes-nec c4)))
+  ;<  c5=(list card)  bind:m  (start-on ~nec ~.harness-config)
+  ;<  ~  bind:m  (ex-equal !>(&) !>((pokes-nec c5)))
+  ;<  c6=(list card)  bind:m  (start-on ~nec ~.handoff-move-export)
+  ;<  ~  bind:m  (ex-equal !>(&) !>((pokes-nec c6)))
+  ;<  c7=(list card)  bind:m  (do-poke %reins-do !>(`do:sur`[~nec %end-session r]))
+  ;<  ~  bind:m  (ex-equal !>(&) !>((pokes-nec c7)))
+  ;<  *  bind:m  (set-dev ~nec %active)
+  ;<  c8=(list card)  bind:m  (start-on ~nec ~.echo)
+  (ex-equal !>(&) !>((pokes-nec c8)))
+::  paused or draining ourselves, we take no start: from our own client
+::  or from another controller, which does not know our state. the
+::  helpers still start, and a session we host is still sent turns
+++  test-a-paused-machine-takes-no-start
+  =/  from-nec
+    |=  [key=@uv agent=@ta]
+    %-  (do-as ~nec)
+    (do-poke %reins-command !>(`command:sur`[%start-session [~nec key] agent '/tmp' '{}']))
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~nec]))
+  ;<  *  bind:m  (set-dev ~zod %paused)
+  ;<  ~  bind:m  (ex-fail (start-on ~zod ~.echo))
+  ;<  ~  bind:m  (ex-fail (from-nec 0v11 ~.echo))
+  ;<  ~  bind:m  (ex-fail (from-nec 0v12 ~.handoff-move-import))
+  ;<  c1=(list card)  bind:m  (from-nec 0v13 ~.drain-scan)
+  ;<  ~  bind:m  (ex-equal !>(&) !>((spits-act c1 'start')))
+  ;<  c2=(list card)  bind:m  (do-poke %reins-do !>(`do:sur`[~zod %send-turn s-sid 'go on' ~]))
+  ;<  ~  bind:m  (ex-equal !>(&) !>((drove c2)))
+  ;<  *  bind:m  (set-dev ~zod %draining)
+  ;<  ~  bind:m  (ex-fail (from-nec 0v14 ~.claude-code))
+  ;<  c3=(list card)  bind:m  (from-nec 0v15 ~.handoff-move-export)
+  ;<  ~  bind:m  (ex-equal !>(&) !>((spits-act c3 'start')))
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(|) !>((~(has by hosted:(saved sav)) [~nec `@uv`0v14])))
+  ;<  *  bind:m  (set-dev ~zod %active)
+  ;<  c4=(list card)  bind:m  (from-nec 0v16 ~.echo)
+  (ex-equal !>(&) !>((spits-act c4 'start')))
+::  the task host is not retired, forced or not: another is chosen first
+++  test-forget-device-refused-for-the-task-host
+  =/  st  (fleet-state `%done |)
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(st(task-host `~nec)))
+  ;<  ~  bind:m  (ex-fail (forget-dev ~nec |))
+  ;<  ~  bind:m  (ex-fail (forget-dev ~nec &))
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(&) !>((~(has by devices:(saved sav)) ~nec)))
+  ;<  ~  bind:m  (ex-equal !>(`(unit ship)``~nec) !>(task-host:(saved sav)))
+  ::  with another host chosen, it goes
+  ;<  *  bind:m  (do-poke %reins-admin !>(`admin:sur`[%set-task-host `~zod]))
+  ;<  *  bind:m  (forget-dev ~nec |)
+  ;<  sav2=vase  bind:m  get-save
+  (ex-equal !>(|) !>((~(has by devices:(saved sav2)) ~nec)))
+::  a task host disallowed since is not watched again when its feeds are
+::  kicked; one we still allow is
+++  test-a-disallowed-task-host-is-not-watched-again
+  =/  feeds
+    |=  caz=(list card)
+    ^-  ?
+    %+  lien  caz
+    |=(c=card ?=([%pass * %agent [%~nec %reins] %watch ?([%tasks ~] [%task-tick ~])] c))
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
+  ;<  *  bind:m  (do-poke %reins-admin !>(`admin:sur`[%set-task-host `~nec]))
+  ;<  *  bind:m  (do-poke %noun !>([%disallow ~nec]))
+  ;<  *  bind:m  (do-agent /tasks/~nec [~nec %reins] %kick ~)
+  ;<  *  bind:m  (do-agent /task-tick/~nec [~nec %reins] %kick ~)
+  ;<  c1=(list card)  bind:m  (do-arvo /tasks-retry/~nec [%behn %wake ~])
+  ;<  ~  bind:m  (ex-equal !>(|) !>((feeds c1)))
+  ;<  c2=(list card)  bind:m  (do-arvo /task-tick-retry/~nec [%behn %wake ~])
+  ;<  ~  bind:m  (ex-equal !>(|) !>((feeds c2)))
+  ;<  ~  bind:m  (set-src ~zod)
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~nec]))
+  ;<  c3=(list card)  bind:m  (do-arvo /tasks-retry/~nec [%behn %wake ~])
+  ;<  ~  bind:m  (ex-equal !>(&) !>((feeds c3)))
+  ;<  c4=(list card)  bind:m  (do-arvo /task-tick-retry/~nec [%behn %wake ~])
+  (ex-equal !>(&) !>((feeds c4)))
+::  the admin mark takes the new actions, and their JSON
+++  test-admin-mark-takes-device-actions
+  =/  vale  noun:~(grab admin-mark *admin:sur)
+  =/  jsn  json:~(grab admin-mark *admin:sur)
+  ;:  weld
+    %+  expect-eq:test  !>(`admin:sur`[%set-device-state ~nec %draining])
+    !>((vale [%set-device-state ~nec %draining]))
+    (expect-eq:test !>(`admin:sur`[%forget-device ~nec &]) !>((vale [%forget-device ~nec &])))
+    (expect-eq:test !>(%.n) !>(-:(mule |.((vale [%set-device-state ~nec %retired])))))
+    %+  expect-eq:test  !>(`admin:sur`[%set-device-state ~nec %paused])
+    !>  %-  jsn
+        %-  pairs:enjs:format
+        ~[['action' s+'set-device-state'] ['ship' s+'~nec'] ['state' s+'paused']]
+  ==
 --

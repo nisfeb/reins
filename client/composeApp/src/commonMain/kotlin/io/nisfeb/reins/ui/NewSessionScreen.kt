@@ -27,11 +27,16 @@ data class Preselection(val machine: MachineRank?, val account: String?, val mod
  * defaults), each falling back to dispatch's suggestion when it is gone:
  * a machine no longer offering the project, an account no longer known or
  * at its limit, Hermes where the machine has none. [fallbackMode] is the
- * mode last chosen here.
+ * mode last chosen here. A machine that is paused or draining ([stateOf],
+ * or the project's held list) is never picked: the first one offered is.
  */
-fun preselect(pc: ProjectChoice, dispatch: Dispatch, fallbackMode: String): Preselection {
+fun preselect(
+    pc: ProjectChoice, dispatch: Dispatch, fallbackMode: String,
+    stateOf: (String) -> MachineState = { MachineState.Active },
+): Preselection {
     val d = dispatch.defaults[pc.name]
-    val machine = pc.machines.firstOrNull { it.ship == d?.host } ?: pc.machines.firstOrNull()
+    val offered = offeredMachines(pc, stateOf)
+    val machine = offered.firstOrNull { it.ship == d?.host } ?: offered.firstOrNull()
     val account = dispatch.accounts.firstOrNull { it.account == d?.account && !it.limited }?.account
         ?: dispatch.accounts.firstOrNull()?.account
     val sameMachine = machine != null && machine.ship == d?.host
@@ -40,8 +45,10 @@ fun preselect(pc: ProjectChoice, dispatch: Dispatch, fallbackMode: String): Pres
 }
 
 /** Preselection for a general (no-project) session: its last general start, falling back to dispatch's top machine and account. */
-fun preselectGeneral(machines: List<MachineRank>, dispatch: Dispatch, fallbackMode: String): Preselection =
-    preselect(ProjectChoice("", machines), dispatch, fallbackMode)
+fun preselectGeneral(
+    machines: List<MachineRank>, dispatch: Dispatch, fallbackMode: String,
+    stateOf: (String) -> MachineState = { MachineState.Active },
+): Preselection = preselect(ProjectChoice("", machines), dispatch, fallbackMode, stateOf)
 
 /**
  * The machines to offer the line-mode shell on: those whose harness
@@ -106,6 +113,8 @@ fun NewSessionScreen(
     shellMachines: Set<String> = emptySet(),
     /** Machines whose harness offers Google Antigravity. */
     antigravityMachines: Set<String> = emptySet(),
+    /** Each machine's state; one that is not active is not offered, and is listed with why instead. */
+    stateOf: (String) -> MachineState = { MachineState.Active },
 ) {
     var query by remember { mutableStateOf("") }
     val searchFocus = remember { FocusRequester() }
@@ -135,8 +144,9 @@ fun NewSessionScreen(
         preselected = true
         project = pc
         general = false
-        val pick = preselect(pc, dispatch, mode)
-        machine = pc.machines.firstOrNull { it.ship == preselectShip } ?: pick.machine
+        val pick = preselect(pc, dispatch, mode, stateOf)
+        // a preselected machine that is held falls back to the first offered
+        machine = offeredMachines(pc, stateOf).firstOrNull { it.ship == preselectShip } ?: pick.machine
         account = pick.account; model = pick.model; mode = pick.mode
         effort = effortFor(pc.name) ?: "default"
         hermes = false
@@ -171,7 +181,7 @@ fun NewSessionScreen(
                         item(key = "__general__") {
                             Column(Modifier.fillMaxWidth().clickable {
                                 val ms = generalMachines(dispatch)
-                                val pick = preselectGeneral(ms, dispatch, mode)
+                                val pick = preselectGeneral(ms, dispatch, mode, stateOf)
                                 general = true; project = null; machine = pick.machine
                                 account = pick.account; model = pick.model; mode = pick.mode; hermes = pick.hermes
                                 gemini = false; shell = false
@@ -190,7 +200,7 @@ fun NewSessionScreen(
                     items(shown) { pc ->
                         Row(Modifier.fillMaxWidth().clickable {
                             // the project's last start, so starting again is one tap
-                            val pick = preselect(pc, dispatch, mode)
+                            val pick = preselect(pc, dispatch, mode, stateOf)
                             project = pc; general = false; machine = pick.machine
                             account = pick.account; model = pick.model; mode = pick.mode; hermes = pick.hermes
                             gemini = false; shell = false
@@ -206,7 +216,8 @@ fun NewSessionScreen(
                 return@Column
             }
             val p = project
-            val machines = if (general) generalMachines(dispatch) else p?.machines.orEmpty()
+            // a general session may go to any machine; held ones are not offered either way
+            val choice = if (general || p == null) ProjectChoice("", generalMachines(dispatch)) else p
             // the choices scroll; Start stays pinned below them, so a short
             // window (or large text, or the keyboard up) can always finish
             val useShell = shell && machine?.ship in shellMachines
@@ -215,14 +226,21 @@ fun NewSessionScreen(
             val useGemini = gemini && machine?.ship in antigravityMachines && !useShell && !useHermes
             Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
             Text("Machine", style = MaterialTheme.typography.titleSmall)
-            if (machines.isEmpty()) {
-                Text("No machines available", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val offered = offeredMachines(choice, stateOf)
+            if (offered.isEmpty()) {
+                Text(if (general) "No machines available" else "No machine takes new sessions for this project now.",
+                    color = if (general) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
             }
-            machines.forEach { m ->
+            offered.forEach { m ->
                 val label = if (m.reasons.isNotEmpty()) "${shortShip(m.ship)}: ${m.reasons.joinToString(", ")}" else shortShip(m.ship)
                 ChoiceRow(machine == m, label) { machine = m }
             }
-            if (!general) p?.machines?.filter { it != machine && (it.dirty || it.ahead > 0 || it.behind > 0) }?.forEach {
+            // paused or draining: named with why, not offered
+            heldMachines(choice, stateOf).forEach {
+                Text(heldMachineLine(it), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("held:${it.machine.ship}"))
+            }
+            if (!general) offered.filter { it != machine && (it.dirty || it.ahead > 0 || it.behind > 0) }.forEach {
                 val what = listOfNotNull(
                     "dirty".takeIf { _ -> it.dirty },
                     "${it.ahead} unpushed".takeIf { _ -> it.ahead > 0 },
@@ -308,7 +326,8 @@ fun NewSessionScreen(
             }
             }
             Spacer(Modifier.height(16.dp))
-            val m = machine
+            // a machine paused since it was picked is no longer one to start on
+            val m = machine?.takeIf { pick -> offeredMachines(choice, stateOf).any { it.ship == pick.ship } }
             Button(enabled = m != null, onClick = {
                 if (m == null) return@Button
                 val cwd = m.path.ifBlank { "/tmp" }

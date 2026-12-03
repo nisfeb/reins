@@ -462,6 +462,14 @@ class ReinsApi(
         pokeAcked("reins", "reins-admin", adminForgetFinished(olderThanDays))
     }
 
+    override suspend fun setDeviceState(ship: String, state: MachineState) {
+        pokeAcked("reins", "reins-admin", adminSetDeviceState(ship, state))
+    }
+
+    override suspend fun forgetDevice(ship: String, force: Boolean) {
+        pokeAcked("reins", "reins-admin", adminForgetDevice(ship, force))
+    }
+
     override suspend fun openForgotten(): Flow<List<Sid>> = watch("reins", "/sessions").map { parseForgotten(it) }
 
     override suspend fun queueDo(body: JsonObject) {
@@ -710,7 +718,7 @@ const val REPLACE_MAX_GAP_MS = 60_000L
 
 /**
  * Whether sending this poke twice does no harm, so it may be resent after
- * a reconnect: setting a mode, a task's status, a device's standing, the
+ * a reconnect: setting a mode, a task's status, a device's standing or state, the
  * task host or tick, a %settings entry, or clearing finished sessions. Sending a turn or starting a
  * session twice does harm (a second start makes the ship reset the mirror,
  * the host nacks the duplicate, and the live session is reaped).
@@ -721,7 +729,7 @@ fun idempotentPoke(app: String, mark: String, json: JsonElement): Boolean {
     return when (mark) {
         "reins-do" -> action(o["command"]) in setOf("set-mode", "set-model", "forget-session")
         "reins-task-do" -> action(o) == "set-status"
-        "reins-admin" -> action(o) in setOf("allow", "disallow", "watch-device", "set-task-host", "set-tick", "forget-finished")
+        "reins-admin" -> action(o) in setOf("allow", "disallow", "watch-device", "set-task-host", "set-tick", "forget-finished", "set-device-state")
         "settings-event" -> app == "settings" && "put-entry" in o
         else -> false
     }

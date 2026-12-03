@@ -68,6 +68,16 @@
       ::  put back a state from /x/export: data is its jam, taken in as
       ::  an upgrade takes a saved state; a bad one crashes, state kept
       [%restore-state data=@]
+      ::  pause, drain or resume a machine (state-17): a device we watch,
+      ::  or ourselves. refused for a ship that is neither
+      [%set-device-state =ship state=device-state]
+      ::  retire a machine: unwatch and disallow it, and forget its
+      ::  reports and our mirrors of its sessions. refused while it has a
+      ::  live session mirrored here or an open task, unless force (an
+      ::  unreachable machine), which cancels those tasks. its schedules
+      ::  are turned off and its requests stopped. refused, forced or
+      ::  not, for the task host
+      [%forget-device =ship force=?]
   ==
 +$  sess-status
   ?(%starting %running %done %failed %killed %orphaned %unreachable)
@@ -97,6 +107,11 @@
 ::  fact on /session/<controller>/<key>, mark %reins-update
 +$  update  [=sid seq=@ud =event]
 +$  device  [online=? harness=?(%up %down %unknown)]
+::  whether new work may land on a machine (state-17), kept on its
+::  controller beside the device. paused: no new session or task run
+::  starts there, what runs carries on. draining: paused, on its way to
+::  being retired. a retired machine is forgotten (%forget-device)
++$  device-state  ?(%active %paused %draining)
 ::  parsed harness → ship messages (lick payload bodies)
 ::  harness=~ from a harness older than v0.2.0
 +$  hello

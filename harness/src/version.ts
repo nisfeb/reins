@@ -8,7 +8,7 @@ import { runFile, type Run } from './reports.js';
 import { git } from './git.js';
 import type { AgentDescriptor } from './envelope.js';
 
-export const PROTOCOL = 16;
+export const PROTOCOL = 17;
 
 // harness/, whatever the working directory
 export const HARNESS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');
