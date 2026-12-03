@@ -207,6 +207,8 @@ fun DesktopShell(
     onStopSession: (Sid) -> Unit = {},
     /** Pull focus to the given pane's composer (Ctrl+L). */
     onFocusComposer: (Sid) -> Unit = {},
+    /** A pane took focus from inside (its composer or a field in it), so the cursor is already there. */
+    onPaneFocusInside: (Sid) -> Unit = {},
     pane: @Composable (Sid) -> Unit,
 ) {
     // A gesture outlives the composition that set it up (pointerInput keeps
@@ -387,6 +389,8 @@ fun DesktopShell(
                             projectOf = projectOf,
                             waiting = waiting,
                             onFocus = { update { w -> w.focus(it) } },
+                            // typing into a dimmed pane focuses it, leaving the cursor where it is
+                            onFocusInside = { onPaneFocusInside(it); update { w -> w.focus(it) } },
                             // a pane's split control focuses it and aims the next open
                             onSplit = { sid, dir -> update { w -> w.focus(sid) }; splitDir = dir },
                             onClose = { update { w -> w.closeBy(it, "close-button") } },
@@ -690,6 +694,7 @@ private fun WorkspacePanes(
     projectOf: (Sid) -> String?,
     waiting: (Sid) -> Boolean,
     onFocus: (Sid) -> Unit,
+    onFocusInside: (Sid) -> Unit,
     onSplit: (Sid, SplitDir) -> Unit,
     onClose: (Sid) -> Unit,
     working: (Sid) -> Boolean = { false },
@@ -717,6 +722,7 @@ private fun WorkspacePanes(
                 dragging = draggingSid == node.sid,
                 dropTarget = dropTarget == node.sid,
                 onFocus = { onFocus(node.sid) },
+                onFocusInside = { onFocusInside(node.sid) },
                 onSplit = { onSplit(node.sid, it) },
                 onClose = { onClose(node.sid) },
                 onBounds = { paneBounds[node.sid] = it },
@@ -752,10 +758,10 @@ private fun WorkspacePanes(
                     )
                 }
                 val first = @Composable {
-                    WorkspacePanes(node.first, path + 0, focused, paneOf, paneBounds, activeSids, onSwap, draggingSid, dropTarget, onPaneDrag, onPaneDragMove, onPaneDragEnd, titleOf, projectOf, waiting, onFocus, onSplit, onClose, onResize = onResize, working = working)
+                    WorkspacePanes(node.first, path + 0, focused, paneOf, paneBounds, activeSids, onSwap, draggingSid, dropTarget, onPaneDrag, onPaneDragMove, onPaneDragEnd, titleOf, projectOf, waiting, onFocus, onFocusInside, onSplit, onClose, onResize = onResize, working = working)
                 }
                 val second = @Composable {
-                    WorkspacePanes(node.second, path + 1, focused, paneOf, paneBounds, activeSids, onSwap, draggingSid, dropTarget, onPaneDrag, onPaneDragMove, onPaneDragEnd, titleOf, projectOf, waiting, onFocus, onSplit, onClose, onResize = onResize, working = working)
+                    WorkspacePanes(node.second, path + 1, focused, paneOf, paneBounds, activeSids, onSwap, draggingSid, dropTarget, onPaneDrag, onPaneDragMove, onPaneDragEnd, titleOf, projectOf, waiting, onFocus, onFocusInside, onSplit, onClose, onResize = onResize, working = working)
                 }
                 if (sideBySide) Row(Modifier.fillMaxSize()) {
                     Box(Modifier.fillMaxHeight().weight(node.ratio)) { first() }
@@ -865,6 +871,8 @@ private fun PaneFrame(
     /** A live drag would drop here: draw the primary border + tinted scrim. */
     dropTarget: Boolean = false,
     onFocus: () -> Unit,
+    /** Something inside the pane took keyboard focus while another pane was focused. */
+    onFocusInside: () -> Unit = {},
     onSplit: (SplitDir) -> Unit,
     onClose: () -> Unit,
     onBounds: (Rect) -> Unit,
@@ -960,7 +968,9 @@ private fun PaneFrame(
                 PaneControl("×", "Close pane", onClose)
             }
         }
-        Box(Modifier.fillMaxSize().drawWithContent {
+        val focusedNow by rememberUpdatedState(focused)
+        val focusInside by rememberUpdatedState(onFocusInside)
+        Box(Modifier.fillMaxSize().onFocusChanged { if (it.hasFocus && !focusedNow) focusInside() }.drawWithContent {
             drawContent()
             // unfocused panes recede; the drop target lights up
             if (scrim > 0f) drawRect(scrimColor.copy(alpha = scrim))

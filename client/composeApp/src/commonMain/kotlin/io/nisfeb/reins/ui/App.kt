@@ -419,8 +419,13 @@ private fun LoggedIn(
     // desktop: the cursor follows the workspace's focus. Whatever moves it (a
     // pane or tab key, a click, opening a session) puts the cursor in that
     // pane's composer, not just a border on the pane.
+    // A pane focused from inside (the user clicked into its composer or a
+    // field) already has the cursor where they want it: leave it there.
+    var focusedFromInside by remember { mutableStateOf<Sid?>(null) }
     if (isDesktopWorkspace) androidx.compose.runtime.LaunchedEffect(workspace.activeTab, workspace.focused) {
-        workspace.focused?.let { focusComposer = it to ((focusComposer?.second ?: 0) + 1) }
+        val f = workspace.focused
+        if (f != null && f == focusedFromInside) focusedFromInside = null
+        else f?.let { focusComposer = it to ((focusComposer?.second ?: 0) + 1) }
     }
 
     fun push(s: Screen) {
@@ -1191,6 +1196,7 @@ private fun LoggedIn(
         is Screen.Workspace -> DesktopShell(
             workspace = workspace,
             onWorkspace = { workspace = it },
+            onPaneFocusInside = { focusedFromInside = it },
             paneOpen = paneOpen,
             onTogglePane = { paneOpen = !paneOpen; prefs.put(PANE_OPEN_PREF, paneOpen.toString()) },
             sidePaneWidth = sidePaneWidth,
