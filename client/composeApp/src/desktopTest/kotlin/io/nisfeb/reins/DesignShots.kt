@@ -1,0 +1,118 @@
+package io.nisfeb.reins
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toAwtImage
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.runDesktopComposeUiTest
+import androidx.compose.ui.unit.dp
+import io.nisfeb.reins.reins.SessionSummary
+import io.nisfeb.reins.reins.Sid
+import io.nisfeb.reins.reins.TurnState
+import io.nisfeb.reins.ui.DesktopShell
+import io.nisfeb.reins.ui.SplitDir
+import io.nisfeb.reins.ui.WorkspaceState
+import io.nisfeb.reins.ui.theme.ReinsTheme
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import java.io.File
+import javax.imageio.ImageIO
+
+/**
+ * Headless screenshots of the shell for design work, not assertions. Runs only
+ * when REINS_SHOTS names an output directory:
+ *
+ *   REINS_SHOTS=/tmp/shots ./gradlew :composeApp:desktopTest --tests '*DesignShots*'
+ *
+ * Each shot is drawn in light and dark from the fixture sessions below.
+ */
+@OptIn(ExperimentalTestApi::class)
+class DesignShots {
+    private val out: File? = System.getenv("REINS_SHOTS")?.takeIf { it.isNotBlank() }?.let(::File)
+
+    private fun sid(k: String) = Sid("~zod", k)
+
+    private val sessions = listOf(
+        SessionSummary(sid("a1"), "~fus", "claude-code", "/w/reins", "running", 120, title = "Pause media while reins listens",
+            project = "personal/reins", account = "work", turn = TurnState.Idle, needsAttention = "permission: Bash git push origin master"),
+        SessionSummary(sid("a2"), "~dux", "claude-code", "/w/lattice", "running", 340, title = "Cross-ship comments land faster",
+            project = "personal/lattice", account = "work", turn = TurnState.Working),
+        SessionSummary(sid("a3"), "~fus", "hermes", "/w/orrery", "running", 80, title = "Weekly orrery digest",
+            project = "personal/orrery", account = "", turn = TurnState.Working),
+        SessionSummary(sid("a4"), "~zod", "claude-code", "/tmp", "running", 12, title = "quantum computing",
+            project = "", account = "personal", turn = TurnState.Idle),
+        SessionSummary(sid("a5"), "~dux", "claude-code", "/w/grubbery", "running", 610, title = "Split grub files",
+            project = "gwbtc/grubbery", account = "work", turn = TurnState.Idle, needsAttention = "turn failed"),
+        SessionSummary(sid("a6"), "~fus", "shell", "/w/reins", "running", 4, title = "shell",
+            project = "personal/reins", account = "", turn = TurnState.Unknown),
+        SessionSummary(sid("a7"), "~zod", "claude-code", "/w/talon", "done", 900, title = "Talon login screen polish",
+            project = "personal/talon", account = "work", turn = TurnState.Idle),
+        SessionSummary(sid("a8"), "~dux", "claude-code", "/w/calendar", "exited", 45, title = "Calendar v21 tests",
+            project = "personal/calendar", account = "work"),
+    )
+    private val byKey = sessions.associateBy { it.sid }
+
+    private val workspace = WorkspaceState()
+        .open(sid("a1"))
+        .open(sid("a2"), SplitDir.Vertical)
+
+    private fun shot(name: String, w: Int = 1440, h: Int = 900, content: @Composable () -> Unit) {
+        val dir = out ?: return
+        dir.mkdirs()
+        for (dark in listOf(false, true)) runDesktopComposeUiTest(w, h) {
+            setContent {
+                ReinsTheme(darkTheme = dark) {
+                    Surface(Modifier.size(w.dp, h.dp).testTag("shot")) { content() }
+                }
+            }
+            waitForIdle()
+            val img = onNodeWithTag("shot").captureToImage().toAwtImage()
+            ImageIO.write(img, "png", File(dir, "$name-${if (dark) "dark" else "light"}.png"))
+        }
+    }
+
+    @Composable
+    private fun fakePane(s: Sid) {
+        val ss = byKey[s]
+        Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(16.dp)) {
+            Text(ss?.title ?: s.key, style = MaterialTheme.typography.titleMedium)
+            Text("transcript of ${ss?.project}", style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+
+    @Test
+    fun shell() {
+        assumeTrue(out != null)
+        shot("shell") {
+            DesktopShell(
+                workspace = workspace, onWorkspace = {},
+                paneOpen = true, onTogglePane = {},
+                sidePaneWidth = 300f, onSidePaneWidth = {},
+                listSessions = sessions,
+                onOpenSession = {}, onClearSession = {}, onClearFinished = {}, onRestartSession = {},
+                titleOf = { byKey[it]?.title ?: it.key },
+                projectOf = { byKey[it]?.project },
+                waiting = { byKey[it]?.needsAttention != null },
+                working = { byKey[it]?.turn == TurnState.Working },
+                preview = { "Reading harness/src/move-work.ts" },
+                activity = { if (byKey[it]?.turn == TurnState.Working) "Running tests" else null },
+                problem = null, onClearProblem = {},
+                search = { emptyList() }, onOpenResult = {},
+                onOpenOverlay = {}, onLogout = {},
+                pane = { fakePane(it) },
+            )
+        }
+    }
+}
