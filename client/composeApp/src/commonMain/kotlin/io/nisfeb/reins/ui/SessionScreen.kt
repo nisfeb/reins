@@ -1019,10 +1019,15 @@ fun SessionScreen(
             loop?.let { l ->
                 val doing by l.doing.collectAsState()
                 val heard by l.heard.collectAsState()
-                if (doing == VoiceDoing.Listening) {
-                    Text(if (heard.isBlank()) "listening…" else "hearing: $heard", color = TermDim,
-                        style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp).testTag("handsFreeHeard"))
+                val running by l.running.collectAsState()
+                if (running) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (doing != VoiceDoing.Listening) "" else if (heard.isBlank()) "listening…" else "hearing: $heard",
+                        color = TermDim, style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 2.dp).testTag("handsFreeHeard"))
+                    // ends the conversation: nothing is read or heard after
+                    TextButton(onClick = { l.quiet() }, modifier = Modifier.padding(horizontal = 4.dp).testTag("handsFreeStop")) {
+                        Text("■ stop listening", color = TermAccent, style = MaterialTheme.typography.labelMedium)
+                    }
                 }
             }
             // signs of life: one ticker and one spinner clock, running only

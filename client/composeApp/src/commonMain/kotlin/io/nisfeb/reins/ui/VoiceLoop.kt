@@ -72,7 +72,9 @@ enum class VoiceStage {
 private fun phrases(vararg p: String) = p.toSet()
 
 // Commands are whole utterances, and only ones unlikely as a message to
-// the agent: "no" or "stop" said to a question is a reply, not a command.
+// the agent: "no" said to a question is a reply, not a command. "Stop" is
+// one: it is how people end a conversation, and the screen's Stop button
+// is there to stop the agent.
 private val TALK = mapOf(
     VoiceCommand.Again to phrases("read that again", "say that again", "repeat that", "read it again", "what was that", "come again"),
     VoiceCommand.Slower to phrases("slower", "slow down", "speak slower", "talk slower", "read slower"),
@@ -83,7 +85,9 @@ private val TALK = mapOf(
     ),
     VoiceCommand.Next to phrases("next session", "the next session", "go to the next session", "next one"),
     VoiceCommand.Stop to phrases(
-        "stop listening", "that's all", "thats all", "that's it for now", "goodbye", "good bye", "bye",
+        "stop", "stop it", "stop listening", "stop talking", "quit listening", "that's all", "thats all",
+        "that's it", "thats it", "that's it for now", "i'm done", "im done", "we're done", "were done", "all done",
+        "done", "quiet", "be quiet", "shut up", "go to sleep", "hang up", "exit", "goodbye", "good bye", "bye",
         "never mind", "nevermind", "end conversation", "hands free off",
     ),
 )
@@ -99,6 +103,7 @@ private val CONFIRM = mapOf(
 
 private fun said(heard: String): String =
     heard.lowercase().replace(Regex("[^a-z0-9' ]"), " ").split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ")
+        .removePrefix("okay ").removePrefix("ok ").removePrefix("please ").removeSuffix(" please")
 
 /** The command [heard] is at [stage], or null for a message (or an answer). */
 fun voiceCommand(heard: String, stage: VoiceStage = VoiceStage.Talk): VoiceCommand? {
@@ -106,7 +111,7 @@ fun voiceCommand(heard: String, stage: VoiceStage = VoiceStage.Talk): VoiceComma
     val table = when (stage) {
         VoiceStage.Talk -> TALK
         VoiceStage.More -> MORE + TALK
-        VoiceStage.Confirm -> CONFIRM + TALK.filterKeys { it == VoiceCommand.Slower || it == VoiceCommand.Faster }
+        VoiceStage.Confirm -> CONFIRM + TALK.filterKeys { it == VoiceCommand.Slower || it == VoiceCommand.Faster || it == VoiceCommand.Stop }
     }
     return table.entries.firstOrNull { s in it.value }?.key
 }
@@ -258,6 +263,9 @@ class VoiceLoop(
         val d = dictation.state.value
         when {
             speech.speaking.value -> { HeadsetLog.add("hands-free: tap stops the reading"); quiet() }
+            // a tap before anything is heard ends the conversation; once
+            // words are coming it finishes them
+            d is DictationState.Listening && _heard.value.isBlank() -> { HeadsetLog.add("hands-free: tap stops listening"); quiet() }
             d is DictationState.Listening -> dictation.stop()
             d.active -> quiet()
             else -> start()
@@ -459,6 +467,7 @@ class VoiceLoop(
             when (voiceCommand(h, VoiceStage.Confirm)) {
                 VoiceCommand.Send -> return Confirmed.Send(text)
                 VoiceCommand.Cancel -> return Confirmed.Cancelled
+                VoiceCommand.Stop -> return Confirmed.Silence
                 VoiceCommand.StartOver -> { say("Go ahead."); text = listen() ?: return Confirmed.Silence }
                 VoiceCommand.Slower -> pace(-1)
                 VoiceCommand.Faster -> pace(1)

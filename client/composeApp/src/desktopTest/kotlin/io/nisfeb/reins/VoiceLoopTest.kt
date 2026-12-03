@@ -217,7 +217,15 @@ class VoiceLoopTest {
         settle()
         assertEquals(2, dictation.starts, "a tap with nothing going on listens")
         loop.tap()
-        assertEquals(DictationState.Working, dictation.state.value, "a tap while listening finishes the dictation")
+        settle()
+        assertFalse(loop.running.value, "a tap while listening to nothing ends the conversation")
+        assertEquals(DictationState.Idle, dictation.state.value)
+        loop.tap()
+        settle()
+        dictation.hearing("Fix the")
+        settle()
+        loop.tap()
+        assertEquals(DictationState.Working, dictation.state.value, "a tap while words come finishes them")
     }
 
     @Test
@@ -500,7 +508,10 @@ class VoiceLoopTest {
         assertEquals(VoiceCommand.Stop, voiceCommand("That's all."))
         assertEquals(VoiceCommand.Next, voiceCommand("Next session."))
         assertEquals(VoiceCommand.Again, voiceCommand("Read that again"))
-        assertNull(voiceCommand("stop"), "stop said to the agent is a message")
+        assertEquals(VoiceCommand.Stop, voiceCommand("Stop."))
+        assertEquals(VoiceCommand.Stop, voiceCommand("Okay, I'm done."))
+        assertEquals(VoiceCommand.Stop, voiceCommand("Stop listening, please"))
+        assertNull(voiceCommand("stop the build"), "only the whole utterance is a command")
         assertNull(voiceCommand("read that again and fix the test"))
     }
 
