@@ -424,7 +424,7 @@ private fun CodeBlock(code: String) {
     val clipboard = LocalClipboardManager.current
     // Translucent (see MarkdownText) so a selection over the block reads.
     val blockBg = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-    Surface(color = blockBg, shape = CornerSharp) {
+    Surface(color = blockBg, shape = CornerSoft) {
         Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
             DisableSelection {
                 Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
@@ -433,7 +433,7 @@ private fun CodeBlock(code: String) {
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier
-                            .clip(CornerSharp)
+                            .clip(CornerSoft)
                             .clickable { clipboard.setText(AnnotatedString(code)) }
                             .padding(horizontal = 6.dp, vertical = 2.dp),
                     )
@@ -474,8 +474,8 @@ private fun TableBlock(table: MdBlock.Table, codeBg: Color) {
             Column(
                 modifier = Modifier
                     .width(colWidth * cols + (cols - 1).dp + 2.dp)
-                    .clip(CornerSharp)
-                    .border(1.dp, outline, CornerSharp),
+                    .clip(CornerSoft)
+                    .border(1.dp, outline, CornerSoft),
             ) {
                 TableRow(table.header, cols, colWidth, header = true, outline = outline, codeBg = codeBg)
                 table.rows.forEach { row ->

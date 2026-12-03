@@ -40,6 +40,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
@@ -72,6 +73,13 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.BorderStroke
+import io.nisfeb.reins.reins.StatusTone
+import io.nisfeb.reins.ui.theme.tint
+import io.nisfeb.reins.ui.theme.toneColor
+import io.nisfeb.reins.ui.theme.Radii
+import androidx.compose.foundation.border
+import androidx.compose.material3.Button
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
@@ -728,7 +736,7 @@ fun SessionScreen(
                   Row(verticalAlignment = Alignment.CenterVertically) {
                     statusPip()
                     if (shell) Text("SHELL", Modifier.padding(horizontal = 6.dp)
-                        .background(MaterialTheme.colorScheme.error, CornerSharp)
+                        .background(MaterialTheme.colorScheme.error, CornerSoft)
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                         color = MaterialTheme.colorScheme.onError, style = MaterialTheme.typography.labelSmall)
                     var showDetails by remember { mutableStateOf(false) }
@@ -764,12 +772,15 @@ fun SessionScreen(
                         if (details == null) Modifier
                         else Modifier.clickable { showDetails = true }.semantics { contentDescription = "Session details" },
                     ) {
-                        OneLine(title, style = MaterialTheme.typography.titleMedium)
+                        // in a workspace pane the frame's header already names the
+                        // session: this bar shrinks to the status line
+                        if (showBack) OneLine(title, style = MaterialTheme.typography.titleMedium)
                         val status = listOfNotNull(subtitle.ifBlank { null },
                             statusLine(state.status, sessionUsage(state.log)).ifBlank { null }, capsLine).joinToString(" · ")
                         if (status.isNotBlank()) {
-                            OneLine(status, style = MaterialTheme.typography.labelSmall, color = TermDim)
-                        }
+                            OneLine(status, style = if (showBack) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium,
+                                color = TermDim)
+                        } else if (!showBack) OneLine(title, style = MaterialTheme.typography.labelMedium, color = TermDim)
                     }
                   }
                 },
@@ -803,6 +814,9 @@ fun SessionScreen(
                         TextButton(onClick = onEnd) { Text("End") }
                     }
                 },
+                // a pane's bar is a slim strip under the frame's header
+                expandedHeight = if (showBack) TopAppBarDefaults.TopAppBarExpandedHeight else 40.dp,
+                windowInsets = if (showBack) TopAppBarDefaults.windowInsets else androidx.compose.foundation.layout.WindowInsets(0),
             )
         },
     ) { padding ->
@@ -978,7 +992,7 @@ fun SessionScreen(
                     }
                 }
                 scaleToast?.let {
-                    Surface(color = TermPanel, shape = CornerSharp,
+                    Surface(color = TermPanel, shape = CornerSoft,
                         modifier = Modifier.align(Alignment.TopCenter).padding(8.dp)) {
                         Text(it, color = TermBright, style = MaterialTheme.typography.labelMedium,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
@@ -987,11 +1001,11 @@ fun SessionScreen(
                 if (pill) {
                     Surface(
                         color = TermPanel,
-                        shape = CornerSharp,
+                        shape = CornerSoft,
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .padding(8.dp)
-                            .clip(CornerSharp)
+                            .clip(CornerSoft)
                             .clickable {
                                 pill = false; following = true
                                 scope.launch { listState.scrollToEnd(lines.size) }
@@ -1444,7 +1458,7 @@ private fun Composer(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text("×", color = TermBright, style = MaterialTheme.typography.labelMedium,
-                                    modifier = Modifier.clip(CornerSharp).background(TermBg.copy(alpha = 0.7f))
+                                    modifier = Modifier.clip(CornerSoft).background(TermBg.copy(alpha = 0.7f))
                                         .padding(horizontal = 6.dp))
                             }
                         }
@@ -1455,7 +1469,7 @@ private fun Composer(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
                                 .semantics { contentDescription = "Remove image ${i + 1}" }
-                                .clip(CornerSharp)
+                                .clip(CornerSoft)
                                 .background(TermBg.copy(alpha = 0.7f))
                                 .clickable(onClick = remove)
                                 .padding(horizontal = 4.dp),
@@ -1578,7 +1592,7 @@ private fun GlyphButton(glyph: androidx.compose.ui.graphics.vector.ImageVector, 
                         tint: Color, onClick: () -> Unit, onLongClick: (() -> Unit)? = null) {
     IconTooltip(label) {
     Box(
-        modifier = Modifier.size(if (LocalTouchTargets.current) TOUCH_TARGET else 32.dp).clip(CornerSharp)
+        modifier = Modifier.size(if (LocalTouchTargets.current) TOUCH_TARGET else 32.dp).clip(CornerSoft)
             .combinedClickable(enabled = enabled, onClick = onClick, onLongClick = onLongClick)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
@@ -1660,7 +1674,7 @@ private fun QueueChips(
             modifier = Modifier.padding(start = 4.dp, bottom = 2.dp))
         queued.forEachIndexed { i, m ->
             Row(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp).clip(CornerSharp)
+                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp).clip(CornerSoft)
                     .background(TermPanel.copy(alpha = 0.6f)).padding(horizontal = 8.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -1696,7 +1710,7 @@ private fun QueueChips(
                     Box {
                         Text(
                             "⋮", color = TermDim, style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.clip(CornerSharp)
+                            modifier = Modifier.clip(CornerSoft)
                                 .semantics { contentDescription = "Queued message ${i + 1} menu" }
                                 .clickable { menu = true }.padding(horizontal = 8.dp, vertical = 2.dp),
                         )
@@ -1714,7 +1728,7 @@ private fun QueueChips(
         outbox.forEachIndexed { i, s ->
             val key = "offline:${s.id}"
             Row(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp).clip(CornerSharp)
+                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp).clip(CornerSoft)
                     .background(TermPanel.copy(alpha = 0.6f)).padding(horizontal = 8.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -1740,7 +1754,7 @@ private fun QueueChips(
                     Box {
                         Text(
                             "⋮", color = TermDim, style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.clip(CornerSharp)
+                            modifier = Modifier.clip(CornerSoft)
                                 .semantics { contentDescription = "Waiting message ${i + 1} menu" }
                                 .clickable { menu = true }.padding(horizontal = 8.dp, vertical = 2.dp),
                         )
@@ -1759,7 +1773,7 @@ private fun QueueChips(
 @Composable
 private fun Thumb(img: PendingImage, sizeDp: Int, label: String) {
     val bmp = remember(img) { decodeThumbnail(img.bytes) }
-    val mod = Modifier.size(sizeDp.dp).clip(CornerSharp).semantics { contentDescription = label }
+    val mod = Modifier.size(sizeDp.dp).clip(CornerSoft).semantics { contentDescription = label }
     if (bmp != null) Image(bmp, contentDescription = label, modifier = mod, contentScale = ContentScale.Crop)
     else Box(mod.background(TermLine))
 }
@@ -1797,22 +1811,36 @@ private fun isQuestion(req: SessionEvent.PermissionRequest): Boolean =
     req.tool == "AskUserQuestion" && canAnswer(req.reqId) && parseQuestions(req.input) != null
 
 /**
- * The open permission prompt, inline and readable: `? title`, then the
+ * The open permission prompt, a tinted card: `? title`, then the
  * command, note, fields, diff or a collapsed preview, and the answers.
  * An AskUserQuestion the harness takes answers for is a question card.
  */
 @Composable
 private fun AskLine(req: SessionEvent.PermissionRequest, prompt: ToolPrompt, onAnswer: (String, Boolean) -> Unit) {
     if (isQuestion(req)) return QuestionCard(req, parseQuestions(req.input)!!, onAnswer)
-    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
-        Text("? ${prompt.title}", color = TermWarn, style = MaterialTheme.typography.bodyMedium)
-        PromptBody(prompt)
-        DisableSelection {
-            Row {
-                TextButton(onClick = { onAnswer(req.reqId, true) }) { Text(if (isAltKeyShortcutSupported) "allow (Alt+A)" else "allow", color = TermAccent) }
-                TextButton(onClick = { onAnswer(req.reqId, false) }) { Text(if (isAltKeyShortcutSupported) "deny (Alt+D)" else "deny", color = TermWarn) }
-                if (canAllowAlways(req.reqId)) {
-                    TextButton(onClick = { onAnswer(alwaysAnswer(req.reqId), true) }) { Text("allow always", color = TermAccent) }
+    val accent = toneColor(StatusTone.Attention)
+    Surface(
+        color = tint(accent, 0.08f), shape = Radii.md,
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).border(1.dp, accent.copy(alpha = 0.35f), Radii.md),
+    ) {
+        Row(Modifier.height(IntrinsicSize.Min).clip(Radii.md)) {
+            // the attention edge down the left side, as on a waiting pane
+            Box(Modifier.width(3.dp).fillMaxHeight().background(accent))
+            Column(Modifier.padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 6.dp)) {
+                Text("? ${prompt.title}", color = accent, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                PromptBody(prompt)
+                DisableSelection {
+                    Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Button(onClick = { onAnswer(req.reqId, true) }, shape = Radii.sm) {
+                            Text(if (isAltKeyShortcutSupported) "allow (Alt+A)" else "allow")
+                        }
+                        OutlinedButton(onClick = { onAnswer(req.reqId, false) }, shape = Radii.sm, border = BorderStroke(1.dp, TermWarn.copy(alpha = 0.5f))) {
+                            Text(if (isAltKeyShortcutSupported) "deny (Alt+D)" else "deny", color = TermWarn)
+                        }
+                        if (canAllowAlways(req.reqId)) {
+                            TextButton(onClick = { onAnswer(alwaysAnswer(req.reqId), true) }, shape = Radii.sm) { Text("allow always") }
+                        }
+                    }
                 }
             }
         }
@@ -1823,7 +1851,7 @@ private fun AskLine(req: SessionEvent.PermissionRequest, prompt: ToolPrompt, onA
 private fun PromptBody(prompt: ToolPrompt) {
     Column(modifier = Modifier.padding(start = 16.dp, top = 2.dp)) {
         prompt.code?.let {
-            Surface(color = TermPanel, shape = CornerSharp) {
+            Surface(color = TermPanel, shape = CornerSoft) {
                 Text(it, color = TermBright, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                     style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
             }
@@ -1857,7 +1885,7 @@ private fun QuestionCard(req: SessionEvent.PermissionRequest, questions: List<Qu
             questions.forEachIndexed { i, q ->
                 Column {
                     if (q.header.isNotBlank()) {
-                        Surface(color = TermPanel, shape = CornerSharp) {
+                        Surface(color = TermPanel, shape = CornerSoft) {
                             Text(q.header, color = TermAccent, style = MaterialTheme.typography.labelSmall,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
                         }
@@ -1885,7 +1913,7 @@ private fun QuestionCard(req: SessionEvent.PermissionRequest, questions: List<Qu
                         value = other[i], onValueChange = { other[i] = it },
                         textStyle = MaterialTheme.typography.bodyMedium.copy(color = TermBright),
                         cursorBrush = SolidColor(TermAccent),
-                        modifier = Modifier.fillMaxWidth().background(TermPanel, CornerSharp)
+                        modifier = Modifier.fillMaxWidth().background(TermPanel, CornerSoft)
                             .semantics { contentDescription = "Other" }.padding(6.dp),
                         decorationBox = { inner ->
                             Box {
@@ -2311,7 +2339,7 @@ private fun MessageRow(
                     hovered -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f)
                     else -> Color.Transparent
                 },
-                CornerSharp,
+                CornerSoft,
             )
             // Touch only. On desktop a row clickable would swallow the
             // left-drag that text selection needs.
@@ -2353,7 +2381,7 @@ private fun MessageRow(
                         .align(Alignment.Top)
                         .alpha(if (hovered || menuOpen) 1f else 0f)
                         .semantics { contentDescription = "Message actions" }
-                        .clip(CornerSharp)
+                        .clip(CornerSoft)
                         .clickable { menuOpen = true }
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                 )

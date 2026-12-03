@@ -154,7 +154,7 @@ private fun SettingsNav(
 private fun NavItem(label: String, selected: Boolean, onClick: () -> Unit) {
     Surface(
         color = if (selected) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant,
-        shape = CornerSharp,
+        shape = CornerSoft,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 1.dp)
             .selectable(selected = selected, onClick = onClick),
     ) {

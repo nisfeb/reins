@@ -802,7 +802,7 @@ private fun ResizeDivider(horizontal: Boolean, dragInput: Modifier) {
         )
         // a short run of dots, stacked along the divider, marking the grip
         val dots = @Composable {
-            repeat(3) { Box(Modifier.size(RESIZE_DOT.dp).background(gripColor, CornerSharpSmall)) }
+            repeat(3) { Box(Modifier.size(RESIZE_DOT.dp).background(gripColor, CornerSoftSmall)) }
         }
         if (horizontal) Column(
             verticalArrangement = Arrangement.spacedBy(RESIZE_DOT.dp),
@@ -889,7 +889,7 @@ private fun PaneFrame(
         PaneSignal.Drop, PaneSignal.Waiting -> colors.primary
         else -> if (focused) colors.outline else colors.outlineVariant
     }, motion.spec(), label = "paneBorder")
-    val scrim by animateFloatAsState(if (dimmed && !dropTarget) 0.4f else 0f, motion.spec(), label = "paneDim")
+    val scrim by animateFloatAsState(if (dimmed && !dropTarget && state != PaneSignal.Waiting) 0.4f else 0f, motion.spec(), label = "paneDim")
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
     val controls by animateFloatAsState(if (hovered || focused) 1f else 0f, motion.spec(), label = "paneControls")
@@ -904,7 +904,7 @@ private fun PaneFrame(
         .semantics { stateDescription = paneSignalLabel(state) }
         .onGloballyPositioned { onBounds(it.boundsInWindow()) }) {
         Row(
-            Modifier.fillMaxWidth().height(38.dp)
+            Modifier.fillMaxWidth().height(if (LocalDesign.current.density == io.nisfeb.reins.ui.theme.RowDensity.Compact) 32.dp else 38.dp)
                 .background(when {
                     state == PaneSignal.Waiting -> tint(colors.primary, 0.08f)
                     focused -> colors.surfaceContainer

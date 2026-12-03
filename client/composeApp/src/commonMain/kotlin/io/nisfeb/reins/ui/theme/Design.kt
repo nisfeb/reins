@@ -65,3 +65,25 @@ fun toneColor(tone: StatusTone): Color = with(MaterialTheme.colorScheme) {
 @Composable
 @ReadOnlyComposable
 fun tint(color: Color, alpha: Float = 0.10f): Color = color.copy(alpha = alpha).compositeOver(MaterialTheme.colorScheme.surface)
+
+/** The design settings, kept per device in [prefs]. An unknown stored value falls back to the default. */
+class DesignPrefs(private val prefs: io.nisfeb.reins.urbit.Prefs) {
+    private val _design = kotlinx.coroutines.flow.MutableStateFlow(
+        Design(
+            motion = prefs.get(MOTION)?.let { n -> Motion.entries.firstOrNull { it.name == n } } ?: Motion.Snappy,
+            density = prefs.get(DENSITY)?.let { n -> RowDensity.entries.firstOrNull { it.name == n } } ?: RowDensity.Comfortable,
+        ),
+    )
+    val design: kotlinx.coroutines.flow.StateFlow<Design> = _design
+
+    fun set(d: Design) {
+        prefs.put(MOTION, d.motion.name)
+        prefs.put(DENSITY, d.density.name)
+        _design.value = d
+    }
+
+    private companion object {
+        const val MOTION = "designMotion"
+        const val DENSITY = "designDensity"
+    }
+}

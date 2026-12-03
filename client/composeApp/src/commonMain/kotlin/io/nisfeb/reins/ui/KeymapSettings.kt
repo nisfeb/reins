@@ -163,9 +163,9 @@ private fun KeymapRow(
         }
         Surface(
             color = chipColor,
-            shape = CornerSharp,
+            shape = CornerSoft,
             modifier = Modifier
-                .border(1.dp, if (capturing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, CornerSharp)
+                .border(1.dp, if (capturing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, CornerSoft)
                 .focusRequester(focus)
                 .focusable()
                 .onPreviewKeyEvent(::onKey)

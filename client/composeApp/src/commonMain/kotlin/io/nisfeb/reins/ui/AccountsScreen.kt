@@ -278,7 +278,7 @@ fun AccountStatusChip(state: AccountState, nowSec: Long) {
 private fun Chip(text: String, bg: Color, fg: Color) {
     Text(
         text,
-        modifier = Modifier.background(bg, CornerSharp).padding(horizontal = 8.dp, vertical = 3.dp),
+        modifier = Modifier.background(bg, CornerSoft).padding(horizontal = 8.dp, vertical = 3.dp),
         color = fg,
         style = MaterialTheme.typography.labelSmall,
         fontWeight = FontWeight.SemiBold,

@@ -419,8 +419,8 @@ private fun TaskCard(
     }
     Column(
         modifier = Modifier.fillMaxWidth()
-            .border(if (asks) 2.dp else 1.dp, if (asks) TermWarn else TermLine, CornerSharp)
-            .background(TermPanel, CornerSharp)
+            .border(if (asks) 2.dp else 1.dp, if (asks) TermWarn else TermLine, CornerSoft)
+            .background(TermPanel, CornerSoft)
             .padding(horizontal = 8.dp, vertical = 6.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {

@@ -61,6 +61,9 @@ import io.nisfeb.reins.ui.theme.parseHexColor
 fun ThemeScreen(
     mode: ThemePreference.Mode,
     onMode: (ThemePreference.Mode) -> Unit,
+    /** Motion and density, this device's. */
+    design: io.nisfeb.reins.ui.theme.Design = io.nisfeb.reins.ui.theme.Design(),
+    onDesign: (io.nisfeb.reins.ui.theme.Design) -> Unit = {},
     themes: ThemeSettings,
     onThemes: (ThemeSettings) -> Unit,
     accent: AccentSettings,
@@ -94,6 +97,19 @@ fun ThemeScreen(
                         onClick = { onMode(m) },
                         label = { Text(m.label()) },
                     )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Text("Motion", style = MaterialTheme.typography.bodyMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                io.nisfeb.reins.ui.theme.Motion.entries.forEach { m ->
+                    FilterChip(selected = design.motion == m, onClick = { onDesign(design.copy(motion = m)) }, label = { Text(m.label) })
+                }
+            }
+            Text("Density", style = MaterialTheme.typography.bodyMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                io.nisfeb.reins.ui.theme.RowDensity.entries.forEach { d ->
+                    FilterChip(selected = design.density == d, onClick = { onDesign(design.copy(density = d)) }, label = { Text(d.label) })
                 }
             }
             Spacer(Modifier.height(8.dp))
@@ -211,7 +227,7 @@ fun ThemeScreen(
                         )
                         val previewColor = remember(customHexInput) { parseHexColor(customHexInput) }
                         Box(
-                            Modifier.size(40.dp).clip(CornerSharp)
+                            Modifier.size(40.dp).clip(CornerSoft)
                                 .background(previewColor ?: MaterialTheme.colorScheme.surfaceVariant),
                         )
                         TextButton(
@@ -275,7 +291,7 @@ private fun AccentSwatchRow(label: String, color: Color?, fallbackHint: String) 
         modifier = Modifier.fillMaxWidth(),
     ) {
         Box(
-            Modifier.size(32.dp).clip(CornerSharp)
+            Modifier.size(32.dp).clip(CornerSoft)
                 .background(color ?: MaterialTheme.colorScheme.surfaceVariant),
         )
         Text(
@@ -306,7 +322,7 @@ private fun ColorRow(label: String, value: String, onValue: (String) -> Unit) {
                 modifier = Modifier.weight(1f),
             )
             Box(
-                Modifier.size(36.dp).clip(CornerSharp)
+                Modifier.size(36.dp).clip(CornerSoft)
                     .background(parsed ?: MaterialTheme.colorScheme.surfaceVariant)
                     .clickable { wheelOpen = !wheelOpen },
             )
@@ -351,7 +367,7 @@ private fun CustomThemeEditor(
                 Surface(
                     color = MaterialTheme.colorScheme.background,
                     contentColor = MaterialTheme.colorScheme.onBackground,
-                    shape = CornerSharp,
+                    shape = CornerSoft,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -359,7 +375,7 @@ private fun CustomThemeEditor(
                         Surface(
                             color = MaterialTheme.colorScheme.surface,
                             contentColor = MaterialTheme.colorScheme.onSurface,
-                            shape = CornerSharp,
+                            shape = CornerSoft,
                         ) {
                             Text("A message on a surface.", Modifier.padding(8.dp))
                         }

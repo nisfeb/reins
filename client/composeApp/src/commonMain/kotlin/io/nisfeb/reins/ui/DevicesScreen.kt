@@ -414,7 +414,7 @@ private fun MachinesPanel(
     }
     // Add-device affordance, in a sharp-cornered container.
     Surface(
-        shape = CornerSharp,
+        shape = CornerSoft,
         tonalElevation = 1.dp,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
     ) {

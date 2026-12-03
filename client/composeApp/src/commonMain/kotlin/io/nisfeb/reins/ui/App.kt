@@ -173,6 +173,9 @@ fun App(
     val darkTheme = resolveDark(themeMode, isSystemInDarkTheme())
     // text sizes are this device's, apart from the theme
     val textSizes = remember { TextSizes(prefs) }
+    // motion and density are this device's too
+    val designPrefs = remember { io.nisfeb.reins.ui.theme.DesignPrefs(prefs) }
+    val design by designPrefs.design.collectAsState()
 
     ReinsTheme(
         darkTheme = darkTheme,
@@ -180,7 +183,7 @@ fun App(
         customTheme = themes.active,
         textScale = textSizes.ui,
     ) {
-    androidx.compose.runtime.CompositionLocalProvider(LocalTextSizes provides textSizes) {
+    androidx.compose.runtime.CompositionLocalProvider(LocalTextSizes provides textSizes, io.nisfeb.reins.ui.theme.LocalDesign provides design) {
     Surface(modifier = Modifier.fillMaxSize()) {
         key(activeShip ?: "__loggedout__") {
                 val session = remember {
@@ -213,6 +216,7 @@ fun App(
                         onSessionShowing = onSessionShowing,
                         onHandsFree = onHandsFree,
                         themePreference = themePreference,
+                        designPrefs = designPrefs,
                         uiPrefs = uiPrefs,
                         multiShip = multiShip,
                         errorLog = errorLog,
@@ -249,6 +253,7 @@ private fun LoggedIn(
     onSessionShowing: (Boolean) -> Unit,
     onHandsFree: (Boolean) -> Unit,
     themePreference: ThemePreference,
+    designPrefs: io.nisfeb.reins.ui.theme.DesignPrefs,
     uiPrefs: TalonUiPrefs,
     multiShip: Boolean,
     errorLog: ErrorLog?,
@@ -1004,6 +1009,8 @@ private fun LoggedIn(
         ThemeScreen(
             mode = mode,
             onMode = { themePreference.setMode(it) },
+            design = designPrefs.design.collectAsState().value,
+            onDesign = { designPrefs.set(it) },
             themes = themes,
             onThemes = { t -> scope.launch { runCatching { settingsSync.setThemes(t) } } },
             accent = accent,

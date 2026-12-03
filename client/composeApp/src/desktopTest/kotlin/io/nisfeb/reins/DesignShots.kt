@@ -21,6 +21,10 @@ import androidx.compose.ui.unit.dp
 import io.nisfeb.reins.reins.SessionSummary
 import io.nisfeb.reins.reins.Sid
 import io.nisfeb.reins.reins.TurnState
+import io.nisfeb.reins.reins.SessionEvent
+import io.nisfeb.reins.reins.OutputContent
+import io.nisfeb.reins.reins.SessionUiState
+import io.nisfeb.reins.ui.SessionScreen
 import io.nisfeb.reins.ui.DesktopShell
 import io.nisfeb.reins.ui.Keymap
 import io.nisfeb.reins.ui.QuickPicker
@@ -164,6 +168,42 @@ class DesignShots {
                     Toast("a", StatusTone.Attention, "orrery · Weekly orrery digest", "permission: Bash rm -rf build", "Open" to {}),
                 ), onDismiss = {}, modifier = Modifier.align(Alignment.BottomEnd))
             }
+        }
+    }
+
+    private val log = listOf(
+        1L to SessionEvent.Output(OutputContent.Text("Pause other audio while reins listens, and resume it after.")),
+        2L to SessionEvent.Output(OutputContent.Tool("t1", "Read", """{"file_path":"client/composeApp/src/androidMain/kotlin/io/nisfeb/reins/Audio.kt"}""")),
+        3L to SessionEvent.Output(OutputContent.Tool("t2", "Edit", """{"file_path":"Audio.kt"}""",
+            diff = "@@ -10,3 +10,5 @@\n-val focus = AudioFocusRequest.Builder(GAIN)\n+val focus = AudioFocusRequest.Builder(GAIN_TRANSIENT)\n+    .setWillPauseWhenDucked(false)\n")),
+        4L to SessionEvent.Output(OutputContent.Text("The focus request now asks for a transient gain, so music pauses and comes back. Tests pass. Ready to push?")),
+    )
+
+    @Test
+    fun session() {
+        assumeTrue(out != null)
+        shot("session") {
+            DesktopShell(
+                workspace = workspace, onWorkspace = {},
+                paneOpen = true, onTogglePane = {},
+                sidePaneWidth = 300f, onSidePaneWidth = {},
+                listSessions = sessions,
+                onOpenSession = {}, onClearSession = {}, onClearFinished = {}, onRestartSession = {},
+                titleOf = { byKey[it]?.title ?: it.key },
+                projectOf = { byKey[it]?.project },
+                waiting = waiting,
+                working = { byKey[it]?.turn == TurnState.Working },
+                preview = { "Reading harness/src/move-work.ts" },
+                activity = activity,
+                problem = null, onClearProblem = {},
+                search = { emptyList() }, onOpenResult = {},
+                onOpenOverlay = {}, onLogout = {},
+                pane = { s ->
+                    SessionScreen(byKey[s]?.project ?: "", SessionUiState(log = log, status = "running",
+                        pendingPermission = if (s == sid("a1")) SessionEvent.PermissionRequest("r1", "Bash", """{"command":"git push origin master"}""") else null),
+                        {}, { _, _ -> }, {}, {}, showBack = false)
+                },
+            )
         }
     }
 }

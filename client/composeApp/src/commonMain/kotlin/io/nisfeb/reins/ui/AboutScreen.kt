@@ -96,7 +96,7 @@ fun AboutScreen(
                 color = MaterialTheme.colorScheme.primary,
             )
             Spacer(Modifier.height(20.dp))
-            Card(Modifier.fillMaxWidth().widthIn(max = 480.dp), shape = CornerSharp) {
+            Card(Modifier.fillMaxWidth().widthIn(max = 480.dp), shape = CornerSoft) {
                 Column(Modifier.fillMaxWidth().padding(16.dp)) {
                     aboutInfo(CLIENT_VERSION, CLIENT_PROTOCOL, platform, ourPatp, shipProtocol, selfHarness)
                         .forEach { (label, value) -> InfoRow(label, value) }
@@ -108,7 +108,7 @@ fun AboutScreen(
             }
             if (bundledCredits.isNotEmpty()) {
                 Spacer(Modifier.height(16.dp))
-                Card(Modifier.fillMaxWidth().widthIn(max = 480.dp), shape = CornerSharp) {
+                Card(Modifier.fillMaxWidth().widthIn(max = 480.dp), shape = CornerSoft) {
                     Column(Modifier.fillMaxWidth().padding(16.dp)) {
                         Text("Credits", style = MaterialTheme.typography.titleMedium)
                         bundledCredits.forEach { c -> CreditRow(c) { runCatching { uri.openUri(c.url) } } }

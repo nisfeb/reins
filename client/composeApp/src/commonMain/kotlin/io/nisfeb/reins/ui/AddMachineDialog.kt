@@ -99,7 +99,7 @@ fun AddMachineDialog(devices: List<Device>, onDismiss: () -> Unit) {
                         modifier = Modifier.weight(1f).testTag("addMachinePort"),
                     )
                 }
-                Surface(shape = CornerSharp, tonalElevation = 2.dp, modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                Surface(shape = CornerSoft, tonalElevation = 2.dp, modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
                     Row(Modifier.padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         SelectionContainer(Modifier.weight(1f)) {
                             Text(
