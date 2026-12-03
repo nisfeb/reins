@@ -237,15 +237,19 @@ internal object VoiceFocus {
     /** How long the focus outlives its last holder. */
     private const val GRACE_MS = 700L
 
-    /** Hold the focus whenever [busy] is true. */
-    fun follow(context: Context, busy: kotlinx.coroutines.flow.Flow<Boolean>) {
-        val a = context.applicationContext.getSystemService(android.media.AudioManager::class.java) ?: return
-        scope.launch {
+    /** Hold the focus whenever [busy] is true, until the job returned is cancelled. */
+    fun follow(context: Context, busy: kotlinx.coroutines.flow.Flow<Boolean>): kotlinx.coroutines.Job? {
+        val a = context.applicationContext.getSystemService(android.media.AudioManager::class.java) ?: return null
+        return scope.launch {
             var on = false
-            busy.collect { now ->
-                if (now == on) return@collect
-                on = now
-                if (now) take(a) else give(a)
+            try {
+                busy.collect { now ->
+                    if (now == on) return@collect
+                    on = now
+                    if (now) take(a) else give(a)
+                }
+            } finally {
+                if (on) give(a)
             }
         }
     }
@@ -255,13 +259,14 @@ internal object VoiceFocus {
         letting?.cancel(); letting = null
         if (held++ > 0 || request != null) return
         // exclusive: the other app pauses rather than ducks
-        val r = android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
-            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-            .setWillPauseWhenDucked(true)
-            .build()
-        request = r
-        val got = runCatching { a.requestAudioFocus(r) }.getOrDefault(-1)
+        val got = runCatching {
+            val r = android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+                .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                .build()
+            request = r
+            a.requestAudioFocus(r)
+        }.getOrElse { HeadsetLog.problem("focus: ${it.message ?: it}"); -1 }
         HeadsetLog.add("focus: taken ($got)")
     }
 

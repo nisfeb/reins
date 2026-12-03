@@ -193,7 +193,7 @@ jobs:
                 url: ("https://github.com/nisfeb/reins/releases/download/v"
                       + $versionName + "/reins-" + $versionName + ".apk"),
                 sha256: $sha,
-                minSdk: 26,
+                minSdk: 29,
                 changelog: $changelog,
                 mandatory: false,
                 android: $android

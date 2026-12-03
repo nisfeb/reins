@@ -83,6 +83,8 @@ class MetaGlasses(private val activity: ComponentActivity) : GlassesCamera {
                 shoot(interactive)
             }
         }.onFailure {
+            // stopped, not failed: nothing to say about it
+            if (it is kotlinx.coroutines.CancellationException) throw it
             if (it !is GlassesError) Log.w(TAG, "capture", it)
             HeadsetLog.problem("glasses: ${it.message ?: it}")
         }

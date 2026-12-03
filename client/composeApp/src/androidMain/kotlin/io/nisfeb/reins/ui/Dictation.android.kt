@@ -57,7 +57,7 @@ private class AndroidDictation(
     private var starts = 0   // which start a delayed begin belongs to
     private var firstStage = 0   // the first recognizer that worked, tried first next time
     // other audio paused from the start of each dictation to its end
-    init { VoiceFocus.follow(context, state.map { it.active }) }
+    private val focus = VoiceFocus.follow(context, state.map { it.active })
 
     private fun onMain(block: () -> Unit) {
         if (Looper.myLooper() == Looper.getMainLooper()) block() else main.post(block)
@@ -288,7 +288,7 @@ private class AndroidDictation(
         _state.value = DictationState.Idle
     }
 
-    fun shutdown() { cancel(); onMain { HeadsetRoute.drop() } }
+    fun shutdown() { cancel(); onMain { focus?.cancel(); HeadsetRoute.drop() } }
 
     private companion object {
         /** How long a Bluetooth headset's voice link takes to come up before the recognizer starts. */
