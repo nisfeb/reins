@@ -80,7 +80,7 @@ class MetaGlasses(private val activity: ComponentActivity) : GlassesCamera {
         runCatching {
             withContext(Dispatchers.Main) {
                 ready(interactive)
-                shoot()
+                shoot(interactive)
             }
         }.onFailure {
             if (it !is GlassesError) Log.w(TAG, "capture", it)
@@ -122,14 +122,14 @@ class MetaGlasses(private val activity: ComponentActivity) : GlassesCamera {
         }
     }
 
-    private suspend fun shoot(): ByteArray = coroutineScope {
+    private suspend fun shoot(interactive: Boolean): ByteArray = coroutineScope {
         // the glasses Meta AI has on its link; the selector learns of them
         // a moment after the toolkit starts
         val device = withTimeoutOrNull(DEVICE_MS) { selector.activeDeviceFlow().first { it != null } }
         note("device ${device ?: "none"}; known ${Wearables.devices.value.size}")
         if (device == null) fail("no glasses on Meta AI's link; are they on, out of the case and connected in Meta AI?")
         val session = Wearables.createSession(selector)
-            .fold({ it }, { e, _ -> fail(said(e)) })
+            .fold({ it }, { e, _ -> refused(e, interactive) })
         // the session's errors come apart from its state: the glasses
         // wanting an update, say, arrives once and the session stops
         val errors = mutableListOf<DeviceSessionError>()
@@ -141,11 +141,11 @@ class MetaGlasses(private val activity: ComponentActivity) : GlassesCamera {
                 session.state.first { it == DeviceSessionState.STARTED || it == DeviceSessionState.STOPPED }
             }
             if (up != DeviceSessionState.STARTED) {
-                errors.firstOrNull()?.let { fail(said(it)) }
+                errors.firstOrNull()?.let { refused(it, interactive) }
                 fail("the glasses didn't start a session (${session.state.value})")
             }
             val camera = session.addCamera(StreamConfiguration(videoQuality = VideoQuality.HIGH, compressVideo = true))
-                .fold({ it }, { e, _ -> fail(said(e)) })
+                .fold({ it }, { e, _ -> refused(e, interactive) })
             try {
                 val stream = camera.stream
                 val streamStates = launch { stream.state.collect { note("stream $it") } }
@@ -155,7 +155,7 @@ class MetaGlasses(private val activity: ComponentActivity) : GlassesCamera {
                         stream.state.first { it == StreamState.STREAMING || it == StreamState.STOPPED || it == StreamState.CLOSED }
                     }
                     if (live != StreamState.STREAMING) {
-                        errors.firstOrNull()?.let { fail(said(it)) }
+                        errors.firstOrNull()?.let { refused(it, interactive) }
                         fail("the glasses camera didn't start (${stream.state.value})")
                     }
                     val taken = withTimeoutOrNull(STEP_MS) { stream.capturePhoto() } ?: fail("the picture didn't arrive")
@@ -174,6 +174,21 @@ class MetaGlasses(private val activity: ComponentActivity) : GlassesCamera {
         }
     }
 
+    /**
+     * Fail for [e]. The glasses keep a small app of reins' own beside
+     * their firmware, and Meta AI's firmware check does not cover it: when
+     * that wants updating, and someone is at the screen, open the page in
+     * Meta AI that updates it.
+     */
+    private fun refused(e: DeviceSessionError, interactive: Boolean): Nothing {
+        if (e != DeviceSessionError.DAT_APP_ON_THE_GLASSES_UPDATE_REQUIRED) fail(said(e))
+        if (!interactive) fail("the app on the glasses needs an update; use the glasses button on the screen")
+        Wearables.openDATGlassesAppUpdate(activity).fold(
+            { fail("opening Meta AI to update the app on the glasses; take the picture again once it's done") },
+            { n, _ -> note("couldn't open the glasses app update: $n"); fail(said(e)) },
+        )
+    }
+
     companion object {
         private const val TAG = "reins-glasses"
         private const val STEP_MS = 20_000L
@@ -188,7 +203,8 @@ class MetaGlasses(private val activity: ComponentActivity) : GlassesCamera {
         /** What a session error means, said plainly. */
         private fun said(e: DeviceSessionError): String = when (e) {
             DeviceSessionError.DAT_APP_ON_THE_GLASSES_UPDATE_REQUIRED ->
-                "the glasses need a software update; update them in Meta AI"
+                "the app on the glasses needs an update, apart from their firmware; " +
+                    "Meta AI wouldn't open it, so try the glasses button again"
             DeviceSessionError.NO_ELIGIBLE_DEVICE -> "no glasses on Meta AI's link; are they on and connected?"
             DeviceSessionError.DEVICE_DISCONNECTED -> "the glasses disconnected"
             DeviceSessionError.NOT_REGISTERED -> "reins isn't connected to Meta AI; use the glasses button again"
