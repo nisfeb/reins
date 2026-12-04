@@ -129,3 +129,28 @@ test('a Claude session knows its own key, whatever the ship said', async () => {
   assert.deepEqual(JSON.parse(withReinsSid('', '0v9')), { reinsSid: '0v9' });
   assert.equal(withReinsSid('not json', '0v9'), 'not json');
 });
+
+test('the socket is 600, a second harness does not take it, and a caller that leaves stops waiting', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'reins-ctl2-'));
+  const path = join(dir, 'ctl.sock');
+  let aborted = false;
+  const api = {
+    list: () => [{ key: '0v1', sid: '~zod/0v1', agent: 'echo', cwd: '/tmp', state: 'working' as const }],
+    capture: () => [], send: async () => {}, interrupt: async () => {}, stop: async () => {}, start: async () => { throw new Error('x'); },
+    wait: (_k: string, _u: string, _ms: number, signal?: AbortSignal) => new Promise<any>((_r, rej) =>
+      signal?.addEventListener('abort', () => { aborted = true; rej(new Error('left')); })),
+  };
+  const a = new Control(api, path);
+  await a.listen();
+  try {
+    const { statSync } = await import('node:fs');
+    assert.equal(statSync(path).mode & 0o777, 0o600);
+    await assert.rejects(new Control(api, path).listen(), /another harness serves/);
+    const s = createConnection(path);
+    await new Promise(r => s.on('connect', r));
+    s.write(`${JSON.stringify({ id: 1, op: 'wait', args: { session: '0v1' } })}\n`);
+    await sleep(30);
+    s.destroy();
+    await until(() => aborted);
+  } finally { await a.close(); }
+});

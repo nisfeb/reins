@@ -8,8 +8,8 @@
 // `api` lists the ops with what they take. A session is named by its key
 // (the part of its sid after the controller), any unique prefix of it, or
 // "self" for the session the caller runs in (REINS_SID in its env).
-import { chmodSync, existsSync, mkdirSync, unlinkSync } from 'node:fs';
-import { createServer, type Server, type Socket } from 'node:net';
+import { chmodSync, existsSync, mkdirSync, statSync, unlinkSync } from 'node:fs';
+import { createConnection, createServer, type Server, type Socket } from 'node:net';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -38,7 +38,7 @@ export interface ControlApi {
   list(): SessionRow[];
   capture(key: string, last: number): Block[];
   /** Resolves when the session reaches [until], or rejects at the timeout. */
-  wait(key: string, until: 'idle' | 'ended', timeoutMs: number): Promise<SessionRow>;
+  wait(key: string, until: 'idle' | 'ended', timeoutMs: number, signal?: AbortSignal): Promise<SessionRow>;
   send(key: string, text: string): Promise<void>;
   interrupt(key: string): Promise<void>;
   stop(key: string): Promise<void>;
@@ -52,10 +52,20 @@ export class Control {
   constructor(private api: ControlApi, readonly path: string = controlPath()) {}
 
   async listen(): Promise<void> {
-    mkdirSync(dirname(this.path), { recursive: true, mode: 0o700 });
-    if (existsSync(this.path)) { try { unlinkSync(this.path); } catch { /* another may hold it */ } }
+    const dir = dirname(this.path);
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    // whoever may connect drives every session: only the harness's user
+    if (statSync(dir).mode & 0o022) throw new Error(`${dir} is writable by others; the reins CLI socket stays off`);
+    if (existsSync(this.path)) {
+      if (await answers(this.path)) throw new Error(`another harness serves ${this.path}`);
+      try { unlinkSync(this.path); } catch { /* gone */ }
+    }
     const server = createServer(sock => this.serve(sock));
-    await new Promise<void>((res, rej) => { server.once('error', rej); server.listen(this.path, () => res()); });
+    // made 600 from the start: no moment another user could connect
+    const mask = process.umask(0o177);
+    try {
+      await new Promise<void>((res, rej) => { server.once('error', rej); server.listen(this.path, () => res()); });
+    } finally { process.umask(mask); }
     chmodSync(this.path, 0o600);
     this.server = server;
   }
@@ -69,8 +79,10 @@ export class Control {
 
   private serve(sock: Socket): void {
     let buf = '';
+    const gone = new AbortController();
     sock.setEncoding('utf8');
     sock.on('error', () => {});
+    sock.on('close', () => gone.abort());
     sock.on('data', chunk => {
       buf += chunk;
       if (buf.length > 1_000_000) { sock.destroy(); return; }
@@ -78,17 +90,17 @@ export class Control {
       while ((nl = buf.indexOf('\n')) >= 0) {
         const line = buf.slice(0, nl).trim();
         buf = buf.slice(nl + 1);
-        if (line) void this.answer(line).then(a => { if (!sock.destroyed) sock.write(`${JSON.stringify(a)}\n`); });
+        if (line) void this.answer(line, gone.signal).then(a => { if (!sock.destroyed) sock.write(`${JSON.stringify(a)}\n`); });
       }
     });
   }
 
-  async answer(line: string): Promise<{ id: unknown; ok: boolean; result?: unknown; error?: string }> {
+  async answer(line: string, signal?: AbortSignal): Promise<{ id: unknown; ok: boolean; result?: unknown; error?: string }> {
     let req: any;
     try { req = JSON.parse(line); } catch { return { id: null, ok: false, error: 'not JSON' }; }
     const id = req?.id ?? null;
     try {
-      return { id, ok: true, result: await this.run(String(req?.op ?? ''), req?.args ?? {}) };
+      return { id, ok: true, result: await this.run(String(req?.op ?? ''), req?.args ?? {}, signal) };
     } catch (e: any) {
       return { id, ok: false, error: e?.message ?? String(e) };
     }
@@ -105,7 +117,7 @@ export class Control {
     throw new Error(hits.length ? `${want} names ${hits.length} sessions; give more of the key` : `no session ${want} on this machine`);
   }
 
-  private async run(op: string, a: any): Promise<unknown> {
+  private async run(op: string, a: any, signal?: AbortSignal): Promise<unknown> {
     switch (op) {
       case 'api': return OPS;
       case 'ls': return this.api.list();
@@ -116,7 +128,7 @@ export class Control {
       case 'wait': {
         const until = a.until === 'ended' ? 'ended' : 'idle';
         const t = Number(a.timeout ?? 600);
-        return this.api.wait(this.key(a), until, Math.min(Number.isFinite(t) && t > 0 ? t : 600, WAIT_MAX_S) * 1000);
+        return this.api.wait(this.key(a), until, Math.min(Number.isFinite(t) && t > 0 ? t : 600, WAIT_MAX_S) * 1000, signal);
       }
       case 'send': {
         const text = String(a.text ?? '');
@@ -138,4 +150,13 @@ export class Control {
       default: throw new Error(`no op ${op || '(none)'}: try api`);
     }
   }
+}
+
+// does something answer on this socket path?
+function answers(path: string): Promise<boolean> {
+  return new Promise(res => {
+    const s = createConnection(path);
+    s.on('connect', () => { s.destroy(); res(true); });
+    s.on('error', () => res(false));
+  });
 }

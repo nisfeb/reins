@@ -495,6 +495,8 @@ export class Harness {
     try {
       switch (req.action) {
         case 'start': {
+          // a reins CLI start: its caller hears once this one is placed
+          // (or refused: it then finds no session)
           const nonce = cliNonce(req.opts);
           if (nonce) setImmediate(() => this.cliStarts.get(nonce)?.(req.sid));
           if (this.sessions.has(key)) return this.error(id, `duplicate session ${key}`, req.sid);
@@ -1196,7 +1198,11 @@ export class Harness {
           if (live) this.reapAfter(live);
           this.sessions.delete(key);
           const f = this.feeds.get(key);
-          if (f) { f.ended = Date.now(); f.blocks.push({ at: f.ended, kind: 'status', text: `${status}${detail ? `: ${detail}` : ''}` }); }
+          if (f) {
+            f.ended = Date.now();
+            f.blocks.push({ at: f.ended, kind: 'status', text: `${status}${detail ? `: ${detail}` : ''}` });
+            setTimeout(() => { if (this.feeds.get(key) === f) this.feeds.delete(key); }, ENDED_KEEP_MS).unref();
+          }
           this.checkWaits(key);
           this.sweepTaskTrees();
           // an agent may have changed its project; coalesced, as many end at once
@@ -1267,6 +1273,8 @@ export class Harness {
   private feed(key: string, content: string): void {
     const live = this.sessions.get(key);
     if (!live?.turns) return;   // a pseudo-agent: not the CLI's
+    // only text, notes and titles are kept: no parse of a tool's output
+    if (!/^\{"(text|note|sessionTitle)"/.test(content)) return;
     let f = this.feeds.get(key);
     if (!f) this.feeds.set(key, f = { sid: live.sid, agent: live.agent ?? '', cwd: live.cwd ?? '', blocks: [], asked: 0 });
     let o: any;
@@ -1325,26 +1333,34 @@ export class Harness {
   private controlApi(): ControlApi {
     return {
       list: () => {
-        const now = Date.now();
-        for (const [k, f] of this.feeds) if (f.ended && now - f.ended > ENDED_KEEP_MS) this.feeds.delete(k);
         const keys = new Set([...[...this.sessions].filter(([, l]) => l.turns).map(([k]) => k), ...this.feeds.keys()]);
         return [...keys].map(k => this.row(k)).filter((r): r is SessionRow => !!r);
       },
       capture: (k, last) => (this.feeds.get(this.cliKey(k))?.blocks ?? []).slice(-last),
-      wait: (k, until, ms) => {
+      wait: (k, until, ms, signal) => {
         const key = this.cliKey(k);
         return new Promise<SessionRow>((res, rej) => {
-          const t = setTimeout(() => {
+          const drop = () => {
+            clearTimeout(t);
+            signal?.removeEventListener('abort', gone);
             const ws = this.waits.get(key)?.filter(w => w !== w0);
             if (ws?.length) this.waits.set(key, ws); else this.waits.delete(key);
+          };
+          const t = setTimeout(() => {
+            drop();
             rej(new Error(`timed out after ${Math.round(ms / 1000)} s; the session is ${this.row(key)?.state ?? 'gone'}`));
           }, ms);
-          const w0 = { until, done: () => { clearTimeout(t); const r = this.row(key); res(r ?? { key: k, sid: '', agent: '', cwd: '', state: 'ended' }); } };
+          t.unref();
+          // the caller hung up: nobody waits
+          const gone = () => { drop(); rej(new Error('the caller left')); };
+          signal?.addEventListener('abort', gone, { once: true });
+          const w0 = { until, done: () => {
+            clearTimeout(t);
+            signal?.removeEventListener('abort', gone);
+            res(this.row(key) ?? { key: k, sid: '', agent: '', cwd: '', state: 'ended' });
+          } };
           this.waits.set(key, [...(this.waits.get(key) ?? []), w0]);
           this.checkWaits(key);
-          // a CLI send that never began stops counting as work: look again then
-          const f = this.feeds.get(key);
-          if (f?.asked) setTimeout(() => this.checkWaits(key), Math.max(0, this.cliStartMs - (Date.now() - f.asked)) + 10).unref();
         });
       },
       send: async (k, text) => {
@@ -1354,11 +1370,18 @@ export class Harness {
         let f = this.feeds.get(key);
         if (!f) this.feeds.set(key, f = { sid: live.sid, agent: live.agent ?? '', cwd: live.cwd ?? '', blocks: [], asked: 0 });
         f.blocks.push({ at: Date.now(), kind: 'user', text });
-        f.asked = Date.now();
+        const asked = f.asked = Date.now();
+        // a send that never begins (the controller dropped it) stops
+        // counting as work: waiters look again then
+        setTimeout(() => { if (f!.asked === asked) { f!.asked = 0; this.checkWaits(key); } }, this.cliStartMs + 10).unref();
       },
       interrupt: async k => this.cliDo({ op: 'interrupt', sid: this.cliLive(k).sid }),
       stop: async k => this.cliDo({ op: 'end', sid: this.cliLive(k).sid }),
       start: async o => {
+        // a real agent only: never a shell or a pseudo-agent (an update, a
+        // cleanup), whatever a session that runs this asks for
+        const d = this.agentIndex.get(o.agent);
+        if (!d || d.type === SHELL_AGENT || PSEUDO_DRIVERS.has(d.type)) throw new Error(`new: no agent ${o.agent} here to start`);
         const nonce = randomUUID();
         const opts = JSON.stringify({ cliNonce: nonce, ...(o.title ? { title: o.title } : {}),
           ...(o.model ? { model: o.model } : {}) });
@@ -1373,7 +1396,7 @@ export class Harness {
         });
         const key = sidKey(sid);
         const live = this.sessions.get(key);
-        if (!live) throw new Error(`the session ${sid.key} did not start here`);
+        if (!live) throw new Error(`the controller made session ${sid.key}, but this harness refused it: see its log in the app`);
         let f = this.feeds.get(key);
         if (!f) this.feeds.set(key, f = { sid, agent: live.agent ?? o.agent, cwd: live.cwd ?? o.cwd, blocks: [], asked: 0 });
         if (o.title && !f.title) f.title = o.title;
