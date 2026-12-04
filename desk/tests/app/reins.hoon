@@ -21,6 +21,7 @@
 /=  version-mark  /mar/reins/version
 /=  task-do-mark  /mar/reins/task-do
 /=  task-mark  /mar/reins/task
+/=  device-do-mark  /mar/reins/device-do
 /=  admin-mark  /mar/reins/admin
 /=  inventory-mark  /mar/reins/inventory
 /=  task-update-mark  /mar/reins/task-update
@@ -3138,6 +3139,14 @@
   ;:  weld
     (expect-eq:test !>(*task-do:sur) !>($:vale))
     (expect-eq:test !>(%.n) !>(-:(mule |.((vale 42)))))
+  ==
+++  test-device-do-mark-default-sample-validates
+  =/  vale  noun:~(grab device-do-mark *device-do:sur)
+  ;:  weld
+    (expect-eq:test !>(*device-do:sur) !>($:vale))
+    (expect-eq:test !>(%.n) !>(-:(mule |.((vale 42)))))
+    %+  expect-eq:test  !>(`device-do:sur`[%end [~zod `@uv`0v1]])
+    !>((vale [%end [~zod `@uv`0v1]]))
   ==
 ++  test-task-update-mark-default-sample-validates
   =/  vale  noun:~(grab task-update-mark *task-update:sur)
