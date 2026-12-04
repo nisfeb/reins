@@ -1,5 +1,8 @@
 package io.nisfeb.reins.ui
 
+import io.nisfeb.reins.reins.goalChip
+import io.nisfeb.reins.reins.goalOf
+
 import androidx.compose.ui.text.withStyle
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
@@ -739,6 +742,14 @@ fun SessionScreen(
                         .background(MaterialTheme.colorScheme.error, CornerSoft)
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                         color = MaterialTheme.colorScheme.onError, style = MaterialTheme.typography.labelSmall)
+                    // goal mode: where the session's goal stands, from the harness's notes
+                    val goal = remember(state.log.size) { goalOf(state.log) }
+                    if (goal != null) Text(goalChip(goal), Modifier.padding(horizontal = 6.dp)
+                        .background(MaterialTheme.colorScheme.secondaryContainer, CornerSoft)
+                        .padding(horizontal = 6.dp, vertical = 2.dp).testTag("goalChip"),
+                        color = MaterialTheme.colorScheme.onSecondaryContainer, style = MaterialTheme.typography.labelSmall)
+                    var showGoal by remember { mutableStateOf(false) }
+                    if (showGoal) GoalDialog(onSet = { send(it, emptyList()) }, onDismiss = { showGoal = false })
                     var showDetails by remember { mutableStateOf(false) }
                     if (showDetails && details != null) {
                         val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
@@ -751,6 +762,15 @@ fun SessionScreen(
                             if (reviewer != null) {
                                 if (runningReview(state.log) != null) add("Stop review" to { showDetails = false; send("/review stop", emptyList()) })
                                 else add("Review with $reviewer" to { showDetails = false; send("/review", emptyList()) })
+                            }
+                            // goal mode: Claude sessions, which the harness can judge
+                            if (summary?.agentId == "claude-code" && !shell) when {
+                                goal == null -> add("Set goal…" to { showDetails = false; showGoal = true })
+                                goal.paused -> {
+                                    add("Resume goal" to { showDetails = false; send("/goal resume", emptyList()) })
+                                    add("Drop goal" to { showDetails = false; send("/goal stop", emptyList()) })
+                                }
+                                else -> add("Drop goal" to { showDetails = false; send("/goal stop", emptyList()) })
                             }
                             add("Copy as markdown" to { clipboard.setText(androidx.compose.ui.text.AnnotatedString(markdown())) })
                             add("Save as file" to { shareOut.save(exportFileName(title), markdown()) })
