@@ -15,6 +15,7 @@
 //                 when unset (drivers/claude-code.ts)
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { controlPath } from './control.js';
 import { Harness } from './harness.js';
 import { EchoDriver } from './drivers/echo.js';
 import { loadConfig, DEFAULT_PATH } from './config.js';
@@ -52,6 +53,8 @@ for (const name of wanted) {
 
 // running Claude sessions are kept here across a restart (or a crash)
 const harness = new Harness(sockPath, drivers, { cfg, cfgPath, pier, stateFile: join(dirname(cfgPath), 'harness-sessions.json'), legacyStateFile: join(dirname(cfgPath), 'sessions.json'), caps, worktrees: {}, restarts: {}, reclaim: {}, drain: {},
+  // the reins CLI's socket (control.ts)
+  control: controlPath(),
   // made only while the config allows; the ones already made are still swept
   taskTrees: { file: join(dirname(cfgPath), 'task-worktrees.json'), create: cfg.taskWorktrees } });
 // the line-mode shell, only when this machine opts in

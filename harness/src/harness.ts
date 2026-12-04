@@ -4,6 +4,8 @@ import { SHELL_AGENT, SHELL_PROTOCOL, refusedShell } from './drivers/shell.js';
 import { LickClient } from './lick-client.js';
 import { Reviews, reviewCommand, type ReviewerKind } from './review.js';
 import { Goals, goalCommand, type GoalState } from './goal.js';
+import { Control, type Block, type ControlApi, type SessionRow } from './control.js';
+import { randomUUID } from 'node:crypto';
 import { ANTIGRAVITY_AGENT } from './drivers/antigravity.js';
 import { sidKey, NO_MODES, NO_MODELS, NO_CAP, NO_REWIND, modelCommand, rewindCommand, stopTaskCommand, type Driver, type DriverSession } from './driver.js';
 import { Reporter, type RateLimitInfo } from './reporter.js';
@@ -86,6 +88,13 @@ export class Harness {
   readonly reviews: Reviews;
   // goal mode: sessions that keep working until a judge says they are done
   readonly goals: Goals;
+  // the reins CLI: its socket, what each session said lately, and who waits
+  private ctl: Control | null = null;
+  private ctlPath: string | null;
+  private cliStartMs: number;
+  private feeds = new Map<string, Feed>();
+  private waits = new Map<string, Array<{ until: 'idle' | 'ended'; done: () => void }>>();
+  private cliStarts = new Map<string, (sid: Sid) => void>();
   private agentIndex = new Map<string, Driver>();   // agentId → driver
   private descriptors: AgentDescriptor[] = [];
   readonly reporter: Reporter;
@@ -153,7 +162,11 @@ export class Harness {
                       reclaim?: Partial<ReclaimDeps> | null;
                       drain?: Partial<DrainDeps> | null;
                       taskTrees?: TaskTreeDeps | null;
-                      move?: Partial<MoveExportDeps> } = {}) {
+                      move?: Partial<MoveExportDeps>;
+                      // the reins CLI's socket (control.ts); none when unset
+                      control?: string | null; cliStartMs?: number } = {}) {
+    this.ctlPath = opts.control ?? null;
+    this.cliStartMs = opts.cliStartMs ?? CLI_START_MS;
     this.moveRemotes = opts.cfg?.moveRemotes ?? null;
     this.moveOpts = opts.move ?? {};
     this.reclaim = opts.reclaim ?? null;
@@ -195,6 +208,8 @@ export class Harness {
       note: (key, text) => {
         const live = this.sessions.get(key);
         if (live) this.client.sendEvent({ type: 'output', sid: live.sid, content: JSON.stringify({ note: text }) });
+        this.feed(key, JSON.stringify({ note: text }));
+        this.checkWaits(key);
       },
       keep: (key, g) => this.kept.update(key, k => { if (g) k.opts.goal = g; else delete k.opts.goal; }),
     });
@@ -245,6 +260,15 @@ export class Harness {
     this.resumeKept();   // registered now, so the first hello lists them as live
     this.sweepTaskTrees();   // after it: a resumed session's worktree is in use
     await this.client.start();
+    if (this.ctlPath) {
+      // its sessions find the CLI, and this harness, on their PATH
+      process.env.REINS_CTL = this.ctlPath;
+      const bin = join(HARNESS_DIR, 'bin');
+      if (!(process.env.PATH ?? '').split(':').includes(bin)) process.env.PATH = `${bin}:${process.env.PATH ?? ''}`;
+      const ctl = new Control(this.controlApi(), this.ctlPath);
+      try { await ctl.listen(); this.ctl = ctl; }
+      catch (e) { console.error(`[harness] the reins CLI socket ${this.ctlPath}: ${e}`); }
+    }
   }
 
   // new-project made <root>/<name> and its fleet set: map them in the
@@ -471,6 +495,8 @@ export class Harness {
     try {
       switch (req.action) {
         case 'start': {
+          const nonce = cliNonce(req.opts);
+          if (nonce) setImmediate(() => this.cliStarts.get(nonce)?.(req.sid));
           if (this.sessions.has(key)) return this.error(id, `duplicate session ${key}`, req.sid);
           // the app's harness settings: before the agents, fleet and kept
           // sessions, never resumed, and only for the owner the desk names
@@ -927,6 +953,9 @@ export class Harness {
     if (!live?.turns || live.turns.mark === m) return;
     live.turns.mark = m;
     this.client.sendEvent({ type: 'output', sid: live.sid, content: JSON.stringify({ turn: m }) });
+    const f = this.feeds.get(key);
+    if (f && m === 'working') f.asked = 0;
+    this.checkWaits(key);
   }
 
   // a turn opens or every one has closed
@@ -1116,6 +1145,7 @@ export class Harness {
     for (const e of ['output', 'permission-request', 'usage'] as const) session.events.on(e, () => this.stir(key));
     session.events.on('output', ({ content }: { content: string }) => {
       this.client.sendEvent({ type: 'output', sid, content });
+      this.feed(key, content);
       if (this.kept.get(key)) this.keepFrom(key, content);
       this.reviews.authorOutput(key, content);
       this.goals.output(key, content);
@@ -1165,6 +1195,9 @@ export class Harness {
           const live = this.sessions.get(key);
           if (live) this.reapAfter(live);
           this.sessions.delete(key);
+          const f = this.feeds.get(key);
+          if (f) { f.ended = Date.now(); f.blocks.push({ at: f.ended, kind: 'status', text: `${status}${detail ? `: ${detail}` : ''}` }); }
+          this.checkWaits(key);
           this.sweepTaskTrees();
           // an agent may have changed its project; coalesced, as many end at once
           if (live?.turns) this.reporter.projectsSoon();
@@ -1223,6 +1256,142 @@ export class Harness {
     this.reviews.stopAll();
     this.goals.stopAll();
     for (const { session } of this.sessions.values()) session.kill();
+    await this.ctl?.close();
+    this.ctl = null;
     await this.client.stop();
   }
+
+  // ---- the reins CLI (control.ts) ----
+
+  // what a session said, for capture, and its title
+  private feed(key: string, content: string): void {
+    const live = this.sessions.get(key);
+    if (!live?.turns) return;   // a pseudo-agent: not the CLI's
+    let f = this.feeds.get(key);
+    if (!f) this.feeds.set(key, f = { sid: live.sid, agent: live.agent ?? '', cwd: live.cwd ?? '', blocks: [], asked: 0 });
+    let o: any;
+    try { o = JSON.parse(content); } catch { return; }
+    const at = Date.now();
+    if (typeof o?.text === 'string' && o.text) f.blocks.push({ at, kind: 'text', text: o.text });
+    else if (typeof o?.note === 'string' && o.note) f.blocks.push({ at, kind: 'note', text: o.note });
+    else if (typeof o?.sessionTitle === 'string' && o.sessionTitle) f.title = o.sessionTitle;
+    if (f.blocks.length > FEED_MAX) f.blocks.splice(0, f.blocks.length - FEED_MAX);
+  }
+
+  private row(key: string): SessionRow | null {
+    const live = this.sessions.get(key);
+    const f = this.feeds.get(key);
+    if (!live?.turns && !f) return null;
+    const sid = live?.sid ?? f!.sid;
+    const goal = this.goals.state(key);
+    let state: SessionRow['state'] = 'ended';
+    if (live) {
+      // a turn the CLI sent that has not begun counts as work, for a while
+      const asked = !!f?.asked && Date.now() - f.asked < this.cliStartMs;
+      state = live.turns?.busy || asked || (goal && !goal.paused) ? 'working' : 'idle';
+    }
+    return { key: sid.key, sid: `${sid.controller}/${sid.key}`, agent: live?.agent ?? f?.agent ?? '',
+      cwd: live?.cwd ?? f?.cwd ?? '', state, ...(f?.title ? { title: f.title } : {}), ...(goal ? { goal } : {}) };
+  }
+
+  private checkWaits(key: string): void {
+    const ws = this.waits.get(key);
+    if (!ws?.length) return;
+    const r = this.row(key);
+    const left = ws.filter(w => {
+      const hit = !r || r.state === 'ended' || (w.until === 'idle' && r.state === 'idle');
+      if (hit) w.done();
+      return !hit;
+    });
+    if (left.length) this.waits.set(key, left); else this.waits.delete(key);
+  }
+
+  // a CLI key (the sid's key) to the session's
+  private cliKey(k: string): string {
+    for (const [key, l] of this.sessions) if (l.turns && l.sid.key === k) return key;
+    for (const [key, f] of this.feeds) if (f.sid.key === k) return key;
+    throw new Error(`no session ${k} on this machine`);
+  }
+  private cliLive(k: string): Live {
+    const live = this.sessions.get(this.cliKey(k));
+    if (!live) throw new Error(`session ${k} has ended`);
+    return live;
+  }
+  private cliDo(ev: Record<string, unknown>): void {
+    if (!this.client.connected) throw new Error('the harness is not connected to its ship');
+    this.client.sendEvent({ type: 'do', ...ev } as any);
+  }
+
+  private controlApi(): ControlApi {
+    return {
+      list: () => {
+        const now = Date.now();
+        for (const [k, f] of this.feeds) if (f.ended && now - f.ended > ENDED_KEEP_MS) this.feeds.delete(k);
+        const keys = new Set([...[...this.sessions].filter(([, l]) => l.turns).map(([k]) => k), ...this.feeds.keys()]);
+        return [...keys].map(k => this.row(k)).filter((r): r is SessionRow => !!r);
+      },
+      capture: (k, last) => (this.feeds.get(this.cliKey(k))?.blocks ?? []).slice(-last),
+      wait: (k, until, ms) => {
+        const key = this.cliKey(k);
+        return new Promise<SessionRow>((res, rej) => {
+          const t = setTimeout(() => {
+            const ws = this.waits.get(key)?.filter(w => w !== w0);
+            if (ws?.length) this.waits.set(key, ws); else this.waits.delete(key);
+            rej(new Error(`timed out after ${Math.round(ms / 1000)} s; the session is ${this.row(key)?.state ?? 'gone'}`));
+          }, ms);
+          const w0 = { until, done: () => { clearTimeout(t); const r = this.row(key); res(r ?? { key: k, sid: '', agent: '', cwd: '', state: 'ended' }); } };
+          this.waits.set(key, [...(this.waits.get(key) ?? []), w0]);
+          this.checkWaits(key);
+          // a CLI send that never began stops counting as work: look again then
+          const f = this.feeds.get(key);
+          if (f?.asked) setTimeout(() => this.checkWaits(key), Math.max(0, this.cliStartMs - (Date.now() - f.asked)) + 10).unref();
+        });
+      },
+      send: async (k, text) => {
+        const live = this.cliLive(k);
+        const key = sidKey(live.sid);
+        this.cliDo({ op: 'send', sid: live.sid, text });
+        let f = this.feeds.get(key);
+        if (!f) this.feeds.set(key, f = { sid: live.sid, agent: live.agent ?? '', cwd: live.cwd ?? '', blocks: [], asked: 0 });
+        f.blocks.push({ at: Date.now(), kind: 'user', text });
+        f.asked = Date.now();
+      },
+      interrupt: async k => this.cliDo({ op: 'interrupt', sid: this.cliLive(k).sid }),
+      stop: async k => this.cliDo({ op: 'end', sid: this.cliLive(k).sid }),
+      start: async o => {
+        const nonce = randomUUID();
+        const opts = JSON.stringify({ cliNonce: nonce, ...(o.title ? { title: o.title } : {}),
+          ...(o.model ? { model: o.model } : {}) });
+        const sid = await new Promise<Sid>((res, rej) => {
+          const t = setTimeout(() => {
+            this.cliStarts.delete(nonce);
+            rej(new Error('the controller started nothing: is its desk at protocol 19, and this machine one of its devices?'));
+          }, this.cliStartMs);
+          this.cliStarts.set(nonce, s => { clearTimeout(t); this.cliStarts.delete(nonce); res(s); });
+          try { this.cliDo({ op: 'start', agentId: o.agent, cwd: o.cwd, opts }); }
+          catch (e) { clearTimeout(t); this.cliStarts.delete(nonce); rej(e); }
+        });
+        const key = sidKey(sid);
+        const live = this.sessions.get(key);
+        if (!live) throw new Error(`the session ${sid.key} did not start here`);
+        let f = this.feeds.get(key);
+        if (!f) this.feeds.set(key, f = { sid, agent: live.agent ?? o.agent, cwd: live.cwd ?? o.cwd, blocks: [], asked: 0 });
+        if (o.title && !f.title) f.title = o.title;
+        await this.controlApi().send(sid.key, o.prompt);
+        return this.row(key)!;
+      },
+    };
+  }
+}
+
+// a session's feed for the CLI: its last blocks, and when the CLI last
+// sent it a turn that has not begun (0 when none)
+interface Feed { sid: Sid; agent: string; cwd: string; blocks: Block[]; title?: string; ended?: number; asked: number }
+const FEED_MAX = 500;
+const ENDED_KEEP_MS = 30 * 60_000;
+// how long a CLI start or send waits on the controller
+const CLI_START_MS = 60_000;
+
+function cliNonce(opts: string): string | null {
+  try { const o = JSON.parse(opts || '{}'); return typeof o?.cliNonce === 'string' ? o.cliNonce : null; } catch { return null; }
 }

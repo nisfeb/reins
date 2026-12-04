@@ -230,7 +230,9 @@ class ClaudeCodeSession implements DriverSession {
                     ...autocompactEnv(process.env),
                     ...(host ? hostGitEnv(host, process.env) : {}),
                     // session_state_changed: the CLI's own word that all its turns are over
-                    CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' };
+                    CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1',
+                    // the reins CLI's "self" (control.ts)
+                    ...(typeof opts.reinsSid === 'string' && opts.reinsSid ? { REINS_SID: opts.reinsSid } : {}) };
       this.envKnown(env);
       const response = this.queryFn({
         prompt: this.input,
@@ -1130,11 +1132,20 @@ export class ClaudeCodeDriver implements Driver {
     this.loginsChecked = true;
     return changed;
   }
-  start(_sid: Sid, _agentId: string, cwd: string, opts: string): DriverSession {
+  start(sid: Sid, _agentId: string, cwd: string, opts: string): DriverSession {
     // labels only with the real SDK behind them
-    return new ClaudeCodeSession(cwd, opts, this.accounts, this.queryFn, this.caps, this.tokenLookup, this.hosts, this.down,
+    return new ClaudeCodeSession(cwd, withReinsSid(opts, sid.key), this.accounts, this.queryFn, this.caps, this.tokenLookup, this.hosts, this.down,
       this.queryFn === query);
   }
+}
+
+// the session's own key, for the reins CLI's "self": set here, by the
+// harness, over anything the ship's opts say
+export function withReinsSid(opts: string, key: string): string {
+  let o: any;
+  try { o = JSON.parse(opts || '{}'); } catch { return opts; }
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return opts;
+  return JSON.stringify({ ...o, reinsSid: key });
 }
 
 // The init message's slash_commands: names, deduped, in the SDK's order.
