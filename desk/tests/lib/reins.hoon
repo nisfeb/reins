@@ -1826,6 +1826,10 @@
     !>((de-schedule-do:reins (pairs:enjs:format ~[['action' s+'run-now'] ['id' s+'0v7']])))
     %+  expect-eq  !>(`(unit schedule-do:sur)`~)
     !>((de-schedule-do:reins (pairs:enjs:format ~[['action' s+'toggle'] ['id' s+'0v7']])))
+    %+  expect-eq  !>(`(unit schedule-do:sur)``[%quiet 0v7 &])
+    !>((de-schedule-do:reins (pairs:enjs:format ~[['action' s+'quiet'] ['id' s+'0v7'] ['quiet' b+&]])))
+    %+  expect-eq  !>(`(unit schedule-do:sur)`~)
+    !>((de-schedule-do:reins (pairs:enjs:format ~[['action' s+'quiet'] ['id' s+'0v7']])))
   ==
 ++  test-en-schedules-shape
   =/  sc=schedule:sur
@@ -1834,16 +1838,72 @@
         [%weekly 1 9 30]  [| 240]  ~2026.10.19..13.30.00
         `[~2026.10.12..13.30.00 [~zod 0v1] 'started']
     ==
-  =/  j  (en-schedules:reins ~[sc])
+  =/  j  (en-schedules:reins ~[sc] ~)
   ?>  ?=([%a [%o *] ~] j)
   =/  o  p.i.p.j
   ;:  weld
+    ::  one made before protocol 18 has no book: not quiet, no runs
+    (expect-eq !>(`json`b+|) !>((~(got by o) 'quiet')))
+    (expect-eq !>(`json`[%a ~]) !>((~(got by o) 'runs')))
+    (expect-eq !>(`json`b+|) !>((~(got by o) 'running')))
     (expect-eq !>(`json`s+'0v7') !>((~(got by o) 'id')))
     (expect-eq !>(`json`(numb:enjs:format (da-unix:reins ~2026.10.19..13.30.00))) !>((~(got by o) 'next')))
     (expect-eq !>(`json`(pairs:enjs:format ~[['offset' [%n '-240']]])) !>((~(got by o) 'tz')))
     %+  expect-eq
       !>  `json`(pairs:enjs:format ~[['kind' s+'weekly'] ['day' (numb:enjs:format 1)] ['hour' (numb:enjs:format 9)] ['minute' (numb:enjs:format 30)]])
     !>  (~(got by o) 'cadence')
+  ==
+::  run outcomes (protocol 18)
+++  test-en-schedules-runs
+  =/  sc=schedule:sur
+    :*  0v7  'feeds'  &
+        [~nec %claude-code '/w/p' '{}' 'go']
+        [%hourly 0]  [| 240]  ~2026.10.19..13.00.00  ~
+    ==
+  =/  r=sched-run:sur  [~2026.10.19..12.00.00 [~zod 0v1] %reported 'news']
+  =/  bk=sched-book:sur  [& `[[~zod 0v2] ~2026.10.19..13.00.00 |] ~[r] 2 ~ ~]
+  =/  j  (en-schedules:reins ~[sc] (my ~[[0v7 bk]]))
+  ?>  ?=([%a [%o *] ~] j)
+  =/  o  p.i.p.j
+  ;:  weld
+    (expect-eq !>(`json`b+&) !>((~(got by o) 'quiet')))
+    (expect-eq !>(`json`b+&) !>((~(got by o) 'running')))
+    (expect-eq !>(`json`(numb:enjs:format 2)) !>((~(got by o) 'streak')))
+    %+  expect-eq
+      !>  ^-  json
+          :-  %a
+          :~  %-  pairs:enjs:format
+              :~  ['at' (numb:enjs:format (da-unix:reins ~2026.10.19..12.00.00))]
+                  ['sid' (en-sid:reins [~zod 0v1])]
+                  ['outcome' s+'reported']
+                  ['text' s+'news']
+          ==  ==
+    !>  (~(got by o) 'runs')
+  ==
+++  test-is-silent
+  ;:  weld
+    (expect !>((is-silent:reins '[SILENT]')))
+    (expect !>((is-silent:reins '`[silent]`')))
+    (expect !>((is-silent:reins 'SILENT')))
+    (expect !>((is-silent:reins '**[Silent]**.')))
+    (expect !>((is-silent:reins 'Nothing new today.\0a\0a[SILENT]\0a')))
+    (expect !>(!(is-silent:reins 'Three new posts.')))
+    (expect !>(!(is-silent:reins '[SILENT] but here is a report')))
+    (expect !>(!(is-silent:reins '')))
+  ==
+++  test-sched-prompt
+  ;:  weld
+    (expect-eq !>('go') !>((sched-prompt:reins 'go' |)))
+    %+  expect-eq
+      !>('go\0a\0aIf there is nothing worth reporting, reply with exactly [SILENT].')
+    !>((sched-prompt:reins 'go' &))
+  ==
+++  test-run-result
+  ;:  weld
+    (expect-eq !>('reported') !>((run-result:reins [*@da *sid:sur %reported 'news'])))
+    (expect-eq !>('quiet') !>((run-result:reins [*@da *sid:sur %quiet '[SILENT]'])))
+    (expect-eq !>('skipped: the harness is down') !>((run-result:reins [*@da *sid:sur %skipped 'skipped: the harness is down'])))
+    (expect-eq !>('failed') !>((run-result:reins [*@da *sid:sur %failed ''])))
   ==
 ::  feature requests (protocol 14)
 ++  req-json

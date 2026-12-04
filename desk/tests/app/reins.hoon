@@ -506,8 +506,49 @@
       own=host-report:sur
       reports=(map ship host-report:sur)
   ==
+::  state-19-replica: state-19 adds each schedule's book, right after the tag
++$  state-19-replica
+  $:  %19
+      books=(map @uv sched-book:sur)
+      dev-states=(map ship device-state:sur)
+      labels=(map sid:sur @t)
+      titled=(set sid:sur)
+      stamps=(map sid:sur (map @ud @da))
+      skew=(map sid:sur @ud)
+      requests=(map @uv request:sur)
+      schedules=(map @uv schedule:sur)
+      sched-timer=(unit @da)
+      spend=(map sid:sur sess-spend:sur)
+      history=(map ship (list sample:sur))
+      results=(map task-id:sur task-result:sur)
+      queues=(map sid:sur (list queued:sur))
+      delivering=(map sid:sur [=queued:sur acked=? worked=? lost=?])
+      injecting=(map sid:sur (list queued:sur))
+      turns=(map sid:sur [mark=?(%working %idle %unknown) at=@da])
+      designated-by=(unit ship)
+      moves=(map task-id:sur task-move:sur)
+      task-notes=(list [at=@da id=(unit task-id:sur) note=@t])
+      outbox=(map ship (list @ta))
+      waiting=(unit [host=ship dos=(list task-do:sur)])
+      versions=(map ship version-info:sur)
+      health=(map ship health:sur)
+      meta=(map sid:sur sess-meta:sur)
+      allow=(set ship)
+      harness=?(%up %down)
+      inventory=(list agent-desc:sur)
+      hosted=(map sid:sur session:sur)
+      devices=(map ship device:sur)
+      mirrored=(map sid:sur session:sur)
+      pending=(map @uv [ship=ship sid=(unit sid:sur) deadline=@da])
+      task-host=(unit ship)
+      tick=(unit @dr)
+      tasks=(map task-id:sur task:sur)
+      tick-timer=(unit @da)
+      own=host-report:sur
+      reports=(map ship host-report:sur)
+  ==
 ::  the agent's current state
-+$  state-now  state-18-replica
++$  state-now  state-19-replica
 ::  state-3-replica: state-3 as it was stored, with the old project shape.
 +$  state-3-replica
   $:  %3
@@ -1487,7 +1528,7 @@
   ;<  ~  bind:m  (ex-equal !>(devices.st16) !>(devices.st))
   ;<  ~  bind:m  (ex-equal !>(`(unit session:sur)``ses) !>((~(get by hosted.st) s-sid)))
   ;<  ~  bind:m  (ex-equal !>(`(map sid:sur @ud)`(my ~[[s-sid 1]])) !>(skew.st))
-  ;<  ~  bind:m  (ex-equal !>(`*`+.st16) !>(`*`+>+>.st))
+  ;<  ~  bind:m  (ex-equal !>(`*`+.st16) !>(`*`+>+>+.st))
   ::  and /x/devices says so
   ;<  res=(unit (unit cage))  bind:m  (get-peek /x/devices)
   ?>  ?=([~ ~ %json *] res)
@@ -1726,7 +1767,7 @@
   ;<  *         bind:m  (do-poke %reins-do !>(`do:sur`[~zod %send-turn s2 'write the docs' ~]))
   ;<  sav=vase  bind:m  get-save
   ::  as a state-16 had it: no labels, no record of who was renamed
-  =/  st16=state-16-replica  [%16 +>+>:(saved sav)]
+  =/  st16=state-16-replica  [%16 +>+>+:(saved sav)]
   ;<  *         bind:m  (do-load reins-agent `!>(st16))
   ;<  sav=vase  bind:m  get-save
   =/  st  (saved sav)
@@ -5193,6 +5234,212 @@
   =/  j  !<(json q.u.u.res)
   ?>  ?=([%a *] j)
   (ex-equal !>(1) !>((lent p.j)))
+::  run outcomes (protocol 18)
+::
+::  the one schedule's book
+++  only-book
+  |=  sav=vase
+  ^-  sched-book:sur
+  =/  st  (saved sav)
+  ?>  =(1 ~(wyt by books.st))
+  (snag 0 ~(val by books.st))
+::  a schedule added at ten, then fired now (run now); its run's sid
+++  fire-one
+  =/  m  (mare ,[id=@uv s=sid:sur])
+  ^-  form:m
+  ;<  *         bind:m  (do-init %reins reins-agent)
+  ;<  *         bind:m  (do-load reins-agent `!>((sched-state %up)))
+  ;<  ~         bind:m  at-ten
+  ;<  *         bind:m  (do-poke %reins-schedule !>((add-daily-9 ~zod)))
+  ;<  sav=vase  bind:m  get-save
+  =/  id  id:(only-sched sav)
+  ;<  *         bind:m  (do-poke %reins-schedule !>(`schedule-do:sur`[%run-now id]))
+  ;<  sav2=vase  bind:m  get-save
+  =/  sc  (only-sched sav2)
+  ?>  ?=(^ last.sc)
+  (pure:m [id sid.u.last.sc])
+::  a run's turn: working, a line of text, idle
+++  run-turn
+  |=  [s=sid:sur t=@t]
+  =/  m  (mare ,~)
+  ^-  form:m
+  ;<  *  bind:m  (soak (output-env s '{"turn":"working"}'))
+  ;<  *  bind:m  (soak (output-env s (en:json:html (pairs:enjs:format ~[['text' s+t]]))))
+  ;<  *  bind:m  (soak (output-env s '{"turn":"idle"}'))
+  (pure:m ~)
+::  a new schedule asks for quiet runs, and its prompt says how
+++  test-schedule-add-is-quiet-and-says-so
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *                bind:m  (do-init %reins reins-agent)
+  ;<  *                bind:m  (do-load reins-agent `!>((sched-state %up)))
+  ;<  ~                bind:m  at-ten
+  ;<  *                bind:m  (do-poke %reins-schedule !>((add-daily-9 ~zod)))
+  ;<  sav=vase         bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(&) !>(quiet:(only-book sav)))
+  =/  id  id:(only-sched sav)
+  ;<  caz=(list card)  bind:m  (do-poke %reins-schedule !>(`schedule-do:sur`[%run-now id]))
+  ;<  ~  bind:m
+    %+  ex-equal  !>(&)
+    !>  %+  lien  caz
+        |=  =card
+        ?.  ?=([%pass * %arvo %l %spit *] card)  |
+        =/  n  ;;([%pass * %arvo %l %spit * * @t] card)
+        ?=(^ (find "reply with exactly [SILENT]" (trip +>+>+>+.n)))
+  ::  and turned off, it is not
+  ;<  *         bind:m  (do-poke %reins-schedule !>(`schedule-do:sur`[%quiet id |]))
+  ;<  sav2=vase  bind:m  get-save
+  (ex-equal !>(|) !>(quiet:(only-book sav2)))
+::  the prompt's idle before its turn begins is not the run's end
+++  test-a-run-ends-only-after-it-worked
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  [id=@uv s=sid:sur]  bind:m  fire-one
+  ;<  *  bind:m  (soak (output-env s '{"turn":"idle"}'))
+  ;<  sav=vase  bind:m  get-save
+  =/  bk  (only-book sav)
+  ;<  ~  bind:m  (ex-equal !>(0) !>((lent runs.bk)))
+  (ex-equal !>(&) !>(?=(^ live.bk)))
+::  a run that says only the marker is quiet: nothing needs you, and its
+::  session is ended, then cleared once it has
+++  test-a-silent-run-is-quiet-and-cleared
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  [id=@uv s=sid:sur]  bind:m  fire-one
+  ;<  *  bind:m  (soak (output-env s '{"turn":"working"}'))
+  ;<  *  bind:m  (soak (output-env s (en:json:html (pairs:enjs:format ~[['text' s+'`[SILENT]`']]))))
+  ;<  caz=(list card)  bind:m  (soak (output-env s '{"turn":"idle"}'))
+  ;<  sav=vase  bind:m  get-save
+  =/  bk  (only-book sav)
+  ;<  ~  bind:m  (ex-equal !>(`(list run-outcome:sur)`~[%quiet]) !>((turn runs.bk |=(r=sched-run:sur outcome.r))))
+  ;<  ~  bind:m  (ex-equal !>(`(unit [sid:sur @da ?])`~) !>(live.bk))
+  ;<  ~  bind:m  (ex-equal !>(&) !>((~(has in ending.bk) s)))
+  ;<  ~  bind:m  (ex-equal !>(&) !>((spits-act caz 'kill')))
+  ;<  ~  bind:m  (ex-equal !>(`(unit [@da sid:sur @t])``[~2026.10.16..14.00.00 s 'quiet']) !>(last:(only-sched sav)))
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/sessions)
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``~) !>((~(get by (session-row res s)) 'needsAttention')))
+  ::  it ends: a moment later it is cleared
+  ;<  c2=(list card)  bind:m  (soak (status-env s 'done' ''))
+  =/  =wire  /sched-clear/(scot %p controller.s)/(scot %uv key.s)
+  ;<  ~  bind:m
+    (ex-equal !>(&) !>((lien c2 |=(c=card ?=([%pass * %arvo %b %wait *] c)))))
+  ;<  *  bind:m  (do-arvo wire [%behn %wake ~])
+  ;<  sav2=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(|) !>((~(has by hosted:(saved sav2)) s)))
+  (ex-equal !>(`(set sid:sur)`~) !>(ending:(only-book sav2)))
+::  a run with something to say is reported: its session needs you as
+::  the routine's, until its next turn begins
+++  test-a-reporting-run-needs-you
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  [id=@uv s=sid:sur]  bind:m  fire-one
+  ;<  ~  bind:m  (run-turn s 'Three new posts.')
+  ;<  sav=vase  bind:m  get-save
+  =/  bk  (only-book sav)
+  ?>  ?=(^ runs.bk)
+  ;<  ~  bind:m  (ex-equal !>(`run-outcome:sur`%reported) !>(outcome.i.runs.bk))
+  ;<  ~  bind:m  (ex-equal !>('Three new posts.') !>(text.i.runs.bk))
+  ;<  ~  bind:m  (ex-equal !>(&) !>((~(has in flags.bk) s)))
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/sessions)
+  ;<  ~  bind:m
+    %+  ex-equal  !>(`(unit json)``(pairs:enjs:format ~[['reason' s+'routine: feeds']]))
+    !>((~(get by (session-row res s)) 'needsAttention'))
+  ;<  *  bind:m  (soak (output-env s '{"turn":"working"}'))
+  ;<  sav2=vase  bind:m  get-save
+  (ex-equal !>(`(set sid:sur)`~) !>(flags:(only-book sav2)))
+::  a schedule that is not quiet reports even the marker
+++  test-a-loud-schedule-reports-the-marker
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *         bind:m  (do-init %reins reins-agent)
+  ;<  *         bind:m  (do-load reins-agent `!>((sched-state %up)))
+  ;<  ~         bind:m  at-ten
+  ;<  *         bind:m  (do-poke %reins-schedule !>((add-daily-9 ~zod)))
+  ;<  sav=vase  bind:m  get-save
+  =/  id  id:(only-sched sav)
+  ;<  *         bind:m  (do-poke %reins-schedule !>(`schedule-do:sur`[%quiet id |]))
+  ;<  *         bind:m  (do-poke %reins-schedule !>(`schedule-do:sur`[%run-now id]))
+  ;<  sav2=vase  bind:m  get-save
+  =/  sc  (only-sched sav2)
+  ?>  ?=(^ last.sc)
+  ;<  ~  bind:m  (run-turn sid.u.last.sc '[SILENT]')
+  ;<  sav3=vase  bind:m  get-save
+  =/  bk  (only-book sav3)
+  ?>  ?=(^ runs.bk)
+  (ex-equal !>(`run-outcome:sur`%reported) !>(outcome.i.runs.bk))
+::  a fire while the last run still goes is skipped, never run beside it
+++  test-a-fire-during-a-run-is-skipped
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  [id=@uv s=sid:sur]  bind:m  fire-one
+  ;<  caz=(list card)  bind:m  (do-poke %reins-schedule !>(`schedule-do:sur`[%run-now id]))
+  ;<  ~  bind:m  (ex-equal !>(|) !>((spits-act caz 'start')))
+  ;<  sav=vase  bind:m  get-save
+  =/  bk  (only-book sav)
+  ?>  ?=(^ runs.bk)
+  ;<  ~  bind:m  (ex-equal !>(`run-outcome:sur`%skipped) !>(outcome.i.runs.bk))
+  ;<  ~  bind:m  (ex-equal !>(`(unit [sid:sur @da ?])``[s ~2026.10.16..14.00.00 |]) !>(live.bk))
+  =/  sc  (only-sched sav)
+  ?>  ?=(^ last.sc)
+  (ex-equal !>('skipped: the last run is still going') !>(result.u.last.sc))
+::  failures are counted; the third in a row flags its session, and a
+::  report ends the streak
+++  test-failures-in-a-row-flag-the-third
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  [id=@uv s1=sid:sur]  bind:m  fire-one
+  ;<  *  bind:m  (soak (status-env s1 'failed' 'exit 1'))
+  ;<  s2=sid:sur  bind:m  (fire-again id)
+  ;<  *  bind:m  (soak (status-env s2 'failed' 'exit 1'))
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(2) !>(streak:(only-book sav)))
+  ;<  ~  bind:m  (ex-equal !>(`(set sid:sur)`~) !>(flags:(only-book sav)))
+  ;<  s3=sid:sur  bind:m  (fire-again id)
+  ;<  *  bind:m  (soak (status-env s3 'killed' ''))
+  ;<  sav2=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(3) !>(streak:(only-book sav2)))
+  ;<  ~  bind:m  (ex-equal !>(`(set sid:sur)`(sy ~[s3])) !>(flags:(only-book sav2)))
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/sessions)
+  ;<  ~  bind:m
+    %+  ex-equal  !>(`(unit json)``(pairs:enjs:format ~[['reason' s+'routine failing: feeds']]))
+    !>((~(get by (session-row res s3)) 'needsAttention'))
+  ;<  s4=sid:sur  bind:m  (fire-again id)
+  ;<  ~  bind:m  (run-turn s4 'all good')
+  ;<  sav3=vase  bind:m  get-save
+  (ex-equal !>(0) !>(streak:(only-book sav3)))
+::  run the schedule now again, a moment later; the new run's sid
+++  fire-again
+  |=  id=@uv
+  =/  m  (mare ,sid:sur)
+  ^-  form:m
+  ;<  sav=vase  bind:m  get-save
+  =/  now=@da  (add ~s10 at:(need last:(only-sched sav)))
+  ;<  ~         bind:m  (at now)
+  ;<  *         bind:m  (do-poke %reins-schedule !>(`schedule-do:sur`[%run-now id]))
+  ;<  sav2=vase  bind:m  get-save
+  =/  sc  (only-sched sav2)
+  ?>  ?=(^ last.sc)
+  (pure:m sid.u.last.sc)
+::  a run keeps 20 runs at most, newest first
+++  test-a-schedule-keeps-twenty-runs
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  [id=@uv s=sid:sur]  bind:m  fire-one
+  =/  n  0
+  |-
+  ?:  (lth n 21)
+    ;<  *  bind:m  (do-poke %reins-schedule !>(`schedule-do:sur`[%run-now id]))
+    $(n +(n))
+  ;<  sav=vase  bind:m  get-save
+  (ex-equal !>(20) !>((lent runs:(only-book sav))))
+::  removing a schedule drops its book
+++  test-schedule-remove-drops-its-book
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  [id=@uv s=sid:sur]  bind:m  fire-one
+  ;<  *  bind:m  (do-poke %reins-schedule !>(`schedule-do:sur`[%remove id]))
+  ;<  sav=vase  bind:m  get-save
+  (ex-equal !>(0) !>(~(wyt by books:(saved sav))))
 ::  feature requests (protocol 14)
 ::
 ++  req-run  `request-run:sur`[~zod %claude-code '/w/p' '{"project":"p"}']
@@ -6303,9 +6550,10 @@
   |=  st=state-now
   ^-  *
   =/  t=z-tail-13  z-tail
-  ::  as a state-16: state-18's machine states and state-17's labels and
-  ::  hand-renamed sessions, which no older frozen state has, are left off
-  [%16 +>+>:st(tick-timer tick-timer.t, sched-timer sched-timer.t)]
+  ::  as a state-16: state-19's books, state-18's machine states and
+  ::  state-17's labels and hand-renamed sessions, which no older frozen
+  ::  state has, are left off
+  [%16 +>+>+:st(tick-timer tick-timer.t, sched-timer sched-timer.t)]
 ::  the frozen state-16, loaded, is kept whole; its devices are all
 ::  active, and the one session whose title is not its first user turn
 ::  counts as renamed by hand
@@ -6339,7 +6587,9 @@
   =/  m  (mare ,~)
   ;<  sav=vase  bind:m  (z-load !>(old))
   =/  st  (saved sav)
-  (ex-equal !>(`*`old) !>(`*`st(tick-timer tick-timer.t, sched-timer sched-timer.t)))
+  ::  it gains no books: its schedules are not quiet and have no runs
+  ;<  ~  bind:m  (ex-equal !>(0) !>(~(wyt by books.st)))
+  (ex-equal !>(`*`old) !>(`*`[%18 +>:st(tick-timer tick-timer.t, sched-timer sched-timer.t)]))
 ::  the frozen state-15 gains no stamps, the rest kept whole
 ++  test-frozen-load-15-keeps-everything
   %-  eval-mare
@@ -6405,6 +6655,7 @@
   ;<  ~  bind:m  (ex-fail (do-load reins-agent `!>([%16 %not-a-state])))
   ;<  ~  bind:m  (ex-fail (do-load reins-agent `!>([%17 %not-a-state])))
   ;<  ~  bind:m  (ex-fail (do-load reins-agent `!>([%18 %not-a-state])))
+  ;<  ~  bind:m  (ex-fail (do-load reins-agent `!>([%19 %not-a-state])))
   ;<  ~  bind:m  (ex-fail (do-load reins-agent `!>([%99 ~])))
   ::  and the state it had is still there
   ;<  sav=vase  bind:m  get-save

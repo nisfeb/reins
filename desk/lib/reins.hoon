@@ -14,7 +14,7 @@
 ::  ship <-> harness or ship <-> client protocol. a harness reports the one
 ::  it expects; the client compares both with its own.
 ::
-++  protocol  17
+++  protocol  18
 ::
 ++  en-env
   |=  [id=@t kind=@t body=json]
@@ -2289,18 +2289,38 @@
   ::
       %'run-now'
     ?~(id ~ `[%run-now u.id])
+  ::
+      %'quiet'
+    =/  qu  (bo-at m 'quiet')
+    ?:  |(?=(~ id) ?=(~ qu))  ~
+    `[%quiet u.id u.qu]
   ==
 ::  +en-schedules: /x/schedules, soonest next first. secret-free: a
 ::  schedule holds no token (the account is a name in its opts)
 ::
 ++  en-schedules
-  |=  ss=(list schedule:reins)
+  |=  [ss=(list schedule:reins) bs=(map @uv sched-book:reins)]
   ^-  json
   :-  %a
   %+  turn  (sort ss |=([a=schedule:reins b=schedule:reins] (lth next.a next.b)))
   |=  sc=schedule:reins
+  =/  bk=sched-book:reins  (book-in bs id.sc)
   %-  pairs:enjs:format
   :~  ['id' s+(scot %uv id.sc)]
+      ::  protocol 18: its runs (an older client reads only last)
+      ['quiet' b+quiet.bk]
+      ['streak' (numb:enjs:format streak.bk)]
+      ['running' b+?=(^ live.bk)]
+      :-  'runs'
+      :-  %a
+      %+  turn  runs.bk
+      |=  r=sched-run:reins
+      %-  pairs:enjs:format
+      :~  ['at' (numb:enjs:format (da-unix at.r))]
+          ['sid' (en-sid sid.r)]
+          ['outcome' s+outcome.r]
+          ['text' s+text.r]
+      ==
       ['name' s+name.sc]
       ['enabled' b+enabled.sc]
       :-  'target'
@@ -2322,6 +2342,64 @@
           ['result' s+result.u.last.sc]
       ==
   ==
+::  run outcomes (protocol 18)
+::
+::  +book-in: a schedule's book, or the one a schedule made before
+::  protocol 18 has: not quiet, no runs
+::
+++  book-in
+  |=  [bs=(map @uv sched-book:reins) id=@uv]
+  ^-  sched-book:reins
+  (~(gut by bs) id [| ~ ~ 0 ~ ~])
+::  +max-runs: how many runs a schedule keeps
+::
+++  max-runs  20
+::  +quiet-line: what a quiet schedule's prompt ends with
+::
+++  quiet-line  'If there is nothing worth reporting, reply with exactly [SILENT].'
+::  +sched-prompt: a schedule's prompt as sent, with the quiet line when
+::  it asks for quiet runs
+::
+++  sched-prompt
+  |=  [p=@t quiet=?]
+  ^-  @t
+  ?.  quiet  p
+  (crip "{(trip p)}\0a\0a{(trip quiet-line)}")
+::  +is-silent: is a run's last text the silent marker? its last line,
+::  read without case, brackets, backticks, stars, quotes, stops or
+::  spaces, is "silent": [SILENT], `[silent]`, **SILENT**, SILENT.
+::
+++  is-silent
+  |=  t=@t
+  ^-  ?
+  =/  r=tape  (flop (trip t))
+  =.  r
+    |-  ^-  tape
+    ?~  r  ~
+    ?.  (~(has in silent-junk) i.r)  r
+    $(r t.r)
+  =/  nl  (find "\0a" r)
+  =/  ln=tape  (flop ?~(nl r (scag u.nl r)))
+  =/  kept=tape
+    %+  murn  ln
+    |=  c=@tD
+    ?:  (~(has in silent-junk) c)  ~
+    `?:(&((gte c 'A') (lte c 'Z')) (add c 32) c)
+  =(kept "silent")
+::  +silent-junk: what +is-silent reads past
+::
+++  silent-junk
+  ^-  (set @tD)
+  (silt "[]()`*_.!'\" \09\0a\0d")
+::  +run-result: a run's outcome as a schedule's last result, the word
+::  an older client shows: the outcome, or a skip or failure's reason
+::
+++  run-result
+  |=  r=sched-run:reins
+  ^-  @t
+  ?:  ?=(?(%reported %quiet) outcome.r)  outcome.r
+  ?:  =('' text.r)  outcome.r
+  text.r
 ::  feature requests (protocol 14)
 ::
 ::  +request-prompt: what a request's fresh session is sent: the request,

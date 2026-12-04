@@ -7,7 +7,7 @@
 /-  reins
 /+  lib=reins, default-agent, dbug
 |%
-+$  versioned-state  $%(state-0 state-1 state-2 state-3 state-4 state-5 state-6 state-7 state-8 state-9 state-10 state-11 state-12 state-13 state-14 state-15 state-16 state-17 state-18)
++$  versioned-state  $%(state-0 state-1 state-2 state-3 state-4 state-5 state-6 state-7 state-8 state-9 state-10 state-11 state-12 state-13 state-14 state-15 state-16 state-17 state-18 state-19)
 +$  state-0
   $:  %0
       allow=(set ship)
@@ -561,6 +561,49 @@
       own=host-report:reins
       reports=(map ship host-report:reins)
   ==
+::  state-19 (protocol 18), right after the tag: each schedule's book
+::  of runs (+sched-book:reins), keyed by its id. a schedule without one
+::  (every one on migration) is not quiet and has no runs
++$  state-19
+  $:  %19
+      books=(map @uv sched-book:reins)
+      dev-states=(map ship device-state:reins)
+      labels=(map sid:reins @t)
+      titled=(set sid:reins)
+      stamps=(map sid:reins (map @ud @da))
+      skew=(map sid:reins @ud)
+      requests=(map @uv request:reins)
+      schedules=(map @uv schedule:reins)
+      sched-timer=(unit @da)
+      spend=(map sid:reins sess-spend:reins)
+      history=(map ship (list sample:reins))
+      results=(map task-id:reins task-result:reins)
+      queues=(map sid:reins (list queued:reins))
+      delivering=(map sid:reins [=queued:reins acked=? worked=? lost=?])
+      injecting=(map sid:reins (list queued:reins))
+      turns=(map sid:reins [mark=?(%working %idle %unknown) at=@da])
+      designated-by=(unit ship)
+      moves=(map task-id:reins task-move:reins)
+      task-notes=(list [at=@da id=(unit task-id:reins) note=@t])
+      outbox=(map ship (list @ta))
+      waiting=(unit [host=ship dos=(list task-do:reins)])
+      versions=(map ship version-info:reins)
+      health=(map ship health:reins)
+      meta=(map sid:reins sess-meta:reins)
+      allow=(set ship)
+      harness=?(%up %down)
+      inventory=(list agent-desc:reins)
+      hosted=(map sid:reins session:reins)
+      devices=(map ship device:reins)
+      mirrored=(map sid:reins session:reins)
+      pending=(map @uv [=ship sid=(unit sid:reins) deadline=@da])
+      task-host=(unit ship)
+      tick=(unit @dr)
+      tasks=(map task-id:reins task:reins)
+      tick-timer=(unit @da)
+      own=host-report:reins
+      reports=(map ship host-report:reins)
+  ==
 +$  card  card:agent:gall
 --
 %-  agent:dbug
@@ -582,7 +625,7 @@
 ::  from a harness %report of kind login. transient: it holds no token and
 ::  need not survive a reload (a fresh /login re-reports). /x/logins reads it.
 =|  logins=(map ship (map @t login-result:reins))
-=|  state-18
+=|  state-19
 =*  state  -
 ^-  agent:gall
 =<
@@ -805,7 +848,7 @@
   ::
       [%x %schedules ~]
     ::  our scheduled runs (protocol 13), soonest first
-    ``json+!>((en-schedules:lib ~(val by schedules)))
+    ``json+!>((en-schedules:lib ~(val by schedules) books))
   ::
       [%x %requests ~]
     ::  our feature requests (protocol 14), by app and queue order
@@ -1470,6 +1513,13 @@
       ((slog 'reins: schedule wake error, re-arming' ~) [cards this])
     =^  cards  state  sched-wake:hc
     [cards this]
+  ?:  ?=([%sched-clear @ @ ~] wire)
+    ?.  ?=([%behn %wake *] sign)  `this
+    =/  who  (slaw %p i.t.wire)
+    =/  key  (slaw %uv i.t.t.wire)
+    ?:  |(?=(~ who) ?=(~ key))  `this
+    =^  cards  state  (sched-clear:hc [u.who u.key])
+    [cards this]
   (on-arvo:def wire sign)
 ::
 ++  on-fail   on-fail:def
@@ -1559,8 +1609,9 @@
   =^  qc  state  (queue-on-event s e)
   =^  rc  state  (result-on-event s e)
   =^  fc  state  (request-on-event s e)
+  =^  sc  state  (sched-on-event s e)
   :_  state
-  [[%give %fact (sess-paths s) %reins-update !>(upd)] :(weld qc rc fc)]
+  [[%give %fact (sess-paths s) %reins-update !>(upd)] :(weld qc rc fc sc)]
 ::  +keep-log: a session keeps its newest 5.000 entries, so a long one
 ::  cannot grow the ship's state without end; a shell keeps only its last
 ::  200, so what was typed and printed there does not stay on the ship.
@@ -1902,8 +1953,13 @@
   |=  old=versioned-state
   ^-  (quip card _state)
   =/  spin=(list card)  [%pass /lick %arvo %l %spin /'reins.sock']~
-  =/  was-9=?  ?=(?(%9 %10 %11 %12 %13 %14 %15 %16 %17 %18) -.old)
+  =/  was-9=?  ?=(?(%9 %10 %11 %12 %13 %14 %15 %16 %17 %18 %19) -.old)
   =.  state
+    ?:  ?=(%19 -.old)  old
+    ::  state-19 adds each schedule's book, none on migrate
+    :+  %19  ~
+    =<  +
+    ^-  state-18
     ?:  ?=(%18 -.old)  old
     ::  state-18 adds each machine's state, set below
     :+  %18  ~
@@ -2004,7 +2060,7 @@
   ::  waiting for a hello, and a device whose kick fell in a reload is back
   =/  known  ~(tap in ~(key by devices))
   ::  state 18 is new: every device we watch is active
-  =?  dev-states  !?=(%18 -.old)
+  =?  dev-states  !?=(?(%18 %19) -.old)
     (~(run by devices) |=(* `device-state:reins`%active))
   ::  state 9 is new: each session's turn mark, read from its log once
   =?  turns  !was-9
@@ -2020,7 +2076,7 @@
     `[sid.ses [%idle `@da`0]]
   ::  state 17 is new: a session renamed by hand before labels came keeps
   ::  its name (+hand-named), so the first label does not take it
-  =?  titled  !?=(?(%17 %18) -.old)
+  =?  titled  !?=(?(%17 %18 %19) -.old)
     %-  ~(gas in *(set sid:reins))
     %+  murn  (weld ~(val by hosted) ~(val by mirrored))
     |=  ses=session:reins
@@ -2031,7 +2087,7 @@
     `sid.ses
   ::  state 15 is new: each mirror's skew, from its log (+old-skew), and
   ::  before the rewatches below, which ask the host from it
-  =?  skew  !?=(?(%15 %16 %17 %18) -.old)
+  =?  skew  !?=(?(%15 %16 %17 %18 %19) -.old)
     %-  ~(gas by *(map sid:reins @ud))
     %+  murn  ~(val by mirrored)
     |=  ses=session:reins
@@ -2040,7 +2096,7 @@
     ?:(=(0 n) ~ `[sid.ses n])
   =/  rewatch=(list card)
     ;:  weld
-      ?:(?=(?(%3 %4 %5 %6 %7 %8 %9 %10 %11 %12 %13 %14 %15 %16 %17 %18) -.old) ~ (turn known watch-report))
+      ?:(?=(?(%3 %4 %5 %6 %7 %8 %9 %10 %11 %12 %13 %14 %15 %16 %17 %18 %19) -.old) ~ (turn known watch-report))
       ^-  (list card)
       (zing (turn known |=(w=ship (watch-missing w ~[%inv %hel %ver]))))
       ::  a mirror cut off by a kick may still run on its host: watch again,
@@ -2722,11 +2778,12 @@
   =^  qc  state  (queue-on-event sid.upd event.upd)
   =^  rc  state  (result-on-event sid.upd event.upd)
   =^  fc  state  (request-on-event sid.upd event.upd)
+  =^  sc  state  (sched-on-event sid.upd event.upd)
   :_  state
   %+  weld  oc
   ^-  (list card)
   :-  [%give %fact (sess-paths sid.upd) %reins-update !>(upd)]
-  :(weld dc qc rc fc)
+  :(weld dc qc rc fc sc)
 ::  +skew-of: how many of a mirror's log entries are our own
 ::
 ++  skew-of
@@ -2860,6 +2917,8 @@
   |=  s=sid:reins
   ^-  (unit @t)
   ?^  ex=(~(get by attention) s)  `u.ex
+  ::  a scheduled run's report, or its third failure in a row
+  ?^  rn=(routine-need s)  rn
   =/  cur  (~(get by hosted) s)
   ?:  ?&(?=(^ cur) ?=(?(%failed %killed) status.u.cur))  `'turn failed'
   ::  held is ours as its controller, for a session we host or mirror
@@ -3971,6 +4030,9 @@
           (sched-next:lib cadence.sd tz.sd ~ now.bowl)  ~
       ==
     =.  schedules  (~(put by schedules) id sc)
+    ::  a new schedule asks for quiet runs (protocol 18)
+    =/  bk=sched-book:reins  (book-in:lib books id)
+    =.  books  (~(put by books) id bk(quiet &))
     arm-sched
   ::
       %edit
@@ -3989,7 +4051,14 @@
   ::
       %remove
     =.  schedules  (~(del by schedules) id.sd)
+    =.  books  (~(del by books) id.sd)
     arm-sched
+  ::
+      %quiet
+    ?.  (~(has by schedules) id.sd)  ~|  %no-such-schedule  !!
+    =/  bk=sched-book:reins  (book-in:lib books id.sd)
+    =.  books  (~(put by books) id.sd bk(quiet quiet.sd))
+    `state
   ::
       %toggle
     =/  old  (~(get by schedules) id.sd)
@@ -4069,29 +4138,199 @@
   =/  nx=@da
     ?.  advance  next.sc
     (sched-next:lib cadence.sc tz.sc `now.bowl now.bowl)
+  =/  bk=sched-book:reins  (book-in:lib books id.sc)
+  ::  a fire that does not start is a run of its own, at once
   =/  note
-    |=  [st=_state why=@t]
+    |=  [st=_state oc=?(%failed %skipped) why=@t]
     ^-  _state
-    st(schedules (~(put by schedules.st) id.sc sc(next nx, last `[now.bowl s why])))
+    =.  state  st(schedules (~(put by schedules.st) id.sc sc(next nx)))
+    (put-run id.sc [now.bowl s oc why])
+  ::  the last run still going: this one is skipped, never run beside it.
+  ::  one whose session is gone or ended is over (+sched-on-event missed
+  ::  its end) and frees the schedule
+  =?  bk  ?&(?=(^ live.bk) !(running-sid sid.u.live.bk))  bk(live ~)
+  =.  books  (~(put by books) id.sc bk)
+  ?^  live.bk
+    [~ (note state %skipped 'skipped: the last run is still going')]
   ?:  &(=(our.bowl host.tg) ?=(%down harness))
-    [~ (note state 'skipped: the harness is down')]
+    [~ (note state %skipped 'skipped: the harness is down')]
   ::  nor does one start on a machine that is paused or draining
   ?.  ?=(%active (state-of host.tg))
-    [~ (note state 'skipped: the machine is paused')]
+    [~ (note state %skipped 'skipped: the machine is paused')]
   ::  nor on one that is no device of ours (retired or disallowed)
   ?.  (known-host host.tg)
-    [~ (note state 'skipped: the machine is not a device here')]
+    [~ (note state %skipped 'skipped: the machine is not a device here')]
   =/  r
     %-  mule
     |.
     ^-  (quip card _state)
     =^  c1  state  (handle-do [host.tg %start-session s agent.tg cwd.tg opts.tg])
-    =^  c2  state  (handle-do [host.tg %send-turn s prompt.tg ~])
+    =/  pr=@t  (sched-prompt:lib prompt.tg quiet.bk)
+    =^  c2  state  (handle-do [host.tg %send-turn s pr ~])
     [(weld c1 c2) state]
   ?-  -.r
-    %|  [~ (note state 'failed to start')]
-    %&  [-.p.r (note +.p.r 'started')]
+    %|  [~ (note state %failed 'failed to start')]
+  ::
+      %&
+    =/  st=_state  +.p.r
+    =.  schedules.st
+      (~(put by schedules.st) id.sc sc(next nx, last `[now.bowl s 'started']))
+    =.  books.st  (~(put by books.st) id.sc bk(live `[s now.bowl |]))
+    [-.p.r st]
   ==
+::  +running-sid: a session we host or mirror that has not ended
+::
+++  running-sid
+  |=  s=sid:reins
+  ^-  ?
+  =/  ses  (session-of s)
+  ?~  ses  |
+  !(finished status.u.ses)
+::  +put-run: keep a schedule's run, newest first, as its last fire too.
+::  a failure adds one to its streak, a reported or quiet run ends it; a
+::  skip leaves it. a run in flight that this one ends is over (never
+::  by a skip, which only ever stands beside it). flags
+::  and endings whose sessions are gone are dropped
+::
+++  put-run
+  |=  [id=@uv r=sched-run:reins]
+  ^-  _state
+  =/  bk=sched-book:reins  (book-in:lib books id)
+  =?  live.bk  ?&(?=(^ live.bk) =(sid.u.live.bk sid.r) !?=(%skipped outcome.r))  ~
+  =.  runs.bk  (scag max-runs:lib `(list sched-run:reins)`[r runs.bk])
+  =.  streak.bk
+    ?-  outcome.r
+      %failed    +(streak.bk)
+      %skipped   streak.bk
+      ?(%reported %quiet)  0
+    ==
+  =.  flags.bk  (sy (skim ~(tap in flags.bk) |=(f=sid:reins ?=(^ (session-of f)))))
+  =.  ending.bk  (sy (skim ~(tap in ending.bk) |=(f=sid:reins ?=(^ (session-of f)))))
+  =.  books  (~(put by books) id bk)
+  =/  sc  (~(get by schedules) id)
+  ?~  sc  state
+  state(schedules (~(put by schedules) id u.sc(last `[at.r sid.r (run-result:lib r)])))
+::  +sched-of: the schedule whose run in flight is session [s]
+::
+++  sched-of
+  |=  s=sid:reins
+  ^-  (unit [id=@uv bk=sched-book:reins])
+  =/  l  ~(tap by books)
+  |-
+  ?~  l  ~
+  ?:  ?&(?=(^ live.q.i.l) =(s sid.u.live.q.i.l))  `i.l
+  $(l t.l)
+::  +sched-on-event: a scheduled run's session moved. its run is over at
+::  the first idle (or unknown) mark after its prompt began working, or
+::  when the session ends. the run is recorded (+end-run). apart from a
+::  run: a session's next turn beginning takes down its routine flag,
+::  and a quiet run's session that ended is cleared, a moment later
+::  (+on-arvo /sched-clear), outside this event
+::
+++  sched-on-event
+  |=  [s=sid:reins e=event:reins]
+  ^-  (quip card _state)
+  ?.  =(controller.s our.bowl)  `state
+  =/  mark=(unit ?(%working %idle %unknown))
+    ?.  ?=(%output -.e)  ~
+    ?:  =('{"turn":"working"}' content.e)  `%working
+    ?:  =('{"turn":"idle"}' content.e)  `%idle
+    ?:  =('{"turn":"unknown"}' content.e)  `%unknown
+    ~
+  =/  ended=?  ?&(?=(%status -.e) (finished status.e))
+  ?:  &(?=(~ mark) !ended)  `state
+  ::  a turn beginning in a session answers its routine flag
+  =?  books  =(`%working mark)
+    %-  ~(run by books)
+    |=  bk=sched-book:reins
+    ?.  (~(has in flags.bk) s)  bk
+    bk(flags (~(del in flags.bk) s))
+  ::  an ended session a quiet run left is cleared
+  =/  clear=(list card)
+    ?.  ended  ~
+    ?.  (lien ~(val by books) |=(bk=sched-book:reins (~(has in ending.bk) s)))  ~
+    =/  =wire  /sched-clear/(scot %p controller.s)/(scot %uv key.s)
+    [%pass wire %arvo %b %wait (add now.bowl ~s1)]~
+  =/  hit  (sched-of s)
+  ?~  hit  [clear state]
+  =/  lv  (need live.bk.u.hit)
+  ?:  =(`%working mark)
+    =.  books  (~(put by books) id.u.hit bk.u.hit(live `lv(worked &)))
+    [clear state]
+  ::  an idle before its prompt began is the session's start, not the end
+  ?:  &(!ended !worked.lv)  [clear state]
+  =/  failed=?  ?&(ended ?=([%status ?(%failed %killed) *] e))
+  =^  ec  state  (end-run id.u.hit s failed)
+  [(weld clear ec) state]
+::  +end-run: record a scheduled run that is over, from its session's
+::  last text: failed when its session failed; else quiet when the
+::  schedule asks for quiet runs and the text is the marker, and then
+::  its session is ended to be cleared; else reported, and its session
+::  stands as needing you (+routine-need). a third failure in a row
+::  flags its session too
+::
+++  end-run
+  |=  [id=@uv s=sid:reins failed=?]
+  ^-  (quip card _state)
+  =/  bk=sched-book:reins  (book-in:lib books id)
+  =/  ses  (session-of s)
+  =/  tx=@t  ?~(ses '' (fall (last-text:lib log.u.ses) ''))
+  =/  oc=run-outcome:reins
+    ?:  failed  %failed
+    ?:  &(quiet.bk (is-silent:lib tx))  %quiet
+    %reported
+  =.  state  (put-run id [now.bowl s oc tx])
+  =.  bk  (book-in:lib books id)
+  ?-    oc
+      %skipped  `state
+  ::
+      %reported
+    `state(books (~(put by books) id bk(flags (~(put in flags.bk) s))))
+  ::
+      %failed
+    ?.  =(3 streak.bk)  `state
+    `state(books (~(put by books) id bk(flags (~(put in flags.bk) s))))
+  ::
+      %quiet
+    =.  books  (~(put by books) id bk(ending (~(put in ending.bk) s)))
+    ?~  ses  `state
+    =/  r
+      %-  mule  |.
+      (handle-do [host.u.ses %end-session s])
+    ?:  ?=(%| -.r)  `state
+    p.r
+  ==
+::  +routine-need: a scheduled run's session as needing you, until its
+::  next turn begins: 'routine: <name>' for a report, 'routine failing:
+::  <name>' at a third failure in a row
+::
+++  routine-need
+  |=  s=sid:reins
+  ^-  (unit @t)
+  =/  l  ~(tap by books)
+  |-
+  ?~  l  ~
+  ?.  (~(has in flags.q.i.l) s)  $(l t.l)
+  =/  sc  (~(get by schedules) p.i.l)
+  =/  nm=@t  ?~(sc 'a schedule' name.u.sc)
+  =/  rn=(list sched-run:reins)  (skim runs.q.i.l |=(r=sched-run:reins =(sid.r s)))
+  ?:  ?=(~ rn)  `(cat 3 'routine: ' nm)
+  ?:  ?=(%failed outcome.i.rn)  `(cat 3 'routine failing: ' nm)
+  `(cat 3 'routine: ' nm)
+::  +sched-clear: clear a quiet run's ended session, as a client would
+::
+++  sched-clear
+  |=  s=sid:reins
+  ^-  (quip card _state)
+  =.  books
+    %-  ~(run by books)
+    |=  bk=sched-book:reins
+    bk(ending (~(del in ending.bk) s))
+  ?~  (session-of s)  `state
+  =/  r  (mule |.((forget-do our.bowl s)))
+  ?:  ?=(%| -.r)
+    ((slog 'reins: a quiet run\'s session could not be cleared' ~) `state)
+  p.r
 ::  feature requests (protocol 14)
 ::
 ::  +handle-request: our own client writes, edits, starts and orders its

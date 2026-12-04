@@ -300,6 +300,29 @@
       [%remove id=@uv]
       [%toggle id=@uv enabled=?]
       [%run-now id=@uv]
+      [%quiet id=@uv quiet=?]                   ::  protocol 18
+  ==
+::  run outcomes (protocol 18). a run is over at its session's first idle
+::  (or unknown) turn mark after its prompt began working, or when the
+::  session ends: reported (it had something to say), quiet (it said
+::  only the silent marker), failed (its session failed or was killed,
+::  or it could not start) or skipped (it did not start: the machine or
+::  harness was not there, or the last run was still going)
++$  run-outcome  ?(%reported %quiet %failed %skipped)
++$  sched-run  [at=@da =sid outcome=run-outcome text=@t]
+::  what a schedule keeps of its runs, beside it (keyed by its id):
+::  whether it asks for quiet runs, the run in flight, its newest runs
+::  (newest first, 20 at most), its failures in a row, the runs that
+::  stand as the session's needs-attention reason until the session's
+::  next turn begins, and the quiet runs' sessions being ended to be
+::  cleared
++$  sched-book
+  $:  quiet=?
+      live=(unit [=sid at=@da worked=?])
+      runs=(list sched-run)
+      streak=@ud
+      flags=(set sid)
+      ending=(set sid)
   ==
 ::  feature requests (protocol 14): written now, run later. one is kept
 ::  held (never run) until Start puts it in its app's queue; each app runs
