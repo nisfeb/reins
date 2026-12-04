@@ -301,7 +301,7 @@ fun DesktopShell(
     Box(Modifier.fillMaxSize().onPreviewKeyEvent(::onShellKey)) {
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxSize()) {
-            // Toolbar rail: the ☰ toggle (layout chrome), then the three feature
+            // Toolbar rail: the ☰ toggle (layout chrome), then the feature
             // buttons. Everything else (devices, fleet, theme, keyboard, providers,
             // fleet update, log out) lives inside the Settings screen now.
             Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
@@ -310,6 +310,7 @@ fun DesktopShell(
                     Spacer(Modifier.height(8.dp))
                     RailButton("+", "New session") { onOpenOverlay(Screen.NewSession()) }
                     RailButton("✓", "Tasks") { onOpenOverlay(Screen.Tasks) }
+                    RailButton("⏱", "Schedules") { onOpenOverlay(Screen.Schedules) }
                     RailButton("⚙", "Settings") { onOpenOverlay(Screen.Settings) }
                 }
             }

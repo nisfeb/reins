@@ -58,7 +58,7 @@ import io.nisfeb.reins.reins.offsetLabel
 import io.nisfeb.reins.reins.shortShip
 
 /**
- * Settings → Schedules: our scheduled runs, each a saved prompt fired into a
+ * The Schedules screen (rail and home bar): our scheduled runs, each a saved prompt fired into a
  * project on a cadence as a fresh session. Fires happen on the ship; they
  * show up as ordinary sessions. [schedules] null: the ship's desk has none
  * (too old), so the section says to update it. [dispatch] feeds the form.

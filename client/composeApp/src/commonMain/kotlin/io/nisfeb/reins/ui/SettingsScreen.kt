@@ -47,7 +47,6 @@ import io.nisfeb.reins.ui.theme.tint
 enum class SettingsSection(val label: String) {
     Machines("Machines"),
     Accounts("Accounts"),
-    Schedules("Schedules"),
     Fleet("Fleet"),
     FleetUpdate("Fleet update"),
     Theme("Theme"),

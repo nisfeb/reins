@@ -106,7 +106,7 @@ class ScreenShots {
     )
 
     private val sections = listOf(
-        SettingsSection.Machines, SettingsSection.Accounts, SettingsSection.Schedules, SettingsSection.Fleet,
+        SettingsSection.Machines, SettingsSection.Accounts, SettingsSection.Fleet,
         SettingsSection.Theme, SettingsSection.Text, SettingsSection.Keyboard, SettingsSection.Voice, SettingsSection.About,
     )
 
@@ -161,16 +161,16 @@ class ScreenShots {
     }
 
     @Test
-    fun settingsSchedules() {
+    fun schedules() {
         assumeTrue(out != null)
         val t = ScheduleTarget("~fus", "claude-code", "/w/orrery", "{}", "Write the weekly digest")
-        shot("settings-schedules") {
-            settings(SettingsSection.Schedules) {
+        shot("schedules") {
+            run {
                 SchedulesScreen(listOf(
                     Schedule("s1", "Weekly orrery digest", true, t, Cadence.Weekly(1, 9, 0), -240, now + 3600,
                         ScheduleLast(now - 86400, sid("x1"), "started")),
                     Schedule("s2", "Nightly dependency check", false, t, Cadence.Daily(2, 30), -240, now + 7200, null),
-                ), dispatch, {}, { _, _ -> }, {}, {}, {}, now, embedded = true)
+                ), dispatch, {}, { _, _ -> }, {}, {}, {}, now)
             }
         }
     }

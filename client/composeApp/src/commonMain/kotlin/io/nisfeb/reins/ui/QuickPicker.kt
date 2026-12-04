@@ -266,6 +266,7 @@ fun commandPicks(keymap: Keymap, run: (KeyCommand) -> Unit, openOverlay: (Screen
     val screens = listOf(
         "New project" to Screen.NewProject,
         "Tasks" to Screen.Tasks,
+        "Schedules" to Screen.Schedules,
         "Settings" to Screen.Settings,
         "Devices" to Screen.Devices,
         "Fleet" to Screen.Fleet,

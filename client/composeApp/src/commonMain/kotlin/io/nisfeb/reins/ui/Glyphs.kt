@@ -54,6 +54,11 @@ val ChecklistGlyph: ImageVector = glyph("Checklist",
     "M22,7h-9v2h9V7zM22,15h-9v2h9V15zM5.54,11L2,7.46l1.41,-1.41l2.12,2.12l4.24,-4.24l1.41,1.41L5.54,11z" +
         "M5.54,19L2,15.46l1.41,-1.41l2.12,2.12l4.24,-4.24l1.41,1.41L5.54,19z")
 
+/** Material's schedule: a clock face. */
+val ScheduleGlyph: ImageVector = glyph("Schedule",
+    "M11.99,2C6.47,2 2,6.48 2,12s4.47,10 9.99,10C17.52,22 22,17.52 22,12S17.52,2 11.99,2zM12,20c-4.42,0 -8,-3.58 -8,-8s3.58,-8 8,-8 8,3.58 8,8 -3.58,8 -8,8z" +
+        "M12.5,7H11v6l5.25,3.15 0.75,-1.23 -4.5,-2.67z")
+
 /** Material's refresh: a circular arrow. */
 val RefreshGlyph: ImageVector = glyph("Refresh",
     "M17.65,6.35C16.2,4.9 14.21,4 12,4c-4.42,0 -7.99,3.58 -7.99,8s3.57,8 7.99,8c3.73,0 6.84,-2.55 7.73,-6" +

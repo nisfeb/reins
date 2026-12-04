@@ -77,6 +77,7 @@ sealed interface Screen {
     data object Workspace : Screen
     data object Devices : Screen
     data object Tasks : Screen
+    data object Schedules : Screen
     /** The desktop settings hub: the sections (Machines, Fleet, ...) in one screen. */
     data object Settings : Screen
     /** [project]/[ship] preselect a project, e.g. one new-project just made. */
@@ -887,6 +888,7 @@ private fun LoggedIn(
             onAddDevice = { store.addDevice(it) },
             onSelectDevice = { push(Screen.Agents(it)) },
             onOpenTasks = { push(Screen.Tasks) },
+            onOpenSchedules = { push(Screen.Schedules) },
             onNewSession = { push(Screen.NewSession()) },
             // Inside Settings the nav owns logout and the hub actions; standalone
             // (the phone home) keeps them.
@@ -1290,7 +1292,6 @@ private fun LoggedIn(
             val sections = buildList {
                 add(SettingsSection.Machines)
                 add(SettingsSection.Accounts)
-                add(SettingsSection.Schedules)
                 add(SettingsSection.Fleet)
                 add(SettingsSection.FleetUpdate)
                 add(SettingsSection.Theme)
@@ -1315,7 +1316,6 @@ private fun LoggedIn(
                 when (section) {
                     SettingsSection.Machines -> MachinesContent(embedded = true)
                     SettingsSection.Accounts -> AccountsContent(embedded = true)
-                    SettingsSection.Schedules -> SchedulesContent(embedded = true)
                     SettingsSection.Fleet -> FleetContent(embedded = true)
                     SettingsSection.FleetUpdate -> FleetUpdateContent(embedded = true)
                     SettingsSection.Theme -> ThemeContent(embedded = true)
@@ -1397,6 +1397,7 @@ private fun LoggedIn(
             },
             onBack = { pop() },
         )
+        is Screen.Schedules -> SchedulesContent(embedded = false)
         is Screen.Tasks -> {
             // The agent picker needs each device's inventory; pull them on entry.
             androidx.compose.runtime.LaunchedEffect(devices) {

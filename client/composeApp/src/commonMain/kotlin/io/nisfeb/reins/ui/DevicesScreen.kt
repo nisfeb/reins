@@ -159,6 +159,8 @@ fun DevicesScreen(
     selfState: MachineState = MachineState.Active,
     /** Pauses, resumes or drains a machine, or opens its drain checklist; null offers none of it. */
     onMachineAction: ((String, MachineAction) -> Unit)? = null,
+    /** Opens the Schedules screen: the routines and their recent runs. */
+    onOpenSchedules: () -> Unit = {},
 ) {
     var newShip by remember { mutableStateOf("") }
     var tab by remember { mutableStateOf(0) }
@@ -257,6 +259,7 @@ fun DevicesScreen(
                 actions = {
                     BarIcon(PlusGlyph, "New session", onNewSession)
                     BarIcon(ChecklistGlyph, "Tasks", onOpenTasks)
+                    BarIcon(ScheduleGlyph, "Schedules", onOpenSchedules)
                     BarIcon(RefreshGlyph, "Refresh") { onRefresh(); onRefreshSessions() }
                     if (onOpenSettings != null) {
                         BarIcon(SettingsGlyph, "Settings", onOpenSettings)
