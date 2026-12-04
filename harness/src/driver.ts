@@ -43,6 +43,9 @@ export interface DriverSession {
   // message [id] (a checkpoint's id), or with confirm false only say what
   // that would change; absent when the agent keeps no checkpoints
   rewind?(id: string, confirm: boolean): void;
+  // one question to a small model as this session's account, its answer's
+  // text (goal mode's judge); absent when the agent has no such model
+  ask?(system: string, prompt: string): Promise<string>;
   // the directories of the files its checkpoints cover: what a cleanup
   // must leave alone while the session lives; absent when it keeps none
   checkpointDirs?(): string[];

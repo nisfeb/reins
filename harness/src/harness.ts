@@ -3,6 +3,7 @@
 import { SHELL_AGENT, SHELL_PROTOCOL, refusedShell } from './drivers/shell.js';
 import { LickClient } from './lick-client.js';
 import { Reviews, reviewCommand, type ReviewerKind } from './review.js';
+import { Goals, goalCommand, type GoalState } from './goal.js';
 import { ANTIGRAVITY_AGENT } from './drivers/antigravity.js';
 import { sidKey, NO_MODES, NO_MODELS, NO_CAP, NO_REWIND, modelCommand, rewindCommand, stopTaskCommand, type Driver, type DriverSession } from './driver.js';
 import { Reporter, type RateLimitInfo } from './reporter.js';
@@ -83,6 +84,8 @@ export class Harness {
   private sessions = new Map<string, Live>();
   // peer reviews the harness runs between an agent session and the other family's agent
   readonly reviews: Reviews;
+  // goal mode: sessions that keep working until a judge says they are done
+  readonly goals: Goals;
   private agentIndex = new Map<string, Driver>();   // agentId → driver
   private descriptors: AgentDescriptor[] = [];
   readonly reporter: Reporter;
@@ -182,6 +185,18 @@ export class Harness {
       sendAuthor: (key, text) => this.sendTurn(key, text),
       run: opts.gitRun,
       say: l => console.log(`[harness] ${l}`),
+    });
+    this.goals = new Goals({
+      ask: (key, system, prompt) => {
+        const s = this.sessions.get(key)?.session;
+        return s?.ask ? s.ask(system, prompt) : null;
+      },
+      send: (key, text) => this.sendTurn(key, text),
+      note: (key, text) => {
+        const live = this.sessions.get(key);
+        if (live) this.client.sendEvent({ type: 'output', sid: live.sid, content: JSON.stringify({ note: text }) });
+      },
+      keep: (key, g) => this.kept.update(key, k => { if (g) k.opts.goal = g; else delete k.opts.goal; }),
     });
     this.quietMs = opts.turnQuietMs ?? TURN_QUIET_MS;
     this.rolloverMs = opts.rolloverMs ?? ROLLOVER_MS;
@@ -388,7 +403,7 @@ export class Harness {
         this.kept.remove(key);
         continue;
       }
-      const { preamble: _p, env: _e, carried: _c, ...opts } = k.opts;
+      const { preamble: _p, env: _e, carried: _c, goal: keptGoal, ...opts } = k.opts;
       const note = RESUMED_NOTE + (k.inFlight ? INTERRUPTED_NOTE : '');
       this.kept.update(key, kk => { kk.inFlight = false; });
       const session = new DeferredSession(this.connected.then(async () => {
@@ -415,6 +430,7 @@ export class Harness {
       this.sessions.set(key, { sid: k.sid, session, turns: this.newTurns(session), cwd: k.cwd || undefined, general, agent: driver.type });
       if (!general) this.recordGitStart(key);
       this.attach(k.sid, key, session);
+      if (keptGoal && typeof keptGoal === 'object') void this.connected.then(() => this.goals.restore(key, keptGoal as GoalState));
     }
   }
 
@@ -669,11 +685,18 @@ export class Harness {
           const reviewable = live.agent === 'claude-code' || live.agent === ANTIGRAVITY_AGENT;
           const review = req.images.length || !reviewable ? null : reviewCommand(req.text);
           if (review) return this.reviewCommand(key, live, review);
+          // "/goal ...": keep working until a judge says it is done
+          const goal = req.images.length ? null : goalCommand(req.text);
+          if (goal) {
+            if (!live.session.ask) return this.client.sendEvent({ type: 'output', sid: req.sid, content: JSON.stringify({ note: '/goal: only a Claude session has a judge model' }) });
+            return this.goals.command(key, goal);
+          }
           if (model && 'note' in model) return this.client.sendEvent({ type: 'output', sid: req.sid, content: model.note });
           if (model) {
             if (live.session.setModel) return live.session.setModel(model.model);
             return this.client.sendEvent({ type: 'output', sid: req.sid, content: NO_MODELS });
           }
+          this.goals.sent(key);
           this.sendTurn(key, req.text, req.images, req.inject);
           return;
         }
@@ -694,6 +717,7 @@ export class Harness {
           const live = this.sessions.get(key);
           if (!live) return this.error(id, `unknown session ${key}`, req.sid);
           // stop the current turn (and its subagents); the session stays, kept
+          this.goals.interrupted(key);
           return live.session.interrupt?.();
         }
         case 'mode': {
@@ -917,6 +941,7 @@ export class Harness {
       this.mark(key, 'idle');
       // every turn of the author's is over: a review's reviewer looks again
       if (was) this.reviews.authorTurnEnded(key);
+      if (was) this.goals.turnEnded(key);
       return;
     }
     this.mark(key, 'working');
@@ -1093,6 +1118,7 @@ export class Harness {
       this.client.sendEvent({ type: 'output', sid, content });
       if (this.kept.get(key)) this.keepFrom(key, content);
       this.reviews.authorOutput(key, content);
+      this.goals.output(key, content);
     });
     session.events.on('permission-request',
       ({ reqId, tool, input }: { reqId: string; tool: string; input: string }) => {
@@ -1107,6 +1133,7 @@ export class Harness {
         { status: 'running' | 'done' | 'failed' | 'killed'; detail: string; attention?: string }) => {
         const terminal = status === 'done' || status === 'failed' || status === 'killed';
         if (terminal) this.reviews.authorEnded(key);
+        if (terminal) this.goals.ended(key);
         // F3: a needs-attention status just carries the reason (or '' to clear);
         // forward it additively and do nothing else — it is not a turn boundary
         if (attention !== undefined) {
@@ -1194,6 +1221,7 @@ export class Harness {
     }
     this.reporter.stop();
     this.reviews.stopAll();
+    this.goals.stopAll();
     for (const { session } of this.sessions.values()) session.kill();
     await this.client.stop();
   }

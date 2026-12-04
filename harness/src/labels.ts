@@ -104,23 +104,27 @@ export class Labeler {
 // the session's account ([env], known once the session starts), with no
 // tools, no settings, no MCP servers and no transcript kept.
 export function sdkLabelAsk(queryFn: (a: any) => AsyncIterable<any>, env: () => Promise<NodeJS.ProcessEnv>): LabelAsk {
-  return async prompt => {
-    const abort = new AbortController();
-    const timer = setTimeout(() => abort.abort(), LABEL_TIMEOUT_MS);
-    timer.unref();
-    try {
-      let out = '';
-      for await (const m of queryFn({ prompt, options: {
-        model: LABEL_MODEL, systemPrompt: LABEL_SYSTEM, tools: [], settingSources: [], maxTurns: 1,
-        // nor the account's own MCP servers, plugins or connectors
-        mcpServers: {}, strictMcpConfig: true,
-        persistSession: false, cwd: tmpdir(), env: await env(), abortController: abort,
-      } })) {
-        if (m?.type === 'result' && m.subtype === 'success' && typeof m.result === 'string') out = m.result;
-      }
-      return out;
-    } finally {
-      clearTimeout(timer);
+  return prompt => sdkAsk(queryFn, env, LABEL_SYSTEM, prompt);
+}
+
+// One question to [model] under [system], as above: its answer's text.
+export async function sdkAsk(queryFn: (a: any) => AsyncIterable<any>, env: () => Promise<NodeJS.ProcessEnv>,
+                             system: string, prompt: string, model = LABEL_MODEL): Promise<string> {
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), LABEL_TIMEOUT_MS);
+  timer.unref();
+  try {
+    let out = '';
+    for await (const m of queryFn({ prompt, options: {
+      model, systemPrompt: system, tools: [], settingSources: [], maxTurns: 1,
+      // nor the account's own MCP servers, plugins or connectors
+      mcpServers: {}, strictMcpConfig: true,
+      persistSession: false, cwd: tmpdir(), env: await env(), abortController: abort,
+    } })) {
+      if (m?.type === 'result' && m.subtype === 'success' && typeof m.result === 'string') out = m.result;
     }
-  };
+    return out;
+  } finally {
+    clearTimeout(timer);
+  }
 }

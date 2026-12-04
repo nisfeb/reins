@@ -55,6 +55,9 @@ export class DeferredSession implements DriverSession {
   rewind(id: string, confirm: boolean): void {
     this.call(s => s.rewind ? s.rewind(id, confirm) : this.events.emit('output', { content: NO_REWIND }));
   }
+  ask(system: string, prompt: string): Promise<string> {
+    return this.real?.ask ? this.real.ask(system, prompt) : Promise.reject(new Error(this.real ? 'this agent cannot reach the judge model' : 'the session has not started'));
+  }
   tasks(): Running[] { return this.real?.tasks?.() ?? []; }
   checkpointDirs(): string[] { return this.real?.checkpointDirs?.() ?? []; }
   kill(): void {

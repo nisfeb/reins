@@ -19,7 +19,8 @@ import type { RateLimitInfo } from '../reporter.js';
 import { CLAUDE_MODELS, type ModelEntry } from '../models.js';
 import { guardLocal, hostDown, hostFor, hostGitEnv, hostNote, type ProjectHost } from '../hosts.js';
 import { hostHandlers, hostTools, isJobId, jobOver } from '../host-tools.js';
-import { Labeler, sdkLabelAsk } from '../labels.js';
+import { Labeler, sdkAsk, sdkLabelAsk } from '../labels.js';
+import { JUDGE_MODEL } from '../goal.js';
 
 type QueryFn = typeof query;
 
@@ -133,6 +134,11 @@ class ClaudeCodeSession implements DriverSession {
     this.heldLabel = null;
     this.events.emit('output', { content: JSON.stringify({ sessionTitle: label }) });
   }
+  // goal mode's judge: asked as this session's account, once it started
+  ask(system: string, prompt: string): Promise<string> {
+    return sdkAsk(this.queryFn as any, () => this.agentEnv, system, prompt, JUDGE_MODEL);
+  }
+
   private flushLabel(): void {
     if (this.heldLabel !== null && !this.pendingPerms.size && !this.killed) this.giveLabel(this.heldLabel);
   }
