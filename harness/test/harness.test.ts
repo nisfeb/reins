@@ -742,3 +742,14 @@ test('a general session skips fleet sets and git tracking and falls back to tmpd
     await harness.stop(); await ship.close();
   }
 });
+
+test('a general session runs in a hidden scratch directory in the first project root that exists', async () => {
+  const { GENERAL_DIR } = await import('../src/harness.js');
+  const root = mkdtempSync(join(tmpdir(), 'reins-roots-'));
+  const cfg = { ...loadConfig('/nonexistent'), projectRoots: [join(root, 'missing'), root] };
+  const harness = new Harness(join(root, 'no.sock'), [], { cfg });
+  const dir = harness.generalDir();
+  assert.equal(dir, join(root, GENERAL_DIR));
+  assert.ok(existsSync(dir));
+  assert.equal(new Harness(join(root, 'no.sock'), [], { cfg: loadConfig('/nonexistent') }).generalDir(), tmpdir());
+});

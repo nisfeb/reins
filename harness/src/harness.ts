@@ -10,8 +10,8 @@ import { sessionGitState, gitHeadSha, type Run } from './reports.js';
 import { listWorktrees, reapWorktrees } from './worktrees.js';
 import { TaskTrees, type Placed, type TaskTreeDeps } from './task-worktrees.js';
 import { addFleetSet, loadConfig, type Config } from './config.js';
-import { basename, sep } from 'node:path';
-import { existsSync } from 'node:fs';
+import { basename, join, sep } from 'node:path';
+import { existsSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { AutoAllow, waitLabel } from './auto-allow.js';
 import { Fleet, holderTag } from './fleet.js';
@@ -43,6 +43,8 @@ import type { Account } from './config.js';
 // git snapshot, and an end that changes no project
 const PSEUDO_DRIVERS = new Set([CHANGES_AGENT, BACKUPS_AGENT, 'new-project']);
 
+// the scratch directory a general session runs in, inside a project root
+export const GENERAL_DIR = '.reins-general';
 // only Claude Code sessions can be resumed (the SDK's resume option)
 const RESUMABLE = 'claude-code';
 const RESUMED_NOTE = 'resumed after harness restart';
@@ -548,8 +550,8 @@ export class Harness {
             const o = JSON.parse(req.opts);
             if (o && typeof o === 'object' && !Array.isArray(o)) opts = o;
           } catch { /* opaque */ }
-          // a general (no-project) session runs in tmp with no fleet set,
-          // no task worktree and no git tracking
+          // a general (no-project) session runs in a scratch directory
+          // (generalDir) with no fleet set, no task worktree and no git tracking
           const general = opts.general === true;
           const set = !general && this.fleet && typeof opts.project === 'string' ? this.fleet.setFor(opts.project) : null;
           let session: DriverSession;
@@ -568,7 +570,7 @@ export class Harness {
           // app's restart) is found only where it ran: its worktree
           const back = !general && driver.type === RESUMABLE && opts.task === undefined && typeof opts.resume === 'string' && opts.resume
             ? this.taskTrees?.resumed(opts.resume, key) ?? null : null;
-          const cwd = back?.cwd ?? (req.cwd || (general ? tmpdir() : ''));
+          const cwd = back?.cwd ?? (req.cwd || (general ? this.generalDir() : ''));
           // a task's session works in a worktree of its own (task-worktrees.ts),
           // found or made once any rollover is through; the session's cwd,
           // kept record and git snapshot follow where it really starts
@@ -876,6 +878,19 @@ export class Harness {
       };
     });
   }
+  // where a general session runs: a hidden scratch directory in the first
+  // project root, so the CLI finds the CLAUDE.md files above that root as
+  // a project session does (project scans skip hidden directories). With
+  // no root, or one it can't write in, the OS temp directory.
+  generalDir(): string {
+    for (const root of this.roots.roots) {
+      if (!existsSync(root)) continue;
+      const dir = join(root, GENERAL_DIR);
+      try { mkdirSync(dir, { recursive: true }); return dir; } catch { /* next */ }
+    }
+    return tmpdir();
+  }
+
   private project(key: string, l: Live): string { return l.general ? 'general' : l.cwd ? basename(l.cwd) || l.cwd : key; }
 
   private quietMs: number;
