@@ -301,17 +301,21 @@ fun DesktopShell(
     Box(Modifier.fillMaxSize().onPreviewKeyEvent(::onShellKey)) {
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxSize()) {
-            // Toolbar rail: the ☰ toggle (layout chrome), then the feature
+            // Toolbar rail: the sessions toggle (layout chrome), then the feature
             // buttons. Everything else (devices, fleet, theme, keyboard, providers,
             // fleet update, log out) lives inside the Settings screen now.
             Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
-                Column(Modifier.fillMaxHeight().width(44.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    RailButton("☰", "Toggle sessions", onTogglePane)
+                Column(
+                    Modifier.fillMaxHeight().width(56.dp).padding(top = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    RailButton(MenuGlyph, "Toggle sessions", onTogglePane)
                     Spacer(Modifier.height(8.dp))
-                    RailButton("+", "New session") { onOpenOverlay(Screen.NewSession()) }
-                    RailButton("✓", "Tasks") { onOpenOverlay(Screen.Tasks) }
-                    RailButton("⏱", "Schedules") { onOpenOverlay(Screen.Schedules) }
-                    RailButton("⚙", "Settings") { onOpenOverlay(Screen.Settings) }
+                    RailButton(PlusGlyph, "New session") { onOpenOverlay(Screen.NewSession()) }
+                    RailButton(ChecklistGlyph, "Tasks") { onOpenOverlay(Screen.Tasks) }
+                    RailButton(ScheduleGlyph, "Schedules") { onOpenOverlay(Screen.Schedules) }
+                    RailButton(SettingsGlyph, "Settings") { onOpenOverlay(Screen.Settings) }
                 }
             }
             // The side pane leads with a transcript-search field: a blank query
@@ -589,7 +593,7 @@ private fun TabStrip(
                         // more than one pane asking: say how many
                         if (asking > 1) Text("$asking", style = MaterialTheme.typography.labelSmall,
                             color = colors.onPrimary, modifier = Modifier.background(colors.primary, Radii.pill).padding(horizontal = 5.dp))
-                        Box(Modifier.alpha(if (active || hovered) 1f else 0f)) { PaneControl("×", "Close tab") { onCloseTab(i) } }
+                        Box(Modifier.alpha(if (active || hovered) 1f else 0f)) { PaneControl(CloseGlyph, "Close tab") { onCloseTab(i) } }
                     }
                     DropdownMenu(expanded = menuTab == i, onDismissRequest = { menuTab = null }) {
                         DropdownMenuItem(text = { Text("Rename") }, onClick = { onFocusTab(i); editing = i; menuTab = null })
@@ -599,8 +603,12 @@ private fun TabStrip(
             }
             Spacer(Modifier.weight(1f))
             // the next open's tiling direction
+            val vertical = splitDir == SplitDir.Vertical
             TextButton(onClick = onToggleSplitDir, contentPadding = PaddingValues(horizontal = 10.dp)) {
-                Text(if (splitDir == SplitDir.Vertical) "split →" else "split ↓", style = MaterialTheme.typography.labelMedium,
+                androidx.compose.material3.Icon(if (vertical) SplitRightGlyph else SplitDownGlyph, contentDescription = null,
+                    modifier = Modifier.size(18.dp), tint = colors.onSurfaceVariant)
+                Spacer(Modifier.width(6.dp))
+                Text(if (vertical) "split right" else "split down", style = MaterialTheme.typography.labelMedium,
                     color = colors.onSurfaceVariant)
             }
         }
@@ -647,8 +655,11 @@ private fun TabNameField(initial: String, onCommit: (String) -> Unit, onCancel: 
 
 /** A rail button whose face is a text glyph, drawn at the shared rail size. */
 @Composable
-private fun RailButton(glyph: String, label: String, onClick: () -> Unit) {
-    RailButton(label, onClick) { Text(glyph, style = MaterialTheme.typography.titleMedium) }
+private fun RailButton(glyph: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
+    RailButton(label, onClick) {
+        androidx.compose.material3.Icon(glyph, contentDescription = null, modifier = Modifier.size(24.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
 }
 
 /**
@@ -658,7 +669,7 @@ private fun RailButton(glyph: String, label: String, onClick: () -> Unit) {
 @Composable
 private fun RailButton(label: String, onClick: () -> Unit, icon: @Composable () -> Unit) {
     IconTooltip(label) {
-        TextButton(onClick = onClick, modifier = Modifier.semantics { contentDescription = label }.padding(vertical = 2.dp)) {
+        androidx.compose.material3.IconButton(onClick = onClick, modifier = Modifier.semantics { contentDescription = label }.size(44.dp)) {
             icon()
         }
     }
@@ -964,9 +975,9 @@ private fun PaneFrame(
                     modifier = Modifier.background(tint(toneColor(tone), 0.12f), Radii.pill).padding(horizontal = 8.dp, vertical = 2.dp))
             }
             Row(Modifier.alpha(controls)) {
-                PaneControl("⊞", "Split right") { onSplit(SplitDir.Vertical) }
-                PaneControl("⊟", "Split down") { onSplit(SplitDir.Horizontal) }
-                PaneControl("×", "Close pane", onClose)
+                PaneControl(SplitRightGlyph, "Split right") { onSplit(SplitDir.Vertical) }
+                PaneControl(SplitDownGlyph, "Split down") { onSplit(SplitDir.Horizontal) }
+                PaneControl(CloseGlyph, "Close pane", onClose)
             }
         }
         val focusedNow by rememberUpdatedState(focused)
@@ -984,11 +995,11 @@ private fun PaneFrame(
 
 /** A small square header control: a glyph, named by [label] for screen readers and its tooltip. */
 @Composable
-private fun PaneControl(glyph: String, label: String, onClick: () -> Unit) {
+private fun PaneControl(glyph: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
     IconTooltip(label) {
         Box(
-            Modifier.size(26.dp).clip(Radii.sm).clickable(onClick = onClick).semantics { contentDescription = label },
+            Modifier.size(28.dp).clip(Radii.sm).clickable(onClick = onClick).semantics { contentDescription = label },
             contentAlignment = Alignment.Center,
-        ) { Text(glyph, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.titleSmall) }
+        ) { androidx.compose.material3.Icon(glyph, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
 }

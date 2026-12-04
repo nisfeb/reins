@@ -1,5 +1,6 @@
 package io.nisfeb.reins.ui
 
+import androidx.compose.foundation.layout.size
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.fadeIn
@@ -124,7 +125,7 @@ private fun ToastCard(t: Toast, onDismiss: () -> Unit) {
             if (t.tone == StatusTone.Error) TextButton(onClick = { clipboard.setText(AnnotatedString(t.title)) }) { Text("Copy") }
             IconTooltip("Dismiss") {
                 TextButton(onClick = onDismiss, modifier = Modifier.semantics { contentDescription = "Dismiss" }) {
-                    Text("✕", color = colors.onSurfaceVariant)
+                    androidx.compose.material3.Icon(CloseGlyph, contentDescription = null, modifier = Modifier.size(16.dp), tint = colors.onSurfaceVariant)
                 }
             }
         }

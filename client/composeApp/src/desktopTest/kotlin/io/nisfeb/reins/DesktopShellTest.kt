@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
 import io.nisfeb.reins.reins.SessionSummary
@@ -71,7 +72,7 @@ class DesktopShellTest {
         onNodeWithText("PANE 0v1.aaaaa").assertIsDisplayed()
 
         // the rail's collapse button toggles the pane
-        onNodeWithText("☰").performClick()
+        onNodeWithContentDescription("Toggle sessions").performClick()
         assertEquals(true, toggled)
     }
 
@@ -93,7 +94,7 @@ class DesktopShellTest {
             )
         }
         onNodeWithText("send refused: nope").assertIsDisplayed()
-        onNodeWithText("✕").performClick()
+        onNodeWithContentDescription("Dismiss").performClick()
         assertEquals(true, cleared)
     }
 }

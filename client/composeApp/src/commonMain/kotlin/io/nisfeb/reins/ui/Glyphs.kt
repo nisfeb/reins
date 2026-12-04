@@ -49,6 +49,29 @@ val StopGlyph: ImageVector = glyph("Stop", "M6,6h12v12H6z")
 /** Material's add: a plus. */
 val PlusGlyph: ImageVector = glyph("Plus", "M19,13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z")
 
+/** Material's close: an x. */
+val CloseGlyph: ImageVector = glyph("Close",
+    "M19,6.41L17.59,5 12,10.59 6.41,5 5,6.41 10.59,12 5,17.59 6.41,19 12,13.41 17.59,19 19,17.59 13.41,12z")
+
+/** Material's more_vert: three stacked dots. */
+val MoreVertGlyph: ImageVector = glyph("MoreVert",
+    "M12,8c1.1,0 2,-0.9 2,-2s-0.9,-2 -2,-2 -2,0.9 -2,2 0.9,2 2,2zM12,10c-1.1,0 -2,0.9 -2,2s0.9,2 2,2 2,-0.9 2,-2 -0.9,-2 -2,-2z" +
+        "M12,16c-1.1,0 -2,0.9 -2,2s0.9,2 2,2 2,-0.9 2,-2 -0.9,-2 -2,-2z")
+
+/** Material's more_horiz: three dots in a row. */
+val MoreHorizGlyph: ImageVector = glyph("MoreHoriz",
+    "M6,10c-1.1,0 -2,0.9 -2,2s0.9,2 2,2 2,-0.9 2,-2 -0.9,-2 -2,-2zM18,10c-1.1,0 -2,0.9 -2,2s0.9,2 2,2 2,-0.9 2,-2 -0.9,-2 -2,-2z" +
+        "M12,10c-1.1,0 -2,0.9 -2,2s0.9,2 2,2 2,-0.9 2,-2 -0.9,-2 -2,-2z")
+
+/** A frame split into two side by side: the next pane opens to the right. */
+val SplitRightGlyph: ImageVector = glyph("SplitRight", "M3,4h18v16H3zM5,6v12h6V6zM13,6v12h6V6z")
+
+/** A frame split into two stacked: the next pane opens below. */
+val SplitDownGlyph: ImageVector = glyph("SplitDown", "M3,4h18v16H3zM5,6v5h14V6zM5,13v5h14v-5z")
+
+/** Material's menu: three bars. */
+val MenuGlyph: ImageVector = glyph("Menu", "M3,18h18v-2H3v2zM3,13h18v-2H3v2zM3,6v2h18V6H3z")
+
 /** Material's checklist: two ticked rows. */
 val ChecklistGlyph: ImageVector = glyph("Checklist",
     "M22,7h-9v2h9V7zM22,15h-9v2h9V15zM5.54,11L2,7.46l1.41,-1.41l2.12,2.12l4.24,-4.24l1.41,1.41L5.54,11z" +

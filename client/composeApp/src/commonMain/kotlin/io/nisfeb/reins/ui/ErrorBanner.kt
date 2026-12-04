@@ -1,5 +1,6 @@
 package io.nisfeb.reins.ui
 
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -41,7 +42,9 @@ fun ErrorBanner(
             action()
             TextButton(onClick = { clipboard.setText(AnnotatedString(text)) }) { Text("Copy") }
             IconTooltip("Dismiss error") {
-                TextButton(onClick = onClose, modifier = Modifier.semantics { contentDescription = "Dismiss error" }) { Text("✕") }
+                TextButton(onClick = onClose, modifier = Modifier.semantics { contentDescription = "Dismiss error" }) {
+                    androidx.compose.material3.Icon(CloseGlyph, contentDescription = null, modifier = androidx.compose.ui.Modifier.size(18.dp))
+                }
             }
         }
     }

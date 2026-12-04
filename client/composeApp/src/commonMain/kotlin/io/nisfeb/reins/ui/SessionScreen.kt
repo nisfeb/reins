@@ -846,7 +846,9 @@ fun SessionScreen(
                         n.resend?.let { t ->
                             TextButton(onClick = { onDismissNotice(); send(t, emptyList()) }) { Text("Send edited text") }
                         }
-                        TextButton(onClick = onDismissNotice, modifier = Modifier.semantics { contentDescription = "Dismiss notice" }) { Text("✕") }
+                        TextButton(onClick = onDismissNotice, modifier = Modifier.semantics { contentDescription = "Dismiss notice" }) {
+                            androidx.compose.material3.Icon(CloseGlyph, contentDescription = null, modifier = Modifier.size(18.dp))
+                        }
                     }
                 }
             }
@@ -2261,7 +2263,8 @@ private fun SessionMenu(model: String, onPickModel: ((String) -> Unit)?, mode: S
     var open by remember { mutableStateOf<String?>(null) }   // "menu", "model" or "mode"
     Box {
         TextButton(onClick = { open = "menu" }, modifier = Modifier.semantics { contentDescription = "Session menu" }) {
-            Text("⋮", style = MaterialTheme.typography.titleMedium)
+            androidx.compose.material3.Icon(MoreVertGlyph, contentDescription = null, modifier = Modifier.size(22.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         DropdownMenu(expanded = open == "menu", onDismissRequest = { open = null }) {
             if (onPickModel != null) DropdownMenuItem(text = { Text("Model: ${modelLabel(model)}") }, onClick = { open = "model" })

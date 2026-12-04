@@ -1,5 +1,6 @@
 package io.nisfeb.reins.ui
 
+import androidx.compose.foundation.layout.size
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -296,7 +297,8 @@ private fun RowActions(s: SessionSummary, onRestart: () -> Unit, onClear: (() ->
     Box {
         IconTooltip("Session actions") {
             TextButton(onClick = { open = true }, modifier = Modifier.semantics { contentDescription = "Session actions" }) {
-                Text("⋯")
+                androidx.compose.material3.Icon(MoreHorizGlyph, contentDescription = null, modifier = Modifier.size(20.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
