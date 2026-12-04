@@ -857,9 +857,9 @@ test('a start model that is not a model id is not passed to the SDK', async () =
   s.kill();
 });
 
-test('a general session runs with minimal prompt, no settings, skills, MCP servers or checkpoints', async () => {
+test('a general session keeps the full prompt, settings, plugins and MCP, with no checkpoints', async () => {
   const { tmpdir } = await import('node:os');
-  const { GENERAL_SYSTEM_PROMPT } = await import('../src/drivers/claude-code.js');
+  const { GENERAL_PROMPT_NOTE } = await import('../src/drivers/claude-code.js');
   const seen: any[] = [];
   // even when a project host covers tmpdir, a general session ignores it
   const fakeHost = { root: tmpdir(), ssh: 'u@h', port: null, remoteRoot: '/remote', guard: ['cargo'], mounted: false, list: false };
@@ -871,11 +871,11 @@ test('a general session runs with minimal prompt, no settings, skills, MCP serve
   await sleep(20);
   assert.equal(seen.length, 1);
   assert.equal(seen[0].cwd, tmpdir());
-  assert.equal(seen[0].systemPrompt, GENERAL_SYSTEM_PROMPT);
-  assert.deepEqual(seen[0].settingSources, []);
-  assert.deepEqual(seen[0].mcpServers, {});
-  assert.equal(seen[0].strictMcpConfig, true);
-  assert.deepEqual(seen[0].skills, []);
+  assert.deepEqual(seen[0].systemPrompt, { type: 'preset', preset: 'claude_code', append: GENERAL_PROMPT_NOTE });
+  assert.deepEqual(seen[0].settingSources, ['user', 'project', 'local']);
+  assert.equal(seen[0].mcpServers, undefined);
+  assert.equal(seen[0].strictMcpConfig, undefined);
+  assert.equal(seen[0].skills, undefined);
   assert.equal(seen[0].enableFileCheckpointing, undefined);
   assert.equal(seen[0].extraArgs, undefined);
   assert.equal(seen[0].hooks, undefined);

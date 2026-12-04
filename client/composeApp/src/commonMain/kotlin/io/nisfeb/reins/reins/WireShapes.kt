@@ -685,7 +685,7 @@ fun startOpts(
     effort: String? = null,
     /** A line-mode shell: the harness opens one only when asked in so many words. */
     shell: Boolean = false,
-    /** A general-purpose session not associated with a project: lightweight context in /tmp. */
+    /** A general-purpose session not associated with a project: the full prompt, memory and tools, run in a scratch directory. */
     general: Boolean = false,
 ): String = buildJsonObject {
     if (shell) put("shell", true)

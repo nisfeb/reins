@@ -25,10 +25,11 @@ type QueryFn = typeof query;
 
 // start opts and control turns this harness understands (see the meta)
 export const CLAUDE_FEATURES = ['rollover', 'stop-task', 'rewind', 'host-jobs', 'task-worktrees', 'labels', 'general', 'move'];
-// lightweight system prompt for a general (no-project) session: no coding-project
-// instructions, no CLAUDE.md, no user/project plugins, skills, or MCP servers
-export const GENERAL_SYSTEM_PROMPT =
-  'You are a helpful general-purpose assistant. This session is not associated with any project or codebase; answer directly and concisely, using tools only when helpful.';
+// what a general (no-project) session is told on top of the user's full
+// Claude Code prompt: it keeps CLAUDE.md, plugins, skills and MCP servers
+// (memory among them), and only learns it has no codebase to work in
+export const GENERAL_PROMPT_NOTE =
+  'This session is not tied to any project or codebase. Its working directory is a scratch directory. Help with whatever is asked, using your memory, tools and general knowledge.';
 // tools a reviewer never gets: anything that writes, or starts an agent
 export const REVIEW_DENIED_TOOLS = ['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Task', 'Agent', 'Bash', 'BashOutput', 'KillShell', 'WebFetch', 'WebSearch'];
 // the status detail a session started with sayReady gives once the CLI is up
@@ -237,13 +238,11 @@ class ClaudeCodeSession implements DriverSession {
             skills: [],
             disallowedTools: REVIEW_DENIED_TOOLS,
           } : general ? {
-            // general-purpose inference: minimal prompt, no CLAUDE.md, no
-            // plugins/skills (e.g. hoon dev tools), no MCP servers, no checkpoints
-            systemPrompt: GENERAL_SYSTEM_PROMPT,
-            settingSources: [],
-            mcpServers: {},
-            strictMcpConfig: true,
-            skills: [],
+            // the user's Claude Code prompt, CLAUDE.md, plugins and MCP, as a
+            // project session has, told it has no project. No checkpoints:
+            // there are no project files to rewind.
+            systemPrompt: { type: 'preset', preset: 'claude_code', append: GENERAL_PROMPT_NOTE },
+            settingSources: ['user', 'project', 'local'],
           } : {
             // the user's Claude Code prompt, CLAUDE.md, plugins and MCP, like the CLI
             systemPrompt: { type: 'preset', preset: 'claude_code', ...(host ? { append: hostNote(host, dir) } : {}) },
