@@ -30,6 +30,15 @@ data class ScheduleTarget(val host: String, val agent: String, val cwd: String, 
 /** A schedule's last fire: when ([at], unix s), the session it started, and how it went. */
 data class ScheduleLast(val at: Long, val sid: Sid, val result: String)
 
+/** How a run went (protocol 18): it had something to say, said only [SILENT], failed, or did not start. */
+enum class RunOutcome(val wire: String) {
+    Reported("reported"), Quiet("quiet"), Failed("failed"), Skipped("skipped");
+    companion object { fun of(s: String?): RunOutcome? = entries.firstOrNull { it.wire == s } }
+}
+
+/** One run of a schedule: when ([at], unix s), its session, how it went, and its last text (or a skip's reason). */
+data class ScheduleRun(val at: Long, val sid: Sid, val outcome: RunOutcome, val text: String)
+
 /**
  * One schedule. [offsetMinutes] is its zone, minutes east of UTC (UTC-4 is
  * -240); [next] when it fires next, unix seconds.
@@ -43,6 +52,14 @@ data class Schedule(
     val offsetMinutes: Int,
     val next: Long,
     val last: ScheduleLast?,
+    /** Asks for quiet runs: its prompt ends with the [SILENT] line (protocol 18; an older desk sends none). */
+    val quiet: Boolean = false,
+    /** Its newest runs, newest first, 20 at most. */
+    val runs: List<ScheduleRun> = emptyList(),
+    /** Its failures in a row. */
+    val streak: Int = 0,
+    /** A run is in flight. */
+    val running: Boolean = false,
 )
 
 /** A cadence's fields in range, as the desk checks them. */
@@ -81,6 +98,18 @@ fun cadenceJson(c: Cadence): JsonObject = buildJsonObject {
     }
 }
 
+private fun sidOf(e: JsonElement?): Sid? = (e as? JsonObject)?.let { s ->
+    val c = s["controller"].asStr(); val k = s["key"].asStr()
+    if (c != null && k != null) Sid(c, k) else null
+}
+
+private fun runOf(e: JsonElement): ScheduleRun? {
+    val o = e as? JsonObject ?: return null
+    val outcome = RunOutcome.of(o["outcome"].asStr()) ?: return null
+    val sid = sidOf(o["sid"]) ?: return null
+    return ScheduleRun(o["at"].asLong() ?: 0, sid, outcome, o["text"].asStr().orEmpty())
+}
+
 private fun cadenceOf(o: JsonObject?): Cadence? {
     o ?: return null
     fun n(k: String) = o[k].asLong()?.toInt()
@@ -104,11 +133,7 @@ fun parseSchedules(json: JsonElement): List<Schedule> = (json as? JsonArray).orE
         t["opts"].asStr().orEmpty(), t["prompt"].asStr().orEmpty(),
     )
     val last = (o["last"] as? JsonObject)?.let { l ->
-        val sid = (l["sid"] as? JsonObject)?.let { s ->
-            val c = s["controller"].asStr(); val k = s["key"].asStr()
-            if (c != null && k != null) Sid(c, k) else null
-        }
-        sid?.let { ScheduleLast(l["at"].asLong() ?: 0, it, l["result"].asStr().orEmpty()) }
+        sidOf(l["sid"])?.let { ScheduleLast(l["at"].asLong() ?: 0, it, l["result"].asStr().orEmpty()) }
     }
     Schedule(
         id = o["id"].asStr() ?: return@mapNotNull null,
@@ -119,6 +144,11 @@ fun parseSchedules(json: JsonElement): List<Schedule> = (json as? JsonArray).orE
         offsetMinutes = ((o["tz"] as? JsonObject)?.get("offset").asLong() ?: 0).toInt(),
         next = o["next"].asLong() ?: 0,
         last = last,
+        quiet = o["quiet"].asBool() == true,
+        // a malformed run is dropped, the rest kept
+        runs = (o["runs"] as? JsonArray).orEmpty().mapNotNull(::runOf),
+        streak = (o["streak"].asLong() ?: 0).toInt(),
+        running = o["running"].asBool() == true,
     )
 }
 
@@ -141,6 +171,16 @@ fun scheduleRemove(id: String): JsonObject = buildJsonObject { put("action", "re
 fun scheduleToggle(id: String, enabled: Boolean): JsonObject =
     buildJsonObject { put("action", "toggle"); put("id", id); put("enabled", enabled) }
 fun scheduleRunNow(id: String): JsonObject = buildJsonObject { put("action", "run-now"); put("id", id) }
+fun scheduleQuiet(id: String, quiet: Boolean): JsonObject =
+    buildJsonObject { put("action", "quiet"); put("id", id); put("quiet", quiet) }
+
+/** A run in a word: "Reported", "Nothing to report", "Failed", "Skipped". */
+fun runLabel(o: RunOutcome): String = when (o) {
+    RunOutcome.Reported -> "Reported"
+    RunOutcome.Quiet -> "Nothing to report"
+    RunOutcome.Failed -> "Failed"
+    RunOutcome.Skipped -> "Skipped"
+}
 
 /** This device's offset from UTC now, in minutes east (DST as it stands today). */
 fun localOffsetMinutes(nowMs: Long = System.currentTimeMillis()): Int =

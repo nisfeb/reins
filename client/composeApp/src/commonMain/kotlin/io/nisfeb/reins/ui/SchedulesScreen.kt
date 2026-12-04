@@ -43,8 +43,12 @@ import io.nisfeb.reins.reins.Cadence
 import io.nisfeb.reins.reins.Dispatch
 import io.nisfeb.reins.reins.MODELS
 import io.nisfeb.reins.reins.PERMISSION_MODES
+import io.nisfeb.reins.reins.RunOutcome
 import io.nisfeb.reins.reins.Schedule
 import io.nisfeb.reins.reins.ScheduleDraft
+import io.nisfeb.reins.reins.ScheduleRun
+import io.nisfeb.reins.reins.StatusTone
+import io.nisfeb.reins.reins.runLabel
 import io.nisfeb.reins.reins.cadenceLabel
 import io.nisfeb.reins.reins.draftOf
 import io.nisfeb.reins.reins.localTime
@@ -72,6 +76,10 @@ fun SchedulesScreen(
     /** Unix seconds now, for "in 3h" beside a next run. */
     now: Long,
     embedded: Boolean = false,
+    /** Ask for quiet runs, or not (protocol 18). */
+    onQuiet: (Schedule, Boolean) -> Unit = { _, _ -> },
+    /** Open the session a run left; null where there is none to open. */
+    onOpenRun: ((Schedule, ScheduleRun) -> Unit)? = null,
 ) {
     var editing by remember { mutableStateOf<ScheduleDraft?>(null) }
     var removing by remember { mutableStateOf<Schedule?>(null) }
@@ -94,7 +102,8 @@ fun SchedulesScreen(
                         items(schedules, key = { it.id }) { s ->
                             ScheduleCard(s, now, labelOf,
                                 onToggle = { onToggle(s, it) }, onRunNow = { onRunNow(s) },
-                                onEdit = { editing = draftOf(s) }, onRemove = { removing = s })
+                                onEdit = { editing = draftOf(s) }, onRemove = { removing = s },
+                                onQuiet = { onQuiet(s, it) }, onOpenRun = onOpenRun?.let { f -> { r: ScheduleRun -> f(s, r) } })
                         }
                     }
                 }
@@ -126,8 +135,10 @@ private fun scheduleTitle(s: Schedule): String = s.name.ifBlank { draftOf(s).pro
 private fun ScheduleCard(
     s: Schedule, now: Long, labelOf: (String, String) -> String,
     onToggle: (Boolean) -> Unit, onRunNow: () -> Unit, onEdit: () -> Unit, onRemove: () -> Unit,
+    onQuiet: (Boolean) -> Unit = {}, onOpenRun: ((ScheduleRun) -> Unit)? = null,
 ) {
     val opts = draftOf(s)
+    var history by remember(s.id) { mutableStateOf(false) }
     ReinsCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
         Column(Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -149,14 +160,75 @@ private fun ScheduleCard(
                 if (s.enabled) "Next: ${localTime(s.next)} (${relativeAhead(now, s.next)})" else "Off",
                 style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 4.dp),
             )
-            s.last?.let { l ->
+            val latest = s.runs.firstOrNull()
+            // a desk before protocol 18 sends no runs: its last fire's word, as before
+            if (latest == null) s.last?.let { l ->
                 Text("Last: ${localTime(l.at)} · ${l.result}", style = MaterialTheme.typography.labelSmall,
                     color = if (l.result == "started") MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
             }
+            if (latest != null || s.running || s.streak >= FAILING_STREAK) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.padding(top = 6.dp)) {
+                    if (s.running) TonePill("running", StatusTone.Working)
+                    latest?.let { TonePill(runLabel(it.outcome), outcomeTone(it.outcome)) }
+                    if (s.streak >= FAILING_STREAK) TonePill("failed ${s.streak} in a row", StatusTone.Error)
+                    latest?.let {
+                        Text("Last: ${localTime(it.at)}", style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.align(Alignment.CenterVertically))
+                    }
+                }
+                latest?.takeIf { it.outcome == RunOutcome.Reported || it.outcome == RunOutcome.Failed }?.text?.ifBlank { null }?.let {
+                    Text(it, maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(top = 4.dp))
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text("Quiet when there's nothing to report", style = MaterialTheme.typography.bodySmall)
+                    Text("Asks for [SILENT] and clears those runs without telling you",
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(checked = s.quiet, onCheckedChange = onQuiet,
+                    modifier = Modifier.semantics { contentDescription = if (s.quiet) "Report every run of ${scheduleTitle(s)}" else "Quiet runs for ${scheduleTitle(s)}" })
+            }
+            if (history) RunHistory(s.runs, onOpenRun)
             Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+                if (s.runs.isNotEmpty()) TextButton(onClick = { history = !history }) {
+                    Text(if (history) "Hide history" else "History (${s.runs.size})")
+                }
                 TextButton(onClick = onRunNow) { Text("Run now") }
                 TextButton(onClick = onEdit) { Text("Edit") }
                 TextButton(onClick = onRemove) { Text("Delete") }
+            }
+        }
+    }
+}
+
+/** A schedule's failures in a row that the card calls out, as the ship's alert does. */
+private const val FAILING_STREAK = 3
+
+/** A run's outcome in the tone the sidebar uses: a report needs you, a failure is an error. */
+private fun outcomeTone(o: RunOutcome): StatusTone = when (o) {
+    RunOutcome.Reported -> StatusTone.Attention
+    RunOutcome.Failed -> StatusTone.Error
+    RunOutcome.Quiet, RunOutcome.Skipped -> StatusTone.Quiet
+}
+
+/** A schedule's runs, newest first: when, how it went, and what it said. A run whose session is still there opens it. */
+@Composable
+private fun RunHistory(runs: List<ScheduleRun>, onOpenRun: ((ScheduleRun) -> Unit)?) {
+    Column(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+        FieldHeader("History")
+        Panel(padding = false) {
+            runs.forEachIndexed { i, r ->
+                if (i > 0) PanelDivider()
+                val opens = onOpenRun != null && r.outcome != RunOutcome.Skipped
+                PanelRow(
+                    title = "${localTime(r.at)} · ${runLabel(r.outcome)}",
+                    subtitle = r.text.ifBlank { null },
+                    onClick = if (opens) ({ onOpenRun!!(r) }) else null,
+                    leading = { StatusDot(outcomeTone(r.outcome)) },
+                )
             }
         }
     }

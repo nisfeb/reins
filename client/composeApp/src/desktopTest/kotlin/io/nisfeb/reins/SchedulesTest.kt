@@ -17,7 +17,10 @@ import io.nisfeb.reins.reins.ProjectChoice
 import io.nisfeb.reins.reins.Schedule
 import io.nisfeb.reins.reins.ScheduleDraft
 import io.nisfeb.reins.reins.ScheduleLast
+import io.nisfeb.reins.reins.RunOutcome
+import io.nisfeb.reins.reins.ScheduleRun
 import io.nisfeb.reins.reins.ScheduleTarget
+import io.nisfeb.reins.reins.scheduleQuiet
 import io.nisfeb.reins.reins.Sid
 import io.nisfeb.reins.reins.cadenceJson
 import io.nisfeb.reins.reins.cadenceLabel
@@ -205,5 +208,65 @@ class SchedulesTest {
         setContent { SchedulesScreen(listOf(s), dispatch, {}, { _, _ -> }, {}, {}, {}, now = s.next - 7200, embedded = true) }
         onNodeWithText("Delete").performClick()
         onNodeWithText("Delete \"$project\"?").assertIsDisplayed()
+    }
+
+    private val withRuns = """
+        [{"id":"0v7","name":"feeds","enabled":true,
+          "target":{"host":"~nec","agent":"claude-code","cwd":"/w/p","opts":"{}","prompt":"check the feeds"},
+          "cadence":{"kind":"daily","hour":9,"minute":0},"tz":{"offset":0},"next":1792500000,
+          "last":{"at":1792000000,"sid":{"controller":"~zod","key":"0v2"},"result":"reported"},
+          "quiet":true,"streak":3,"running":false,
+          "runs":[{"at":1792000000,"sid":{"controller":"~zod","key":"0v2"},"outcome":"reported","text":"Three new posts."},
+                  {"at":1791900000,"sid":{"controller":"~zod","key":"0v1"},"outcome":"quiet","text":"[SILENT]"},
+                  {"at":1791800000,"sid":{"controller":"~zod","key":"0v0"},"outcome":"exploded","text":""}]}]
+    """
+
+    @Test
+    fun runsQuietAndStreakParseAndAnOddRunIsDropped() {
+        val f = parseSchedules(Json.parseToJsonElement(withRuns)).single()
+        assertTrue(f.quiet)
+        assertEquals(3, f.streak)
+        assertEquals(false, f.running)
+        assertEquals(
+            listOf(
+                ScheduleRun(1792000000, Sid("~zod", "0v2"), RunOutcome.Reported, "Three new posts."),
+                ScheduleRun(1791900000, Sid("~zod", "0v1"), RunOutcome.Quiet, "[SILENT]"),
+            ),
+            f.runs,
+        )
+    }
+
+    @Test
+    fun anOlderDeskSendsNoRunsAndReadsAsBefore() {
+        val f = parseSchedules(Json.parseToJsonElement(wire)).single()
+        assertEquals(false, f.quiet)
+        assertEquals(emptyList(), f.runs)
+        assertEquals(0, f.streak)
+    }
+
+    @Test
+    fun theQuietPokeSaysWhich() {
+        val j = scheduleQuiet("0v7", true)
+        assertEquals("quiet", j["action"]!!.jsonPrimitive.content)
+        assertEquals("0v7", j["id"]!!.jsonPrimitive.content)
+        assertEquals("true", j["quiet"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun aCardShowsItsLastRunHistoryAndQuietSwitch() = runDesktopComposeUiTest(width = 900, height = 900) {
+        val s = parseSchedules(Json.parseToJsonElement(withRuns)).single()
+        val quiet = mutableListOf<Boolean>(); val opened = mutableListOf<Sid>()
+        setContent {
+            SchedulesScreen(listOf(s), dispatch, {}, { _, _ -> }, {}, {}, {}, now = s.next - 7200, embedded = true,
+                onQuiet = { _, on -> quiet += on }, onOpenRun = { _, r -> opened += r.sid })
+        }
+        onNodeWithText("Reported").assertIsDisplayed()
+        onNodeWithText("failed 3 in a row").assertIsDisplayed()
+        onNodeWithText("Three new posts.").assertIsDisplayed()
+        onNodeWithContentDescription("Report every run of feeds").performClick()
+        assertEquals(listOf(false), quiet)
+        onNodeWithText("History (2)").performClick()
+        onNodeWithText("Nothing to report", substring = true).performClick()
+        assertEquals(listOf(Sid("~zod", "0v1")), opened)
     }
 }

@@ -1112,6 +1112,11 @@ private fun LoggedIn(
             onBack = { pop() },
             now = System.currentTimeMillis() / 1000,
             embedded = embedded,
+            onQuiet = { s, on -> store.scheduleDo(io.nisfeb.reins.reins.scheduleQuiet(s.id, on), if (on) "making the schedule quiet" else "making the schedule report every run") },
+            onOpenRun = { s, r ->
+                store.openExisting(r.sid)
+                navigateToSession(r.sid, s.target.host, summaries.firstOrNull { it.sid == r.sid }?.displayTitle() ?: s.name.ifBlank { "scheduled run" })
+            },
         )
     }
     @Composable
