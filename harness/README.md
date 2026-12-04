@@ -18,11 +18,12 @@ A ship you allow into the cluster can start agents on this machine. Those agents
 | `FLEET_HOME` | The `fleet` CLI's home, where the harness reads claim files and snapshots. | `~/fleet` |
 | `HTTPS_PROXY` / `https_proxy` | When set, the harness turns on Node's own proxy support so its API requests (the token check) go through the proxy. | unset |
 | `NODE_USE_ENV_PROXY` | Set to `1` and Node already heeds the proxy, so the harness leaves it alone. | unset |
+| `REINS_CTL` | Path of the socket the `reins` command talks to. The harness sets it for its sessions. | `$XDG_STATE_HOME/reins/ctl.sock`, else `~/.local/state/reins/ctl.sock` |
 | `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` | Passed to Claude Code sessions. When unset, the harness sets it to `80`, so a session compacts at 80% of the model's context window. A value you set is kept. | `80` |
 
 One of `REINS_SOCKET` or `REINS_PIER` is required. `REINS_PIER` may also come from the config file.
 
-Claude Code sessions also get `CLAUDE_CONFIG_DIR` (the account's `configDir`) and, when the account has a stored setup token, `CLAUDE_CODE_OAUTH_TOKEN`. A fleet session gets `FLEET_WHO`.
+Claude Code sessions also get `CLAUDE_CONFIG_DIR` (the account's `configDir`) and, when the account has a stored setup token, `CLAUDE_CODE_OAUTH_TOKEN`. A fleet session gets `FLEET_WHO`. Every Claude Code session gets `REINS_SID`, its own key, and `harness/bin` on its `PATH`, so it can run `reins`.
 
 ## Config
 
@@ -258,6 +259,30 @@ The harness never removes a session's backups when the session ends, is killed o
 While a session lives, the harness keeps the directories its edit tools wrote to in the kept record. The worktree cleanup and "Free up space" leave anything that holds one of them alone, since a rewind restores files where they were.
 
 The app offers "Rewind files to before this" in the menu of each of the user's turns that has a checkpoint, in a live session. It shows the dry run, asks for a confirm, and shows the result.
+
+### Goal mode
+
+The turn `/goal [turns=N] TEXT` on a Claude session sets a goal. The session keeps working on it across turns until a judge says it is done, it needs you, or its turn budget runs out (20 turns by default, 100 at most). `/goal` says how it stands, `/goal resume` asks the judge again after a pause, and `/goal stop` drops it. The app sets, resumes and drops goals from the session menu and shows the goal in the header.
+
+TEXT goes to the session as its first turn. When every turn of the session is over, the judge (Sonnet, as the session's account, no tools) reads the goal and the end of the session's last reply and answers `DONE`, `CONTINUE` with the next instruction, or `BLOCKED` with a question for you. A `CONTINUE` goes to the session as its next turn. A `BLOCKED`, an interrupt, a judge that does not answer, or a harness restart pauses the goal. Your next turn carries it on once that turn ends. Each verdict goes into the log as a note. A goal is kept across a harness restart and comes back paused.
+
+## The reins command
+
+`harness/bin/reins.mjs` drives the harness on its machine from a shell, a script, cron or an agent session. It talks to a unix socket the harness serves at `REINS_CTL` (mode 600, so only the harness's user).
+
+```
+reins ls                                   sessions on this machine
+reins new [--cwd DIR] [--agent A] [--title T] [--model M] [--wait] PROMPT
+reins send SESSION TEXT                    TEXT "-" reads stdin
+reins wait SESSION [--until ended] [--timeout SECONDS]
+reins capture SESSION [-n N]               its last output blocks
+reins interrupt SESSION | reins stop SESSION
+reins api                                  every op, as JSON
+```
+
+SESSION is a session's key, a unique prefix of it, or `self` inside a reins session. `--json` prints the answer as JSON. The exit codes are 0 ok, 1 refused, 2 usage, 3 no such session, 4 harness unreachable and 5 a wait that timed out.
+
+A `new`, `send`, `interrupt` or `stop` goes through the controller as a `do` event (protocol 19), so the session is the controller's and shows in the app as ever. The machine's owner mints a new session's id, and takes the rest only for sessions this machine hosts. `wait` counts a session as working while a turn runs, while a goal is set and not paused, and for a minute after a `send` that has not begun. `capture` holds the last 500 blocks of what the session said, and keeps an ended session's for 30 minutes. The socket speaks one JSON request per line, `{"id","op","args"}`, and answers `{"id","ok","result"|"error"}`.
 
 ## Task worktrees
 
