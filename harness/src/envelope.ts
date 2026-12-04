@@ -57,7 +57,13 @@ export type HarnessEvent =
   | { type: 'error'; reqId: string; msg: string; sid?: Sid }
   // login (v0.2.34): a login-verification result {account, loggedIn, detail};
   // secret-free (no token). An older desk ignores an unknown report kind.
-  | { type: 'report'; kind: 'machine' | 'projects' | 'usage' | 'spend' | 'login'; body: unknown };
+  | { type: 'report'; kind: 'machine' | 'projects' | 'usage' | 'spend' | 'login'; body: unknown }
+  // the reins CLI (protocol 19): ask this machine's controller to start a
+  // session here, or to send, interrupt or end one it controls. An older
+  // desk drops it as a bad event
+  | { type: 'do'; op: 'start'; agentId: string; cwd: string; opts: string }
+  | { type: 'do'; op: 'send'; sid: Sid; text: string }
+  | { type: 'do'; op: 'interrupt' | 'end'; sid: Sid };
 
 export type Decoded =
   | { id: string; req: ShipRequest }

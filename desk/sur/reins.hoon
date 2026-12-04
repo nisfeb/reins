@@ -51,6 +51,18 @@
       [%now =sid id=@uv]
       [%adopt from=sid to=sid]              ::  a restarted session takes the old one's
   ==
+::  a device's harness asks its controller to start or drive a session
+::  (protocol 19, the reins CLI): h-event %do, forwarded as mark
+::  %reins-device-do. a start goes to the machine's owner, which mints
+::  the sid with itself as controller and the device as host; the rest
+::  go to the session's controller. the device is always src: a poke
+::  names no host
++$  device-do
+  $%  [%start agent-id=@ta cwd=@t opts=@t]
+      [%send =sid text=@t]
+      [%interrupt =sid]
+      [%end =sid]
+  ==
 ::  local admin, mark %noun
 +$  admin
   $%  [%allow =ship]
@@ -141,6 +153,7 @@
       ::  start; an older harness never sends it
       [%error req-id=@t msg=@t sid=(unit sid)]
       [%report =report]
+      [%do =device-do]                      ::  protocol 19
   ==
 ::  fact on /inventory, mark %reins-inventory
 +$  inventory-update  [harness=?(%up %down) agents=(list agent-desc)]

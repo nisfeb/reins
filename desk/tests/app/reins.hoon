@@ -7960,4 +7960,88 @@
         %-  pairs:enjs:format
         ~[['action' s+'set-device-state'] ['ship' s+'~nec'] ['state' s+'paused']]
   ==
+::
+::  the reins CLI (protocol 19): a harness %do event
+::
+++  do-env
+  |=  body=(list [@t json])
+  ^-  @t
+  %-  en:json:html
+  :-  %o
+  %-  malt
+  ^-  (list [@t json])
+  :~  ['v' [%n '1']]
+      ['id' [%s 't1']]
+      ['kind' [%s 'event']]
+      ['body' [%o (malt (weld ~[['type' [%s 'do']]] body))]]
+  ==
+++  cli-start
+  %-  do-env
+  :~  ['op' [%s 'start']]  ['agentId' [%s 'echo']]  ['cwd' [%s '/w']]
+      ['opts' [%s '{"title":"cli job"}']]
+  ==
+::  a device's start goes to its owner, which mints the sid
+++  test-cli-start-goes-to-owner
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~nec]))
+  ;<  caz=(list card)  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins cli-start])
+  %+  ex-equal  !>(&)
+  !>  %+  lien  caz
+      |=  c=card
+      ?.  ?=([%pass [%device-do ~] %agent [%~nec %reins] %poke %reins-device-do *] c)  |
+      =(`device-do:sur`[%start ~.echo '/w' '{"title":"cli job"}'] !<(device-do:sur q.cage.task.q.c))
+::  the owner starts it on the device under its own sid, titled
+++  test-cli-start-on-the-controller
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~nec]))
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
+  ;<  caz=(list card)  bind:m
+    ((do-as ~nec) (do-poke %reins-device-do !>(`device-do:sur`[%start ~.echo '/w' '{"title":"cli job"}'])))
+  =/  starts=(list sid:sur)
+    %+  murn  caz
+    |=  c=card
+    ^-  (unit sid:sur)
+    ?.  ?=([%pass * %agent [%~nec %reins] %poke %reins-command *] c)  ~
+    =/  cmd  !<(command:sur q.cage.task.q.c)
+    ?.  ?=(%start-session -.cmd)  ~
+    ?.  &(=(agent-id.cmd ~.echo) =(cwd.cmd '/w'))  ~
+    `sid.cmd
+  ?>  ?=([* ~] starts)
+  ;<  ~  bind:m  (ex-equal !>(~zod) !>(controller.i.starts))
+  ;<  sav=vase  bind:m  get-save
+  (ex-equal !>('cli job') !>(title:(~(got by meta:(saved sav)) i.starts)))
+::  a start from a ship that is no device here is refused
+++  test-cli-start-refuses-stranger
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~nec]))
+  %-  ex-fail
+  ((do-as ~nec) (do-poke %reins-device-do !>(`device-do:sur`[%start ~.echo '/w' '{}'])))
+::  a device drives only the sessions it hosts
+++  test-cli-send-only-its-own
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~nec]))
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~bus]))
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~bus]))
+  ;<  *  bind:m
+    (do-poke %reins-do !>(`do:sur`[~nec %start-session s-sid ~.echo '/tmp' '{}']))
+  ;<  ~  bind:m
+    %-  ex-fail
+    ((do-as ~bus) (do-poke %reins-device-do !>(`device-do:sur`[%interrupt s-sid])))
+  ;<  caz=(list card)  bind:m
+    ((do-as ~nec) (do-poke %reins-device-do !>(`device-do:sur`[%interrupt s-sid])))
+  %+  ex-equal  !>(&)
+  !>  %+  lien  caz
+      |=  c=card
+      ?.  ?=([%pass * %agent [%~nec %reins] %poke %reins-command *] c)  |
+      =(`command:sur`[%interrupt s-sid] !<(command:sur q.cage.task.q.c))
 --

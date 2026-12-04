@@ -14,7 +14,7 @@
 ::  ship <-> harness or ship <-> client protocol. a harness reports the one
 ::  it expects; the client compares both with its own.
 ::
-++  protocol  18
+++  protocol  19
 ::
 ++  en-env
   |=  [id=@t kind=@t body=json]
@@ -219,6 +219,26 @@
     ?.  ?=([~ %a *] lv)  ~
     =/  live  (murn p.u.lv de-sid)
     `[%hello u.num drivers agents live (de-harness-ver (fall (~(get by m) 'harness') ~))]
+  ::
+      %'do'
+    =/  op  (so-at m 'op')
+    ?~  op  ~
+    ?:  =('start' u.op)
+      =/  ag  (so-at m 'agentId')
+      =/  cw  (so-at m 'cwd')
+      =/  os  (so-at m 'opts')
+      ?:  |(?=(~ ag) ?=(~ cw) ?=(~ os))  ~
+      ?.  ((sane %ta) u.ag)  ~
+      `[%do %start `@ta`u.ag u.cw u.os]
+    =/  s  (de-sid (fall (~(get by m) 'sid') ~))
+    ?~  s  ~
+    ?:  =('send' u.op)
+      =/  tx  (so-at m 'text')
+      ?~  tx  ~
+      `[%do %send u.s u.tx]
+    ?:  =('interrupt' u.op)  `[%do %interrupt u.s]
+    ?:  =('end' u.op)  `[%do %end u.s]
+    ~
   ::
       %'inventory'
     =/  ags  (~(get by m) 'agents')

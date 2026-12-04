@@ -682,6 +682,13 @@
     =^  cards  state  (handle-do:hc !<(do:reins vase))
     [cards this(git-state live-git:hc, attention live-attention:hc)]
   ::
+      %reins-device-do
+    ::  a device's harness (its reins CLI) starts or drives a session we
+    ::  control on it (protocol 19)
+    ?>  (allowed:hc src.bowl)
+    =^  cards  state  (handle-device-do:hc src.bowl !<(device-do:reins vase))
+    [cards this(git-state live-git:hc, attention live-attention:hc)]
+  ::
       %reins-task-do
     ?>  =(our.bowl src.bowl)
     =^  cards  state  (route-task-do:hc !<(task-do:reins vase))
@@ -1241,6 +1248,13 @@
     =/  lr=login-result:reins  [u.account | why now.bowl]
     =/  mine  (~(gut by logins) u.host *(map @t login-result:reins))
     `this(logins (~(put by logins) u.host (~(put by mine) u.account lr)))
+  ::
+      [%device-do ~]
+    ::  our controller's answer to a CLI request: a refusal is logged; the
+    ::  CLI waiting on it times out and says so
+    ?.  ?=(%poke-ack -.sign)  `this
+    ?~  p.sign  `this
+    ((slog 'reins: the controller refused the CLI request' u.p.sign) `this)
   ::
       [%forget-end ~]
     ::  ack for ending a live session we forgot: the forget asks after it
@@ -1920,6 +1934,11 @@
     =/  cur  (~(get by hosted) u.sid.u.hev)
     ?.  ?&(?=(^ cur) ?=(%starting status.u.cur))  `state
     (emit-event u.sid.u.hev [%status %failed msg.u.hev])
+  ::
+      %do
+    ::  the CLI on this machine: its controller starts or drives the
+    ::  session (protocol 19)
+    (route-device-do device-do.u.hev)
   ::
       %report
     ::  a login-verification result is handled outside this =^ block (it
@@ -2655,6 +2674,70 @@
     ::  log the user's turn first, so it sits before the agent's reply
     =^  cards  state  (emit-event s [%output (user-turn:lib text.cmd (lent images.cmd))])
     [(snoc cards req) state]
+  ==
+::  +owner-ship: the machine's owner (+is-owner): its only allowed ship,
+::  else this ship
+::
+++  owner-ship
+  ^-  ship
+  =/  al  ~(tap in allow)
+  ?:  ?=([@ ~] al)  i.al
+  our.bowl
+::  +route-device-do: our harness asks for a session (the reins CLI). a
+::  start goes to our owner, the rest to the session's controller; one
+::  that is us takes it here. a refusal there nacks, and is only logged
+::  here: the CLI times out and says so
+::
+++  route-device-do
+  |=  d=device-do:reins
+  ^-  (quip card _state)
+  =/  to=ship
+    ?-  -.d
+      %start      owner-ship
+      %send       controller.sid.d
+      %interrupt  controller.sid.d
+      %end        controller.sid.d
+    ==
+  ?:  =(to our.bowl)
+    =/  r  (mule |.((handle-device-do our.bowl d)))
+    ?-  -.r
+      %&  p.r
+      %|  ((slog 'reins: the CLI request was refused' p.r) `state)
+    ==
+  :_  state
+  [%pass /device-do %agent [to %reins] %poke %reins-device-do !>(d)]~
+::  +handle-device-do: controller role, for a device's harness (from is
+::  src.bowl, the host). a start mints the sid here, so the session is
+::  ours like one our client started, and shows in the app; its opts
+::  may carry a title. the rest drive a session we control that from
+::  hosts, as our client would
+::
+++  handle-device-do
+  |=  [from=ship d=device-do:reins]
+  ^-  (quip card _state)
+  ?:  ?=(%start -.d)
+    =/  s=sid:reins  [our.bowl (sham [eny.bowl now.bowl from cwd.d])]
+    =^  cards  state  (handle-do [from %start-session s agent-id.d cwd.d opts.d])
+    =/  j  (de:json:html opts.d)
+    =/  title=@t
+      ?.  ?=([~ %o *] j)  ''
+      (fall (so-at:lib p.u.j 'title') '')
+    ?:  =('' title)  [cards state]
+    [cards state(meta (title-meta s title), titled (hand-titled s title))]
+  =/  s=sid:reins
+    ?-  -.d
+      %send       sid.d
+      %interrupt  sid.d
+      %end        sid.d
+    ==
+  ?>  =(controller.s our.bowl)
+  =/  ses  (session-of s)
+  ?~  ses  ~|('reins: no such session' !!)
+  ?>  =(host.u.ses from)                  ::  only one it hosts
+  ?-  -.d
+    %send       (handle-queue [%send s text.d ~ | ''])
+    %interrupt  (handle-do [from %interrupt s])
+    %end        (handle-do [from %end-session s])
   ==
 ::  +handle-do: local poke (client/dojo), controller role. a session
 ::  start is refused (crash, so the poke nacks with the reason) on a host
