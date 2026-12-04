@@ -653,7 +653,10 @@
     ~|  %reins-state-migration-failed
     !!
   =^  cards  state  (load:hc u.old)
-  [cards this]
+  ::  a new desk may speak a new protocol: tell /version watchers now,
+  ::  not at the harness's next hello, which can be days away
+  :_  this
+  [[%give %fact ~[/version] %reins-version !>(own-version:hc)] cards]
 ::
 ++  on-poke
   |=  [=mark =vase]

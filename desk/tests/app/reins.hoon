@@ -2248,6 +2248,22 @@
   ;<  *  bind:m  (do-arvo /lick [%lick %soak /'reins.sock' %reins (hello-env ~)])
   ;<  sav2=vase  bind:m  get-save
   (ex-equal !>(`(unit version-info:sur)``[protocol:lib ~]) !>((~(get by versions:(saved sav2)) ~zod)))
+::  a reload tells /version watchers the new protocol at once, with
+::  the harness version the last hello gave
+++  test-load-facts-version
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (hello-env `a-harness-json)])
+  ;<  sav=vase  bind:m  get-save
+  ;<  caz=(list card)  bind:m  (do-load reins-agent `sav)
+  =/  want=version-info:sur  [protocol:lib `['0.2.0' 'abc1234' 9]]
+  %+  ex-equal  !>(&)
+  !>  %+  lien  caz
+      |=  c=card
+      ?.  ?=([%give %fact [[%version ~] ~] %reins-version *] c)  |
+      =(want !<(version-info:sur q.cage.p.c))
 ::  an allowed ship watching /version gets our protocol at once
 ++  test-version-watch-replays
   %-  eval-mare
