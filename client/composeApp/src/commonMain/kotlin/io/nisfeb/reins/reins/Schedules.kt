@@ -22,7 +22,14 @@ sealed interface Cadence {
     data class Every(val hours: Int) : Cadence
     /** [day] 0 Sunday .. 6 Saturday. */
     data class Weekly(val day: Int, val hour: Int, val minute: Int) : Cadence
+    /** New mail in connection [id] (protocol 20). */
+    data class Mail(val id: String) : Cadence
+    /** A POST to the schedule's webhook (protocol 20). */
+    data object Hook : Cadence
 }
+
+/** Does it wait on an event, not the clock? */
+val Cadence.event: Boolean get() = this is Cadence.Mail || this is Cadence.Hook
 
 /** What a schedule starts: an [agent] in [cwd] on [host], with start [opts] JSON and the first turn, [prompt]. */
 data class ScheduleTarget(val host: String, val agent: String, val cwd: String, val opts: String, val prompt: String)
@@ -60,6 +67,8 @@ data class Schedule(
     val streak: Int = 0,
     /** A run is in flight. */
     val running: Boolean = false,
+    /** A webhook schedule's token, which its URL ends in (protocol 20). */
+    val hook: String? = null,
 )
 
 /** A cadence's fields in range, as the desk checks them. */
@@ -68,13 +77,21 @@ fun cadenceOk(c: Cadence): Boolean = when (c) {
     is Cadence.Daily -> c.hour in 0..23 && c.minute in 0..59
     is Cadence.Every -> c.hours in 1..168
     is Cadence.Weekly -> c.day in 0..6 && c.hour in 0..23 && c.minute in 0..59
+    is Cadence.Mail -> c.id.isNotBlank()
+    Cadence.Hook -> true
 }
 
 private val DAYS = listOf("Sundays", "Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays")
 private fun hm(h: Int, m: Int) = "${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}"
 
-/** "Daily at 09:00", "Every hour at :30", "Every 6 hours", "Mondays at 09:00". */
-fun cadenceLabel(c: Cadence): String = when (c) {
+/**
+ * "Daily at 09:00", "Every hour at :30", "Every 6 hours", "Mondays at
+ * 09:00", "When mail arrives in Fastmail", "When its webhook is called".
+ * [connName] names a mail cadence's connection.
+ */
+fun cadenceLabel(c: Cadence, connName: (String) -> String? = { null }): String = when (c) {
+    is Cadence.Mail -> "When mail arrives in ${connName(c.id) ?: "a removed connection"}"
+    Cadence.Hook -> "When its webhook is called"
     is Cadence.Hourly -> "Every hour at :${c.minute.toString().padStart(2, '0')}"
     is Cadence.Daily -> "Daily at ${hm(c.hour, c.minute)}"
     is Cadence.Every -> if (c.hours == 1) "Every hour" else "Every ${c.hours} hours"
@@ -95,6 +112,8 @@ fun cadenceJson(c: Cadence): JsonObject = buildJsonObject {
         is Cadence.Daily -> { put("kind", "daily"); put("hour", c.hour); put("minute", c.minute) }
         is Cadence.Every -> { put("kind", "every"); put("hours", c.hours) }
         is Cadence.Weekly -> { put("kind", "weekly"); put("day", c.day); put("hour", c.hour); put("minute", c.minute) }
+        is Cadence.Mail -> { put("kind", "mail"); put("connection", c.id) }
+        Cadence.Hook -> put("kind", "hook")
     }
 }
 
@@ -120,6 +139,8 @@ private fun cadenceOf(o: JsonObject?): Cadence? {
         "weekly" -> { val d = n("day"); val h = n("hour"); val m = n("minute")
             // a day off the week is malformed: the row is dropped, not crashed on
             if (d != null && d in 0..6 && h != null && m != null) Cadence.Weekly(d, h, m) else null }
+        "mail" -> o["connection"].asStr()?.let { Cadence.Mail(it) }
+        "hook" -> Cadence.Hook
         else -> null
     }
 }
@@ -149,6 +170,7 @@ fun parseSchedules(json: JsonElement): List<Schedule> = (json as? JsonArray).orE
         runs = (o["runs"] as? JsonArray).orEmpty().mapNotNull(::runOf),
         streak = (o["streak"].asLong() ?: 0).toInt(),
         running = o["running"].asBool() == true,
+        hook = o["hook"].asStr(),
     )
 }
 
@@ -173,6 +195,12 @@ fun scheduleToggle(id: String, enabled: Boolean): JsonObject =
 fun scheduleRunNow(id: String): JsonObject = buildJsonObject { put("action", "run-now"); put("id", id) }
 fun scheduleQuiet(id: String, quiet: Boolean): JsonObject =
     buildJsonObject { put("action", "quiet"); put("id", id); put("quiet", quiet) }
+/** A new webhook token for a schedule; the old URL stops working. */
+fun scheduleRotateHook(id: String): JsonObject = buildJsonObject { put("action", "rotate-hook"); put("id", id) }
+
+/** A webhook schedule's URL on our ship at [base] (its web address), or null without a token or address. */
+fun hookUrl(base: String?, token: String?): String? =
+    if (base.isNullOrBlank() || token.isNullOrBlank()) null else base.trimEnd('/') + "/apps/reins/hook/" + token
 
 /** A run in a word: "Reported", "Nothing to report", "Failed", "Skipped". */
 fun runLabel(o: RunOutcome): String = when (o) {
@@ -219,6 +247,7 @@ data class ScheduleDraft(
         get() = when {
             project.isBlank() || host.isBlank() || cwd.isBlank() -> "Pick a project and a machine"
             prompt.isBlank() -> "Write the prompt it sends"
+            cadence is Cadence.Mail && !cadenceOk(cadence) -> "Pick the inbox it waits on"
             !cadenceOk(cadence) -> "That time is out of range"
             else -> tooLong("The name", savedName(), SCHEDULE_NAME_MAX_BYTES)
                 ?: tooLong("The prompt", prompt, SCHEDULE_PROMPT_MAX_BYTES)

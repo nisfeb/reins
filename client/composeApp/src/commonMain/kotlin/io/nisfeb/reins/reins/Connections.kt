@@ -11,7 +11,8 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 /**
- * Service connections (protocol 20): a mail account a session may use.
+ * Service connections (protocol 20): a mail account, or a plain secret
+ * (an API key, a token), a session may use.
  * The secret lives on one machine (its host), in its harness's
  * connections.json; the ship keeps what the app shows here: the name,
  * grants by project, which scopes ask first, and who a send may reach.
@@ -21,7 +22,8 @@ import kotlinx.serialization.json.put
  */
 
 enum class ConnKind(val wire: String, val label: String) {
-    Imap("imap", "Mail (IMAP)"), Gmail("gmail", "Gmail");
+    Imap("imap", "Mail (IMAP)"), Gmail("gmail", "Gmail"), Secret("secret", "Secret");
+    val mail: Boolean get() = this != Secret
     companion object { fun of(s: String?): ConnKind? = entries.firstOrNull { it.wire == s } }
 }
 
@@ -30,9 +32,15 @@ enum class ConnScope(val wire: String, val label: String, val blurb: String) {
     Read("read", "Read", "search and read mail"),
     Organize("organize", "Organize", "mark, move and label"),
     Draft("draft", "Draft", "write drafts"),
-    Send("send", "Send", "send mail, to the allowlist only");
+    Send("send", "Send", "send mail, to the allowlist only"),
+    /** A plain secret's only scope: set in the session's environment, where it can read it. */
+    Use("use", "Use", "read it as an environment variable");
     companion object { fun of(s: String?): ConnScope? = entries.firstOrNull { it.wire == s } }
 }
+
+/** The scopes a kind may be granted, as the desk checks them (+scopes-fit). */
+fun scopesFor(kind: ConnKind): List<ConnScope> =
+    if (kind.mail) ConnScope.entries.filter { it != ConnScope.Use } else listOf(ConnScope.Use)
 
 enum class ConnStatus(val wire: String) {
     Ok("ok"), Failing("failing"), Reauth("reauth"), Unknown("unknown"), Gone("gone");
@@ -179,9 +187,10 @@ data class ImapDraft(
         connectionPut(id ?: newId(), host, ConnKind.Imap, name.trim(), fields())
 }
 
-/** A connection's state in a few words, for its card. */
+/** A connection's state in a few words, for its card. A secret's address is its variable's name. */
 fun connStatusLabel(c: Connection): String = when (c.status) {
-    ConnStatus.Ok -> if (c.address.isNotBlank()) "Connected as ${c.address}" else "Connected"
+    ConnStatus.Ok -> if (c.kind == ConnKind.Secret) (if (c.address.isNotBlank()) "Stored as \$${c.address}" else "Stored")
+        else if (c.address.isNotBlank()) "Connected as ${c.address}" else "Connected"
     ConnStatus.Failing -> "Failing"
     ConnStatus.Reauth -> "Sign in again"
     ConnStatus.Unknown -> "Not checked yet"
@@ -194,3 +203,68 @@ fun grantsFor(cs: List<Connection>, project: String): List<Pair<Connection, Set<
 
 /** "Read, Send" */
 fun scopesLabel(s: Set<ConnScope>): String = ConnScope.entries.filter { it in s }.joinToString(", ") { it.label }
+
+/** The desk's and harness's limits on a plain secret. */
+const val SECRET_VALUE_MAX = 16_384
+private val ENV_NAME = Regex("^[A-Z][A-Z0-9_]{0,63}$")
+private val ENV_KEPT = setOf("PATH", "HOME", "USER", "LOGNAME", "SHELL", "TERM", "TMPDIR", "LANG", "PWD", "HOSTNAME", "DISPLAY", "EDITOR", "VISUAL", "PAGER")
+private val ENV_KEPT_PREFIX = listOf("LD_", "DYLD_", "NODE_", "NPM_", "CLAUDE_", "ANTHROPIC_", "REINS_", "GIT_", "SSH_", "XDG_", "LC_")
+
+/** A variable a secret may set, as the harness takes it: capitals, digits and _, and none a session runs on. */
+fun envNameOk(n: String): Boolean =
+    ENV_NAME.matches(n) && n !in ENV_KEPT && ENV_KEPT_PREFIX.none { n.startsWith(it) }
+
+/**
+ * The add form for a plain secret: its value, held only while the form is
+ * open, goes to the host in [fields], set there as [env] in the sessions
+ * granted Use.
+ */
+data class SecretDraft(
+    val id: String? = null,
+    val name: String = "",
+    val host: String = "",
+    val env: String = "",
+    val value: String = "",
+) {
+    val problem: String?
+        get() = when {
+            name.isBlank() -> "Give it a name"
+            utf8Bytes(name.trim()) > CONN_NAME_MAX_BYTES -> "The name is too long"
+            host.isBlank() -> "Pick the machine that keeps it"
+            !envNameOk(env.trim()) -> "The variable name must be capitals, digits and _, and not one a session runs on"
+            value.isBlank() -> "Enter its value"
+            value.trim().length > SECRET_VALUE_MAX -> "The value is too long"
+            else -> null
+        }
+
+    fun fields(): String = buildJsonObject { put("value", value.trim()); put("env", env.trim()) }.toString()
+
+    fun toPut(newId: () -> String = UvKey::random): JsonObject =
+        connectionPut(id ?: newId(), host, ConnKind.Secret, name.trim(), fields())
+}
+
+/** How a call on a connection went. */
+enum class ConnOutcome(val wire: String, val label: String) {
+    Ok("ok", "done"), Refused("refused", "refused"), Denied("denied", "you said no"), Failed("failed", "failed");
+    companion object { fun of(s: String?): ConnOutcome? = entries.firstOrNull { it.wire == s } }
+}
+
+/** One call a session made on a connection: when ([at], unix s), its session, who ran it, the tool and how it went. */
+data class ConnEvent(val at: Long, val sid: Sid?, val who: String, val tool: String, val outcome: ConnOutcome, val note: String)
+
+/** `/x/connection-log/<id>`, newest first; a malformed entry is dropped. */
+fun parseConnLog(json: JsonElement): List<ConnEvent> = (json as? JsonArray).orEmpty().mapNotNull { e ->
+    val o = e as? JsonObject ?: return@mapNotNull null
+    val sid = (o["sid"] as? JsonObject)?.let { s ->
+        val c = s["controller"].asStr(); val k = s["key"].asStr()
+        if (c != null && k != null) Sid(c, k) else null
+    }
+    ConnEvent(
+        at = o["at"].asLong() ?: return@mapNotNull null,
+        sid = sid,
+        who = o["who"].asStr().orEmpty(),
+        tool = o["tool"].asStr().orEmpty(),
+        outcome = ConnOutcome.of(o["outcome"].asStr()) ?: return@mapNotNull null,
+        note = o["note"].asStr().orEmpty(),
+    )
+}

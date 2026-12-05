@@ -37,7 +37,11 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.nisfeb.reins.reins.ConnEvent
 import io.nisfeb.reins.reins.ConnKind
+import io.nisfeb.reins.reins.ConnOutcome
+import io.nisfeb.reins.reins.SecretDraft
+import io.nisfeb.reins.reins.scopesFor
 import io.nisfeb.reins.reins.ConnScope
 import io.nisfeb.reins.reins.ConnStatus
 import io.nisfeb.reins.reins.Connection
@@ -62,6 +66,10 @@ class ConnectionActions(
     val rename: (Connection, String) -> Unit,
     val check: (Connection) -> Unit,
     val remove: (Connection) -> Unit,
+    /** A plain secret's value: goes to the host like a password. */
+    val putSecret: (SecretDraft) -> Unit = {},
+    /** Its activity, newest first; null when it can't be read (an older desk). */
+    val log: suspend (Connection) -> List<ConnEvent>? = { null },
 )
 
 /**
@@ -85,6 +93,7 @@ fun ConnectionsScreen(
 ) {
     var adding by remember { mutableStateOf<ImapDraft?>(null) }
     var gmail by remember { mutableStateOf<GmailDraft?>(null) }
+    var secret by remember { mutableStateOf<SecretDraft?>(null) }
     var removing by remember { mutableStateOf<Connection?>(null) }
     val body = @Composable { mod: Modifier ->
         Column(mod.fillMaxSize()) {
@@ -93,21 +102,26 @@ fun ConnectionsScreen(
                     Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Mail accounts your sessions may use. The password stays on the machine that keeps it.",
+                    Text("Mail accounts and secrets your sessions may use. Each stays on the machine that keeps it.",
                         Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Button(onClick = { adding = ImapDraft(host = machines.firstOrNull().orEmpty()) }, enabled = machines.isNotEmpty()) {
                         Text("Add mail account")
                     }
                     if (signIn != null) TextButton(onClick = { gmail = GmailDraft(host = machines.firstOrNull().orEmpty()) },
                         enabled = machines.isNotEmpty()) { Text("Add Gmail") }
+                    TextButton(onClick = { secret = SecretDraft(host = machines.firstOrNull().orEmpty()) },
+                        enabled = machines.isNotEmpty()) { Text("Add secret") }
                 }
                 if (connections.isEmpty()) Text("No connections yet.", Modifier.padding(16.dp))
                 LazyColumn(Modifier.fillMaxSize()) {
                     items(connections, key = { it.id }) { c ->
                         ConnectionCard(c, projects, actions,
                             onReplace = {
-                                if (c.kind == ConnKind.Gmail) gmail = GmailDraft(id = c.id, name = c.name, host = c.host)
-                                else adding = replaceDraft(c)
+                                when (c.kind) {
+                                    ConnKind.Gmail -> gmail = GmailDraft(id = c.id, name = c.name, host = c.host)
+                                    ConnKind.Secret -> secret = SecretDraft(id = c.id, name = c.name, host = c.host, env = c.address)
+                                    ConnKind.Imap -> adding = replaceDraft(c)
+                                }
                             },
                             canReplace = c.kind != ConnKind.Gmail || signIn != null,
                             onRemove = { removing = c })
@@ -123,6 +137,9 @@ fun ConnectionsScreen(
     adding?.let { d ->
         ImapForm(d, machines, onCancel = { adding = null }, onSave = { actions.put(it); adding = null })
     }
+    secret?.let { d ->
+        SecretForm(d, machines, onCancel = { secret = null }, onSave = { actions.putSecret(it); secret = null })
+    }
     gmail?.let { d ->
         if (signIn != null) GmailForm(d, machines, signIn, onCancel = { gmail = null }, onDone = { g, token -> actions.putGmail(g, token); gmail = null })
     }
@@ -130,7 +147,8 @@ fun ConnectionsScreen(
         AlertDialog(
             onDismissRequest = { removing = null },
             title = { Text("Remove \"${c.name}\"?") },
-            text = { Text("${shortShip(c.host)} forgets its password and no session can use it. The account itself is untouched.") },
+            text = { Text(if (c.kind == ConnKind.Secret) "${shortShip(c.host)} forgets its value and no session gets it."
+                else "${shortShip(c.host)} forgets its password and no session can use it. The account itself is untouched.") },
             confirmButton = { TextButton(onClick = { actions.remove(c); removing = null }) { Text("Remove") } },
             dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } },
         )
@@ -154,6 +172,7 @@ private fun ConnectionCard(
     onReplace: () -> Unit, onRemove: () -> Unit, canReplace: Boolean = true,
 ) {
     var open by remember(c.id) { mutableStateOf(false) }
+    var activity by remember(c.id) { mutableStateOf(false) }
     var renaming by remember(c.id) { mutableStateOf<String?>(null) }
     ReinsCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
         Column(Modifier.padding(12.dp)) {
@@ -176,12 +195,15 @@ private fun ConnectionCard(
                 style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp),
             )
             if (open) Access(c, projects, actions)
-            Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+            if (activity) Activity(c, actions)
+            FlowRow(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
                 TextButton(onClick = { open = !open }) { Text(if (open) "Hide access" else "Access") }
+                TextButton(onClick = { activity = !activity }) { Text(if (activity) "Hide activity" else "Activity") }
                 TextButton(onClick = { actions.check(c) }) { Text("Check") }
                 if (canReplace) TextButton(onClick = onReplace) {
                     Text(when {
                         c.kind == ConnKind.Gmail -> "Sign in again"
+                        c.kind == ConnKind.Secret -> "New value"
                         c.status == ConnStatus.Failing || c.status == ConnStatus.Gone -> "Fix password"
                         else -> "New password"
                     })
@@ -218,13 +240,16 @@ private fun Access(c: Connection, projects: List<String>, actions: ConnectionAct
         Text("A session gets it only on ${shortShip(c.host)}, the machine that keeps it.",
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         val rows = listOf(GENERAL_GRANT) + (projects + c.grants.keys.filter { it != GENERAL_GRANT }).distinct().sorted()
+        if (c.kind == ConnKind.Secret) Text(
+            "A session granted Use gets it as \$${c.address.ifBlank { "its variable" }} and can read the value. Grant it only where you trust the session with it.",
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
         rows.forEach { p ->
             val have = c.grants[p].orEmpty()
             Column(Modifier.fillMaxWidth().padding(top = 6.dp)) {
                 Text(if (p == GENERAL_GRANT) "Chats without a project" else p, style = MaterialTheme.typography.bodySmall,
                     fontWeight = if (have.isNotEmpty()) FontWeight.SemiBold else FontWeight.Normal)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ConnScope.entries.forEach { s ->
+                    scopesFor(c.kind).forEach { s ->
                         val on = s in have
                         ChoiceChip(selected = on, onClick = { actions.grant(c, p, if (on) have - s else have + s) },
                             label = { Text(s.label) },
@@ -233,12 +258,14 @@ private fun Access(c: Connection, projects: List<String>, actions: ConnectionAct
                 }
             }
         }
+        // a secret has no calls to ask about, nor anyone to send to
+        if (!c.kind.mail) return@Column
         Spacer(Modifier.height(8.dp))
         FieldHeader("Ask me first")
         Text("A session waits for your yes before it does these.",
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            ConnScope.entries.filter { it != ConnScope.Read }.forEach { s ->
+            scopesFor(c.kind).filter { it != ConnScope.Read }.forEach { s ->
                 val on = s in c.confirm
                 ChoiceChip(selected = on, onClick = { actions.confirm(c, if (on) c.confirm - s else c.confirm + s) },
                     label = { Text(s.label) })
@@ -369,7 +396,7 @@ private fun GmailForm(start: GmailDraft, machines: List<String>, signIn: GoogleS
                 Text("Projects get only what you grant them later, within this.",
                     style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ConnScope.entries.forEach { s ->
+                    scopesFor(ConnKind.Gmail).forEach { s ->
                         val on = s in d.scopes
                         ChoiceChip(selected = on, onClick = { d = d.copy(scopes = if (on) d.scopes - s else d.scopes + s) }, label = { Text(s.label) })
                     }
@@ -388,5 +415,90 @@ private fun GmailForm(start: GmailDraft, machines: List<String>, signIn: GoogleS
                 }
             }) { Text("Sign in with Google") }
         },
+    )
+}
+
+/**
+ * A connection's activity: each call a session made on it, newest first,
+ * read when opened and again on Refresh.
+ */
+@Composable
+private fun Activity(c: Connection, actions: ConnectionActions) {
+    var log by remember(c.id) { mutableStateOf<List<ConnEvent>?>(null) }
+    var loaded by remember(c.id) { mutableStateOf(false) }
+    var round by remember(c.id) { mutableStateOf(0) }
+    androidx.compose.runtime.LaunchedEffect(c.id, round) { log = actions.log(c); loaded = true }
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            FieldHeader("Activity")
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = { round++ }) { Text("Refresh") }
+        }
+        val l = log
+        when {
+            !loaded -> Text("Reading...", style = MaterialTheme.typography.labelSmall)
+            l == null -> Text("This ship's desk keeps no activity yet. Update it to see it.",
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            l.isEmpty() -> Text("No session has used it yet.", style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            else -> l.take(ACTIVITY_SHOWN).forEach { e -> ActivityRow(e) }
+        }
+    }
+}
+
+/** How many entries the card shows; the desk keeps 200. */
+private const val ACTIVITY_SHOWN = 50
+
+@Composable
+private fun ActivityRow(e: ConnEvent) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(e.tool, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.width(6.dp))
+            TonePill(e.outcome.label, outcomeTone(e.outcome))
+            Spacer(Modifier.width(6.dp))
+            Text(listOfNotNull(localTime(e.at), e.who.ifBlank { null }).joinToString(" · "),
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (e.note.isNotBlank()) Text(e.note, style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+private fun outcomeTone(o: ConnOutcome): StatusTone = when (o) {
+    ConnOutcome.Ok -> StatusTone.Done
+    ConnOutcome.Refused, ConnOutcome.Failed -> StatusTone.Error
+    ConnOutcome.Denied -> StatusTone.Attention
+}
+
+/** Add a plain secret (an API key, a token), or give one a new value. */
+@Composable
+private fun SecretForm(start: SecretDraft, machines: List<String>, onCancel: () -> Unit, onSave: (SecretDraft) -> Unit) {
+    var d by remember { mutableStateOf(start) }
+    val replacing = start.id != null
+    FormDialog(
+        changed = d != start,
+        onCancel = onCancel,
+        title = { Text(if (replacing) "New value for ${start.name}" else "Add secret") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (!replacing) {
+                    OutlinedTextField(d.name, { d = d.copy(name = it) }, label = { Text("Name") }, singleLine = true,
+                        modifier = Modifier.fillMaxWidth())
+                    Spacer(Modifier.height(8.dp))
+                    Choice("Kept on", if (d.host.isBlank()) "Pick a machine" else shortShip(d.host), machines, show = ::shortShip) {
+                        d = d.copy(host = it)
+                    }
+                }
+                OutlinedTextField(d.env, { d = d.copy(env = it.uppercase()) }, label = { Text("Variable name") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(d.value, { d = d.copy(value = it) }, label = { Text("Value") }, singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+                Text("Sessions you grant it get it in their environment, and can read it. Its machine keeps it; the ship and this app never do.",
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                d.problem?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall) }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(d) }, enabled = d.problem == null) { Text(if (replacing) "Save" else "Add") } },
     )
 }

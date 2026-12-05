@@ -1124,6 +1124,8 @@ private fun LoggedIn(
                 navigateToSession(r.sid, s.target.host, summaries.firstOrNull { it.sid == r.sid }?.displayTitle() ?: s.name.ifBlank { "scheduled run" })
             },
             connections = connections.orEmpty(),
+            hookBase = session.baseUrl?.toString(),
+            onRotateHook = { s -> store.scheduleDo(io.nisfeb.reins.reins.scheduleRotateHook(s.id), "making a new webhook URL") },
         )
     }
     @Composable
@@ -1144,6 +1146,9 @@ private fun LoggedIn(
                 rename = { c, n -> store.connectionDo(io.nisfeb.reins.reins.connectionRename(c.id, n), "renaming ${c.name}") },
                 check = { c -> store.connectionDo(io.nisfeb.reins.reins.connectionCheck(c.id), "checking ${c.name}") },
                 remove = { c -> store.connectionDo(io.nisfeb.reins.reins.connectionRemove(c.id), "removing ${c.name}") },
+                // the label never names the value
+                putSecret = { d -> store.connectionDo(d.toPut(), if (d.id == null) "adding ${d.name.trim()}" else "saving the new value") },
+                log = { c -> store.connectionLog(c.id) },
             ),
             onBack = { pop() },
             embedded = embedded,

@@ -40,6 +40,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.nisfeb.reins.reins.Cadence
+import io.nisfeb.reins.reins.event
 import io.nisfeb.reins.reins.Dispatch
 import io.nisfeb.reins.reins.MODELS
 import io.nisfeb.reins.reins.PERMISSION_MODES
@@ -82,6 +83,10 @@ fun SchedulesScreen(
     onOpenRun: ((Schedule, ScheduleRun) -> Unit)? = null,
     /** Our connections, so the form can say which a run will get (protocol 20). */
     connections: List<io.nisfeb.reins.reins.Connection> = emptyList(),
+    /** Our ship's web address, which a webhook's URL starts with; null when unknown. */
+    hookBase: String? = null,
+    /** A new webhook token for a schedule (protocol 20). */
+    onRotateHook: (Schedule) -> Unit = {},
 ) {
     var editing by remember { mutableStateOf<ScheduleDraft?>(null) }
     var removing by remember { mutableStateOf<Schedule?>(null) }
@@ -105,7 +110,9 @@ fun SchedulesScreen(
                             ScheduleCard(s, now, labelOf,
                                 onToggle = { onToggle(s, it) }, onRunNow = { onRunNow(s) },
                                 onEdit = { editing = draftOf(s) }, onRemove = { removing = s },
-                                onQuiet = { onQuiet(s, it) }, onOpenRun = onOpenRun?.let { f -> { r: ScheduleRun -> f(s, r) } })
+                                onQuiet = { onQuiet(s, it) }, onOpenRun = onOpenRun?.let { f -> { r: ScheduleRun -> f(s, r) } },
+                                connName = { id -> connections.firstOrNull { it.id == id }?.name },
+                                hookUrl = io.nisfeb.reins.reins.hookUrl(hookBase, s.hook), onRotateHook = { onRotateHook(s) })
                         }
                     }
                 }
@@ -138,15 +145,18 @@ private fun ScheduleCard(
     s: Schedule, now: Long, labelOf: (String, String) -> String,
     onToggle: (Boolean) -> Unit, onRunNow: () -> Unit, onEdit: () -> Unit, onRemove: () -> Unit,
     onQuiet: (Boolean) -> Unit = {}, onOpenRun: ((ScheduleRun) -> Unit)? = null,
+    connName: (String) -> String? = { null }, hookUrl: String? = null, onRotateHook: () -> Unit = {},
 ) {
     val opts = draftOf(s)
     var history by remember(s.id) { mutableStateOf(false) }
+    var rotating by remember(s.id) { mutableStateOf(false) }
     ReinsCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
         Column(Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(scheduleTitle(s), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("${cadenceLabel(s.cadence)} (${offsetLabel(s.offsetMinutes)})", style = MaterialTheme.typography.bodySmall)
+                    Text(if (s.cadence.event) cadenceLabel(s.cadence, connName)
+                        else "${cadenceLabel(s.cadence)} (${offsetLabel(s.offsetMinutes)})", style = MaterialTheme.typography.bodySmall)
                 }
                 Switch(checked = s.enabled, onCheckedChange = onToggle,
                     modifier = Modifier.semantics { contentDescription = if (s.enabled) "Turn off ${scheduleTitle(s)}" else "Turn on ${scheduleTitle(s)}" })
@@ -159,9 +169,15 @@ private fun ScheduleCard(
             Text(s.target.prompt, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
             Text(
-                if (s.enabled) "Next: ${localTime(s.next)} (${relativeAhead(now, s.next)})" else "Off",
+                when {
+                    !s.enabled -> "Off"
+                    s.cadence is io.nisfeb.reins.reins.Cadence.Mail -> "Runs when new mail arrives"
+                    s.cadence == io.nisfeb.reins.reins.Cadence.Hook -> "Runs when its webhook is called"
+                    else -> "Next: ${localTime(s.next)} (${relativeAhead(now, s.next)})"
+                },
                 style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 4.dp),
             )
+            if (s.cadence == io.nisfeb.reins.reins.Cadence.Hook) HookRow(hookUrl, onRotate = { rotating = true })
             val latest = s.runs.firstOrNull()
             // a desk before protocol 18 sends no runs: its last fire's word, as before
             if (latest == null) s.last?.let { l ->
@@ -202,6 +218,37 @@ private fun ScheduleCard(
                 TextButton(onClick = onEdit) { Text("Edit") }
                 TextButton(onClick = onRemove) { Text("Delete") }
             }
+        }
+    }
+    if (rotating) AlertDialog(
+        onDismissRequest = { rotating = false },
+        title = { Text("New webhook URL?") },
+        text = { Text("The old URL stops working at once. Anything that calls it needs the new one.") },
+        confirmButton = { TextButton(onClick = { onRotateHook(); rotating = false }) { Text("Make a new one") } },
+        dismissButton = { TextButton(onClick = { rotating = false }) { Text("Cancel") } },
+    )
+}
+
+/**
+ * A webhook schedule's URL, to copy into whatever calls it, and a way to
+ * make a new one. Anyone with the URL can run the schedule, so it is
+ * shown only here.
+ */
+@Composable
+private fun HookRow(url: String?, onRotate: () -> Unit) {
+    val clip = androidx.compose.ui.platform.LocalClipboardManager.current
+    Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+        if (url == null) Text("Its URL appears once the ship has made it.", style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        else {
+            Text(url, style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.semantics { contentDescription = "Webhook URL" })
+            Text("POST to it to run the schedule. Its body reaches the session as untrusted input. Anyone with the URL can run it.",
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+            if (url != null) TextButton(onClick = { clip.setText(androidx.compose.ui.text.AnnotatedString(url)) }) { Text("Copy URL") }
+            TextButton(onClick = onRotate) { Text("New URL") }
         }
     }
 }
@@ -247,9 +294,10 @@ fun relativeAhead(now: Long, at: Long): String {
     }
 }
 
-private val KINDS = listOf("Daily", "Hourly", "Every N hours", "Weekly")
+private val KINDS = listOf("Daily", "Hourly", "Every N hours", "Weekly", "New mail", "Webhook")
 private fun kindOf(c: Cadence) = when (c) {
     is Cadence.Daily -> 0; is Cadence.Hourly -> 1; is Cadence.Every -> 2; is Cadence.Weekly -> 3
+    is Cadence.Mail -> 4; Cadence.Hook -> 5
 }
 private val WEEKDAYS = listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
 
@@ -264,6 +312,8 @@ private fun ScheduleForm(start: ScheduleDraft, dispatch: Dispatch?, connections:
     val problem = d.problem ?: blank.firstOrNull()?.let { "$it needs a number" }
     val labelOf = LocalAccountLabel.current
     val project = dispatch?.projects?.firstOrNull { it.name == d.project }
+    // the inboxes a mail schedule may wait on: mail connections, not secrets
+    val mailConns = connections.filter { it.kind.mail }
     FormDialog(
         changed = d != start || blank.isNotEmpty(),
         onCancel = onCancel,
@@ -299,16 +349,33 @@ private fun ScheduleForm(start: ScheduleDraft, dispatch: Dispatch?, connections:
                             if (kindOf(d.cadence) == i) return@onClick
                             blank = emptySet()
                             d = d.copy(cadence = when (i) {
-                                0 -> Cadence.Daily(9, 0); 1 -> Cadence.Hourly(0); 2 -> Cadence.Every(6); else -> Cadence.Weekly(1, 9, 0)
+                                0 -> Cadence.Daily(9, 0); 1 -> Cadence.Hourly(0); 2 -> Cadence.Every(6); 3 -> Cadence.Weekly(1, 9, 0)
+                                4 -> Cadence.Mail(mailConns.firstOrNull()?.id.orEmpty()); else -> Cadence.Hook
                             })
                         }, label = { Text(k) })
                     }
                 }
-                CadenceFields(d.cadence, onBlank = { label, b -> blank = if (b) blank + label else blank - label }) {
-                    d = d.copy(cadence = it)
+                when (val c = d.cadence) {
+                    is Cadence.Mail -> {
+                        if (mailConns.isEmpty()) Text("Add a mail account in Connections first.",
+                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                        else Choice("Inbox", mailConns.firstOrNull { it.id == c.id }?.name ?: "Pick an inbox",
+                            mailConns.map { it.id }, show = { id -> mailConns.firstOrNull { it.id == id }?.name ?: id }) {
+                            d = d.copy(cadence = Cadence.Mail(it))
+                        }
+                        Text("Runs when new mail arrives, at most one run at a time. Its machine checks the inbox every few minutes.",
+                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Cadence.Hook -> Text("Runs when something POSTs to its URL, shown on the schedule once saved. The request reaches the session as untrusted input.",
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    else -> {
+                        CadenceFields(c, onBlank = { label, b -> blank = if (b) blank + label else blank - label }) {
+                            d = d.copy(cadence = it)
+                        }
+                        Text("Times are ${offsetLabel(d.offsetMinutes)}" + if (d.id == null) " (this device's zone)" else "",
+                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
-                Text("Times are ${offsetLabel(d.offsetMinutes)}" + if (d.id == null) " (this device's zone)" else "",
-                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(d.prompt, { d = d.copy(prompt = it) }, label = { Text("Prompt") }, minLines = 3,
                     modifier = Modifier.fillMaxWidth())
@@ -338,6 +405,8 @@ private fun CadenceFields(c: Cadence, onBlank: (label: String, blank: Boolean) -
                 Field("Hour", c.hour) { onChange(c.copy(hour = it)) }
                 Field("Minute", c.minute) { onChange(c.copy(minute = it)) }
             }
+            // an event has no time to set
+            is Cadence.Mail, Cadence.Hook -> {}
         }
     }
 }

@@ -84,6 +84,8 @@ interface SessionFeed {
     suspend fun connections(): List<Connection>? = null
     /** Poke `reins-connection` (put, grant, confirm, allow, rename, check, remove). */
     suspend fun connectionDo(json: JsonObject) {}
+    /** A connection's activity (`/x/connection-log/<id>`), newest first; null from a desk that keeps none. */
+    suspend fun connectionLog(id: String): List<ConnEvent>? = null
 
     /** Our feature requests (`/x/requests`, protocol 14); null from a desk that has none. */
     suspend fun requests(): List<Request>? = null
@@ -1456,6 +1458,9 @@ class ReinsStore(
     fun refreshConnections() {
         scope.launch { runCatching { feed.connections() }.onSuccess { _connections.value = it } }
     }
+
+    /** A connection's activity, read now; null when it can't be. */
+    suspend fun connectionLog(id: String): List<ConnEvent>? = runCatching { feed.connectionLog(id) }.getOrNull()
 
     /**
      * Change our connections ([connectionPut] and the rest), then read them

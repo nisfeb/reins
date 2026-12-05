@@ -170,7 +170,7 @@ class SchedulesTest {
     }
 
     @Test
-    fun aClearedNumberHoldsSaveUntilRefilled() = runDesktopComposeUiTest(width = 900, height = 900) {
+    fun aClearedNumberHoldsSaveUntilRefilled() = runDesktopComposeUiTest(width = 900, height = 1100) {
         var saved: ScheduleDraft? = null
         setContent { SchedulesScreen(emptyList(), dispatch, { saved = it }, { _, _ -> }, {}, {}, {}, now = 0, embedded = true) }
         onNodeWithText("Add schedule").performClick()
@@ -187,7 +187,7 @@ class SchedulesTest {
     }
 
     @Test
-    fun theSameCadenceAgainKeepsABlankNumberHoldingSave() = runDesktopComposeUiTest(width = 900, height = 900) {
+    fun theSameCadenceAgainKeepsABlankNumberHoldingSave() = runDesktopComposeUiTest(width = 900, height = 1100) {
         var saved: ScheduleDraft? = null
         setContent { SchedulesScreen(emptyList(), dispatch, { saved = it }, { _, _ -> }, {}, {}, {}, now = 0, embedded = true) }
         onNodeWithText("Add schedule").performClick()

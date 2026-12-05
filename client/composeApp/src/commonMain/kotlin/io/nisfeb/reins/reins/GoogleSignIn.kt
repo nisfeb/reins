@@ -28,10 +28,12 @@ fun gmailScope(s: ConnScope): String = "https://www.googleapis.com/auth/" + when
     ConnScope.Organize -> "gmail.modify"
     ConnScope.Draft -> "gmail.compose"
     ConnScope.Send -> "gmail.send"
+    // a plain secret's scope: never asked of Google (+gmailScopes skips it)
+    ConnScope.Use -> "gmail.readonly"
 }
 
 /** The Gmail scopes to ask for: each picked one, in order. */
-fun gmailScopes(picked: Set<ConnScope>): List<String> = ConnScope.entries.filter { it in picked }.map(::gmailScope)
+fun gmailScopes(picked: Set<ConnScope>): List<String> = ConnScope.entries.filter { it in picked && it != ConnScope.Use }.map(::gmailScope)
 
 private val rng = SecureRandom()
 private fun b64url(b: ByteArray) = Base64.getUrlEncoder().withoutPadding().encodeToString(b)

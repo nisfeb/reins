@@ -418,6 +418,9 @@ class ReinsApi(
         pokeAcked("reins", "reins-connection", json)
     }
 
+    override suspend fun connectionLog(id: String): List<ConnEvent>? =
+        runCatching { parseConnLog(conn.channel.scry("reins", "/connection-log/$id")) }.getOrNull()
+
     override suspend fun requests(): List<Request>? =
         runCatching { parseRequests(conn.channel.scry("reins", "/requests")) }.getOrNull()
 
