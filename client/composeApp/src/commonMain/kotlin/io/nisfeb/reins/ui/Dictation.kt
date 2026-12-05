@@ -43,6 +43,8 @@ interface Dictation {
     fun stop()
     /** Drop the dictation: nothing more is delivered. */
     fun cancel()
+    /** Get ready to listen (load what takes time), so the first dictation starts at once. */
+    fun prepare() {}
 }
 
 /** The app's dictation, if this platform has any; null or unavailable hides the microphone. */
@@ -108,4 +110,39 @@ data class DictationDraft(val before: String, val after: String, val spoken: Str
 fun dictationInto(text: String, selMin: Int, selMax: Int): DictationDraft {
     val at = maxOf(selMin, selMax).coerceIn(0, text.length)
     return DictationDraft(text.substring(0, at), text.substring(at))
+}
+
+/**
+ * When a dictation is over, judged on the sound itself (counted in
+ * samples, so a slow phone hears the same pauses as a fast one): [noSpeechS]
+ * of sound with no words at all, a pause of [pauseS] after words (no new
+ * word in that long), or [longestS] in all.
+ */
+class SpeechEnd(
+    private val rate: Int,
+    private val noSpeechS: Float,
+    private val pauseS: Float,
+    private val longestS: Float,
+) {
+    private var total = 0L
+    private var lastWord = 0L
+    private var said = ""
+
+    /** [n] more samples were heard, and the words so far are [text]; true when the dictation is done. */
+    fun heard(n: Int, text: String): Boolean {
+        total += n
+        if (text != said) { said = text; lastWord = total }
+        return when {
+            total >= longestS * rate -> true
+            said.isBlank() -> total >= noSpeechS * rate
+            else -> total - lastWord >= pauseS * rate
+        }
+    }
+
+    companion object {
+        /** A tap to finish is the way to end it, so a pause to think does not. */
+        fun tapped(rate: Int) = SpeechEnd(rate, noSpeechS = 10f, pauseS = 3.5f, longestS = 120f)
+        /** Hands-free: a pause is the only way to end it. */
+        fun handsFree(rate: Int) = SpeechEnd(rate, noSpeechS = 8f, pauseS = 2f, longestS = 120f)
+    }
 }

@@ -200,6 +200,7 @@ private class AndroidDictation(
         lateinit var s: BuiltInSpeech.Session
         s = builtIn.Session(
             mic,
+            handsFree = headset(),
             onHearing = { onMain { if (session === s && _state.value == DictationState.Starting) hearing(mic != null) } },
             onPartial = { words -> onMain { if (session === s) onPartial(words) } },
             onDone = { words, error ->
@@ -288,6 +289,9 @@ private class AndroidDictation(
         _state.value = DictationState.Idle
     }
 
+    // the model, loaded now so the first dictation need not wait for it
+    override fun prepare() { if (firstStage == STAGE_BUILT_IN) builtIn.warm() }
+
     fun shutdown() { cancel(); onMain { focus?.cancel(); HeadsetRoute.drop() } }
 
     private companion object {
@@ -336,6 +340,8 @@ actual fun rememberDictation(): Dictation? {
         )
     }
     DisposableEffect(dictation) { onDispose { dictation.shutdown() } }
+    // someone who dictates: ready before the first tap, not after it
+    androidx.compose.runtime.LaunchedEffect(dictation) { if (voice?.dictationUsed == true || voice?.handsFree == true) dictation.prepare() }
     // hands-free turned off: the headset's link is not held any longer
     androidx.compose.runtime.LaunchedEffect(voice) {
         androidx.compose.runtime.snapshotFlow { voice?.handsFree == true }.collect { if (!it) HeadsetRoute.drop() }

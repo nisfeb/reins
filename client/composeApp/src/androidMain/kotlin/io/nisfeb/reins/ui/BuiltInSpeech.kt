@@ -5,23 +5,25 @@ import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
-import com.k2fsa.sherpa.onnx.EndpointConfig
-import com.k2fsa.sherpa.onnx.EndpointRule
 import com.k2fsa.sherpa.onnx.FeatureConfig
 import com.k2fsa.sherpa.onnx.OnlineModelConfig
 import com.k2fsa.sherpa.onnx.OnlineRecognizer
 import com.k2fsa.sherpa.onnx.OnlineRecognizerConfig
 import com.k2fsa.sherpa.onnx.OnlineStream
 import com.k2fsa.sherpa.onnx.OnlineTransducerModelConfig
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 /**
  * Speech recognition inside reins, for phones with no recognizer of their
  * own to lend (GrapheneOS has none): sherpa-onnx running the Kroko English
  * streaming model (CC-BY-SA, Banafo) from the app's assets, fully offline.
- * The model loads at the first dictation and stays loaded; audio heard
- * while it loads is kept and recognized once it is ready, so the first
- * words are not lost.
+ * The model loads ahead of time ([warm]) or at the first dictation, and
+ * stays loaded; audio heard while it loads is kept and recognized once it
+ * is ready, so the first words are not lost. The microphone is read on a
+ * thread that does nothing else, so slow recognition never makes it drop
+ * sound.
  */
 internal class BuiltInSpeech(private val context: Context) {
     /** Whether this build carries the model. */
@@ -30,6 +32,11 @@ internal class BuiltInSpeech(private val context: Context) {
     @Volatile private var model: OnlineRecognizer? = null
     @Volatile private var loadFailed: String? = null
     private val loading = Any()
+
+    /** Load the model now, off the calling thread, so the next dictation need not wait for it. */
+    fun warm() {
+        if (present && model == null && loadFailed == null) thread(name = "reins-speech-model", isDaemon = true) { load() }
+    }
 
     private fun load(): OnlineRecognizer? = synchronized(loading) {
         model?.let { return it }
@@ -43,14 +50,8 @@ internal class BuiltInSpeech(private val context: Context) {
                         tokens = "stt/tokens.txt",
                         numThreads = 2,
                     ),
-                    endpointConfig = EndpointConfig(
-                        // nothing said at all: give up
-                        rule1 = EndpointRule(false, NO_SPEECH_S, 0f),
-                        // a pause after speech: the message is done
-                        rule2 = EndpointRule(true, PAUSE_S, 0f),
-                        rule3 = EndpointRule(false, 0f, LONGEST_S),
-                    ),
-                    enableEndpoint = true,
+                    // the end is judged here, by each session's own SpeechEnd
+                    enableEndpoint = false,
                 ),
             )
         }.onFailure { loadFailed = it.message ?: it.toString() }.getOrNull()?.also { model = it }
@@ -64,6 +65,8 @@ internal class BuiltInSpeech(private val context: Context) {
      */
     inner class Session(
         private val mic: AudioDeviceInfo?,
+        /** Hands-free, where only a pause ends it; else a tap does, and a pause may be longer. */
+        handsFree: Boolean,
         /** Called once, when sound first comes from the microphone. */
         private val onHearing: () -> Unit,
         private val onPartial: (String) -> Unit,
@@ -71,6 +74,10 @@ internal class BuiltInSpeech(private val context: Context) {
     ) {
         @Volatile private var finishing = false
         @Volatile private var cancelled = false
+        @Volatile private var stopped = false   // the recognizer has done with the microphone
+        @Volatile private var micError: String? = null
+        @Volatile private var micDone = false
+        private val end = if (handsFree) SpeechEnd.handsFree(RATE) else SpeechEnd.tapped(RATE)
 
         /** Stop listening and recognize what was heard. */
         fun finish() { finishing = true }
@@ -85,7 +92,8 @@ internal class BuiltInSpeech(private val context: Context) {
             val min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
             val source = if (mic != null) MediaRecorder.AudioSource.VOICE_COMMUNICATION else MediaRecorder.AudioSource.VOICE_RECOGNITION
             val rec = try {
-                AudioRecord(source, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, RATE))
+                // room for a few seconds, in bytes, should the reader ever fall behind
+                AudioRecord(source, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, RATE * 2 * MIC_BUFFER_S))
             } catch (e: SecurityException) {
                 onDone("", "Dictation needs the microphone permission"); return
             } catch (e: Exception) {
@@ -93,44 +101,69 @@ internal class BuiltInSpeech(private val context: Context) {
             }
             if (rec.state != AudioRecord.STATE_INITIALIZED) { rec.release(); onDone("", "Couldn't record from the microphone"); return }
             mic?.let { rec.preferredDevice = it }
+            // the microphone's sound, read by a thread that only reads, so none is
+            // dropped while the model loads or works through a backlog
+            val sound = LinkedBlockingQueue<FloatArray>()
             var stream: OnlineStream? = null
             var said = ""
-            var heard = false
             var error: String? = null
             try { run work@{
                 rec.startRecording()
                 HeadsetLog.add("mic: recording from ${rec.routedDevice?.productName ?: "?"} (${rec.routedDevice?.type})")
-                val chunk = ShortArray(RATE / 10)
-                val early = ArrayList<FloatArray>()   // heard while the model loads
-                fun feed(m: OnlineRecognizer, s: OnlineStream, samples: FloatArray) {
+                val reader = thread(name = "reins-mic", isDaemon = true) {
+                    val chunk = ShortArray(RATE / 20)
+                    var heard = false
+                    try {
+                        while (!cancelled && !finishing && !stopped) {
+                            val n = rec.read(chunk, 0, chunk.size)
+                            if (n < 0) { micError = "Couldn't record from the microphone"; break }
+                            if (n == 0) continue
+                            // a microphone (a headset's most of all) gives silence, exact zeros,
+                            // until it is really running; real sound is never all zero
+                            if (!heard && (0 until n).any { chunk[it] != 0.toShort() }) { heard = true; HeadsetLog.add("mic: hearing"); onHearing() }
+                            sound.put(FloatArray(n) { chunk[it] / 32768f })
+                        }
+                    } catch (e: Exception) {
+                        micError = "Couldn't record from the microphone"
+                    } finally { micDone = true }
+                }
+                fun feed(m: OnlineRecognizer, s: OnlineStream, samples: FloatArray): Boolean {
                     s.acceptWaveform(samples, RATE)
                     while (m.isReady(s)) m.decode(s)
                     val text = tidy(m.getResult(s).text)
                     if (text != said) { said = text; if (text.isNotEmpty()) onPartial(text) }
+                    return end.heard(samples.size, said)
                 }
+                val early = ArrayList<FloatArray>()   // heard while the model loads
                 while (!cancelled) {
-                    val n = rec.read(chunk, 0, chunk.size)
-                    if (n < 0) { error = "Couldn't record from the microphone"; break }
-                    val samples = FloatArray(n) { chunk[it] / 32768f }
-                    // a microphone (a headset's most of all) gives silence, exact zeros,
-                    // until it is really running; real sound is never all zero
-                    if (!heard && (0 until n).any { chunk[it] != 0.toShort() }) { heard = true; HeadsetLog.add("mic: hearing"); onHearing() }
+                    val samples = sound.poll(100, TimeUnit.MILLISECONDS)
+                    if (samples == null) {
+                        if (micDone) break else continue
+                    }
                     val m = model
                     if (m == null) {
                         loadFailed?.let { error = "Speech recognition couldn't start: $it"; return@work }
                         early += samples
-                        if (finishing) break else continue
+                        continue
                     }
-                    val s = stream ?: m.createStream().also { s -> stream = s; early.forEach { feed(m, s, it) }; early.clear() }
-                    feed(m, s, samples)
-                    if (m.isEndpoint(s) || finishing) { HeadsetLog.add("mic: ${if (finishing) "finish" else "endpoint"}"); break }
+                    val s = stream ?: m.createStream().also { s -> stream = s }
+                    var over = false
+                    if (early.isNotEmpty()) { early.forEach { if (feed(m, s, it)) over = true }; early.clear() }
+                    if (feed(m, s, samples) || over) { HeadsetLog.add("mic: endpoint"); break }
                 }
-                rec.stop()
+                stopped = true
+                reader.join(1_000)
+                runCatching { rec.stop() }
+                micError?.let { if (said.isEmpty()) { error = it; return@work } }
                 if (cancelled) return@work
+                if (finishing) HeadsetLog.add("mic: finish")
                 // stopped before the model was ready: recognize what was heard
                 val m = model ?: load() ?: run { error = "Speech recognition couldn't start: $loadFailed"; return@work }
-                val s = stream ?: m.createStream().also { s -> stream = s; early.forEach { feed(m, s, it) }; early.clear() }
-                // a moment of silence lets the last word through, then the end
+                val s = stream ?: m.createStream().also { s -> stream = s }
+                // what was heard and not yet worked through, then a moment of
+                // silence to let the last word through, then the end
+                early.forEach { feed(m, s, it) }; early.clear()
+                generateSequence { sound.poll() }.forEach { feed(m, s, it) }
                 feed(m, s, FloatArray(RATE * 6 / 10))
                 s.inputFinished()
                 while (m.isReady(s)) m.decode(s)
@@ -138,6 +171,7 @@ internal class BuiltInSpeech(private val context: Context) {
             } } catch (e: Exception) {
                 error = "Dictation failed: ${e.message ?: e}"
             } finally {
+                stopped = true
                 runCatching { rec.release() }
                 runCatching { stream?.release() }
             }
@@ -147,9 +181,8 @@ internal class BuiltInSpeech(private val context: Context) {
 
     private companion object {
         const val RATE = 16000
-        const val NO_SPEECH_S = 6f
-        const val PAUSE_S = 1.6f
-        const val LONGEST_S = 120f
+        /** The microphone's own buffer, in seconds of sound. */
+        const val MIC_BUFFER_S = 4
 
         /** The model's words with its first letter capitalized. */
         fun tidy(text: String): String = text.trim().replaceFirstChar { it.uppercase() }
