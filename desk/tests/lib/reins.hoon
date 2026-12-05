@@ -2078,4 +2078,57 @@
     (expect-eq !>(`(unit json)``s+'paused') !>((~(get by p.held) 'held')))
     (expect-eq !>(`(unit json)``~) !>((~(get by p.free) 'held')))
   ==
+::  service connections (protocol 20)
+::
+++  dj
+  |=  t=@t
+  ^-  json
+  (need (de:json:html t))
+++  test-de-connection-do
+  ;:  weld
+    %+  expect-eq
+      !>  `(unit connection-do:sur)``[%put 0v1a ~nec %gmail 'Work' '{}']
+      !>  (de-connection-do:reins (dj '{"action":"put","id":"0v1a","host":"~nec","kind":"gmail","name":"Work","fields":"{}"}'))
+    %+  expect-eq
+      !>  `(unit connection-do:sur)``[%grant 0v1a '' (sy `(list conn-scope:sur)`~[%read %draft])]
+      !>  (de-connection-do:reins (dj '{"action":"grant","id":"0v1a","project":"","scopes":["read","draft"]}'))
+    %+  expect-eq
+      !>  `(unit connection-do:sur)``[%allow 0v1a (sy ~['bob@x.com' '@corp.com' '*'])]
+      !>  (de-connection-do:reins (dj '{"action":"allow","id":"0v1a","allow":[" Bob@X.com ","@corp.com","*"]}'))
+    %+  expect-eq
+      !>  `(unit connection-do:sur)``[%remove 0v1a]
+      !>  (de-connection-do:reins (dj '{"action":"remove","id":"0v1a"}'))
+    ::  an unknown kind or scope, a bad address, a bad name or id: none
+    (expect-eq !>(~) !>((de-connection-do:reins (dj '{"action":"put","id":"0v1a","host":"~nec","kind":"pop3","name":"W","fields":"{}"}'))))
+    (expect-eq !>(~) !>((de-connection-do:reins (dj '{"action":"grant","id":"0v1a","project":"p","scopes":["read","fly"]}'))))
+    (expect-eq !>(~) !>((de-connection-do:reins (dj '{"action":"allow","id":"0v1a","allow":["bob x.com"]}'))))
+    (expect-eq !>(~) !>((de-connection-do:reins (dj '{"action":"allow","id":"0v1a","allow":["no-at"]}'))))
+    (expect-eq !>(~) !>((de-connection-do:reins (dj '{"action":"rename","id":"0v1a","name":""}'))))
+    (expect-eq !>(~) !>((de-connection-do:reins (dj '{"action":"check","id":"zz"}'))))
+  ==
+++  test-de-conn-result
+  ;:  weld
+    %+  expect-eq
+      !>  `(unit conn-result:sur)``[0v1a %ok 'connected' 'me@f.com']
+      !>  (de-conn-result:reins (dj '{"id":"0v1a","status":"ok","detail":"connected","address":"me@f.com"}'))
+    %+  expect-eq
+      !>  `(unit conn-result:sur)``[0v1a %gone 'removed' '']
+      !>  (de-conn-result:reins (dj '{"id":"0v1a","status":"gone","detail":"removed"}'))
+    (expect-eq !>(~) !>((de-conn-result:reins (dj '{"id":"0v1a","status":"great"}'))))
+  ==
+++  test-grant-key
+  ;:  weld
+    (expect-eq !>(`(unit @t)``'p') !>((grant-key:reins '{"project":"p"}')))
+    (expect-eq !>(`(unit @t)``'') !>((grant-key:reins '{"general":true}')))
+    (expect-eq !>(`(unit @t)`~) !>((grant-key:reins '{"account":"w"}')))
+    (expect-eq !>(`(unit @t)`~) !>((grant-key:reins 'not json')))
+  ==
+++  test-with-grants-leaves-other-opts-alone
+  ;:  weld
+    (expect-eq !>('not json') !>((with-grants:reins 'not json' ~zod ~)))
+    (expect-eq !>('{"project":"p"}') !>((with-grants:reins '{"project":"p"}' ~zod ~)))
+    (expect-eq !>('{"project":"p"}') !>((with-grants:reins '{"project":"p","connections":[1]}' ~zod ~)))
+    (expect-eq !>(|) !>((has-grants:reins '{"connections":[]}')))
+    (expect-eq !>(&) !>((has-grants:reins '{"connections":[{}]}')))
+  ==
 --

@@ -14,7 +14,7 @@
 ::  ship <-> harness or ship <-> client protocol. a harness reports the one
 ::  it expects; the client compares both with its own.
 ::
-++  protocol  19
+++  protocol  20
 ::
 ++  en-env
   |=  [id=@t kind=@t body=json]
@@ -391,6 +391,23 @@
         ['token' [%s token.cmd]]
     ==
   ::
+      %connection-put
+    :~  ['action' [%s 'connection-put']]
+        ['id' [%s (scot %uv id.cmd)]]
+        ['kind' [%s kind.cmd]]
+        ['fields' [%s fields.cmd]]
+    ==
+  ::
+      %connection-check
+    :~  ['action' [%s 'connection-check']]
+        ['id' [%s (scot %uv id.cmd)]]
+    ==
+  ::
+      %connection-remove
+    :~  ['action' [%s 'connection-remove']]
+        ['id' [%s (scot %uv id.cmd)]]
+    ==
+  ::
       %forget-session
     ~|  %not-a-harness-request  !!
   ::
@@ -406,6 +423,280 @@
   ?.  own  req
   ?.  ?=([%o *] req)  req
   [%o (~(put by p.req) 'owner' [%b &])]
+::  service connections (protocol 20)
+::
+::  +de-conn-status: a harness check's status
+::
+++  de-conn-status
+  |=  t=@t
+  ^-  (unit conn-status:reins)
+  ?+  t  ~
+    %'ok'       `%ok
+    %'failing'  `%failing
+    %'reauth'   `%reauth
+    %'unknown'  `%unknown
+    %'gone'     `%gone
+  ==
+::  +de-conn-result: a connection report body {id, status, detail,
+::  address?}. the harness never puts a secret in it; the detail is cut
+::
+++  de-conn-result
+  |=  jon=json
+  ^-  (unit conn-result:reins)
+  ?.  ?=([%o *] jon)  ~
+  =/  id  (biff (so-at p.jon 'id') (cury slaw %uv))
+  =/  st  (biff (so-at p.jon 'status') de-conn-status)
+  ?:  |(?=(~ id) ?=(~ st))  ~
+  :-  ~
+  :^  u.id  u.st
+    (cut-chars (fall (so-at p.jon 'detail') '') 300)
+  (cut-chars (fall (so-at p.jon 'address') '') 200)
+::  +en-conn-fact: a connection's check on the /report %json fact,
+::  {"type":"connection","ship":..,"result":{..}}; an older client or
+::  desk ignores it
+::
+++  en-conn-fact
+  |=  [who=ship c=conn-result:reins]
+  ^-  json
+  %-  pairs:enjs:format
+  :~  ['type' s+'connection']
+      ['ship' s+(scot %p who)]
+      :-  'result'
+      %-  pairs:enjs:format
+      :~  ['id' s+(scot %uv id.c)]
+          ['status' s+status.c]
+          ['detail' s+detail.c]
+          ['address' s+address.c]
+      ==
+  ==
+::  +de-conn-fact: the same back; ~ for any other json
+::
+++  de-conn-fact
+  |=  jon=json
+  ^-  (unit [ship conn-result:reins])
+  ?.  ?=([%o *] jon)  ~
+  ?.  =(`'connection' (so-at p.jon 'type'))  ~
+  =/  sh  (biff (so-at p.jon 'ship') (cury slaw %p))
+  ?~  sh  ~
+  (bind (de-conn-result (fall (~(get by p.jon) 'result') ~)) |=(c=conn-result:reins [u.sh c]))
+::  +apply-conn-result: a check of a connection we keep, from its host
+::  [who]: ~ when we keep no such connection, or it is not held there
+::
+++  apply-conn-result
+  |=  [cs=(map @uv connection:reins) who=ship c=conn-result:reins now=@da]
+  ^-  (unit connection:reins)
+  =/  cur  (~(get by cs) id.c)
+  ?~  cur  ~
+  ?.  =(host.u.cur who)  ~
+  :-  ~
+  %=  u.cur
+    status   status.c
+    detail   detail.c
+    checked  now
+    address  ?:(=('' address.c) address.u.cur address.c)
+  ==
+::  +de-conn-kind / +de-conn-scope / +de-scopes
+::
+++  de-conn-kind
+  |=  t=@t
+  ^-  (unit conn-kind:reins)
+  ?+  t  ~
+    %'imap'   `%imap
+    %'gmail'  `%gmail
+  ==
+::
+++  de-conn-scope
+  |=  t=@t
+  ^-  (unit conn-scope:reins)
+  ?+  t  ~
+    %'read'      `%read
+    %'organize'  `%organize
+    %'draft'     `%draft
+    %'send'      `%send
+  ==
+::  a list of scopes; ~ when it is not a list, or names one we do not know
+::
+++  de-scopes
+  |=  j=(unit json)
+  ^-  (unit (set conn-scope:reins))
+  ?.  ?=([~ %a *] j)  ~
+  =/  ss  (turn p.u.j |=(x=json ?.(?=([%s *] x) ~ (de-conn-scope p.x))))
+  ?.  (levy ss |=(u=(unit conn-scope:reins) ?=(^ u)))  ~
+  `(sy (murn ss same))
+::  +de-allow: a send allowlist: addresses, @domains or *, lowercased,
+::  at most 200, each under 255 bytes; ~ when any entry is not one
+::
+++  de-allow
+  |=  j=(unit json)
+  ^-  (unit (set @t))
+  ?.  ?=([~ %a *] j)  ~
+  ?.  (lte (lent p.u.j) 200)  ~
+  =/  es
+    %+  turn  p.u.j
+    |=  x=json
+    ^-  (unit @t)
+    ?.  ?=([%s *] x)  ~
+    =/  t  (crip (cass (trip (trim-cord p.x))))
+    ?:  =('*' t)  `t
+    ?.  &((lth (met 3 t) 255) ?=(^ (find "@" (trip t))))  ~
+    ?^  (find " " (trip t))  ~
+    `t
+  ?.  (levy es |=(u=(unit @t) ?=(^ u)))  ~
+  `(sy (murn es same))
+::  +trim-cord: a cord without its leading and trailing spaces
+::
+++  trim-cord
+  |=  t=@t
+  ^-  @t
+  =/  s  (trip t)
+  |-
+  ?~  s  ''
+  ?:  =(' ' i.s)  $(s t.s)
+  (crip (flop (trim-end (flop s))))
+++  trim-end
+  |=  s=tape
+  ^-  tape
+  ?~  s  ~
+  ?:(=(' ' i.s) $(s t.s) s)
+::  +de-connection-do: the %reins-connection poke from a client
+::
+++  de-connection-do
+  |=  jon=json
+  ^-  (unit connection-do:reins)
+  ?.  ?=([%o *] jon)  ~
+  =/  m  p.jon
+  =/  act  (so-at m 'action')
+  =/  id  (biff (so-at m 'id') (cury slaw %uv))
+  ?:  |(?=(~ act) ?=(~ id))  ~
+  ?+    u.act  ~
+      %'put'
+    =/  ho  (biff (so-at m 'host') (cury slaw %p))
+    =/  ki  (biff (so-at m 'kind') de-conn-kind)
+    =/  nm  (so-at m 'name')
+    =/  fi  (so-at m 'fields')
+    ?:  |(?=(~ ho) ?=(~ ki) ?=(~ nm) ?=(~ fi))  ~
+    ?.  (conn-name-ok u.nm)  ~
+    ?.  (lte (met 3 u.fi) 20.000)  ~
+    `[%put u.id u.ho u.ki u.nm u.fi]
+  ::
+      %'grant'
+    =/  pr  (so-at m 'project')
+    =/  sc  (de-scopes (~(get by m) 'scopes'))
+    ?:  |(?=(~ pr) ?=(~ sc))  ~
+    ?.  (lte (met 3 u.pr) 200)  ~
+    `[%grant u.id u.pr u.sc]
+  ::
+      %'confirm'
+    (bind (de-scopes (~(get by m) 'scopes')) |=(s=(set conn-scope:reins) [%confirm u.id s]))
+  ::
+      %'allow'
+    (bind (de-allow (~(get by m) 'allow')) |=(s=(set @t) [%allow u.id s]))
+  ::
+      %'rename'
+    =/  nm  (so-at m 'name')
+    ?.  &(?=(^ nm) (conn-name-ok u.nm))  ~
+    `[%rename u.id u.nm]
+  ::
+    %'check'   `[%check u.id]
+    %'remove'  `[%remove u.id]
+  ==
+::  +conn-name-ok: a connection's name: 1 to 60 bytes, no control
+::  characters (the harness names its accounts by it)
+::
+++  conn-name-ok
+  |=  n=@t
+  ^-  ?
+  ?&  (gth (met 3 n) 0)
+      (lte (met 3 n) 60)
+      (levy (trip n) |=(c=@t (gte c ' ')))
+  ==
+::  +en-scopes: a set of scopes, in their order
+::
+++  en-scopes
+  |=  s=(set conn-scope:reins)
+  ^-  json
+  :-  %a
+  %+  murn  `(list conn-scope:reins)`~[%read %organize %draft %send]
+  |=(c=conn-scope:reins ?.((~(has in s) c) ~ `s+c))
+::  +en-connections: /x/connections, by name. secret-free: the ship never
+::  holds one
+::
+++  en-connections
+  |=  cs=(list connection:reins)
+  ^-  json
+  :-  %a
+  %+  turn  (sort cs |=([a=connection:reins b=connection:reins] (aor name.a name.b)))
+  |=  c=connection:reins
+  %-  pairs:enjs:format
+  :~  ['id' s+(scot %uv id.c)]
+      ['name' s+name.c]
+      ['kind' s+kind.c]
+      ['host' s+(scot %p host.c)]
+      ['address' s+address.c]
+      ['status' s+status.c]
+      ['detail' s+detail.c]
+      ['checked' ?:(=(*@da checked.c) ~ (numb:enjs:format (da-unix checked.c)))]
+      ['confirm' (en-scopes confirm.c)]
+      ['allow' a+(turn (sort ~(tap in allow.c) aor) |=(t=@t s+t))]
+      :-  'grants'
+      :-  %a
+      %+  turn  (sort ~(tap by grants.c) |=([a=[@t *] b=[@t *]] (aor -.a -.b)))
+      |=  [p=@t sc=(set conn-scope:reins)]
+      (pairs:enjs:format ~[['project' s+p] ['scopes' (en-scopes sc)]])
+  ==
+::  +grant-key: the grant a start falls under: its project, or '' for a
+::  general session; ~ for one that is neither (a harness update or
+::  settings session, say), which never gets a connection
+::
+++  grant-key
+  |=  opts=@t
+  ^-  (unit @t)
+  =/  pr  project:(start-meta opts *@da)
+  ?.  =('' pr)  `pr
+  ?:  (general-opts opts)  `''
+  ~
+::  +has-grants: do these start opts carry connection grants?
+::
+++  has-grants
+  |=  opts=@t
+  ^-  ?
+  =/  j  (de:json:html opts)
+  ?.  ?=([~ %o *] j)  |
+  ?=([~ %a ^] (~(get by p.u.j) 'connections'))
+::  +with-grants: start opts with the grants the ship holds for them, in
+::  "connections": each connection on [host] that grants the start's
+::  project, with its scopes, confirm set and allowlist. any
+::  "connections" the opts came with is dropped first: only the ship
+::  says what a session may use. opts that are not a JSON object are
+::  left as they are
+::
+++  with-grants
+  |=  [opts=@t host=ship cs=(list connection:reins)]
+  ^-  @t
+  =/  j  (de:json:html opts)
+  ?.  ?=([~ %o *] j)  opts
+  =/  had=?  (~(has by p.u.j) 'connections')
+  =/  base  (~(del by p.u.j) 'connections')
+  =/  key  (grant-key opts)
+  =/  gs=(list json)
+    ?~  key  ~
+    %+  murn  (sort cs |=([a=connection:reins b=connection:reins] (aor name.a name.b)))
+    |=  c=connection:reins
+    ^-  (unit json)
+    ?.  =(host.c host)  ~
+    =/  sc  (~(gut by grants.c) u.key ~)
+    ?:  =(~ sc)  ~
+    :-  ~
+    %-  pairs:enjs:format
+    :~  ['id' s+(scot %uv id.c)]
+        ['name' s+name.c]
+        ['scopes' (en-scopes sc)]
+        ['confirm' (en-scopes confirm.c)]
+        ['allow' a+(turn (sort ~(tap in allow.c) aor) |=(t=@t s+t))]
+    ==
+  ?:  &(=(~ gs) !had)  opts
+  ?~  gs  (en:json:html [%o base])
+  (en:json:html [%o (~(put by base) 'connections' [%a gs])])
 ::  +en-event / +en-update / +en-inventory
 ::
 ++  en-event
@@ -972,6 +1263,9 @@
   ::
       %'login'
     (bind (de-login-result body) |=(l=login-result:reins [%login l]))
+  ::
+      %'connection'
+    (bind (de-conn-result body) |=(c=conn-result:reins [%connection c]))
   ==
 ::  +de-login-result: a login-verification report body {account, loggedIn,
 ::  detail}; the detail is clamped and never a token (the harness redacts)
@@ -1225,6 +1519,8 @@
     ::  not survive a reload): the app folds it into its own map and facts it,
     ::  never into the saved host-report
     %login     hr
+    ::  the same for a connection's check: the controller keeps it
+    %connection  hr
   ==
 ::  fleet dispatch: scoring. pure; the agent passes hosts whose harness is up.
 ::

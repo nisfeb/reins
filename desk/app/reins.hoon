@@ -7,7 +7,7 @@
 /-  reins
 /+  lib=reins, default-agent, dbug
 |%
-+$  versioned-state  $%(state-0 state-1 state-2 state-3 state-4 state-5 state-6 state-7 state-8 state-9 state-10 state-11 state-12 state-13 state-14 state-15 state-16 state-17 state-18 state-19)
++$  versioned-state  $%(state-0 state-1 state-2 state-3 state-4 state-5 state-6 state-7 state-8 state-9 state-10 state-11 state-12 state-13 state-14 state-15 state-16 state-17 state-18 state-19 state-20)
 +$  state-0
   $:  %0
       allow=(set ship)
@@ -604,6 +604,49 @@
       own=host-report:reins
       reports=(map ship host-report:reins)
   ==
+::  state-20 (protocol 20), right after the tag: service connections,
+::  secret-free (+connection:reins). none on migration
++$  state-20
+  $:  %20
+      connections=(map @uv connection:reins)
+      books=(map @uv sched-book:reins)
+      dev-states=(map ship device-state:reins)
+      labels=(map sid:reins @t)
+      titled=(set sid:reins)
+      stamps=(map sid:reins (map @ud @da))
+      skew=(map sid:reins @ud)
+      requests=(map @uv request:reins)
+      schedules=(map @uv schedule:reins)
+      sched-timer=(unit @da)
+      spend=(map sid:reins sess-spend:reins)
+      history=(map ship (list sample:reins))
+      results=(map task-id:reins task-result:reins)
+      queues=(map sid:reins (list queued:reins))
+      delivering=(map sid:reins [=queued:reins acked=? worked=? lost=?])
+      injecting=(map sid:reins (list queued:reins))
+      turns=(map sid:reins [mark=?(%working %idle %unknown) at=@da])
+      designated-by=(unit ship)
+      moves=(map task-id:reins task-move:reins)
+      task-notes=(list [at=@da id=(unit task-id:reins) note=@t])
+      outbox=(map ship (list @ta))
+      waiting=(unit [host=ship dos=(list task-do:reins)])
+      versions=(map ship version-info:reins)
+      health=(map ship health:reins)
+      meta=(map sid:reins sess-meta:reins)
+      allow=(set ship)
+      harness=?(%up %down)
+      inventory=(list agent-desc:reins)
+      hosted=(map sid:reins session:reins)
+      devices=(map ship device:reins)
+      mirrored=(map sid:reins session:reins)
+      pending=(map @uv [=ship sid=(unit sid:reins) deadline=@da])
+      task-host=(unit ship)
+      tick=(unit @dr)
+      tasks=(map task-id:reins task:reins)
+      tick-timer=(unit @da)
+      own=host-report:reins
+      reports=(map ship host-report:reins)
+  ==
 +$  card  card:agent:gall
 --
 %-  agent:dbug
@@ -625,7 +668,7 @@
 ::  from a harness %report of kind login. transient: it holds no token and
 ::  need not survive a reload (a fresh /login re-reports). /x/logins reads it.
 =|  logins=(map ship (map @t login-result:reins))
-=|  state-19
+=|  state-20
 =*  state  -
 ^-  agent:gall
 =<
@@ -721,6 +764,12 @@
     ::  our own feature requests (protocol 14)
     ?>  =(our.bowl src.bowl)
     =^  cards  state  (handle-request:hc !<(request-do:reins vase))
+    [cards this]
+  ::
+      %reins-connection
+    ::  our own service connections (protocol 20)
+    ?>  =(our.bowl src.bowl)
+    =^  cards  state  (handle-connection:hc !<(connection-do:reins vase))
     [cards this]
   ==
 ::
@@ -863,6 +912,10 @@
       [%x %requests ~]
     ::  our feature requests (protocol 14), by app and queue order
     ``json+!>((en-requests:lib ~(val by requests)))
+  ::
+      [%x %connections ~]
+    ::  our service connections (protocol 20), by name. secret-free
+    ``json+!>((en-connections:lib ~(val by connections)))
   ::
       [%x %export ~]
     ::  the whole saved state, jammed: a backup taken with the ship up,
@@ -1249,6 +1302,21 @@
     =/  mine  (~(gut by logins) u.host *(map @t login-result:reins))
     `this(logins (~(put by logins) u.host (~(put by mine) u.account lr)))
   ::
+      [%conn @ @ ~]
+    ::  a host's refusal of a connection request (only its owner may
+    ::  send one, and its harness must be up): the connection's status
+    ?.  ?=(%poke-ack -.sign)  `this
+    ?~  p.sign  `this
+    =/  host  (slaw %p i.t.wire)
+    =/  id  (slaw %uv i.t.t.wire)
+    ?:  |(?=(~ host) ?=(~ id))  `this
+    =/  cur  (~(get by connections) u.id)
+    ?~  cur  `this
+    ?.  =(host.u.cur u.host)  `this
+    =/  c=connection:reins
+      u.cur(status %failing, detail (conn-refusal:hc u.p.sign), checked now.bowl)
+    `this(connections (~(put by connections) u.id c))
+  ::
       [%device-do ~]
     ::  our controller's answer to a CLI request: a refusal is logged; the
     ::  CLI waiting on it times out and says so
@@ -1311,6 +1379,14 @@
           =/  hr  (~(get by reports) u.who)
           ?~  hr  `this
           `this(reports (~(put by reports) u.who (merge-windows:lib u.hr +.u.wf)))
+        ::  a connection's check on that machine, for one we keep there
+        =/  cf  (de-conn-fact:lib jon)
+        ?^  cf
+          ?.  =(-.u.cf u.who)  `this
+          =/  cr=conn-result:reins  +.u.cf
+          =/  up  (apply-conn-result:lib connections u.who cr now.bowl)
+          ?~  up  `this
+          `this(connections (~(put by connections) id.cr u.up))
         =/  lr  (de-login-fact:lib jon)
         ?~  lr  `this
         =/  who-m  -.u.lr
@@ -1944,6 +2020,8 @@
     ::  a login-verification result is handled outside this =^ block (it
     ::  updates the transient logins map, not state); nothing to do here
     ?:  ?=(%login -.report.u.hev)  `state
+    ::  so is a connection's check, below
+    ?:  ?=(%connection -.report.u.hev)  `state
     =.  own  (apply-report:lib own report.u.hev now.bowl)
     =/  hl  (health-of:lib body.u.env now.bowl)
     =?  health  ?=(^ hl)  (~(put by health) our.bowl u.hl)
@@ -1958,6 +2036,15 @@
   ::  a login-verification result: fold it into the transient logins map for
   ::  our own machine and fact it on /report (controllers mirror it), so the
   ::  Accounts screen sees it right after a /login. the result holds no token.
+  ::  a connection's check: ours to keep when we keep it here, and
+  ::  facted on /report for the controller that does. it holds no secret
+  ?:  ?=([%report %connection *] u.hev)
+    =/  cr=conn-result:reins  +.report.u.hev
+    =/  up  (apply-conn-result:lib connections our.bowl cr now.bowl)
+    =?  connections  ?=(^ up)  (~(put by connections) id.cr u.up)
+    =/  fact=card
+      [%give %fact ~[/report] %json !>((en-conn-fact:lib our.bowl cr))]
+    [(snoc cards fact) state git-state attention logins]
   ?.  ?=([%report %login *] u.hev)
     [cards state git-state attention logins]
   =/  lr=login-result:reins  +.report.u.hev(at now.bowl)
@@ -1975,8 +2062,13 @@
   |=  old=versioned-state
   ^-  (quip card _state)
   =/  spin=(list card)  [%pass /lick %arvo %l %spin /'reins.sock']~
-  =/  was-9=?  ?=(?(%9 %10 %11 %12 %13 %14 %15 %16 %17 %18 %19) -.old)
+  =/  was-9=?  ?=(?(%9 %10 %11 %12 %13 %14 %15 %16 %17 %18 %19 %20) -.old)
   =.  state
+    ?:  ?=(%20 -.old)  old
+    ::  state-20 adds service connections, none on migrate
+    :+  %20  ~
+    =<  +
+    ^-  state-19
     ?:  ?=(%19 -.old)  old
     ::  state-19 adds each schedule's book, none on migrate
     :+  %19  ~
@@ -2082,7 +2174,7 @@
   ::  waiting for a hello, and a device whose kick fell in a reload is back
   =/  known  ~(tap in ~(key by devices))
   ::  state 18 is new: every device we watch is active
-  =?  dev-states  !?=(?(%18 %19) -.old)
+  =?  dev-states  !?=(?(%18 %19 %20) -.old)
     (~(run by devices) |=(* `device-state:reins`%active))
   ::  state 9 is new: each session's turn mark, read from its log once
   =?  turns  !was-9
@@ -2098,7 +2190,7 @@
     `[sid.ses [%idle `@da`0]]
   ::  state 17 is new: a session renamed by hand before labels came keeps
   ::  its name (+hand-named), so the first label does not take it
-  =?  titled  !?=(?(%17 %18 %19) -.old)
+  =?  titled  !?=(?(%17 %18 %19 %20) -.old)
     %-  ~(gas in *(set sid:reins))
     %+  murn  (weld ~(val by hosted) ~(val by mirrored))
     |=  ses=session:reins
@@ -2109,7 +2201,7 @@
     `sid.ses
   ::  state 15 is new: each mirror's skew, from its log (+old-skew), and
   ::  before the rewatches below, which ask the host from it
-  =?  skew  !?=(?(%15 %16 %17 %18 %19) -.old)
+  =?  skew  !?=(?(%15 %16 %17 %18 %19 %20) -.old)
     %-  ~(gas by *(map sid:reins @ud))
     %+  murn  ~(val by mirrored)
     |=  ses=session:reins
@@ -2118,7 +2210,7 @@
     ?:(=(0 n) ~ `[sid.ses n])
   =/  rewatch=(list card)
     ;:  weld
-      ?:(?=(?(%3 %4 %5 %6 %7 %8 %9 %10 %11 %12 %13 %14 %15 %16 %17 %18 %19) -.old) ~ (turn known watch-report))
+      ?:(?=(?(%3 %4 %5 %6 %7 %8 %9 %10 %11 %12 %13 %14 %15 %16 %17 %18 %19 %20) -.old) ~ (turn known watch-report))
       ^-  (list card)
       (zing (turn known |=(w=ship (watch-missing w ~[%inv %hel %ver]))))
       ::  a mirror cut off by a kick may still run on its host: watch again,
@@ -2619,6 +2711,14 @@
     ?.  ?=(%up harness)
       ~|  %harness-down  !!
     [[(spit-req (en-harness-req:lib cmd)) ~] state]
+  ::  a service connection's secret, or a check or removal of one
+  ::  (protocol 20): as login, owner only, straight to the harness
+  ?:  ?=(?(%connection-put %connection-check %connection-remove) -.cmd)
+    ?.  owner
+      ~|  %owner-only  !!
+    ?.  ?=(%up harness)
+      ~|  %harness-down  !!
+    [[(spit-req (en-harness-req:lib cmd)) ~] state]
   =/  s=sid:reins
     ?-  -.cmd
       %start-session      sid.cmd
@@ -2660,7 +2760,10 @@
       [sid.cmd our.bowl agent-id.cmd cwd.cmd %starting now.bowl ~ ~ 0]
     =.  meta  (~(put by meta) sid.cmd (start-meta:lib opts.cmd now.bowl))
     :_  state(hosted (~(put by hosted) sid.cmd new))
-    [(spit-req (with-owner:lib (en-harness-req:lib cmd) config))]~
+    ::  an owner start with connection grants says so too (protocol 20):
+    ::  the harness keeps a start's grants only from the owner
+    =/  own=?  &(owner |(config (has-grants:lib opts.cmd)))
+    [(spit-req (with-owner:lib (en-harness-req:lib cmd) own))]~
   ::
       *
     ?.  (~(has by hosted) s)
@@ -2759,6 +2862,13 @@
 ++  drive
   |=  d=do:reins
   ^-  (quip card _state)
+  ::  a connection goes through %reins-connection, which keeps it
+  ?:  ?=(?(%connection-put %connection-check %connection-remove) -.cmd.d)
+    ~|('reins: use %reins-connection' !!)
+  ::  a start gets the connection grants for its project on its host,
+  ::  and only those: whatever its opts said is replaced (protocol 20)
+  =?  cmd.d  ?=(%start-session -.cmd.d)
+    cmd.d(opts (with-grants:lib opts.cmd.d host.d ~(val by connections)))
   ?:  ?=(%forget-session -.cmd.d)  (forget-do host.d sid.cmd.d)
   ::  login has no session: handle locally, or poke the host (its result
   ::  comes back as a fact on the host's /report, a refusal as a nack on
@@ -4421,6 +4531,81 @@
 ::
 ::  +handle-request: our own client writes, edits, starts and orders its
 ::  requests. a start queues it; its app's queue moves (+next-request)
+::
+++  handle-connection
+  |=  d=connection-do:reins
+  ^-  (quip card _state)
+  ?:  ?=(%put -.d)
+    =/  cur  (~(get by connections) id.d)
+    ?:  &(?=(^ cur) |(!=(host.u.cur host.d) !=(kind.u.cur kind.d)))
+      ~|('reins: a connection keeps its host and kind; remove it and add it again' !!)
+    ?.  |(=(host.d our.bowl) (~(has by devices) host.d))
+      ~|('reins: that is not one of our machines' !!)
+    ::  new: read only by default, sends ask first, the allowlist empty
+    =/  c=connection:reins
+      ?^  cur  u.cur(name name.d, status %unknown, detail 'checking')
+      [id.d name.d kind.d host.d '' ~ (sy `(list conn-scope:reins)`~[%send]) ~ %unknown 'checking' *@da]
+    =^  cards  c  (conn-cmd c [%connection-put id.d kind.d fields.d])
+    [cards state(connections (~(put by connections) id.d c))]
+  ::  id sits at a different axis in [%check id] than in [%grant id ..]
+  =/  id=@uv
+    ?-  -.d
+      %grant    id.d
+      %confirm  id.d
+      %allow    id.d
+      %rename   id.d
+      %check    id.d
+      %remove   id.d
+    ==
+  =/  cur  (~(get by connections) id)
+  ?~  cur  ~|('reins: no such connection' !!)
+  =/  c=connection:reins  u.cur
+  =/  keep  |=(n=connection:reins state(connections (~(put by connections) id n)))
+  ?-    -.d
+      %grant
+    =/  g
+      ?:  =(~ scopes.d)  (~(del by grants.c) project.d)
+      (~(put by grants.c) project.d scopes.d)
+    `(keep c(grants g))
+  ::
+    %confirm  `(keep c(confirm scopes.d))
+    %allow    `(keep c(allow allow.d))
+    %rename   `(keep c(name name.d))
+  ::
+      %check
+    =^  cards  c  (conn-cmd c [%connection-check id])
+    [cards (keep c(detail ?:(=(%failing status.c) detail.c 'checking')))]
+  ::
+      %remove
+    ::  the metadata goes either way; the host deletes the secret (and a
+    ::  Gmail one revokes it) when it can
+    [-:(conn-cmd c [%connection-remove id]) state(connections (~(del by connections) id))]
+  ==
+::  +conn-cmd: a connection request to the machine that holds it. here,
+::  at once (a refusal marks it failing); elsewhere, a poke whose nack
+::  does (+on-agent's /conn wire)
+::
+++  conn-cmd
+  |=  [c=connection:reins cmd=command:reins]
+  ^-  [(list card) connection:reins]
+  ?.  =(host.c our.bowl)
+    :_  c
+    =/  =wire  /conn/(scot %p host.c)/(scot %uv id.c)
+    [%pass wire %agent [host.c %reins] %poke %reins-command !>(cmd)]~
+  =/  r  (mule |.((handle-command our.bowl cmd)))
+  ?-  -.r
+    %&  [-.p.r c]
+    %|  [~ c(status %failing, detail (conn-refusal p.r), checked now.bowl)]
+  ==
+::  +conn-refusal: why a connection request was refused, from its trace
+::
+++  conn-refusal
+  |=  tan=tang
+  ^-  @t
+  =/  txt=tape  (zing (turn tan |=(t=tank ~(ram re t))))
+  ?^  (find "owner-only" txt)  'refused: only the machine\'s owner may hold a connection'
+  ?^  (find "harness-down" txt)  'refused: the harness is down'
+  'refused by the host'
 ::
 ++  handle-request
   |=  rd=request-do:reins

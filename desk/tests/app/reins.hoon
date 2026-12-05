@@ -30,6 +30,7 @@
 /=  queue-mark  /mar/reins/queue
 /=  schedule-mark  /mar/reins/schedule
 /=  request-mark  /mar/reins/request
+/=  connection-mark  /mar/reins/connection
 |%
 ::  state-2-replica: structural copy of app/reins.hoon's state-2 (its mold is
 ::  internal), built here and fed to +on-load via the soft-cast path.
@@ -548,8 +549,50 @@
       own=host-report:sur
       reports=(map ship host-report:sur)
   ==
+::  state-20-replica: state-20 adds service connections, right after the tag
++$  state-20-replica
+  $:  %20
+      connections=(map @uv connection:sur)
+      books=(map @uv sched-book:sur)
+      dev-states=(map ship device-state:sur)
+      labels=(map sid:sur @t)
+      titled=(set sid:sur)
+      stamps=(map sid:sur (map @ud @da))
+      skew=(map sid:sur @ud)
+      requests=(map @uv request:sur)
+      schedules=(map @uv schedule:sur)
+      sched-timer=(unit @da)
+      spend=(map sid:sur sess-spend:sur)
+      history=(map ship (list sample:sur))
+      results=(map task-id:sur task-result:sur)
+      queues=(map sid:sur (list queued:sur))
+      delivering=(map sid:sur [=queued:sur acked=? worked=? lost=?])
+      injecting=(map sid:sur (list queued:sur))
+      turns=(map sid:sur [mark=?(%working %idle %unknown) at=@da])
+      designated-by=(unit ship)
+      moves=(map task-id:sur task-move:sur)
+      task-notes=(list [at=@da id=(unit task-id:sur) note=@t])
+      outbox=(map ship (list @ta))
+      waiting=(unit [host=ship dos=(list task-do:sur)])
+      versions=(map ship version-info:sur)
+      health=(map ship health:sur)
+      meta=(map sid:sur sess-meta:sur)
+      allow=(set ship)
+      harness=?(%up %down)
+      inventory=(list agent-desc:sur)
+      hosted=(map sid:sur session:sur)
+      devices=(map ship device:sur)
+      mirrored=(map sid:sur session:sur)
+      pending=(map @uv [ship=ship sid=(unit sid:sur) deadline=@da])
+      task-host=(unit ship)
+      tick=(unit @dr)
+      tasks=(map task-id:sur task:sur)
+      tick-timer=(unit @da)
+      own=host-report:sur
+      reports=(map ship host-report:sur)
+  ==
 ::  the agent's current state
-+$  state-now  state-19-replica
++$  state-now  state-20-replica
 ::  state-3-replica: state-3 as it was stored, with the old project shape.
 +$  state-3-replica
   $:  %3
@@ -1529,7 +1572,7 @@
   ;<  ~  bind:m  (ex-equal !>(devices.st16) !>(devices.st))
   ;<  ~  bind:m  (ex-equal !>(`(unit session:sur)``ses) !>((~(get by hosted.st) s-sid)))
   ;<  ~  bind:m  (ex-equal !>(`(map sid:sur @ud)`(my ~[[s-sid 1]])) !>(skew.st))
-  ;<  ~  bind:m  (ex-equal !>(`*`+.st16) !>(`*`+>+>+.st))
+  ;<  ~  bind:m  (ex-equal !>(`*`+.st16) !>(`*`+>+>+>.st))
   ::  and /x/devices says so
   ;<  res=(unit (unit cage))  bind:m  (get-peek /x/devices)
   ?>  ?=([~ ~ %json *] res)
@@ -1768,7 +1811,7 @@
   ;<  *         bind:m  (do-poke %reins-do !>(`do:sur`[~zod %send-turn s2 'write the docs' ~]))
   ;<  sav=vase  bind:m  get-save
   ::  as a state-16 had it: no labels, no record of who was renamed
-  =/  st16=state-16-replica  [%16 +>+>+:(saved sav)]
+  =/  st16=state-16-replica  [%16 +>+>+>:(saved sav)]
   ;<  *         bind:m  (do-load reins-agent `!>(st16))
   ;<  sav=vase  bind:m  get-save
   =/  st  (saved sav)
@@ -6575,10 +6618,10 @@
   |=  st=state-now
   ^-  *
   =/  t=z-tail-13  z-tail
-  ::  as a state-16: state-19's books, state-18's machine states and
-  ::  state-17's labels and hand-renamed sessions, which no older frozen
-  ::  state has, are left off
-  [%16 +>+>+:st(tick-timer tick-timer.t, sched-timer sched-timer.t)]
+  ::  as a state-16: state-20's connections, state-19's books,
+  ::  state-18's machine states and state-17's labels and hand-renamed
+  ::  sessions, which no older frozen state has, are left off
+  [%16 +>+>+>:st(tick-timer tick-timer.t, sched-timer sched-timer.t)]
 ::  the frozen state-16, loaded, is kept whole; its devices are all
 ::  active, and the one session whose title is not its first user turn
 ::  counts as renamed by hand
@@ -6614,7 +6657,7 @@
   =/  st  (saved sav)
   ::  it gains no books: its schedules are not quiet and have no runs
   ;<  ~  bind:m  (ex-equal !>(0) !>(~(wyt by books.st)))
-  (ex-equal !>(`*`old) !>(`*`[%18 +>:st(tick-timer tick-timer.t, sched-timer sched-timer.t)]))
+  (ex-equal !>(`*`old) !>(`*`[%18 +>+:st(tick-timer tick-timer.t, sched-timer sched-timer.t)]))
 ::  the frozen state-15 gains no stamps, the rest kept whole
 ++  test-frozen-load-15-keeps-everything
   %-  eval-mare
@@ -6681,6 +6724,7 @@
   ;<  ~  bind:m  (ex-fail (do-load reins-agent `!>([%17 %not-a-state])))
   ;<  ~  bind:m  (ex-fail (do-load reins-agent `!>([%18 %not-a-state])))
   ;<  ~  bind:m  (ex-fail (do-load reins-agent `!>([%19 %not-a-state])))
+  ;<  ~  bind:m  (ex-fail (do-load reins-agent `!>([%20 %not-a-state])))
   ;<  ~  bind:m  (ex-fail (do-load reins-agent `!>([%99 ~])))
   ::  and the state it had is still there
   ;<  sav=vase  bind:m  get-save
@@ -8053,4 +8097,238 @@
       |=  c=card
       ?.  ?=([%pass * %agent [%~nec %reins] %poke %reins-command *] c)  |
       =(`command:sur`[%interrupt s-sid] !<(command:sur q.cage.task.q.c))
+::  service connections (protocol 20)
+::
+++  test-connection-mark-default-sample-validates
+  =/  vale  noun:~(grab connection-mark *connection-do:sur)
+  ;:  weld
+    (expect-eq:test !>(*connection-do:sur) !>($:vale))
+    (expect-eq:test !>(%.n) !>(-:(mule |.((vale 42)))))
+  ==
+++  c-id  `@uv`0v1a
+++  c-fields  '{"address":"me@f.com","password":"app-pass-1234"}'
+++  c-put
+  |=  h=ship
+  ^-  connection-do:sur
+  [%put c-id h %imap 'Fastmail' c-fields]
+::  a spat harness request with this action, as its fields
+++  spat-req
+  |=  [caz=(list card) act=@t]
+  ^-  (unit (map @t json))
+  |-
+  ?~  caz  ~
+  =/  c  i.caz
+  ?.  ?=([%pass * %arvo %l %spit * %reins @] c)  $(caz t.caz)
+  =/  env  (de-env:lib ;;(@t +>+>+>+.c))
+  ?~  env  $(caz t.caz)
+  ?.  ?=([%o *] body.u.env)  $(caz t.caz)
+  ?.  =(`act (so-at:lib p.body.u.env 'action'))  $(caz t.caz)
+  `p.body.u.env
+++  req-field
+  |=  [r=(unit (map @t json)) k=@t]
+  ^-  (unit @t)
+  ?~  r  ~
+  (so-at:lib u.r k)
+::  a start's "connections", ~ when it has none
+++  opts-conns
+  |=  opts=@t
+  ^-  (unit json)
+  =/  j  (de:json:html opts)
+  ?.  ?=([~ %o *] j)  ~
+  (~(get by p.u.j) 'connections')
+++  saved-conn
+  |=  sav=vase
+  ^-  (unit connection:sur)
+  (~(get by connections:(saved sav)) c-id)
+::  added here: the fields go to our harness, the ship keeps only what
+::  it shows (read nothing yet, sends ask first, no one to send to)
+++  test-connection-put-here-goes-to-the-harness-and-keeps-no-secret
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  caz=(list card)  bind:m  (do-poke %reins-connection !>((c-put ~zod)))
+  =/  r  (spat-req caz 'connection-put')
+  ;<  ~  bind:m  (ex-equal !>(`(unit @t)``c-fields) !>((req-field r 'fields')))
+  ;<  ~  bind:m  (ex-equal !>(`(unit @t)``'imap') !>((req-field r 'kind')))
+  ;<  ~  bind:m  (ex-equal !>(`(unit @t)``(scot %uv c-id)) !>((req-field r 'id')))
+  ;<  sav=vase  bind:m  get-save
+  =/  want=connection:sur
+    :*  c-id  'Fastmail'  %imap  ~zod  ''  ~
+        (sy `(list conn-scope:sur)`~[%send])  ~  %unknown  'checking'  *@da
+    ==
+  ;<  ~  bind:m  (ex-equal !>(`(unit connection:sur)``want) !>((saved-conn sav)))
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/connections)
+  ?>  ?=([~ ~ %json *] res)
+  =/  txt  (trip (en:json:html !<(json q.u.u.res)))
+  ;<  ~  bind:m  (ex-equal !>(`(unit @ud)`~) !>((find "app-pass" txt)))
+  (ex-equal !>(&) !>(?=(^ (find "Fastmail" txt))))
+::  with our harness down, it is kept, failing, and says why
+++  test-connection-put-here-with-the-harness-down-fails-it
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %down)))
+  ;<  caz=(list card)  bind:m  (do-poke %reins-connection !>((c-put ~zod)))
+  ;<  ~  bind:m  (ex-equal !>(`(unit (map @t json))`~) !>((spat-req caz 'connection-put')))
+  ;<  sav=vase  bind:m  get-save
+  =/  c  (need (saved-conn sav))
+  (ex-equal !>(`[conn-status:sur @t]`[%failing 'refused: the harness is down']) !>([status.c detail.c]))
+::  only one of our machines may hold one; another ship may not add one
+++  test-connection-put-refused-off-our-machines-and-from-others
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  ~  bind:m  (ex-fail (do-poke %reins-connection !>((c-put ~bus))))
+  (ex-fail ((do-as ~nec) (do-poke %reins-connection !>((c-put ~zod)))))
+::  a host takes a connection request from its owner alone
+++  test-connection-command-is-owner-only
+  =/  cmd=command:sur  [%connection-put c-id %imap c-fields]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~nec]))
+  ;<  caz=(list card)  bind:m  ((do-as ~nec) (do-poke %reins-command !>(cmd)))
+  ;<  ~  bind:m  (ex-equal !>(`(unit @t)``c-fields) !>((req-field (spat-req caz 'connection-put') 'fields')))
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~bus]))
+  ;<  ~  bind:m  (ex-fail ((do-as ~nec) (do-poke %reins-command !>(cmd))))
+  ::  nor does %reins-do carry one past the connection's keeping
+  (ex-fail (do-poke %reins-do !>(`do:sur`[~zod cmd])))
+::  on a device: a poke to it, whose refusal marks the connection
+++  test-connection-put-elsewhere-pokes-its-host
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(state-with-device))
+  ;<  caz=(list card)  bind:m  (do-poke %reins-connection !>((c-put ~nec)))
+  ;<  ~  bind:m
+    %+  ex-equal  !>(&)
+    !>  %+  lien  caz
+        |=  c=card
+        ?.  ?=([%pass * %agent [%~nec %reins] %poke %reins-command *] c)  |
+        =(`command:sur`[%connection-put c-id %imap c-fields] !<(command:sur q.cage.task.q.c))
+  ;<  *  bind:m  (do-agent /conn/~nec/(scot %uv c-id) [~nec %reins] %poke-ack `[leaf+"%owner-only"]~)
+  ;<  sav=vase  bind:m  get-save
+  =/  c  (need (saved-conn sav))
+  %+  ex-equal
+    !>(`[conn-status:sur @t]`[%failing 'refused: only the machine\'s owner may hold a connection'])
+  !>([status.c detail.c])
+::  its host's check, on that host's /report, sets its status; one from
+::  another machine, or about a connection kept elsewhere, does not
+++  test-connection-check-from-its-host-sets-status
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(state-with-device))
+  ;<  *  bind:m  (do-poke %reins-connection !>((c-put ~nec)))
+  =/  ok=conn-result:sur  [c-id %ok 'connected as me@f.com' 'me@f.com']
+  ::  ~nec saying ~bus checked it is dropped
+  ;<  *  bind:m  (do-agent /rep/~nec [~nec %reins] %fact %json !>((en-conn-fact:lib ~bus ok)))
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(`conn-status:sur`%unknown) !>(status:(need (saved-conn sav))))
+  ;<  *  bind:m  (do-agent /rep/~nec [~nec %reins] %fact %json !>((en-conn-fact:lib ~nec ok)))
+  ;<  sav=vase  bind:m  get-save
+  =/  c  (need (saved-conn sav))
+  (ex-equal !>(`[conn-status:sur @t @t]`[%ok 'connected as me@f.com' 'me@f.com']) !>([status.c detail.c address.c]))
+::  our harness's check: kept, and facted on /report for a controller
+++  test-connection-check-from-our-harness
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m  (do-poke %reins-connection !>((c-put ~zod)))
+  =/  body
+    (pairs:enjs:format ~[['id' s+(scot %uv c-id)] ['status' s+'reauth'] ['detail' s+'sign in again']])
+  ;<  caz=(list card)  bind:m  (soak (report-env 'connection' body))
+  ;<  ~  bind:m
+    %+  ex-equal  !>(&)
+    !>  %+  lien  caz
+        |=  c=card
+        ?.  ?=([%give %fact [[%report ~] ~] %json *] c)  |
+        =/  f  (de-conn-fact:lib !<(json q.cage.p.c))
+        ?~  f  |
+        =(`conn-result:sur`[c-id %reauth 'sign in again' ''] +.u.f)
+  ;<  sav=vase  bind:m  get-save
+  =/  c  (need (saved-conn sav))
+  (ex-equal !>(`[conn-status:sur @t]`[%reauth 'sign in again']) !>([status.c detail.c]))
+::  a start gets the grants for its project on its host, and only those
+++  test-connection-grants-ride-a-start
+  =/  grant=json
+    %-  pairs:enjs:format
+    :~  ['id' s+(scot %uv c-id)]  ['name' s+'Fastmail']
+        ['scopes' a+~[s+'read' s+'send']]  ['confirm' a+~[s+'send']]
+        ['allow' a+~[s+'@corp.com' s+'bob@x.com']]
+    ==
+  =/  start
+    |=  [k=@uv opts=@t]
+    (do-poke %reins-do !>(`do:sur`[~zod %start-session [~zod k] ~.echo '/tmp' opts]))
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m  (do-poke %reins-connection !>((c-put ~zod)))
+  ;<  *  bind:m
+    (do-poke %reins-connection !>(`connection-do:sur`[%grant c-id 'personal/reins' (sy `(list conn-scope:sur)`~[%read %send])]))
+  ;<  *  bind:m
+    (do-poke %reins-connection !>(`connection-do:sur`[%grant c-id '' (sy `(list conn-scope:sur)`~[%read])]))
+  ;<  *  bind:m
+    (do-poke %reins-connection !>(`connection-do:sur`[%allow c-id (sy ~['bob@x.com' '@corp.com'])]))
+  ;<  caz=(list card)  bind:m  (start 0v11 opts-a)
+  =/  o  +:(need (spat-start caz))
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``a+~[grant]) !>((opts-conns o)))
+  ;<  ~  bind:m  (ex-equal !>(`(unit (unit ?))``[~ &]) !>((spat-owner caz)))
+  ::  a general chat gets the '' grant
+  ;<  caz=(list card)  bind:m  (start 0v12 '{"general":true}')
+  =/  g  (opts-conns +:(need (spat-start caz)))
+  ;<  ~  bind:m
+    (ex-equal !>(`(unit json)``a+~[s+'read']) !>((bind g |=(j=json ?>(?=([%a [%o *] ~] j) (~(got by p.i.p.j) 'scopes'))))))
+  ::  another project gets none, and what its opts claimed is dropped
+  ;<  caz=(list card)  bind:m
+    (start 0v13 '{"project":"other","connections":[{"id":"0v1a","scopes":["send"]}]}')
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)`~) !>((opts-conns +:(need (spat-start caz)))))
+  ;<  ~  bind:m  (ex-equal !>(`(unit (unit ?))`[~ ~]) !>((spat-owner caz)))
+  ::  a project with no project at all and not general (a settings
+  ::  session, say) gets none either
+  ;<  caz=(list card)  bind:m  (start 0v14 '{"account":"work"}')
+  (ex-equal !>(`(unit json)`~) !>((opts-conns +:(need (spat-start caz)))))
+::  a connection on another machine gives a start here nothing
+++  test-connection-grants-only-on-its-host
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(state-with-device))
+  ;<  *  bind:m  (do-poke %reins-connection !>((c-put ~nec)))
+  ;<  *  bind:m
+    (do-poke %reins-connection !>(`connection-do:sur`[%grant c-id 'personal/reins' (sy `(list conn-scope:sur)`~[%read])]))
+  ;<  caz=(list card)  bind:m
+    (do-poke %reins-do !>(`do:sur`[~zod %start-session [~zod 0v11] ~.echo '/tmp' opts-a]))
+  (ex-equal !>(`(unit json)`~) !>((opts-conns +:(need (spat-start caz)))))
+::  grant, confirm, rename; an empty grant takes it away; remove asks
+::  the harness to forget the secret and drops the rest
+++  test-connection-edits-and-remove
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m  (do-poke %reins-connection !>((c-put ~zod)))
+  ;<  *  bind:m
+    (do-poke %reins-connection !>(`connection-do:sur`[%grant c-id 'a' (sy `(list conn-scope:sur)`~[%read])]))
+  ;<  *  bind:m
+    (do-poke %reins-connection !>(`connection-do:sur`[%confirm c-id (sy `(list conn-scope:sur)`~[%organize %send])]))
+  ;<  *  bind:m  (do-poke %reins-connection !>(`connection-do:sur`[%rename c-id 'Mail']))
+  ;<  sav=vase  bind:m  get-save
+  =/  c  (need (saved-conn sav))
+  ;<  ~  bind:m  (ex-equal !>(`@t`'Mail') !>(name.c))
+  ;<  ~  bind:m  (ex-equal !>((sy `(list conn-scope:sur)`~[%organize %send])) !>(confirm.c))
+  ;<  ~  bind:m  (ex-equal !>(`(list @t)`~['a']) !>(~(tap in ~(key by grants.c))))
+  ;<  *  bind:m  (do-poke %reins-connection !>(`connection-do:sur`[%grant c-id 'a' ~]))
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(0) !>(~(wyt by grants:(need (saved-conn sav)))))
+  ;<  ~  bind:m  (ex-fail (do-poke %reins-connection !>(`connection-do:sur`[%rename 0v99 'x'])))
+  ;<  caz=(list card)  bind:m  (do-poke %reins-connection !>(`connection-do:sur`[%remove c-id]))
+  ;<  ~  bind:m  (ex-equal !>(`(unit @t)``(scot %uv c-id)) !>((req-field (spat-req caz 'connection-remove') 'id')))
+  ;<  sav=vase  bind:m  get-save
+  (ex-equal !>(`(unit connection:sur)`~) !>((saved-conn sav)))
 --

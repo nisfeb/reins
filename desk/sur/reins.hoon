@@ -35,6 +35,13 @@
       ::  local harness, never kept in agent state or any scry. an older desk
       ::  nacks it cleanly
       [%login account=@t token=@t]
+      ::  a service connection's secret, kept by this machine's harness
+      ::  (protocol 20). as %login: owner only, forwarded straight to the
+      ::  harness, never kept in state, a scry or a log. fields is the
+      ::  kind's JSON (an app password, or a Gmail refresh token)
+      [%connection-put id=@uv kind=conn-kind fields=@t]
+      [%connection-check id=@uv]
+      [%connection-remove id=@uv]
   ==
 ::  client/dojo → own ship, mark %reins-do
 +$  do  [host=ship cmd=command]
@@ -191,6 +198,7 @@
       [%usage account-usage]
       [%spend spend]
       [%login login-result]
+      [%connection conn-result]                 ::  protocol 20
   ==
 ::  project-info and host-report before last (state-3, older desks)
 +$  project-info-3  [name=@t path=@t branch=@t dirty=? ahead=@ud behind=@ud]
@@ -373,6 +381,45 @@
       [%unqueue id=@uv]                         ::  queued → held
       [%move id=@uv up=?]                       ::  swap places in its app's queue
       [%stop id=@uv]                            ::  end a running one's session
+  ==
+::  service connections (protocol 20): a mail account a machine's
+::  harness holds the secret for. the ship keeps only what is here,
+::  on the controller beside the schedules. grants are by project, ''
+::  for chats with no project; a session gets a connection's tools
+::  only on its host. confirm: the scopes that ask the user first.
+::  allow: who a send may reach (an address, an @domain, or *)
+::
++$  conn-kind  ?(%imap %gmail)
++$  conn-scope  ?(%read %organize %draft %send)
+::  unknown: not checked yet. gone: its host does not hold it
++$  conn-status  ?(%ok %failing %reauth %unknown %gone)
++$  connection
+  $:  id=@uv
+      name=@t
+      kind=conn-kind
+      host=ship
+      address=@t
+      grants=(map @t (set conn-scope))
+      confirm=(set conn-scope)
+      allow=(set @t)
+      status=conn-status
+      detail=@t
+      checked=@da
+  ==
+::  a harness's check of one connection, secret-free (address '' when
+::  it learned none)
++$  conn-result  [id=@uv status=conn-status detail=@t address=@t]
+::  client → own ship, mark %reins-connection. put adds one, or gives
+::  one already kept a new secret (a new password, a new sign-in) on
+::  the same host; a grant with no scopes takes the project's away
++$  connection-do
+  $%  [%put id=@uv host=ship kind=conn-kind name=@t fields=@t]
+      [%grant id=@uv project=@t scopes=(set conn-scope)]
+      [%confirm id=@uv scopes=(set conn-scope)]
+      [%allow id=@uv allow=(set @t)]
+      [%rename id=@uv name=@t]
+      [%check id=@uv]
+      [%remove id=@uv]
   ==
 ::  fact on /tasks, mark %reins-task-update
 +$  task-update
