@@ -12,12 +12,17 @@
     "start": "node --import tsx src/index.ts"
   },
   "devDependencies": {
+    "@types/mailparser": "^3.9.0",
     "@types/node": "^25.9.3",
+    "@types/nodemailer": "^8.0.2",
     "tsx": "^4.22.4",
     "typescript": "^6.0.3"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.321",
+    "imapflow": "^2.12.2",
+    "mailparser": "^3.15.2",
+    "nodemailer": "^10.6.3",
     "zod": "^4.6.7"
   }
 }

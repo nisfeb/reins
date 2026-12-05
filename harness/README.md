@@ -75,6 +75,16 @@ CLAUDE_CONFIG_DIR=~/.claude-work claude /login
 
 A setup token cannot read the profile, so it cannot report whose account it is. Set `accounts[].email` so the Accounts panel can name it.
 
+## Connections
+
+A connection is a mail account that sessions may use: a Fastmail (or any IMAP and SMTP) account with an app password, or a Gmail account signed in through Google. Add one in the app's Settings > Connections, on the machine that should hold it. Only the machine's owner may add one. The desk forwards the fields to the harness and never stores them. The harness stores them in `connections.json` beside the config, at mode 600, then checks them by logging in, and reports only `ok`, `failing` or `reauth` with a short reason. No password or token ever goes back to the ship.
+
+The ship keeps the rest: each connection's name and status, and its grants. A grant gives one project (or chats without a project) a set of scopes on one connection: `read`, `organize` (mark, move, label), `draft` and `send`. A grant can ask the user first for any of its scopes. Sending also needs the grant's allowlist: exact addresses, whole `@domain`s, or `*`. A recipient off the list is refused before anyone is asked, and an empty list reaches no one.
+
+When a session starts, the ship adds the grants for its project, for connections this machine holds. The harness keeps them only on a start from the owner. The session then gets a `mail` MCP server with the tools its scopes allow: `mail_accounts`, `mail_folders`, `mail_search`, `mail_read`, `mail_thread`, `mail_attachment`, `mail_mark`, `mail_move`, `mail_label`, `mail_draft`, `mail_delete_draft` and `mail_send`. Mail text comes back fenced in `<mail-content>` and marked untrusted, since anyone can send mail. A tool whose scope needs confirming raises its own card, which auto-allow never answers. Attachments are saved under the session directory in `mail-attachments/`. A reviewer session never gets the mail tools.
+
+Gmail needs an OAuth client of your own, of the Desktop type, with the Gmail API enabled. Put its consent screen "In production", or Google expires the sign-in after 7 days. Removing a Gmail connection revokes its token.
+
 ## Line-mode shell
 
 Off by default. With `"shell": true` in `harness.json` the harness offers a `shell` agent. Without it the agent is not advertised and cannot be started. It needs util-linux `script(1)` for the pseudo-terminal. It uses `systemd-run --user --scope` when a user systemd is running.

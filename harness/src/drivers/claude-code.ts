@@ -6,8 +6,8 @@ import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { REVIEW_SYSTEM_PROMPT } from '../review.js';
-import { query, type SDKUserMessage, type PermissionResult, type RewindFilesResult } from '@anthropic-ai/claude-agent-sdk';
-import { ALWAYS_OFFER, ANSWERS_OFFER, allowedEnv, decodeAnswers, isModel, splitAlways, splitAnswers, turnHash, type Driver, type DriverSession } from '../driver.js';
+import { query, type McpServerConfig, type SDKUserMessage, type PermissionResult, type RewindFilesResult } from '@anthropic-ai/claude-agent-sdk';
+import { ALWAYS_OFFER, ANSWERS_OFFER, CONFIRM_OFFER, allowedEnv, decodeAnswers, isModel, splitAlways, splitAnswers, turnHash, type Driver, type DriverSession } from '../driver.js';
 import { isEffort, isMode, type AgentDescriptor, type Image, type Sid } from '../envelope.js';
 import type { Account } from '../config.js';
 import { tokenFor } from '../tokens.js';
@@ -21,6 +21,9 @@ import { guardLocal, hostDown, hostFor, hostGitEnv, hostNote, type ProjectHost }
 import { hostHandlers, hostTools, isJobId, jobOver } from '../host-tools.js';
 import { Labeler, sdkAsk, sdkLabelAsk } from '../labels.js';
 import { JUDGE_MODEL } from '../goal.js';
+import { parseGrants, type ConnSecret } from '../connections.js';
+import { backendOf } from '../mail/index.js';
+import { isMailTool, mailTools } from '../mail/tools.js';
 
 type QueryFn = typeof query;
 
@@ -153,7 +156,9 @@ class ClaudeCodeSession implements DriverSession {
               private hosts: ProjectHost[] = [],
               private down: (h: ProjectHost) => Promise<string | null> = hostDown,
               // off unless the driver asks: a test's fake SDK is not a model
-              labels = false) {
+              labels = false,
+              // a mail connection this machine holds (connections.ts), by id
+              private connLookup: (id: string) => ConnSecret | undefined = () => undefined) {
     if (labels) {
       this.labeler = new Labeler(sdkLabelAsk(queryFn as any, () => this.agentEnv), label => this.giveLabel(label));
     }
@@ -225,6 +230,17 @@ class ClaudeCodeSession implements DriverSession {
         // jobs it started before a restart are watched again
         if (Array.isArray(opts.hostJobs)) for (const id of opts.hostJobs) if (isJobId(id)) this.watchJob(host, dir, id);
       }
+      // the mail connections its start grants (owner-only: the harness
+      // strips them from any other start), served by this process; never
+      // for a reviewer
+      const grants = review ? [] : parseGrants(opts.connections);
+      const mail = grants.length ? mailTools(grants, {
+        backend: id => { const sec = this.connLookup(id); return sec ? backendOf(sec) : null; },
+        confirm: (tool, input) => this.confirm(tool, input),
+        cwd: dir,
+      }) : null;
+      this.mail = mail;
+      const mailServers: Record<string, McpServerConfig> = mail ? { mail: mail.server } : {};
       const env = { ...process.env, ...extraEnv, CLAUDE_CONFIG_DIR: account.configDir,
                     ...(oauthToken ? { CLAUDE_CODE_OAUTH_TOKEN: oauthToken } : {}),
                     ...autocompactEnv(process.env),
@@ -251,13 +267,14 @@ class ClaudeCodeSession implements DriverSession {
             // there are no project files to rewind.
             systemPrompt: { type: 'preset', preset: 'claude_code', append: GENERAL_PROMPT_NOTE },
             settingSources: ['user', 'project', 'local'],
+            ...(mail ? { mcpServers: mailServers } : {}),
           } : {
             // the user's Claude Code prompt, CLAUDE.md, plugins and MCP, like the CLI
             systemPrompt: { type: 'preset', preset: 'claude_code', ...(host ? { append: hostNote(host, dir) } : {}) },
             // its commands run there through these tools, and the toolchain
             // is kept from running here on its files
             ...(host ? {
-              mcpServers: { reins: hostTools(host, dir, {
+              mcpServers: { ...mailServers, reins: hostTools(host, dir, {
                 onStarted: id => this.watchJob(host, dir, id),
                 onEnded: id => this.unwatchJob(id),
               }) },
@@ -266,7 +283,7 @@ class ClaudeCodeSession implements DriverSession {
                   ? guardLocal(host, typeof input.cwd === 'string' ? input.cwd : dir, input.tool_input.command) : null;
                 return why ? { hookSpecificOutput: { hookEventName: 'PreToolUse' as const, permissionDecision: 'deny' as const, permissionDecisionReason: why } } : {};
               }] }] },
-            } : {}),
+            } : mail ? { mcpServers: mailServers } : {}),
             settingSources: ['user', 'project', 'local'],
             // the CLI backs up each file its tools change, so the files can
             // be rewound to before any user message (rewind, below); with
@@ -281,8 +298,11 @@ class ClaudeCodeSession implements DriverSession {
           ...(typeof opts.resume === 'string' ? { resume: opts.resume } : {}),
           ...(model && model !== 'default' ? { model } : {}),
           ...(effort ? { effort } : {}),
+          // the mail tools hold themselves to their grants and ask the
+          // user themselves (confirm), so the CLI's own prompt is skipped
           canUseTool: (toolName: string, input: Record<string, unknown>, o?: { suggestions?: unknown[] }) =>
-            this.requestPermission(toolName, input, o?.suggestions),
+            isMailTool(toolName) ? Promise.resolve({ behavior: 'allow' as const, updatedInput: input })
+              : this.requestPermission(toolName, input, o?.suggestions),
         },
       });
       this.query = response as any;
@@ -433,6 +453,8 @@ class ClaudeCodeSession implements DriverSession {
     } finally {
       this.unsettle();
       this.subagents.stop();
+      void this.mail?.close();
+      this.mail = null;
       for (const { resolve, timer } of this.pendingPerms.values()) {
         clearTimeout(timer);
         resolve({ behavior: 'deny', message: 'session ended' });
@@ -580,10 +602,21 @@ class ClaudeCodeSession implements DriverSession {
     return out;
   }
 
-  private requestPermission(toolName: string, input: Record<string, unknown>, suggestions?: unknown[]): Promise<PermissionResult> {
+  // the mail tools of this session, while it runs
+  private mail: { close(): Promise<void> } | null = null;
+
+  // a mail tool asks the user (its grant's confirm): a card like any other,
+  // marked so auto-allow never answers it and with no "always"
+  private async confirm(tool: string, input: Record<string, unknown>): Promise<boolean> {
+    if (this.killed) return false;
+    const r = await this.requestPermission(tool, input, undefined, true);
+    return r.behavior === 'allow';
+  }
+
+  private requestPermission(toolName: string, input: Record<string, unknown>, suggestions?: unknown[], confirm = false): Promise<PermissionResult> {
     // the SDK's suggestions are what "always allow" applies
-    const always = Array.isArray(suggestions) && suggestions.length > 0;
-    const reqId = `perm-${++this.permSeq}${always ? ALWAYS_OFFER : ''}${toolName === 'AskUserQuestion' ? ANSWERS_OFFER : ''}`;
+    const always = !confirm && Array.isArray(suggestions) && suggestions.length > 0;
+    const reqId = `perm-${++this.permSeq}${always ? ALWAYS_OFFER : ''}${toolName === 'AskUserQuestion' ? ANSWERS_OFFER : ''}${confirm ? CONFIRM_OFFER : ''}`;
     return new Promise<PermissionResult>((resolve) => {
       const timer = setTimeout(() => {
         this.pendingPerms.delete(reqId);
@@ -1085,7 +1118,8 @@ export class ClaudeCodeDriver implements Driver {
               private loginLookup: (configDir: string, token: string | undefined) => Promise<AccountLogin | null> = accountLogin,
               private models: ModelEntry[] = CLAUDE_MODELS,
               private hosts: ProjectHost[] = [],
-              private down: (h: ProjectHost) => Promise<string | null> = hostDown) {}
+              private down: (h: ProjectHost) => Promise<string | null> = hostDown,
+              private connLookup: (id: string) => ConnSecret | undefined = () => undefined) {}
   discover(): Promise<AgentDescriptor[]> {
     // the caps and today's spend ride the meta, so clients can show them, and
     // each account's real login, so they can tell two ids on one login apart
@@ -1136,7 +1170,7 @@ export class ClaudeCodeDriver implements Driver {
   start(sid: Sid, _agentId: string, cwd: string, opts: string): DriverSession {
     // labels only with the real SDK behind them
     return new ClaudeCodeSession(cwd, withReinsSid(opts, sid.key), this.accounts, this.queryFn, this.caps, this.tokenLookup, this.hosts, this.down,
-      this.queryFn === query);
+      this.queryFn === query, this.connLookup);
   }
 }
 

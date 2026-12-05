@@ -23,7 +23,13 @@ export type ShipRequest =
   | { action: 'model'; sid: Sid; model: string }
   // store a Claude setup-token for an account and verify it (v0.2.34). No
   // sid: it targets no session. The token is a secret, never logged.
-  | { action: 'login'; account: string; token: string };
+  | { action: 'login'; account: string; token: string }
+  // service connections (protocol 20): store a connection's secret (fields
+  // is the app's JSON of them), check one, or remove one. No sid. The
+  // fields are secrets, never logged; the desk lets only the owner send them
+  | { action: 'connection-put'; id: string; kind: string; fields: string }
+  | { action: 'connection-check'; id: string }
+  | { action: 'connection-remove'; id: string };
 
 // the permission modes reins offers (never bypassPermissions or dontAsk)
 export const MODES = ['default', 'auto', 'acceptEdits', 'plan'] as const;
@@ -57,7 +63,8 @@ export type HarnessEvent =
   | { type: 'error'; reqId: string; msg: string; sid?: Sid }
   // login (v0.2.34): a login-verification result {account, loggedIn, detail};
   // secret-free (no token). An older desk ignores an unknown report kind.
-  | { type: 'report'; kind: 'machine' | 'projects' | 'usage' | 'spend' | 'login'; body: unknown }
+  // connection (protocol 20): {id, status, detail, address?}, secret-free
+  | { type: 'report'; kind: 'machine' | 'projects' | 'usage' | 'spend' | 'login' | 'connection'; body: unknown }
   // the reins CLI (protocol 19): ask this machine's controller to start a
   // session here, or to send, interrupt or end one it controls. An older
   // desk drops it as a bad event
@@ -96,6 +103,14 @@ function parseReq(body: unknown): ShipRequest | null {
   if (b.action === 'login') {
     if (typeof b.account !== 'string' || typeof b.token !== 'string') return null;
     return { action: 'login', account: b.account, token: b.token.trim() };
+  }
+  if (b.action === 'connection-put') {
+    if (typeof b.id !== 'string' || typeof b.kind !== 'string' || typeof b.fields !== 'string') return null;
+    return { action: 'connection-put', id: b.id, kind: b.kind, fields: b.fields };
+  }
+  if (b.action === 'connection-check' || b.action === 'connection-remove') {
+    if (typeof b.id !== 'string') return null;
+    return { action: b.action, id: b.id };
   }
   if (!isSid(b.sid)) return null;
   // rebuild the sid so extra fields from the wire don't leak into events we echo back

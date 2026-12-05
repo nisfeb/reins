@@ -5,7 +5,7 @@
 // (AskUserQuestion) is answered with AUTO_NO_ANSWER for each question, so
 // the model goes on with its own judgment. An answer from the ship, the
 // turn ending or the session ending first cancels the timer.
-import { ANSWERS_ANSWER, ANSWERS_OFFER, splitAlways, splitAnswers } from './driver.js';
+import { ANSWERS_ANSWER, ANSWERS_OFFER, CONFIRM_OFFER, splitAlways, splitAnswers } from './driver.js';
 
 export const AUTO_NO_ANSWER = 'No answer came in time. Go on with your best judgment.';
 
@@ -41,6 +41,8 @@ export class AutoAllow {
   asked(key: string, reqId: string, tool: string, input: string): void {
     const s = this.seconds();
     if (!s) return;
+    // a confirm the user's own grant asks for is theirs alone to answer
+    if (reqId.split('+').includes(CONFIRM_OFFER.slice(1))) return;
     const mine = this.timers.get(key) ?? new Map<string, NodeJS.Timeout>();
     this.timers.set(key, mine);
     clearTimeout(mine.get(reqId));

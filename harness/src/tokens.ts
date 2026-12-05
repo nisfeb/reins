@@ -55,17 +55,29 @@ export function tokensBeside(cfgPath: string): (account: string) => string | und
 // synced and renamed over, so a crash leaves the old file or the new one.
 // The directory is created at 0700. No token is ever logged.
 export function storeToken(account: string, token: string, path: string = tokenPath()): void {
-  const dir = dirname(path);
   let st: ReturnType<typeof lstatSync> | null = null;
   try { st = lstatSync(path); } catch (e: any) { if (e?.code !== 'ENOENT') throw e; }
   if (st?.isSymbolicLink()) throw new Error(`${path} is a symlink; refused`);
   const store = st ? loadTokens(path) : {};
-  if (!st) mkdirSync(dir, { recursive: true, mode: 0o700 });
   store[account] = token;
-  const tmp = join(dir, `.account-tokens.json.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
+  writePrivateJson(path, store);
+}
+
+// Write [value] as JSON to [path] at mode 0600: to a temp file beside it,
+// synced and renamed over, so a crash leaves the old file or the new one.
+// The directory is created at 0700; a symlink at [path] is refused. Shared
+// by every store of secrets (setup-tokens, connections).
+export function writePrivateJson(path: string, value: unknown): void {
+  const dir = dirname(path);
+  let st: ReturnType<typeof lstatSync> | null = null;
+  try { st = lstatSync(path); } catch (e: any) { if (e?.code !== 'ENOENT') throw e; }
+  if (st?.isSymbolicLink()) throw new Error(`${path} is a symlink; refused`);
+  if (!st) mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const base = path.slice(dir.length + 1);
+  const tmp = join(dir, `.${base}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
   const fd = openSync(tmp, 'wx', 0o600);
   try {
-    try { writeSync(fd, JSON.stringify(store, null, 2) + '\n'); fsyncSync(fd); }
+    try { writeSync(fd, JSON.stringify(value, null, 2) + '\n'); fsyncSync(fd); }
     finally { closeSync(fd); }
     chmodSync(tmp, 0o600);
     renameSync(tmp, path);

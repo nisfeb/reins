@@ -80,6 +80,9 @@ export function splitAlways(reqId: string): { reqId: string; always: boolean } {
 // reqId ends ANSWERS_OFFER, and the client answers allow with
 // reqId + ANSWERS_ANSWER + base64url(JSON {question: answer}).
 export const ANSWERS_OFFER = '+answers';
+// a request a tool raises itself to ask the user (a mail send its grant
+// confirms): its reqId carries CONFIRM_OFFER, and auto-allow never answers it
+export const CONFIRM_OFFER = '+confirm';
 export const ANSWERS_ANSWER = ':answers:';
 export const ANSWERS_MAX_BYTES = 8192;
 export function splitAnswers(answer: string): { reqId: string; answers: string | null } {

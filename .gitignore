@@ -13,6 +13,8 @@ client/local.properties
 
 # per-account Claude setup-tokens (a secret), never commit
 account-tokens.json
+# service connections' secrets (mail passwords, Google tokens), never commit
+connections.json
 client/dist/
 client/composeApp/src/desktopMain/resources/icon.icns
 client/.kotlin/

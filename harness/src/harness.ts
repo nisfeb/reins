@@ -44,6 +44,8 @@ import { BACKUPS_AGENT, type BackupsDriver } from './backups.js';
 import { CHANGES_AGENT } from './changes.js';
 import type { ShellDriver } from './drivers/shell.js';
 import type { Account } from './config.js';
+import { connectionsPath, isConnId, loadConnections, parseSecret, putConnection, removeConnection, stripGrants, type ConnSecret } from './connections.js';
+import { backendOf, checkConnection, CONN_CHECK_MS } from './mail/index.js';
 
 // drivers whose sessions are not agents: one-shot tools with no turns, no
 // git snapshot, and an end that changes no project
@@ -126,6 +128,8 @@ export class Harness {
   // the account-login verifier; injectable so tests need not run the real
   // bundled claude binary (slow, non-deterministic). Defaults to loginAndVerify.
   private loginFn: typeof loginAndVerify;
+  // a connection's backend, for checks and removal (tests fake it)
+  private connBackend: typeof backendOf;
   // ending a session removes the worktrees it left (index.ts turns it on;
   // tests give a fake git and process list)
   private worktrees: { run?: Run; cwds?: () => string[] | null } | null;
@@ -159,9 +163,9 @@ export class Harness {
               opts: { reconnectMs?: number; cfg?: Config; cfgPath?: string; pier?: string;
                       update?: Partial<UpdateSessionDeps>; stateFile?: string; legacyStateFile?: string;
                       turnQuietMs?: number; rolloverMs?: number; autoAllowUnitMs?: number; caps?: CapTracker | null; projectsSoonMs?: number;
-                      loginFn?: typeof loginAndVerify; gitRun?: Run;
-                      // goal mode's judge for a session that cannot ask a model itself
-                      judge?: ((system: string, prompt: string) => Promise<string>) | null;
+                       loginFn?: typeof loginAndVerify; connBackend?: typeof backendOf; gitRun?: Run;
+                       // goal mode's judge for a session that cannot ask a model itself
+                       judge?: ((system: string, prompt: string) => Promise<string>) | null;
                       headOf?: () => Promise<string>;
                       worktrees?: { run?: Run; cwds?: () => string[] | null } | null;
                       restarts?: { exit?: () => void } | null;
@@ -186,6 +190,7 @@ export class Harness {
     this.headOf = opts.headOf ?? (() => checkoutSha());
     this.gitRun = opts.gitRun;
     this.loginFn = opts.loginFn ?? loginAndVerify;
+    this.connBackend = opts.connBackend ?? backendOf;
     this.caps = opts.caps ?? null;
     this.autoAllowSeconds = opts.cfg?.autoAllowSeconds ?? null;
     this.autoAllow = new AutoAllow(() => this.autoAllowSeconds, (key, answer, tool, waited) => {
@@ -501,6 +506,9 @@ export class Harness {
     // login carries no sid: verify the account's setup-token and store it,
     // off the sid-keyed path. Never logs the token (loginAndVerify redacts).
     if (req.action === 'login') { void this.handleLogin(req.account, req.token); return; }
+    if (req.action === 'connection-put' || req.action === 'connection-check' || req.action === 'connection-remove') {
+      void this.handleConnection(req); return;
+    }
     const key = sidKey(req.sid);
     try {
       switch (req.action) {
@@ -604,6 +612,8 @@ export class Harness {
             const o = JSON.parse(req.opts);
             if (o && typeof o === 'object' && !Array.isArray(o)) opts = o;
           } catch { /* opaque */ }
+          // mail grants ride only a start the desk vouches is the owner's
+          const reqOpts = stripGrants(opts, req.opts, req.owner === true);
           // a general (no-project) session runs in a scratch directory
           // (generalDir) with no fleet set, no task worktree and no git tracking
           const general = opts.general === true;
@@ -680,7 +690,7 @@ export class Harness {
           } else {
             // a look at a task session's changes goes where it works(ed), not
             // where the controller thinks: its worktree
-            session = driver.start(req.sid, req.agentId, this.changesCwd(driver, opts) ?? cwd, req.opts);
+            session = driver.start(req.sid, req.agentId, this.changesCwd(driver, opts) ?? cwd, reqOpts);
           }
           // register before attach so a synchronously-emitting driver can't leave a ghost entry
           if (PSEUDO_DRIVERS.has(driver.type)) this.sessions.set(key, { sid: req.sid, session });
@@ -856,6 +866,41 @@ export class Harness {
   }
   // called after any login attempt; index.ts re-checks the accounts' logins
   onLogin?: () => void;
+
+  // Store, check or remove a service connection (connections.ts) and
+  // report how it stands (kind 'connection'). The secret is never logged
+  // and never in a report: a detail is cleaned of it before it goes.
+  private async handleConnection(req: Extract<ShipRequest, { id: string; action: `connection-${string}` }>): Promise<void> {
+    const path = connectionsPath(this.cfgPath ?? DEFAULT_PATH);
+    const say = (status: 'ok' | 'failing' | 'reauth' | 'gone', detail: string, address?: string) =>
+      this.client.sendEvent({ type: 'report', kind: 'connection',
+        body: { id: req.id, status, detail, ...(address ? { address } : {}) } });
+    if (!isConnId(req.id)) return say('failing', 'not a connection id');
+    if (req.action === 'connection-remove') {
+      const had = loadConnections(path)[req.id];
+      if (had) await this.connBackend(had).revoke?.().catch(() => undefined);
+      try { removeConnection(req.id, path); } catch (e: any) { return say('failing', `not removed: ${e?.message ?? e}`); }
+      return say('gone', had ? 'removed' : 'not held here');
+    }
+    let secret: ConnSecret | undefined;
+    if (req.action === 'connection-put') {
+      let fields: unknown;
+      try { fields = JSON.parse(req.fields); } catch { return say('failing', 'the fields are not JSON; nothing stored'); }
+      const p = parseSecret(req.kind, fields);
+      if ('error' in p) return say('failing', `${p.error}; nothing stored`);
+      secret = p;
+      try { putConnection(req.id, p, path); } catch (e: any) { return say('failing', `not stored: ${e?.message ?? e}`); }
+    } else secret = loadConnections(path)[req.id];
+    if (!secret) return say('gone', 'not held here');
+    const r = await checkConnection(secret, this.connCheck, this.connBackend);
+    // a Gmail check learns the address: kept, so sends say who they are from
+    if (r.status === 'ok' && secret.kind === 'gmail' && r.address && secret.address !== r.address) {
+      try { putConnection(req.id, { ...secret, address: r.address }, path); } catch { /* next check */ }
+    }
+    say(r.status, r.detail, r.address);
+  }
+  // how long a connection check may take; tests shorten it
+  connCheck = CONN_CHECK_MS;
 
   /**
    * Agent sessions with a turn in flight (or of unknown state), besides

@@ -46,7 +46,11 @@ for (const name of wanted) {
     // so caps set later from the app's harness settings apply at once
     caps = new CapTracker(cfg.claudeCaps ?? {}, join(dirname(cfgPath), 'claude-spend.json'));
     // the account tokens a login request stores beside harness.json
-    claude = new ClaudeCodeDriver(cfg.accounts, undefined, caps, tokensBeside(cfgPath), undefined, cfg.claudeModels ?? undefined, cfg.projectHosts);
+    // and the mail connections a connection request stores beside it
+    const { connectionsPath, loadConnections } = await import('./connections.js');
+    const connPath = connectionsPath(cfgPath);
+    claude = new ClaudeCodeDriver(cfg.accounts, undefined, caps, tokensBeside(cfgPath), undefined, cfg.claudeModels ?? undefined, cfg.projectHosts,
+      undefined, id => loadConnections(connPath)[id]);
     drivers.push(claude);
   } else console.error(`unknown driver ${name}, skipping`);
 }
