@@ -1105,8 +1105,9 @@ private fun LoggedIn(
     @Composable
     fun SchedulesContent(embedded: Boolean) {
         val schedules by store.schedules.collectAsState()
+        val connections by store.connections.collectAsState()
         // the form's pickers: projects, their machines, accounts (as New session's)
-        androidx.compose.runtime.LaunchedEffect(Unit) { store.refreshSchedules(); store.refreshDispatch() }
+        androidx.compose.runtime.LaunchedEffect(Unit) { store.refreshSchedules(); store.refreshDispatch(); store.refreshConnections() }
         SchedulesScreen(
             schedules = schedules,
             dispatch = dispatch,
@@ -1122,6 +1123,29 @@ private fun LoggedIn(
                 store.openExisting(r.sid)
                 navigateToSession(r.sid, s.target.host, summaries.firstOrNull { it.sid == r.sid }?.displayTitle() ?: s.name.ifBlank { "scheduled run" })
             },
+            connections = connections.orEmpty(),
+        )
+    }
+    @Composable
+    fun ConnectionsContent(embedded: Boolean) {
+        val connections by store.connections.collectAsState()
+        androidx.compose.runtime.LaunchedEffect(Unit) { store.refreshConnections(); store.refreshDispatch(); store.refreshDevices() }
+        ConnectionsScreen(
+            connections = connections,
+            machines = (listOf(ourPatp) + devices.map { it.ship }).distinct(),
+            projects = dispatch?.projects.orEmpty().map { it.name },
+            actions = ConnectionActions(
+                // the label never names the password
+                put = { d -> store.connectionDo(d.toPut(), if (d.id == null) "adding ${d.name.trim()}" else "saving the new password") },
+                grant = { c, p, sc -> store.connectionDo(io.nisfeb.reins.reins.connectionGrant(c.id, p, sc), "changing who may use ${c.name}") },
+                confirm = { c, sc -> store.connectionDo(io.nisfeb.reins.reins.connectionConfirm(c.id, sc), "changing what ${c.name} asks first") },
+                allow = { c, l -> store.connectionDo(io.nisfeb.reins.reins.connectionAllow(c.id, l), "saving who ${c.name} may send to") },
+                rename = { c, n -> store.connectionDo(io.nisfeb.reins.reins.connectionRename(c.id, n), "renaming ${c.name}") },
+                check = { c -> store.connectionDo(io.nisfeb.reins.reins.connectionCheck(c.id), "checking ${c.name}") },
+                remove = { c -> store.connectionDo(io.nisfeb.reins.reins.connectionRemove(c.id), "removing ${c.name}") },
+            ),
+            onBack = { pop() },
+            embedded = embedded,
         )
     }
     @Composable
@@ -1297,6 +1321,7 @@ private fun LoggedIn(
             val sections = buildList {
                 add(SettingsSection.Machines)
                 add(SettingsSection.Accounts)
+                add(SettingsSection.Connections)
                 add(SettingsSection.Fleet)
                 add(SettingsSection.FleetUpdate)
                 add(SettingsSection.Theme)
@@ -1321,6 +1346,7 @@ private fun LoggedIn(
                 when (section) {
                     SettingsSection.Machines -> MachinesContent(embedded = true)
                     SettingsSection.Accounts -> AccountsContent(embedded = true)
+                    SettingsSection.Connections -> ConnectionsContent(embedded = true)
                     SettingsSection.Fleet -> FleetContent(embedded = true)
                     SettingsSection.FleetUpdate -> FleetUpdateContent(embedded = true)
                     SettingsSection.Theme -> ThemeContent(embedded = true)
@@ -1337,7 +1363,8 @@ private fun LoggedIn(
         }
         is Screen.Devices -> MachinesContent(embedded = false)
         is Screen.NewSession -> run {
-            androidx.compose.runtime.LaunchedEffect(Unit) { store.refreshDevices() }   // our desk's protocol
+            val connections by store.connections.collectAsState()
+            androidx.compose.runtime.LaunchedEffect(Unit) { store.refreshDevices(); store.refreshConnections() }   // our desk's protocol
             androidx.compose.runtime.LaunchedEffect(dispatch) {
                 (dispatch?.projects?.flatMap { pc -> pc.machines.map { it.ship } }.orEmpty() +
                     io.nisfeb.reins.reins.generalMachines(dispatch).map { it.ship })
@@ -1375,6 +1402,7 @@ private fun LoggedIn(
             onNewProject = { push(Screen.NewProject) },
             preselectProject = s.project,
             preselectShip = s.ship,
+            connections = connections.orEmpty(),
         ) }
         is Screen.FleetUpdate -> FleetUpdateContent(embedded = false)
         is Screen.Backups -> BackupsContent(embedded = false)

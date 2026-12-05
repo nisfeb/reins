@@ -80,6 +80,11 @@ interface SessionFeed {
     /** Poke `reins-schedule` (add, edit, remove, toggle, run-now). */
     suspend fun scheduleDo(json: JsonObject) {}
 
+    /** Our service connections (`/x/connections`, protocol 20); null from a desk that has none. */
+    suspend fun connections(): List<Connection>? = null
+    /** Poke `reins-connection` (put, grant, confirm, allow, rename, check, remove). */
+    suspend fun connectionDo(json: JsonObject) {}
+
     /** Our feature requests (`/x/requests`, protocol 14); null from a desk that has none. */
     suspend fun requests(): List<Request>? = null
     /** Poke `reins-request` (add, edit, remove, start, unqueue, move, stop). */
@@ -201,6 +206,9 @@ data class StartInfo(
 
 /** How often the Devices screen may fetch health history: the ship's sampling interval. */
 const val HISTORY_MAX_AGE_MS = 300_000L
+
+/** How long a put or check waits for its host to answer before the list is read again. */
+const val CONNECTION_CHECK_WAIT_MS = 4_000L
 
 /** The Claude session id to resume, only when the start is known and the session is dead. */
 fun resumeOffer(info: StartInfo?, status: String, log: List<Pair<Long, SessionEvent>>): String? =
@@ -1438,6 +1446,32 @@ class ReinsStore(
         launchPoke(label) {
             feed.requestDo(json)
             runCatching { feed.requests() }.onSuccess { _requests.value = it }
+        }
+    }
+
+    private val _connections = MutableStateFlow<List<Connection>?>(null)
+    /** Our service connections, as of the last [refreshConnections]; null until read, or from an older desk. */
+    val connections: StateFlow<List<Connection>?> = _connections.asStateFlow()
+
+    fun refreshConnections() {
+        scope.launch { runCatching { feed.connections() }.onSuccess { _connections.value = it } }
+    }
+
+    /**
+     * Change our connections ([connectionPut] and the rest), then read them
+     * again. A put or check is answered by its host's harness a moment
+     * later, so those read once more after a pause. A put carries a
+     * password: [label] must never name it, and nothing here logs [json].
+     */
+    fun connectionDo(json: JsonObject, label: String) {
+        launchPoke(label) {
+            feed.connectionDo(json)
+            runCatching { feed.connections() }.onSuccess { _connections.value = it }
+            val action = (json["action"] as? kotlinx.serialization.json.JsonPrimitive)?.content
+            if (action == "put" || action == "check") {
+                kotlinx.coroutines.delay(CONNECTION_CHECK_WAIT_MS)
+                runCatching { feed.connections() }.onSuccess { _connections.value = it }
+            }
         }
     }
 

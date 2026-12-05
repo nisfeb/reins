@@ -80,6 +80,8 @@ fun SchedulesScreen(
     onQuiet: (Schedule, Boolean) -> Unit = { _, _ -> },
     /** Open the session a run left; null where there is none to open. */
     onOpenRun: ((Schedule, ScheduleRun) -> Unit)? = null,
+    /** Our connections, so the form can say which a run will get (protocol 20). */
+    connections: List<io.nisfeb.reins.reins.Connection> = emptyList(),
 ) {
     var editing by remember { mutableStateOf<ScheduleDraft?>(null) }
     var removing by remember { mutableStateOf<Schedule?>(null) }
@@ -115,7 +117,7 @@ fun SchedulesScreen(
     }) { pad -> body(Modifier.padding(pad)) }
 
     editing?.let { d ->
-        ScheduleForm(d, dispatch, onCancel = { editing = null }, onSave = { onSave(it); editing = null })
+        ScheduleForm(d, dispatch, connections, onCancel = { editing = null }, onSave = { onSave(it); editing = null })
     }
     removing?.let { s ->
         AlertDialog(
@@ -254,7 +256,7 @@ private val WEEKDAYS = listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
 /** Add or edit one schedule. Pickers come from [dispatch], as New session's do. */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun ScheduleForm(start: ScheduleDraft, dispatch: Dispatch?, onCancel: () -> Unit, onSave: (ScheduleDraft) -> Unit) {
+private fun ScheduleForm(start: ScheduleDraft, dispatch: Dispatch?, connections: List<io.nisfeb.reins.reins.Connection>, onCancel: () -> Unit, onSave: (ScheduleDraft) -> Unit) {
     var d by remember { mutableStateOf(start) }
     // number fields cleared and not refilled: the cadence still holds their
     // old values, so Save waits for a number rather than quietly using those
@@ -282,6 +284,7 @@ private fun ScheduleForm(start: ScheduleDraft, dispatch: Dispatch?, onCancel: ()
                         d = d.copy(host = m.ship, cwd = m.path)
                     }
                 }
+                if (d.project.isNotBlank()) ConnectionsNote(connections, d.project, d.host)
                 val accounts = dispatch?.accounts.orEmpty().map { it.account }
                 if (accounts.isNotEmpty()) Choice("Account", d.account?.let { a -> d.host.ifBlank { null }?.let { labelOf(it, a) } ?: a } ?: "Default",
                     accounts, show = { a -> d.host.ifBlank { null }?.let { labelOf(it, a) } ?: a }) { d = d.copy(account = it) }
@@ -352,4 +355,26 @@ private fun NumberField(label: String, value: Int, onBlank: (Boolean) -> Unit, o
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         modifier = Modifier.width(96.dp).padding(end = 8.dp),
     )
+}
+
+/**
+ * What mail a run of [project] on [host] gets: each granted connection and
+ * its scopes, and a warning for one kept on another machine, which a run
+ * here does not get.
+ */
+@Composable
+fun ConnectionsNote(connections: List<io.nisfeb.reins.reins.Connection>, project: String, host: String) {
+    val granted = io.nisfeb.reins.reins.grantsFor(connections, project)
+    if (granted.isEmpty()) return
+    Column(Modifier.padding(vertical = 4.dp)) {
+        granted.forEach { (c, sc) ->
+            val here = host.isBlank() || c.host == host
+            Text(
+                if (here) "Uses ${c.name}: ${io.nisfeb.reins.reins.scopesLabel(sc)}"
+                else "${c.name} is kept on ${shortShip(c.host)}, so a run on ${shortShip(host)} won't get it",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (here) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+            )
+        }
+    }
 }

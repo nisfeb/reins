@@ -136,6 +136,8 @@ fun NewSessionScreen(
     antigravityMachines: Set<String> = emptySet(),
     /** Each machine's state; one that is not active is not offered, and is listed with why instead. */
     stateOf: (String) -> MachineState = { MachineState.Active },
+    /** Our connections, to say which mail this session gets (protocol 20). */
+    connections: List<io.nisfeb.reins.reins.Connection> = emptyList(),
 ) {
     var query by remember { mutableStateOf("") }
     val searchFocus = remember { FocusRequester() }
@@ -276,6 +278,7 @@ fun NewSessionScreen(
                 )
                 Text("Warning: ${shortShip(it.ship)} copy is ${what.joinToString(", ")}", color = MaterialTheme.colorScheme.error)
             }
+            (if (general) io.nisfeb.reins.reins.GENERAL_GRANT else p?.name)?.let { ConnectionsNote(connections, it, machine?.ship.orEmpty()) }
             Spacer(Modifier.height(12.dp))
             FieldHeader("Agent")
             ChoiceRow(!useHermes && !useShell && !useGemini, "Claude Code") { hermes = false; shell = false; gemini = false }

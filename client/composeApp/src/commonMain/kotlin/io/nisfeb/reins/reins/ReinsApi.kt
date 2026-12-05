@@ -411,6 +411,13 @@ class ReinsApi(
         pokeAcked("reins", "reins-schedule", json)
     }
 
+    override suspend fun connections(): List<Connection>? =
+        runCatching { parseConnections(conn.channel.scry("reins", "/connections")) }.getOrNull()
+
+    override suspend fun connectionDo(json: JsonObject) {
+        pokeAcked("reins", "reins-connection", json)
+    }
+
     override suspend fun requests(): List<Request>? =
         runCatching { parseRequests(conn.channel.scry("reins", "/requests")) }.getOrNull()
 
