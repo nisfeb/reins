@@ -151,7 +151,9 @@ compose.desktop {
             vendor = "nisfeb"
             // jpackage builds a trimmed JRE: OkHttp needs java.naming (DNS) and
             // jdk.crypto.ec (EC TLS) or https connections fail in the package.
-            modules("java.naming", "jdk.crypto.ec")
+            // Gmail sign-in listens on loopback (jdk.httpserver) and trades its
+            // code with java.net.http.
+            modules("java.naming", "jdk.crypto.ec", "jdk.httpserver", "java.net.http")
             linux {
                 iconFile.set(project.file("src/desktopMain/resources/icon.png"))
             }

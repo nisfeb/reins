@@ -27,6 +27,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
@@ -41,6 +42,8 @@ import io.nisfeb.reins.reins.ConnScope
 import io.nisfeb.reins.reins.ConnStatus
 import io.nisfeb.reins.reins.Connection
 import io.nisfeb.reins.reins.GENERAL_GRANT
+import io.nisfeb.reins.reins.GmailDraft
+import io.nisfeb.reins.reins.GoogleSignIn
 import io.nisfeb.reins.reins.ImapDraft
 import io.nisfeb.reins.reins.StatusTone
 import io.nisfeb.reins.reins.connStatusLabel
@@ -51,6 +54,8 @@ import io.nisfeb.reins.reins.shortShip
 /** What the Connections screen asks of its caller; each is one `reins-connection` poke. */
 class ConnectionActions(
     val put: (ImapDraft) -> Unit,
+    /** A Gmail sign-in's result, with its refresh token: goes to the host like a password. */
+    val putGmail: (GmailDraft, String) -> Unit = { _, _ -> },
     val grant: (Connection, String, Set<ConnScope>) -> Unit,
     val confirm: (Connection, Set<ConnScope>) -> Unit,
     val allow: (Connection, List<String>) -> Unit,
@@ -75,8 +80,11 @@ fun ConnectionsScreen(
     actions: ConnectionActions,
     onBack: () -> Unit,
     embedded: Boolean = false,
+    /** Gmail's browser sign-in; null where this device has none (the phone). */
+    signIn: GoogleSignIn? = null,
 ) {
     var adding by remember { mutableStateOf<ImapDraft?>(null) }
+    var gmail by remember { mutableStateOf<GmailDraft?>(null) }
     var removing by remember { mutableStateOf<Connection?>(null) }
     val body = @Composable { mod: Modifier ->
         Column(mod.fillMaxSize()) {
@@ -90,12 +98,19 @@ fun ConnectionsScreen(
                     Button(onClick = { adding = ImapDraft(host = machines.firstOrNull().orEmpty()) }, enabled = machines.isNotEmpty()) {
                         Text("Add mail account")
                     }
+                    if (signIn != null) TextButton(onClick = { gmail = GmailDraft(host = machines.firstOrNull().orEmpty()) },
+                        enabled = machines.isNotEmpty()) { Text("Add Gmail") }
                 }
                 if (connections.isEmpty()) Text("No connections yet.", Modifier.padding(16.dp))
                 LazyColumn(Modifier.fillMaxSize()) {
                     items(connections, key = { it.id }) { c ->
                         ConnectionCard(c, projects, actions,
-                            onReplace = { adding = replaceDraft(c) }, onRemove = { removing = c })
+                            onReplace = {
+                                if (c.kind == ConnKind.Gmail) gmail = GmailDraft(id = c.id, name = c.name, host = c.host)
+                                else adding = replaceDraft(c)
+                            },
+                            canReplace = c.kind != ConnKind.Gmail || signIn != null,
+                            onRemove = { removing = c })
                     }
                 }
             }
@@ -107,6 +122,9 @@ fun ConnectionsScreen(
 
     adding?.let { d ->
         ImapForm(d, machines, onCancel = { adding = null }, onSave = { actions.put(it); adding = null })
+    }
+    gmail?.let { d ->
+        if (signIn != null) GmailForm(d, machines, signIn, onCancel = { gmail = null }, onDone = { g, token -> actions.putGmail(g, token); gmail = null })
     }
     removing?.let { c ->
         AlertDialog(
@@ -133,7 +151,7 @@ private fun statusTone(s: ConnStatus): StatusTone = when (s) {
 @Composable
 private fun ConnectionCard(
     c: Connection, projects: List<String>, actions: ConnectionActions,
-    onReplace: () -> Unit, onRemove: () -> Unit,
+    onReplace: () -> Unit, onRemove: () -> Unit, canReplace: Boolean = true,
 ) {
     var open by remember(c.id) { mutableStateOf(false) }
     var renaming by remember(c.id) { mutableStateOf<String?>(null) }
@@ -161,8 +179,12 @@ private fun ConnectionCard(
             Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
                 TextButton(onClick = { open = !open }) { Text(if (open) "Hide access" else "Access") }
                 TextButton(onClick = { actions.check(c) }) { Text("Check") }
-                TextButton(onClick = onReplace) {
-                    Text(if (c.status == ConnStatus.Failing || c.status == ConnStatus.Gone) "Fix password" else "New password")
+                if (canReplace) TextButton(onClick = onReplace) {
+                    Text(when {
+                        c.kind == ConnKind.Gmail -> "Sign in again"
+                        c.status == ConnStatus.Failing || c.status == ConnStatus.Gone -> "Fix password"
+                        else -> "New password"
+                    })
                 }
                 TextButton(onClick = { renaming = c.name }) { Text("Rename") }
                 TextButton(onClick = onRemove) { Text("Remove") }
@@ -304,4 +326,67 @@ private fun PortField(value: Int, onValue: (Int) -> Unit) {
     OutlinedTextField(text, { t -> text = t.filter(Char::isDigit).take(5); onValue(text.toIntOrNull() ?: 0) },
         label = { Text("Port") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         modifier = Modifier.width(96.dp).padding(start = 8.dp))
+}
+
+/**
+ * Add a Gmail account, or sign one in again: the user's own OAuth client
+ * (a Desktop app client in their Google Cloud project, with the Gmail API
+ * on), then Google's consent page in the browser. The refresh token it
+ * ends in goes to the host and is not kept here; nor are the client's id
+ * and secret, so signing in again asks for them again.
+ */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun GmailForm(start: GmailDraft, machines: List<String>, signIn: GoogleSignIn, onCancel: () -> Unit, onDone: (GmailDraft, String) -> Unit) {
+    var d by remember { mutableStateOf(start) }
+    var busy by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf<String?>(null) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val uri = androidx.compose.ui.platform.LocalUriHandler.current
+    val again = start.id != null
+    FormDialog(
+        changed = d != start,
+        onCancel = onCancel,
+        title = { Text(if (again) "Sign ${start.name} in again" else "Add Gmail") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (!again) {
+                    OutlinedTextField(d.name, { d = d.copy(name = it) }, label = { Text("Name") }, singleLine = true,
+                        modifier = Modifier.fillMaxWidth())
+                    Spacer(Modifier.height(8.dp))
+                    Choice("Kept on", if (d.host.isBlank()) "Pick a machine" else shortShip(d.host), machines, show = ::shortShip) {
+                        d = d.copy(host = it)
+                    }
+                }
+                Text("Your own OAuth client: in Google Cloud, turn on the Gmail API and make a Desktop app client.",
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                OutlinedTextField(d.clientId, { d = d.copy(clientId = it) }, label = { Text("Client id") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(d.clientSecret, { d = d.copy(clientSecret = it) }, label = { Text("Client secret") }, singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(8.dp))
+                FieldHeader("Ask Google for")
+                Text("Projects get only what you grant them later, within this.",
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ConnScope.entries.forEach { s ->
+                        val on = s in d.scopes
+                        ChoiceChip(selected = on, onClick = { d = d.copy(scopes = if (on) d.scopes - s else d.scopes + s) }, label = { Text(s.label) })
+                    }
+                }
+                if (busy) Text("Waiting for Google in your browser...", style = MaterialTheme.typography.labelSmall)
+                (failed ?: d.problem)?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall) }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = d.problem == null && !busy, onClick = {
+                busy = true; failed = null
+                scope.launch {
+                    val r = signIn.signIn(d.clientId, d.clientSecret, d.scopes) { url -> uri.openUri(url) }
+                    busy = false
+                    r.onSuccess { onDone(d, it) }.onFailure { failed = it.message ?: "sign-in failed" }
+                }
+            }) { Text("Sign in with Google") }
+        },
+    )
 }

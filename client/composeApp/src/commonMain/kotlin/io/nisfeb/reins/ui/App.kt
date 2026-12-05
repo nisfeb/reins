@@ -1137,6 +1137,7 @@ private fun LoggedIn(
             actions = ConnectionActions(
                 // the label never names the password
                 put = { d -> store.connectionDo(d.toPut(), if (d.id == null) "adding ${d.name.trim()}" else "saving the new password") },
+                putGmail = { d, token -> store.connectionDo(d.toPut(token), if (d.id == null) "adding ${d.name.trim()}" else "saving the new sign-in") },
                 grant = { c, p, sc -> store.connectionDo(io.nisfeb.reins.reins.connectionGrant(c.id, p, sc), "changing who may use ${c.name}") },
                 confirm = { c, sc -> store.connectionDo(io.nisfeb.reins.reins.connectionConfirm(c.id, sc), "changing what ${c.name} asks first") },
                 allow = { c, l -> store.connectionDo(io.nisfeb.reins.reins.connectionAllow(c.id, l), "saving who ${c.name} may send to") },
@@ -1146,6 +1147,7 @@ private fun LoggedIn(
             ),
             onBack = { pop() },
             embedded = embedded,
+            signIn = remember { io.nisfeb.reins.reins.googleSignIn() },
         )
     }
     @Composable
