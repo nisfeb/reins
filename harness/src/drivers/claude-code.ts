@@ -21,9 +21,9 @@ import { guardLocal, hostDown, hostFor, hostGitEnv, hostNote, type ProjectHost }
 import { hostHandlers, hostTools, isJobId, jobOver } from '../host-tools.js';
 import { Labeler, sdkAsk, sdkLabelAsk } from '../labels.js';
 import { JUDGE_MODEL } from '../goal.js';
-import { parseGrants, type ConnSecret } from '../connections.js';
+import { isMailSecret, parseGrants, type ConnSecret, type Grant } from '../connections.js';
 import { backendOf } from '../mail/index.js';
-import { isMailTool, mailTools } from '../mail/tools.js';
+import { isMailTool, mailTools, type AuditEntry } from '../mail/tools.js';
 
 type QueryFn = typeof query;
 
@@ -158,7 +158,9 @@ class ClaudeCodeSession implements DriverSession {
               // off unless the driver asks: a test's fake SDK is not a model
               labels = false,
               // a mail connection this machine holds (connections.ts), by id
-              private connLookup: (id: string) => ConnSecret | undefined = () => undefined) {
+              private connLookup: (id: string) => ConnSecret | undefined = () => undefined,
+              // the activity log: each mail call and each secret given
+              private audit: (e: AuditEntry) => void = () => {}) {
     if (labels) {
       this.labeler = new Labeler(sdkLabelAsk(queryFn as any, () => this.agentEnv), label => this.giveLabel(label));
     }
@@ -234,14 +236,19 @@ class ClaudeCodeSession implements DriverSession {
       // strips them from any other start), served by this process; never
       // for a reviewer
       const grants = review ? [] : parseGrants(opts.connections);
-      const mail = grants.length ? mailTools(grants, {
-        backend: id => { const sec = this.connLookup(id); return sec ? backendOf(sec) : null; },
+      // a plain secret is set in the environment; the rest are mail
+      const held = new Map(grants.map(g => [g.id, this.connLookup(g.id)] as const));
+      const mailGrants = grants.filter(g => { const h = held.get(g.id); return h ? isMailSecret(h) : g.scopes.some(x => x !== 'use'); });
+      const secretEnv = grantedEnv(grants, held, this.audit);
+      const mail = mailGrants.length ? mailTools(mailGrants, {
+        backend: id => { const sec = held.get(id) ?? this.connLookup(id); return sec && isMailSecret(sec) ? backendOf(sec) : null; },
         confirm: (tool, input) => this.confirm(tool, input),
+        audit: this.audit,
         cwd: dir,
       }) : null;
       this.mail = mail;
       const mailServers: Record<string, McpServerConfig> = mail ? { mail: mail.server } : {};
-      const env = { ...process.env, ...extraEnv, CLAUDE_CONFIG_DIR: account.configDir,
+      const env = { ...process.env, ...extraEnv, ...secretEnv, CLAUDE_CONFIG_DIR: account.configDir,
                     ...(oauthToken ? { CLAUDE_CODE_OAUTH_TOKEN: oauthToken } : {}),
                     ...autocompactEnv(process.env),
                     ...(host ? hostGitEnv(host, process.env) : {}),
@@ -1120,6 +1127,8 @@ export class ClaudeCodeDriver implements Driver {
               private hosts: ProjectHost[] = [],
               private down: (h: ProjectHost) => Promise<string | null> = hostDown,
               private connLookup: (id: string) => ConnSecret | undefined = () => undefined) {}
+  // the activity log (harness.ts sets it): a session's entry, with its sid
+  onAudit: (sid: Sid, e: AuditEntry) => void = () => {};
   discover(): Promise<AgentDescriptor[]> {
     // the caps and today's spend ride the meta, so clients can show them, and
     // each account's real login, so they can tell two ids on one login apart
@@ -1170,8 +1179,25 @@ export class ClaudeCodeDriver implements Driver {
   start(sid: Sid, _agentId: string, cwd: string, opts: string): DriverSession {
     // labels only with the real SDK behind them
     return new ClaudeCodeSession(cwd, withReinsSid(opts, sid.key), this.accounts, this.queryFn, this.caps, this.tokenLookup, this.hosts, this.down,
-      this.queryFn === query, this.connLookup);
+      this.queryFn === query, this.connLookup, e => this.onAudit(sid, e));
   }
+}
+
+// The variables a start's secret grants set: each held plain secret it
+// may use, the first by name winning a name two share. Each one given is
+// logged; one not held here is left out and logged as failed.
+export function grantedEnv(grants: Grant[], held: Map<string, ConnSecret | undefined>, audit: (e: AuditEntry) => void): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const g of grants) {
+    if (!g.scopes.includes('use')) continue;
+    const h = held.get(g.id);
+    if (h && h.kind !== 'secret') continue;
+    if (!h) { audit({ id: g.id, tool: 'env', outcome: 'failed', note: 'not held on this machine' }); continue; }
+    if (h.env in env) { audit({ id: g.id, tool: 'env', outcome: 'refused', note: `$${h.env} is already set by another secret` }); continue; }
+    env[h.env] = h.value;
+    audit({ id: g.id, tool: 'env', outcome: 'ok', note: `set as $${h.env}` });
+  }
+  return env;
 }
 
 // the session's own key, for the reins CLI's "self": set here, by the

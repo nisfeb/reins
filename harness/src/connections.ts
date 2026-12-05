@@ -14,7 +14,7 @@ import { dirname, join } from 'node:path';
 import { DEFAULT_PATH } from './config.js';
 import { writePrivateJson } from './tokens.js';
 
-export const SCOPES = ['read', 'organize', 'draft', 'send'] as const;
+export const SCOPES = ['read', 'organize', 'draft', 'send', 'use'] as const;
 export type Scope = (typeof SCOPES)[number];
 export const isScope = (x: unknown): x is Scope => typeof x === 'string' && (SCOPES as readonly string[]).includes(x);
 
@@ -29,7 +29,22 @@ export interface GmailSecret {
   clientId: string; clientSecret: string; refreshToken: string;
   address?: string;            // learned on the first check
 }
-export type ConnSecret = ImapSecret | GmailSecret;
+// any other key or token: set as [env] in the environment of the
+// sessions granted 'use'. Unlike a mail secret the session can read it
+export interface ValueSecret {
+  kind: 'secret';
+  value: string; env: string;
+}
+export type MailSecret = ImapSecret | GmailSecret;
+export type ConnSecret = MailSecret | ValueSecret;
+export const isMailSecret = (s: ConnSecret): s is MailSecret => s.kind !== 'secret';
+
+// an environment variable a secret may set: not one the session itself runs on
+export const ENV_NAME = /^[A-Z][A-Z0-9_]{0,63}$/;
+const ENV_KEPT = new Set(['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'TERM', 'TMPDIR', 'LANG', 'PWD', 'HOSTNAME', 'DISPLAY', 'EDITOR', 'VISUAL', 'PAGER']);
+const ENV_KEPT_PREFIX = ['LD_', 'DYLD_', 'NODE_', 'NPM_', 'CLAUDE_', 'ANTHROPIC_', 'REINS_', 'GIT_', 'SSH_', 'XDG_', 'LC_'];
+export const envNameOk = (n: string): boolean =>
+  ENV_NAME.test(n) && !ENV_KEPT.has(n) && !ENV_KEPT_PREFIX.some(p => n.startsWith(p));
 export type ConnStore = Record<string, ConnSecret>;
 
 // a connection id is the ship's @uv, as it prints
@@ -69,6 +84,13 @@ export function parseSecret(kind: string, fields: unknown): ConnSecret | { error
     if (!clientId || !clientSecret || !refreshToken) return { error: 'client id, client secret and refresh token are all needed' };
     return { kind, clientId, clientSecret, refreshToken };
   }
+  if (kind === 'secret') {
+    const value = typeof f.value === 'string' && f.value.trim() && f.value.length <= 16384 ? f.value.trim() : null;
+    const env = str(f.env, 64);
+    if (!value) return { error: 'the value is missing' };
+    if (!env || !envNameOk(env)) return { error: 'the variable name must be capitals, digits and _, and not one the session runs on (PATH, HOME, CLAUDE_..., GIT_... and the like)' };
+    return { kind, value, env };
+  }
   return { error: `unknown kind ${kind}` };
 }
 
@@ -77,6 +99,7 @@ function valid(x: unknown): x is ConnSecret {
   const k = (x as ConnSecret).kind;
   if (k === 'imap') return !('error' in parseSecret('imap', x));
   if (k === 'gmail') return !('error' in parseSecret('gmail', x));
+  if (k === 'secret') return !('error' in parseSecret('secret', x));
   return false;
 }
 

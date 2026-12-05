@@ -33,6 +33,7 @@ function fake(kind: 'imap' | 'gmail' = 'imap') {
     deleteDraft: async id => { calls.push(['deleteDraft', id]); },
     send: async (m: Outgoing, d?: string) => { calls.push(['send', m, d]); return '<sent@x>'; },
     close: async () => { calls.push(['close']); },
+    inboxMark: async () => '0',
   };
   return { b, calls };
 }
@@ -184,4 +185,65 @@ test('a Claude session gets the mail server only when its start grants a connect
   assert.equal(seen[3].mcpServers?.mail, undefined, 'never a reviewer');
   const r = await seen[0].canUseTool('mcp__mail__mail_send', { to: ['x'] }, { signal: new AbortController().signal });
   assert.equal(r.behavior, 'allow');
+});
+
+// the activity log: each call says how it went and what it touched, never a body
+test('every call is logged with its outcome and what it touched, never the mail text', async () => {
+  const f = fake();
+  const log: any[] = [];
+  const mk = (g = grants(), answer = true) => mailHandlers(g, { backend: id => (id === FM ? f.b : null),
+    confirm: async () => answer, cwd: mkdtempSync(join(tmpdir(), 'reins-mail-')), audit: e => log.push(e) });
+  const on = mk();
+  await on.search({ query: 'from:alice', folder: 'INBOX' });
+  await on.read({ id: '1@INBOX' });
+  await on.move({ id: '1@INBOX', folder: 'Receipts' });
+  await on.send({ to: ['eve@evil.com'], subject: 'leak', body: 'secret body' });
+  await on.send({ to: ['bob@x.com'], subject: 'Hi Bob', body: 'secret body' });
+  await mk(grants(), false).send({ to: ['bob@x.com'], subject: 'no', body: 'x' });
+  await mk(grants({ scopes: ['read'] })).mark({ id: '1@INBOX', read: true });
+  assert.deepEqual(log.map(e => [e.id, e.tool, e.outcome]), [
+    [FM, 'mail_search', 'ok'], [FM, 'mail_read', 'ok'], [FM, 'mail_move', 'ok'],
+    [FM, 'mail_send', 'refused'], [FM, 'mail_send', 'ok'], [FM, 'mail_send', 'denied'], [FM, 'mail_mark', 'refused'],
+  ]);
+  assert.equal(log[0].note, 'query "from:alice" in INBOX');
+  assert.equal(log[1].note, 'message 1@INBOX');
+  assert.equal(log[2].note, 'message 1@INBOX to Receipts');
+  assert.match(log[3].note, /^to eve@evil\.com; subject "leak" \| not on Fastmail's send allowlist/);
+  assert.equal(log[4].note, 'to bob@x.com; subject "Hi Bob"');
+  assert.match(log[6].note, /not granted organize/);
+  for (const e of log) assert.ok(!e.note.includes('secret body') && !e.note.includes('invoices'), e.note);
+});
+
+test('a session is given each secret it may use as its variable, and each one is logged', async () => {
+  const { grantedEnv } = await import('../src/drivers/claude-code.js');
+  const held = new Map<string, any>([
+    ['0v7', { kind: 'secret', value: 'gh-tok', env: 'GH_TOKEN' }],
+    ['0v8', { kind: 'secret', value: 'other', env: 'GH_TOKEN' }],
+    [FM, { kind: 'imap' }],
+  ]);
+  const log: any[] = [];
+  const env = grantedEnv(parseGrants([
+    { id: '0v7', name: 'GitHub', scopes: ['use'] }, { id: '0v8', name: 'GitHub 2', scopes: ['use'] },
+    { id: '0v9', name: 'Gone', scopes: ['use'] }, { id: FM, name: 'Fastmail', scopes: ['read', 'use'] },
+  ]), held, e => log.push(e));
+  assert.deepEqual(env, { GH_TOKEN: 'gh-tok' });
+  assert.deepEqual(log.map(e => [e.id, e.outcome, e.note]), [
+    ['0v7', 'ok', 'set as $GH_TOKEN'], ['0v8', 'refused', '$GH_TOKEN is already set by another secret'], ['0v9', 'failed', 'not held on this machine'],
+  ]);
+  for (const e of log) assert.ok(!e.note.includes('gh-tok'));
+});
+
+test('a Claude session gets its secrets in its environment, and no mail server for them alone', async () => {
+  const seen: any[] = [];
+  const log: any[] = [];
+  const lookup = (id: string) => (id === '0v7' ? { kind: 'secret' as const, value: 'gh-tok', env: 'GH_TOKEN' } : undefined);
+  const d = new ClaudeCodeDriver(accounts, fakeQuery(seen) as any, null, () => undefined, undefined, undefined, [], undefined, lookup);
+  d.onAudit = (s, e) => log.push([s.key, e.tool, e.outcome]);
+  d.start(sid, 'claude-code', '/tmp', JSON.stringify({ account: 'work', connections: [{ id: '0v7', name: 'GitHub', scopes: ['use'] }] }));
+  d.start({ ...sid, key: '0v2' }, 'claude-code', '/tmp', JSON.stringify({ account: 'work' }));
+  await sleep(50);
+  assert.equal(seen[0].env.GH_TOKEN, 'gh-tok');
+  assert.equal(seen[0].mcpServers, undefined);
+  assert.equal(seen[1].env.GH_TOKEN, process.env.GH_TOKEN);
+  assert.deepEqual(log, [['0v1', 'env', 'ok']]);
 });

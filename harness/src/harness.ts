@@ -44,7 +44,9 @@ import { BACKUPS_AGENT, type BackupsDriver } from './backups.js';
 import { CHANGES_AGENT } from './changes.js';
 import type { ShellDriver } from './drivers/shell.js';
 import type { Account } from './config.js';
-import { connectionsPath, isConnId, loadConnections, parseSecret, putConnection, removeConnection, stripGrants, type ConnSecret } from './connections.js';
+import { MailWatch, watchPath } from './watch.js';
+import { NOTE_MAX, type AuditEntry } from './mail/tools.js';
+import { connectionsPath, isConnId, isMailSecret, loadConnections, parseSecret, putConnection, removeConnection, stripGrants, type ConnSecret } from './connections.js';
 import { backendOf, checkConnection, CONN_CHECK_MS } from './mail/index.js';
 
 // drivers whose sessions are not agents: one-shot tools with no turns, no
@@ -130,6 +132,9 @@ export class Harness {
   private loginFn: typeof loginAndVerify;
   // a connection's backend, for checks and removal (tests fake it)
   private connBackend: typeof backendOf;
+  // the inboxes watched for new mail (watch.ts), made at start
+  watch: MailWatch | null = null;
+  private watchMs: number | undefined;
   // ending a session removes the worktrees it left (index.ts turns it on;
   // tests give a fake git and process list)
   private worktrees: { run?: Run; cwds?: () => string[] | null } | null;
@@ -163,7 +168,7 @@ export class Harness {
               opts: { reconnectMs?: number; cfg?: Config; cfgPath?: string; pier?: string;
                       update?: Partial<UpdateSessionDeps>; stateFile?: string; legacyStateFile?: string;
                       turnQuietMs?: number; rolloverMs?: number; autoAllowUnitMs?: number; caps?: CapTracker | null; projectsSoonMs?: number;
-                       loginFn?: typeof loginAndVerify; connBackend?: typeof backendOf; gitRun?: Run;
+                       loginFn?: typeof loginAndVerify; connBackend?: typeof backendOf; watchMs?: number; gitRun?: Run;
                        // goal mode's judge for a session that cannot ask a model itself
                        judge?: ((system: string, prompt: string) => Promise<string>) | null;
                       headOf?: () => Promise<string>;
@@ -191,6 +196,7 @@ export class Harness {
     this.gitRun = opts.gitRun;
     this.loginFn = opts.loginFn ?? loginAndVerify;
     this.connBackend = opts.connBackend ?? backendOf;
+    this.watchMs = opts.watchMs;
     this.caps = opts.caps ?? null;
     this.autoAllowSeconds = opts.cfg?.autoAllowSeconds ?? null;
     this.autoAllow = new AutoAllow(() => this.autoAllowSeconds, (key, answer, tool, waited) => {
@@ -275,6 +281,7 @@ export class Harness {
     this.resumeKept();   // registered now, so the first hello lists them as live
     this.sweepTaskTrees();   // after it: a resumed session's worktree is in use
     await this.client.start();
+    this.startWatch();
     if (this.ctlPath) {
       // its sessions find the CLI, and this harness, on their PATH
       process.env.REINS_CTL = this.ctlPath;
@@ -506,6 +513,10 @@ export class Harness {
     // login carries no sid: verify the account's setup-token and store it,
     // off the sid-keyed path. Never logs the token (loginAndVerify redacts).
     if (req.action === 'login') { void this.handleLogin(req.account, req.token); return; }
+    if (req.action === 'connection-watch') {
+      if (isConnId(req.id)) this.watch?.set(req.id, req.on);
+      return;
+    }
     if (req.action === 'connection-put' || req.action === 'connection-check' || req.action === 'connection-remove') {
       void this.handleConnection(req); return;
     }
@@ -878,8 +889,9 @@ export class Harness {
     if (!isConnId(req.id)) return say('failing', 'not a connection id');
     if (req.action === 'connection-remove') {
       const had = loadConnections(path)[req.id];
-      if (had) await this.connBackend(had).revoke?.().catch(() => undefined);
+      if (had && isMailSecret(had)) await this.connBackend(had).revoke?.().catch(() => undefined);
       try { removeConnection(req.id, path); } catch (e: any) { return say('failing', `not removed: ${e?.message ?? e}`); }
+      this.watch?.drop(req.id);
       return say('gone', had ? 'removed' : 'not held here');
     }
     let secret: ConnSecret | undefined;
@@ -901,6 +913,24 @@ export class Harness {
   }
   // how long a connection check may take; tests shorten it
   connCheck = CONN_CHECK_MS;
+
+  // the mail watch, on the connections file beside the config
+  private startWatch(): void {
+    if (this.watch || !this.cfgPath) return;
+    const path = connectionsPath(this.cfgPath);
+    this.watch = new MailWatch({ path: watchPath(path), ms: this.watchMs,
+      lookup: id => loadConnections(path)[id],
+      backend: s => this.connBackend(s),
+      report: (id, mark) => this.client.sendEvent({ type: 'report', kind: 'conn-mail', body: { id, mark } }) });
+    this.watch.start();
+  }
+
+  /** One entry of a connection's activity log, from session [sid]; it names no secret. */
+  audit(sid: Sid, e: AuditEntry): void {
+    if (!isConnId(e.id)) return;
+    this.client.sendEvent({ type: 'report', kind: 'conn-audit',
+      body: { id: e.id, sid: { controller: sid.controller, key: sid.key }, tool: e.tool, outcome: e.outcome, note: e.note.slice(0, NOTE_MAX) } });
+  }
 
   /**
    * Agent sessions with a turn in flight (or of unknown state), besides
@@ -1317,6 +1347,7 @@ export class Harness {
       if (l.up && this.kept.get(key)?.attempts) this.kept.update(key, k => { delete k.attempts; });
     }
     this.reporter.stop();
+    this.watch?.stop();
     this.reviews.stopAll();
     this.goals.stopAll();
     for (const { session } of this.sessions.values()) session.kill();

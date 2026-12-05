@@ -63,6 +63,12 @@ export interface MailBackend {
   /** Send; a sent draft is removed. Returns the sent message's id, when known. */
   send(m: Outgoing, draftId?: string): Promise<string>;
   close(): Promise<void>;
+  /**
+   * Where the inbox stands, as a decimal number that grows when mail
+   * arrives (the mail watch: watch.ts). IMAP: UIDVALIDITY and UIDNEXT;
+   * Gmail: the newest inbox message's date. '0' for an empty inbox.
+   */
+  inboxMark(): Promise<string>;
   /** Gmail: revoke the token at the provider, on removal. */
   revoke?(): Promise<void>;
 }

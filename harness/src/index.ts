@@ -61,6 +61,8 @@ const harness = new Harness(sockPath, drivers, { cfg, cfgPath, pier, stateFile: 
   control: controlPath(),
   // made only while the config allows; the ones already made are still swept
   taskTrees: { file: join(dirname(cfgPath), 'task-worktrees.json'), create: cfg.taskWorktrees } });
+// each mail call and secret a Claude session is given, for the activity log
+if (claude) claude.onAudit = (sid, e) => harness.audit(sid, e);
 // the line-mode shell, only when this machine opts in
 if (cfg.shell) {
   const { ShellDriver, reapOrphans } = await import('./drivers/shell.js');

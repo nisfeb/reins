@@ -30,7 +30,44 @@ export const TOOL_SCOPE: Record<string, Scope | null> = {
   mail_send: 'send',
 };
 
+// what the activity log keeps of one call (protocol 20): which account,
+// which tool, how it went, and what it touched. Never mail text
+export type AuditOutcome = 'ok' | 'refused' | 'denied' | 'failed';
+export interface AuditEntry { id: string; tool: string; outcome: AuditOutcome; note: string }
+export const NOTE_MAX = 300;
+
+const quoted = (x: unknown) => typeof x === 'string' && x ? `"${x.replace(/\s+/g, ' ').slice(0, 80)}"` : '';
+const listed = (x: unknown) => Array.isArray(x) ? x.filter(a => typeof a === 'string').join(', ') : '';
+
+/** What a call touched, for its log entry: ids, folders, recipients and subjects, never a body. */
+export function auditNote(tool: string, a: Record<string, unknown>): string {
+  const msg = typeof a.id === 'string' ? `message ${a.id}` : '';
+  const out = () => [
+    listed(a.to) && `to ${listed(a.to)}`, listed(a.cc) && `cc ${listed(a.cc)}`, listed(a.bcc) && `bcc ${listed(a.bcc)}`,
+    quoted(a.subject) && `subject ${quoted(a.subject)}`,
+    typeof a.draft_id === 'string' && `draft ${a.draft_id}`, typeof a.reply_to_id === 'string' && `replying to ${a.reply_to_id}`,
+  ].filter(Boolean).join('; ');
+  const n = (() => {
+    switch (tool) {
+      case 'mail_search': return [quoted(a.query) && `query ${quoted(a.query)}`, typeof a.folder === 'string' && `in ${a.folder}`,
+        typeof a.since === 'string' && `since ${a.since}`].filter(Boolean).join(' ');
+      case 'mail_read': case 'mail_thread': return msg;
+      case 'mail_attachment': return `${msg} part ${a.part}`;
+      case 'mail_mark': return [msg, a.read === true ? 'read' : a.read === false ? 'unread' : '',
+        a.flagged === true ? 'flagged' : a.flagged === false ? 'unflagged' : ''].filter(Boolean).join(', ');
+      case 'mail_move': return `${msg} to ${a.folder}`;
+      case 'mail_label': return [msg, ...(Array.isArray(a.add) ? a.add.map(l => `+${l}`) : []), ...(Array.isArray(a.remove) ? a.remove.map(l => `-${l}`) : [])].join(' ');
+      case 'mail_draft': case 'mail_send': return out();
+      case 'mail_delete_draft': return `draft ${a.draft_id}`;
+      default: return '';
+    }
+  })();
+  return n.slice(0, NOTE_MAX);
+}
+
 export interface MailDeps {
+  /** Log a call (the activity log); absent in tests that do not look. */
+  audit?(e: AuditEntry): void;
   /** The backend for a connection this machine holds, or null. */
   backend(id: string): MailBackend | null;
   /** Ask the user; true when allowed. */
@@ -72,18 +109,35 @@ export function mailHandlers(grants: Grant[], d: MailDeps) {
     return { g, b };
   };
 
-  // run a call: scope, then the user when the grant asks it, then the call
+  // the account a call names, for its log entry, even when it is refused
+  const named = (account: string | undefined): Grant | undefined => account
+    ? grants.find(x => x.name.toLowerCase() === account.toLowerCase() || x.id === account)
+    : grants.length === 1 ? grants[0] : undefined;
+  const log = (g: Grant | undefined, tool: string, outcome: AuditOutcome, input: Record<string, unknown>, why = '') => {
+    if (!g || !d.audit) return;
+    const note = [auditNote(tool, input), why].filter(Boolean).join(' | ').slice(0, NOTE_MAX);
+    try { d.audit({ id: g.id, tool, outcome, note }); } catch { /* the log never stops a call */ }
+  };
+
+  // run a call: scope, then the user when the grant asks it, then the
+  // call; each way it ends is logged
   const run = async (tool: string, account: string | undefined, input: Record<string, unknown>,
                      fn: (b: MailBackend, g: Grant) => Promise<Result>): Promise<Result> => {
     const need = TOOL_SCOPE[tool];
     const p = pick(account, need);
-    if ('error' in p) return text(p.error, true);
+    if ('error' in p) { log(named(account), tool, 'refused', input, p.error); return text(p.error, true); }
     if (need && p.g.confirm.includes(need)) {
       const ok = await d.confirm(tool, { account: p.g.name, ...input });
-      if (!ok) return text(`the user did not allow this ${tool}`, true);
+      if (!ok) { log(p.g, tool, 'denied', input); return text(`the user did not allow this ${tool}`, true); }
     }
-    try { return await fn(p.b, p.g); }
-    catch (e: any) { return text(`${tool} failed: ${e?.message ?? e}`, true); }
+    try {
+      const r = await fn(p.b, p.g);
+      log(p.g, tool, r.isError ? 'failed' : 'ok', input, r.isError ? r.content[0]?.text ?? '' : '');
+      return r;
+    } catch (e: any) {
+      log(p.g, tool, 'failed', input, String(e?.message ?? e));
+      return text(`${tool} failed: ${e?.message ?? e}`, true);
+    }
   };
 
   // every recipient of [m] on the allowlist, or why not
@@ -176,16 +230,16 @@ export function mailHandlers(grants: Grant[], d: MailDeps) {
     // never reaches a permission card
     async send(a: { account?: string; to?: string[]; cc?: string[]; bcc?: string[]; subject?: string; body?: string; reply_to_id?: string; draft_id?: string }) {
       const p = pick(a.account, 'send');
-      if ('error' in p) return text(p.error, true);
+      if ('error' in p) { log(named(a.account), 'mail_send', 'refused', a, p.error); return text(p.error, true); }
       let m: Outgoing;
       try {
         m = a.draft_id ? await p.b.readDraft(a.draft_id)
           : { to: a.to ?? [], cc: a.cc ?? [], bcc: a.bcc ?? [], subject: a.subject ?? '', body: a.body ?? '',
               ...(a.reply_to_id ? { replyTo: await p.b.read(a.reply_to_id) } : {}) };
-      } catch (e: any) { return text(`mail_send failed: ${e?.message ?? e}`, true); }
+      } catch (e: any) { log(p.g, 'mail_send', 'failed', a, String(e?.message ?? e)); return text(`mail_send failed: ${e?.message ?? e}`, true); }
       if (!a.draft_id && !m.body.trim()) return text('the message has no body', true);
       const no = refuseRecipients(p.g, m);
-      if (no) return text(no, true);
+      if (no) { log(p.g, 'mail_send', 'refused', { ...a, to: m.to, cc: m.cc, bcc: m.bcc, subject: m.subject }, no); return text(no, true); }
       const shown = { to: m.to, cc: m.cc, bcc: m.bcc, subject: m.subject || m.replyTo?.subject || '', body: m.body,
         ...(a.draft_id ? { draft_id: a.draft_id } : {}), ...(a.reply_to_id ? { reply_to_id: a.reply_to_id } : {}) };
       return run('mail_send', p.g.name, shown, async b => text(`sent (${await b.send(m, a.draft_id)})`));

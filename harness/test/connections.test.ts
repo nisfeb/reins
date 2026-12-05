@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import {
-  allowedRecipient, loadConnections, parseGrants, parseSecret, putConnection, removeConnection, stripGrants,
+  allowedRecipient, envNameOk, loadConnections, parseGrants, parseSecret, putConnection, removeConnection, stripGrants,
 } from '../src/connections.js';
 import { checkConnection, redact } from '../src/mail/index.js';
 import { MailError, type MailBackend } from '../src/mail/types.js';
@@ -170,4 +170,86 @@ test('the harness stores, checks and removes a connection, reporting no secret',
   // nothing the ship heard carries the password
   assert.equal(JSON.stringify(ship.received.map((m: any) => m.event)).includes('app-pass-1234'), false);
   await harness.stop(); await ship.close();
+});
+
+test('a plain secret needs a value and a variable the session does not run on', () => {
+  assert.deepEqual(parseSecret('secret', { value: ' tok ', env: 'GH_TOKEN' }), { kind: 'secret', value: 'tok', env: 'GH_TOKEN' });
+  assert.match((parseSecret('secret', { value: '', env: 'GH_TOKEN' }) as any).error, /value is missing/);
+  for (const env of ['PATH', 'gh_token', 'LD_PRELOAD', 'CLAUDE_CODE_OAUTH_TOKEN', 'NODE_OPTIONS', 'GIT_SSH_COMMAND', '1X', 'A-B', 'X'.repeat(65)])
+    assert.ok('error' in parseSecret('secret', { value: 'v', env }), env);
+  assert.ok(envNameOk('BRAVE_SEARCH_KEY'));
+});
+
+test('the harness stores a plain secret as ok at once, its address the variable, and never says its value', async () => {
+  const cfgDir = dir();
+  const ship = new FakeShip();
+  await ship.listen();
+  const harness = new Harness(ship.sockPath, [new EchoDriver()], { reconnectMs: 50, cfg: loadConfig('/nonexistent'), cfgPath: join(cfgDir, 'harness.json') });
+  await harness.start();
+  for (let i = 0; i < 500 && !ship.received.some((m: any) => m.event?.type === 'hello'); i++) await sleep(10);
+  ship.sendReq('r1', { action: 'connection-put', id: ID, kind: 'secret', fields: JSON.stringify({ value: 'tok-12345', env: 'GH_TOKEN' }) } as any);
+  const rep = async () => { for (let i = 0; i < 200; i++) { const r = ship.received.find((m: any) => m.event?.kind === 'connection') as any; if (r) return r.event; await sleep(10); } };
+  assert.deepEqual((await rep()).body, { id: ID, status: 'ok', detail: 'stored; sessions granted it get $GH_TOKEN', address: 'GH_TOKEN' });
+  harness.audit({ controller: '~zod', key: '0v5' }, { id: ID, tool: 'env', outcome: 'ok', note: 'set as $GH_TOKEN' });
+  harness.audit({ controller: '~zod', key: '0v5' }, { id: 'nope', tool: 'env', outcome: 'ok', note: '' });
+  for (let i = 0; i < 200 && !ship.received.some((m: any) => m.event?.kind === 'conn-audit'); i++) await sleep(10);
+  await sleep(30);
+  assert.deepEqual(ship.received.filter((m: any) => m.event?.kind === 'conn-audit').map((m: any) => m.event.body),
+    [{ id: ID, sid: { controller: '~zod', key: '0v5' }, tool: 'env', outcome: 'ok', note: 'set as $GH_TOKEN' }]);
+  assert.equal(JSON.stringify(ship.received).includes('tok-12345'), false);
+  await harness.stop(); await ship.close();
+});
+
+test('the harness watches an inbox it is told to, reporting each new mark once, across a restart', async () => {
+  const cfgDir = dir();
+  const cfgPath = join(cfgDir, 'harness.json');
+  putConnection(ID, parseSecret('imap', FM) as any, join(cfgDir, 'connections.json'));
+  let mark = '100';
+  const backend = () => ({ kind: 'imap', inboxMark: async () => mark, close: async () => {} }) as any;
+  const run = async (f: (ship: FakeShip, marks: () => string[]) => Promise<void>) => {
+    const ship = new FakeShip();
+    await ship.listen();
+    const harness = new Harness(ship.sockPath, [new EchoDriver()], { reconnectMs: 50, cfg: loadConfig('/nonexistent'), cfgPath, connBackend: backend, watchMs: 40 });
+    await harness.start();
+    for (let i = 0; i < 500 && !ship.received.some((m: any) => m.event?.type === 'hello'); i++) await sleep(10);
+    await f(ship, () => ship.received.filter((m: any) => m.event?.kind === 'conn-mail').map((m: any) => `${m.event.body.id} ${m.event.body.mark}`));
+    await harness.stop(); await ship.close();
+  };
+  await run(async (ship, marks) => {
+    await sleep(100);
+    assert.deepEqual(marks(), [], 'nothing watched yet');
+    ship.sendReq('w1', { action: 'connection-watch', id: ID, on: true } as any);
+    for (let i = 0; i < 100 && !marks().length; i++) await sleep(10);
+    await sleep(100);
+    assert.deepEqual(marks(), [`${ID} 100`]);
+    mark = '99';                    // the newest archived: not new mail
+    await sleep(100);
+    mark = '105';
+    for (let i = 0; i < 100 && marks().length < 2; i++) await sleep(10);
+    assert.deepEqual(marks(), [`${ID} 100`, `${ID} 105`]);
+  });
+  // a restart remembers both the watch and the mark
+  await run(async (ship, marks) => {
+    await sleep(150);
+    assert.deepEqual(marks(), []);
+    mark = '106';
+    for (let i = 0; i < 100 && !marks().length; i++) await sleep(10);
+    assert.deepEqual(marks(), [`${ID} 106`]);
+    ship.sendReq('w2', { action: 'connection-watch', id: ID, on: false } as any);
+    await sleep(30);
+    mark = '200';
+    await sleep(150);
+    assert.deepEqual(marks(), [`${ID} 106`]);
+  });
+  assert.equal(statSync(join(cfgDir, 'connections.json')).mode & 0o777, 0o600);
+});
+
+test('a mark moves on only forward', async () => {
+  const { moved } = await import('../src/watch.js');
+  assert.ok(moved('', '0'));
+  assert.ok(moved('100', '101'));
+  assert.ok(!moved('100', '100'));
+  assert.ok(!moved('100', '99'));
+  assert.ok(!moved('100', 'x'));
+  assert.ok(moved('99', '18446744073709551717'));
 });

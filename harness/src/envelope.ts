@@ -29,7 +29,9 @@ export type ShipRequest =
   // fields are secrets, never logged; the desk lets only the owner send them
   | { action: 'connection-put'; id: string; kind: string; fields: string }
   | { action: 'connection-check'; id: string }
-  | { action: 'connection-remove'; id: string };
+  | { action: 'connection-remove'; id: string }
+  // watch a connection's inbox for the schedules that run on new mail, or stop
+  | { action: 'connection-watch'; id: string; on: boolean };
 
 // the permission modes reins offers (never bypassPermissions or dontAsk)
 export const MODES = ['default', 'auto', 'acceptEdits', 'plan'] as const;
@@ -63,8 +65,10 @@ export type HarnessEvent =
   | { type: 'error'; reqId: string; msg: string; sid?: Sid }
   // login (v0.2.34): a login-verification result {account, loggedIn, detail};
   // secret-free (no token). An older desk ignores an unknown report kind.
-  // connection (protocol 20): {id, status, detail, address?}, secret-free
-  | { type: 'report'; kind: 'machine' | 'projects' | 'usage' | 'spend' | 'login' | 'connection'; body: unknown }
+  // connection (protocol 20): {id, status, detail, address?}, secret-free.
+  // conn-audit: one entry of a connection's activity log {id, sid, tool,
+  // outcome, note}. conn-mail: a watched inbox's new mark {id, mark}
+  | { type: 'report'; kind: 'machine' | 'projects' | 'usage' | 'spend' | 'login' | 'connection' | 'conn-audit' | 'conn-mail'; body: unknown }
   // the reins CLI (protocol 19): ask this machine's controller to start a
   // session here, or to send, interrupt or end one it controls. An older
   // desk drops it as a bad event
@@ -107,6 +111,10 @@ function parseReq(body: unknown): ShipRequest | null {
   if (b.action === 'connection-put') {
     if (typeof b.id !== 'string' || typeof b.kind !== 'string' || typeof b.fields !== 'string') return null;
     return { action: 'connection-put', id: b.id, kind: b.kind, fields: b.fields };
+  }
+  if (b.action === 'connection-watch') {
+    if (typeof b.id !== 'string' || typeof b.on !== 'boolean') return null;
+    return { action: 'connection-watch', id: b.id, on: b.on };
   }
   if (b.action === 'connection-check' || b.action === 'connection-remove') {
     if (typeof b.id !== 'string') return null;

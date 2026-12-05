@@ -89,6 +89,12 @@ export class ImapBackend implements MailBackend {
     return this.s.address;
   }
 
+  async inboxMark(): Promise<string> {
+    const st = await (await this.imap()).status('INBOX', { uidNext: true, uidValidity: true });
+    if (!st) throw new MailError('the inbox could not be looked at');
+    return (BigInt(st.uidValidity ?? 0) * 2n ** 32n + BigInt(st.uidNext ?? 0)).toString();
+  }
+
   async folders(): Promise<string[]> {
     this.boxes = await (await this.imap()).list();
     return this.boxes.map(b => b.path);

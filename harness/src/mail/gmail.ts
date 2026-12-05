@@ -101,6 +101,14 @@ export class GmailBackend implements MailBackend {
     return [...this.labelNames.values()];
   }
 
+  async inboxMark(): Promise<string> {
+    const list = await this.api('/messages', { query: { maxResults: '1', labelIds: 'INBOX' } });
+    const id = list.messages?.[0]?.id;
+    if (!id) return '0';
+    const m = await this.api(`/messages/${encodeURIComponent(id)}`, { query: { format: 'minimal' } });
+    return String(Number(m.internalDate) || 0);
+  }
+
   async search(q: SearchQuery): Promise<Summary[]> {
     const parts = [q.query ?? ''];
     if (q.since) {
