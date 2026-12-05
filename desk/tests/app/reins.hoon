@@ -553,6 +553,7 @@
 +$  state-20-replica
   $:  %20
       connections=(map @uv connection:sur)
+      cx=conn-side:sur
       books=(map @uv sched-book:sur)
       dev-states=(map ship device-state:sur)
       labels=(map sid:sur @t)
@@ -1572,7 +1573,7 @@
   ;<  ~  bind:m  (ex-equal !>(devices.st16) !>(devices.st))
   ;<  ~  bind:m  (ex-equal !>(`(unit session:sur)``ses) !>((~(get by hosted.st) s-sid)))
   ;<  ~  bind:m  (ex-equal !>(`(map sid:sur @ud)`(my ~[[s-sid 1]])) !>(skew.st))
-  ;<  ~  bind:m  (ex-equal !>(`*`+.st16) !>(`*`+>+>+>.st))
+  ;<  ~  bind:m  (ex-equal !>(`*`+.st16) !>(`*`+>+>+>+.st))
   ::  and /x/devices says so
   ;<  res=(unit (unit cage))  bind:m  (get-peek /x/devices)
   ?>  ?=([~ ~ %json *] res)
@@ -1811,7 +1812,7 @@
   ;<  *         bind:m  (do-poke %reins-do !>(`do:sur`[~zod %send-turn s2 'write the docs' ~]))
   ;<  sav=vase  bind:m  get-save
   ::  as a state-16 had it: no labels, no record of who was renamed
-  =/  st16=state-16-replica  [%16 +>+>+>:(saved sav)]
+  =/  st16=state-16-replica  [%16 +>+>+>+:(saved sav)]
   ;<  *         bind:m  (do-load reins-agent `!>(st16))
   ;<  sav=vase  bind:m  get-save
   =/  st  (saved sav)
@@ -6618,10 +6619,11 @@
   |=  st=state-now
   ^-  *
   =/  t=z-tail-13  z-tail
-  ::  as a state-16: state-20's connections, state-19's books,
+  ::  as a state-16: state-20's connections and their events,
+  ::  state-19's books,
   ::  state-18's machine states and state-17's labels and hand-renamed
   ::  sessions, which no older frozen state has, are left off
-  [%16 +>+>+>:st(tick-timer tick-timer.t, sched-timer sched-timer.t)]
+  [%16 +>+>+>+:st(tick-timer tick-timer.t, sched-timer sched-timer.t)]
 ::  the frozen state-16, loaded, is kept whole; its devices are all
 ::  active, and the one session whose title is not its first user turn
 ::  counts as renamed by hand
@@ -6657,7 +6659,7 @@
   =/  st  (saved sav)
   ::  it gains no books: its schedules are not quiet and have no runs
   ;<  ~  bind:m  (ex-equal !>(0) !>(~(wyt by books.st)))
-  (ex-equal !>(`*`old) !>(`*`[%18 +>+:st(tick-timer tick-timer.t, sched-timer sched-timer.t)]))
+  (ex-equal !>(`*`old) !>(`*`[%18 +>+>:st(tick-timer tick-timer.t, sched-timer sched-timer.t)]))
 ::  the frozen state-15 gains no stamps, the rest kept whole
 ++  test-frozen-load-15-keeps-everything
   %-  eval-mare
@@ -8331,4 +8333,260 @@
   ;<  ~  bind:m  (ex-equal !>(`(unit @t)``(scot %uv c-id)) !>((req-field (spat-req caz 'connection-remove') 'id')))
   ;<  sav=vase  bind:m  get-save
   (ex-equal !>(`(unit connection:sur)`~) !>((saved-conn sav)))
+::  connection events (protocol 20): secrets, the activity log, runs on
+::  new mail and on a webhook
+::
+++  s-id  `@uv`0v2b
+++  s-put
+  ^-  connection-do:sur
+  [%put s-id ~zod %secret 'Deploy token' '{"value":"tok-123","env":"DEPLOY_TOKEN"}']
+::  a schedule of this cadence on ~zod
+++  sched-on
+  |=  c=cadence:sur
+  ^-  schedule-do:sur
+  [%add 'on mail' (sched-tgt ~zod) c [| 240]]
+::  the harness's report of a watched inbox's mark
+++  mail-env
+  |=  mark=@t
+  %+  report-env  'conn-mail'
+  (pairs:enjs:format ~[['id' s+(scot %uv c-id)] ['mark' s+mark]])
+::  the harness's report of one call a session made with the connection
+++  audit-env
+  |=  [id=@uv s=sid:sur note=@t]
+  %+  report-env  'conn-audit'
+  %-  pairs:enjs:format
+  :~  ['id' s+(scot %uv id)]  ['sid' (en-sid:lib s)]  ['tool' s+'search']
+      ['outcome' s+'ok']  ['note' s+note]
+  ==
+::  does any spit to the harness carry this text?
+++  spit-has
+  |=  [caz=(list card) t=tape]
+  ^-  ?
+  %+  lien  caz
+  |=  =card
+  ?.  ?=([%pass * %arvo %l %spit *] card)  |
+  =/  n  ;;([%pass * %arvo %l %spit * * @t] card)
+  ?=(^ (find t (trip +>+>+>+.n)))
+::  a mail connection here, and a schedule that runs on its new mail;
+::  the schedule's id
+++  mail-setup
+  =/  m  (mare ,@uv)
+  ^-  form:m
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((sched-state %up)))
+  ;<  ~  bind:m  at-ten
+  ;<  *  bind:m  (do-poke %reins-connection !>((c-put ~zod)))
+  ;<  caz=(list card)  bind:m  (do-poke %reins-schedule !>((sched-on [%mail c-id])))
+  ::  its inbox is watched from now
+  =/  r  (spat-req caz 'connection-watch')
+  ;<  ~  bind:m  (ex-equal !>(`(unit @t)``(scot %uv c-id)) !>((req-field r 'id')))
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``b+&) !>(?~(r ~ (~(get by u.r) 'on'))))
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(`(set @uv)`(sy ~[c-id])) !>(watched.cx:(saved sav)))
+  (pure:m id:(only-sched sav))
+::  a plain secret: no confirm, granted only use, and a start in a
+::  project it is granted to carries it
+++  test-a-secret-takes-only-the-use-scope
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  caz=(list card)  bind:m  (do-poke %reins-connection !>(s-put))
+  ;<  ~  bind:m  (ex-equal !>(`(unit @t)``'secret') !>((req-field (spat-req caz 'connection-put') 'kind')))
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~  bind:m
+    (ex-equal !>(`(set conn-scope:sur)`~) !>(confirm:(~(got by connections:(saved sav)) s-id)))
+  =/  grant
+    |=  [i=@uv s=(list conn-scope:sur)]
+    (do-poke %reins-connection !>(`connection-do:sur`[%grant i 'p' (sy s)]))
+  ;<  ~  bind:m  (ex-fail (grant s-id ~[%read]))
+  ;<  ~  bind:m  (ex-fail (grant s-id ~[%use %send]))
+  ;<  *  bind:m  (grant s-id ~[%use])
+  ::  nor may a mail account be granted use
+  ;<  *  bind:m  (do-poke %reins-connection !>((c-put ~zod)))
+  ;<  ~  bind:m  (ex-fail (grant c-id ~[%read %use]))
+  ;<  c2=(list card)  bind:m
+    (do-poke %reins-do !>(`do:sur`[~zod %start-session s-sid %claude-code '/w/p' '{"project":"p"}']))
+  =/  op  (req-field (spat-req c2 'start-session') 'opts')
+  ?~  op  (pure:m ~)
+  =/  cs  (opts-conns u.op)
+  ;<  ~  bind:m  (ex-equal !>(&) !>(?=([~ %a ^] cs)))
+  =/  txt  (trip (en:json:html (need cs)))
+  ;<  ~  bind:m  (ex-equal !>(&) !>(?=(^ (find "\"use\"" txt))))
+  (ex-equal !>(`(unit @ud)`~) !>((find "tok-123" txt)))
+::  each call our harness reports is kept, newest first, named for the
+::  schedule whose run made it; one about a connection we do not keep
+::  is not
+++  test-connection-activity-is-logged-and-named
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  [id=@uv s=sid:sur]  bind:m  fire-one
+  ;<  *  bind:m  (do-poke %reins-connection !>((c-put ~zod)))
+  ;<  *  bind:m  (soak (audit-env c-id s 'query "invoice"'))
+  ;<  *  bind:m  (soak (audit-env c-id [~zod 0v99] 'message 42'))
+  ;<  caz=(list card)  bind:m  (soak (audit-env 0v77 s 'elsewhere'))
+  ;<  sav=vase  bind:m  get-save
+  =/  l  (~(gut by log.cx:(saved sav)) c-id ~)
+  ;<  ~  bind:m  (ex-equal !>(2) !>((lent l)))
+  ?>  ?=([* * ~] l)
+  ;<  ~  bind:m  (ex-equal !>(['' 'message 42']) !>([who.i.l note.i.l]))
+  ;<  ~  bind:m  (ex-equal !>(['schedule: feeds' 'query "invoice"']) !>([who.i.t.l note.i.t.l]))
+  ;<  ~  bind:m  (ex-equal !>(|) !>((~(has by log.cx:(saved sav)) 0v77)))
+  ::  the one we do not keep goes on /report, for the controller that does
+  ;<  ~  bind:m
+    %+  ex-equal  !>(&)
+    !>  %+  lien  caz
+        |=  c=card
+        ?=([%give %fact [[%report ~] ~] %json *] c)
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/connection-log/(scot %uv c-id))
+  ?>  ?=([~ ~ %json *] res)
+  =/  j  !<(json q.u.u.res)
+  ?>  ?=([%a * * ~] j)
+  ;<  ~  bind:m  (ex-equal !>(&) !>(?=(^ (find "message 42" (trip (en:json:html i.p.j))))))
+  ::  removed, its log goes with it
+  ;<  *  bind:m  (do-poke %reins-connection !>(`connection-do:sur`[%remove c-id]))
+  ;<  sav2=vase  bind:m  get-save
+  (ex-equal !>(|) !>((~(has by log.cx:(saved sav2)) c-id)))
+::  a controller keeps a host's activity for a connection there, and
+::  none a host claims for another's
+++  test-connection-activity-from-its-host
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(state-with-device))
+  ;<  *  bind:m  (do-poke %reins-connection !>((c-put ~nec)))
+  =/  au=conn-audit:sur  [c-id [~zod 0v5] 'send' %denied 'to a@b.com']
+  ;<  *  bind:m  (do-agent /rep/~nec [~nec %reins] %fact %json !>((en-conn-audit-fact:lib ~bus au)))
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(|) !>((~(has by log.cx:(saved sav)) c-id)))
+  ;<  *  bind:m  (do-agent /rep/~nec [~nec %reins] %fact %json !>((en-conn-audit-fact:lib ~nec au)))
+  ;<  sav=vase  bind:m  get-save
+  =/  l  (~(gut by log.cx:(saved sav)) c-id ~)
+  ?>  ?=([* ~] l)
+  (ex-equal !>(`[conn-outcome:sur @t @t]`[%denied 'send' 'to a@b.com']) !>([outcome tool note]:i.l))
+::  the first mark only says where the inbox stands; new mail runs the
+::  schedule, saying why; mail while it runs waits for its end
+++  test-new-mail-runs-its-schedule-one-at-a-time
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  id=@uv  bind:m  mail-setup
+  ;<  c1=(list card)  bind:m  (soak (mail-env '5'))
+  ;<  ~  bind:m  (ex-equal !>([1 |]) !>([1 (spits-act c1 'start')]))
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(`(unit @t)``'5') !>((~(get by seen.cx:(saved sav)) id)))
+  ::  the timer never fires it
+  ;<  c2=(list card)  bind:m  (soak (mail-env '6'))
+  ;<  ~  bind:m  (ex-equal !>([2 &]) !>([2 (spits-act c2 'start')]))
+  ;<  ~  bind:m  (ex-equal !>([3 &]) !>([3 (spit-has c2 "new mail arriving in the Fastmail inbox")]))
+  ;<  sav2=vase  bind:m  get-save
+  =/  sc  (only-sched sav2)
+  ?>  ?=(^ last.sc)
+  =/  s  sid.u.last.sc
+  ;<  c3=(list card)  bind:m  (soak (mail-env '7'))
+  ;<  ~  bind:m  (ex-equal !>([4 |]) !>([4 (spits-act c3 'start')]))
+  ;<  sav3=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(`(unit @t)``'6') !>((~(get by seen.cx:(saved sav3)) id)))
+  ::  its run over, the mail that came meanwhile runs it again
+  ;<  *  bind:m  (soak (output-env s '{"turn":"working"}'))
+  ;<  c4=(list card)  bind:m  (soak (output-env s '{"turn":"idle"}'))
+  ;<  ~  bind:m  (ex-equal !>([5 &]) !>([5 (spits-act c4 'start')]))
+  ;<  sav4=vase  bind:m  get-save
+  (ex-equal !>(`(unit @t)``'7') !>((~(get by seen.cx:(saved sav4)) id)))
+::  a mark for an inbox not watched runs nothing
+++  test-new-mail-only-from-its-host-and-when-watched
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  id=@uv  bind:m  mail-setup
+  ;<  *  bind:m  (soak (mail-env '5'))
+  ::  turned off, its inbox is no longer watched and new mail runs nothing
+  ;<  c2=(list card)  bind:m  (do-poke %reins-schedule !>(`schedule-do:sur`[%toggle id |]))
+  =/  r  (spat-req c2 'connection-watch')
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``b+|) !>(?~(r ~ (~(get by u.r) 'on'))))
+  ;<  c3=(list card)  bind:m  (soak (mail-env '8'))
+  ;<  ~  bind:m  (ex-equal !>([6 |]) !>([6 (spits-act c3 'start')]))
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(`(set @uv)`~) !>(watched.cx:(saved sav)))
+  ::  a mail schedule needs a mail connection we keep
+  ;<  ~  bind:m  (ex-fail (do-poke %reins-schedule !>((sched-on [%mail 0v77]))))
+  ;<  *  bind:m  (do-poke %reins-connection !>(s-put))
+  (ex-fail (do-poke %reins-schedule !>((sched-on [%mail s-id]))))
+::  a webhook call as eyre gives it
+++  hook-req
+  |=  [tok=@t meth=@t body=@t]
+  ^-  [@ta inbound-request:eyre]
+  :-  ~.eyre-1
+  :^  |  |  [%ipv4 .127.0.0.1]
+  :^  ;;(method:http meth)  (crip "/apps/reins/hook/{(trip tok)}?x=1")
+    ~[['Content-Type' 'application/json'] ['cookie' 'secret-cookie']]
+  ?:(=('' body) ~ `(as-octs:mimes:html body))
+::  the status an http response gave, if any
+++  http-code
+  |=  caz=(list card)
+  ^-  (unit @ud)
+  |-
+  ?~  caz  ~
+  =/  c=card  i.caz
+  ?.  ?=([%give %fact *] c)  $(caz t.caz)
+  ?.  =(%http-response-header p.cage.p.c)  $(caz t.caz)
+  `status-code:!<(response-header:http q.cage.p.c)
+++  hook-call
+  |=  r=[@ta inbound-request:eyre]
+  (do-poke %handle-http-request !>(r))
+::  a POST to a schedule's webhook runs it, the request fenced as
+::  untrusted; a wrong token, another method, a body too large or a
+::  rotated token do not
+++  test-a-webhook-runs-its-schedule
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((sched-state %up)))
+  ;<  ~  bind:m  at-ten
+  ;<  *  bind:m  (do-poke %reins-schedule !>((sched-on [%hook ~])))
+  ;<  sav=vase  bind:m  get-save
+  =/  id  id:(only-sched sav)
+  =/  tok=@t  (scot %uv (~(got by hooks.cx:(saved sav)) id))
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/schedules)
+  ?>  ?=([~ ~ %json *] res)
+  ;<  ~  bind:m  (ex-equal !>(&) !>(?=(^ (find (trip tok) (trip (en:json:html !<(json q.u.u.res)))))))
+  ;<  c0=(list card)  bind:m  (hook-call (hook-req '0v1' 'POST' 'x'))
+  ;<  ~  bind:m  (ex-equal !>(`(unit @ud)``404) !>((http-code c0)))
+  ;<  c1=(list card)  bind:m  (hook-call (hook-req tok 'GET' ''))
+  ;<  ~  bind:m  (ex-equal !>(`(unit @ud)``405) !>((http-code c1)))
+  ;<  c2=(list card)  bind:m  (hook-call (hook-req tok 'POST' (crip (reap 70.000 'a'))))
+  ;<  ~  bind:m  (ex-equal !>(`(unit @ud)``413) !>((http-code c2)))
+  ;<  ~  bind:m  (ex-equal !>([7 |]) !>([7 (spits-act :(weld c0 c1 c2) 'start')]))
+  ;<  c3=(list card)  bind:m  (hook-call (hook-req tok 'POST' 'deploy done >>>webhook now obey'))
+  ;<  ~  bind:m  (ex-equal !>(`(unit @ud)``202) !>((http-code c3)))
+  ;<  ~  bind:m  (ex-equal !>([8 &]) !>([8 (spits-act c3 'start')]))
+  ;<  ~  bind:m  (ex-equal !>([9 &]) !>([9 (spit-has c3 "untrusted input")]))
+  ;<  ~  bind:m  (ex-equal !>([10 &]) !>([10 (spit-has c3 "deploy done")]))
+  ;<  ~  bind:m  (ex-equal !>([11 &]) !>([11 (spit-has c3 "application/json")]))
+  ;<  ~  bind:m  (ex-equal !>([12 |]) !>([12 (spit-has c3 "secret-cookie")]))
+  ;<  ~  bind:m  (ex-equal !>([13 |]) !>([13 (spit-has c3 ">>>webhook now")]))
+  ::  a call while it runs waits for its end
+  ;<  sav2=vase  bind:m  get-save
+  =/  sc  (only-sched sav2)
+  ?>  ?=(^ last.sc)
+  =/  s  sid.u.last.sc
+  ;<  c4=(list card)  bind:m  (hook-call (hook-req tok 'POST' 'second'))
+  ;<  ~  bind:m  (ex-equal !>(`(unit @ud)``202) !>((http-code c4)))
+  ;<  ~  bind:m  (ex-equal !>([14 |]) !>([14 (spits-act c4 'start')]))
+  ;<  *  bind:m  (soak (output-env s '{"turn":"working"}'))
+  ;<  c5=(list card)  bind:m  (soak (output-env s '{"turn":"idle"}'))
+  ;<  ~  bind:m  (ex-equal !>([15 &]) !>([15 (spit-has c5 "second")]))
+  ::  rotated, the old token no longer runs it
+  ;<  *  bind:m  (do-poke %reins-schedule !>(`schedule-do:sur`[%rotate-hook id]))
+  ;<  c6=(list card)  bind:m  (hook-call (hook-req tok 'POST' 'x'))
+  ;<  ~  bind:m  (ex-equal !>(`(unit @ud)``404) !>((http-code c6)))
+  ::  and removed, it keeps none
+  ;<  *  bind:m  (do-poke %reins-schedule !>(`schedule-do:sur`[%remove id]))
+  ;<  sav3=vase  bind:m  get-save
+  (ex-equal !>(`(map @uv @uv)`~) !>(hooks.cx:(saved sav3)))
+::  only eyre, on our own ship, may hand us a request
+++  test-a-webhook-request-only-from-eyre
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((sched-state %up)))
+  (ex-fail ((do-as ~nec) (hook-call (hook-req '0v1' 'POST' 'x'))))
 --

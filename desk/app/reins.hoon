@@ -605,10 +605,12 @@
       reports=(map ship host-report:reins)
   ==
 ::  state-20 (protocol 20), right after the tag: service connections,
-::  secret-free (+connection:reins). none on migration
+::  secret-free (+connection:reins), and what their events keep (an
+::  activity log, watched inboxes, webhooks). none on migration
 +$  state-20
   $:  %20
       connections=(map @uv connection:reins)
+      cx=conn-side:reins
       books=(map @uv sched-book:reins)
       dev-states=(map ship device-state:reins)
       labels=(map sid:reins @t)
@@ -680,7 +682,7 @@
 ++  on-init
   ^-  (quip card _this)
   :_  this
-  [[%pass /lick %arvo %l %spin /'reins.sock'] arm-sweep:hc]
+  [[%pass /lick %arvo %l %spin /'reins.sock'] bind-hook:hc arm-sweep:hc]
 ::
 ++  on-save  !>(state)
 ::
@@ -755,9 +757,19 @@
     [cards this]
   ::
       %reins-schedule
-    ::  our own schedules (protocol 13): only we keep or edit them
+    ::  our own schedules (protocol 13): only we keep or edit them. the
+    ::  inboxes they wait on are watched, and no others
     ?>  =(our.bowl src.bowl)
     =^  cards  state  (handle-schedule:hc !<(schedule-do:reins vase))
+    =^  more  state  sync-watch:hc
+    [(weld cards more) this]
+  ::
+      %handle-http-request
+    ::  a call to a schedule's webhook (protocol 20), from eyre
+    ?>  =(our.bowl src.bowl)
+    =/  [eid=@ta req=inbound-request:eyre]
+      !<([@ta inbound-request:eyre] vase)
+    =^  cards  state  (handle-hook:hc eid req)
     [cards this]
   ::
       %reins-request
@@ -770,13 +782,18 @@
     ::  our own service connections (protocol 20)
     ?>  =(our.bowl src.bowl)
     =^  cards  state  (handle-connection:hc !<(connection-do:reins vase))
-    [cards this]
+    =^  more  state  sync-watch:hc
+    [(weld cards more) this]
   ==
 ::
 ++  on-watch
   |=  =path
   ^-  (quip card _this)
   ?+    path  (on-watch:def path)
+      [%http-response @ ~]
+    ?>  =(our.bowl src.bowl)
+    `this
+  ::
       [%queue ~]
     ::  every session's queue now, then each change
     ?>  =(our.bowl src.bowl)
@@ -907,7 +924,13 @@
   ::
       [%x %schedules ~]
     ::  our scheduled runs (protocol 13), soonest first
-    ``json+!>((en-schedules:lib ~(val by schedules) books))
+    ``json+!>((en-schedules-hooks:lib ~(val by schedules) books hooks.cx))
+  ::
+      [%x %connection-log id=@ ~]
+    ::  a connection's activity (protocol 20), newest first
+    =/  i  (slaw %uv id.pole)
+    ?~  i  [~ ~]
+    ``json+!>((en-conn-log:lib (~(gut by log.cx) u.i ~)))
   ::
       [%x %requests ~]
     ::  our feature requests (protocol 14), by app and queue order
@@ -1317,6 +1340,12 @@
       u.cur(status %failing, detail (conn-refusal:hc u.p.sign), checked now.bowl)
     `this(connections (~(put by connections) u.id c))
   ::
+      [%conn-watch @ @ ~]
+    ::  a host's refusal to watch an inbox: an older desk, or not ours
+    ?.  ?=(%poke-ack -.sign)  `this
+    ?~  p.sign  `this
+    ((slog 'reins: a host refused to watch an inbox' ~) `this)
+  ::
       [%device-do ~]
     ::  our controller's answer to a CLI request: a refusal is logged; the
     ::  CLI waiting on it times out and says so
@@ -1387,6 +1416,12 @@
           =/  up  (apply-conn-result:lib connections u.who cr now.bowl)
           ?~  up  `this
           `this(connections (~(put by connections) id.cr u.up))
+        ::  a connection's activity or new mail on that machine
+        =/  ce  (de-conn-event-fact:lib jon)
+        ?^  ce
+          ?.  =(-.u.ce u.who)  `this
+          =^  cards  state  (take-conn-report:hc u.who +.u.ce)
+          [cards this]
         =/  lr  (de-login-fact:lib jon)
         ?~  lr  `this
         =/  who-m  -.u.lr
@@ -1463,7 +1498,8 @@
     =/  pay  [mark noun]:sign
     ?+    pay  `this
         [%connect ~]
-      `this(harness %up)
+      :_  this(harness %up)
+      rewatch-local:hc
     ::
         [%disconnect ~]
       =.  harness  %down
@@ -1606,6 +1642,10 @@
       ((slog 'reins: schedule wake error, re-arming' ~) [cards this])
     =^  cards  state  sched-wake:hc
     [cards this]
+  ?:  ?=([%eyre %hook ~] wire)
+    ?.  ?=([%eyre %bound *] sign)  `this
+    ?:  accepted.sign  `this
+    ((slog 'reins: eyre would not bind /apps/reins/hook' ~) `this)
   ?:  ?=([%sched-clear @ @ ~] wire)
     ?.  ?=([%behn %wake *] sign)  `this
     =/  who  (slaw %p i.t.wire)
@@ -2021,7 +2061,7 @@
     ::  updates the transient logins map, not state); nothing to do here
     ?:  ?=(%login -.report.u.hev)  `state
     ::  so is a connection's check, below
-    ?:  ?=(%connection -.report.u.hev)  `state
+    ?:  ?=(?(%connection %conn-audit %conn-mail) -.report.u.hev)  `state
     =.  own  (apply-report:lib own report.u.hev now.bowl)
     =/  hl  (health-of:lib body.u.env now.bowl)
     =?  health  ?=(^ hl)  (~(put by health) our.bowl u.hl)
@@ -2045,6 +2085,23 @@
     =/  fact=card
       [%give %fact ~[/report] %json !>((en-conn-fact:lib our.bowl cr))]
     [(snoc cards fact) state git-state attention logins]
+  ::  a connection's activity, or a watched inbox's new mail: the same.
+  ::  kept here for one we keep, else facted for the controller that does
+  ?:  ?=([%report %conn-audit *] u.hev)
+    =/  au=conn-audit:reins  +.report.u.hev
+    ?:  (~(has by connections) id.au)
+      [cards (take-conn-audit our.bowl au) git-state attention logins]
+    =/  fact=card
+      [%give %fact ~[/report] %json !>((en-conn-audit-fact:lib our.bowl au))]
+    [(snoc cards fact) state git-state attention logins]
+  ?:  ?=([%report %conn-mail *] u.hev)
+    =/  ml=conn-mail:reins  +.report.u.hev
+    ?:  (~(has by connections) id.ml)
+      =^  more  state  (take-conn-mail our.bowl ml)
+      [(weld cards more) state git-state attention logins]
+    =/  fact=card
+      [%give %fact ~[/report] %json !>((en-conn-mail-fact:lib our.bowl ml))]
+    [(snoc cards fact) state git-state attention logins]
   ?.  ?=([%report %login *] u.hev)
     [cards state git-state attention logins]
   =/  lr=login-result:reins  +.report.u.hev(at now.bowl)
@@ -2066,7 +2123,7 @@
   =.  state
     ?:  ?=(%20 -.old)  old
     ::  state-20 adds service connections, none on migrate
-    :+  %20  ~
+    :^  %20  ~  *conn-side:reins
     =<  +
     ^-  state-19
     ?:  ?=(%19 -.old)  old
@@ -2232,7 +2289,7 @@
   =^  tcards  state  arm-tick
   ::  and the schedules' timer: a reload starts none, so wait afresh
   =^  scards  state  arm-sched
-  [:(weld spin rewatch tcards scards watch-tick arm-sweep) state]
+  [:(weld spin rewatch tcards scards watch-tick [bind-hook arm-sweep]) state]
 ::  +restore: put back a state from /x/export (%restore-state). data is
 ::  that jam; it goes through +load as a saved state would. a jam that
 ::  does not cue, or a state that fits no known version, crashes the
@@ -2713,7 +2770,7 @@
     [[(spit-req (en-harness-req:lib cmd)) ~] state]
   ::  a service connection's secret, or a check or removal of one
   ::  (protocol 20): as login, owner only, straight to the harness
-  ?:  ?=(?(%connection-put %connection-check %connection-remove) -.cmd)
+  ?:  ?=(?(%connection-put %connection-check %connection-remove %connection-watch) -.cmd)
     ?.  owner
       ~|  %owner-only  !!
     ?.  ?=(%up harness)
@@ -2863,7 +2920,7 @@
   |=  d=do:reins
   ^-  (quip card _state)
   ::  a connection goes through %reins-connection, which keeps it
-  ?:  ?=(?(%connection-put %connection-check %connection-remove) -.cmd.d)
+  ?:  ?=(?(%connection-put %connection-check %connection-remove %connection-watch) -.cmd.d)
     ~|('reins: use %reins-connection' !!)
   ::  a start gets the connection grants for its project on its host,
   ::  and only those: whatever its opts said is replaced (protocol 20)
@@ -4221,6 +4278,7 @@
   ?-    -.sd
       %add
     =/  id=@uv  (sham [eny.bowl now.bowl %schedule])
+    ?.  (cadence-fits cadence.sd)  ~|('reins: no such mail connection' !!)
     =/  sc=schedule:reins
       :*  id  name.sd  &  target.sd  cadence.sd  tz.sd
           (sched-next:lib cadence.sd tz.sd ~ now.bowl)  ~
@@ -4229,11 +4287,13 @@
     ::  a new schedule asks for quiet runs (protocol 18)
     =/  bk=sched-book:reins  (book-in:lib books id)
     =.  books  (~(put by books) id bk(quiet &))
+    =.  state  (event-set sc &)
     arm-sched
   ::
       %edit
     =/  old  (~(get by schedules) id.sd)
     ?~  old  ~|  %no-such-schedule  !!
+    ?.  (cadence-fits cadence.sd)  ~|('reins: no such mail connection' !!)
     =/  sc=schedule:reins
       %=  u.old
         name     name.sd
@@ -4243,12 +4303,22 @@
         next     (sched-next:lib cadence.sd tz.sd (last-at u.old) now.bowl)
       ==
     =.  schedules  (~(put by schedules) id.sd sc)
+    =.  state  (event-set sc !=(cadence.u.old cadence.sd))
     arm-sched
   ::
       %remove
     =.  schedules  (~(del by schedules) id.sd)
     =.  books  (~(del by books) id.sd)
+    =.  hooks.cx  (~(del by hooks.cx) id.sd)
+    =.  seen.cx  (~(del by seen.cx) id.sd)
+    =.  hook-wait.cx  (~(del by hook-wait.cx) id.sd)
     arm-sched
+  ::
+      %rotate-hook
+    =/  old  (~(get by schedules) id.sd)
+    ?~  old  ~|  %no-such-schedule  !!
+    ?.  ?=(%hook -.cadence.u.old)  ~|('reins: that schedule has no webhook' !!)
+    `state(hooks.cx (~(put by hooks.cx) id.sd (mint-hook id.sd)))
   ::
       %quiet
     ?.  (~(has by schedules) id.sd)  ~|  %no-such-schedule  !!
@@ -4265,12 +4335,14 @@
       ?.  enabled.sd  next.u.old
       (sched-next:lib cadence.u.old tz.u.old (last-at u.old) now.bowl)
     =.  schedules  (~(put by schedules) id.sd u.old(enabled enabled.sd, next nx))
+    ::  an event while it was off is never run for: it starts from now
+    =?  state  enabled.sd  (event-set u.old(enabled &) &)
     arm-sched
   ::
       %run-now
     =/  old  (~(get by schedules) id.sd)
     ?~  old  ~|  %no-such-schedule  !!
-    =^  cards  state  (fire-sched u.old |)
+    =^  cards  state  (fire-sched u.old | '')
     =^  more  state  arm-sched
     [(weld cards more) state]
   ==
@@ -4302,6 +4374,7 @@
     %+  roll  ~(val by schedules)
     |=  [sc=schedule:reins acc=(unit @da)]
     ?.  enabled.sc  acc
+    ?:  (sched-event:lib cadence.sc)  acc
     ?~(acc `next.sc `(min u.acc next.sc))
   ?~  soon  [rest state(sched-timer ~)]
   =/  at=@da  (max u.soon (add now.bowl ~s1))
@@ -4312,25 +4385,26 @@
   ^-  (quip card _state)
   =/  due=(list schedule:reins)
     %+  skim  ~(val by schedules)
-    |=(sc=schedule:reins &(enabled.sc (lte next.sc now.bowl)))
+    |=(sc=schedule:reins &(enabled.sc !(sched-event:lib cadence.sc) (lte next.sc now.bowl)))
   =|  cards=(list card)
   |-
   ?~  due
     =^  more  state  arm-sched
     [(weld cards more) state]
-  =^  fc  state  (fire-sched i.due &)
+  =^  fc  state  (fire-sched i.due & '')
   $(due t.due, cards (weld cards fc))
 ::  +fire-sched: start a fresh session for [sc] and send its prompt, as
 ::  +prompt-task starts a task's. [advance]: a due fire moves next on (a
 ::  missed fire is skipped, never queued); run-now leaves it. a fire that
 ::  can't start (our harness down, a crash starting it) is recorded on the
-::  schedule and never takes the timer down with it
+::  schedule and never takes the timer down with it. [why]: what set off
+::  an event's run, after its prompt ('' for none)
 ::
 ++  fire-sched
-  |=  [sc=schedule:reins advance=?]
+  |=  [sc=schedule:reins advance=? why=@t]
   ^-  (quip card _state)
   =/  tg  target.sc
-  =/  s=sid:reins  [our.bowl (sham [eny.bowl now.bowl id.sc])]
+  =/  s=sid:reins  [our.bowl (sham [eny.bowl now.bowl id.sc last.sc])]
   =/  nx=@da
     ?.  advance  next.sc
     (sched-next:lib cadence.sc tz.sc `now.bowl now.bowl)
@@ -4361,7 +4435,7 @@
     |.
     ^-  (quip card _state)
     =^  c1  state  (handle-do [host.tg %start-session s agent.tg cwd.tg opts.tg])
-    =/  pr=@t  (sched-prompt:lib prompt.tg quiet.bk)
+    =/  pr=@t  (sched-prompt:lib (event-prompt:lib prompt.tg why) quiet.bk)
     =^  c2  state  (handle-do [host.tg %send-turn s pr ~])
     [(weld c1 c2) state]
   ?-  -.r
@@ -4457,7 +4531,9 @@
   ?:  &(!ended !worked.lv)  [clear state]
   =/  failed=?  ?&(ended ?=([%status ?(%failed %killed) *] e))
   =^  ec  state  (end-run id.u.hit s failed)
-  [(weld clear ec) state]
+  ::  an event that came while it ran runs now
+  =^  pc  state  (fire-events ~[id.u.hit])
+  [:(weld clear ec pc) state]
 ::  +end-run: record a scheduled run that is over, from its session's
 ::  last text: failed when its session failed; else quiet when the
 ::  schedule asks for quiet runs and the text is the marker, and then
@@ -4544,7 +4620,9 @@
     ::  new: read only by default, sends ask first, the allowlist empty
     =/  c=connection:reins
       ?^  cur  u.cur(name name.d, status %unknown, detail 'checking')
-      [id.d name.d kind.d host.d '' ~ (sy `(list conn-scope:reins)`~[%send]) ~ %unknown 'checking' *@da]
+      =/  cf=(set conn-scope:reins)
+        ?:(?=(%secret kind.d) ~ (sy `(list conn-scope:reins)`~[%send]))
+      [id.d name.d kind.d host.d '' ~ cf ~ %unknown 'checking' *@da]
     =^  cards  c  (conn-cmd c [%connection-put id.d kind.d fields.d])
     [cards state(connections (~(put by connections) id.d c))]
   ::  id sits at a different axis in [%check id] than in [%grant id ..]
@@ -4563,6 +4641,8 @@
   =/  keep  |=(n=connection:reins state(connections (~(put by connections) id n)))
   ?-    -.d
       %grant
+    ?.  (scopes-fit:lib kind.c scopes.d)
+      ~|('reins: a secret takes only use, and a mail account never' !!)
     =/  g
       ?:  =(~ scopes.d)  (~(del by grants.c) project.d)
       (~(put by grants.c) project.d scopes.d)
@@ -4579,8 +4659,237 @@
       %remove
     ::  the metadata goes either way; the host deletes the secret (and a
     ::  Gmail one revokes it) when it can
+    =.  log.cx  (~(del by log.cx) id)
+    =.  marks.cx  (~(del by marks.cx) id)
     [-:(conn-cmd c [%connection-remove id]) state(connections (~(del by connections) id))]
   ==
+::  connection events (protocol 20)
+::
+::  +take-conn-report: a connection's activity or new mail from its host
+::  [who], for one we keep there
+::
+++  take-conn-report
+  |=  [who=ship r=report:reins]
+  ^-  (quip card _state)
+  ?:  ?=(%conn-audit -.r)  `(take-conn-audit who +.r)
+  ?:  ?=(%conn-mail -.r)  (take-conn-mail who +.r)
+  `state
+::  +take-conn-audit: one entry of its activity log, named for the run
+::  or session it came from
+::
+++  take-conn-audit
+  |=  [who=ship a=conn-audit:reins]
+  ^-  _state
+  =/  c  (~(get by connections) id.a)
+  ?~  c  state
+  ?.  =(host.u.c who)  state
+  =/  hit  (sched-of sid.a)
+  =/  nm=@t
+    ?~  hit  (~(gut by labels) sid.a '')
+    =/  sc  (~(get by schedules) id.u.hit)
+    ?~(sc '' (cat 3 'schedule: ' name.u.sc))
+  =/  e=conn-event:reins  [now.bowl sid.a nm tool.a outcome.a note.a]
+  =/  l=(list conn-event:reins)  (~(gut by log.cx) id.a ~)
+  state(log.cx (~(put by log.cx) id.a (scag max-log:lib `(list conn-event:reins)`[e l])))
+::  +take-conn-mail: a watched inbox's new mark. a schedule waiting on
+::  it that has seen none takes this one as its start; the rest run
+::
+++  take-conn-mail
+  |=  [who=ship m=conn-mail:reins]
+  ^-  (quip card _state)
+  =/  c  (~(get by connections) id.m)
+  ?~  c  `state
+  ?.  =(host.u.c who)  `state
+  ?.  (~(has in watched.cx) id.m)  `state
+  =.  marks.cx  (~(put by marks.cx) id.m mark.m)
+  =/  on=(list schedule:reins)
+    %+  skim  ~(val by schedules)
+    |=(sc=schedule:reins =([%mail id.m] cadence.sc))
+  =.  seen.cx
+    %+  roll  on
+    |=  [sc=schedule:reins sn=_seen.cx]
+    ?:  (~(has by sn) id.sc)  sn
+    (~(put by sn) id.sc mark.m)
+  (fire-events (turn on |=(sc=schedule:reins id.sc)))
+::  +event-why: what an event schedule would run for now, if anything:
+::  a webhook call held for it, or mail newer than it has seen
+::
+++  event-why
+  |=  sc=schedule:reins
+  ^-  (unit @t)
+  ?.  enabled.sc  ~
+  ?+    -.cadence.sc  ~
+    %hook  (~(get by hook-wait.cx) id.sc)
+  ::
+      %mail
+    =/  mk  (~(get by marks.cx) id.cadence.sc)
+    =/  sn  (~(get by seen.cx) id.sc)
+    ?:  |(?=(~ mk) ?=(~ sn))  ~
+    ?:  =(u.mk u.sn)  ~
+    =/  c  (~(get by connections) id.cadence.sc)
+    `(mail-why:lib ?~(c 'a connection' name.u.c))
+  ==
+::  +fire-events: run each of these schedules an event waits for. one
+::  whose last run still goes waits for its end (+sched-on-event)
+::
+++  fire-events
+  |=  ids=(list @uv)
+  ^-  (quip card _state)
+  =|  cards=(list card)
+  |-
+  ?~  ids  [cards state]
+  =/  sc  (~(get by schedules) i.ids)
+  ?~  sc  $(ids t.ids)
+  =/  why  (event-why u.sc)
+  ?~  why  $(ids t.ids)
+  =/  bk=sched-book:reins  (book-in:lib books id.u.sc)
+  ?:  ?&(?=(^ live.bk) (running-sid sid.u.live.bk))  $(ids t.ids)
+  =?  seen.cx  ?=(%mail -.cadence.u.sc)
+    (~(put by seen.cx) id.u.sc (~(got by marks.cx) id.cadence.u.sc))
+  =.  hook-wait.cx  (~(del by hook-wait.cx) id.u.sc)
+  =^  fc  state  (fire-sched u.sc | u.why)
+  $(ids t.ids, cards (weld cards fc))
+::  +event-set: a schedule saved, or turned on: it runs for events from
+::  now. [fresh]: its cadence is new, or it was off. a mail one starts
+::  from the inbox's mark, a webhook one gets a token if it has none;
+::  one that is neither keeps no event state
+::
+++  event-set
+  |=  [sc=schedule:reins fresh=?]
+  ^-  _state
+  =?  hook-wait.cx  fresh  (~(del by hook-wait.cx) id.sc)
+  =.  hooks.cx
+    ?.  ?=(%hook -.cadence.sc)  (~(del by hooks.cx) id.sc)
+    ?:  (~(has by hooks.cx) id.sc)  hooks.cx
+    (~(put by hooks.cx) id.sc (mint-hook id.sc))
+  ?.  ?=(%mail -.cadence.sc)  state(seen.cx (~(del by seen.cx) id.sc))
+  ?.  fresh  state
+  =/  mk  (~(get by marks.cx) id.cadence.sc)
+  ?~  mk  state(seen.cx (~(del by seen.cx) id.sc))
+  state(seen.cx (~(put by seen.cx) id.sc u.mk))
+::  +cadence-fits: a mail cadence names a mail connection we keep
+::
+++  cadence-fits
+  |=  c=cadence:reins
+  ^-  ?
+  ?.  ?=(%mail -.c)  &
+  =/  cn  (~(get by connections) id.c)
+  ?&(?=(^ cn) !?=(%secret kind.u.cn))
+::  +mint-hook: a schedule's webhook token, unguessable
+::
+++  mint-hook
+  |=  id=@uv
+  ^-  @uv
+  (sham [eny.bowl now.bowl id %hook (~(get by hooks.cx) id)])
+::  +sync-watch: ask each host to watch the inboxes an enabled schedule
+::  waits on, and to stop watching the rest. a gone inbox's mark goes
+::
+++  sync-watch
+  ^-  (quip card _state)
+  =/  want=(set @uv)
+    %-  silt
+    %+  murn  ~(val by schedules)
+    |=  sc=schedule:reins
+    ^-  (unit @uv)
+    ?.  enabled.sc  ~
+    ?.  ?=(%mail -.cadence.sc)  ~
+    ?.  (cadence-fits cadence.sc)  ~
+    `id.cadence.sc
+  =/  ch=(list [@uv ?])
+    %+  weld
+      (turn ~(tap in (~(dif in want) watched.cx)) |=(i=@uv [i &]))
+    (turn ~(tap in (~(dif in watched.cx) want)) |=(i=@uv [i |]))
+  =.  marks.cx
+    %-  ~(rep in (~(dif in watched.cx) want))
+    |=([i=@uv m=_marks.cx] (~(del by m) i))
+  =.  watched.cx  want
+  :_  state
+  %-  zing
+  %+  turn  ch
+  |=  [i=@uv on=?]
+  =/  c  (~(get by connections) i)
+  ?~(c ~ (watch-cmd u.c on))
+::  +watch-cmd: a watch request to the connection's host: here, straight
+::  to the harness when it is up (+rewatch-local sends it again when it
+::  comes up); elsewhere, a poke
+::
+++  watch-cmd
+  |=  [c=connection:reins on=?]
+  ^-  (list card)
+  =/  cmd=command:reins  [%connection-watch id.c on]
+  ?.  =(host.c our.bowl)
+    =/  =wire  /conn-watch/(scot %p host.c)/(scot %uv id.c)
+    [%pass wire %agent [host.c %reins] %poke %reins-command !>(cmd)]~
+  ?.  ?=(%up harness)  ~
+  [(spit-req (en-harness-req:lib cmd)) ~]
+::  +rewatch-local: the harness came up: each inbox we watch on it again
+::
+++  rewatch-local
+  ^-  (list card)
+  %-  zing
+  %+  turn  ~(tap in watched.cx)
+  |=  i=@uv
+  =/  c  (~(get by connections) i)
+  ?~  c  ~
+  ?.  =(host.u.c our.bowl)  ~
+  [(spit-req (en-harness-req:lib [%connection-watch i &])) ~]
+::  +bind-hook: eyre sends us /apps/reins/hook/<token>
+::
+++  bind-hook
+  ^-  card
+  [%pass /eyre/hook %arvo %e %connect [~ /apps/reins/hook] dap.bowl]
+::  +hook-max: the most a webhook's body may be
+::
+++  hook-max  65.536
+::  +handle-hook: a POST to /apps/reins/hook/<token>: the schedule with
+::  that token runs (or runs after its live run), its prompt carrying the
+::  request as untrusted. 202 when taken; 404 for no such webhook or one
+::  turned off; 405 for another method; 413 for a body over hook-max
+::
+++  handle-hook
+  |=  [eid=@ta req=inbound-request:eyre]
+  ^-  (quip card _state)
+  =/  give
+    |=  [code=@ud msg=@t]
+    ^-  (list card)
+    =/  pax=path  /http-response/[eid]
+    =/  hd=response-header:http  [code ~[['content-type' 'text/plain']]]
+    =/  dat=(unit octs)  `(as-octs:mimes:html msg)
+    :~  [%give %fact ~[pax] %http-response-header !>(hd)]
+        [%give %fact ~[pax] %http-response-data !>(dat)]
+        [%give %kick ~[pax] ~]
+    ==
+  =/  u=tape  (trip url.request.req)
+  =/  q  (find "?" u)
+  =/  p=tape  ?~(q u (scag u.q u))
+  =/  pre=tape  "/apps/reins/hook/"
+  =/  tok=(unit @uv)
+    ?.  =(pre (scag (lent pre) p))  ~
+    (slaw %uv (crip (slag (lent pre) p)))
+  =/  hit=(unit schedule:reins)
+    ?~  tok  ~
+    =/  l  ~(tap by hooks.cx)
+    |-  ^-  (unit schedule:reins)
+    ?~  l  ~
+    ?.  =(u.tok q.i.l)  $(l t.l)
+    =/  sc  (~(get by schedules) p.i.l)
+    ?~  sc  ~
+    ?.  &(enabled.u.sc ?=(%hook -.cadence.u.sc))  ~
+    sc
+  ?~  hit  [(give 404 'no such webhook') state]
+  ?.  =(%'POST' method.request.req)  [(give 405 'POST only') state]
+  =/  bod=octs  (fall body.request.req [0 ''])
+  ?:  (gth p.bod hook-max)  [(give 413 'too large') state]
+  =/  hd=(list [k=@t v=@t])
+    %+  murn  header-list.request.req
+    |=  [k=@t v=@t]
+    =/  lk=@t  (crip (cass (trip k)))
+    ?.  (~(has in hook-headers:lib) lk)  ~
+    `[lk (cut-chars:lib v 300)]
+  =.  hook-wait.cx
+    (~(put by hook-wait.cx) id.u.hit (hook-why:lib hd (end [3 p.bod] q.bod)))
+  =^  cards  state  (fire-events ~[id.u.hit])
+  [(weld (give 202 'accepted') cards) state]
 ::  +conn-cmd: a connection request to the machine that holds it. here,
 ::  at once (a refusal marks it failing); elsewhere, a poke whose nack
 ::  does (+on-agent's /conn wire)

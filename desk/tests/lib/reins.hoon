@@ -2131,4 +2131,101 @@
     (expect-eq !>(|) !>((has-grants:reins '{"connections":[]}')))
     (expect-eq !>(&) !>((has-grants:reins '{"connections":[{}]}')))
   ==
+::  protocol 20: event cadences, secrets, activity and new mail
+++  test-event-cadence-round-trip
+  =/  rt  |=(c=cadence:sur (de-cadence:reins (en-cadence:reins c)))
+  ;:  weld
+    (expect-eq !>(`(unit cadence:sur)``[%hook ~]) !>((rt [%hook ~])))
+    (expect-eq !>(`(unit cadence:sur)``[%mail 0v1a]) !>((rt [%mail 0v1a])))
+    (expect-eq !>(~) !>((de-cadence:reins (dj '{"kind":"mail"}'))))
+    (expect-eq !>(~) !>((de-cadence:reins (dj '{"kind":"mail","connection":"zz"}'))))
+    (expect-eq !>(&) !>((sched-event:reins [%hook ~])))
+    (expect-eq !>(&) !>((sched-event:reins [%mail 0v1])))
+    (expect-eq !>(|) !>((sched-event:reins [%every 2])))
+    (expect-eq !>(~2026.1.1) !>((sched-next:reins [%hook ~] *tz:sur ~ ~2026.1.1)))
+  ==
+++  test-de-schedule-do-rotate-hook
+  ;:  weld
+    %+  expect-eq  !>(`(unit schedule-do:sur)``[%rotate-hook 0v7])
+    !>((de-schedule-do:reins (dj '{"action":"rotate-hook","id":"0v7"}')))
+    (expect-eq !>(~) !>((de-schedule-do:reins (dj '{"action":"rotate-hook"}'))))
+  ==
+++  test-en-schedules-hooks-carries-the-token
+  =/  sc=schedule:sur  *schedule:sur
+  =/  j  (en-schedules-hooks:reins ~[sc(id 0v7)] ~ (my ~[[0v7 0vab]]))
+  =/  t  (trip (en:json:html j))
+  =/  j2  (en-schedules:reins ~[sc(id 0v7)] ~)
+  ;:  weld
+    (expect-eq !>(&) !>(?=(^ (find "\"hook\":\"0vab\"" t))))
+    (expect-eq !>(&) !>(?=(^ (find "\"hook\":null" (trip (en:json:html j2))))))
+  ==
+++  test-secret-kind-and-use-scope
+  ;:  weld
+    (expect-eq !>(`(unit conn-kind:sur)``%secret) !>((de-conn-kind:reins 'secret')))
+    (expect-eq !>(`(unit conn-scope:sur)``%use) !>((de-conn-scope:reins 'use')))
+    (expect-eq !>(&) !>(?=(^ (find "use" (trip (en:json:html (en-scopes:reins (sy ~[%use]))))))))
+    (expect-eq !>(&) !>((scopes-fit:reins %secret (sy ~[%use]))))
+    (expect-eq !>(&) !>((scopes-fit:reins %secret ~)))
+    (expect-eq !>(|) !>((scopes-fit:reins %secret (sy ~[%use %read]))))
+    (expect-eq !>(&) !>((scopes-fit:reins %imap (sy ~[%read %send]))))
+    (expect-eq !>(|) !>((scopes-fit:reins %gmail (sy ~[%read %use]))))
+  ==
+++  test-de-conn-audit
+  ;:  weld
+    %+  expect-eq
+      !>  `(unit conn-audit:sur)``[0v1a [~zod 0v5] 'send' %denied 'to a']
+      !>  %-  de-conn-audit:reins
+          (dj '{"id":"0v1a","sid":{"controller":"~zod","key":"0v5"},"tool":"send","outcome":"denied","note":"to a"}')
+    %+  expect-eq
+      !>  `(unit conn-audit:sur)``[0v1a [~zod 0v5] 'read' %ok '']
+      !>  %-  de-conn-audit:reins
+          (dj '{"id":"0v1a","sid":{"controller":"~zod","key":"0v5"},"tool":"read","outcome":"ok"}')
+    %+  expect-eq  !>(~)
+      !>  %-  de-conn-audit:reins
+          (dj '{"id":"0v1a","sid":{"controller":"~zod","key":"0v5"},"tool":"read","outcome":"great"}')
+    %+  expect-eq  !>(~)
+      !>  %-  de-conn-audit:reins
+          (dj '{"id":"0v1a","sid":{"controller":"~zod","key":"0v5"},"outcome":"ok"}')
+  ==
+++  test-de-conn-mail
+  ;:  weld
+    %+  expect-eq  !>(`(unit conn-mail:sur)``[0v1a '42'])
+    !>((de-conn-mail:reins (dj '{"id":"0v1a","mark":"42"}')))
+    (expect-eq !>(~) !>((de-conn-mail:reins (dj '{"id":"0v1a","mark":"4a"}'))))
+    (expect-eq !>(~) !>((de-conn-mail:reins (dj '{"id":"0v1a","mark":""}'))))
+    (expect-eq !>(~) !>((de-conn-mail:reins (dj '{"mark":"4"}'))))
+    (expect-eq !>(&) !>((mark-ok:reins (crip (reap 40 '9')))))
+    (expect-eq !>(|) !>((mark-ok:reins (crip (reap 41 '9')))))
+  ==
+++  test-conn-event-fact-round-trip
+  =/  au=conn-audit:sur  [0v1a [~zod 0v5] 'send' %ok 'n']
+  =/  ml=conn-mail:sur  [0v1a '7']
+  ;:  weld
+    %+  expect-eq  !>(`(unit [ship report:sur])``[~nec %conn-audit au])
+    !>((de-conn-event-fact:reins (en-conn-audit-fact:reins ~nec au)))
+    %+  expect-eq  !>(`(unit [ship report:sur])``[~nec %conn-mail ml])
+    !>((de-conn-event-fact:reins (en-conn-mail-fact:reins ~nec ml)))
+    (expect-eq !>(~) !>((de-conn-event-fact:reins (dj '{"type":"login","ship":"~nec"}'))))
+  ==
+++  test-en-harness-req-connection-watch
+  =/  jon  (en-harness-req:reins [%connection-watch 0v1a |])
+  ?>  ?=([%o *] jon)
+  ;:  weld
+    (expect-eq !>(`(unit json)``s+'connection-watch') !>((~(get by p.jon) 'action')))
+    (expect-eq !>(`(unit json)``s+'0v1a') !>((~(get by p.jon) 'id')))
+    (expect-eq !>(`(unit json)``b+|) !>((~(get by p.jon) 'on')))
+  ==
+++  test-event-prompts
+  =/  hw  (trip (hook-why:reins ~[['content-type' 'a/b']] 'x >>>webhook y <<<z'))
+  ;:  weld
+    (expect-eq !>('p') !>((event-prompt:reins 'p' '')))
+    (expect-eq !>('p\0a\0aw') !>((event-prompt:reins 'p' 'w')))
+    (expect-eq !>(&) !>(?=(^ (find "the Fastmail inbox" (trip (mail-why:reins 'Fastmail'))))))
+    (expect-eq !>("a> >> b< <<") !>((unfence:reins "a>>> b<<<")))
+    (expect-eq !>("a>b") !>((unfence:reins "a>b")))
+    (expect-eq !>(&) !>(?=(^ (find "content-type: a/b" hw))))
+    (expect-eq !>(&) !>(?=(^ (find "x > >>webhook y < <<z" hw))))
+    (expect-eq !>(&) !>(?=(^ (find "\0a>>>webhook" hw))))
+    (expect-eq !>(~) !>((find ">>>webhook y" hw)))
+  ==
 --

@@ -42,6 +42,9 @@
       [%connection-put id=@uv kind=conn-kind fields=@t]
       [%connection-check id=@uv]
       [%connection-remove id=@uv]
+      ::  watch a mail connection's inbox, or stop: the controller asks
+      ::  for each one a schedule waits on new mail in. owner only
+      [%connection-watch id=@uv on=?]
   ==
 ::  client/dojo → own ship, mark %reins-do
 +$  do  [host=ship cmd=command]
@@ -199,6 +202,8 @@
       [%spend spend]
       [%login login-result]
       [%connection conn-result]                 ::  protocol 20
+      [%conn-audit conn-audit]                  ::  protocol 20
+      [%conn-mail conn-mail]                    ::  protocol 20
   ==
 ::  project-info and host-report before last (state-3, older desks)
 +$  project-info-3  [name=@t path=@t branch=@t dirty=? ahead=@ud behind=@ud]
@@ -296,6 +301,10 @@
       [%daily hour=@ud minute=@ud]
       [%every hours=@ud]
       [%weekly day=@ud hour=@ud minute=@ud]
+      ::  events (protocol 20), never on the timer: new mail in a
+      ::  connection's inbox, or a POST to the schedule's webhook
+      [%mail id=@uv]
+      [%hook ~]
   ==
 ::  a time zone as an offset from UTC, east or west (UTC-4 is [| 240])
 +$  tz  [east=? mins=@ud]
@@ -322,6 +331,7 @@
       [%toggle id=@uv enabled=?]
       [%run-now id=@uv]
       [%quiet id=@uv quiet=?]                   ::  protocol 18
+      [%rotate-hook id=@uv]                     ::  protocol 20: a new URL
   ==
 ::  run outcomes (protocol 18). a run is over at its session's first idle
 ::  (or unknown) turn mark after its prompt began working, or when the
@@ -389,8 +399,9 @@
 ::  only on its host. confirm: the scopes that ask the user first.
 ::  allow: who a send may reach (an address, an @domain, or *)
 ::
-+$  conn-kind  ?(%imap %gmail)
-+$  conn-scope  ?(%read %organize %draft %send)
++$  conn-kind  ?(%imap %gmail %secret)
+::  use: a plain secret, set in a session's environment
++$  conn-scope  ?(%read %organize %draft %send %use)
 ::  unknown: not checked yet. gone: its host does not hold it
 +$  conn-status  ?(%ok %failing %reauth %unknown %gone)
 +$  connection
@@ -409,6 +420,33 @@
 ::  a harness's check of one connection, secret-free (address '' when
 ::  it learned none)
 +$  conn-result  [id=@uv status=conn-status detail=@t address=@t]
+::  a connection's activity (protocol 20): each mail call a session made
+::  with it and each time a secret was given, from its host's harness.
+::  the note says what was touched (a query, a message id, recipients),
+::  never mail text or a secret
++$  conn-outcome  ?(%ok %refused %denied %failed)
++$  conn-audit  [id=@uv =sid tool=@t outcome=conn-outcome note=@t]
+::  as kept on the controller: when, and who (a schedule's name or the
+::  session's label, '' when it has neither)
++$  conn-event
+  $:  at=@da
+      =sid
+      who=@t
+      tool=@t
+      outcome=conn-outcome
+      note=@t
+  ==
+::  a watched inbox's new mark: a decimal that grows with new mail
++$  conn-mail  [id=@uv mark=@t]
+::  what the controller keeps for connection events (protocol 20)
++$  conn-side
+  $:  log=(map @uv (list conn-event))           ::  newest first, max-log
+      marks=(map @uv @t)                        ::  a watched inbox's last mark
+      seen=(map @uv @t)                         ::  schedule → mark it last ran on
+      hooks=(map @uv @uv)                       ::  schedule → its webhook token
+      hook-wait=(map @uv @t)                    ::  schedule → a call held for its run
+      watched=(set @uv)                         ::  connections asked watched
+  ==
 ::  client → own ship, mark %reins-connection. put adds one, or gives
 ::  one already kept a new secret (a new password, a new sign-in) on
 ::  the same host; a grant with no scopes takes the project's away
