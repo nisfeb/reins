@@ -52,6 +52,25 @@ class ProjectDefaultsTest {
     }
 
     @Test
+    fun anAntigravityModelIsNeverOfferedToClaude() {
+        val d = dispatch(mapOf("personal/p" to ProjectDefaults("~nec", "antigravity", "home", "gemini-4-neon-high", "auto")))
+        val pick = preselect(pc, d, fallbackMode = "default")
+        assertEquals("default", pick.model)
+        assertEquals("gemini-4-neon-high", pick.geminiModel)
+    }
+
+    @Test
+    fun onlyAClaudeStartOrAnOlderShipsKeepsTheClaudeModel() {
+        val older = dispatch(mapOf("personal/p" to ProjectDefaults("~nec", "", "home", "opus", "auto")))
+        assertEquals("opus", preselect(pc, older, fallbackMode = "default").model)
+        val hermes = dispatch(mapOf("personal/p" to ProjectDefaults("~nec", "hermes", "home", "some-model", "auto")))
+        assertEquals("default", preselect(pc, hermes, fallbackMode = "default").model)
+        // a Gemini model reins doesn't know is not preselected either
+        val unknown = dispatch(mapOf("personal/p" to ProjectDefaults("~nec", "antigravity", "home", "gemini-9", "auto")))
+        assertEquals(null, preselect(pc, unknown, fallbackMode = "default").geminiModel)
+    }
+
+    @Test
     fun aGoneMachineOrLimitedAccountFallsBackToTheSuggestion() {
         val gone = dispatch(mapOf("personal/p" to ProjectDefaults("~tyr", "claude-code", "nope", "", "")))
         assertEquals(Preselection(bus, "work", "default", "plan", hermes = false), preselect(pc, gone, fallbackMode = "plan"))

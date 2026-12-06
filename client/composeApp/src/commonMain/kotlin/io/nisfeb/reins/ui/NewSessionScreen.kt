@@ -28,14 +28,23 @@ import androidx.compose.ui.platform.testTag
 
 private fun dollars(c: Long) = "$" + (c / 100) + "." + (c % 100).toString().padStart(2, '0')
 
-/** What New Session picks for a project: machine, account, model, mode, and whether Hermes. */
-data class Preselection(val machine: MachineRank?, val account: String?, val model: String, val mode: String, val hermes: Boolean)
+/**
+ * What New Session picks for a project: machine, account, the Claude model,
+ * mode, whether Hermes, and the Antigravity model when that was the last one.
+ */
+data class Preselection(
+    val machine: MachineRank?, val account: String?, val model: String, val mode: String, val hermes: Boolean,
+    val geminiModel: String? = null,
+)
 
 /**
  * The picks for [pc]: what its last session was started with (the ship's
  * defaults), each falling back to dispatch's suggestion when it is gone:
  * a machine no longer offering the project, an account no longer known or
- * at its limit, Hermes where the machine has none. [fallbackMode] is the
+ * at its limit, Hermes where the machine has none. A model is kept only
+ * for the agent it was started with: Claude's from a Claude Code start
+ * (or an older ship's, which names no agent), Gemini's from Antigravity,
+ * so Neon is never offered to Claude. [fallbackMode] is the
  * mode last chosen here. A machine that is paused or draining ([stateOf],
  * or the project's held list) is never picked: the first one offered is.
  */
@@ -50,7 +59,10 @@ fun preselect(
         ?: dispatch.accounts.firstOrNull()?.account
     val sameMachine = machine != null && machine.ship == d?.host
     val hermes = d?.agent == "hermes" && sameMachine && dispatch.hermes.any { it.ship == machine?.ship }
-    return Preselection(machine, account, d?.model?.ifBlank { null } ?: "default", d?.mode?.ifBlank { null } ?: fallbackMode, hermes)
+    val m = d?.model?.ifBlank { null }
+    val claude = m?.takeIf { d.agent.isBlank() || d.agent == "claude-code" }
+    val gemini = m?.takeIf { d.agent == ANTIGRAVITY && GEMINI_MODELS.any { g -> g.first == it } }
+    return Preselection(machine, account, claude ?: "default", d?.mode?.ifBlank { null } ?: fallbackMode, hermes, gemini)
 }
 
 /** Preselection for a general (no-project) session: its last general start, falling back to dispatch's top machine and account. */
@@ -157,6 +169,7 @@ fun NewSessionScreen(
         // a preselected machine that is held falls back to the first offered
         machine = offeredMachines(pc, stateOf).firstOrNull { it.ship == preselectShip } ?: pick.machine
         account = pick.account; model = pick.model; mode = pick.mode
+        geminiModel = pick.geminiModel ?: GEMINI_DEFAULT
         effort = effortFor(pc.name) ?: "default"
         hermes = false
     }
@@ -197,6 +210,7 @@ fun NewSessionScreen(
                                 val pick = preselectGeneral(ms, dispatch, mode, stateOf)
                                 general = true; project = null; machine = pick.machine
                                 account = pick.account; model = pick.model; mode = pick.mode; hermes = pick.hermes
+                                geminiModel = pick.geminiModel ?: GEMINI_DEFAULT
                                 gemini = false; shell = false
                                 effort = effortFor("") ?: "default"
                             }.padding(horizontal = 14.dp, vertical = 10.dp)) {
@@ -216,6 +230,7 @@ fun NewSessionScreen(
                             val pick = preselect(pc, dispatch, mode, stateOf)
                             project = pc; general = false; machine = pick.machine
                             account = pick.account; model = pick.model; mode = pick.mode; hermes = pick.hermes
+                            geminiModel = pick.geminiModel ?: GEMINI_DEFAULT
                             gemini = false; shell = false
                             effort = effortFor(pc.name) ?: "default"
                         }.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
