@@ -51,6 +51,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.movableContentOf
@@ -65,7 +66,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.foundation.focusable
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.boundsInWindow
@@ -298,7 +301,18 @@ fun DesktopShell(
         run(cmd)
         return true
     }
-    Box(Modifier.fillMaxSize().onPreviewKeyEvent(::onShellKey)) {
+    // Keys only reach the shell through whatever holds focus. An empty tab
+    // (Ctrl+T) has no composer to hold it, so the shell takes focus itself;
+    // otherwise the next shortcut would go nowhere.
+    val shellFocus = remember { FocusRequester() }
+    val noPane = workspace.focused == null
+    LaunchedEffect(workspace.activeTab, noPane) {
+        if (noPane) runCatching { shellFocus.requestFocus() }
+    }
+    Box(
+        Modifier.fillMaxSize().onPreviewKeyEvent(::onShellKey)
+            .focusProperties { canFocus = noPane }.focusRequester(shellFocus).focusable(),
+    ) {
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxSize()) {
             // Toolbar rail: the sessions toggle (layout chrome), then the feature

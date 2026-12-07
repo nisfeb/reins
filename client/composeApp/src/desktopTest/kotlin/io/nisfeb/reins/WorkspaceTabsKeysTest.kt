@@ -15,6 +15,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.test.withKeyDown
@@ -166,5 +167,67 @@ class WorkspaceTabsKeysTest {
         show = true   // the pane appears with the signal already set (a tab switch)
         waitForIdle()
         onNode(hasSetTextAction()).assertIsFocused()
+    }
+
+    // Ctrl+T from inside a pane: the cursor sits in a real session composer
+    @Test
+    fun ctrlTFromAFocusedComposerMakesANewTab() = runComposeUiTest {
+        var ws by mutableStateOf(WorkspaceState().open(sid("0v1")))
+        setContent {
+            DesktopShell(
+                workspace = ws, onWorkspace = { ws = it },
+                paneOpen = true, onTogglePane = {},
+                sidePaneWidth = 320f, onSidePaneWidth = {},
+                listSessions = rows, onOpenSession = {},
+                onClearSession = {}, onClearFinished = {}, onRestartSession = {},
+                titleOf = { s -> rows.first { it.sid == s }.title }, projectOf = { null },
+                waiting = { false }, preview = { null },
+                problem = null, onClearProblem = {}, search = { emptyList() }, onOpenResult = {},
+                onOpenOverlay = {}, onLogout = {},
+                pane = { SessionScreen("t", SessionUiState(), {}, { _, _ -> }, {}, {}, refocusComposer = 1, showBack = false) },
+            )
+        }
+        waitForIdle()
+        onNode(isFocused()).assertExists()
+        onNode(isFocused()).performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.T) } }
+        waitForIdle()
+        assertEquals(2, ws.tabs.size)
+        // the empty tab has no composer to hold the cursor: keys still work
+        onRoot().performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.T) } }
+        waitForIdle()
+        assertEquals(3, ws.tabs.size)
+    }
+
+    // an overlay (Settings, Tasks) replaces the shell; closing it must leave
+    // the keys working, with the cursor back in the focused pane
+    @Test
+    fun keysStillWorkAfterAnOverlayCloses() = runComposeUiTest {
+        var ws by mutableStateOf(WorkspaceState().open(sid("0v1")))
+        var showShell by mutableStateOf(true)
+        var refocus by mutableStateOf(1)
+        setContent {
+            if (showShell) DesktopShell(
+                workspace = ws, onWorkspace = { ws = it },
+                paneOpen = true, onTogglePane = {},
+                sidePaneWidth = 320f, onSidePaneWidth = {},
+                listSessions = rows, onOpenSession = {},
+                onClearSession = {}, onClearFinished = {}, onRestartSession = {},
+                titleOf = { s -> rows.first { it.sid == s }.title }, projectOf = { null },
+                waiting = { false }, preview = { null },
+                problem = null, onClearProblem = {}, search = { emptyList() }, onOpenResult = {},
+                onOpenOverlay = {}, onLogout = {},
+                onFocusComposer = { refocus++ },
+                pane = { SessionScreen("t", SessionUiState(), {}, { _, _ -> }, {}, {}, refocusComposer = refocus, showBack = false) },
+            ) else Text("Settings")
+        }
+        waitForIdle()
+        showShell = false
+        waitForIdle()
+        showShell = true
+        waitForIdle()
+        onNode(isFocused()).assertExists()
+        onRoot().performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.T) } }
+        waitForIdle()
+        assertEquals(2, ws.tabs.size)
     }
 }
