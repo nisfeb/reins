@@ -10,7 +10,8 @@
 // agent's inventory meta as {signedIn, usage: {at, windows}}, so no desk
 // or wire change carries it.
 import { execFile } from 'node:child_process';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
+import { basename, resolve } from 'node:path';
 import type { Driver, DriverSession } from '../driver.js';
 import type { AgentDescriptor, Sid } from '../envelope.js';
 import { RichAcpSession } from './acp.js';
@@ -77,20 +78,108 @@ const run: Run = (bin, args, cwd) => new Promise(resolve => {
 
 /**
  * In auto mode, what reins allows for agy without asking. agy's own auto
- * mode approves edits and commands itself, even `rm -rf` and a force push,
- * but asks about every MCP call: its reviewer has no rule for them and
- * falls back to asking (autoReview trigger "default_fallback"). That is
- * no judgment of risk, and a session asked for each lattice call its
- * system prompt requires is a session that never runs unattended. So in
- * auto, an MCP call, or anything agy escalated only for want of a rule,
- * is allowed. What agy escalates for a reason of its own still comes to
- * the user, and every other mode asks as before.
+ * mode approves every command itself, even `rm -rf ~` and a force push,
+ * and asks about every MCP call, which its reviewer has no rule for. So
+ * reins auto runs agy in accept-edits (edits approved, every command
+ * asked) and decides here, as Claude's auto mode does: an MCP call, a
+ * command, or anything agy escalated only for want of a rule is allowed,
+ * except a risky command (see riskyCommand), and except what agy
+ * escalated for a reason of its own. Those come to the user, and every
+ * other mode asks as before.
  */
-export function agyAutoAllows(call: any, meta: any, mode: string | null): boolean {
+export function agyAutoAllows(call: any, meta: any, mode: string | null, dir = process.cwd()): boolean {
   if (mode !== 'auto') return false;
   if (call?.name === 'call_mcp_tool') return true;
   const review = meta?.antigravity?.autoReview;
-  return review?.decision === 'escalated' && review?.trigger?.type === 'default_fallback';
+  if (review?.decision === 'escalated' && review?.trigger?.type !== 'default_fallback') return false;
+  if (call?.name === 'run_command') return !riskyCommand(String(call?.rawInput?.CommandLine ?? ''), dir);
+  return review?.decision === 'escalated';
+}
+
+// commands that end or take over the machine, whatever their arguments
+const RISKY_ANYHOW = new Set(['sudo', 'su', 'doas', 'pkexec', 'dd', 'shutdown', 'reboot', 'poweroff', 'halt',
+  'pkill', 'killall', 'mkfs']);
+// words that run the next word as the command
+const PREFIXES = new Set(['env', 'exec', 'nohup', 'time', 'command', 'builtin', 'nice', 'stdbuf', 'timeout']);
+const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'fish']);
+
+// a word with its quotes gone and ~ or $HOME at its start made the home directory
+function unquote(w: string): string {
+  const s = w.replace(/^(['"])(.*)\1$/, '$2');
+  return s.replace(/^(~|\$HOME|\$\{HOME\})(?=\/|$)/, homedir());
+}
+
+// the words of a command line, quotes kept together
+function words(line: string): string[] {
+  return line.match(/'[^']*'|"(?:[^"\\]|\\.)*"|[^\s'"]+(?:'[^']*'|"(?:[^"\\]|\\.)*"|[^\s'"]*)*/g) ?? [];
+}
+
+// short flags given together (-rf) or long ones, as a test for any of them
+function hasFlag(args: string[], short: string, long: string[] = []): boolean {
+  return args.some(a => (/^-[a-zA-Z]+$/.test(a) && [...short].some(c => a.includes(c))) || long.includes(a.split('=')[0]));
+}
+
+// a path, from where the command runs, that is not inside the project,
+// or is the project, home or the root itself
+function outside(path: string, here: string, dir: string): boolean {
+  if (/\$|`/.test(path)) return true; // a variable reins cannot read
+  const p = resolve(here, path);
+  if (p === '/' || p === homedir() || p === dir) return true;
+  return !p.startsWith(dir.endsWith('/') ? dir : dir + '/');
+}
+
+/**
+ * Whether a shell command line is one auto still brings to the user: a
+ * force push or a git command that throws work away; sudo, su or doas;
+ * a recursive rm, chmod or chown reaching outside the project (or at it,
+ * home or /); dd, mkfs, shutdown, reboot; a download piped to a shell;
+ * stopping a system service; killing by name or with -9. [dir] is where
+ * the command runs, followed through any cd in the line.
+ */
+export function riskyCommand(line: string, dir: string, here = dir): boolean {
+  const root = resolve(dir);
+  if (/\b(curl|wget|fetch)\b[^;&]*\|\s*(sudo\s+)?(\S*\/)?(ba|z|da|k)?sh\b/.test(line)) return true;
+  here = resolve(here);
+  for (const seg of line.split(/\|\||&&|[;|&\n]|\$\(|`|\(|\)/)) {
+    let w = words(seg).filter(x => !/^\w+=/.test(x));
+    while (w.length && PREFIXES.has(w[0])) w = w.slice(1).filter((x, i) => i > 0 || !/^-/.test(x));
+    if (!w.length) continue;
+    const cmd = basename(unquote(w[0]));
+    const args = w.slice(1).map(unquote);
+    if (RISKY_ANYHOW.has(cmd) || cmd.startsWith('mkfs.')) return true;
+    if (SHELLS.has(cmd)) {
+      const c = args.indexOf('-c');
+      if (c >= 0 && args[c + 1] !== undefined && riskyCommand(args[c + 1], root, here)) return true;
+      continue;
+    }
+    if (cmd === 'cd' || cmd === 'pushd') { if (args[0]) here = resolve(here, args[0]); continue; }
+    const paths = args.filter(a => !a.startsWith('-'));
+    switch (cmd) {
+      case 'rm':
+        if (hasFlag(args, 'rR', ['--recursive']) && paths.some(p => outside(p, here, root))) return true;
+        break;
+      case 'chmod': case 'chown': case 'chgrp': // the first word is the mode or owner
+        if (hasFlag(args, 'R', ['--recursive']) && paths.slice(1).some(p => outside(p, here, root))) return true;
+        break;
+      case 'kill':
+        if (args.some(a => /^-(9|KILL|SIGKILL)$/.test(a)) || /-s\s+(9|KILL|SIGKILL)\b/.test(args.join(' '))) return true;
+        break;
+      case 'systemctl':
+        if (args.some(a => /^(stop|restart|disable|mask|kill|poweroff|reboot|halt|isolate)$/.test(a))) return true;
+        break;
+      case 'git': {
+        const sub = args.find((a, i) => !a.startsWith('-') && !['-C', '-c', '--git-dir', '--work-tree'].includes(args[i - 1] ?? ''));
+        const rest = sub ? args.slice(args.indexOf(sub) + 1) : [];
+        if (sub === 'push' && (hasFlag(rest, 'fd', ['--force', '--force-with-lease', '--force-if-includes', '--delete', '--mirror', '--prune'])
+          || rest.some(a => /^\+|^:/.test(a)))) return true;
+        if (sub === 'reset' && rest.includes('--hard')) return true;
+        if (sub === 'clean' && hasFlag(rest, 'f', ['--force'])) return true;
+        if (sub === 'branch' && (rest.includes('-D') || (hasFlag(rest, 'd', ['--delete']) && hasFlag(rest, 'f', ['--force'])))) return true;
+        break;
+      }
+    }
+  }
+  return false;
 }
 
 export class AntigravityDriver implements Driver {
@@ -153,6 +242,7 @@ export class AntigravityDriver implements Driver {
       name: 'agy', bin: this.bin, args: this.args, rich: true,
       signIn: 'Antigravity is not signed in on this machine: run `agy acp --login` there once',
       autoAllow: agyAutoAllows,
+      modeAs: { auto: 'accept-edits' },
     }, cwd, opts);
     s.events.on('status', (e: { detail?: string }) => { if (/^turn /.test(e?.detail ?? '')) this.refreshSoon(); });
     return s;

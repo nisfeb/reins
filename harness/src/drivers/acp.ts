@@ -28,9 +28,16 @@ export interface AcpOptions {
   /**
    * A permission request the harness answers allow at once, without asking
    * the user: [call] is its toolCall, [meta] its _meta, [mode] the
-   * session's mode as reins names it (null until known).
+   * session's mode as reins names it (null until known), [dir] the
+   * directory the agent runs in.
    */
-  autoAllow?: (call: any, meta: any, mode: string | null) => boolean;
+  autoAllow?: (call: any, meta: any, mode: string | null, dir: string) => boolean;
+  /**
+   * A reins mode run as another of the agent's modes underneath, the
+   * session still saying the reins one: {auto: 'accept-edits'} runs reins
+   * auto as the agent's accept-edits, so its commands come to autoAllow.
+   */
+  modeAs?: Record<string, string>;
 }
 
 // reins's permission modes and the ACP mode ids that mean the same
@@ -58,6 +65,10 @@ export class AcpSession implements DriverSession {
   protected perms = new Map<string, { id: number; options: any[] }>();
   // the session's mode, as reins names it; null until known
   protected modeNow: string | null = null;
+  // the reins mode last set, which an aliased agent mode reports as
+  protected modeWanted: string | null = null;
+  // where the agent runs, for autoAllow
+  private dir = '';
   private permSeq = 0;
   // Settles once the child is up and the ACP session exists. Created up front
   // so send() before the deferred spawn queues instead of being dropped.
@@ -94,6 +105,7 @@ export class AcpSession implements DriverSession {
       // never the harness's own directory (its checkout, under systemd);
       // a general (no-project) session defaults to the OS temp directory
       const dir = cwd || (given.general === true ? tmpdir() : '');
+      this.dir = dir || process.cwd();
       if (!dir) { this.dead = true; return this.finish('failed', 'no directory to work in'); }
       // ship-controlled: only the harness's own keys pass (see allowedEnv)
       const env = { ...process.env, ...allowedEnv(given.env) };
@@ -130,10 +142,12 @@ export class AcpSession implements DriverSession {
     // a start that names no mode runs in auto where the agent has one:
     // nothing starts in manual unless asked for
     const asked = given.permissionMode ?? given.mode;
-    const mode = this.modeId(typeof asked === 'string' ? asked : 'auto');
+    const wanted = typeof asked === 'string' ? asked : 'auto';
+    const mode = this.modeId(wanted);
+    if (mode) this.modeWanted = wanted;
     if (mode && mode !== r?.modes?.currentModeId) await this.rpc('session/set_mode', { sessionId: id, modeId: mode }).catch(() => {});
     const current = mode ?? r?.modes?.currentModeId;
-    if (current) { this.modeNow = reinsMode(current); this.out({ mode: this.modeNow }); }
+    if (current) this.showMode(current);
     if (model) this.out({ model });
   }
 
@@ -152,8 +166,17 @@ export class AcpSession implements DriverSession {
   }
 
   protected modeId(mode: string): string | null {
+    const as = this.o.modeAs?.[mode];
+    if (as && this.modes.includes(as)) return as;
     if (this.modes.includes(mode)) return mode;
     return (MODE_IDS[mode] ?? []).find(m => this.modes.includes(m)) ?? null;
+  }
+
+  // the agent's mode id as reins shows it: the reins mode last set when
+  // that is what it runs as, else the mode the id names
+  protected showMode(id: string): void {
+    this.modeNow = this.modeWanted && this.modeId(this.modeWanted) === id ? this.modeWanted : reinsMode(id);
+    this.out({ mode: this.modeNow });
   }
 
   protected write(m: unknown) { this.child?.stdin?.write(JSON.stringify(m) + '\n'); }
@@ -179,7 +202,7 @@ export class AcpSession implements DriverSession {
     if (m.method === 'session/request_permission') {
       this.flush();
       const options = m.params?.options ?? [];
-      if (this.o.autoAllow?.(m.params?.toolCall ?? {}, m.params?._meta, this.modeNow)) {
+      if (this.o.autoAllow?.(m.params?.toolCall ?? {}, m.params?._meta, this.modeNow, this.dir)) {
         // once, never allow_always: nothing is remembered in the agent's own settings
         const ok = options.find((o: any) => o?.kind === 'allow_once')
           ?? options.find((o: any) => /^allow/.test(String(o?.kind)) && o.kind !== 'allow_always');
@@ -221,7 +244,7 @@ export class AcpSession implements DriverSession {
         return;
       }
       case 'current_mode_update':
-        if (typeof u.currentModeId === 'string') { this.modeNow = reinsMode(u.currentModeId); this.out({ mode: this.modeNow }); }
+        if (typeof u.currentModeId === 'string') this.showMode(u.currentModeId);
         return;
       case 'available_commands_update':
         if (Array.isArray(u.availableCommands)) this.out({ commands: u.availableCommands
@@ -343,7 +366,7 @@ export class RichAcpSession extends AcpSession {
       const id = this.modeId(mode);
       if (!id) return this.say(`this agent has no ${mode} mode`);
       return this.rpc('session/set_mode', { sessionId, modeId: id })
-        .then(() => { this.modeNow = reinsMode(id); this.out({ mode: this.modeNow }); }, e => this.say(`mode change failed: ${e?.message ?? e}`));
+        .then(() => { this.modeWanted = mode; this.showMode(id); }, e => this.say(`mode change failed: ${e?.message ?? e}`));
     }).catch(() => {});
   }
 

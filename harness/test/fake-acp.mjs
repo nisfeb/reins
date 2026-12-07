@@ -62,6 +62,8 @@ rl.on('line', async line => {
       const answer = new Promise(r => waiting.set(id, r));
       out({ jsonrpc: '2.0', id, method: 'session/request_permission', params: { sessionId: 's1',
         toolCall: text.includes('mcp') ? { toolCallId: 't1', name: 'call_mcp_tool', title: 'MCP Tool memory_recall' }
+          // like agy's accept-edits: a command asks, its line in CommandLine
+          : text.includes('cmd:') ? { toolCallId: 't1', name: 'run_command', kind: 'execute', rawInput: { CommandLine: text.split('cmd:')[1] } }
           : { toolCallId: 't1', title: 'rm -rf /tmp/x' },
         // like agy's auto reviewer: escalated for want of a rule, or for a reason of its own
         ...(text.includes('fallback') ? { _meta: { antigravity: { autoReview: { decision: 'escalated', mode: 'auto', trigger: { type: 'default_fallback' } } } } }
