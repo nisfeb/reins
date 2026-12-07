@@ -75,6 +75,24 @@ const run: Run = (bin, args, cwd) => new Promise(resolve => {
     resolve({ stdout: String(stdout ?? ''), stderr: String(stderr ?? '') + (err && !stdout ? String(err.message) : '') }));
 });
 
+/**
+ * In auto mode, what reins allows for agy without asking. agy's own auto
+ * mode approves edits and commands itself, even `rm -rf` and a force push,
+ * but asks about every MCP call: its reviewer has no rule for them and
+ * falls back to asking (autoReview trigger "default_fallback"). That is
+ * no judgment of risk, and a session asked for each lattice call its
+ * system prompt requires is a session that never runs unattended. So in
+ * auto, an MCP call, or anything agy escalated only for want of a rule,
+ * is allowed. What agy escalates for a reason of its own still comes to
+ * the user, and every other mode asks as before.
+ */
+export function agyAutoAllows(call: any, meta: any, mode: string | null): boolean {
+  if (mode !== 'auto') return false;
+  if (call?.name === 'call_mcp_tool') return true;
+  const review = meta?.antigravity?.autoReview;
+  return review?.decision === 'escalated' && review?.trigger?.type === 'default_fallback';
+}
+
 export class AntigravityDriver implements Driver {
   readonly type = ANTIGRAVITY_AGENT;
   /** Called when what the meta says changed, so the inventory goes out again. */
@@ -134,6 +152,7 @@ export class AntigravityDriver implements Driver {
     const s = new RichAcpSession({
       name: 'agy', bin: this.bin, args: this.args, rich: true,
       signIn: 'Antigravity is not signed in on this machine: run `agy acp --login` there once',
+      autoAllow: agyAutoAllows,
     }, cwd, opts);
     s.events.on('status', (e: { detail?: string }) => { if (/^turn /.test(e?.detail ?? '')) this.refreshSoon(); });
     return s;

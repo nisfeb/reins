@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { AntigravityDriver, parseAgyUsage, type Run } from '../src/drivers/antigravity.js';
+import { AntigravityDriver, agyAutoAllows, parseAgyUsage, type Run } from '../src/drivers/antigravity.js';
 import { findBin } from '../src/config.js';
 import { waitFor } from './wait.js';
 
@@ -189,4 +189,38 @@ test('a turn ending asks for the quota soon after, and says it changed', async (
     await waitFor(() => changed >= 1, 10_000, 'refreshed after the turn');
     assert.equal(calls, 1);
   } finally { s.kill(); }
+});
+
+test('auto allows MCP calls and what agy escalated only for want of a rule; nothing else', () => {
+  const fallback = { antigravity: { autoReview: { decision: 'escalated', trigger: { type: 'default_fallback' } } } };
+  const reason = { antigravity: { autoReview: { decision: 'escalated', trigger: { type: 'irreversible' } } } };
+  const mcp = { name: 'call_mcp_tool' };
+  const cmd = { name: 'run_command' };
+  assert.equal(agyAutoAllows(mcp, undefined, 'auto'), true);
+  assert.equal(agyAutoAllows(mcp, reason, 'auto'), true);
+  assert.equal(agyAutoAllows(cmd, fallback, 'auto'), true);
+  assert.equal(agyAutoAllows(cmd, reason, 'auto'), false);
+  assert.equal(agyAutoAllows(cmd, undefined, 'auto'), false);
+  for (const mode of ['default', 'acceptEdits', 'plan', null]) {
+    assert.equal(agyAutoAllows(mcp, fallback, mode), false, `${mode} asks`);
+  }
+});
+
+test('in auto an MCP call is allowed once without asking; other modes and real escalations ask', async () => {
+  const a = start({ permissionMode: 'auto' }, { FAKE_RICH: '1', FAKE_AUTO: '1' });
+  await new Promise(r => setTimeout(r, 50));
+  const m = start({ permissionMode: 'default' }, { FAKE_RICH: '1', FAKE_AUTO: '1' });
+  try {
+    await waitFor(() => outs(a.ev).some(x => x.mode === 'auto'), 10_000, 'auto');
+    a.s.send('permit mcp always');
+    await waitFor(() => outs(a.ev).some(x => typeof x.text === 'string' && x.text.includes('perm ok')), 10_000, 'allowed once');
+    a.s.send('permit fallback');
+    await waitFor(() => outs(a.ev).filter(x => typeof x.text === 'string' && x.text.includes('perm ok')).length >= 2, 10_000, 'fallback allowed');
+    assert.equal(a.ev.filter(([k]) => k === 'permission-request').length, 0, 'never asked');
+    a.s.send('permit risky');
+    await waitFor(() => a.ev.some(([k]) => k === 'permission-request'), 10_000, 'a real escalation asks');
+    await waitFor(() => outs(m.ev).some(x => x.mode === 'default'), 10_000, 'manual');
+    m.s.send('permit mcp');
+    await waitFor(() => m.ev.some(([k]) => k === 'permission-request'), 10_000, 'default mode asks');
+  } finally { a.s.kill(); m.s.kill(); }
 });
