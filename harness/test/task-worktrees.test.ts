@@ -386,6 +386,8 @@ test('when the task session ends its worktree goes once merged, and stays until 
   start('0vb');
   await until(() => started.length === 2);
   assert.equal(started[1].cwd, r.tree);
+  // the note can land after the start: wait for it, not the newest one
+  await until(() => notes(h.ship).length === 2);
   assert.match(notes(h.ship).at(-1), /^back in /);
   // the human merges it while the session lives, then the session ends
   git(r.main, 'merge', '-q', '--ff-only', `task/${TAG}`);
