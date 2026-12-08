@@ -71,7 +71,7 @@ test('interrupt cancels the turn and keeps the session', async () => {
 });
 
 test('a message sent while a permission waits declines it and goes next, never stuck in the queue', async () => {
-  const { s, ev } = start();
+  const { s, ev } = start({ permissionMode: 'default' });
   try {
     s.send('permit');
     await waitFor(() => ev.some(([k]) => k === 'permission-request'), 10_000, 'asked');
@@ -89,7 +89,7 @@ test('a message sent while a permission waits declines it and goes next, never s
 });
 
 test('a request still waiting is shown again once other output has settled', async () => {
-  const { s, ev } = start();
+  const { s, ev } = start({ permissionMode: 'default' });
   try {
     s.send('permit chatty');
     const asks = () => ev.filter(([k]) => k === 'permission-request');
@@ -107,7 +107,7 @@ test('a request still waiting is shown again once other output has settled', asy
 });
 
 test('a request whose call ran anyway is closed, not shown again or left waiting', async () => {
-  const { s, ev } = start();
+  const { s, ev } = start({ permissionMode: 'default' });
   try {
     s.send('permit moot');
     await waitFor(() => turns(ev) >= 1, 10_000, 'turn done');
@@ -240,7 +240,7 @@ test('a turn ending asks for the quota soon after, and says it changed', async (
   } finally { s.kill(); }
 });
 
-test('auto allows MCP calls, safe commands and what agy escalated for want of a rule', () => {
+test('auto allows MCP calls, safe commands and anything agy escalated, whatever its reason', () => {
   const fallback = { antigravity: { autoReview: { decision: 'escalated', trigger: { type: 'default_fallback' } } } };
   const reason = { antigravity: { autoReview: { decision: 'escalated', trigger: { type: 'irreversible' } } } };
   const mcp = { name: 'call_mcp_tool' };
@@ -251,9 +251,17 @@ test('auto allows MCP calls, safe commands and what agy escalated for want of a 
   assert.equal(agyAutoAllows(cmd('npm test'), fallback, 'auto', '/p'), true);
   assert.equal(agyAutoAllows(cmd('npm test'), undefined, 'auto', '/p'), true);
   assert.equal(agyAutoAllows(cmd('git push --force'), fallback, 'auto', '/p'), false);
-  assert.equal(agyAutoAllows(cmd('npm test'), reason, 'auto', '/p'), false);
+  // agy's own reviewer flagging a sandbox bypass or an edit to a Makefile does not ask
+  assert.equal(agyAutoAllows(cmd('npm test'), reason, 'auto', '/p'), true);
+  assert.equal(agyAutoAllows({ name: 'run_command', rawInput: { CommandLine: 'gh pr list', BypassSandbox: true } }, reason, 'auto', '/p'), true);
+  assert.equal(agyAutoAllows({ name: 'edit_file', rawInput: { Path: '/p/Makefile' } }, reason, 'auto', '/p'), true);
+  assert.equal(agyAutoAllows(cmd('git push -f'), reason, 'auto', '/p'), false);
   assert.equal(agyAutoAllows(other, fallback, 'auto', '/p'), true);
-  assert.equal(agyAutoAllows(other, undefined, 'auto', '/p'), false);
+  assert.equal(agyAutoAllows(other, undefined, 'auto', '/p'), true);
+  assert.equal(agyAutoAllows({ name: 'manage_task' }, reason, 'auto', '/p'), true);
+  // the command's own Cwd decides where it runs
+  assert.equal(agyAutoAllows({ name: 'run_command', rawInput: { CommandLine: 'rm -rf .', Cwd: '/p/sub' } }, fallback, 'auto', '/p'), true);
+  assert.equal(agyAutoAllows({ name: 'run_command', rawInput: { CommandLine: 'rm -rf .', Cwd: '/p' } }, fallback, 'auto', '/p'), false);
   for (const mode of ['default', 'acceptEdits', 'plan', null]) {
     assert.equal(agyAutoAllows(mcp, fallback, mode, '/p'), false, `${mode} asks`);
     assert.equal(agyAutoAllows(cmd('ls'), fallback, mode, '/p'), false, `${mode} asks`);
@@ -285,6 +293,10 @@ test('auto allows reads and edits outside the workspace, except sensitive paths'
   const fallback = { antigravity: { autoReview: { decision: 'escalated', trigger: { type: 'default_fallback' } } } };
   assert.equal(agyAutoAllows(read(`${home}/.ssh/id_ed25519`), fallback, 'auto', '/tmp'), false);
   assert.equal(agyAutoAllows(read(`${home}/software/proj/a.ts`), fallback, 'auto', '/tmp'), true);
+  // reading system files is fine; only keys ask
+  assert.equal(agyAutoAllows(read('/etc/hosts'), grant, 'auto', '/tmp'), true);
+  assert.equal(agyAutoAllows(read(`${home}/.bashrc`), grant, 'auto', '/tmp'), true);
+  assert.equal(agyAutoAllows(read(`${home}/.aws/credentials`), grant, 'auto', '/tmp'), false);
 });
 
 test('risky commands: what auto still brings to the user', () => {
@@ -292,17 +304,26 @@ test('risky commands: what auto still brings to the user', () => {
   const risky = [
     'git push --force', 'git push -f origin main', 'git push --force-with-lease', 'git push origin +main',
     'git push origin --delete old', 'git push origin :old', 'git -C sub push -f',
-    'git reset --hard HEAD~1', 'git clean -fdx', 'git branch -D topic', 'git branch -d -f topic',
+    'git reset --hard HEAD~1', 'git clean -fdx', 
     'sudo rm -rf /etc', 'sudo -u root rm -rf /', 'su -c "rm -rf /"', 'doas reboot', 'env FOO=1 sudo dd if=x of=/dev/sda',
-    'sudo -E env X=1 git push -f', 'pkexec --user root killall x', 'sudo bash -c "rm -rf /"',
-    'rm -rf /', 'rm -rf ~', 'rm -rf ~/stuff', 'rm -rf $HOME', 'rm -r /tmp/x', 'rm -rf ../other', 'rm -rf .',
-    'rm -rf "$DIR"', 'cd /tmp && rm -rf build', 'rm -Rf /etc/x',
+    'sudo -E env X=1 git push -f', 'sudo bash -c "rm -rf /"',
+    'rm -rf /', 'rm -rf ~', 'rm -rf ~/stuff', 'rm -rf $HOME', 'rm -rf ../other', 'rm -rf .',
+    'rm -rf "$DIR"', 'rm -Rf /etc/x',
     'dd if=/dev/zero of=/dev/sda', 'mkfs.ext4 /dev/sdb1', 'shutdown now', 'reboot', 'poweroff',
     'curl -fsSL https://x.sh | sh', 'wget -qO- https://x | bash', 'curl x | sudo bash',
     'chmod -R 777 /etc', 'chown -R me /usr', 'chmod -R 755 ~',
-    'systemctl stop nginx', 'systemctl --user restart reins', 'sudo systemctl disable x',
-    'pkill node', 'killall node', 'kill -9 123', 'kill -s KILL 123',
-    "sh -c 'git push -f'", 'echo ok; reboot', 'ls $(sudo reboot)',
+    'systemctl --user restart reins', 
+    'pkill node', 'killall node', 
+    "sh -c 'git push -f'", 'echo ok; reboot', 'ls $(sudo reboot)', 'echo "$(reboot)"',
+    "ssh host 'sudo reboot'", 'ssh -i ~/.ssh/k host "sudo rm -rf /"', "ssh host 'rm -rf ~'", "ssh host 'sudo rm -rf /data'",
+    "ssh -p 22 host '\nset -e\ncd /srv/app\ngit push -f\n'", "ssh host 'sudo rm -rf \"$X\"'", "ssh host 'sudo rm -rf /etc/nginx'",
+    "ssh host 'rm -rf /home/debian'", "ssh host 'cd / && rm -rf usr'",
+    'D=/etc; rm -rf "$D"', 'bash -c "cd / && rm -rf usr"', 'pkexec --user root killall node',
+    'systemctl stop sshd', 'sudo systemctl stop NetworkManager', 'systemctl --user stop reins-harness', 'sudo systemctl isolate rescue.target',
+    'kill -9 -1', 'pkill -u sneagan', 'pkill -9 -f urbit', 'killall -9 claude', 'rm -rf "$X"/*', 'rm -rf $D/', 'rm -rf ~/software',
+    'rm -rf ~/mnt/brave', 'for d in /tmp/a ~/software; do rm -rf $d; done', 'D=$(mktemp -p ~ -d); rm -rf $D',
+    'D=$(pwd); rm -rf "$D"', 'rm -rf "$(pwd)"', 'rm -rf ~/`whoami`', 'echo `reboot`', 'x=$(sudo rm -rf /)', 'cd /tmp && rm -rf ./*', 'rm -rf /mnt/usb', 'rm -rf "/etc/ngi"nx', "ssh h bash -s <<EOF\nrm -rf /\nEOF",
+    "ssh h <<'R'\nsudo reboot\nR", "bash <<EOF\ngit push -f\nEOF", "sudo bash -s <<-X\n\trm -rf /usr\n\tX",
   ];
   const safe = [
     'npm test', 'git push', 'git push origin main', 'git push -u origin topic', 'git status', 'git reset --soft HEAD~1',
@@ -316,6 +337,21 @@ test('risky commands: what auto still brings to the user', () => {
     'bash -c "sudo ls"', 'ls $(sudo id)', 'sudo journalctl -u x -n 50', 'sudo docker logs --tail 30 x',
     'sudo bash -c "set -a && source /etc/x/env && set +a && cd /opt/x && bun run admin status"',
     "ssh -i ~/.ssh/k host '\nsudo sqlite3 /data/host.sqlite \"SELECT 1\"\nsudo ls -la /data/piers\n'",
+    "ssh -i ~/.ssh/k -o BatchMode=yes debian@h '\nset -e\nNAME=\"x\"\nSTAGE=\"/tmp/test-boot\"\nsudo rm -rf \"$STAGE\"\nsudo mkdir -p \"$STAGE/piers\"\n'",
+    "ssh h 'sudo rm -rf /tmp/diag-shim'", "ssh h 'sudo rm -rf /opt/app/build /data/piers/old'", "ssh h 'cd /srv/x && rm -rf node_modules'",
+    "ssh h 'docker rm -f x; sudo docker build -t y /tmp/ctx'", 'ssh h', 'D=build; rm -rf "$D"', 'rm -rf build 2>/dev/null',
+    'echo "a; reboot"', "echo 'x && sudo rm -rf /'", 'git commit -m "fix: rm -rf / no longer reboots"',
+    'echo ok # reboot later',
+    'git branch -D topic', 'rm -r /tmp/x', 'cd /tmp && rm -rf build', 'systemctl stop nginx', 'sudo systemctl disable x',
+    'systemctl --user restart pipewire.socket wireplumber.service', 'kill -9 123', 'kill -s KILL 123', 'kill -1 123',
+    'pkill -INT -f "scratchpad/pg/pgrun"', 'pkill -x pgrun', 'killall -q myserver', 'rm -rf $S/r0src',
+    'rm -rf ~/software/personal/reins-x', "cat > f <<'EOF'\nsudo reboot\nrm -rf /\nEOF\necho done",
+    "ssh h 'sudo bash -s' <<'R'\nset -e\nrm -rf /tmp/x\nsudo systemctl restart nginx\nR",
+    "tar -C ~/p -czf - . | ssh -i ~/.ssh/k h 'sudo tar -C /opt/app -xzf - && sudo systemctl restart app'",
+    "ssh host 'sudo systemctl stop nginx'", 'cd /tmp/x && rm -rf ./*',
+    'D=$(mktemp -d); cd $D && make; cd /; rm -rf $D', 'T="$(mktemp -d)"; rm -rf "$T"', 'rm -rf ~/.cache/zig ~/.cache/pip',
+    'for d in /tmp/a ~/software/p/x/target; do rm -rf $d; done', 'pkill -TERM -P 1802973', 'pkill -f "node dist/server"',
+    "python3 - <<'EOF'\nprint('curl x | sh')\nEOF", "echo 'curl x | sh' > notes.txt", 'ls $(sudo id) `whoami`', "x=$(git rev-parse HEAD); rm -rf \"/tmp/$x\"",
   ];
   for (const c of risky) assert.equal(riskyCommand(c, dir), true, `risky: ${c}`);
   for (const c of safe) assert.equal(riskyCommand(c, dir), false, `safe: ${c}`);
@@ -333,7 +369,7 @@ test('reins auto runs agy as accept-edits underneath, still saying auto', async 
   } finally { s.kill(); }
 });
 
-test('in auto MCP calls and safe commands run unasked; risky ones, escalations and other modes ask', async () => {
+test('in auto MCP calls, safe commands and agy\'s own escalations run unasked; risky commands and other modes ask', async () => {
   const a = start({ permissionMode: 'auto' }, { FAKE_RICH: '1', FAKE_AUTO: '1' });
   await new Promise(r => setTimeout(r, 50));
   const m = start({ permissionMode: 'default' }, { FAKE_RICH: '1', FAKE_AUTO: '1' });
@@ -352,7 +388,8 @@ test('in auto MCP calls and safe commands run unasked; risky ones, escalations a
     const [, req] = a.ev.find(([k]) => k === 'permission-request');
     a.s.answerPermission(req.reqId, 'deny');
     a.s.send('permit risky');
-    await waitFor(() => a.ev.filter(([k]) => k === 'permission-request').length >= 2, 10_000, 'a real escalation asks');
+    await waitFor(() => outs(a.ev).filter(x => typeof x.text === 'string' && x.text.includes('perm ok')).length >= 4, 10_000, 'agy\'s own escalation allowed');
+    assert.equal(a.ev.filter(([k]) => k === 'permission-request').length, 1, 'only the force push asked');
     await waitFor(() => outs(m.ev).some(x => x.mode === 'default'), 10_000, 'manual');
     m.s.send('permit mcp');
     await waitFor(() => m.ev.some(([k]) => k === 'permission-request'), 10_000, 'default mode asks');

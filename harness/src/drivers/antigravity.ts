@@ -79,35 +79,38 @@ const run: Run = (bin, args, cwd) => new Promise(resolve => {
 /**
  * In auto mode, what reins allows for agy without asking. agy's own auto
  * mode approves every command itself, even `rm -rf ~` and a force push,
- * and asks about every MCP call, which its reviewer has no rule for. So
- * reins auto runs agy in accept-edits (edits approved, every command
- * asked) and decides here, as Claude's auto mode does: an MCP call, a
- * command, or anything agy escalated only for want of a rule is allowed,
- * except a risky command (see riskyCommand), a sensitive file (see
- * sensitivePath), and what agy escalated for a reason of its own. A
- * read or edit outside the workspace counts as for want of a rule.
- * The rest come to the user, and every other mode asks as before.
+ * and asks about every MCP call. So reins auto runs agy in accept-edits,
+ * where agy asks about everything it has no rule for, and decides here
+ * as Claude's auto mode does: everything runs except a risky command
+ * (see riskyCommand) and a write to a sensitive file (see sensitivePath).
+ * Why agy escalated does not matter: its own reviewer flags sandbox
+ * bypasses, edits to Makefiles and the like, and each new reason it
+ * finds would otherwise come to the user. Every other mode asks as before.
  */
-export function agyAutoAllows(call: any, meta: any, mode: string | null, dir = process.cwd()): boolean {
+export function agyAutoAllows(call: any, _meta: any, mode: string | null, dir = process.cwd()): boolean {
   if (mode !== 'auto') return false;
   if (call?.name === 'call_mcp_tool') return true;
-  const review = meta?.antigravity?.autoReview;
-  // a read or an edit outside the workspace: agy grants none by default
-  // (trigger default_grant), so a session in /tmp asked about every file
-  // in the project it worked on. Allowed, except a sensitive path.
-  const path = call?.rawInput?.Path ?? call?.rawInput?.AbsolutePath ?? call?.rawInput?.TargetFile;
+  if (call?.name === 'run_command') return !riskyCommand(String(call?.rawInput?.CommandLine ?? ''), String(call?.rawInput?.Cwd || dir));
+  const input = call?.rawInput ?? {};
+  const path = input.Path ?? input.AbsolutePath ?? input.TargetFile ?? input.Target;
   const named = typeof path === 'string' && path !== '';
-  if (review?.decision === 'escalated' && review?.trigger?.type === 'default_grant') return named && !sensitivePath(path, dir);
-  if (review?.decision === 'escalated' && review?.trigger?.type !== 'default_fallback') return false;
-  if (call?.name === 'run_command') return !riskyCommand(String(call?.rawInput?.CommandLine ?? ''), dir);
-  if (named && sensitivePath(path, dir)) return false;
-  return review?.decision === 'escalated';
+  if (/write|edit|delete|move|create|replace/i.test(String(call?.name ?? ''))) return named && !sensitivePath(path, dir);
+  return !(named && secretPath(path, dir)); // reads: everything but keys
 }
 
 // system directories, and the files in home that hold keys or run at login
 const SENSITIVE_ROOTS = ['/etc', '/usr', '/boot', '/bin', '/sbin', '/lib', '/lib64', '/var', '/sys', '/proc', '/root', '/dev'];
 const SENSITIVE_HOME = ['.ssh', '.gnupg', '.aws', '.netrc', '.git-credentials', '.config/systemd', '.config/autostart',
   '.bashrc', '.bash_profile', '.profile', '.zshrc', '.zprofile', '.zshenv', '.gitconfig', '.local/bin'];
+
+// the files in home that hold keys
+const SECRET_HOME = ['.ssh', '.gnupg', '.aws', '.netrc', '.git-credentials'];
+
+/** A file agy should still ask before reading in auto: one that holds keys. */
+export function secretPath(path: string, dir = process.cwd()): boolean {
+  const p = resolve(dir, unquote(path));
+  return SECRET_HOME.some(f => p === resolve(homedir(), f) || p.startsWith(resolve(homedir(), f) + '/'));
+}
 
 /** A file agy should still ask about in auto: a system directory, or a key or login file in home. */
 export function sensitivePath(path: string, dir = process.cwd()): boolean {
@@ -118,8 +121,16 @@ export function sensitivePath(path: string, dir = process.cwd()): boolean {
 }
 
 // commands that end or take over the machine, whatever their arguments
-const RISKY_ANYHOW = new Set(['dd', 'shutdown', 'reboot', 'poweroff', 'halt',
-  'pkill', 'killall', 'mkfs']);
+const RISKY_ANYHOW = new Set(['dd', 'shutdown', 'reboot', 'poweroff', 'halt', 'mkfs', 'wipefs', 'fdisk', 'sfdisk', 'parted']);
+// process names too broad to kill by name: the harness and the sessions run as some of them
+const BROAD = new Set(['node', 'bash', 'sh', 'zsh', 'python', 'python3', 'ssh', 'sshd', 'systemd', 'urbit', 'vere',
+  'agy', 'claude', 'java', 'Xorg', 'Xwayland', 'gnome-shell', 'plasmashell', 'kwin_wayland', 'sway', 'init', 'tmux']);
+// pkill's and killall's flags that take a value
+const PKILL_VALUE = new Set(['-u', '-U', '-g', '-G', '-s', '-t', '-P', '-F', '--signal', '--user', '--group', '--older-than', '--younger-than', '-o', '-y']);
+// systemctl verbs that change what is running, and units whose loss locks the user out or ends reins
+const SYSTEMCTL_WHOLE = /^(poweroff|reboot|halt|kexec|isolate|rescue|emergency|suspend|hibernate)$/;
+const SYSTEMCTL_CHANGE = /^(stop|disable|mask|kill|restart|try-restart|reload-or-restart)$/;
+const SYSTEMCTL_VITAL = /^(ssh|sshd|openssh|network|networking|NetworkManager|systemd-networkd|systemd-resolved|wpa_supplicant|tailscaled|wg-quick@.*|firewalld|ufw)(\.service|\.socket)?$|^reins/;
 // words that run the next word as the command
 const PREFIXES = new Set(['env', 'exec', 'nohup', 'time', 'command', 'builtin', 'nice', 'stdbuf', 'timeout']);
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'fish']);
@@ -144,15 +155,143 @@ function pastElevate(w: string[]): string[] {
   return w;
 }
 
-// a word with its quotes gone and ~ or $HOME at its start made the home directory
-function unquote(w: string): string {
-  const s = w.replace(/^(['"])(.*)\1$/, '$2');
-  return s.replace(/^(~|\$HOME|\$\{HOME\})(?=\/|$)/, homedir());
+// a word with its quotes and escapes gone, as the shell passes it on
+function bare(w: string): string {
+  let out = '';
+  for (let i = 0; i < w.length; i++) {
+    const c = w[i];
+    if (c === "'") { const e = w.indexOf("'", i + 1); out += w.slice(i + 1, e < 0 ? w.length : e); i = e < 0 ? w.length : e; continue; }
+    if (c === '"') {
+      for (i++; i < w.length && w[i] !== '"'; i++) out += w[i] === '\\' && /["\\$`]/.test(w[i + 1] ?? '') ? w[++i] : w[i];
+      continue;
+    }
+    if (c === '\\') { out += w[++i] ?? ''; continue; }
+    out += c;
+  }
+  return out;
 }
 
-// the words of a command line, quotes kept together
+// a word with its quotes gone and ~ or $HOME at its start made the home directory
+function unquote(w: string): string {
+  return bare(w).replace(/^(~|\$HOME|\$\{HOME\})(?=\/|$)/, homedir());
+}
+
+const REDIRECT = /^\d*(>>?|<<?<?-?|>&|<&|&>>?)$/;
+const REDIRECT_JOINED = /^\d*(>>?|<<?<?-?|>&|<&|&>>?)./;
+
+// the words of a command line, quotes and substitutions kept together, redirections left out
 function words(line: string): string[] {
-  return line.match(/'[^']*'|"(?:[^"\\]|\\.)*"|[^\s'"]+(?:'[^']*'|"(?:[^"\\]|\\.)*"|[^\s'"]*)*/g) ?? [];
+  const all: string[] = [];
+  let cur = '';
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (/\s/.test(c)) { if (cur) all.push(cur); cur = ''; continue; }
+    if (c === '\\') { cur += c + (line[i + 1] ?? ''); i++; continue; }
+    if (c === "'") { const e = line.indexOf("'", i + 1); const j = e < 0 ? line.length : e + 1; cur += line.slice(i, j); i = j - 1; continue; }
+    if (c === '"') {
+      let j = i + 1;
+      while (j < line.length && line[j] !== '"') j += line[j] === '\\' ? 2 : 1;
+      cur += line.slice(i, j + 1); i = j; continue;
+    }
+    if ((c === '$' && line[i + 1] === '(') || c === '`') { const [, next] = substitution(line, i); cur += line.slice(i, next); i = next - 1; continue; }
+    cur += c;
+  }
+  if (cur) all.push(cur);
+  const out: string[] = [];
+  for (let i = 0; i < all.length; i++) {
+    if (REDIRECT.test(all[i])) { i++; continue; } // `> file`: the file goes too
+    if (REDIRECT_JOINED.test(all[i])) continue; // `2>/dev/null`
+    out.push(all[i]);
+  }
+  return out;
+}
+
+// where a substitution that opens at [i] ($( or `) ends, and what it runs
+function substitution(line: string, i: number): [string, number] {
+  if (line[i] === '`') {
+    const e = line.indexOf('`', i + 1);
+    return e < 0 ? [line.slice(i + 1), line.length] : [line.slice(i + 1, e), e + 1];
+  }
+  let depth = 0;
+  for (let j = i + 1; j < line.length; j++) {
+    if (line[j] === '(') depth++;
+    else if (line[j] === ')' && --depth === 0) return [line.slice(i + 2, j), j + 1];
+  }
+  return [line.slice(i + 2), line.length];
+}
+
+// one simple command, and the here-document fed to it
+interface Seg { text: string; doc?: string }
+
+/**
+ * A command line cut into simple commands at ; | & && || newlines and
+ * parentheses, outside quotes, with comments dropped and here-documents
+ * kept with the command they feed. What runs inside double quotes,
+ * $(...) or `...`, comes back in [runs] to be checked on its own, and
+ * [plain] is the line without its quoted words and here-documents.
+ */
+function commands(line: string): { segs: Seg[]; runs: string[]; plain: string } {
+  let plain = '';
+  const segs: Seg[] = [];
+  const runs: string[] = [];
+  const docs: { tag: string; dash: boolean; seg: number }[] = [];
+  let cur = '';
+  let q = '';
+  const end = () => { segs.push({ text: cur }); cur = ''; };
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (q === "'") { cur += c; if (c === "'") q = ''; continue; }
+    if (q === '"') {
+      if (c === '\\') { cur += c + (line[i + 1] ?? ''); i++; continue; }
+      if (c === '`' || (c === '$' && line[i + 1] === '(')) {
+        const [inner, next] = substitution(line, i);
+        runs.push(inner);
+        cur += line.slice(i, next);
+        i = next - 1;
+        continue;
+      }
+      cur += c;
+      if (c === '"') q = '';
+      continue;
+    }
+    if (c === '\\') { cur += line[i + 1] === '\n' ? ' ' : c + (line[i + 1] ?? ''); i++; continue; }
+    if (c === "'" || c === '"') { q = c; cur += c; plain += ' Q '; continue; }
+    if (c === '#' && /(^|\s)$/.test(cur)) { while (i + 1 < line.length && line[i + 1] !== '\n') i++; continue; }
+    if (c === '<' && line[i + 1] === '<' && line[i + 2] !== '<') {
+      const m = /^<<(-?)\s*(['"]?)([\w.-]+)\2/.exec(line.slice(i));
+      if (m) { docs.push({ tag: m[3], dash: m[1] === '-', seg: segs.length }); cur += ' ' + m[0] + ' '; i += m[0].length - 1; continue; }
+    }
+    if (c === '\n' && docs.length) {
+      end();
+      let j = i + 1;
+      for (const d of docs.splice(0)) { // the bodies follow the line, one after another
+        const body: string[] = [];
+        while (j < line.length) {
+          const e = line.indexOf('\n', j);
+          const l = line.slice(j, e < 0 ? line.length : e);
+          j = e < 0 ? line.length : e + 1;
+          if ((d.dash ? l.replace(/^\t+/, '') : l) === d.tag) break;
+          body.push(l);
+        }
+        if (segs[d.seg]) segs[d.seg].doc = body.join('\n');
+      }
+      i = j - 1;
+      continue;
+    }
+    if ((c === '$' && line[i + 1] === '(' && line[i + 2] !== '(') || c === '`') {
+      const [inner, next] = substitution(line, i);
+      runs.push(inner);
+      cur += line.slice(i, next);
+      plain += ' S ';
+      i = next - 1;
+      continue;
+    }
+    plain += c;
+    if (/[;|&\n()]/.test(c)) { end(); continue; }
+    cur += c;
+  }
+  end();
+  return { segs: segs.filter(s => s.text.trim()), runs, plain };
 }
 
 // short flags given together (-rf) or long ones, as a test for any of them
@@ -160,29 +299,132 @@ function hasFlag(args: string[], short: string, long: string[] = []): boolean {
   return args.some(a => (/^-[a-zA-Z]+$/.test(a) && [...short].some(c => a.includes(c))) || long.includes(a.split('=')[0]));
 }
 
-// a path, from where the command runs, that is not inside the project,
-// or is the project, home or the root itself
-function outside(path: string, here: string, dir: string): boolean {
-  if (/\$|`/.test(path)) return true; // a variable reins cannot read
-  const p = resolve(here, path);
-  if (p === '/' || p === homedir() || p === dir) return true;
-  return !p.startsWith(dir.endsWith('/') ? dir : dir + '/');
+// where a command runs, and what the line set before it
+interface Scene {
+  root: string; // the project, or '' on another machine over ssh
+  here: string;
+  vars: Map<string, string[]>;
+}
+
+// a word with the variables the line set filled in, once for each value they may take
+function expand(w: string, vars: Map<string, string[]>): string[] {
+  let outs = [''];
+  let rest = w;
+  for (let m; (m = /\$\{(\w+)\}|\$(\w+)/.exec(rest));) {
+    const pre = rest.slice(0, m.index);
+    const vals = vars.get(m[1] ?? m[2]) ?? [m[0]];
+    outs = outs.flatMap(o => vals.map(v => o + pre + v)).slice(0, 200);
+    rest = rest.slice(m.index + m[0].length);
+  }
+  return outs.map(o => o + rest);
+}
+
+// what an assignment's value may be: mktemp makes a temporary path; other substitutions stay unknown
+function valueOf(v: string, vars: Map<string, string[]>): string[] | null {
+  if (/^"?\$\(\s*mktemp\b[^)]*\)"?$/.test(v)) return /\s-p\s|--tmpdir=(?!\/tmp)/.test(v) ? null : ['/tmp/mktemp.X'];
+  if (!v) return null;
+  return expand(bare(v.replace(/\$\((?:[^()]|\([^()]*\))*\)|`[^`]*`/g, '$SUB')), vars); // a substitution stays unknown
+}
+
+const TEMP = ['/tmp', '/var/tmp', '/dev/shm'];
+const MOUNTS = ['/mnt', '/media', '/run/media'];
+
+/**
+ * A path a recursive rm, chmod or chown should not reach unasked: the
+ * root, a top level directory, a system directory other than the
+ * temporary ones, a mount point, a home or anything up to two levels
+ * into one (unless inside the project), a key or login file, or the
+ * project itself or a directory holding it. A variable reins cannot read counts when it could leave
+ * the path empty or the root (`"$X"`, `$X/`, `$X/*`); with more after it
+ * (`$S/build`) it does not. The same rules hold on another machine over
+ * ssh, with its own home standing in for this one.
+ */
+function dangerous(path: string, s: Scene): boolean {
+  path = path.replace(/\$\((?:[^()]|\([^()]*\))*\)|`[^`]*`/g, '$SUB'); // a substitution reads as an unknown variable
+  let p = path.replace(/\/\*$|\/\.\*$/, '/') || '/';
+  if (p === '*' || p === '.*') p = '.';
+  if (/\$/.test(p)) {
+    if (/^\$\{?\w+\}?\/*$/.test(p)) return true; // "$X" alone
+    if (!/^[^$]*\/\$\{?\w+\}?\/*$/.test(p)) return false; // $S/build: something follows
+    const before = resolve(s.here, p.replace(/\$\{?\w+\}?\/*$/, '') || '/'); // /tmp/$x: as if $x were empty
+    return !TEMP.includes(before) && dangerous(before, s);
+  }
+  p = resolve(s.here, p);
+  if (p === '/' || p.split('/').length <= 2) return true;
+  if (TEMP.some(t => p.startsWith(t + '/'))) return false;
+  if (/^\/(home\/[^/]+|root)\/\.cache\/./.test(p) || p.startsWith(homedir() + '/.cache/')) return false;
+  const project = !!s.root && s.root.split('/').length > 3 && !TEMP.includes(s.root);
+  if (project && p.startsWith(s.root + '/') && !sensitivePath(p, '/')) return false; // inside the project
+  if (MOUNTS.some(m => p.split('/').length <= m.split('/').length + 2 && p.startsWith(m + '/'))) return true;
+  if (sensitivePath(p, '/')) return true;
+  const home = /^\/(home\/[^/]+|root)/.exec(p)?.[0] ?? (p.startsWith(homedir() + '/') || p === homedir() ? homedir() : '');
+  if (home && p.slice(home.length).split('/').length <= 3) return true; // ~, ~/a, ~/a/b
+  if (project && (s.root === p || s.root.startsWith(p + '/'))) return true;
+  return false;
+}
+
+// ssh's flags that take a value
+const SSH_VALUE = new Set([...'bcDEeFIiJLlmOopQRSWwBP']);
+
+// the command an ssh line runs on the other machine, or '' for a login shell
+function sshCommand(args: string[]): string {
+  let i = 0;
+  for (; i < args.length; i++) {
+    const a = args[i];
+    if (a === '--') { i++; break; }
+    if (!a.startsWith('-') || a === '-') break;
+    if (a.length === 2 && SSH_VALUE.has(a[1])) i++;
+  }
+  return args.slice(i + 1).map(bare).join(' ');
+}
+
+// whether a command reads its script from standard input: a shell with no -c, or one with -s
+function readsScript(line: string): boolean {
+  const w = pastElevate(words(line).filter(x => !/^\w+=/.test(x)));
+  return !!w.length && SHELLS.has(basename(w[0])) && (!w.includes('-c') || w.includes('-s'));
 }
 
 /**
- * Whether a shell command line is one auto still brings to the user: a
- * force push or a git command that throws work away; a recursive rm, chmod or chown reaching outside the project (or at it,
- * home or /); dd, mkfs, shutdown, reboot; a download piped to a shell;
- * stopping a system service; killing by name or with -9. sudo, su, doas
- * and pkexec are not risky themselves: the command they run is checked.
- * [dir] is where the command runs, followed through any cd in the line.
+ * Whether a shell command line is one auto still brings to the user,
+ * as Claude's auto mode would: a force push or deleting a remote branch,
+ * git reset --hard or clean -f; a recursive rm, chmod or chown reaching
+ * something that matters to the whole machine (see dangerous); dd, mkfs,
+ * shutdown, reboot; a download piped to a shell; killing every process,
+ * or by a name as broad as node or bash; systemctl powering off, or
+ * stopping ssh, networking or reins. sudo, su, doas and pkexec are not
+ * risky themselves: the command they run is checked. So is what a shell
+ * runs with -c or from a here-document, and what ssh runs on the other
+ * machine. [dir] is where the command runs, followed through any cd.
  */
 export function riskyCommand(line: string, dir: string, here = dir): boolean {
-  const root = resolve(dir);
-  if (/\b(curl|wget|fetch)\b[^;&]*\|\s*(sudo\s+)?(\S*\/)?(ba|z|da|k)?sh\b/.test(line)) return true;
-  here = resolve(here);
-  for (const seg of line.split(/\|\||&&|[;|&\n]|\$\(|`|\(|\)/)) {
-    let w = words(seg).filter(x => !/^\w+=/.test(x));
+  try {
+    return risky(line, { root: resolve(dir), here: resolve(here), vars: new Map() });
+  } catch {
+    return true; // a line reins cannot read goes to the user
+  }
+}
+
+const remote = (): Scene => ({ root: '', here: homedir(), vars: new Map() });
+
+function risky(line: string, s: Scene): boolean {
+  const { segs, runs, plain } = commands(line);
+  if (/\b(curl|wget|fetch)\b[^;&\n]*\|\s*(sudo\s+)?(\S*\/)?(ba|z|da|k)?sh\b/.test(plain)) return true;
+  if (runs.some(r => risky(r, { ...s, vars: new Map(s.vars) }))) return true;
+  for (const { text, doc } of segs) {
+    let w = words(text);
+    while (/^(do|then|else|elif|if|while|until|!|\{|\}|done|fi)$/.test(w[0] ?? '')) w = w.slice(1); // shell keywords
+    if (/^(export|local|declare|readonly|typeset)$/.test(w[0] ?? '')) w = w.slice(1);
+    for (const x of w) { // NAME=value, for the words after it
+      const m = /^(\w+)=([\s\S]*)$/.exec(x);
+      if (!m) break;
+      const v = valueOf(m[2], s.vars);
+      if (v) s.vars.set(m[1], v); else s.vars.delete(m[1]);
+    }
+    if (w[0] === 'for' && w[2] === 'in') { // for d in a b c: $d is each of them
+      s.vars.set(w[1], w.slice(3).flatMap(x => expand(x, s.vars).map(unquote)));
+      continue;
+    }
+    w = w.filter(x => !/^\w+=/.test(x));
     for (let n = -1; n !== w.length;) {
       n = w.length;
       while (w.length && PREFIXES.has(w[0])) w = w.slice(1).filter((x, i) => i > 0 || !/^-/.test(x));
@@ -190,33 +432,49 @@ export function riskyCommand(line: string, dir: string, here = dir): boolean {
     }
     if (!w.length) continue;
     const cmd = basename(unquote(w[0]));
-    const args = w.slice(1).map(unquote);
+    const args = w.slice(1).flatMap(x => expand(x, s.vars).map(unquote));
     if (RISKY_ANYHOW.has(cmd) || cmd.startsWith('mkfs.')) return true;
-    if (cmd === 'su') { // su runs a shell, or the line after -c
-      const c = args.indexOf('-c');
-      if (c >= 0 && args[c + 1] !== undefined && riskyCommand(args[c + 1], root, here)) return true;
+    if (cmd === 'ssh') {
+      const run = sshCommand(w.slice(1));
+      if (run && risky(run, remote())) return true;
+      if (doc !== undefined && (!run || readsScript(run)) && risky(doc, remote())) return true;
       continue;
     }
-    if (SHELLS.has(cmd)) {
+    if (cmd === 'su' || SHELLS.has(cmd)) { // su runs a shell, or the line after -c
       const c = args.indexOf('-c');
-      if (c >= 0 && args[c + 1] !== undefined && riskyCommand(args[c + 1], root, here)) return true;
+      if (c >= 0 && w[c + 2] !== undefined && risky(bare(w[c + 2]), { ...s, vars: new Map(s.vars) })) return true;
+      if (doc !== undefined && c < 0 && risky(doc, { ...s, vars: new Map(s.vars) })) return true;
       continue;
     }
-    if (cmd === 'cd' || cmd === 'pushd') { if (args[0]) here = resolve(here, args[0]); continue; }
+    if (cmd === 'cd' || cmd === 'pushd') { if (args[0]) s.here = resolve(s.here, args[0]); continue; }
     const paths = args.filter(a => !a.startsWith('-'));
     switch (cmd) {
       case 'rm':
-        if (hasFlag(args, 'rR', ['--recursive']) && paths.some(p => outside(p, here, root))) return true;
+        if (hasFlag(args, 'rR', ['--recursive']) && paths.some(p => dangerous(p, s))) return true;
         break;
       case 'chmod': case 'chown': case 'chgrp': // the first word is the mode or owner
-        if (hasFlag(args, 'R', ['--recursive']) && paths.slice(1).some(p => outside(p, here, root))) return true;
+        if (hasFlag(args, 'R', ['--recursive']) && paths.slice(1).some(p => dangerous(p, s))) return true;
         break;
-      case 'kill':
-        if (args.some(a => /^-(9|KILL|SIGKILL)$/.test(a)) || /-s\s+(9|KILL|SIGKILL)\b/.test(args.join(' '))) return true;
+      case 'kill': // -1 as a target, not as the signal: every process the user may signal
+        if (args.some((a, i) => a === '-1' && i > 0 && !['-s', '-n'].includes(args[i - 1]))) return true;
         break;
-      case 'systemctl':
-        if (args.some(a => /^(stop|restart|disable|mask|kill|poweroff|reboot|halt|isolate)$/.test(a))) return true;
+      case 'pkill': case 'killall': {
+        const targets: string[] = [];
+        for (let i = 0; i < args.length; i++) {
+          if (PKILL_VALUE.has(args[i])) { i++; continue; }
+          if (!args[i].startsWith('-')) targets.push(args[i]);
+        }
+        const picks = args.some(a => ['-P', '-g', '-G', '-s', '-t', '-F'].includes(a)); // by parent, group, session...
+        if (!targets.length && !picks) return true; // everything a user runs, or every process
+        if (targets.some(t => BROAD.has(t) || BROAD.has(basename(t)))) return true;
         break;
+      }
+      case 'systemctl': {
+        const verb = paths.find(a => SYSTEMCTL_WHOLE.test(a) || SYSTEMCTL_CHANGE.test(a)) ?? '';
+        if (SYSTEMCTL_WHOLE.test(verb)) return true;
+        if (verb && paths.slice(paths.indexOf(verb) + 1).some(u => SYSTEMCTL_VITAL.test(u))) return true;
+        break;
+      }
       case 'git': {
         const sub = args.find((a, i) => !a.startsWith('-') && !['-C', '-c', '--git-dir', '--work-tree'].includes(args[i - 1] ?? ''));
         const rest = sub ? args.slice(args.indexOf(sub) + 1) : [];
@@ -224,7 +482,6 @@ export function riskyCommand(line: string, dir: string, here = dir): boolean {
           || rest.some(a => /^\+|^:/.test(a)))) return true;
         if (sub === 'reset' && rest.includes('--hard')) return true;
         if (sub === 'clean' && hasFlag(rest, 'f', ['--force'])) return true;
-        if (sub === 'branch' && (rest.includes('-D') || (hasFlag(rest, 'd', ['--delete']) && hasFlag(rest, 'f', ['--force'])))) return true;
         break;
       }
     }
