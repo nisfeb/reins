@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
-import { AntigravityDriver, agyAutoAllows, parseAgyUsage, riskyCommand, sensitivePath, type Run } from '../src/drivers/antigravity.js';
+import { AntigravityDriver, agyAutoAllows, agyWaitNote, parseAgyUsage, riskyCommand, sensitivePath, type Run } from '../src/drivers/antigravity.js';
 import { findBin } from '../src/config.js';
 import { waitFor } from './wait.js';
 
@@ -52,6 +52,27 @@ test('tool calls show with their input and result, in order with the text', asyn
       { text: 'done' },
     ]);
   } finally { s.kill(); }
+});
+
+test('text before a quiet wait is sent without waiting for the next call', async () => {
+  const { s, ev } = start();
+  try {
+    s.send('wait');
+    await waitFor(() => outs(ev).some(x => x.text === 'Waiting for the boot.'), 5_000, 'the settled text');
+    assert.equal(turns(ev), 0, 'the turn is still running');
+    const o = outs(ev);
+    const i = o.findIndex(x => x.tool?.name === 'Run schedule');
+    assert.deepEqual(o[i - 1], { text: 'booting' });
+    assert.match(o[i + 1]?.note ?? '', /^waiting on a 4 min timer, until \d+:\d\d$/);
+  } finally { s.kill(); }
+});
+
+test('the wait note names a timer only', () => {
+  const at = new Date(2026, 11, 8, 11, 11, 35).getTime();
+  assert.equal(agyWaitNote({ title: 'Run schedule', rawInput: { DurationSeconds: 240 } }, at), 'waiting on a 4 min timer, until 11:15');
+  assert.equal(agyWaitNote({ title: 'Run schedule', rawInput: { DurationSeconds: 20 } }, at), 'waiting on a 20 s timer, until 11:11');
+  assert.equal(agyWaitNote({ title: 'Run make', rawInput: { DurationSeconds: 20 } }, at), null);
+  assert.equal(agyWaitNote({ title: 'Run schedule', rawInput: {} }, at), null);
 });
 
 test('interrupt cancels the turn and keeps the session', async () => {

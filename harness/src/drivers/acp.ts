@@ -1,7 +1,8 @@
 // An agent that speaks the Agent Client Protocol (newline-delimited
 // JSON-RPC 2.0 over stdio), run as a child: Hermes (`hermes acp`) and
 // Google Antigravity (`agy acp`). Message chunks are coalesced into one
-// output per stretch of text. A plain session (Hermes) shows a tool call as
+// output per stretch of text, sent once the stretch ends or the agent goes
+// quiet. A plain session (Hermes) shows a tool call as
 // its title only. A rich one (Antigravity) shows each tool call with its
 // input and result, its mode, its commands and its title, and can be
 // interrupted, switched between modes and given a model.
@@ -13,6 +14,10 @@ import { ALWAYS_OFFER, allowedEnv, splitAlways, type DriverSession } from '../dr
 
 // how long output must settle before a request still waiting is shown again
 const REASK_MS = 1500;
+// how long text must settle before it is sent with no tool call after it:
+// an agent waiting on a timer or a background command says so, then goes
+// quiet for minutes, and held text left the session looking stuck
+const SETTLE_MS = 1000;
 import type { Image } from '../envelope.js';
 
 export interface Spend { check(): string | null; refresh(): Promise<void> }
@@ -41,6 +46,8 @@ export interface AcpOptions {
    * auto as the agent's accept-edits, so its commands come to autoAllow.
    */
   modeAs?: Record<string, string>;
+  /** A note to show for a tool call that waits (a timer), or null. */
+  waitNote?: (update: any, now: number) => string | null;
 }
 
 // reins's permission modes and the ACP mode ids that mean the same
@@ -68,6 +75,7 @@ export class AcpSession implements DriverSession {
   // call: the tool call it asks about; shown: the request as the ship saw it
   protected perms = new Map<string, { id: number; options: any[]; call?: string; shown: { reqId: string; tool: string; input: string } }>();
   private reask: NodeJS.Timeout | null = null;
+  private settle: NodeJS.Timeout | null = null;
   // the session's mode, as reins names it; null until known
   protected modeNow: string | null = null;
   // the reins mode last set, which an aliased agent mode reports as
@@ -247,7 +255,13 @@ export class AcpSession implements DriverSession {
 
   private onUpdate(u: any) {
     const kind = u?.sessionUpdate;
-    if (kind === 'agent_message_chunk' && u.content?.type === 'text') { this.chunk += u.content.text; return; }
+    if (kind === 'agent_message_chunk' && u.content?.type === 'text') {
+      this.chunk += u.content.text;
+      if (this.settle) clearTimeout(this.settle);
+      this.settle = setTimeout(() => { this.settle = null; if (!this.finished) this.flush(); }, SETTLE_MS);
+      this.settle.unref?.();
+      return;
+    }
     if (kind === 'usage_update' && typeof u.cost?.amount === 'number' && (u.cost.currency ?? 'USD') === 'USD') { this.cost = u.cost.amount; return; }
     if (!this.o.rich) {
       if (kind === 'tool_call') this.out({ toolUse: { name: String(u.title ?? 'tool'), input: '' } });
@@ -260,6 +274,8 @@ export class AcpSession implements DriverSession {
         const name = String(u.title ?? u.kind ?? 'tool');
         this.tools.set(id, name);
         this.out({ tool: { id, name, input: u.rawInput !== undefined && typeof u.rawInput === 'object' ? u.rawInput : {} } });
+        const wait = this.o.waitNote?.(u, Date.now());
+        if (wait) this.out({ note: wait });
         this.toolEnd(id, u);
         return;
       }
@@ -307,6 +323,7 @@ export class AcpSession implements DriverSession {
   }
 
   private flush() {
+    if (this.settle) { clearTimeout(this.settle); this.settle = null; }
     if (this.chunk) this.say(this.chunk);
     this.chunk = '';
   }

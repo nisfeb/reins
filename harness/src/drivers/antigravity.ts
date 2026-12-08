@@ -489,6 +489,20 @@ function risky(line: string, s: Scene): boolean {
   return false;
 }
 
+/**
+ * agy's schedule tool, a timer it sets while a background command runs: the
+ * call stays open until it fires, and the session says nothing meanwhile.
+ * The note says how long, and until when on this machine's clock.
+ */
+export function agyWaitNote(u: any, now: number): string | null {
+  const secs = Number(u?.rawInput?.DurationSeconds);
+  if (!/schedule/i.test(String(u?.title ?? '')) || !Number.isFinite(secs) || secs <= 0) return null;
+  const long = secs < 90 ? `${Math.round(secs)} s` : `${Math.round(secs / 60)} min`;
+  const at = new Date(now + secs * 1000);
+  const hm = `${at.getHours()}:${String(at.getMinutes()).padStart(2, '0')}`;
+  return `waiting on a ${long} timer, until ${hm}`;
+}
+
 export class AntigravityDriver implements Driver {
   readonly type = ANTIGRAVITY_AGENT;
   /** Called when what the meta says changed, so the inventory goes out again. */
@@ -550,6 +564,7 @@ export class AntigravityDriver implements Driver {
       signIn: 'Antigravity is not signed in on this machine: run `agy acp --login` there once',
       autoAllow: agyAutoAllows,
       modeAs: { auto: 'accept-edits' },
+      waitNote: agyWaitNote,
     }, cwd, opts);
     s.events.on('status', (e: { detail?: string }) => { if (/^turn /.test(e?.detail ?? '')) this.refreshSoon(); });
     return s;

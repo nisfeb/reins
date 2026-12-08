@@ -42,6 +42,13 @@ rl.on('line', async line => {
     const update = u => out({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 's1', update: u } });
     if (rich && text === 'calls') { chunk(calls.join(', ')); return out({ jsonrpc: '2.0', id: m.id, result: { stopReason: 'end_turn' } }); }
     if (rich && text === 'hold') { held = m.id; chunk('holding'); return; }
+    // like agy waiting on a background command: a timer, a word, then quiet
+    if (rich && text === 'wait') {
+      chunk('booting');
+      update({ sessionUpdate: 'tool_call', toolCallId: 'w1', title: 'Run schedule', kind: 'other', status: 'in_progress', rawInput: { DurationSeconds: 240, Prompt: 'check' } });
+      chunk('Waiting for the '); chunk('boot.');
+      held = m.id; return;
+    }
     if (rich && text === 'tools') {
       update({ sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'plan', description: 'make a plan' }] });
       chunk('reading');
