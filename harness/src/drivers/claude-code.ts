@@ -776,6 +776,7 @@ class ClaudeCodeSession implements DriverSession {
   }
 
   tasks(): Running[] { return this.subagents.running(); }
+  asking(): boolean { return this.pendingPerms.size > 0; }
 
   // Checkpoints. Every message handed to the SDK has a uuid of ours; when
   // the CLI says the message back it has taken it, and the files as they

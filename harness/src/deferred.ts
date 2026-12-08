@@ -59,6 +59,7 @@ export class DeferredSession implements DriverSession {
     return this.real?.ask ? this.real.ask(system, prompt) : Promise.reject(new Error(this.real ? 'this agent cannot reach the judge model' : 'the session has not started'));
   }
   tasks(): Running[] { return this.real?.tasks?.() ?? []; }
+  asking(): boolean { return this.real?.asking?.() ?? false; }
   checkpointDirs(): string[] { return this.real?.checkpointDirs?.() ?? []; }
   kill(): void {
     if (this.real) this.real.kill();

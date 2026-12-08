@@ -318,3 +318,21 @@ test('a silent turn stays working while the session runs a background task, and 
   assert.deepEqual(turns(ship, '0v1'), ['working', 'unknown']);
   await harness.stop(); await ship.close();
 });
+
+test('a silent turn stays working while a permission request waits on the user', async () => {
+  const ship = new FakeShip(); await ship.listen();
+  let asking = true;
+  const echo = new EchoDriver();
+  const start = echo.start.bind(echo);
+  echo.start = (...a: Parameters<typeof start>) => Object.assign(start(...a), { asking: () => asking });
+  const harness = new Harness(ship.sockPath, [echo], { reconnectMs: 50, turnQuietMs: 100 } as any);
+  await harness.start(); await sleep(100);
+  ship.sendReq('r1', { action: 'start', sid: sid('0v1'), agentId: 'echo', cwd: '/tmp', opts: '{}' });
+  ship.sendReq('r2', { action: 'send', sid: sid('0v1'), text: 'permit me', images: [] });
+  await sleep(450);
+  assert.deepEqual(turns(ship, '0v1'), ['working']);
+  asking = false;
+  await sleep(300);
+  assert.deepEqual(turns(ship, '0v1'), ['working', 'unknown']);
+  await harness.stop(); await ship.close();
+});

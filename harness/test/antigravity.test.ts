@@ -70,6 +70,24 @@ test('interrupt cancels the turn and keeps the session', async () => {
   } finally { s.kill(); }
 });
 
+test('a message sent while a permission waits declines it and goes next, never stuck in the queue', async () => {
+  const { s, ev } = start();
+  try {
+    s.send('permit');
+    await waitFor(() => ev.some(([k]) => k === 'permission-request'), 10_000, 'asked');
+    s.send('next');
+    await waitFor(() => outs(ev).some(x => x.text === 'hello next'), 10_000, 'the message ran');
+    const o = outs(ev);
+    assert.ok(o.some(x => x.text?.includes('perm no')), 'declined');
+    assert.ok(o.some(x => x.note === 'declined the waiting permission request: your message goes next'));
+    assert.ok(!o.some(x => x.note === 'queued: sent when the running turn ends'));
+    s.send('hold');
+    await new Promise(r => setTimeout(r, 200));
+    s.send('after');
+    await waitFor(() => outs(ev).some(x => x.note === 'queued: sent when the running turn ends'), 10_000, 'a plain busy turn still queues');
+  } finally { s.kill(); }
+});
+
 test('a mode switch maps reins modes to the agent\'s, and refuses one it lacks', async () => {
   const { s, ev } = start();
   try {

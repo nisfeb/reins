@@ -1000,6 +1000,9 @@ export class Harness {
       // quiet, not a sign it hung: a long build or a wait on CI says
       // nothing for an hour. It stays working, and is asked again later
       if (this.sessions.get(key)?.session.tasks?.().length) return this.stir(key);
+      // nor is a wait on the user's answer to a permission request: marked
+      // unknown, the ship would send its queue into a turn that cannot move
+      if (this.sessions.get(key)?.session.asking?.()) return this.stir(key);
       console.error(`[harness] ${key}: a turn silent for ${Math.round(this.quietMs / 1000)} s, marked unknown`);
       this.mark(key, 'unknown');
     }, this.quietMs);

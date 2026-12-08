@@ -39,6 +39,8 @@ export interface DriverSession {
   overrideCap?(): void;
   // its subagents and background tasks still running; absent when the agent has none
   tasks?(): Running[];
+  // a permission request it has put to the user and is waiting on
+  asking?(): boolean;
   // restore the files its tools changed to their state before the user
   // message [id] (a checkpoint's id), or with confirm false only say what
   // that would change; absent when the agent keeps no checkpoints

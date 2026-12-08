@@ -280,12 +280,22 @@ export class AcpSession implements DriverSession {
     this.chunk = '';
   }
 
+  asking(): boolean { return this.perms.size > 0; }
+
   send(text: string, images: Image[] = []): void {
     if (this.dead) return;
     const imageBlocks = images.map(i => ({ type: 'image', mimeType: i.mime, data: i.data }));
     const body = !this.firstSent && this.preamble ? `${this.preamble}\n\n${text}` : text;
     this.firstSent = true;
-    if (this.turns++ > 0) this.out({ note: 'queued: sent when the running turn ends' });
+    // a turn waiting on a permission answer only ends once it is answered, so
+    // a message sent meanwhile would queue behind it for good. Sending is the
+    // answer: the request is declined (the agent then ends that turn), and
+    // the message goes next
+    if (this.perms.size) {
+      for (const [reqId] of [...this.perms]) this.answerPermission(reqId, 'deny');
+      this.out({ note: 'declined the waiting permission request: your message goes next' });
+    } else if (this.turns > 0) this.out({ note: 'queued: sent when the running turn ends' });
+    this.turns++;
     this.turn = this.turn.then(() => this.prompt(body, imageBlocks)).finally(() => { this.turns--; });
   }
 
