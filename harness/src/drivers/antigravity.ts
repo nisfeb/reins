@@ -565,6 +565,8 @@ export class AntigravityDriver implements Driver {
       autoAllow: agyAutoAllows,
       modeAs: { auto: 'accept-edits' },
       waitNote: agyWaitNote,
+      // agy ends a running prompt when a new one comes (captured, 1.5.25)
+      overlaps: true,
     }, cwd, opts);
     s.events.on('status', (e: { detail?: string }) => { if (/^turn /.test(e?.detail ?? '')) this.refreshSoon(); });
     return s;

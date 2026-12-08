@@ -8,6 +8,8 @@ let costTurns = 0;
 const rich = process.env.FAKE_RICH === '1';
 const calls = [];
 let held = null;
+// calls still running (a background command), carried into the next prompt
+const open = new Set();
 const waiting = new Map();
 const rl = createInterface({ input: process.stdin });
 rl.on('line', async line => {
@@ -27,12 +29,16 @@ rl.on('line', async line => {
   if (m.method === 'session/set_config_option') { calls.push(`${m.params.configId} ${m.params.value}`); return out({ jsonrpc: '2.0', id: m.id, result: {} }); }
   if (m.method === 'session/cancel') {
     if (!rich) process.exit(0);
+    for (const id of open) out({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 's1', update: { sessionUpdate: 'tool_call_update', toolCallId: id, status: 'failed' } } });
+    open.clear();
     if (held) { out({ jsonrpc: '2.0', id: held, result: { stopReason: 'cancelled' } }); held = null; }
     return;
   }
   if (m.method === 'session/prompt') {
     // like agy: no second prompt while one waits on a permission answer
     if (waiting.size) return out({ jsonrpc: '2.0', id: m.id, error: { code: -32603, message: 'the running prompt is waiting for a permission or question answer' } });
+    // like agy: a new prompt ends the one running; its open calls go on
+    if (rich && held) { out({ jsonrpc: '2.0', id: held, result: { stopReason: 'end_turn' } }); held = null; }
     const first = m.params.prompt[0];
     const text = first.type === 'text' ? first.text : `first=${first.type}`;
     const chunk = t => out({ jsonrpc: '2.0', method: 'session/update',
@@ -46,6 +52,7 @@ rl.on('line', async line => {
     if (rich && text === 'wait') {
       chunk('booting');
       update({ sessionUpdate: 'tool_call', toolCallId: 'w1', title: 'Run schedule', kind: 'other', status: 'in_progress', rawInput: { DurationSeconds: 240, Prompt: 'check' } });
+      open.add('w1');
       chunk('Waiting for the '); chunk('boot.');
       held = m.id; return;
     }
@@ -62,6 +69,8 @@ rl.on('line', async line => {
       return out({ jsonrpc: '2.0', id: m.id, result: { stopReason: 'end_turn' } });
     }
     chunk('hel'); chunk(`lo ${text}${imgs}`);
+    // a call still open keeps this prompt running too, as in agy
+    if (rich && open.size) { held = m.id; return; }
     if (text.includes('showenv')) chunk(` env ${process.env.FLEET_WHO}/${process.env.REINS_EVIL}`);
     if (process.env.FAKE_EXIT === '1') process.exit(3);
     if (text.includes('permit')) {

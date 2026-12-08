@@ -118,7 +118,27 @@ test('a message sent while a permission waits declines it and goes next, never s
     s.send('hold');
     await new Promise(r => setTimeout(r, 200));
     s.send('after');
-    await waitFor(() => outs(ev).some(x => x.note === 'queued: sent when the running turn ends'), 10_000, 'a plain busy turn still queues');
+    await waitFor(() => outs(ev).some(x => x.text === 'hello after'), 10_000, 'a plain busy turn takes the message at once');
+    assert.ok(!outs(ev).some(x => x.note === 'queued: sent when the running turn ends'));
+  } finally { s.kill(); }
+});
+
+test('a message reaches agy at once while a call holds the turn open, which the call outlives', async () => {
+  const { s, ev } = start();
+  try {
+    s.send('wait');
+    await waitFor(() => outs(ev).some(x => x.tool?.name === 'Run schedule'), 5_000, 'the hung call');
+    s.send('status');
+    await waitFor(() => outs(ev).some(x => x.text === 'hello status'), 5_000, 'answered, not queued');
+    assert.ok(!outs(ev).some(x => x.note === 'queued: sent when the running turn ends'));
+    await waitFor(() => turns(ev) >= 1, 5_000, 'the waiting turn ended');
+    assert.deepEqual(s.tasks!().map(t => t.description), ['Run schedule'], 'the open call carries into the new turn');
+    s.interrupt!();
+    await waitFor(() => turns(ev) >= 2, 5_000, 'stopped');
+    assert.deepEqual(s.tasks!(), []);
+    s.send('again');
+    await waitFor(() => turns(ev) >= 3, 5_000, 'a fresh turn ends');
+    assert.ok(outs(ev).some(x => x.text === 'hello again'));
   } finally { s.kill(); }
 });
 

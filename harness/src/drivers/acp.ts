@@ -49,6 +49,12 @@ export interface AcpOptions {
   modeAs?: Record<string, string>;
   /** A note to show for a tool call that waits (a timer), or null. */
   waitNote?: (update: any, now: number) => string | null;
+  /**
+   * The agent takes a prompt while another runs: it ends the running one
+   * and goes on with the new, its calls still open (agy does). A message
+   * is then sent at once, never queued behind a turn that may not end.
+   */
+  overlaps?: boolean;
 }
 
 // reins's permission modes and the ACP mode ids that mean the same
@@ -91,10 +97,13 @@ export class AcpSession implements DriverSession {
   private chunk = '';
   private preamble = '';
   private firstSent = false;
-  // the running turn: a prompt sent during it waits for its end, as agents
-  // such as agy refuse a second session/prompt while one runs
+  // the running turn: a prompt sent during it waits for its end, as some
+  // agents refuse a second session/prompt while one runs (agy refuses only
+  // while a permission waits: see overlaps)
   private turn: Promise<void> = Promise.resolve();
   private turns = 0;
+  // prompts queued behind the running turn, not yet sent: none is overtaken
+  private queued = 0;
   private dead = false;
   private finished = false;
   protected interrupted = false;
@@ -231,7 +240,9 @@ export class AcpSession implements DriverSession {
   private onLine(line: string) {
     let m: any;
     try { m = JSON.parse(line); } catch { return; }
-    if (m.id !== undefined && !m.method) { this.pending.get(m.id)?.(m); this.pending.delete(m.id); return; }
+    // a reply (a prompt's end above all) closes the text so far: the next
+    // turn's words, arriving before the reply is handled, are not run into it
+    if (m.id !== undefined && !m.method) { this.flush(); this.pending.get(m.id)?.(m); this.pending.delete(m.id); return; }
     if (m.method === 'session/update') return this.onUpdate(m.params?.update);
     if (m.method === 'session/request_permission') {
       this.flush();
@@ -355,28 +366,52 @@ export class AcpSession implements DriverSession {
     // a message sent meanwhile would queue behind it for good. Sending is the
     // answer: the request is declined (the agent then ends that turn), and
     // the message goes next
-    if (this.perms.size) {
+    const declined = this.perms.size > 0;
+    if (declined) {
       for (const [reqId] of [...this.perms]) this.answerPermission(reqId, 'deny');
       this.out({ note: 'declined the waiting permission request: your message goes next' });
-    } else if (this.turns > 0) this.out({ note: 'queued: sent when the running turn ends' });
+    }
+    // An agent that overlaps takes the message now, even mid-turn: queued,
+    // it waited on a turn held open by a call that never returned (an ssh
+    // left polling), and the session was deaf until someone killed it
+    const now = this.o.overlaps === true && !declined && this.turns > 0 && this.queued === 0;
+    if (this.turns > 0 && !declined && !now) this.out({ note: 'queued: sent when the running turn ends' });
     this.turns++;
-    this.turn = this.turn.then(() => this.prompt(body, imageBlocks)).finally(() => { this.turns--; });
+    const done = () => { this.turns--; };
+    if (!now) {
+      this.queued++;
+      this.turn = this.turn.then(() => { this.queued--; return this.prompt(body, imageBlocks); }).finally(done);
+      return;
+    }
+    // refused after all: it goes behind the running turn, as before
+    const behind = this.turn;
+    const sent = this.prompt(body, imageBlocks, () => {
+      this.queued++;
+      return behind.then(() => { this.queued--; return this.prompt(body, imageBlocks); });
+    }).finally(done);
+    this.turn = Promise.all([behind, sent]).then(() => {});
   }
 
-  private prompt(body: string, imageBlocks: unknown[]): Promise<void> {
+  private prompt(body: string, imageBlocks: unknown[], refused?: () => Promise<void>): Promise<void> {
     if (this.dead) return Promise.resolve();
+    // the turn's calls end with it, unless another prompt runs on: an
+    // overlapping agent carries the open calls into the new turn
+    const ended = () => { if (!this.o.overlaps || this.turns <= 1) this.endTools(); };
     return this.sessionId
       .then(sessionId => this.rpc('session/prompt', { sessionId, prompt: [...(body ? [{ type: 'text', text: body }] : []), ...imageBlocks] }))
       .then(r => {
-        this.endTools();
+        ended();
         if (this.finished) return;
-        this.flush();
+        // the text was flushed as the reply came (onLine): flushed here, a
+        // microtask on, it would cut the next turn's first words
         this.emitUsage(r?.usage);
         if (r?.stopReason === 'cancelled' && this.interrupted) this.out({ note: 'stopped by you' });
         this.interrupted = false;
         this.events.emit('status', { status: 'running', detail: r?.stopReason === 'end_turn' ? 'turn done' : `turn ended: ${r?.stopReason}` });
         void this.o.spend?.refresh();
-      }, e => { this.endTools(); if (this.finished) return; this.flush(); this.events.emit('status', { status: 'running', detail: `turn failed: ${e?.message ?? e}` }); });
+      }, e => {
+        if (refused && !this.finished && !this.dead) return refused();
+        ended(); if (this.finished) return; this.events.emit('status', { status: 'running', detail: `turn failed: ${e?.message ?? e}` }); });
   }
 
   // ACP's (unstable) prompt result usage; cost only when the agent reported one
