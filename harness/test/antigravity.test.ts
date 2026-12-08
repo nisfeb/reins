@@ -245,7 +245,8 @@ test('risky commands: what auto still brings to the user', () => {
     'git push --force', 'git push -f origin main', 'git push --force-with-lease', 'git push origin +main',
     'git push origin --delete old', 'git push origin :old', 'git -C sub push -f',
     'git reset --hard HEAD~1', 'git clean -fdx', 'git branch -D topic', 'git branch -d -f topic',
-    'sudo true', 'sudo -u x ls', 'su -c id', 'doas ls', 'env FOO=1 sudo ls', 'cd x && sudo make install',
+    'sudo rm -rf /etc', 'sudo -u root rm -rf /', 'su -c "rm -rf /"', 'doas reboot', 'env FOO=1 sudo dd if=x of=/dev/sda',
+    'sudo -E env X=1 git push -f', 'pkexec --user root killall x', 'sudo bash -c "rm -rf /"',
     'rm -rf /', 'rm -rf ~', 'rm -rf ~/stuff', 'rm -rf $HOME', 'rm -r /tmp/x', 'rm -rf ../other', 'rm -rf .',
     'rm -rf "$DIR"', 'cd /tmp && rm -rf build', 'rm -Rf /etc/x',
     'dd if=/dev/zero of=/dev/sda', 'mkfs.ext4 /dev/sdb1', 'shutdown now', 'reboot', 'poweroff',
@@ -253,7 +254,7 @@ test('risky commands: what auto still brings to the user', () => {
     'chmod -R 777 /etc', 'chown -R me /usr', 'chmod -R 755 ~',
     'systemctl stop nginx', 'systemctl --user restart reins', 'sudo systemctl disable x',
     'pkill node', 'killall node', 'kill -9 123', 'kill -s KILL 123',
-    'bash -c "sudo ls"', "sh -c 'git push -f'", 'echo ok; reboot', 'ls $(sudo id)',
+    "sh -c 'git push -f'", 'echo ok; reboot', 'ls $(sudo reboot)',
   ];
   const safe = [
     'npm test', 'git push', 'git push origin main', 'git push -u origin topic', 'git status', 'git reset --soft HEAD~1',
@@ -263,6 +264,10 @@ test('risky commands: what auto still brings to the user', () => {
     'curl -fsSL https://x/a.json -o a.json', 'curl x | jq .', 'kill 123', 'kill -TERM 123',
     'systemctl status nginx', 'systemctl --user list-units', 'echo sudo is a word', 'grep -r reboot src',
     'ls | head', 'python3 -m pytest -q', 'bash -c "npm test"', 'git add . && git commit -m wip',
+    'sudo true', 'sudo -u x ls', 'su -c id', 'su - root', 'doas ls', 'env FOO=1 sudo ls', 'cd x && sudo make install',
+    'bash -c "sudo ls"', 'ls $(sudo id)', 'sudo journalctl -u x -n 50', 'sudo docker logs --tail 30 x',
+    'sudo bash -c "set -a && source /etc/x/env && set +a && cd /opt/x && bun run admin status"',
+    "ssh -i ~/.ssh/k host '\nsudo sqlite3 /data/host.sqlite \"SELECT 1\"\nsudo ls -la /data/piers\n'",
   ];
   for (const c of risky) assert.equal(riskyCommand(c, dir), true, `risky: ${c}`);
   for (const c of safe) assert.equal(riskyCommand(c, dir), false, `safe: ${c}`);

@@ -118,11 +118,31 @@ export function sensitivePath(path: string, dir = process.cwd()): boolean {
 }
 
 // commands that end or take over the machine, whatever their arguments
-const RISKY_ANYHOW = new Set(['sudo', 'su', 'doas', 'pkexec', 'dd', 'shutdown', 'reboot', 'poweroff', 'halt',
+const RISKY_ANYHOW = new Set(['dd', 'shutdown', 'reboot', 'poweroff', 'halt',
   'pkill', 'killall', 'mkfs']);
 // words that run the next word as the command
 const PREFIXES = new Set(['env', 'exec', 'nohup', 'time', 'command', 'builtin', 'nice', 'stdbuf', 'timeout']);
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'fish']);
+// words that run the rest as another user, and their flags that take a value
+const ELEVATE: Record<string, Set<string>> = {
+  sudo: new Set(['-u', '-g', '-C', '-D', '-h', '-p', '-r', '-t', '-U', '-T', '-R']),
+  doas: new Set(['-u', '-C']),
+  pkexec: new Set(['--user']),
+};
+
+// a command line's words past sudo, doas or pkexec and their flags
+function pastElevate(w: string[]): string[] {
+  while (w.length && ELEVATE[basename(w[0])]) {
+    const takes = ELEVATE[basename(w[0])];
+    let i = 1;
+    while (i < w.length && w[i].startsWith('-')) {
+      if (w[i] === '--') { i++; break; }
+      i += takes.has(w[i]) ? 2 : 1;
+    }
+    w = w.slice(i);
+  }
+  return w;
+}
 
 // a word with its quotes gone and ~ or $HOME at its start made the home directory
 function unquote(w: string): string {
@@ -151,11 +171,11 @@ function outside(path: string, here: string, dir: string): boolean {
 
 /**
  * Whether a shell command line is one auto still brings to the user: a
- * force push or a git command that throws work away; sudo, su or doas;
- * a recursive rm, chmod or chown reaching outside the project (or at it,
+ * force push or a git command that throws work away; a recursive rm, chmod or chown reaching outside the project (or at it,
  * home or /); dd, mkfs, shutdown, reboot; a download piped to a shell;
- * stopping a system service; killing by name or with -9. [dir] is where
- * the command runs, followed through any cd in the line.
+ * stopping a system service; killing by name or with -9. sudo, su, doas
+ * and pkexec are not risky themselves: the command they run is checked.
+ * [dir] is where the command runs, followed through any cd in the line.
  */
 export function riskyCommand(line: string, dir: string, here = dir): boolean {
   const root = resolve(dir);
@@ -163,11 +183,20 @@ export function riskyCommand(line: string, dir: string, here = dir): boolean {
   here = resolve(here);
   for (const seg of line.split(/\|\||&&|[;|&\n]|\$\(|`|\(|\)/)) {
     let w = words(seg).filter(x => !/^\w+=/.test(x));
-    while (w.length && PREFIXES.has(w[0])) w = w.slice(1).filter((x, i) => i > 0 || !/^-/.test(x));
+    for (let n = -1; n !== w.length;) {
+      n = w.length;
+      while (w.length && PREFIXES.has(w[0])) w = w.slice(1).filter((x, i) => i > 0 || !/^-/.test(x));
+      w = pastElevate(w).filter((x, i) => i > 0 || !/^\w+=/.test(x));
+    }
     if (!w.length) continue;
     const cmd = basename(unquote(w[0]));
     const args = w.slice(1).map(unquote);
     if (RISKY_ANYHOW.has(cmd) || cmd.startsWith('mkfs.')) return true;
+    if (cmd === 'su') { // su runs a shell, or the line after -c
+      const c = args.indexOf('-c');
+      if (c >= 0 && args[c + 1] !== undefined && riskyCommand(args[c + 1], root, here)) return true;
+      continue;
+    }
     if (SHELLS.has(cmd)) {
       const c = args.indexOf('-c');
       if (c >= 0 && args[c + 1] !== undefined && riskyCommand(args[c + 1], root, here)) return true;
