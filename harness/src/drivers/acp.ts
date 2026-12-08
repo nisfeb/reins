@@ -11,6 +11,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { createInterface } from 'node:readline';
 import { ALWAYS_OFFER, allowedEnv, splitAlways, type DriverSession } from '../driver.js';
+import type { Running } from '../subagents.js';
 
 // how long output must settle before a request still waiting is shown again
 const REASK_MS = 1500;
@@ -103,7 +104,9 @@ export class AcpSession implements DriverSession {
   // what session/new offered: modes, and the selectable options (model among them)
   private modes: string[] = [];
   private options: any[] = [];
+  // the turn's tool calls not yet over: name, and when each began
   private tools = new Map<string, string>();
+  private toolSince = new Map<string, number>();
 
   constructor(private o: AcpOptions, cwd: string, opts: string) {
     let given: Record<string, unknown> = {};
@@ -273,6 +276,7 @@ export class AcpSession implements DriverSession {
         const id = String(u.toolCallId ?? `t${this.tools.size + 1}`);
         const name = String(u.title ?? u.kind ?? 'tool');
         this.tools.set(id, name);
+        this.toolSince.set(id, Date.now());
         this.out({ tool: { id, name, input: u.rawInput !== undefined && typeof u.rawInput === 'object' ? u.rawInput : {} } });
         const wait = this.o.waitNote?.(u, Date.now());
         if (wait) this.out({ note: wait });
@@ -305,6 +309,7 @@ export class AcpSession implements DriverSession {
   private toolEnd(id: string, u: any) {
     if (u.status !== 'completed' && u.status !== 'failed') return;
     this.tools.delete(id);
+    this.toolSince.delete(id);
     // a call that ran is past its request: closed, never shown again
     for (const [reqId, p] of [...this.perms]) {
       if (p.call !== id) continue;
@@ -330,6 +335,17 @@ export class AcpSession implements DriverSession {
 
   asking(): boolean { return this.perms.size > 0; }
 
+  // the turn's tool calls still running: a background command or a timer
+  // the agent waits on, quiet for as long as it takes (agy's CI watch said
+  // nothing for 15 minutes), is work, not a hung turn
+  tasks(): Running[] {
+    if (this.turns === 0) return [];
+    return [...this.tools].map(([id, name]) => ({ type: 'tool', description: name, startedAt: this.toolSince.get(id) ?? Date.now() }));
+  }
+
+  // a turn's end leaves no call running: one never closed is moot
+  private endTools() { this.tools.clear(); this.toolSince.clear(); }
+
   send(text: string, images: Image[] = []): void {
     if (this.dead) return;
     const imageBlocks = images.map(i => ({ type: 'image', mimeType: i.mime, data: i.data }));
@@ -352,6 +368,7 @@ export class AcpSession implements DriverSession {
     return this.sessionId
       .then(sessionId => this.rpc('session/prompt', { sessionId, prompt: [...(body ? [{ type: 'text', text: body }] : []), ...imageBlocks] }))
       .then(r => {
+        this.endTools();
         if (this.finished) return;
         this.flush();
         this.emitUsage(r?.usage);
@@ -359,7 +376,7 @@ export class AcpSession implements DriverSession {
         this.interrupted = false;
         this.events.emit('status', { status: 'running', detail: r?.stopReason === 'end_turn' ? 'turn done' : `turn ended: ${r?.stopReason}` });
         void this.o.spend?.refresh();
-      }, e => { if (this.finished) return; this.flush(); this.events.emit('status', { status: 'running', detail: `turn failed: ${e?.message ?? e}` }); });
+      }, e => { this.endTools(); if (this.finished) return; this.flush(); this.events.emit('status', { status: 'running', detail: `turn failed: ${e?.message ?? e}` }); });
   }
 
   // ACP's (unstable) prompt result usage; cost only when the agent reported one

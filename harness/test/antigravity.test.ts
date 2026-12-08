@@ -67,6 +67,19 @@ test('text before a quiet wait is sent without waiting for the next call', async
   } finally { s.kill(); }
 });
 
+test('a call still running in the turn counts as a task, so a quiet wait is not a hung turn', async () => {
+  const { s, ev } = start();
+  try {
+    assert.deepEqual(s.tasks!(), []);
+    s.send('wait');
+    await waitFor(() => outs(ev).some(x => x.tool?.name === 'Run schedule'), 5_000, 'the timer call');
+    assert.deepEqual(s.tasks!().map(t => t.description), ['Run schedule']);
+    s.interrupt!();
+    await waitFor(() => turns(ev) >= 1, 5_000, 'turn ended');
+    assert.deepEqual(s.tasks!(), [], 'the turn over, nothing runs');
+  } finally { s.kill(); }
+});
+
 test('the wait note names a timer only', () => {
   const at = new Date(2026, 11, 8, 11, 11, 35).getTime();
   assert.equal(agyWaitNote({ title: 'Run schedule', rawInput: { DurationSeconds: 240 } }, at), 'waiting on a 4 min timer, until 11:15');
