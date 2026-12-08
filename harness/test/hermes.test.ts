@@ -162,6 +162,6 @@ test('a plain allow never picks allow_always, even when it is the only allow', a
     s.send('permit always only');
     await waitFor(() => perm(ev), 10_000, 'a permission request');
     s.answerPermission(perm(ev).reqId, 'allow');
-    await waitFor(() => ev.some(([k, e]) => k === 'output' && e.content.includes('perm undefined')), 10_000, 'perm undefined');
+    await waitFor(() => ev.some(([k, e]) => k === 'output' && e.content.includes('perm cancelled')), 10_000, 'perm cancelled');
   } finally { s.kill(); }
 });

@@ -88,6 +88,36 @@ test('a message sent while a permission waits declines it and goes next, never s
   } finally { s.kill(); }
 });
 
+test('a request still waiting is shown again once other output has settled', async () => {
+  const { s, ev } = start();
+  try {
+    s.send('permit chatty');
+    const asks = () => ev.filter(([k]) => k === 'permission-request');
+    await waitFor(() => outs(ev).some(x => x.toolResult?.id === 'c9'), 10_000, 'other output');
+    await waitFor(() => asks().length === 2, 10_000, 'shown again');
+    assert.equal(asks()[1][1].reqId, asks()[0][1].reqId);
+    const last = ev.map(([k]) => k).lastIndexOf('output');
+    assert.ok(ev.findIndex(([k], i) => k === 'permission-request' && i > last) > last, 'the request comes after the output');
+    await new Promise(r => setTimeout(r, 2000));
+    assert.equal(asks().length, 2, 'once, not on a loop');
+    s.answerPermission(asks()[0][1].reqId, 'allow');
+    await waitFor(() => turns(ev) >= 1, 10_000, 'turn done');
+    assert.ok(outs(ev).some(x => x.text?.includes('perm ok')));
+  } finally { s.kill(); }
+});
+
+test('a request whose call ran anyway is closed, not shown again or left waiting', async () => {
+  const { s, ev } = start();
+  try {
+    s.send('permit moot');
+    await waitFor(() => turns(ev) >= 1, 10_000, 'turn done');
+    assert.ok(outs(ev).some(x => x.text?.includes('perm cancelled')));
+    assert.equal(s.asking!(), false);
+    await new Promise(r => setTimeout(r, 2000));
+    assert.equal(ev.filter(([k]) => k === 'permission-request').length, 1);
+  } finally { s.kill(); }
+});
+
 test('a mode switch maps reins modes to the agent\'s, and refuses one it lacks', async () => {
   const { s, ev } = start();
   try {

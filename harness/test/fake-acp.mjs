@@ -71,8 +71,18 @@ rl.on('line', async line => {
         options: [...(text.includes('always') ? [{ optionId: 'ever', name: 'Always', kind: 'allow_always' }] : []),
           ...(text.includes('only') ? [] : [{ optionId: 'ok', name: 'Allow', kind: 'allow_once' }]),
           { optionId: 'no', name: 'Deny', kind: 'reject_once' }] } });
+      // like agy: other calls go on while the request waits
+      if (text.includes('chatty')) {
+        update({ sessionUpdate: 'tool_call', toolCallId: 'c9', title: 'Run ls', kind: 'execute', status: 'in_progress', rawInput: { command: 'ls' } });
+        update({ sessionUpdate: 'tool_call_update', toolCallId: 'c9', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: 'a b' } }] });
+      }
+      // like agy: the asked-about call runs anyway
+      if (text.includes('moot')) {
+        update({ sessionUpdate: 'tool_call', toolCallId: 't1', title: 'rm -rf /tmp/x', kind: 'execute', status: 'in_progress', rawInput: {} });
+        update({ sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'completed', content: [] });
+      }
       const r = await answer;
-      chunk(`perm ${r.outcome.optionId}`);
+      chunk(`perm ${r.outcome.optionId ?? r.outcome.outcome}`);
     }
     if (text.includes('usage')) {
       // ACP (unstable): cumulative session cost on usage_update, tokens on the result

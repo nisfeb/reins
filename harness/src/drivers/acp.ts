@@ -10,6 +10,9 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { createInterface } from 'node:readline';
 import { ALWAYS_OFFER, allowedEnv, splitAlways, type DriverSession } from '../driver.js';
+
+// how long output must settle before a request still waiting is shown again
+const REASK_MS = 1500;
 import type { Image } from '../envelope.js';
 
 export interface Spend { check(): string | null; refresh(): Promise<void> }
@@ -62,7 +65,9 @@ export class AcpSession implements DriverSession {
   private child: ChildProcess | null = null;
   private nextId = 1;
   private pending = new Map<number, (r: any) => void>();
-  protected perms = new Map<string, { id: number; options: any[] }>();
+  // call: the tool call it asks about; shown: the request as the ship saw it
+  protected perms = new Map<string, { id: number; options: any[]; call?: string; shown: { reqId: string; tool: string; input: string } }>();
+  private reask: NodeJS.Timeout | null = null;
   // the session's mode, as reins names it; null until known
   protected modeNow: string | null = null;
   // the reins mode last set, which an aliased agent mode reports as
@@ -180,7 +185,25 @@ export class AcpSession implements DriverSession {
   }
 
   protected write(m: unknown) { this.child?.stdin?.write(JSON.stringify(m) + '\n'); }
-  protected out(o: unknown) { this.events.emit('output', { content: JSON.stringify(o) }); }
+  protected out(o: unknown) {
+    this.events.emit('output', { content: JSON.stringify(o) });
+    if (this.perms.size) this.reaskSoon();
+  }
+
+  // The app takes any output after a request as the request answered and
+  // drops its card. agy goes on with other calls (a background command, a
+  // result) while one waits, so the card went and the turn hung on an
+  // answer no one was asked for. Once its output settles, the newest
+  // request still waiting is shown again.
+  private reaskSoon() {
+    if (this.reask) clearTimeout(this.reask);
+    this.reask = setTimeout(() => {
+      this.reask = null;
+      const last = [...this.perms.values()].pop();
+      if (last && !this.finished) this.events.emit('permission-request', last.shown);
+    }, REASK_MS);
+    this.reask.unref?.();
+  }
   protected say(text: string) { this.out({ text }); }
   private failPending(e: Error) {
     const waiting = [...this.pending.values()];
@@ -210,11 +233,13 @@ export class AcpSession implements DriverSession {
       }
       const always = options.some((o: any) => o?.kind === 'allow_always');
       const reqId = `perm-${++this.permSeq}${always ? ALWAYS_OFFER : ''}`;
-      this.perms.set(reqId, { id: m.id, options });
       const call = m.params?.toolCall ?? {};
       const title = call.title ?? (call.toolCallId ? this.tools.get(call.toolCallId) : undefined);
-      this.events.emit('permission-request', { reqId, tool: String(title ?? 'tool'),
-        input: JSON.stringify(this.o.rich && call.rawInput !== undefined ? call.rawInput : call) });
+      const shown = { reqId, tool: String(title ?? 'tool'),
+        input: JSON.stringify(this.o.rich && call.rawInput !== undefined ? call.rawInput : call) };
+      this.perms.set(reqId, { id: m.id, options, call: typeof call.toolCallId === 'string' ? call.toolCallId : undefined, shown });
+      if (this.reask) { clearTimeout(this.reask); this.reask = null; }
+      this.events.emit('permission-request', shown);
       return;
     }
     if (m.id !== undefined && m.method) this.write({ jsonrpc: '2.0', id: m.id, error: { code: -32601, message: 'not supported' } });
@@ -264,6 +289,12 @@ export class AcpSession implements DriverSession {
   private toolEnd(id: string, u: any) {
     if (u.status !== 'completed' && u.status !== 'failed') return;
     this.tools.delete(id);
+    // a call that ran is past its request: closed, never shown again
+    for (const [reqId, p] of [...this.perms]) {
+      if (p.call !== id) continue;
+      this.perms.delete(reqId);
+      this.write({ jsonrpc: '2.0', id: p.id, result: { outcome: { outcome: 'cancelled' } } });
+    }
     const parts: string[] = [];
     for (const c of Array.isArray(u.content) ? u.content : []) {
       if (c?.type === 'content' && c.content?.type === 'text') parts.push(String(c.content.text));
