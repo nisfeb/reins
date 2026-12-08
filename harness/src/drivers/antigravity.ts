@@ -83,17 +83,38 @@ const run: Run = (bin, args, cwd) => new Promise(resolve => {
  * reins auto runs agy in accept-edits (edits approved, every command
  * asked) and decides here, as Claude's auto mode does: an MCP call, a
  * command, or anything agy escalated only for want of a rule is allowed,
- * except a risky command (see riskyCommand), and except what agy
- * escalated for a reason of its own. Those come to the user, and every
- * other mode asks as before.
+ * except a risky command (see riskyCommand), a sensitive file (see
+ * sensitivePath), and what agy escalated for a reason of its own. A
+ * read or edit outside the workspace counts as for want of a rule.
+ * The rest come to the user, and every other mode asks as before.
  */
 export function agyAutoAllows(call: any, meta: any, mode: string | null, dir = process.cwd()): boolean {
   if (mode !== 'auto') return false;
   if (call?.name === 'call_mcp_tool') return true;
   const review = meta?.antigravity?.autoReview;
+  // a read or an edit outside the workspace: agy grants none by default
+  // (trigger default_grant), so a session in /tmp asked about every file
+  // in the project it worked on. Allowed, except a sensitive path.
+  const path = call?.rawInput?.Path ?? call?.rawInput?.AbsolutePath ?? call?.rawInput?.TargetFile;
+  const named = typeof path === 'string' && path !== '';
+  if (review?.decision === 'escalated' && review?.trigger?.type === 'default_grant') return named && !sensitivePath(path, dir);
   if (review?.decision === 'escalated' && review?.trigger?.type !== 'default_fallback') return false;
   if (call?.name === 'run_command') return !riskyCommand(String(call?.rawInput?.CommandLine ?? ''), dir);
+  if (named && sensitivePath(path, dir)) return false;
   return review?.decision === 'escalated';
+}
+
+// system directories, and the files in home that hold keys or run at login
+const SENSITIVE_ROOTS = ['/etc', '/usr', '/boot', '/bin', '/sbin', '/lib', '/lib64', '/var', '/sys', '/proc', '/root', '/dev'];
+const SENSITIVE_HOME = ['.ssh', '.gnupg', '.aws', '.netrc', '.git-credentials', '.config/systemd', '.config/autostart',
+  '.bashrc', '.bash_profile', '.profile', '.zshrc', '.zprofile', '.zshenv', '.gitconfig', '.local/bin'];
+
+/** A file agy should still ask about in auto: a system directory, or a key or login file in home. */
+export function sensitivePath(path: string, dir = process.cwd()): boolean {
+  const p = resolve(dir, unquote(path));
+  const under = (root: string) => p === root || p.startsWith(root + '/');
+  if (SENSITIVE_ROOTS.some(under)) return true;
+  return SENSITIVE_HOME.some(f => under(resolve(homedir(), f)));
 }
 
 // commands that end or take over the machine, whatever their arguments

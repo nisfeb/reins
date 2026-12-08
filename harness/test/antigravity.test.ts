@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { AntigravityDriver, agyAutoAllows, parseAgyUsage, riskyCommand, type Run } from '../src/drivers/antigravity.js';
+import { homedir } from 'node:os';
+import { AntigravityDriver, agyAutoAllows, parseAgyUsage, riskyCommand, sensitivePath, type Run } from '../src/drivers/antigravity.js';
 import { findBin } from '../src/config.js';
 import { waitFor } from './wait.js';
 
@@ -209,6 +210,33 @@ test('auto allows MCP calls, safe commands and what agy escalated for want of a 
     assert.equal(agyAutoAllows(mcp, fallback, mode, '/p'), false, `${mode} asks`);
     assert.equal(agyAutoAllows(cmd('ls'), fallback, mode, '/p'), false, `${mode} asks`);
   }
+});
+
+// what agy 1.5.25 sends, seen live, for a session in /tmp that reads and
+// edits a project in home: escalated, trigger default_grant
+test('auto allows reads and edits outside the workspace, except sensitive paths', () => {
+  const grant = { antigravity: { autoReview: { decision: 'escalated', mode: 'accept-edits', trigger: { type: 'default_grant', detail: 'write_file(/)' } } } };
+  const home = homedir();
+  const edit = (Path: string) => ({ name: 'edit_file', kind: 'edit', rawInput: { Path, Target: 'a', Replacement: 'b' } });
+  const read = (Path: string) => ({ name: 'read_file', kind: 'read', rawInput: { Path } });
+  const write = (Path: string) => ({ name: 'write_file', kind: 'edit', rawInput: { Path, Content: 'x' } });
+  assert.equal(agyAutoAllows(edit(`${home}/software/proj/src/a.ts`), grant, 'auto', '/tmp'), true);
+  assert.equal(agyAutoAllows(write(`${home}/software/proj/new.ts`), grant, 'auto', '/tmp'), true);
+  assert.equal(agyAutoAllows(read(`${home}/software/proj/README.md`), grant, 'auto', '/tmp'), true);
+  assert.equal(agyAutoAllows(edit('../proj/a.ts'), grant, 'auto', `${home}/x`), true);
+  for (const p of [`${home}/.ssh/authorized_keys`, `${home}/.bashrc`, `${home}/.config/systemd/user/x.service`,
+    '/etc/hosts', '/usr/local/bin/x', `${home}/.local/bin/agy`, '~/.ssh/config']) {
+    assert.equal(agyAutoAllows(edit(p), grant, 'auto', '/tmp'), false, `${p} asks`);
+    assert.equal(sensitivePath(p, '/tmp'), true, p);
+  }
+  // no path to judge: ask
+  assert.equal(agyAutoAllows({ name: 'edit_file', rawInput: {} }, grant, 'auto', '/tmp'), false);
+  // only in auto
+  assert.equal(agyAutoAllows(edit(`${home}/software/proj/a.ts`), grant, 'acceptEdits', '/tmp'), false);
+  // a fallback escalation of a sensitive file asks too
+  const fallback = { antigravity: { autoReview: { decision: 'escalated', trigger: { type: 'default_fallback' } } } };
+  assert.equal(agyAutoAllows(read(`${home}/.ssh/id_ed25519`), fallback, 'auto', '/tmp'), false);
+  assert.equal(agyAutoAllows(read(`${home}/software/proj/a.ts`), fallback, 'auto', '/tmp'), true);
 });
 
 test('risky commands: what auto still brings to the user', () => {
