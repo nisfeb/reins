@@ -51,6 +51,12 @@ fun WorkspaceState.renameTabBy(index: Int, name: String?): WorkspaceState {
 fun WorkspaceState.swapBy(a: Sid, b: Sid): WorkspaceState =
     swap(a, b).also { if (it != this) Actions.record("pane.swap", "sid" to a, "with" to b) }
 
+fun WorkspaceState.moveToTabBy(sid: Sid, index: Int, dir: SplitDir): WorkspaceState =
+    moveToTab(sid, index, dir).also { if (it != this) Actions.record("pane.move-tab", "sid" to sid, "tab" to index) }
+
+fun WorkspaceState.moveToNewTabBy(sid: Sid): WorkspaceState =
+    moveToNewTab(sid).also { if (it != this) Actions.record("pane.move-new-tab", "sid" to sid) }
+
 /**
  * This workspace with the panes of [forgotten] sessions closed (the ship
  * said they are gone, or the user cleared them), each recorded as closed

@@ -127,6 +127,37 @@ data class WorkspaceState(val tabs: List<Tab> = emptyList(), val activeTab: Int 
         })
     }
 
+    /**
+     * Move [sid]'s pane into tab [index] (dragging a pane onto a tab): it
+     * tiles beside that tab's focused pane, split in [dir], or fills the tab
+     * when it is empty. Its old tab loses it and goes if left empty. The
+     * target tab becomes active, focused on it. Unchanged when [sid] is not
+     * open, already in that tab, or the tab holds a session with the same
+     * key (two panes with one key in a tab cannot render).
+     */
+    fun moveToTab(sid: Sid, index: Int, dir: SplitDir = SplitDir.Vertical): WorkspaceState {
+        val from = locate(sid) ?: return this
+        if (index !in tabs.indices || index == from) return this
+        if (tabs[index].root?.sids().orEmpty().any { it.key == sid.key }) return this
+        val left = close(sid)
+        // the old tab went: the tabs after it moved down one
+        val to = if (left.tabs.size < tabs.size && from < index) index - 1 else index
+        val t = left.tabs[to]
+        val root = t.root?.splitLeaf(t.focus ?: t.root.firstLeaf(), dir, Leaf(sid)) ?: Leaf(sid)
+        return left.copy(tabs = left.tabs.replaceAt(to, t.copy(root = root, focus = sid)), activeTab = to)
+    }
+
+    /**
+     * Move [sid]'s pane into a new tab after the others, made active.
+     * Unchanged when [sid] is not open or is already alone in its tab.
+     */
+    fun moveToNewTab(sid: Sid): WorkspaceState {
+        val from = locate(sid) ?: return this
+        if (tabs[from].root is Leaf) return this
+        val left = close(sid)
+        return left.copy(tabs = left.tabs + Tab(Leaf(sid), sid), activeTab = left.tabs.size)
+    }
+
     /** Close tab [index] whole, keeping the active tab valid. */
     fun closeTab(index: Int): WorkspaceState {
         if (index !in tabs.indices) return this

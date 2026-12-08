@@ -133,6 +133,29 @@ data class PaneDrag(val sid: Sid, val title: String, val at: Offset)
  * [WorkspaceState.swap] a cross-tab target and could land two sids sharing a key
  * in the active tab, crashing the render on a duplicate SaveableStateProvider key.
  */
+/** Where a pane dropped on the tab strip goes: into tab [index], or a new tab. */
+sealed interface TabDrop {
+    data class Into(val index: Int) : TabDrop
+    data object New : TabDrop
+}
+
+/**
+ * The tab strip target under [at]: the tab whose rect in [tabs] holds it,
+ * a new tab for the rest of the [strip], or null off the strip. Rects for
+ * tab indices past [tabCount] are stale (a closed tab) and ignored.
+ */
+fun tabDropAt(strip: Rect?, tabs: Map<Int, Rect>, at: Offset, tabCount: Int): TabDrop? {
+    if (strip == null || !strip.contains(at)) return null
+    val i = tabs.entries.firstOrNull { it.key in 0 until tabCount && it.value.contains(at) }?.key
+    return if (i != null) TabDrop.Into(i) else TabDrop.New
+}
+
+/** [workspace] with [sid] moved as [drop] says; the same workspace when the move changes nothing. */
+fun WorkspaceState.dropOnTabs(sid: Sid, drop: TabDrop, dir: SplitDir): WorkspaceState = when (drop) {
+    is TabDrop.Into -> moveToTabBy(sid, drop.index, dir)
+    TabDrop.New -> moveToNewTabBy(sid)
+}
+
 fun paneAt(bounds: Map<Sid, Rect>, at: Offset, exclude: Sid, among: Set<Sid>? = null): Sid? =
     bounds.entries.firstOrNull {
         it.key != exclude && (among == null || it.key in among) && it.value.contains(at)
@@ -247,6 +270,14 @@ fun DesktopShell(
     val paneBounds = remember { mutableStateMapOf<Sid, Rect>() }
     // a pane drag in flight (grip being dragged), driving the ghost + drop highlight
     var paneDrag by remember { mutableStateOf<PaneDrag?>(null) }
+    // the tab strip's and each tab's window rect, for dropping a pane on a tab
+    val tabBounds = remember { mutableStateMapOf<Int, Rect>() }
+    var stripBounds by remember { mutableStateOf<Rect?>(null) }
+    // the tab strip target a pane dropped at [at] would move to, or null when
+    // off the strip or when the move would change nothing (its own tab)
+    fun tabTarget(sid: Sid, at: Offset): TabDrop? =
+        tabDropAt(stripBounds, tabBounds, at, workspace.tabs.size)
+            ?.takeIf { workspace.dropOnTabs(sid, it, splitDir) != workspace }
     // a click tiles it into the active tab (filling an empty one); Shift+click
     // gives it a tab of its own
     fun openInto(sum: SessionSummary) {
@@ -363,6 +394,10 @@ fun DesktopShell(
                     onFocusTab = { update { w -> w.focusTab(it) } },
                     onCloseTab = { update { w -> w.closeTabBy(it, "tab-close") } },
                     onRenameTab = { i, name -> update { w -> w.renameTabBy(i, name) } },
+                    dropTarget = paneDrag?.let { tabTarget(it.sid, it.at) },
+                    dragging = paneDrag != null,
+                    onTabBounds = { i, r -> tabBounds[i] = r },
+                    onStripBounds = { stripBounds = it },
                 )
                 // the workspace's own window origin, so the ghost can convert the
                 // drag's window coords into this Box's local offset
@@ -404,6 +439,12 @@ fun DesktopShell(
                             onPaneDrag = { sid, title, start -> paneDrag = PaneDrag(sid, title, start) },
                             onPaneDragMove = { at -> paneDrag = paneDrag?.copy(at = at) },
                             onPaneDragEnd = { paneDrag = null },
+                            // dropped on the tab strip: into that tab, or a new one
+                            onTabDrop = { sid, at ->
+                                val t = tabTarget(sid, at)
+                                if (t != null) update { w -> w.dropOnTabs(sid, t, splitDir) }
+                                t != null
+                            },
                             titleOf = titleOf,
                             projectOf = projectOf,
                             waiting = waiting,
@@ -523,6 +564,12 @@ private fun TabStrip(
     onCloseTab: (Int) -> Unit,
     /** Commit tab [i]'s new name; a blank reverts it to the generated label. */
     onRenameTab: (i: Int, name: String?) -> Unit,
+    /** Where a pane being dragged would drop on the strip (highlit), or null. */
+    dropTarget: TabDrop? = null,
+    /** A pane drag is in flight: the strip offers a new-tab target. */
+    dragging: Boolean = false,
+    onTabBounds: (Int, Rect) -> Unit = { _, _ -> },
+    onStripBounds: (Rect) -> Unit = {},
 ) {
     // which tab is being renamed inline, or null for none
     var editing by remember { mutableStateOf<Int?>(null) }
@@ -534,7 +581,8 @@ private fun TabStrip(
     val motion = LocalDesign.current.motion
     Surface(color = colors.surfaceContainerLow) {
         Row(
-            Modifier.fillMaxWidth().height(40.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp),
+            Modifier.fillMaxWidth().height(40.dp).onGloballyPositioned { onStripBounds(it.boundsInWindow()) }
+                .horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
@@ -551,17 +599,23 @@ private fun TabStrip(
                 }
                 val hover = remember { MutableInteractionSource() }
                 val hovered by hover.collectIsHoveredAsState()
+                val dropHere = dropTarget == TabDrop.Into(i)
                 val bg by animateColorAsState(when {
+                    dropHere -> tint(colors.primary, 0.16f)
                     active -> colors.surface
                     hovered -> colors.surfaceContainerHigh
                     else -> colors.surfaceContainerLow
                 }, motion.spec(), label = "tab")
-                Box {
+                Box(Modifier.onGloballyPositioned { onTabBounds(i, it.boundsInWindow()) }) {
                     Row(
                         // a left click selects; a right click anywhere on the tab (label
                         // included) opens the context menu below
                         Modifier.height(30.dp).clip(Radii.md).background(bg)
-                            .then(if (active) Modifier.border(1.dp, colors.outlineVariant, Radii.md) else Modifier)
+                            .then(when {
+                                dropHere -> Modifier.border(1.dp, colors.primary, Radii.md)
+                                active -> Modifier.border(1.dp, colors.outlineVariant, Radii.md)
+                                else -> Modifier
+                            })
                             .hoverable(hover)
                             .clickable { onFocusTab(i) }
                             .pointerInput(i) {
@@ -613,6 +667,18 @@ private fun TabStrip(
                         DropdownMenuItem(text = { Text("Rename") }, onClick = { onFocusTab(i); editing = i; menuTab = null })
                         DropdownMenuItem(text = { Text("Close tab") }, onClick = { menuTab = null; onCloseTab(i) })
                     }
+                }
+            }
+            // while a pane is dragged: drop on a tab to move it there, or
+            // anywhere else on the strip for a tab of its own
+            if (dragging) {
+                val newHere = dropTarget == TabDrop.New
+                Box(Modifier.height(30.dp).clip(Radii.md)
+                    .background(if (newHere) tint(colors.primary, 0.16f) else colors.surfaceContainerLow)
+                    .border(1.dp, if (newHere) colors.primary else colors.outlineVariant, Radii.md)
+                    .padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
+                    Text("+ New tab", maxLines = 1, style = MaterialTheme.typography.labelMedium,
+                        color = if (newHere) colors.primary else colors.onSurfaceVariant)
                 }
             }
             Spacer(Modifier.weight(1f))
@@ -725,6 +791,8 @@ private fun WorkspacePanes(
     onClose: (Sid) -> Unit,
     working: (Sid) -> Boolean = { false },
     onResize: (List<Int>, Float) -> Unit,
+    /** A pane dropped at a window point: true when the tab strip took it. */
+    onTabDrop: (Sid, Offset) -> Boolean = { _, _ -> false },
 ) {
     when (node) {
         // key by sid so a pane's composition identity follows its session, not
@@ -759,7 +827,8 @@ private fun WorkspacePanes(
                 // holds stale/other-tab rects), so a drop can never swap in a sid
                 // that collides with one already here.
                 onDrop = { pt ->
-                    paneAt(paneBounds, pt, exclude = node.sid, among = activeSids)?.let { t -> onSwap(node.sid, t) }
+                    if (!onTabDrop(node.sid, pt))
+                        paneAt(paneBounds, pt, exclude = node.sid, among = activeSids)?.let { t -> onSwap(node.sid, t) }
                     onPaneDragEnd()
                 },
                 onDragCancel = onPaneDragEnd,
@@ -784,10 +853,10 @@ private fun WorkspacePanes(
                     )
                 }
                 val first = @Composable {
-                    WorkspacePanes(node.first, path + 0, focused, paneOf, paneBounds, activeSids, onSwap, draggingSid, dropTarget, onPaneDrag, onPaneDragMove, onPaneDragEnd, titleOf, projectOf, waiting, onFocus, onFocusInside, onSplit, onClose, onResize = onResize, working = working)
+                    WorkspacePanes(node.first, path + 0, focused, paneOf, paneBounds, activeSids, onSwap, draggingSid, dropTarget, onPaneDrag, onPaneDragMove, onPaneDragEnd, titleOf, projectOf, waiting, onFocus, onFocusInside, onSplit, onClose, onResize = onResize, working = working, onTabDrop = onTabDrop)
                 }
                 val second = @Composable {
-                    WorkspacePanes(node.second, path + 1, focused, paneOf, paneBounds, activeSids, onSwap, draggingSid, dropTarget, onPaneDrag, onPaneDragMove, onPaneDragEnd, titleOf, projectOf, waiting, onFocus, onFocusInside, onSplit, onClose, onResize = onResize, working = working)
+                    WorkspacePanes(node.second, path + 1, focused, paneOf, paneBounds, activeSids, onSwap, draggingSid, dropTarget, onPaneDrag, onPaneDragMove, onPaneDragEnd, titleOf, projectOf, waiting, onFocus, onFocusInside, onSplit, onClose, onResize = onResize, working = working, onTabDrop = onTabDrop)
                 }
                 if (sideBySide) Row(Modifier.fillMaxSize()) {
                     Box(Modifier.fillMaxHeight().weight(node.ratio)) { first() }
@@ -967,7 +1036,9 @@ private fun PaneFrame(
                         var pt = Offset.Zero
                         detectDragGestures(
                             onDragStart = { pt = gripOrigin + it; start(pt) },
-                            onDrag = { change, delta -> change.consume(); pt += delta; move(pt) },
+                            // where the pointer is, not a sum of deltas: the sum misses the move
+                            // that crossed the touch slop, so the drop landed short of the cursor
+                            onDrag = { change, _ -> change.consume(); pt = gripOrigin + change.position; move(pt) },
                             onDragEnd = { drop(pt) },
                             onDragCancel = { cancel() },
                         )
