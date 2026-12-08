@@ -130,9 +130,9 @@ compose.desktop {
         // Since JDK 24 the JVM warns whenever a library loads native code
         // without leave, and a later JDK refuses: Skia (Skiko) does here.
         jvmArgs += listOf("--enable-native-access=ALL-UNNAMED")
-        // Compact object headers (JEP 519, JDK 25): 8 bytes off every
-        // object's header, as talon runs with.
-        jvmArgs += listOf("-XX:+UseCompactObjectHeaders")
+        // No -XX:+UseCompactObjectHeaders: with it the app crashed in
+        // Skiko's Cleaner on a corrupt reference (beast, 2026-12-08),
+        // and Talon, run with the flag, crashed in G1 collection.
 
         // Disable the desktop release ProGuard pass. It chokes on OkHttp's
         // optional Android/Conscrypt/BouncyCastle branches (never run on
