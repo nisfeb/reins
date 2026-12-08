@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import {
-  Goals, goalCommand, parseJudge, judgePrompt, GOAL_TURNS_DEFAULT, type GoalDeps, type GoalState,
+  Goals, goalCommand, parseJudge, judgePrompt, GOAL_TURNS_DEFAULT, GOAL_MAX, type GoalDeps, type GoalState,
 } from '../src/goal.js';
 import { Harness } from '../src/harness.js';
 import { EchoDriver } from '../src/drivers/echo.js';
@@ -26,6 +26,9 @@ test('the goal command: set, status, resume, stop and errors', () => {
   assert.deepEqual(goalCommand('/goal turns=5 ship it\nand tag it'), { start: { goal: 'ship it\nand tag it', turns: 5 } });
   assert.ok('error' in goalCommand('/goal turns=0 x')!);
   assert.ok('error' in goalCommand('/goal turns=500 x')!);
+  // a long brief goes through; past the cap the refusal says how long it was
+  assert.ok('start' in goalCommand('/goal ' + 'x'.repeat(11000))!);
+  assert.deepEqual(goalCommand('/goal ' + 'x'.repeat(GOAL_MAX + 1)), { error: `/goal: not set, the goal is ${GOAL_MAX + 1} characters and the most is ${GOAL_MAX}` });
   assert.ok('error' in goalCommand('/goal turns=3')!);
 });
 

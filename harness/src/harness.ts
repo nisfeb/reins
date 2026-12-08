@@ -33,7 +33,10 @@ import { DRAIN_AGENT, DRAIN_DESCRIPTOR, DrainSession, type DrainDeps } from './d
 import { hostFor, type ProjectHost } from './hosts.js';
 import { HARNESS_CONFIG_AGENT, HARNESS_CONFIG_DESCRIPTOR, HarnessConfigSession, type Section } from './harness-config.js';
 import { cleanToken, loginAndVerify } from './login.js';
-import { tokenPath } from './tokens.js';
+import { tokenFor, tokenPath } from './tokens.js';
+import { sdkAsk } from './labels.js';
+import { JUDGE_MODEL } from './goal.js';
+import { query } from '@anthropic-ai/claude-agent-sdk';
 import { DEFAULT_PATH } from './config.js';
 import type { ConfigSections } from './config.js';
 import type { CapTracker } from './caps.js';
@@ -110,6 +113,7 @@ export class Harness {
   private update: Partial<UpdateSessionDeps>;
   private kept: KeptSessions;
   private accounts: Account[];
+  private judge: ((system: string, prompt: string) => Promise<string>) | null;
   // set by a graceful stop: kept sessions end quietly, to be resumed
   private stopping = false;
   private connected: Promise<void>;
@@ -156,6 +160,8 @@ export class Harness {
                       update?: Partial<UpdateSessionDeps>; stateFile?: string; legacyStateFile?: string;
                       turnQuietMs?: number; rolloverMs?: number; autoAllowUnitMs?: number; caps?: CapTracker | null; projectsSoonMs?: number;
                       loginFn?: typeof loginAndVerify; gitRun?: Run;
+                      // goal mode's judge for a session that cannot ask a model itself
+                      judge?: ((system: string, prompt: string) => Promise<string>) | null;
                       headOf?: () => Promise<string>;
                       worktrees?: { run?: Run; cwds?: () => string[] | null } | null;
                       restarts?: { exit?: () => void } | null;
@@ -202,7 +208,10 @@ export class Harness {
     this.goals = new Goals({
       ask: (key, system, prompt) => {
         const s = this.sessions.get(key)?.session;
-        return s?.ask ? s.ask(system, prompt) : null;
+        if (s?.ask) return s.ask(system, prompt);
+        // an agy session has no Claude login of its own: the harness's first
+        // Claude account judges for it
+        return s && this.judge ? this.judge(system, prompt) : null;
       },
       send: (key, text) => this.sendTurn(key, text),
       note: (key, text) => {
@@ -227,6 +236,7 @@ export class Harness {
         onTick: () => { this.sweepTaskTrees(); return this.checkHead(); } });
     this.kept = new KeptSessions(opts.stateFile, opts.legacyStateFile);
     this.accounts = opts.cfg?.accounts ?? loadConfig('/nonexistent').accounts;
+    this.judge = opts.judge !== undefined ? opts.judge : accountJudge(() => this.accounts[0]);
     this.client.on('connect', () => this.sendHello());
     // after the hello: resumed sessions start once the ship can hear them
     this.connected = new Promise(res => this.client.once('connect', () => res()));
@@ -716,7 +726,7 @@ export class Harness {
           // "/goal ...": keep working until a judge says it is done
           const goal = req.images.length ? null : goalCommand(req.text);
           if (goal) {
-            if (!live.session.ask) return this.client.sendEvent({ type: 'output', sid: req.sid, content: JSON.stringify({ note: '/goal: only a Claude session has a judge model' }) });
+            if (!live.session.ask && !this.judge) return this.client.sendEvent({ type: 'output', sid: req.sid, content: JSON.stringify({ note: '/goal: no judge model: this session has none and the harness has no Claude account' }) });
             return this.goals.command(key, goal);
           }
           if (model && 'note' in model) return this.client.sendEvent({ type: 'output', sid: req.sid, content: model.note });
@@ -1420,4 +1430,17 @@ const CLI_START_MS = 60_000;
 
 function cliNonce(opts: string): string | null {
   try { const o = JSON.parse(opts || '{}'); return typeof o?.cliNonce === 'string' ? o.cliNonce : null; } catch { return null; }
+}
+
+/** Goal mode's judge asked as a Claude account, for sessions of other agents. */
+export function accountJudge(account: () => Account | undefined,
+                             queryFn: (a: any) => AsyncIterable<any> = query as any,
+                             token: (id: string) => string | undefined = tokenFor) {
+  return (system: string, prompt: string): Promise<string> => {
+    const a = account();
+    if (!a) return Promise.reject(new Error('no Claude account to judge with'));
+    const t = token(a.id);
+    const env = { ...process.env, CLAUDE_CONFIG_DIR: a.configDir, ...(t ? { CLAUDE_CODE_OAUTH_TOKEN: t } : {}) };
+    return sdkAsk(queryFn, async () => env, system, prompt, JUDGE_MODEL);
+  };
 }

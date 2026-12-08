@@ -753,3 +753,31 @@ test('a general session runs in a hidden scratch directory in the first project 
   assert.ok(existsSync(dir));
   assert.equal(new Harness(join(root, 'no.sock'), [], { cfg: loadConfig('/nonexistent') }).generalDir(), tmpdir());
 });
+
+test('a goal on a session that cannot ask a model is judged by the harness', async () => {
+  const ship = new FakeShip();
+  await ship.listen();
+  const asked: string[] = [];
+  const harness = new Harness(ship.sockPath, [new EchoDriver()], { reconnectMs: 50,
+    judge: async (_system, prompt) => { asked.push(prompt); return 'DONE: it echoed'; } });
+  await harness.start();
+  await hello(ship);
+  ship.sendReq('r1', { action: 'start', sid, agentId: 'echo', cwd: '/tmp', opts: '{}' });
+  await running(ship);
+  ship.sendReq('r2', { action: 'send', sid, text: '/goal say hi' });
+  await has(ship, e => e.type === 'output' && e.content.includes('goal done after 1 turn: it echoed'), 'goal done');
+  assert.ok(asked[0].startsWith('Goal: say hi'));
+  await harness.stop(); await ship.close();
+});
+
+test('the account judge asks Sonnet as the first account, with its token', async () => {
+  const { accountJudge } = await import('../src/harness.js');
+  let seen: any;
+  const fake = (a: any) => (async function* () { seen = a; yield { type: 'result', subtype: 'success', result: 'DONE: ok' }; })();
+  const judge = accountJudge(() => ({ id: 'claude2', configDir: '/cfg/two' }), fake, id => `tok-${id}`);
+  assert.equal(await judge('sys', 'Goal: x'), 'DONE: ok');
+  assert.equal(seen.options.model, 'sonnet');
+  assert.equal(seen.options.env.CLAUDE_CONFIG_DIR, '/cfg/two');
+  assert.equal(seen.options.env.CLAUDE_CODE_OAUTH_TOKEN, 'tok-claude2');
+  await assert.rejects(accountJudge(() => undefined, fake)('sys', 'p'), /no Claude account/);
+});

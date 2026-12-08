@@ -763,8 +763,8 @@ fun SessionScreen(
                                 if (runningReview(state.log) != null) add("Stop review" to { showDetails = false; send("/review stop", emptyList()) })
                                 else add("Review with $reviewer" to { showDetails = false; send("/review", emptyList()) })
                             }
-                            // goal mode: Claude sessions, which the harness can judge
-                            if (summary?.agentId == "claude-code" && !shell) when {
+                            // goal mode: Claude and agy sessions, which the harness can judge
+                            if ((summary?.agentId == "claude-code" || summary?.agentId == "antigravity") && !shell) when {
                                 goal == null -> add("Set goal…" to { showDetails = false; showGoal = true })
                                 goal.paused -> {
                                     add("Resume goal" to { showDetails = false; send("/goal resume", emptyList()) })

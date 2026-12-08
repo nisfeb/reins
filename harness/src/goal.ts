@@ -21,7 +21,8 @@ export const JUDGE_MODEL = 'sonnet';
 export const GOAL_TURNS_DEFAULT = 20;
 export const GOAL_TURNS_MAX = 100;
 const REPLY_MAX = 6000;     // of the session's last reply, its end
-const GOAL_MAX = 4000;
+// a long brief is fine: the judge reads it beside at most REPLY_MAX of reply
+export const GOAL_MAX = 16000;
 
 export type GoalCommand =
   | { start: { goal: string; turns: number } }
@@ -43,7 +44,7 @@ export function goalCommand(text: string): GoalCommand | null {
     rest = rest.slice(t[0].length).trim();
   }
   if (!rest) return { error: '/goal: say what the goal is, as in /goal turns=10 make the tests pass' };
-  if (rest.length > GOAL_MAX) return { error: `/goal: the goal is over ${GOAL_MAX} characters` };
+  if (rest.length > GOAL_MAX) return { error: `/goal: not set, the goal is ${rest.length} characters and the most is ${GOAL_MAX}` };
   return { start: { goal: rest, turns } };
 }
 
