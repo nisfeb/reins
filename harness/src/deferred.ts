@@ -55,6 +55,8 @@ export class DeferredSession implements DriverSession {
   rewind(id: string, confirm: boolean): void {
     this.call(s => s.rewind ? s.rewind(id, confirm) : this.events.emit('output', { content: NO_REWIND }));
   }
+  /** Whether the real session can ask a model itself (ask always exists here). */
+  canAsk(): boolean { return !!this.real?.ask; }
   ask(system: string, prompt: string): Promise<string> {
     return this.real?.ask ? this.real.ask(system, prompt) : Promise.reject(new Error(this.real ? 'this agent cannot reach the judge model' : 'the session has not started'));
   }

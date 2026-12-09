@@ -770,6 +770,25 @@ test('a goal on a session that cannot ask a model is judged by the harness', asy
   await harness.stop(); await ship.close();
 });
 
+test('a goal on a wrapped session with no judge of its own is judged by the harness', async () => {
+  // agy sessions reach the harness inside a DeferredSession, which always has ask
+  const { DeferredSession } = await import('../src/deferred.js');
+  class Wrapped extends EchoDriver {
+    start(s: any, a: string, c: string, o: string) { return new DeferredSession(Promise.resolve(() => super.start(s, a, c, o))); }
+  }
+  const ship = new FakeShip();
+  await ship.listen();
+  const harness = new Harness(ship.sockPath, [new Wrapped()], { reconnectMs: 50,
+    judge: async () => 'DONE: judged by the harness' });
+  await harness.start();
+  await hello(ship);
+  ship.sendReq('r1', { action: 'start', sid, agentId: 'echo', cwd: '/tmp', opts: '{}' });
+  await running(ship);
+  ship.sendReq('r2', { action: 'send', sid, text: '/goal say hi' });
+  await has(ship, e => e.type === 'output' && e.content.includes('goal done after 1 turn: judged by the harness'), 'goal done');
+  await harness.stop(); await ship.close();
+});
+
 test('the account judge asks Sonnet as the first account, with its token', async () => {
   const { accountJudge } = await import('../src/harness.js');
   let seen: any;

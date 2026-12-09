@@ -208,7 +208,7 @@ export class Harness {
     this.goals = new Goals({
       ask: (key, system, prompt) => {
         const s = this.sessions.get(key)?.session;
-        if (s?.ask) return s.ask(system, prompt);
+        if (s?.ask && (!(s instanceof DeferredSession) || s.canAsk())) return s.ask(system, prompt);
         // an agy session has no Claude login of its own: the harness's first
         // Claude account judges for it
         return s && this.judge ? this.judge(system, prompt) : null;
