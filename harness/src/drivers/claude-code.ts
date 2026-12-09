@@ -22,8 +22,8 @@ import { hostHandlers, hostTools, isJobId, jobOver } from '../host-tools.js';
 import { Labeler, sdkAsk, sdkLabelAsk } from '../labels.js';
 import { JUDGE_MODEL } from '../goal.js';
 import { isMailSecret, parseGrants, type ConnSecret, type Grant } from '../connections.js';
-import { backendOf } from '../mail/index.js';
-import { isMailTool, mailTools, type AuditEntry } from '../mail/tools.js';
+import { backendOf, redact } from '../mail/index.js';
+import { isMailTool, MAIL_SERVER, mailTools, type AuditEntry } from '../mail/tools.js';
 
 type QueryFn = typeof query;
 
@@ -243,11 +243,12 @@ class ClaudeCodeSession implements DriverSession {
       const mail = mailGrants.length ? mailTools(mailGrants, {
         backend: id => { const sec = held.get(id) ?? this.connLookup(id); return sec && isMailSecret(sec) ? backendOf(sec) : null; },
         confirm: (tool, input) => this.confirm(tool, input),
-        audit: this.audit,
+        // a backend's error may quote the secret: the log, kept on the ship, never does
+        audit: e => { const sec = held.get(e.id) ?? this.connLookup(e.id); this.audit(sec ? { ...e, note: redact(e.note, sec) } : e); },
         cwd: dir,
       }) : null;
       this.mail = mail;
-      const mailServers: Record<string, McpServerConfig> = mail ? { mail: mail.server } : {};
+      const mailServers: Record<string, McpServerConfig> = mail ? { [MAIL_SERVER]: mail.server } : {};
       const env = { ...process.env, ...extraEnv, ...secretEnv, CLAUDE_CONFIG_DIR: account.configDir,
                     ...(oauthToken ? { CLAUDE_CODE_OAUTH_TOKEN: oauthToken } : {}),
                     ...autocompactEnv(process.env),

@@ -203,13 +203,15 @@ export class GmailBackend implements MailBackend {
   }
 
   async send(m: Outgoing, draftId?: string): Promise<string> {
-    if (draftId) {
-      const r = await this.api('/drafts/send', { method: 'POST', body: { id: draftId.replace(/^draft:/, '') } });
-      return r.id ?? 'sent';
-    }
+    // a draft is sent as the message that was checked and confirmed, never
+    // by its id: the stored draft may have changed since it was read
+    const id = draftId?.replace(/^draft:/, '');
+    const threadId = id
+      ? (await this.api(`/drafts/${encodeURIComponent(id)}`, { query: { format: 'minimal' } })).message?.threadId
+      : m.replyTo ? (await this.raw(m.replyTo.id)).threadId : undefined;
     const raw = b64url(await compose(await this.from(), m, { keepBcc: true }));
-    const r = await this.api('/messages/send', { method: 'POST',
-      body: { raw, ...(m.replyTo ? { threadId: (await this.raw(m.replyTo.id)).threadId } : {}) } });
+    const r = await this.api('/messages/send', { method: 'POST', body: { raw, ...(threadId ? { threadId } : {}) } });
+    if (draftId) await this.deleteDraft(draftId).catch(() => undefined);
     return r.id ?? 'sent';
   }
 

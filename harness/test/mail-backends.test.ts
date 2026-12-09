@@ -162,6 +162,7 @@ test('IMAP: Bcc rides the SMTP envelope, not the header; Fastmail files its own 
 // the Gmail API, as much as the backend uses
 function fakeGoogle(opts: { refuse?: string } = {}) {
   const calls: string[] = [];
+  const sentBodies: any[] = [];
   const raw = Buffer.from('From: alice@x.com\r\nTo: me@gmail.com\r\nSubject: Hey\r\nMessage-ID: <g1@x>\r\n\r\nhello there\r\n');
   const f = async (url: any, init: any = {}) => {
     const u = new URL(String(url));
@@ -185,17 +186,19 @@ function fakeGoogle(opts: { refuse?: string } = {}) {
     if (p === '/messages/m1') return json(200, { id: 'm1', threadId: 't1', labelIds: ['INBOX'], raw: raw.toString('base64url') });
     if (p === '/threads/t1') return json(200, { messages: [{ id: 'm1' }] });
     if (p === '/messages/m1/modify') return json(200, {});
-    if (p === '/messages/send') return json(200, { id: 'sent1' });
+    if (p === '/messages/send') { sentBodies.push(JSON.parse(init.body)); return json(200, { id: `sent${sentBodies.length}` }); }
+    if (p === '/drafts/r9' && method === 'GET') return json(200, { id: 'r9', message: { id: 'm9', threadId: 't9' } });
+    if (p === '/drafts/r9' && method === 'DELETE') return new Response(null, { status: 204 });
     if (p === '/drafts' && method === 'POST') return json(200, { id: 'r9' });
     if (p === '/drafts/send') return json(200, { id: 'sent2' });
     return json(404, { error: { message: `no route ${method} ${p}` } });
   };
-  return { f: f as typeof fetch, calls };
+  return { f: f as typeof fetch, calls, sentBodies };
 }
 const G = { kind: 'gmail' as const, clientId: 'cid', clientSecret: 'cs', refreshToken: 'rt' };
 
 test('Gmail: check, search, read, labels and sends', async () => {
-  const { f, calls } = fakeGoogle();
+  const { f, calls, sentBodies } = fakeGoogle();
   const b = new GmailBackend({ ...G }, f);
   assert.equal(await b.check(), 'me@gmail.com');
   const s = await b.search({ query: 'from:alice', since: '2026-12-01T00:00:00Z', folder: 'Receipts', limit: 5 });
@@ -208,7 +211,14 @@ test('Gmail: check, search, read, labels and sends', async () => {
   assert.ok(calls.includes('POST /gmail/v1/users/me/labels'));
   assert.equal(await b.draft({ to: ['bob@x.com'], cc: [], bcc: [], subject: 's', body: 'b' }), 'draft:r9');
   assert.equal(await b.send({ to: ['bob@x.com'], cc: [], bcc: [], subject: 's', body: 'b' }), 'sent1');
-  assert.equal(await b.send({ to: [], cc: [], bcc: [], subject: '', body: '' }, 'draft:r9'), 'sent2');
+  // a draft goes out as the message checked, in its thread, never by its id
+  assert.equal(await b.send({ to: ['carol@x.com'], cc: [], bcc: [], subject: 'checked', body: 'as shown' }, 'draft:r9'), 'sent2');
+  assert.ok(!calls.some(c => c.includes('/drafts/send')));
+  assert.equal(sentBodies[1].threadId, 't9');
+  const out = Buffer.from(sentBodies[1].raw, 'base64url').toString();
+  assert.match(out, /To: carol@x\.com/);
+  assert.match(out, /as shown/);
+  assert.ok(calls.includes('DELETE /gmail/v1/users/me/drafts/r9'));
   // one token for all of it
   assert.equal(calls.filter(c => c.startsWith('POST /token')).length, 1);
 });

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseGrants } from '../src/connections.js';
-import { mailHandlers, mailTools, UNTRUSTED_NOTE } from '../src/mail/tools.js';
+import { isMailTool, mailHandlers, mailTools, UNTRUSTED_NOTE } from '../src/mail/tools.js';
 import type { MailBackend, Message, Outgoing } from '../src/mail/types.js';
 import { ClaudeCodeDriver } from '../src/drivers/claude-code.js';
 
@@ -179,12 +179,14 @@ test('a Claude session gets the mail server only when its start grants a connect
   d.start({ ...sid, key: '0v3' }, 'claude-code', '/tmp', JSON.stringify({ account: 'work' }));
   d.start({ ...sid, key: '0v4' }, 'claude-code', '/tmp', JSON.stringify({ account: 'work', review: true, connections: conns }));
   await sleep(50);
-  assert.ok(seen[0].mcpServers?.mail, 'a project session');
-  assert.ok(seen[1].mcpServers?.mail, 'a general session');
+  assert.ok(seen[0].mcpServers?.['reins-mail'], 'a project session');
+  assert.ok(seen[1].mcpServers?.['reins-mail'], 'a general session');
   assert.equal(seen[2].mcpServers, undefined);
-  assert.equal(seen[3].mcpServers?.mail, undefined, 'never a reviewer');
-  const r = await seen[0].canUseTool('mcp__mail__mail_send', { to: ['x'] }, { signal: new AbortController().signal });
+  assert.equal(seen[3].mcpServers?.['reins-mail'], undefined, 'never a reviewer');
+  const r = await seen[0].canUseTool('mcp__reins-mail__mail_send', { to: ['x'] }, { signal: new AbortController().signal });
   assert.equal(r.behavior, 'allow');
+  // a server of the user's own named mail is not ours, so not let through
+  assert.equal(isMailTool('mcp__mail__mail_send'), false);
 });
 
 // the activity log: each call says how it went and what it touched, never a body
