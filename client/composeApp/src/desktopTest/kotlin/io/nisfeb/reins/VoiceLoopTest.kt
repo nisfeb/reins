@@ -170,6 +170,20 @@ class VoiceLoopTest {
     }
 
     @Test
+    fun aSessionOpenedBeforeHandsFreeIsOnIsWhereATapTalks() = runTest {
+        history()
+        // the screen enters the session before the switch reaches the loop
+        val loop = VoiceLoop(desk, speech, dictation, prefs, backgroundScope, clock = { testScheduler.currentTime })
+        loop.enter(a)
+        loop.enabled = true
+        assertEquals(a, loop.at.value)
+        loop.tap()
+        settle()
+        assertTrue(speech.said.isEmpty(), "the list is not read")
+        assertEquals(1, dictation.starts, "it listens in the session")
+    }
+
+    @Test
     fun typingQuietsItAndOnlyADictatedTurnIsRead() = runTest {
         history()
         val loop = loop()

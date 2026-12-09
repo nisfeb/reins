@@ -226,12 +226,16 @@ class VoiceLoop(
     /**
      * The user opened [sid]: hands-free is there, quietly. Nothing is read
      * and nothing listens until the user taps; what is looked at is not
-     * read aloud.
+     * read aloud. Kept even before hands-free is on: the screen opens a
+     * session before the switch reaches the loop, and a tap then must
+     * talk there, not read the list.
      */
     fun enter(sid: Sid) {
-        if (!enabled || _at.value == sid) return
-        HeadsetLog.add("hands-free: in ${desk.title(sid)}")
-        if (_at.value != null) quiet()
+        if (_at.value == sid) return
+        if (enabled) {
+            HeadsetLog.add("hands-free: in ${desk.title(sid)}")
+            if (_at.value != null) quiet()
+        }
         _at.value = sid
     }
 
