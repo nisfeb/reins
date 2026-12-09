@@ -1,6 +1,8 @@
 package io.nisfeb.reins.ui
 
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -101,6 +103,8 @@ fun SessionsList(
     activity: (Sid) -> String? = { null },
     /** Whether a session is waiting on the user (a pending permission): a solid accent border. */
     waiting: (Sid) -> Boolean = { false },
+    /** Whether an idle session has a result you have not seen: it leads Idle, marked. */
+    unread: (SessionSummary) -> Boolean = { false },
     /** Desktop: the Finished group is a header that collapses, default collapsed. */
     collapsibleFinished: Boolean = false,
     /** Desktop: lead each row with the project (prominent), the generated title under it. */
@@ -163,7 +167,7 @@ fun SessionsList(
         remember(query, shown) { transcriptOnlyHits(search(query), shown) }
     } else emptyList()
     var grouping by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(SidebarGrouping.Status) }
-    val statusOf: (SessionSummary) -> RowStatus = { s -> rowStatus(s, waiting(s.sid), activity(s.sid), preview(s.sid)) }
+    val statusOf: (SessionSummary) -> RowStatus = { s -> rowStatus(s, waiting(s.sid), activity(s.sid), preview(s.sid), unread(s)) }
     val sections = sidebarSections(live, grouping, statusOf)
     Box(Modifier.fillMaxSize()) {
       Column(Modifier.fillMaxSize()) {
@@ -363,8 +367,11 @@ private fun SessionRow(s: SessionSummary, now: Long, onOpen: (SessionSummary) ->
         if (prominentProject) s.sessionSummaryTitle() else s.project.ifBlank { if (s.isGeneral()) "General" else "" },
         shortShip(s.host),
     ).filter { it.isNotBlank() }.joinToString(" · ")
+    // a result you have not read: an accent outline, and the dot in the accent
+    val unread = status.unread
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 1.dp).clip(Radii.md).background(bg)
+            .then(if (unread) Modifier.border(1.dp, colors.primary.copy(alpha = 0.55f), Radii.md) else Modifier)
             .hoverable(interaction)
             .onPressShift { shift = it }
             .clickable(interactionSource = interaction, indication = androidx.compose.foundation.LocalIndication.current) {
@@ -376,7 +383,7 @@ private fun SessionRow(s: SessionSummary, now: Long, onOpen: (SessionSummary) ->
         AgentCapsule(s.agentId, Modifier.padding(top = 1.dp))
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
-            Text(primary, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
+            Text(primary, style = MaterialTheme.typography.bodyMedium, fontWeight = if (unread) FontWeight.Bold else FontWeight.SemiBold,
                 color = if (finished) colors.onSurfaceVariant else colors.onSurface,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (secondary.isNotBlank()) Text(secondary, style = MaterialTheme.typography.bodySmall,
@@ -393,7 +400,8 @@ private fun SessionRow(s: SessionSummary, now: Long, onOpen: (SessionSummary) ->
         }
         Spacer(Modifier.width(8.dp))
         Column(horizontalAlignment = Alignment.End, modifier = Modifier.padding(top = 3.dp)) {
-            StatusDot(status.tone)
+            if (unread) Box(Modifier.size(8.dp).background(colors.primary, CircleShape).semantics { contentDescription = "Unread" })
+            else StatusDot(status.tone)
             Spacer(Modifier.height(6.dp))
             Text(if (finished) io.nisfeb.reins.reins.sessionStatusLabel(s) else relativeAge(now, s.active),
                 style = MaterialTheme.typography.labelSmall, color = colors.outline)

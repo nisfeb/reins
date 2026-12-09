@@ -107,6 +107,8 @@ fun DevicesScreen(
     onClearSession: (SessionSummary) -> Unit = {},
     onClearFinished: () -> Unit = {},
     onRestartSession: (SessionSummary) -> Unit = {},
+    /** Whether an idle session has a result you have not seen. */
+    unread: (SessionSummary) -> Boolean = { false },
     /** Whether a session waits on the user (a pending permission), for hands-free's briefing. */
     waitingSession: (SessionSummary) -> Boolean = { false },
     /** Opens the notification settings; no button when null. */
@@ -356,7 +358,7 @@ fun DevicesScreen(
             }
             if (tab == 0) {
                 HandsFreeSessionPicker()
-                SessionsList(sessions, onOpenSession, onClearSession, onClearFinished, onRestartSession)
+                SessionsList(sessions, onOpenSession, onClearSession, onClearFinished, onRestartSession, unread = unread)
                 return@Column
             }
             MachinesPanel(

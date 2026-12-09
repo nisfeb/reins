@@ -453,6 +453,8 @@ private fun LoggedIn(
     val textSizes = LocalTextSizes.current ?: remember { TextSizes(prefs) }
     val textScale = textSizes.conversation
     fun stepText(dir: Int) = textSizes.stepConversation(dir)
+    // which sessions' news this device has read
+    val readMarks = remember { io.nisfeb.reins.reins.ReadMarks(prefs) }
     androidx.compose.runtime.LaunchedEffect(textSteps) { textSteps.collect { stepText(it) } }
     val onSession = screen is Screen.Session
     androidx.compose.runtime.LaunchedEffect(onSession) { onSessionShowing(onSession) }
@@ -926,6 +928,7 @@ private fun LoggedIn(
                 val i = sum.toStartInfo()
                 restart(sum.sid, sum.agentId, sum.host, sum.cwd, i.account, i.project, i.model, i.mode, sum.opts)
             },
+            unread = readMarks::unread,
         )
     }
     @Composable
@@ -1228,6 +1231,7 @@ private fun LoggedIn(
                 } ?: startInfo[sid]?.let { it.project ?: if (it.general) "General" else null }
             },
             waiting = { sid -> sessions[sid]?.pendingPermission != null },
+            unread = readMarks::unread,
             working = { sid -> liveSummaries.firstOrNull { it.sid == sid }?.isWorking() == true },
             preview = { sid -> sessions[sid]?.log?.let { lastOutputLines(it) } },
             activity = { sid -> sessions[sid]?.log?.let { activityLabel(it) } },
@@ -1268,6 +1272,7 @@ private fun LoggedIn(
                     onStepText = { stepText(it) },
                     onHeldShareConsumed = { heldShare = emptyList(); shareNote = null },
                     pipFor = ::pipFor,
+                    onSeen = readMarks::see,
                     restart = ::restart, rollover = ::rollover,
                     onHandoff = { handoffFor = it },
             onMove = { store.clearMove(); moveStays = false; moveFor = it }, moveMachines = moveInto,
@@ -1498,6 +1503,7 @@ private fun LoggedIn(
             onStepText = { stepText(it) },
             onHeldShareConsumed = { heldShare = emptyList(); shareNote = null },
             pipFor = ::pipFor,
+            onSeen = readMarks::see,
             restart = ::restart, rollover = ::rollover,
             onHandoff = { handoffFor = it },
             onMove = { store.clearMove(); moveStays = false; moveFor = it }, moveMachines = moveInto,
@@ -1560,8 +1566,15 @@ private fun SessionPane(
     onNavigate: (Screen) -> Unit,
     /** Leaves the session, saying what left it ("back", "end", "clear", ...). */
     onPop: (by: String) -> Unit,
+    /** The session is on screen in a focused window: what it has done is read. */
+    onSeen: (io.nisfeb.reins.reins.SessionSummary) -> Unit = {},
 ) {
     val st = sessions[s.sid]
+    val seenSummary = summaries.firstOrNull { it.sid == s.sid }
+    val seenFocused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
+    androidx.compose.runtime.LaunchedEffect(seenSummary?.active, seenFocused) {
+        if (seenFocused) seenSummary?.let(onSeen)
+    }
     // the host's cost caps and spend: on entry, after each cap note, and every minute
     val capNotes = remember(st?.log) {
         st?.log?.count { (_, e) -> ((e as? io.nisfeb.reins.reins.SessionEvent.Output)?.content as? io.nisfeb.reins.reins.OutputContent.Note)?.text?.contains(" cap") == true } ?: 0

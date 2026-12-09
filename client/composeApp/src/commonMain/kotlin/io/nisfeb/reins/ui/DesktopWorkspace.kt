@@ -209,6 +209,8 @@ fun DesktopShell(
     /** A session's project, shown prominent in the pane header; null when unknown. */
     projectOf: (Sid) -> String?,
     waiting: (Sid) -> Boolean,
+    /** Whether an idle session has a result you have not seen (the sidebar marks it). */
+    unread: (SessionSummary) -> Boolean = { false },
     /** A session with a turn in flight: its pane breathes, as its row in the list does. */
     working: (Sid) -> Boolean = { false },
     /** A live session's last couple of output lines, for the pane row's subtext. */
@@ -376,6 +378,7 @@ fun DesktopShell(
                         preview = preview,
                         activity = activity,
                         waiting = waiting,
+                        unread = unread,
                         collapsibleFinished = true,
                         prominentProject = true,
                         search = search,

@@ -94,6 +94,30 @@ class SessionStatusTest {
     }
 
     @Test
+    fun anUnreadIdleSessionLeadsTheIdleOnes() {
+        val unread = { x: SessionSummary -> rowStatus(x, waiting = false, unread = x.sid.key == "idle-old") }
+        assertEquals(true, unread(s("idle-old")).unread)
+        assertEquals(
+            listOf("Needs you" to listOf("need"), "Working" to listOf("work"), "Idle" to listOf("idle-old", "idle-new")),
+            keys(sidebarSections(sessions, SidebarGrouping.Status, unread)),
+        )
+        // by project, an unread idle session ranks above idle and below working
+        assertEquals(
+            listOf("z" to listOf("need"), "y" to listOf("work", "idle-old"), "x" to listOf("idle-new")),
+            keys(sidebarSections(sessions, SidebarGrouping.Project, unread)),
+        )
+        val idle = listOf(s("a", project = "a", active = 9), s("b", project = "b", active = 1))
+        val bUnread = { x: SessionSummary -> rowStatus(x, waiting = false, unread = x.sid.key == "b") }
+        assertEquals(listOf("b", "a"), sidebarSections(idle, SidebarGrouping.Project, bUnread).map { it.first })
+    }
+
+    @Test
+    fun onlyAnIdleSessionIsUnread() {
+        assertEquals(false, rowStatus(s("a"), waiting = true, unread = true).unread)
+        assertEquals(false, rowStatus(s("a", turn = TurnState.Working), waiting = false, unread = true).unread)
+    }
+
+    @Test
     fun byMachine() {
         assertEquals(listOf("~zod", "~dux"), sidebarSections(sessions, SidebarGrouping.Machine, statusOf).map { it.first })
     }
