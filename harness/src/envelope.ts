@@ -72,7 +72,9 @@ export type HarnessEvent =
   // the reins CLI (protocol 19): ask this machine's controller to start a
   // session here, or to send, interrupt or end one it controls. An older
   // desk drops it as a bad event
-  | { type: 'do'; op: 'start'; agentId: string; cwd: string; opts: string }
+  // parent (protocol 21): the session the CLI ran in; its controller gets
+  // the start. An older desk ignores it
+  | { type: 'do'; op: 'start'; agentId: string; cwd: string; opts: string; parent?: Sid }
   | { type: 'do'; op: 'send'; sid: Sid; text: string }
   | { type: 'do'; op: 'interrupt' | 'end'; sid: Sid };
 

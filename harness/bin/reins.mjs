@@ -74,6 +74,8 @@ switch (op) {
     if (!args.prompt.trim()) usage('new: no prompt');
     args.cwd = flags.cwd || process.cwd();
     for (const k of ['agent', 'title', 'model']) if (flags[k]) args[k] = flags[k];
+    // inside a session, its controller gets the start (protocol 21)
+    if (process.env.REINS_SID) args.parent = process.env.REINS_SID;
     break;
   }
   default: usage(`no command ${op}`);

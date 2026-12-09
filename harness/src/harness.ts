@@ -1480,7 +1480,10 @@ export class Harness {
             rej(new Error('the controller started nothing: is its desk at protocol 19, and this machine one of its devices?'));
           }, this.cliStartMs);
           this.cliStarts.set(nonce, s => { clearTimeout(t); this.cliStarts.delete(nonce); res(s); });
-          try { this.cliDo({ op: 'start', agentId: o.agent, cwd: o.cwd, opts }); }
+          // the session the CLI ran in, when this harness runs it
+          let parent: Sid | undefined;
+          if (o.parent) { try { parent = this.cliLive(o.parent).sid; } catch { /* an ended or unknown parent: no parent */ } }
+          try { this.cliDo({ op: 'start', agentId: o.agent, cwd: o.cwd, opts, ...(parent ? { parent } : {}) }); }
           catch (e) { clearTimeout(t); this.cliStarts.delete(nonce); rej(e); }
         });
         const key = sidKey(sid);

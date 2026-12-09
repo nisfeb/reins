@@ -25,7 +25,7 @@ export const OPS: Record<string, string> = {
   send: '{session, text}: a turn to the session, logged as yours',
   interrupt: '{session}: stop its current turn',
   stop: '{session}: end the session',
-  new: '{agent?="claude-code", cwd, prompt, title?, model?, wait?}: start a session on this machine with prompt as its first turn',
+  new: '{agent?="claude-code", cwd, prompt, title?, model?, parent?, wait?}: start a session on this machine with prompt as its first turn',
 };
 
 export interface SessionRow {
@@ -42,7 +42,9 @@ export interface ControlApi {
   send(key: string, text: string): Promise<void>;
   interrupt(key: string): Promise<void>;
   stop(key: string): Promise<void>;
-  start(o: { agent: string; cwd: string; prompt: string; title?: string; model?: string }): Promise<SessionRow>;
+  // parent: the session the CLI ran in (its REINS_SID), so the start goes
+  // to that session's controller (protocol 21)
+  start(o: { agent: string; cwd: string; prompt: string; title?: string; model?: string; parent?: string }): Promise<SessionRow>;
 }
 
 const WAIT_MAX_S = 6 * 3600;
@@ -144,7 +146,8 @@ export class Control {
         if (!prompt.trim()) throw new Error('new: no prompt');
         if (!cwd) throw new Error('new: no cwd');
         const row = await this.api.start({ agent: String(a.agent ?? 'claude-code'), cwd, prompt,
-          ...(a.title ? { title: String(a.title) } : {}), ...(a.model ? { model: String(a.model) } : {}) });
+          ...(a.title ? { title: String(a.title) } : {}), ...(a.model ? { model: String(a.model) } : {}),
+          ...(a.parent ? { parent: String(a.parent) } : {}) });
         return row;
       }
       default: throw new Error(`no op ${op || '(none)'}: try api`);

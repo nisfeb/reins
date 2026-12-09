@@ -109,9 +109,22 @@ test('the harness: ls, send, capture and wait through its controller; new mints 
     assert.equal(r.result.title, 'cli job');
     assert.deepEqual(dos().at(-1), { type: 'do', op: 'send', sid: sid2, text: 'do the thing' });
 
+    // a start from inside a session names it as the parent (protocol 21),
+    // so its controller gets the start; a parent this machine does not run
+    // is no parent
+    const nested = call(path, 'new', { cwd: '/tmp', prompt: 'x', agent: 'echo', parent: '0v2' });
+    await until(() => dos().filter((d: any) => d.op === 'start').length === 2);
+    assert.deepEqual(dos().filter((d: any) => d.op === 'start')[1].parent, sid2);
+    const stray = call(path, 'new', { cwd: '/tmp', prompt: 'x', agent: 'echo', parent: '0vnope' });
+    await until(() => dos().filter((d: any) => d.op === 'start').length === 3);
+    assert.equal('parent' in dos().filter((d: any) => d.op === 'start')[2], false);
+    assert.equal((await nested).ok, false);
+    assert.equal((await stray).ok, false);
+
     // a start the controller never makes times out with a reason
     const lost = await call(path, 'new', { cwd: '/tmp', prompt: 'x', agent: 'echo' });
     assert.match(lost.error, /protocol 19/);
+    assert.equal('parent' in dos().filter((d: any) => d.op === 'start').at(-1), false);
 
     // the CLI itself, as a session would run it
     const out = await new Promise<string>((res, rej) => execFile(process.execPath, ['bin/reins.mjs', 'ls', '--json'],
