@@ -68,15 +68,46 @@
 ::  go to the session's controller. the device is always src: a poke
 ::  names no host
 +$  device-do
-  $%  [%start agent-id=@ta cwd=@t opts=@t]
+  $%  ::  parent (protocol 21): the session the CLI ran in, from its
+      ::  REINS_SID. the start goes to that session's controller
+      [%start agent-id=@ta cwd=@t opts=@t parent=(unit sid)]
       [%send =sid text=@t]
       [%interrupt =sid]
       [%end =sid]
+  ==
+::  a change to a machine's owners (protocol 21). as a local admin it
+::  applies to this ship, as a %reins-owners poke it is the machine's
+::  owner changing the machine's owners. owner is also an allowed ship:
+::  %own allows it, and %disallow takes it out of the owners
++$  owner-act
+  $%  [%own =ship]
+      [%disown =ship]
+  ==
+::  who owns a machine and who only runs sessions on it (protocol 21),
+::  as the machine last said on its /health feed
++$  owner-view  [owners=(set ship) members=(set ship)]
+::  what a sending ship copies to a receiving one (protocol 21, mark
+::  %reins-copy): its project backlogs, schedules and connection records.
+::  never a secret: those stay in the harness's connections.json by id
++$  copy
+  $:  requests=(list request)
+      schedules=(list schedule)
+      connections=(list connection)
   ==
 ::  local admin, mark %noun
 +$  admin
   $%  [%allow =ship]
       [%disallow =ship]
+      [%own =ship]                          ::  protocol 21
+      [%disown =ship]
+      ::  as %own or %disown, on a machine we control: applied here when
+      ::  host is us, else poked to the host (we must be its owner)
+      [%owners-on host=ship act=owner-act]
+      ::  arm a one-shot, expiring (~h1) acceptance of a copy from a ship
+      ::  (the receiving side); and send our copy to a ship (the sending
+      ::  side), both local acts. copied schedules arrive turned off
+      [%accept-copy from=ship]
+      [%copy-to =ship]
       [%watch-device =ship]
       [%set-task-host host=(unit ship)]
       [%set-tick interval=(unit @dr)]

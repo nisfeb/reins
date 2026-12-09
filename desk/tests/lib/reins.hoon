@@ -460,6 +460,97 @@
     !>  (de-admin:reins [%o (malt ~[['action' [%s 'allow']] ['ship' [%s 'xyz']]])])
   ==
 ::
+::  owners (protocol 21): own and disown here, or on a machine we control
+++  test-de-admin-owners
+  =/  mk
+    |=  l=(list [@t json])
+    (de-admin:reins [%o (malt l)])
+  ;:  weld
+    %+  expect-eq  !>(`(unit admin:reins)``[%own ~tyr])
+    !>((mk ~[['action' s+'own'] ['ship' s+'~tyr']]))
+  ::
+    %+  expect-eq  !>(`(unit admin:reins)``[%disown ~tyr])
+    !>((mk ~[['action' s+'disown'] ['ship' s+'~tyr']]))
+  ::
+    %+  expect-eq  !>(`(unit admin:reins)``[%owners-on ~nec [%own ~tyr]])
+    !>((mk ~[['action' s+'own'] ['ship' s+'~tyr'] ['host' s+'~nec']]))
+  ::
+    %+  expect-eq  !>(`(unit admin:reins)``[%owners-on ~nec [%disown ~tyr]])
+    !>((mk ~[['action' s+'disown'] ['ship' s+'~tyr'] ['host' s+'~nec']]))
+  ::
+    %+  expect-eq  !>(`(unit admin:reins)``[%accept-copy ~tyr])
+    !>((mk ~[['action' s+'accept-copy'] ['ship' s+'~tyr']]))
+  ::
+    %+  expect-eq  !>(`(unit admin:reins)``[%copy-to ~tyr])
+    !>((mk ~[['action' s+'copy-to'] ['ship' s+'~tyr']]))
+  ::  a bad ship or a bad host is refused
+    %+  expect-eq  !>(`(unit admin:reins)`~)
+    !>((mk ~[['action' s+'own'] ['ship' s+'xyz']]))
+  ::
+    %+  expect-eq  !>(`(unit admin:reins)`~)
+    !>((mk ~[['action' s+'own'] ['ship' s+'~tyr'] ['host' s+'xyz']]))
+  ==
+::  the owners fact round trips, and a plain object is not one
+++  test-owners-fact-round-trips
+  =/  v=owner-view:sur  [(sy ~[~zod ~nec]) (sy ~[~bud])]
+  ;:  weld
+    %+  expect-eq  !>(`(unit owner-view:sur)``v)
+    !>((de-owners-fact:reins (en-owners-fact:reins v)))
+  ::
+    %+  expect-eq  !>(`(unit owner-view:sur)`~)
+    !>((de-owners-fact:reins (en-owner-view:reins v)))
+  ::
+    %+  expect-eq  !>(`(unit owner-view:sur)`~)
+    !>((de-owners-fact:reins s+'x'))
+  ==
+::  /x/devices tells who owns each machine, null until it said
+++  test-en-devices-carries-owners
+  =/  v=owner-view:sur  [(sy ~[~zod ~nec]) (sy ~[~bud])]
+  =/  j
+    %:  en-devices:reins
+      ~zod  %active  (my ~[[~nec v]])
+      ~[[~nec & %up %active] [~bud | %unknown %active]]
+      ~  ~
+    ==
+  ?>  ?=([%o *] j)
+  =/  ds  (~(got by p.j) 'devices')
+  ?>  ?=([%a [%o *] [%o *] ~] ds)
+  ;:  weld
+    %+  expect-eq  !>(`(unit json)``(en-owner-view:reins v))
+    !>((~(get by p.i.p.ds) 'owners'))
+  ::
+    %+  expect-eq  !>(`(unit json)``~)
+    !>((~(get by p.i.t.p.ds) 'owners'))
+  ==
+::  a harness's CLI start may name the session it ran in (protocol 21)
+++  test-de-h-event-do-start-parent
+  =/  mk
+    |=  extra=(list [@t json])
+    %-  de-h-event:reins
+    :-  %o
+    %-  malt
+    ^-  (list [@t json])
+    :*  ['type' s+'do']  ['op' s+'start']  ['agentId' s+'echo']
+        ['cwd' s+'/w']  ['opts' s+'{}']  extra
+    ==
+  ;:  weld
+    %+  expect-eq
+      !>  ^-  (unit h-event:sur)  `[%do %start ~.echo '/w' '{}' ~]
+    !>((mk ~))
+  ::
+    %+  expect-eq
+      !>  ^-  (unit h-event:sur)
+          `[%do %start ~.echo '/w' '{}' `[~zod `@uv`0v5]]
+    !>  %-  mk
+        ~[['parent' (pairs:enjs:format ~[['controller' s+'~zod'] ['key' s+'0v5']])]]
+  ::  a bad parent is no parent, not a refusal
+    %+  expect-eq
+      !>  ^-  (unit h-event:sur)  `[%do %start ~.echo '/w' '{}' ~]
+    !>((mk ~[['parent' s+'x']]))
+  ==
+::  protocol 21
+++  test-protocol-is-21
+  (expect-eq !>(21) !>(protocol:reins))
 ::  a restore carries the /x/export jam as @uw; anything else is refused
 ++  test-de-admin-restore-state
   =/  mk
@@ -2037,7 +2128,7 @@
 ++  test-en-devices-carries-state
   =/  j
     %:  en-devices:reins
-      ~zod  %paused
+      ~zod  %paused  ~
       ~[[~nec & %up %draining] [~bud | %unknown %active]]
       ~  ~
     ==

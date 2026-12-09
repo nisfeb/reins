@@ -14,7 +14,7 @@
 ::  ship <-> harness or ship <-> client protocol. a harness reports the one
 ::  it expects; the client compares both with its own.
 ::
-++  protocol  20
+++  protocol  21
 ::
 ++  en-env
   |=  [id=@t kind=@t body=json]
@@ -229,7 +229,8 @@
       =/  os  (so-at m 'opts')
       ?:  |(?=(~ ag) ?=(~ cw) ?=(~ os))  ~
       ?.  ((sane %ta) u.ag)  ~
-      `[%do %start `@ta`u.ag u.cw u.os]
+      ::  parent (protocol 21) is optional: the session the CLI ran in
+      `[%do %start `@ta`u.ag u.cw u.os (de-sid (fall (~(get by m) 'parent') ~))]
     =/  s  (de-sid (fall (~(get by m) 'sid') ~))
     ?~  s  ~
     ?:  =('send' u.op)
@@ -1042,6 +1043,23 @@
     ?.  ?=([%s *] u.hv)  ~
     ?~  who=(slaw %p p.u.hv)  ~
     `[%set-task-host `u.who]
+  ::
+      ?(%'own' %'disown')
+    ::  protocol 21: here, or on a machine we control when host is given
+    ?~  shp=(biff (so-at m 'ship') (cury slaw %p))  ~
+    =/  act=owner-act:reins
+      ?:(=('own' u.act) [%own u.shp] [%disown u.shp])
+    ?.  (~(has by m) 'host')  `act
+    ?~  hst=(biff (so-at m 'host') (cury slaw %p))  ~
+    `[%owners-on u.hst act]
+  ::
+      %'accept-copy'
+    ?~  shp=(biff (so-at m 'ship') (cury slaw %p))  ~
+    `[%accept-copy u.shp]
+  ::
+      %'copy-to'
+    ?~  shp=(biff (so-at m 'ship') (cury slaw %p))  ~
+    `[%copy-to u.shp]
   ::
       %'update-harness'
     =/  shp  (biff (so-at m 'ship') (cury slaw %p))
@@ -2143,6 +2161,46 @@
       %removed
     ~[['type' [%s 'removed']] ['id' [%s (scot %uv id.u)]]]
   ==
+::  +en-ships: a set of ships as a sorted array
+::
+++  en-ships
+  |=  s=(set ship)
+  ^-  json
+  :-  %a
+  (turn (sort ~(tap in s) aor) |=(w=ship [%s (scot %p w)]))
+::  +en-owner-view: {"owners":[..],"members":[..]}
+::
+++  en-owner-view
+  |=  v=owner-view:reins
+  ^-  json
+  %-  pairs:enjs:format
+  :~  ['owners' (en-ships owners.v)]
+      ['members' (en-ships members.v)]
+  ==
+::  +en-owners-fact: a machine's /health feed tells its controllers who
+::  owns it (protocol 21), as a %json fact an older desk ignores
+::
+++  en-owners-fact
+  |=  v=owner-view:reins
+  ^-  json
+  %-  pairs:enjs:format
+  :~  ['type' [%s 'owners']]
+      ['owners' (en-ships owners.v)]
+      ['members' (en-ships members.v)]
+  ==
+::  +de-owners-fact: ~ when the json is not one
+::
+++  de-owners-fact
+  |=  jon=json
+  ^-  (unit owner-view:reins)
+  ?.  ?=([%o *] jon)  ~
+  ?.  =(`'owners' (so-at p.jon 'type'))  ~
+  =/  ships
+    |=  j=(unit json)
+    ^-  (set ship)
+    ?.  ?=([~ %a *] j)  ~
+    (silt (murn p.u.j |=(e=json ?.(?=([%s *] e) ~ (slaw %p p.e)))))
+  `[(ships (~(get by p.jon) 'owners')) (ships (~(get by p.jon) 'members'))]
 ::  +en-devices: /x/devices scry body. each device, and this ship as
 ::  self, carries its latest health (null until its harness reports one),
 ::  its harness's version and its desk protocol (null until known), and
@@ -2152,6 +2210,7 @@
 ++  en-devices
   |=  $:  our=ship
           self=device-state:reins
+          owned=(map ship owner-view:reins)
           devs=(list [=ship online=? harness=?(%up %down %unknown) state=device-state:reins])
           health=(map ship health:reins)
           versions=(map ship version-info:reins)
@@ -2162,6 +2221,13 @@
     ^-  json
     =/  h  (~(get by health) s)
     ?~(h ~ (en-health u.h))
+  ::  who owns a machine and who only runs sessions on it (protocol 21),
+  ::  null until it has said
+  =/  ov
+    |=  s=ship
+    ^-  json
+    =/  o  (~(get by owned) s)
+    ?~(o ~ (en-owner-view u.o))
   =/  hv
     |=  s=ship
     ^-  json
@@ -2181,6 +2247,7 @@
           ['online' [%b online]]
           ['harness' [%s `@t`harness]]
           ['health' (hl ship)]
+          ['owners' (ov ship)]
           ['protocol' ?~(v ~ (numb:enjs:format protocol.u.v))]
           ['harnessVersion' (hv ship)]
           ['state' [%s `@t`state]]
@@ -2190,6 +2257,7 @@
       %-  pairs:enjs:format
       :~  ['ship' [%s (scot %p our)]]
           ['health' (hl our)]
+          ['owners' (ov our)]
           ['protocol' (numb:enjs:format protocol)]
           ['harnessVersion' (hv our)]
           ['state' [%s `@t`self]]

@@ -7,7 +7,7 @@
 /-  reins
 /+  lib=reins, default-agent, dbug
 |%
-+$  versioned-state  $%(state-0 state-1 state-2 state-3 state-4 state-5 state-6 state-7 state-8 state-9 state-10 state-11 state-12 state-13 state-14 state-15 state-16 state-17 state-18 state-19 state-20)
++$  versioned-state  $%(state-0 state-1 state-2 state-3 state-4 state-5 state-6 state-7 state-8 state-9 state-10 state-11 state-12 state-13 state-14 state-15 state-16 state-17 state-18 state-19 state-20 state-21)
 +$  state-0
   $:  %0
       allow=(set ship)
@@ -649,6 +649,56 @@
       own=host-report:reins
       reports=(map ship host-report:reins)
   ==
+::  state-21 (protocol 21), right after the tag: who owns this machine
+::  besides this ship (empty is the old rule: its only allowed ship),
+::  who the machines we watch say their owners and members are, and the
+::  one-shot acceptance of a copy from a ship (+handle-admin
+::  %accept-copy). none on migration
++$  state-21
+  $:  %21
+      owners=(set ship)
+      peers=(map ship owner-view:reins)
+      accept=(unit [from=ship until=@da])
+      connections=(map @uv connection:reins)
+      cx=conn-side:reins
+      books=(map @uv sched-book:reins)
+      dev-states=(map ship device-state:reins)
+      labels=(map sid:reins @t)
+      titled=(set sid:reins)
+      stamps=(map sid:reins (map @ud @da))
+      skew=(map sid:reins @ud)
+      requests=(map @uv request:reins)
+      schedules=(map @uv schedule:reins)
+      sched-timer=(unit @da)
+      spend=(map sid:reins sess-spend:reins)
+      history=(map ship (list sample:reins))
+      results=(map task-id:reins task-result:reins)
+      queues=(map sid:reins (list queued:reins))
+      delivering=(map sid:reins [=queued:reins acked=? worked=? lost=?])
+      injecting=(map sid:reins (list queued:reins))
+      turns=(map sid:reins [mark=?(%working %idle %unknown) at=@da])
+      designated-by=(unit ship)
+      moves=(map task-id:reins task-move:reins)
+      task-notes=(list [at=@da id=(unit task-id:reins) note=@t])
+      outbox=(map ship (list @ta))
+      waiting=(unit [host=ship dos=(list task-do:reins)])
+      versions=(map ship version-info:reins)
+      health=(map ship health:reins)
+      meta=(map sid:reins sess-meta:reins)
+      allow=(set ship)
+      harness=?(%up %down)
+      inventory=(list agent-desc:reins)
+      hosted=(map sid:reins session:reins)
+      devices=(map ship device:reins)
+      mirrored=(map sid:reins session:reins)
+      pending=(map @uv [=ship sid=(unit sid:reins) deadline=@da])
+      task-host=(unit ship)
+      tick=(unit @dr)
+      tasks=(map task-id:reins task:reins)
+      tick-timer=(unit @da)
+      own=host-report:reins
+      reports=(map ship host-report:reins)
+  ==
 +$  card  card:agent:gall
 --
 %-  agent:dbug
@@ -670,7 +720,7 @@
 ::  from a harness %report of kind login. transient: it holds no token and
 ::  need not survive a reload (a fresh /login re-reports). /x/logins reads it.
 =|  logins=(map ship (map @t login-result:reins))
-=|  state-20
+=|  state-21
 =*  state  -
 ^-  agent:gall
 =<
@@ -733,6 +783,18 @@
     ?>  (allowed:hc src.bowl)
     =^  cards  state  (handle-device-do:hc src.bowl !<(device-do:reins vase))
     [cards this(git-state live-git:hc, attention live-attention:hc)]
+  ::
+      %reins-owners
+    ::  protocol 21: a machine's owner changes its owners. only an owner
+    ::  may, and the guard in +owner-change keeps one remote owner
+    ?>  (is-owner:hc src.bowl)
+    =^  cards  state  (owner-change:hc !<(owner-act:reins vase))
+    [cards this]
+  ::
+      %reins-copy
+    ::  protocol 21: the copy we armed with %accept-copy, from that ship
+    =^  cards  state  (take-copy:hc src.bowl !<(copy:reins vase))
+    [cards this]
   ::
       %reins-task-do
     ?>  =(our.bowl src.bowl)
@@ -871,9 +933,11 @@
       [%health ~]
     ?>  (allowed:hc src.bowl)
     =/  h  (~(get by health) our.bowl)
+    ::  who owns us rides the same feed (protocol 21), as json
+    =/  own=card  [%give %fact ~ %json !>((en-owners-fact:lib owner-view-now:hc))]
     :_  this
-    ?~  h  ~
-    [%give %fact ~ %reins-health !>(u.h)]~
+    ?~  h  [own]~
+    [[%give %fact ~ %reins-health !>(u.h)] own ~]
   ::
       [%version ~]
     ?>  (allowed:hc src.bowl)
@@ -907,6 +971,7 @@
     !>  %:  en-devices:lib
           our.bowl
           (state-of:hc our.bowl)
+          (~(put by peers) our.bowl owner-view-now:hc)
           %+  turn  ~(tap by devices)
           |=  [s=ship d=device:reins]
           [s online.d harness.d (state-of:hc s)]
@@ -1346,6 +1411,19 @@
     ?~  p.sign  `this
     ((slog 'reins: a host refused to watch an inbox' ~) `this)
   ::
+      [%owners @ ~]
+    ::  a machine's answer to an owners change we sent: a refusal is
+    ::  logged
+    ?.  ?=(%poke-ack -.sign)  `this
+    ?~  p.sign  `this
+    ((slog 'reins: a machine refused an owners change' u.p.sign) `this)
+  ::
+      [%copy @ ~]
+    ::  a ship's answer to the copy we sent it
+    ?.  ?=(%poke-ack -.sign)  `this
+    ?~  p.sign  `this
+    ((slog 'reins: a copy was refused' u.p.sign) `this)
+  ::
       [%device-do ~]
     ::  our controller's answer to a CLI request: a refusal is logged; the
     ::  CLI waiting on it times out and says so
@@ -1451,8 +1529,13 @@
     ?~  who  `this
     ?+    -.sign  `this
         %fact
-      ?.  =(%reins-health p.cage.sign)  `this
       ?.  (~(has by devices) u.who)  `this  ::  in-flight fact after disallow
+      ::  who owns the machine (protocol 21): a json fact on the feed
+      ?:  =(%json p.cage.sign)
+        =/  ov  (de-owners-fact:lib !<(json q.cage.sign))
+        ?~  ov  `this
+        `this(peers (~(put by peers) u.who u.ov))
+      ?.  =(%reins-health p.cage.sign)  `this
       =/  h  !<(health:reins q.cage.sign)
       =/  us  usage:(~(gut by reports) u.who *host-report:reins)
       :-  ~
@@ -1666,13 +1749,86 @@
   |=  who=ship
   ^-  ?
   |(=(our.bowl who) (~(has in allow) who))
-::  +is-owner: the machine's owner: this ship, or its only allowed ship.
-::  who is src.bowl (or our.bowl locally), never anything in a poke
+::  +is-owner: an owner of the machine: this ship, a ship in the owners
+::  (protocol 21), or, with no owners set, its only allowed ship. who is
+::  src.bowl (or our.bowl locally), never anything in a poke
 ::
 ++  is-owner
   |=  who=ship
   ^-  ?
-  |(=(our.bowl who) =(allow (sy ~[who])))
+  ?|  =(our.bowl who)
+      (~(has in owners) who)
+      &(=(~ owners) =(allow (sy ~[who])))
+  ==
+::  +owner-view-of: who owns a machine with these owners and allowed
+::  ships: this ship; the owners (protocol 21) or, with none set, the
+::  only allowed ship; the rest of those allowed only run sessions
+::
+++  owner-view-of
+  |=  [os=(set ship) al=(set ship)]
+  ^-  owner-view:reins
+  =/  rem=(set ship)
+    ?.  =(~ os)  (~(del in os) our.bowl)
+    ?.  ?=([@ ~] ~(tap in al))  ~
+    al
+  [(~(put in rem) our.bowl) (~(dif in al) rem)]
+::  +owner-view-now: those, as the machine stands
+::
+++  owner-view-now
+  ^-  owner-view:reins
+  (owner-view-of owners allow)
+::  +remote-owners: the owners besides this ship
+::
+++  remote-owners
+  ^-  (set ship)
+  (~(del in owners:owner-view-now) our.bowl)
+::  +owner-cards: the owners as they stand, for each /health watcher
+::
+++  owner-cards
+  ^-  (list card)
+  [%give %fact ~[/health] %json !>((en-owners-fact:lib owner-view-now))]~
+::  +owner-change: change this machine's owners. an owner is allowed too,
+::  so %own allows. with no owners set, %own first makes the only allowed
+::  ship an owner, so adding one never takes ownership from it. refused
+::  when it would leave none besides this ship while two or more ships
+::  are allowed (nobody could then log in an account or add a connection)
+::
+++  owner-change
+  |=  act=owner-act:reins
+  ^-  (quip card _state)
+  ?-    -.act
+      %own
+    ?:  =(ship.act our.bowl)  `state
+    =/  base=(set ship)  ?:(=(~ owners) remote-owners owners)
+    =.  owners  (~(put in base) ship.act)
+    =.  allow   (~(put in allow) ship.act)
+    [owner-cards state]
+  ::
+      %disown
+    ?:  =(ship.act our.bowl)
+      ~|('reins: the machine\'s own ship is always an owner' !!)
+    ?.  (~(has in remote-owners) ship.act)  `state
+    ?:  =(~ owners)
+      ~|  'reins: it is the only allowed ship; disallow it instead'
+      !!
+    =/  left=(set ship)  (~(del in owners) ship.act)
+    ?:  =(~ left)
+      ~|  (owners-first allow ship.act)
+      !!
+    =.  owners  left
+    [owner-cards state]
+  ==
+::  +owners-first: the refusal for a change that would leave no owner:
+::  which ship to add first
+::
+++  owners-first
+  |=  [al=(set ship) gone=ship]
+  ^-  @t
+  =/  rest=(list ship)  ~(tap in (~(del in al) gone))
+  ?~  rest
+    'reins: it is the only allowed ship; disallow it instead'
+  %-  crip
+  "reins: that would leave no owner; add one first, such as {(scow %p i.rest)}"
 ::  +task-ok: may [from] add or change a task for [dev]? a task drives
 ::  its device with our standing there, so another ship may only target
 ::  us (it is allowed here) or itself; our owner and the ship that made
@@ -2119,8 +2275,15 @@
   |=  old=versioned-state
   ^-  (quip card _state)
   =/  spin=(list card)  [%pass /lick %arvo %l %spin /'reins.sock']~
-  =/  was-9=?  ?=(?(%9 %10 %11 %12 %13 %14 %15 %16 %17 %18 %19 %20) -.old)
+  =/  was-9=?  ?=(?(%9 %10 %11 %12 %13 %14 %15 %16 %17 %18 %19 %20 %21) -.old)
   =.  state
+    ?:  ?=(%21 -.old)  old
+    ::  state-21 adds the owners, what machines say of theirs, and the
+    ::  copy acceptance: none on migrate, so the old owner rule holds
+    :^  %21  ~  ~
+    :-  ~
+    =<  +
+    ^-  state-20
     ?:  ?=(%20 -.old)  old
     ::  state-20 adds service connections, none on migrate
     :^  %20  ~  *conn-side:reins
@@ -2231,7 +2394,7 @@
   ::  waiting for a hello, and a device whose kick fell in a reload is back
   =/  known  ~(tap in ~(key by devices))
   ::  state 18 is new: every device we watch is active
-  =?  dev-states  !?=(?(%18 %19 %20) -.old)
+  =?  dev-states  !?=(?(%18 %19 %20 %21) -.old)
     (~(run by devices) |=(* `device-state:reins`%active))
   ::  state 9 is new: each session's turn mark, read from its log once
   =?  turns  !was-9
@@ -2247,7 +2410,7 @@
     `[sid.ses [%idle `@da`0]]
   ::  state 17 is new: a session renamed by hand before labels came keeps
   ::  its name (+hand-named), so the first label does not take it
-  =?  titled  !?=(?(%17 %18 %19 %20) -.old)
+  =?  titled  !?=(?(%17 %18 %19 %20 %21) -.old)
     %-  ~(gas in *(set sid:reins))
     %+  murn  (weld ~(val by hosted) ~(val by mirrored))
     |=  ses=session:reins
@@ -2258,7 +2421,7 @@
     `sid.ses
   ::  state 15 is new: each mirror's skew, from its log (+old-skew), and
   ::  before the rewatches below, which ask the host from it
-  =?  skew  !?=(?(%15 %16 %17 %18 %19 %20) -.old)
+  =?  skew  !?=(?(%15 %16 %17 %18 %19 %20 %21) -.old)
     %-  ~(gas by *(map sid:reins @ud))
     %+  murn  ~(val by mirrored)
     |=  ses=session:reins
@@ -2267,7 +2430,7 @@
     ?:(=(0 n) ~ `[sid.ses n])
   =/  rewatch=(list card)
     ;:  weld
-      ?:(?=(?(%3 %4 %5 %6 %7 %8 %9 %10 %11 %12 %13 %14 %15 %16 %17 %18 %19 %20) -.old) ~ (turn known watch-report))
+      ?:(?=(?(%3 %4 %5 %6 %7 %8 %9 %10 %11 %12 %13 %14 %15 %16 %17 %18 %19 %20 %21) -.old) ~ (turn known watch-report))
       ^-  (list card)
       (zing (turn known |=(w=ship (watch-missing w ~[%inv %hel %ver]))))
       ::  a mirror cut off by a kick may still run on its host: watch again,
@@ -2323,9 +2486,38 @@
   ^-  (quip card _state)
   ?-    -.act
       %allow
-    `state(allow (~(put in allow) ship.act))
+    =.  allow  (~(put in allow) ship.act)
+    [owner-cards state]
+  ::
+      %own
+    (owner-change act)
+  ::
+      %disown
+    (owner-change act)
+  ::
+      %owners-on
+    ?:  =(host.act our.bowl)  (owner-change act.act)
+    ::  a machine we control: its owner (we must be one) acts there
+    :_  state
+    [%pass /owners/(scot %p host.act) %agent [host.act %reins] %poke %reins-owners !>(act.act)]~
+  ::
+      %accept-copy
+    ::  arm one copy, from one ship, for the next hour
+    `state(accept `[from.act (add now.bowl ~h1)])
+  ::
+      %copy-to
+    ::  send our copy: both ships act here, the receiver armed it first
+    :_  state
+    [%pass /copy/(scot %p ship.act) %agent [ship.act %reins] %poke %reins-copy !>(copy-out)]~
   ::
       %disallow
+    ::  taking out the last explicit owner would leave nobody, with two or
+    ::  more ships still allowed
+    ?:  ?&  (~(has in owners) ship.act)
+            =(~ (~(del in owners) ship.act))
+            (gte ~(wyt in (~(del in allow) ship.act)) 2)
+        ==
+      ~|((owners-first allow ship.act) !!)
     =/  leave=(list card)
       ?.  (~(has by devices) ship.act)  ~
       :~  [%pass [%inv (scot %p ship.act) ~] %agent [ship.act %reins] %leave ~]
@@ -2335,6 +2527,8 @@
       ==
     :_  %_  state
           allow    (~(del in allow) ship.act)
+          owners   (~(del in owners) ship.act)
+          peers    (~(del by peers) ship.act)
           devices  (~(del by devices) ship.act)
           dev-states  (~(del by dev-states) ship.act)
           reports  (~(del by reports) ship.act)
@@ -2342,7 +2536,12 @@
           history  (~(del by history) ship.act)
           versions  (~(del by versions) ship.act)
         ==
+    ::  who still owns us is told to the others, as it changed
     %+  weld  leave
+    %+  weld
+      ^-  (list card)
+      =/  v  (owner-view-of (~(del in owners) ship.act) (~(del in allow) ship.act))
+      [%give %fact ~[/health] %json !>((en-owners-fact:lib v))]~
     ^-  (list card)
     %+  murn  ~(tap by sup.bowl)
     |=  [=duct [=ship =path]]
@@ -2835,14 +3034,94 @@
     =^  cards  state  (emit-event s [%output (user-turn:lib text.cmd (lent images.cmd))])
     [(snoc cards req) state]
   ==
-::  +owner-ship: the machine's owner (+is-owner): its only allowed ship,
-::  else this ship
+::  +owner-ship: where a CLI start with no parent session goes: the
+::  machine's only owner besides this ship, else this ship
 ::
 ++  owner-ship
   ^-  ship
-  =/  al  ~(tap in allow)
-  ?:  ?=([@ ~] al)  i.al
+  =/  os  ~(tap in remote-owners)
+  ?:  ?=([@ ~] os)  i.os
   our.bowl
+::  +start-ship: where a CLI start goes (protocol 21): the controller of
+::  the session it ran in, when that ship is allowed, else +owner-ship.
+::  two owners cannot both be the owner, so the session says which
+::
+++  start-ship
+  |=  parent=(unit sid:reins)
+  ^-  ship
+  ?~  parent  owner-ship
+  ?.  (allowed controller.u.parent)  owner-ship
+  controller.u.parent
+::  +copy-out: what we copy to another ship: our feature requests,
+::  schedules and connection records, as they are. secrets are not in
+::  state: they stay in the harness by id
+::
+++  copy-out
+  ^-  copy:reins
+  :+  ~(val by requests)
+    ~(val by schedules)
+  ~(val by connections)
+::  +take-copy: the copy we armed (%accept-copy) from this ship, once and
+::  within the hour. what we already hold by id or name is left as it is
+::  and reported; a copied schedule arrives off, so two ships never fire
+::  it twice; a request arrives held; a connection arrives unchecked
+::
+++  take-copy
+  |=  [from=ship cp=copy:reins]
+  ^-  (quip card _state)
+  =/  acc  accept
+  ?~  acc  ~|('reins: not accepting a copy' !!)
+  ?.  =(from.u.acc from)  ~|('reins: not accepting a copy from that ship' !!)
+  ?:  (gth now.bowl until.u.acc)  ~|('reins: the copy was not accepted in time' !!)
+  =.  accept  ~
+  =^  sk-r  requests
+    =/  rs  requests.cp
+    =|  sk=(list @t)
+    |-  ^-  [(list @t) _requests]
+    ?~  rs  [sk requests]
+    ?:  (~(has by requests) id.i.rs)
+      $(rs t.rs, sk [(cat 3 'request ' (scot %uv id.i.rs)) sk])
+    =.  requests
+      (~(put by requests) id.i.rs i.rs(status %held, queued ~, run ~, sid ~, note ''))
+    $(rs t.rs)
+  =^  sk-s  schedules
+    =/  ss  schedules.cp
+    =|  sk=(list @t)
+    |-  ^-  [(list @t) _schedules]
+    ?~  ss  [sk schedules]
+    ?:  ?|  (~(has by schedules) id.i.ss)
+            (lien ~(val by schedules) |=(o=schedule:reins =(name.o name.i.ss)))
+        ==
+      $(ss t.ss, sk [(cat 3 'schedule ' name.i.ss) sk])
+    =.  schedules  (~(put by schedules) id.i.ss i.ss(enabled |, last ~))
+    $(ss t.ss)
+  =^  sk-c  connections
+    =/  cs  connections.cp
+    =|  sk=(list @t)
+    |-  ^-  [(list @t) _connections]
+    ?~  cs  [sk connections]
+    ?:  ?|  (~(has by connections) id.i.cs)
+            (lien ~(val by connections) |=(o=connection:reins =(name.o name.i.cs)))
+        ==
+      $(cs t.cs, sk [(cat 3 'connection ' name.i.cs) sk])
+    =.  connections
+      (~(put by connections) id.i.cs i.cs(status %unknown, detail 'copied', checked *@da))
+    $(cs t.cs)
+  =/  skipped=(list @t)  :(weld (flop sk-r) (flop sk-s) (flop sk-c))
+  =/  sum=tape
+    ;:  weld
+      "reins: copy from {(scow %p from)}: "
+      "{(a-co:co (sub (lent requests.cp) (lent sk-r)))} requests held, "
+      "{(a-co:co (sub (lent schedules.cp) (lent sk-s)))} schedules (off), "
+      "{(a-co:co (sub (lent connections.cp) (lent sk-c)))} connections"
+    ==
+  =/  note=(list tank)
+    ?~  skipped  [leaf+sum]~
+    :~  leaf+sum
+        leaf+"reins: copy skipped, already here: {(trip (rap 3 (join ', ' skipped)))}"
+    ==
+  =^  sc  state  arm-sched
+  [sc ((slog note) state)]
 ::  +route-device-do: our harness asks for a session (the reins CLI). a
 ::  start goes to our owner, the rest to the session's controller; one
 ::  that is us takes it here. a refusal there nacks, and is only logged
@@ -2853,7 +3132,7 @@
   ^-  (quip card _state)
   =/  to=ship
     ?-  -.d
-      %start      owner-ship
+      %start      (start-ship parent.d)
       %send       controller.sid.d
       %interrupt  controller.sid.d
       %end        controller.sid.d
