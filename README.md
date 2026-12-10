@@ -183,16 +183,19 @@ The rules are these.
 
 - Adding an owner also allows it.
 - Disallowing an owner removes it from the owners.
-- The last remote owner cannot be removed while two or more ships are allowed, because that would leave nobody who owns the machine.
+- The last explicit owner cannot be disallowed while any other ship stays allowed. Own another ship first, or the empty-owners rule would hand the machine to that member.
+- The last remote owner cannot be disowned while two or more ships are allowed, because that would leave nobody who owns the machine.
+- Allowing a second ship on a machine with no owners set first writes the only allowed ship down as its owner, so it keeps the machine.
+- Retiring a machine removes it from the owners, and the guards do not hold the retirement back.
 - Members see nothing of other members' sessions.
 
-A session that runs `reins new` passes its own key as its parent. The start then goes to the machine's controller for that parent session, so a session's children are listed with it. With no parent, the start goes to the machine's only remote owner, or runs on the machine itself.
+A session that runs `reins new` passes its own key as its parent. The parent only counts when this machine hosts that session. The start then goes to the machine's controller for that parent session, so a session's children are listed with it. With no parent, the start goes to the machine's only remote owner, or runs on the machine itself.
 
 ### Copying between ships
 
 Projects (the held feature requests), schedules and connection records move straight from one ship to another, with no file in between. On the ship that receives, choose **Copy from ship** in the Machines screen and name the sending ship, or poke `{"action":"accept-copy","ship":"~sender"}`. That arms one copy from that ship for an hour. Then, on the sending ship, choose **Copy to ship** and name the receiver, or poke `{"action":"copy-to","ship":"~receiver"}`.
 
-The copy carries ids, names, hosts, grants, allowlists and confirm sets, and never a password or key. Those stay in each machine's `connections.json`, so a copied connection arrives as unknown and needs its secret entered on its machine. Schedules arrive turned off. A request arrives held. An entry whose id or name the receiver already has is not overwritten. The receiver's log lists what came across and what was skipped. The arm is spent by one copy and lapses after an hour.
+A copy holds at most 500 of each kind, and a connection whose machine is not this one or one of its devices is skipped. The copy carries ids, names, hosts, grants, allowlists and confirm sets, and never a password or key. Those stay in each machine's `connections.json`, so a copied connection arrives as unknown and needs its secret entered on its machine. Schedules arrive turned off. A request arrives held. An entry whose id or name the receiver already has is not overwritten. The receiver's log lists what came across and what was skipped. The arm is spent by one copy and lapses after an hour.
 
 ## Docs
 
