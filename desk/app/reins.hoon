@@ -1431,6 +1431,19 @@
     ?~  p.sign  `this
     ((slog 'reins: the controller refused the CLI request' u.p.sign) `this)
   ::
+      [%device-do %retry @ ~]
+    ::  a start sent with its parent (protocol 21) to a controller whose
+    ::  protocol we did not know: an older desk refuses the fourth field,
+    ::  so the same start goes again without it
+    ?.  ?=(%poke-ack -.sign)  `this
+    ?~  p.sign  `this
+    =/  re=[to=ship three=[%start @ta @t @t]]
+      ;;  [to=ship three=[%start @ta @t @t]]
+      (cue (slav %uw i.t.t.wire))
+    %-  (slog 'reins: a start with a parent was refused, retrying without it' u.p.sign)
+    :_  this
+    [%pass /device-do %agent [to.re %reins] %poke %reins-device-do !>(three.re)]~
+  ::
       [%forget-end ~]
     ::  ack for ending a live session we forgot: the forget asks after it
     ::  say whether the host let it go
@@ -2486,6 +2499,9 @@
   ^-  (quip card _state)
   ?-    -.act
       %allow
+    ::  with no owners set the only allowed ship is the owner: write that
+    ::  down first, so allowing another ship does not take it away
+    =?  owners  &(=(~ owners) !=(~ remote-owners))  remote-owners
     =.  allow  (~(put in allow) ship.act)
     [owner-cards state]
   ::
@@ -2511,11 +2527,12 @@
     [%pass /copy/(scot %p ship.act) %agent [ship.act %reins] %poke %reins-copy !>(copy-out)]~
   ::
       %disallow
-    ::  taking out the last explicit owner would leave nobody, with two or
-    ::  more ships still allowed
+    ::  taking out the last explicit owner would hand the machine to
+    ::  whoever stays allowed (the empty-owners rule), so another is owned
+    ::  first
     ?:  ?&  (~(has in owners) ship.act)
             =(~ (~(del in owners) ship.act))
-            (gte ~(wyt in (~(del in allow) ship.act)) 2)
+            (gte ~(wyt in (~(del in allow) ship.act)) 1)
         ==
       ~|((owners-first allow ship.act) !!)
     =/  leave=(list card)
@@ -2698,6 +2715,9 @@
       [%pass [%timeout (scot %uv k) ~] %arvo %b %rest deadline]
     =.  pending
       (malt (skip ~(tap by pending) |=([@uv s=ship *] =(s ship.act))))
+    ::  a retired machine is not an owner: take it out first, so the
+    ::  guard in %disallow cannot hold the retirement back
+    =.  owners  (~(del in owners) ship.act)
     =^  dc  state  $(act [%disallow ship.act])
     =^  sc  state  arm-sched
     =^  nc  state  (next-requests apps)
@@ -3050,6 +3070,9 @@
   |=  parent=(unit sid:reins)
   ^-  ship
   ?~  parent  owner-ship
+  ::  the parent comes from the CLI's own environment: it must be a
+  ::  session this machine hosts, or it is ignored
+  ?.  (~(has by hosted) u.parent)  owner-ship
   ?.  (allowed controller.u.parent)  owner-ship
   controller.u.parent
 ::  +copy-out: what we copy to another ship: our feature requests,
@@ -3072,8 +3095,14 @@
   =/  acc  accept
   ?~  acc  ~|('reins: not accepting a copy' !!)
   ?.  =(from.u.acc from)  ~|('reins: not accepting a copy from that ship' !!)
-  ?:  (gth now.bowl until.u.acc)  ~|('reins: the copy was not accepted in time' !!)
+  ?:  (gth now.bowl until.u.acc)
+    ::  lapsed: clear the arm, and say so (a nack would undo the clearing)
+    ((slog 'reins: the copy came too late, the arm has lapsed' ~) `state(accept ~))
   =.  accept  ~
+  ::  a copy is bounded, and a record of a machine we do not know is left
+  =.  requests.cp     (scag 500 requests.cp)
+  =.  schedules.cp    (scag 500 schedules.cp)
+  =.  connections.cp  (scag 500 connections.cp)
   =^  sk-r  requests
     =/  rs  requests.cp
     =|  sk=(list @t)
@@ -3100,6 +3129,8 @@
     =|  sk=(list @t)
     |-  ^-  [(list @t) _connections]
     ?~  cs  [sk connections]
+    ?.  |(=(host.i.cs our.bowl) (~(has by devices) host.i.cs))
+      $(cs t.cs, sk [(cat 3 'connection (unknown machine) ' name.i.cs) sk])
     ?:  ?|  (~(has by connections) id.i.cs)
             (lien ~(val by connections) |=(o=connection:reins =(name.o name.i.cs)))
         ==
@@ -3143,8 +3174,30 @@
       %&  p.r
       %|  ((slog 'reins: the CLI request was refused' p.r) `state)
     ==
-  :_  state
-  [%pass /device-do %agent [to %reins] %poke %reins-device-do !>(d)]~
+  ::  protocol 20 desks know a start as three fields and nack a fourth.
+  ::  send the old shape when there is no parent or the controller's desk
+  ::  is known to be older than 21. when its protocol is not known, send
+  ::  the new shape and, if it is refused, the old one (see the
+  ::  /device-do/retry wire). +mar/reins/device-do reads either shape
+  ::
+  ?.  ?=(%start -.d)
+    [[%pass /device-do %agent [to %reins] %poke %reins-device-do !>(d)]~ state]
+  =/  three  [%start agent-id.d cwd.d opts.d]
+  =/  pr=@ud  (proto-of to)
+  ?:  |(?=(~ parent.d) &(!=(0 pr) (lth pr 21)))
+    [[%pass /device-do %agent [to %reins] %poke %reins-device-do !>(three)]~ state]
+  =/  w=path
+    ?:  (gte pr 21)  /device-do
+    /device-do/retry/(scot %uw (jam [to three]))
+  [[%pass w %agent [to %reins] %poke %reins-device-do !>(d)]~ state]
+::  +proto-of: the desk protocol a ship last reported, 0 if unknown
+::
+++  proto-of
+  |=  who=ship
+  ^-  @ud
+  =/  v  (~(get by versions) who)
+  ?~  v  0
+  protocol.u.v
 ::  +handle-device-do: controller role, for a device's harness (from is
 ::  src.bowl, the host). a start mints the sid here, so the session is
 ::  ours like one our client started, and shows in the app; its opts

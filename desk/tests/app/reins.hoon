@@ -2504,13 +2504,20 @@
   ^-  command:sur
   =/  opts=@t  ?:(force '{"force":true}' '{"force":false}')
   [%start-session [who 0v7] %update-harness '' opts]
+::  two allowed ships and no owners set: nobody remote owns the machine
+++  two-allowed
+  ^-  state-2-replica
+  =/  st  (state-with %up)
+  st(allow (sy ~[~nec ~bus]))
+++  two-allowed-now
+  ^-  state-now
+  =/  st=state-now  *state-now
+  st(allow (sy ~[~nec ~bus]))
 ++  test-update-force-refused-from-one-of-many
   %-  eval-mare
   =/  m  (mare ,~)
   ;<  *  bind:m  (do-init %reins reins-agent)
-  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
-  ;<  *  bind:m  (do-poke %noun !>([%allow ~nec]))
-  ;<  *  bind:m  (do-poke %noun !>([%allow ~bus]))
+  ;<  *  bind:m  (do-load reins-agent `!>(two-allowed))
   (ex-fail ((do-as ~nec) (do-poke %reins-command !>((forced-start ~nec &)))))
 ++  test-update-unforced-from-any-allowed
   %-  eval-mare
@@ -2572,9 +2579,7 @@
   %-  eval-mare
   =/  m  (mare ,~)
   ;<  *  bind:m  (do-init %reins reins-agent)
-  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
-  ;<  *  bind:m  (do-poke %noun !>([%allow ~nec]))
-  ;<  *  bind:m  (do-poke %noun !>([%allow ~bus]))
+  ;<  *  bind:m  (do-load reins-agent `!>(two-allowed))
   ;<  ~  bind:m  (ex-fail ((do-as ~nec) (do-poke %reins-command !>((config-start ~nec %harness-config)))))
   (ex-fail ((do-as ~bus) (do-poke %reins-command !>((config-start ~bus %harness-config)))))
 ++  test-harness-config-refused-from-a-non-owner-allowed-ship
@@ -3384,8 +3389,7 @@
   %-  eval-mare
   =/  m  (mare ,~)
   ;<  *  bind:m  (do-init %reins reins-agent)
-  ;<  *  bind:m  (do-poke %noun !>([%allow ~nec]))
-  ;<  *  bind:m  (do-poke %noun !>([%allow ~bus]))
+  ;<  *  bind:m  (do-load reins-agent `!>(`state-now`two-allowed-now))
   ;<  ~  bind:m  (ex-fail ((do-as ~nec) (do-poke %reins-designate !>(`designate:sur`[%be-host `~m5]))))
   ;<  *  bind:m  (do-poke %noun !>([%disallow ~bus]))
   ;<  *  bind:m  ((do-as ~nec) (do-poke %reins-designate !>(`designate:sur`[%be-host `~m5])))
@@ -3401,9 +3405,7 @@
   %-  eval-mare
   =/  m  (mare ,~)
   ;<  *  bind:m  (do-init %reins reins-agent)
-  ;<  *  bind:m  (do-load reins-agent `!>(st))
-  ;<  *  bind:m  (do-poke %noun !>([%allow ~nec]))
-  ;<  *  bind:m  (do-poke %noun !>([%allow ~bus]))
+  ;<  *  bind:m  (do-load reins-agent `!>(st(allow (sy ~[~nec ~bus]))))
   =/  mk  |=(dev=ship `task-do:sur`[%add 'p' (scot %p dev) [dev ~.echo ''] '/tmp'])
   ;<  ~  bind:m  (ex-fail ((do-as ~nec) (do-poke %reins-task !>((mk ~bus)))))
   ;<  ~  bind:m  (ex-fail ((do-as ~nec) (do-poke %reins-task !>(`task-do:sur`[%set-status `@uv`0v2 %cancelled]))))
@@ -5952,7 +5954,7 @@
   ;<  *  bind:m  (do-poke %noun !>([%allow ~nec]))
   ;<  caz=(list card)  bind:m  ((do-as ~nec) (do-poke %reins-command !>(login)))
   ;<  ~  bind:m  (ex-equal !>(&) !>((lien caz |=(c=card ?=([%pass * %arvo %l %spit *] c)))))
-  ;<  *  bind:m  (do-poke %noun !>([%allow ~bus]))
+  ;<  *  bind:m  (do-load reins-agent `!>(two-allowed))
   ;<  ~  bind:m  (ex-fail ((do-as ~nec) (do-poke %reins-command !>(login))))
   ;<  caz2=(list card)  bind:m  (do-poke %reins-do !>(`do:sur`[~zod login]))
   (ex-equal !>(&) !>((lien caz2 |=(c=card ?=([%pass * %arvo %l %spit *] c)))))
@@ -8098,7 +8100,7 @@
   !>  %+  lien  caz
       |=  c=card
       ?.  ?=([%pass [%device-do ~] %agent [%~nec %reins] %poke %reins-device-do *] c)  |
-      =(`device-do:sur`[%start ~.echo '/w' '{"title":"cli job"}' ~] !<(device-do:sur q.cage.task.q.c))
+      =(`*`[%start ~.echo '/w' '{"title":"cli job"}'] q.q.cage.task.q.c)
 ::  the owner starts it on the device under its own sid, titled
 ++  test-cli-start-on-the-controller
   %-  eval-mare
@@ -8209,7 +8211,7 @@
   ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
   ;<  *  bind:m  (do-poke %noun !>([%allow ~nec]))
   ;<  ~  bind:m  (login-from ~nec)
-  ;<  *  bind:m  (do-poke %noun !>([%allow ~bus]))
+  ;<  *  bind:m  (do-load reins-agent `!>(two-allowed))
   ;<  ~  bind:m  (login-refused ~nec)
   (login-refused ~bus)
 ::  one owner: it owns the machine, an allowed member does not
@@ -8430,12 +8432,25 @@
   %+  murn  caz
   |=  c=card
   ^-  (unit ship)
-  ?.  ?=([%pass [%device-do ~] %agent [@ %reins] %poke %reins-device-do *] c)  ~
+  ?.  ?=([%pass [%device-do *] %agent [@ %reins] %poke %reins-device-do *] c)  ~
   `ship.q.c
+::  a state that hosts these sessions, as a CLI's parent must be
+++  hosting
+  |=  sids=(list sid:sur)
+  ^-  state-now
+  =/  st=state-now  *state-now
+  =.  hosted.st
+    %-  malt
+    %+  turn  sids
+    |=  s=sid:sur
+    ^-  [sid:sur session:sur]
+    [s [s ~zod ~.echo '/w' %running ~2024.1.1 ~ ~ 0]]
+  st
 ++  test-cli-start-goes-to-the-parents-controller
   %-  eval-mare
   =/  m  (mare ,~)
   ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(`state-now`(hosting ~[[~bus `@uv`0v7] [~wes `@uv`0v7]])))
   ;<  *  bind:m  (do-poke %noun !>([%own ~nec]))
   ;<  *  bind:m  (do-poke %noun !>([%own ~bus]))
   ;<  *  bind:m  (do-poke %noun !>([%allow ~wes]))
@@ -8446,10 +8461,24 @@
   ;<  c2=(list card)  bind:m
     (do-arvo /lick [%lick %soak /'reins.sock' %reins (cli-start-from `[~wes `@uv`0v7])])
   (ex-equal !>(`(list ship)`~[~wes]) !>((device-do-targets c2)))
+::  the parent is the CLI's own word: one this machine does not host is
+::  ignored
+++  test-cli-start-with-a-parent-we-do-not-host-goes-to-the-only-owner
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %noun !>([%own ~nec]))
+  ;<  *  bind:m  (do-poke %noun !>([%own ~bus]))
+  ;<  *  bind:m  (do-poke %noun !>([%disown ~nec]))
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~wes]))
+  ;<  c1=(list card)  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (cli-start-from `[~wes `@uv`0v7])])
+  (ex-equal !>(`(list ship)`~[~bus]) !>((device-do-targets c1)))
 ++  test-cli-start-of-an-unallowed-controller-goes-to-the-only-owner
   %-  eval-mare
   =/  m  (mare ,~)
   ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(`state-now`(hosting ~[[~tyr `@uv`0v7]])))
   ;<  *  bind:m  (do-poke %noun !>([%own ~nec]))
   ;<  *  bind:m  (do-poke %noun !>([%allow ~bus]))
   ;<  c1=(list card)  bind:m
@@ -8477,6 +8506,7 @@
   %-  eval-mare
   =/  m  (mare ,~)
   ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(`state-now`(hosting ~[[~zod `@uv`0v7]])))
   ;<  *  bind:m  (do-poke %noun !>([%own ~nec]))
   ;<  c1=(list card)  bind:m
     (do-arvo /lick [%lick %soak /'reins.sock' %reins (cli-start-from `[~zod `@uv`0v7])])
@@ -8538,7 +8568,11 @@
   ;<  ~  bind:m  (ex-fail ((do-as ~nec) (do-poke %reins-admin !>(`admin:sur`[%copy-to ~nec]))))
   ;<  *  bind:m  (do-poke %noun !>(`admin:sur`[%accept-copy ~nec]))
   ;<  ~  bind:m  (wait ~h2)
-  ;<  ~  bind:m  (ex-fail ((do-as ~nec) (do-poke %reins-copy !>(cp-all))))
+  ::  late: nothing comes across, and the lapsed arm is cleared
+  ;<  *  bind:m  ((do-as ~nec) (do-poke %reins-copy !>(cp-all)))
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(*(unit [from=ship until=@da])) !>(accept:(saved sav)))
+  ;<  ~  bind:m  (ex-equal !>(*(map @uv request:sur)) !>(requests:(saved sav)))
   ::  re-armed, it is good again for the hour
   ;<  *  bind:m  (do-poke %noun !>(`admin:sur`[%accept-copy ~nec]))
   ;<  ~  bind:m  (wait ~m59)
@@ -8552,6 +8586,8 @@
   %-  eval-mare
   =/  m  (mare ,~)
   ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~nec]))
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
   ;<  *  bind:m  (do-poke %noun !>(`admin:sur`[%accept-copy ~nec]))
   ;<  *  bind:m  ((do-as ~nec) (do-poke %reins-copy !>(cp-all)))
   ;<  sav=vase  bind:m  get-save
@@ -8687,7 +8723,7 @@
   ;<  *  bind:m  (do-poke %noun !>([%allow ~nec]))
   ;<  caz=(list card)  bind:m  ((do-as ~nec) (do-poke %reins-command !>(cmd)))
   ;<  ~  bind:m  (ex-equal !>(`(unit @t)``c-fields) !>((req-field (spat-req caz 'connection-put') 'fields')))
-  ;<  *  bind:m  (do-poke %noun !>([%allow ~bus]))
+  ;<  *  bind:m  (do-load reins-agent `!>(two-allowed))
   ;<  ~  bind:m  (ex-fail ((do-as ~nec) (do-poke %reins-command !>(cmd))))
   ::  nor does %reins-do carry one past the connection's keeping
   (ex-fail (do-poke %reins-do !>(`do:sur`[~zod cmd])))
@@ -9082,4 +9118,144 @@
   ;<  *  bind:m  (do-init %reins reins-agent)
   ;<  *  bind:m  (do-load reins-agent `!>((sched-state %up)))
   (ex-fail ((do-as ~nec) (hook-call (hook-req '0v1' 'POST' 'x'))))
+::  review fixes: the device-do wire across protocols 20 and 21
+::
+++  start-pokes
+  |=  caz=(list card)
+  ^-  (list [wire ship *])
+  %+  murn  (pokes caz)
+  |=  [w=wire s=ship m=@tas n=*]
+  ?.  =(%reins-device-do m)  ~
+  `[w s n]
+++  test-device-do-mar-reads-the-old-start
+  =/  vale  noun:~(grab device-do-mark *device-do:sur)
+  ;:  weld
+    %+  expect-eq:test  !>(`device-do:sur`[%start ~.echo '/w' '{}' ~])
+    !>((vale [%start ~.echo '/w' '{}']))
+    %+  expect-eq:test  !>(`device-do:sur`[%start ~.echo '/w' '{}' `[~bus `@uv`0v7]])
+    !>((vale [%start ~.echo '/w' '{}' `[~bus `@uv`0v7]]))
+  ==
+++  test-start-without-a-parent-is-sent-in-the-old-shape
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %noun !>([%own ~nec]))
+  ;<  c1=(list card)  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (cli-start-from ~)])
+  =/  ps  (start-pokes c1)
+  ?>  ?=([[* * *] ~] ps)
+  ;<  ~  bind:m  (ex-equal !>(`wire`/device-do) !>(-.i.ps))
+  (ex-equal !>(`*`[%start ~.echo '/w' '{}']) !>(+>.i.ps))
+++  parent-start
+  |=  [pr=(unit @ud) par=sid:sur]
+  =/  m  (mare ,(list card))
+  ^-  form:m
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  =/  st=state-now  (hosting ~[par])
+  =?  versions.st  ?=(^ pr)  (my ~[[~nec `version-info:sur`[u.pr ~]]])
+  ;<  *  bind:m  (do-load reins-agent `!>(st))
+  ;<  *  bind:m  (do-poke %noun !>([%own ~nec]))
+  (do-arvo /lick [%lick %soak /'reins.sock' %reins (cli-start-from `par)])
+::  controller's protocol unknown: the new shape, with a retry wire, and
+::  when an older desk refuses it the same start goes again as it was
+++  test-start-with-a-parent-retries-without-it
+  %-  eval-mare
+  =/  m  (mare ,~)
+  =/  par=sid:sur  [~nec `@uv`0v7]
+  ;<  c1=(list card)  bind:m  (parent-start ~ par)
+  =/  p1  (start-pokes c1)
+  ?>  ?=([[* * *] ~] p1)
+  ;<  ~  bind:m  (ex-equal !>(&) !>(?=([%device-do %retry @ ~] -.i.p1)))
+  ;<  ~  bind:m  (ex-equal !>(`*`[%start ~.echo '/w' '{}' `par]) !>(+>.i.p1))
+  ;<  c2=(list card)  bind:m  (do-agent -.i.p1 [~nec %reins] %poke-ack `[leaf+"mold"]~)
+  =/  p2  (start-pokes c2)
+  ?>  ?=([[* * *] ~] p2)
+  ;<  ~  bind:m  (ex-equal !>(`wire`/device-do) !>(-.i.p2))
+  ;<  ~  bind:m  (ex-equal !>(`ship`~nec) !>(+<.i.p2))
+  (ex-equal !>(`*`[%start ~.echo '/w' '{}']) !>(+>.i.p2))
+::  a controller known to be on 20 gets the old shape at once
+++  test-start-with-a-parent-to-a-protocol-20-controller
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  c3=(list card)  bind:m  (parent-start `20 [~nec `@uv`0v7])
+  =/  p3  (start-pokes c3)
+  ?>  ?=([[* * *] ~] p3)
+  ;<  ~  bind:m  (ex-equal !>(`wire`/device-do) !>(-.i.p3))
+  (ex-equal !>(`*`[%start ~.echo '/w' '{}']) !>(+>.i.p3))
+::  and one on 21 gets the parent, with no retry
+++  test-start-with-a-parent-to-a-protocol-21-controller
+  %-  eval-mare
+  =/  m  (mare ,~)
+  =/  par=sid:sur  [~nec `@uv`0v7]
+  ;<  c4=(list card)  bind:m  (parent-start `21 par)
+  =/  p4  (start-pokes c4)
+  ?>  ?=([[* * *] ~] p4)
+  ;<  ~  bind:m  (ex-equal !>(`wire`/device-do) !>(-.i.p4))
+  (ex-equal !>(`*`[%start ~.echo '/w' '{}' `par]) !>(+>.i.p4))
+::  the last explicit owner stays while anyone else is allowed
+++  test-disallow-of-the-last-owner-is-refused-while-a-member-stays
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %noun !>([%own ~nec]))
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~bus]))
+  ;<  ~  bind:m  (ex-fail (do-poke %noun !>([%disallow ~nec])))
+  ::  own another first, and it goes
+  ;<  *  bind:m  (do-poke %noun !>([%own ~bus]))
+  ;<  *  bind:m  (do-poke %noun !>([%disallow ~nec]))
+  ;<  sav=vase  bind:m  get-save
+  (ex-equal !>((sy ~[~bus])) !>(owners:(saved sav)))
+::  with no owners set the only allowed ship is the owner: allowing a
+::  second keeps it so
+++  test-allow-writes-down-the-only-owner
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~nec]))
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~bus]))
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>((sy ~[~nec])) !>(owners:(saved sav)))
+  (ex-equal !>((sy ~[~nec ~bus])) !>(allow:(saved sav)))
+::  retiring a machine takes it out of the owners and is not held back
+++  test-retiring-an-owner-is-not-blocked-by-the-guard
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(`state-now`(fleet-state `%done |)))
+  ;<  *  bind:m  (do-poke %noun !>([%own ~nec]))
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~bus]))
+  ;<  *  bind:m  (forget-dev ~nec |)
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(*(set ship)) !>(owners:(saved sav)))
+  (ex-equal !>(&) !>(!(~(has in allow:(saved sav)) ~nec)))
+::  a copy is trimmed
+++  test-copy-skips-connections-of-unknown-machines-and-repeats
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %noun !>(`admin:sur`[%accept-copy ~nec]))
+  =/  bc=connection:sur  cp-conn
+  =/  stray=connection:sur  bc(id `@uv`0v41, name 'Stray', host ~tyr)
+  =/  twin=connection:sur  bc(id `@uv`0v42, name 'Fastmail', host ~zod)
+  =/  same=connection:sur  bc(host ~zod)
+  =/  cp=copy:sur  [~[cp-req cp-req] ~[cp-sched cp-sched] ~[stray same same twin]]
+  ;<  *  bind:m  ((do-as ~nec) (do-poke %reins-copy !>(cp)))
+  ;<  sav=vase  bind:m  get-save
+  =/  st  (saved sav)
+  ;<  ~  bind:m  (ex-equal !>((sy ~[`@uv`0v31])) !>(~(key by connections.st)))
+  ;<  ~  bind:m  (ex-equal !>(1) !>(~(wyt by schedules.st)))
+  (ex-equal !>(1) !>(~(wyt by requests.st)))
+::  and capped
+++  test-copy-lists-are-capped
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %noun !>(`admin:sur`[%accept-copy ~nec]))
+  =/  br=request:sur  cp-req
+  =/  rs=(list request:sur)
+    %+  turn  (gulf 1 600)
+    |=(i=@ br(id `@uv`(add 0v100 i)))
+  ;<  *  bind:m  ((do-as ~nec) (do-poke %reins-copy !>(`copy:sur`[rs ~ ~])))
+  ;<  sav=vase  bind:m  get-save
+  (ex-equal !>(500) !>(~(wyt by requests:(saved sav))))
 --
