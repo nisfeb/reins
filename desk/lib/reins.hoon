@@ -2520,6 +2520,26 @@
         ['held' [%b =(held `id.m)]]
     ==
   (pairs:enjs:format ~[['sid' (en-sid s)] ['queue' [%a items]]])
+::  +de-seen-do: a client's read mark {sid, active}
+::
+++  de-seen-do
+  |=  jon=json
+  ^-  (unit seen-do:reins)
+  ?.  ?=([%o *] jon)  ~
+  =/  s  (de-sid (fall (~(get by p.jon) 'sid') ~))
+  ?~  s  ~
+  =/  a  (~(get by p.jon) 'active')
+  ?.  ?=([~ %n *] a)  ~
+  ?~  n=(rush p.u.a dem)  ~
+  `[u.s u.n]
+::  +with-seen: a /x/sessions row with the read mark this ship keeps for
+::  it (state-22), null when no device has marked it
+::
+++  with-seen
+  |=  [row=json at=(unit @ud)]
+  ^-  json
+  ?.  ?=([%o *] row)  row
+  [%o (~(put by p.row) 'seen' ?~(at ~ (numb:enjs:format u.at)))]
 ::  +de-queue-do: a client's queue poke {action, sid, ...}
 ::
 ++  de-queue-do

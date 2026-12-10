@@ -32,6 +32,7 @@
 /=  request-mark  /mar/reins/request
 /=  connection-mark  /mar/reins/connection
 /=  owners-mark  /mar/reins/owners
+/=  seen-mark  /mar/reins/seen
 /=  copy-mark  /mar/reins/copy
 |%
 ::  state-2-replica: structural copy of app/reins.hoon's state-2 (its mold is
@@ -641,8 +642,55 @@
       own=host-report:sur
       reports=(map ship host-report:sur)
   ==
+::  state-22-replica: state-22 adds the read marks, right after the tag
++$  state-22-replica
+  $:  %22
+      seen=(map sid:sur @ud)
+      owners=(set ship)
+      peers=(map ship owner-view:sur)
+      accept=(unit [from=ship until=@da])
+      connections=(map @uv connection:sur)
+      cx=conn-side:sur
+      books=(map @uv sched-book:sur)
+      dev-states=(map ship device-state:sur)
+      labels=(map sid:sur @t)
+      titled=(set sid:sur)
+      stamps=(map sid:sur (map @ud @da))
+      skew=(map sid:sur @ud)
+      requests=(map @uv request:sur)
+      schedules=(map @uv schedule:sur)
+      sched-timer=(unit @da)
+      spend=(map sid:sur sess-spend:sur)
+      history=(map ship (list sample:sur))
+      results=(map task-id:sur task-result:sur)
+      queues=(map sid:sur (list queued:sur))
+      delivering=(map sid:sur [=queued:sur acked=? worked=? lost=?])
+      injecting=(map sid:sur (list queued:sur))
+      turns=(map sid:sur [mark=?(%working %idle %unknown) at=@da])
+      designated-by=(unit ship)
+      moves=(map task-id:sur task-move:sur)
+      task-notes=(list [at=@da id=(unit task-id:sur) note=@t])
+      outbox=(map ship (list @ta))
+      waiting=(unit [host=ship dos=(list task-do:sur)])
+      versions=(map ship version-info:sur)
+      health=(map ship health:sur)
+      meta=(map sid:sur sess-meta:sur)
+      allow=(set ship)
+      harness=?(%up %down)
+      inventory=(list agent-desc:sur)
+      hosted=(map sid:sur session:sur)
+      devices=(map ship device:sur)
+      mirrored=(map sid:sur session:sur)
+      pending=(map @uv [ship=ship sid=(unit sid:sur) deadline=@da])
+      task-host=(unit ship)
+      tick=(unit @dr)
+      tasks=(map task-id:sur task:sur)
+      tick-timer=(unit @da)
+      own=host-report:sur
+      reports=(map ship host-report:sur)
+  ==
 ::  the agent's current state
-+$  state-now  state-21-replica
++$  state-now  state-22-replica
 ::  state-3-replica: state-3 as it was stored, with the old project shape.
 +$  state-3-replica
   $:  %3
@@ -1622,7 +1670,7 @@
   ;<  ~  bind:m  (ex-equal !>(devices.st16) !>(devices.st))
   ;<  ~  bind:m  (ex-equal !>(`(unit session:sur)``ses) !>((~(get by hosted.st) s-sid)))
   ;<  ~  bind:m  (ex-equal !>(`(map sid:sur @ud)`(my ~[[s-sid 1]])) !>(skew.st))
-  ;<  ~  bind:m  (ex-equal !>(`*`+.st16) !>(`*`+>+>+>+>+>.st))
+  ;<  ~  bind:m  (ex-equal !>(`*`+.st16) !>(`*`+>+>+>+>+>+.st))
   ::  and /x/devices says so
   ;<  res=(unit (unit cage))  bind:m  (get-peek /x/devices)
   ?>  ?=([~ ~ %json *] res)
@@ -1861,7 +1909,7 @@
   ;<  *         bind:m  (do-poke %reins-do !>(`do:sur`[~zod %send-turn s2 'write the docs' ~]))
   ;<  sav=vase  bind:m  get-save
   ::  as a state-16 had it: no labels, no record of who was renamed
-  =/  st16=state-16-replica  [%16 +>+>+>+>+>:(saved sav)]
+  =/  st16=state-16-replica  [%16 +>+>+>+>+>+:(saved sav)]
   ;<  *         bind:m  (do-load reins-agent `!>(st16))
   ;<  sav=vase  bind:m  get-save
   =/  st  (saved sav)
@@ -6667,11 +6715,11 @@
   |=  st=state-now
   ^-  *
   =/  t=z-tail-13  z-tail
-  ::  as a state-16: state-20's connections and their events,
-  ::  state-19's books,
+  ::  as a state-16: state-22's read marks, state-21's owners,
+  ::  state-20's connections and their events, state-19's books,
   ::  state-18's machine states and state-17's labels and hand-renamed
   ::  sessions, which no older frozen state has, are left off
-  [%16 +>+>+>+>+>:st(tick-timer tick-timer.t, sched-timer sched-timer.t)]
+  [%16 +>+>+>+>+>+:st(tick-timer tick-timer.t, sched-timer sched-timer.t)]
 ::  the frozen state-16, loaded, is kept whole; its devices are all
 ::  active, and the one session whose title is not its first user turn
 ::  counts as renamed by hand
@@ -6707,7 +6755,7 @@
   =/  st  (saved sav)
   ::  it gains no books: its schedules are not quiet and have no runs
   ;<  ~  bind:m  (ex-equal !>(0) !>(~(wyt by books.st)))
-  (ex-equal !>(`*`old) !>(`*`[%18 +>+>+>+:st(tick-timer tick-timer.t, sched-timer sched-timer.t)]))
+  (ex-equal !>(`*`old) !>(`*`[%18 +>+>+>+>:st(tick-timer tick-timer.t, sched-timer sched-timer.t)]))
 ::  the frozen state-15 gains no stamps, the rest kept whole
 ++  test-frozen-load-15-keeps-everything
   %-  eval-mare
@@ -8183,7 +8231,7 @@
   =.  labels.st  (my ~[[s-sid 'mine']])
   =.  designated-by.st  `~nec
   =.  harness.st  %up
-  =/  old  [%20 +>+>.st]
+  =/  old  [%20 +>+>+.st]
   %-  eval-mare
   =/  m  (mare ,~)
   ;<  *         bind:m  (do-init %reins reins-agent)
@@ -8194,7 +8242,7 @@
   ;<  ~  bind:m  (ex-equal !>(*(map ship owner-view:sur)) !>(peers.got))
   ;<  ~  bind:m  (ex-equal !>(*(unit [from=ship until=@da])) !>(accept.got))
   ;<  ~  bind:m  (ex-equal !>(allow.st) !>(allow.got))
-  ;<  ~  bind:m  (ex-equal !>(`*`old) !>(`*`[%20 +>+>:got(tick-timer tick-timer.old, sched-timer sched-timer.old)]))
+  ;<  ~  bind:m  (ex-equal !>(`*`old) !>(`*`[%20 +>+>+:got(tick-timer tick-timer.old, sched-timer sched-timer.old)]))
   ::  and the old rule holds: two allowed ships, nobody owns
   ;<  ~  bind:m  (login-refused ~nec)
   ;<  *  bind:m  (do-poke %noun !>([%disallow ~bud]))
@@ -9254,4 +9302,59 @@
   ;<  *  bind:m  ((do-as ~nec) (do-poke %reins-copy !>(`copy:sur`[rs ~ ~])))
   ;<  sav=vase  bind:m  get-save
   (ex-equal !>(500) !>(~(wyt by requests:(saved sav))))
+::  state-21 to state-22: everything kept, no read marks
+++  test-load-21-keeps-everything-and-has-no-read-marks
+  =/  st=state-now  (hosting ~[s-sid])
+  =.  owners.st  (sy ~[~nec])
+  =.  labels.st  (my ~[[s-sid 'mine']])
+  =/  old  [%21 +>.st]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *         bind:m  (do-init %reins reins-agent)
+  ;<  *         bind:m  (do-load reins-agent `!>(old))
+  ;<  sav=vase  bind:m  get-save
+  =/  got  (saved sav)
+  ;<  ~  bind:m  (ex-equal !>(*(map sid:sur @ud)) !>(seen.got))
+  (ex-equal !>(`*`old) !>(`*`[%21 +>:got(tick-timer tick-timer.old, sched-timer sched-timer.old)]))
+::  a session read on one device is read on all: the ship keeps the
+::  newest mark, and /x/sessions says it
+++  test-seen-keeps-the-newest-mark
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(`state-now`(hosting ~[s-sid])))
+  ;<  r0=(unit (unit cage))  bind:m  (get-peek /x/sessions)
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``~) !>((~(get by (session-row r0 s-sid)) 'seen')))
+  ;<  *  bind:m  (do-poke %reins-seen !>(`seen-do:sur`[s-sid 500]))
+  ;<  *  bind:m  (do-poke %reins-seen !>(`seen-do:sur`[s-sid 400]))
+  ;<  r1=(unit (unit cage))  bind:m  (get-peek /x/sessions)
+  (ex-equal !>(`(unit json)``n+'500') !>((~(get by (session-row r1 s-sid)) 'seen')))
+::  a mark for a session not here is dropped, and stale ones go with it
+++  test-seen-drops-sessions-not-here
+  %-  eval-mare
+  =/  m  (mare ,~)
+  =/  st=state-now  (hosting ~[s-sid])
+  =.  seen.st  (my ~[[[~zod `@uv`0v9] 7]])
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(st))
+  ;<  *  bind:m  (do-poke %reins-seen !>(`seen-do:sur`[[~zod `@uv`0v8] 9]))
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(`(map sid:sur @ud)`(my ~[[[~zod `@uv`0v9] 7]])) !>(seen:(saved sav)))
+  ;<  *  bind:m  (do-poke %reins-seen !>(`seen-do:sur`[s-sid 9]))
+  ;<  sav2=vase  bind:m  get-save
+  (ex-equal !>(`(map sid:sur @ud)`(my ~[[s-sid 9]])) !>(seen:(saved sav2)))
+::  only our own devices mark sessions read
+++  test-seen-from-another-ship-is-refused
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(`state-now`(hosting ~[s-sid])))
+  (ex-fail ((do-as ~nec) (do-poke %reins-seen !>(`seen-do:sur`[s-sid 9]))))
+++  test-seen-mark-default-sample-validates
+  =/  vale  noun:~(grab seen-mark *seen-do:sur)
+  ;:  weld
+    (expect-eq:test !>(*seen-do:sur) !>($:vale))
+    (expect-eq:test !>(`seen-do:sur`[s-sid 9]) !>((vale [s-sid 9])))
+    (expect-eq:test !>(%.n) !>(-:(mule |.((vale 42)))))
+  ==
 --

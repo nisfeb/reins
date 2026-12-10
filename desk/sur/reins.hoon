@@ -61,6 +61,10 @@
       [%now =sid id=@uv]
       [%adopt from=sid to=sid]              ::  a restarted session takes the old one's
   ==
+::  client → own ship, mark %reins-seen (state-22, v0.2.96): a device
+::  showed a session up to its activity at active (unix seconds). the
+::  newest mark wins, so a session read on one device is read on all
++$  seen-do  [=sid active=@ud]
 ::  a device's harness asks its controller to start or drive a session
 ::  (protocol 19, the reins CLI): h-event %do, forwarded as mark
 ::  %reins-device-do. a start goes to the machine's owner, which mints

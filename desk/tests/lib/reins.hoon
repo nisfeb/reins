@@ -233,6 +233,16 @@
     (expect-eq !>(`(unit json)``b+&) !>((~(get by p.jon) 'inject')))
   ==
 ::  a client's queue pokes parse
+++  test-de-seen-do
+  =/  p  |=(t=@t (de-seen-do:reins (need (de:json:html t))))
+  ;:  weld
+    %+  expect-eq  !>(`(unit seen-do:sur)``[[~zod 0v1] 1.796.924.153])
+    !>((p '{"sid":{"controller":"~zod","key":"0v1"},"active":1796924153}'))
+    %+  expect-eq  !>(`(unit seen-do:sur)`~)
+    !>((p '{"sid":{"controller":"~zod","key":"0v1"}}'))
+    %+  expect-eq  !>(`(unit seen-do:sur)`~)
+    !>((p '{"active":5}'))
+  ==
 ++  test-de-queue-do
   =/  sj  '{"controller":"~zod","key":"0v1"}'
   =/  p  |=(t=@t (de-queue-do:reins (need (de:json:html t))))
