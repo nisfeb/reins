@@ -59,6 +59,12 @@ interface SessionFeed {
      */
     suspend fun do_(host: String, command: JsonObject)
     suspend fun admin(action: String, ship: String)
+
+    /** Make [ship] an owner of [host] (our own machine when null), or stop it (`own`, `disown`; protocol 21). */
+    suspend fun ownerAct(action: String, ship: String, host: String?) {}
+
+    /** Arm a copy from [ship] here (`accept-copy`), or send ours to [ship] (`copy-to`); protocol 21. */
+    suspend fun copyAct(action: String, ship: String) {}
     suspend fun devices(): List<Device>
 
     /** Ask our ship to update [ship]'s harness as session `[us key]`. */
@@ -1330,6 +1336,27 @@ class ReinsStore(
         runCatching { feed.deviceInfo() }.onSuccess { applyDevices(it) }
         runCatching { feed.dispatch() }.onSuccess { _dispatch.value = it }
         runCatching { feed.tasks() }.onSuccess { ts -> _tasks.value = ts.associateBy { it.id } }
+    }
+
+    /**
+     * Make [ship] an owner of [host] (null: our own machine), or stop it. Only an owner of the
+     * machine may, and the ship refuses to leave it with no owner.
+     */
+    fun setOwner(host: String?, ship: String, owner: Boolean) {
+        launchPoke("${if (owner) "add" else "remove"} owner $ship${host?.let { " on $it" }.orEmpty()}") {
+            feed.ownerAct(if (owner) "own" else "disown", ship, host)
+            refreshFleet()
+        }
+    }
+
+    /** Arm a copy of projects, schedules and connections from [ship] to this ship, for an hour. */
+    fun acceptCopyFrom(ship: String) {
+        launchPoke("accept a copy from $ship") { feed.copyAct("accept-copy", ship) }
+    }
+
+    /** Send this ship's projects, schedules and connections to [ship], which must have armed it. */
+    fun copyTo(ship: String) {
+        launchPoke("copy to $ship") { feed.copyAct("copy-to", ship) }
     }
 
     /**

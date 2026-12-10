@@ -30,6 +30,7 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -90,6 +91,8 @@ fun ConnectionsScreen(
     embedded: Boolean = false,
     /** Gmail's browser sign-in; null where this device has none (the phone). */
     signIn: GoogleSignIn? = null,
+    /** Why adding is off (this ship is only a member of every machine), or null; [machines] are the ones it may add to. */
+    lockedReason: String? = null,
 ) {
     var adding by remember { mutableStateOf<ImapDraft?>(null) }
     var gmail by remember { mutableStateOf<GmailDraft?>(null) }
@@ -112,6 +115,8 @@ fun ConnectionsScreen(
                     TextButton(onClick = { secret = SecretDraft(host = machines.firstOrNull().orEmpty()) },
                         enabled = machines.isNotEmpty()) { Text("Add secret") }
                 }
+                if (lockedReason != null) Text(lockedReason, Modifier.padding(horizontal = 16.dp).testTag("ownerOnly"),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (connections.isEmpty()) Text("No connections yet.", Modifier.padding(16.dp))
                 LazyColumn(Modifier.fillMaxSize()) {
                     items(connections, key = { it.id }) { c ->

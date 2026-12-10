@@ -47,6 +47,12 @@ import androidx.compose.ui.unit.dp
 import io.nisfeb.reins.reins.AgentDesc
 import io.nisfeb.reins.reins.Device
 import io.nisfeb.reins.reins.Health
+import io.nisfeb.reins.reins.OWNER_ONLY_REASON
+import io.nisfeb.reins.reins.Ownership
+import io.nisfeb.reins.reins.canAddOwner
+import io.nisfeb.reins.reins.ownersLine
+import io.nisfeb.reins.reins.removableOwners
+import io.nisfeb.reins.reins.weOwn
 import io.nisfeb.reins.reins.HealthAlert
 import io.nisfeb.reins.reins.HarnessVersion
 import io.nisfeb.reins.reins.HealthLevel
@@ -163,6 +169,8 @@ fun DevicesScreen(
     onMachineAction: ((String, MachineAction) -> Unit)? = null,
     /** Opens the Schedules screen: the routines and their recent runs. */
     onOpenSchedules: () -> Unit = {},
+    /** Who owns each machine, and the pokes that change it or copy between ships (protocol 21); null offers none. */
+    owners: OwnersUi? = null,
 ) {
     var newShip by remember { mutableStateOf("") }
     var tab by remember { mutableStateOf(0) }
@@ -202,7 +210,7 @@ fun DevicesScreen(
                 newShip = newShip, onNewShip = { newShip = it }, onAddDevice = { onAddDevice(it); newShip = "" },
                 onSelectDevice = onSelectDevice, selfHealth = selfHealth, history = history,
                 selfHarness = selfHarness, versionLine = versionLine, capsOf = capsOf, alertsOf = alertsOf, harnessNotesOf = harnessNotesOf,
-                freeSpaceOf = freeSpaceOf, moveAllOf = moveAllOf, selfState = selfState, onMachineAction = onMachineAction,
+                freeSpaceOf = freeSpaceOf, moveAllOf = moveAllOf, selfState = selfState, onMachineAction = onMachineAction, owners = owners,
             )
         }
         return
@@ -348,7 +356,7 @@ fun DevicesScreen(
                     newShip = newShip, onNewShip = { newShip = it }, onAddDevice = { onAddDevice(it); newShip = "" },
                     onSelectDevice = onSelectDevice, selfHealth = selfHealth, history = history,
                     selfHarness = selfHarness, versionLine = versionLine, capsOf = capsOf, alertsOf = alertsOf, harnessNotesOf = harnessNotesOf,
-                    freeSpaceOf = freeSpaceOf, moveAllOf = moveAllOf, selfState = selfState, onMachineAction = onMachineAction,
+                    freeSpaceOf = freeSpaceOf, moveAllOf = moveAllOf, selfState = selfState, onMachineAction = onMachineAction, owners = owners,
                 )
                 return@Column
             }
@@ -366,7 +374,7 @@ fun DevicesScreen(
                 newShip = newShip, onNewShip = { newShip = it }, onAddDevice = { onAddDevice(it); newShip = "" },
                 onSelectDevice = onSelectDevice, selfHealth = selfHealth, history = history,
                 selfHarness = selfHarness, versionLine = versionLine, capsOf = capsOf, alertsOf = alertsOf, harnessNotesOf = harnessNotesOf,
-                freeSpaceOf = freeSpaceOf, moveAllOf = moveAllOf, selfState = selfState, onMachineAction = onMachineAction,
+                freeSpaceOf = freeSpaceOf, moveAllOf = moveAllOf, selfState = selfState, onMachineAction = onMachineAction, owners = owners,
             )
         }
     }
@@ -398,6 +406,7 @@ private fun MachinesPanel(
     moveAllOf: (String) -> (() -> Unit)? = { null },
     selfState: MachineState = MachineState.Active,
     onMachineAction: ((String, MachineAction) -> Unit)? = null,
+    owners: OwnersUi? = null,
 ) {
     // Pause and Start draining ask first; Resume and the checklist go straight through
     var asking by remember { mutableStateOf<Pair<String, MachineAction>?>(null) }
@@ -446,6 +455,30 @@ private fun MachinesPanel(
         modifier = Modifier.padding(horizontal = 8.dp).testTag("addMachine"),
     ) { Text("Add machine") }
     if (addingMachine) AddMachineDialog(devices) { addingMachine = false }
+    // projects, schedules and connections move ship to ship: the receiver arms it, then the sender approves
+    var copying by remember { mutableStateOf<Boolean?>(null) }
+    if (owners != null) {
+        TextButton(onClick = { copying = false }, modifier = Modifier.padding(horizontal = 8.dp).testTag("copyFrom")) { Text("Copy from ship…") }
+        TextButton(onClick = { copying = true }, modifier = Modifier.padding(horizontal = 8.dp).testTag("copyTo")) { Text("Copy to ship…") }
+    }
+    copying?.let { sending ->
+        ShipDialog(
+            title = if (sending) "Copy to a ship" else "Copy from a ship",
+            help = if (sending) {
+                "Sends this ship's projects, schedules and connection records to a ship that is waiting for them. " +
+                    "It must have chosen Copy from ship for this ship in the last hour. Passwords and keys never travel. " +
+                    "Schedules arrive turned off."
+            } else {
+                "Lets one ship copy its projects, schedules and connection records here, once, for an hour. " +
+                    "Then, on that ship, choose Copy to ship and name this one. Passwords and keys never travel. " +
+                    "Schedules arrive turned off, and nothing you already have is replaced."
+            },
+            confirm = if (sending) "Send" else "Wait for it",
+            tag = if (sending) "copyToDialog" else "copyFromDialog",
+            onConfirm = { ship -> copying = null; if (sending) owners?.onCopyTo?.invoke(ship) else owners?.onAcceptCopy?.invoke(ship) },
+            onDismiss = { copying = null },
+        )
+    }
     PanelDivider()
 
     LazyColumn(modifier = Modifier.fillMaxSize()) {
@@ -462,13 +495,18 @@ private fun MachinesPanel(
                 notes = harnessNotesOf(ourPatp),
                 onFreeSpace = freeSpaceOf(ourPatp), onMoveAll = moveAllOf(ourPatp),
                 state = selfState, onAction = act?.let { f -> { a -> f(ourPatp, a) } },
+                ownership = owners?.selfOwners, canChangeOwners = true,
+                onSetOwner = owners?.let { u -> { ship, on -> u.onSetOwner(null, ship, on) } },
                 onClick = { onSelectDevice(ourPatp) },
             )
         }
         items(devices, key = { it.ship }) { d ->
             DeviceRow(d, history[d.ship].orEmpty(), caps = capsOf(d.ship), alerts = alertsOf(d.ship),
                 notes = harnessNotesOf(d.ship), onFreeSpace = freeSpaceOf(d.ship), onMoveAll = moveAllOf(d.ship),
-                onAction = act?.let { f -> { a -> f(d.ship, a) } }, onClick = { onSelectDevice(d.ship) })
+                onAction = act?.let { f -> { a -> f(d.ship, a) } },
+                ownership = d.owners, canChangeOwners = weOwn(ourPatp, d.ship, d.owners),
+                onSetOwner = owners?.let { u -> { ship, on -> u.onSetOwner(d.ship, ship, on) } },
+                onClick = { onSelectDevice(d.ship) })
         }
         // none in the cluster yet: say so, and how to add one, rather than a blank list
         if (devices.isEmpty()) item {
@@ -490,7 +528,9 @@ private fun MachinesPanel(
 private fun LocalDeviceRow(
     ourPatp: String, agents: List<AgentDesc>?, health: Health?, history: List<Sample>, version: HarnessVersion?, caps: String?,
     alerts: List<HealthAlert> = emptyList(), notes: List<String> = emptyList(), onFreeSpace: (() -> Unit)? = null, onMoveAll: (() -> Unit)? = null,
-    state: MachineState = MachineState.Active, onAction: ((MachineAction) -> Unit)? = null, onClick: () -> Unit,
+    state: MachineState = MachineState.Active, onAction: ((MachineAction) -> Unit)? = null,
+    ownership: Ownership? = null, canChangeOwners: Boolean = true, onSetOwner: ((String, Boolean) -> Unit)? = null,
+    onClick: () -> Unit,
 ) {
     val harness = if (agents != null) "up" else "unknown"
     MachineCard(
@@ -499,6 +539,7 @@ private fun LocalDeviceRow(
         status = healthStatus(true, harness, health, System.currentTimeMillis() / 1000),
         onClick = onClick, caps = caps, alerts = alerts, notes = notes, onFreeSpace = onFreeSpace, onMoveAll = onMoveAll,
         state = state, actions = machineActions(state, self = true), onAction = onAction,
+        ownership = ownership, canChangeOwners = canChangeOwners, onSetOwner = onSetOwner,
     )
 }
 
@@ -506,7 +547,9 @@ private fun LocalDeviceRow(
 private fun DeviceRow(
     device: Device, history: List<Sample>, caps: String? = null, alerts: List<HealthAlert> = emptyList(),
     notes: List<String> = emptyList(), onFreeSpace: (() -> Unit)? = null, onMoveAll: (() -> Unit)? = null,
-    onAction: ((MachineAction) -> Unit)? = null, onClick: () -> Unit,
+    onAction: ((MachineAction) -> Unit)? = null,
+    ownership: Ownership? = null, canChangeOwners: Boolean = true, onSetOwner: ((String, Boolean) -> Unit)? = null,
+    onClick: () -> Unit,
 ) {
     MachineCard(
         ship = device.ship, detail = null, harness = device.harness, health = device.health,
@@ -514,6 +557,7 @@ private fun DeviceRow(
         status = healthStatus(device.online, device.harness, device.health, System.currentTimeMillis() / 1000),
         onClick = onClick, caps = caps, alerts = alerts, notes = notes, onFreeSpace = onFreeSpace, onMoveAll = onMoveAll,
         state = device.state, actions = machineActions(device.state), onAction = onAction,
+        ownership = ownership, canChangeOwners = canChangeOwners, onSetOwner = onSetOwner,
     )
 }
 
@@ -536,6 +580,11 @@ private fun MachineCard(
     /** What its state offers (pause, resume, drain, the checklist); shown only with [onAction]. */
     actions: List<MachineAction> = emptyList(),
     onAction: ((MachineAction) -> Unit)? = null,
+    /** Who owns it (protocol 21); nothing is shown from an older desk. */
+    ownership: Ownership? = null,
+    /** Whether this ship owns the machine: only an owner adds or removes owners. */
+    canChangeOwners: Boolean = true,
+    onSetOwner: ((String, Boolean) -> Unit)? = null,
 ) {
     ReinsCard(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
@@ -567,6 +616,7 @@ private fun MachineCard(
                 )
             }
             HistorySparks(history)
+            ownership?.let { OwnersBlock(ship, it, canChangeOwners, onSetOwner) }
             // the machine's Claude spend against its daily cost cap
             caps?.let {
                 Text(it, style = MaterialTheme.typography.labelSmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace),
@@ -704,4 +754,81 @@ private fun HarnessBadge(harness: String) {
     ) {
         Text(label, style = MaterialTheme.typography.labelSmall)
     }
+}
+
+/** What the Machines screen needs to show and change owners, and to copy between ships (protocol 21). */
+class OwnersUi(
+    /** This ship's own owners and members. */
+    val selfOwners: Ownership?,
+    /** Add or remove [ship] as an owner of [host], or of this ship's own machine when host is null. */
+    val onSetOwner: (host: String?, ship: String, owner: Boolean) -> Unit,
+    /** Wait for a copy from [ship]. */
+    val onAcceptCopy: (String) -> Unit,
+    /** Send a copy to [ship]. */
+    val onCopyTo: (String) -> Unit,
+)
+
+/**
+ * A machine's owners and members. An owner of the machine sees a way to
+ * remove each owner but the machine's own ship, and to add one. A member
+ * sees the same lines with those disabled, and why.
+ */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun OwnersBlock(ship: String, o: Ownership, canChange: Boolean, onSetOwner: ((String, Boolean) -> Unit)?) {
+    var adding by remember { mutableStateOf(false) }
+    Column(Modifier.padding(start = 24.dp, top = 4.dp).testTag("owners:$ship")) {
+        ownersLine("Owners", o.owners)?.let {
+            Text(it, style = MaterialTheme.typography.labelSmall, modifier = Modifier.testTag("ownersLine:$ship"))
+        }
+        ownersLine("Members", o.members)?.let {
+            Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("membersLine:$ship"))
+        }
+        if (onSetOwner != null) {
+            androidx.compose.foundation.layout.FlowRow {
+                removableOwners(ship, o).forEach { who ->
+                    TextButton(onClick = { onSetOwner(who, false) }, enabled = canChange,
+                        modifier = Modifier.testTag("disown:$ship:$who")) { Text("Remove owner $who") }
+                }
+                TextButton(onClick = { adding = true }, enabled = canChange, modifier = Modifier.testTag("addOwner:$ship")) { Text("Add owner…") }
+            }
+            if (!canChange) Text(OWNER_ONLY_REASON, style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("ownerOnly:$ship"))
+        }
+    }
+    if (adding) ShipDialog(
+        title = "Add an owner of $ship",
+        help = "An owner can log in accounts, add connections, change harness settings, force updates and change owners. " +
+            "The ship is also allowed to run sessions there.",
+        confirm = "Add", tag = "addOwnerDialog",
+        valid = { canAddOwner(it, o) },
+        onConfirm = { who -> adding = false; onSetOwner?.invoke(who, true) },
+        onDismiss = { adding = false },
+    )
+}
+
+/** A dialog that asks for one ship name. */
+@Composable
+private fun ShipDialog(
+    title: String, help: String, confirm: String, tag: String,
+    valid: (String) -> Boolean = { it.trim().startsWith("~") && it.trim().length > 1 },
+    onConfirm: (String) -> Unit, onDismiss: () -> Unit,
+) {
+    var text by remember { mutableStateOf("") }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column {
+                Text(help, style = MaterialTheme.typography.bodySmall)
+                OutlinedTextField(text, { text = it }, label = { Text("~ship") }, singleLine = true,
+                    modifier = Modifier.padding(top = 8.dp).testTag("$tag:field"))
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(text.trim()) }, enabled = valid(text), modifier = Modifier.testTag("$tag:confirm")) { Text(confirm) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }

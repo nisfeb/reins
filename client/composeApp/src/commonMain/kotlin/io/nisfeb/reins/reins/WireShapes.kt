@@ -159,6 +159,22 @@ fun adminAction(action: String, ship: String): JsonObject = buildJsonObject {
 }
 
 /**
+ * `{"action":"own"|"disown","ship"[,"host"]}` (protocol 21): [ship] becomes (or stops being) an owner
+ * of our own machine, or of [host] when given, which must be a machine we own.
+ */
+fun adminOwner(action: String, ship: String, host: String? = null): JsonObject = buildJsonObject {
+    put("action", action)
+    put("ship", ship)
+    if (host != null) put("host", host)
+}
+
+/** `{"action":"accept-copy"|"copy-to","ship"}` (protocol 21): arm a copy from [ship] here, or send ours to [ship]. */
+fun adminCopy(action: String, ship: String): JsonObject = buildJsonObject {
+    put("action", action)
+    put("ship", ship)
+}
+
+/**
  * `{"action":"set-task-host","host":…|null}`. The `host` field is REQUIRED by
  * the ship even when null — explicit null clears the host — so it is always
  * written ([put] with a null String emits JSON null).
@@ -373,6 +389,7 @@ fun parseDeviceInfo(el: JsonElement): DeviceInfo {
             d["harness"].asStr() ?: "unknown", parseHealth(d["health"]),
             d["protocol"].asLong(), parseHarnessVersion(d["harnessVersion"]),
             machineState(d["state"].asStr()),
+            parseOwnership(d["owners"]),
         )
     }
     val self = o["self"].obj()
@@ -381,6 +398,7 @@ fun parseDeviceInfo(el: JsonElement): DeviceInfo {
         o["protocol"].asLong(), parseHarnessVersion(self?.get("harnessVersion")),
         machineState(self?.get("state").asStr()),
         hasStates = self?.get("state").asStr() != null,
+        selfOwners = parseOwnership(self?.get("owners")),
     )
 }
 

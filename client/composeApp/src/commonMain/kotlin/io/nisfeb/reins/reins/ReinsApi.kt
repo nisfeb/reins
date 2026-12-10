@@ -468,6 +468,14 @@ class ReinsApi(
         pokeAcked("reins", "reins-admin", adminAction(action, ship))
     }
 
+    override suspend fun ownerAct(action: String, ship: String, host: String?) {
+        pokeAcked("reins", "reins-admin", adminOwner(action, ship, host))
+    }
+
+    override suspend fun copyAct(action: String, ship: String) {
+        pokeAcked("reins", "reins-admin", adminCopy(action, ship))
+    }
+
     override suspend fun forgetFinished(olderThanDays: Int?) {
         pokeAcked("reins", "reins-admin", adminForgetFinished(olderThanDays))
     }
@@ -739,7 +747,7 @@ fun idempotentPoke(app: String, mark: String, json: JsonElement): Boolean {
     return when (mark) {
         "reins-do" -> action(o["command"]) in setOf("set-mode", "set-model", "forget-session")
         "reins-task-do" -> action(o) == "set-status"
-        "reins-admin" -> action(o) in setOf("allow", "disallow", "watch-device", "set-task-host", "set-tick", "forget-finished", "set-device-state")
+        "reins-admin" -> action(o) in setOf("allow", "disallow", "watch-device", "set-task-host", "set-tick", "forget-finished", "set-device-state", "own", "disown", "accept-copy")
         "settings-event" -> app == "settings" && "put-entry" in o
         else -> false
     }

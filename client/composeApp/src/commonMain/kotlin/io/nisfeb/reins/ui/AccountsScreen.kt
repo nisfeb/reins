@@ -29,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -92,6 +93,8 @@ fun AccountsScreen(
     accounts: List<AccountEntry>, nowSec: Long, embedded: Boolean = false,
     onLogin: (host: String, account: String, token: String) -> Unit = { _, _, _ -> },
     onBack: () -> Unit,
+    /** Why logging in on a machine is off (this ship is only a member there), or null when it is allowed. */
+    ownerReasonOf: (host: String) -> String? = { null },
 ) {
     val body: @Composable (Modifier) -> Unit = { mod ->
         LazyColumn(mod.fillMaxSize()) {
@@ -99,7 +102,7 @@ fun AccountsScreen(
                 Text("No accounts reported yet. A machine lists its Claude accounts in its inventory.",
                     Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium)
             }
-            items(accounts, key = { it.id.ifBlank { "default" } }) { entry -> AccountStatusCard(entry, nowSec, onLogin) }
+            items(accounts, key = { it.id.ifBlank { "default" } }) { entry -> AccountStatusCard(entry, nowSec, onLogin, ownerReasonOf) }
         }
     }
     if (embedded) body(Modifier)
@@ -115,6 +118,7 @@ fun AccountsScreen(
 private fun AccountStatusCard(
     entry: AccountEntry, nowSec: Long,
     onLogin: (host: String, account: String, token: String) -> Unit,
+    ownerReasonOf: (host: String) -> String? = { null },
 ) {
     ReinsCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
         Column(Modifier.fillMaxWidth().padding(12.dp)) {
@@ -139,7 +143,7 @@ private fun AccountStatusCard(
             // the per-machine login line: each box keeps its own credentials
             entry.machines.forEach { m ->
                 if (entry.signInHint != null) MachineSignInRow(m.host, m.loggedOut, entry.signInHint)
-                else MachineLoginRow(m.host, m.loggedOut, m.account, entry.id, onLogin)
+                else MachineLoginRow(m.host, m.loggedOut, m.account, entry.id, onLogin, ownerReasonOf(m.host))
             }
         }
     }
@@ -150,6 +154,7 @@ private fun AccountStatusCard(
 private fun MachineLoginRow(
     host: String, loggedOut: Boolean, account: String, title: String,
     onLogin: (host: String, account: String, token: String) -> Unit,
+    ownerReason: String? = null,
 ) {
     var dialogOpen by remember { mutableStateOf(false) }
     Row(
@@ -169,8 +174,11 @@ private fun MachineLoginRow(
         }
         // always offered: "logged in" is the best guess (a stored login can
         // have expired), so a login must never wait on the app noticing
-        TextButton(onClick = { dialogOpen = true }) { Text(if (loggedOut) "Log in…" else "Log in again…") }
+        TextButton(onClick = { dialogOpen = true }, enabled = ownerReason == null,
+            modifier = Modifier.testTag("login:$host")) { Text(if (loggedOut) "Log in…" else "Log in again…") }
     }
+    if (ownerReason != null) Text(ownerReason, style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("ownerOnly:$host"))
     if (dialogOpen) LoginDialog(
         account = account.ifBlank { "default" },
         onDismiss = { dialogOpen = false },

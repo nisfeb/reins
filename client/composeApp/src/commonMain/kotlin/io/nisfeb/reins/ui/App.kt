@@ -24,6 +24,7 @@ import io.nisfeb.reins.reins.SessionUiState
 import io.nisfeb.reins.reins.Sid
 import io.nisfeb.reins.reins.NotifyPrefs
 import io.nisfeb.reins.reins.CLIENT_PROTOCOL
+import io.nisfeb.reins.reins.ownerReasonFor
 import io.nisfeb.reins.reins.CLIENT_VERSION
 import io.nisfeb.reins.reins.versionWarnings
 import io.nisfeb.reins.reins.canUpdateHarness
@@ -837,6 +838,12 @@ private fun LoggedIn(
         }
         DevicesScreen(
             ourPatp = ourPatp,
+            owners = OwnersUi(
+                selfOwners = deviceInfo?.selfOwners,
+                onSetOwner = { host, who, on -> store.setOwner(host, who, on) },
+                onAcceptCopy = { store.acceptCopyFrom(it) },
+                onCopyTo = { store.copyTo(it) },
+            ),
             devices = devices,
             localAgents = inventoryByShip[ourPatp],
             selfState = selfState,
@@ -1134,7 +1141,9 @@ private fun LoggedIn(
         androidx.compose.runtime.LaunchedEffect(Unit) { store.refreshConnections(); store.refreshDispatch(); store.refreshDevices() }
         ConnectionsScreen(
             connections = connections,
-            machines = (listOf(ourPatp) + devices.map { it.ship }).distinct(),
+            machines = (listOf(ourPatp) + devices.map { it.ship }).distinct().filter { deviceInfo.ownerReasonFor(ourPatp, it) == null },
+            lockedReason = if ((listOf(ourPatp) + devices.map { it.ship }).distinct().none { deviceInfo.ownerReasonFor(ourPatp, it) == null })
+                io.nisfeb.reins.reins.OWNER_ONLY_REASON else null,
             projects = dispatch?.projects.orEmpty().map { it.name },
             actions = ConnectionActions(
                 // the label never names the password
@@ -1212,6 +1221,7 @@ private fun LoggedIn(
             embedded = embedded,
             onLogin = { host, account, token -> store.login(host, account, token) },
             onBack = { pop() },
+            ownerReasonOf = { host -> deviceInfo.ownerReasonFor(ourPatp, host) },
         )
     }
 
@@ -1501,6 +1511,7 @@ private fun LoggedIn(
                     navigateToSession(sid, s.ship, "update harness @ ${shortShip(s.ship)}")
                 }
             } else null,
+            forceBlockedReason = deviceInfo.ownerReasonFor(ourPatp, s.ship),
             runningOnDevice = io.nisfeb.reins.reins.workingOn(s.ship, summaries, sessions.mapValues { it.value.status },
                 sessions.mapValues { io.nisfeb.reins.reins.turnState(it.value.log) }),
             onOpenSettings = { push(Screen.HarnessSettings(s.ship)) },
@@ -1524,6 +1535,7 @@ private fun LoggedIn(
                 onSave = { settings(it) },
                 onReload = { settings(io.nisfeb.reins.reins.GET_SETTINGS_OPTS) },
                 onBack = { pop() },
+                ownerReason = deviceInfo.ownerReasonFor(ourPatp, s.ship),
             )
         }
         // keyed by sid, as the desktop's panes are: a /clear, Restart, handoff

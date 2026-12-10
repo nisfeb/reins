@@ -23,6 +23,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.nisfeb.reins.reins.AgentDesc
@@ -46,6 +47,8 @@ fun AgentsScreen(
     onUpdateHarness: ((io.nisfeb.reins.reins.UpdateMode) -> Unit)? = null,
     /** Sessions working on this machine, which a forced update would end. */
     runningOnDevice: Int = 0,
+    /** Why a forced update is off (this ship is only a member of the machine), or null when it is allowed. */
+    forceBlockedReason: String? = null,
     /** Opens this machine's harness settings; null hides the button. */
     onOpenSettings: (() -> Unit)? = null,
     /** This machine's harness notes (a restart pending, a release it is behind), above its agents. */
@@ -129,7 +132,7 @@ fun AgentsScreen(
                             "(it gives up after 2 hours). Force restarts it now and ends them."
                     } else {
                         "Pulls origin master (fast-forward only) and restarts the harness on $ship."
-                    },
+                    } + (if (runningOnDevice > 0 && forceBlockedReason != null) "\n\nForce: $forceBlockedReason" else ""),
                 )
             },
             confirmButton = {
@@ -142,7 +145,8 @@ fun AgentsScreen(
                 androidx.compose.foundation.layout.Row {
                     TextButton(onClick = { confirmUpdate = false }) { Text("Cancel") }
                     if (runningOnDevice > 0) {
-                        TextButton(onClick = { confirmUpdate = false; onUpdateHarness(io.nisfeb.reins.reins.UpdateMode.Force) }) {
+                        TextButton(onClick = { confirmUpdate = false; onUpdateHarness(io.nisfeb.reins.reins.UpdateMode.Force) },
+                            enabled = forceBlockedReason == null, modifier = Modifier.testTag("forceUpdate")) {
                             Text("Force")
                         }
                     }

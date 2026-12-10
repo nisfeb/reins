@@ -60,6 +60,8 @@ fun HarnessSettingsScreen(
     onSave: (String) -> Unit,
     onReload: () -> Unit,
     onBack: () -> Unit,
+    /** Why saving is off (this ship is only a member of the machine), or null when it is allowed. */
+    ownerReason: String? = null,
 ) {
     val loaded = view.settings
     var form by remember(loaded) { mutableStateOf(loaded?.let { settingsForm(it) }) }
@@ -114,7 +116,9 @@ fun HarnessSettingsScreen(
                             "${after.shellControllers.joinToString(", ")} will be able to run any command there " +
                             "as the harness's user. It takes effect after a harness restart." else null)
                     if (asks.isEmpty()) onSave(opts) else confirm = asks to opts
-                }) { Text("Save") }
+                }, enabled = ownerReason == null, modifier = Modifier.testTag("saveSettings")) { Text("Save") }
+                if (ownerReason != null) Text(ownerReason, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("ownerOnly"))
             }
         }
     }

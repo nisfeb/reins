@@ -77,6 +77,8 @@ data class Device(
     val ship: String, val online: Boolean, val harness: String, val health: Health? = null,
     val protocol: Long? = null, val harnessVersion: HarnessVersion? = null,
     val state: MachineState = MachineState.Active,
+    /** Who owns it and who only runs sessions there (protocol 21); null until it reports, or from an older desk. */
+    val owners: Ownership? = null,
 )
 
 /**
@@ -90,6 +92,8 @@ data class DeviceInfo(
     val selfState: MachineState = MachineState.Active,
     /** Whether this ship's desk keeps machine states at all: an older one sends none and refuses the pokes. */
     val hasStates: Boolean = false,
+    /** This ship's own owners and members (protocol 21); null from an older desk. */
+    val selfOwners: Ownership? = null,
 )
 
 /** An agent advertised by a harness. From `/x/inventory`. */
