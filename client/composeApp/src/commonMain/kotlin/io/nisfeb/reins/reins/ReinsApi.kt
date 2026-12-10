@@ -496,6 +496,10 @@ class ReinsApi(
 
     override suspend fun openQueues(): Flow<JsonElement> = watch("reins", "/queue")
 
+    override suspend fun seen(body: JsonObject) {
+        pokeAcked("reins", "reins-seen", body)
+    }
+
     override suspend fun queues(): Map<Sid, List<QueuedMsg>> =
         ((conn.channel.scry("reins", "/queue") as? kotlinx.serialization.json.JsonArray) ?: throw IOException("no queue here"))
             .mapNotNull { parseQueue(it) }.toMap()

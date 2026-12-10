@@ -1,6 +1,7 @@
 package io.nisfeb.reins
 
 import io.nisfeb.reins.reins.AccountRank
+import io.nisfeb.reins.reins.seenDo
 import io.nisfeb.reins.reins.Assignee
 import io.nisfeb.reins.reins.Dispatch
 import io.nisfeb.reins.reins.HermesSpend
@@ -310,6 +311,19 @@ class WireShapesTest {
         val nulled = parseSessions(Json.parseToJsonElement(
             """[{"sid":{"controller":"~zod","key":"0v3.abcde.fghij"},"host":"~tyr","needsAttention":null}]""")).single()
         assertNull(nulled.needsAttention)
+    }
+
+    @Test
+    fun parseSessionsSeenAndTheSeenPoke() {
+        // state-22: the ship's read mark; absent or null on an older desk
+        fun one(extra: String) = parseSessions(Json.parseToJsonElement(
+            """[{"sid":{"controller":"~zod","key":"0v3"},"host":"~tyr"$extra}]""")).single()
+        assertEquals(1796924153L, one(",\"seen\":1796924153").seen)
+        assertNull(one("").seen)
+        assertNull(one(",\"seen\":null").seen)
+        assertEquals(
+            """{"sid":{"controller":"~zod","key":"0v3"},"active":5}""",
+            seenDo(Sid("~zod", "0v3"), 5).toString())
     }
 
     @Test

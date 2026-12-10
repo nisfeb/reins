@@ -37,6 +37,12 @@ private fun sidObject(sid: Sid): JsonObject = buildJsonObject {
     put("key", sid.key)
 }
 
+/** `{"sid","active"}`, mark `reins-seen` on our ship (state-22): [sid] read up to [active]. */
+fun seenDo(sid: Sid, active: Long): JsonObject = buildJsonObject {
+    put("sid", sidObject(sid))
+    put("active", active)
+}
+
 fun startSession(sid: Sid, agentId: String, cwd: String, opts: String): JsonObject = buildJsonObject {
     put("action", "start-session")
     put("sid", sidObject(sid))
@@ -538,6 +544,8 @@ fun parseSessions(el: JsonElement): List<SessionSummary> {
             // needsAttention is additive (F3): absent or null on an older desk,
             // or when nothing is warranted; otherwise an object with a reason
             needsAttention = o["needsAttention"].obj()?.get("reason").asStr(),
+            // seen is additive (state-22): absent or null on an older desk
+            seen = o["seen"].asLong(),
         )
     }
 }

@@ -135,6 +135,12 @@ data class SessionSummary(
      * undelivered"). Absent on an older desk, which leaves it null.
      */
     val needsAttention: String? = null,
+    /**
+     * How far the session was read on whichever of our devices read it last
+     * (its `active` then, ship seconds); null when none has, or the desk is
+     * older than state-22.
+     */
+    val seen: Long? = null,
 )
 
 /**

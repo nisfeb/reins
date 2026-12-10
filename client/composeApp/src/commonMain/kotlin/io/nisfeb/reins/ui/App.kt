@@ -455,7 +455,7 @@ private fun LoggedIn(
     val textScale = textSizes.conversation
     fun stepText(dir: Int) = textSizes.stepConversation(dir)
     // which sessions' news this device has read
-    val readMarks = remember { io.nisfeb.reins.reins.ReadMarks(prefs) }
+    val readMarks = remember { io.nisfeb.reins.reins.ReadMarks(prefs, share = store::markSeen) }
     androidx.compose.runtime.LaunchedEffect(textSteps) { textSteps.collect { stepText(it) } }
     val onSession = screen is Screen.Session
     androidx.compose.runtime.LaunchedEffect(onSession) { onSessionShowing(onSession) }

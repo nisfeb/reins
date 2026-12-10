@@ -158,6 +158,9 @@ interface SessionFeed {
      */
     suspend fun queueDo(body: JsonObject) { throw PokeRefused("no queue here") }
 
+    /** Tell our ship a session was read (`reins-seen`, state-22); an older desk refuses it. */
+    suspend fun seen(body: JsonObject) {}
+
     /** Every session's queue now, then each change (`/queue`); an older desk refuses it. */
     suspend fun openQueues(): Flow<kotlinx.serialization.json.JsonElement> = emptyFlow()
 
@@ -300,6 +303,15 @@ class ReinsStore(
      * Run a poke, showing a rejection or a lost ack (on [sid]'s screen too)
      * rather than throwing it. [undo] rolls back what the caller assumed.
      */
+    /**
+     * [sid] was read up to [active] on this device: our ship keeps the newest
+     * mark, so the session reads as read on our other devices too. Quiet on
+     * failure: an older desk refuses the mark, and the local one still holds.
+     */
+    fun markSeen(sid: Sid, active: Long) {
+        scope.launch { runCatching { feed.seen(seenDo(sid, active)) } }
+    }
+
     private fun launchPoke(
         what: String, sid: Sid? = null,
         undo: (SessionUiState) -> SessionUiState = { it },
