@@ -748,6 +748,8 @@
     ~|  %reins-state-migration-failed
     !!
   =^  cards  state  (load:hc u.old)
+  ::  reports no longer need you (v0.2.95): drop what older desks flagged
+  =.  books.state  (drop-report-flags:lib books.state)
   ::  a new desk may speak a new protocol: tell /version watchers now,
   ::  not at the harness's next hello, which can be days away
   :_  this
@@ -4869,9 +4871,10 @@
 ::  +end-run: record a scheduled run that is over, from its session's
 ::  last text: failed when its session failed; else quiet when the
 ::  schedule asks for quiet runs and the text is the marker, and then
-::  its session is ended to be cleared; else reported, and its session
-::  stands as needing you (+routine-need). a third failure in a row
-::  flags its session too
+::  its session is ended to be cleared; else reported. a report is
+::  news, not a request: the app shows its session unread until it is
+::  read. only a third failure in a row flags its session as needing
+::  you (+routine-need)
 ::
 ++  end-run
   |=  [id=@uv s=sid:reins failed=?]
@@ -4888,8 +4891,7 @@
   ?-    oc
       %skipped  `state
   ::
-      %reported
-    `state(books (~(put by books) id bk(flags (~(put in flags.bk) s))))
+      %reported  `state
   ::
       %failed
     ?.  =(3 streak.bk)  `state
@@ -4905,8 +4907,8 @@
     p.r
   ==
 ::  +routine-need: a scheduled run's session as needing you, until its
-::  next turn begins: 'routine: <name>' for a report, 'routine failing:
-::  <name>' at a third failure in a row
+::  next turn begins: 'routine failing: <name>' at a third failure in a
+::  row ('routine: <name>' for a flag an older desk left on a report)
 ::
 ++  routine-need
   |=  s=sid:reins

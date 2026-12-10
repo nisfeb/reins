@@ -2890,6 +2890,22 @@
   |=  [bs=(map @uv sched-book:reins) id=@uv]
   ^-  sched-book:reins
   (~(gut by bs) id [| ~ ~ 0 ~ ~])
+::  +drop-report-flags: keep only the flags of failing runs. a desk
+::  before v0.2.95 flagged a reported run's session as needing you too
+::
+++  drop-report-flags
+  |=  bs=(map @uv sched-book:reins)
+  ^-  (map @uv sched-book:reins)
+  %-  ~(run by bs)
+  |=  bk=sched-book:reins
+  %=    bk
+      flags
+    %-  silt
+    %+  skim  ~(tap in flags.bk)
+    |=  s=sid:reins
+    =/  rn=(list sched-run:reins)  (skim runs.bk |=(r=sched-run:reins =(sid.r s)))
+    ?&(?=(^ rn) ?=(%failed outcome.i.rn))
+  ==
 ::  +max-runs: how many runs a schedule keeps
 ::
 ++  max-runs  20

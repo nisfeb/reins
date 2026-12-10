@@ -2319,4 +2319,18 @@
     (expect-eq !>(&) !>(?=(^ (find "\0a>>>webhook" hw))))
     (expect-eq !>(~) !>((find ">>>webhook y" hw)))
   ==
+::  +drop-report-flags: a report's flag (left by an older desk) goes, a
+::  failing run's flag stays
+++  test-drop-report-flags-keeps-failures
+  =/  rep=sid:sur  [~zod 0v1]
+  =/  bad=sid:sur  [~zod 0v2]
+  =/  bk=sched-book:sur
+    :*  &  ~
+        :~  [~2026.10.19..13.00.00 bad %failed '']
+            [~2026.10.18..13.00.00 rep %reported 'news']
+        ==
+        3  (sy ~[rep bad])  ~
+    ==
+  =/  out  (drop-report-flags:reins (my ~[[0v9 bk]]))
+  (expect-eq !>(`(set sid:sur)`(sy ~[bad])) !>(flags:(~(got by out) 0v9)))
 --

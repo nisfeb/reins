@@ -5448,9 +5448,10 @@
   ;<  sav2=vase  bind:m  get-save
   ;<  ~  bind:m  (ex-equal !>(|) !>((~(has by hosted:(saved sav2)) s)))
   (ex-equal !>(`(set sid:sur)`~) !>(ending:(only-book sav2)))
-::  a run with something to say is reported: its session needs you as
-::  the routine's, until its next turn begins
-++  test-a-reporting-run-needs-you
+::  a run with something to say is reported. a report is news, not a
+::  request: its session is not flagged as needing you (the app shows
+::  it unread)
+++  test-a-reporting-run-does-not-need-you
   %-  eval-mare
   =/  m  (mare ,~)
   ;<  [id=@uv s=sid:sur]  bind:m  fire-one
@@ -5460,14 +5461,9 @@
   ?>  ?=(^ runs.bk)
   ;<  ~  bind:m  (ex-equal !>(`run-outcome:sur`%reported) !>(outcome.i.runs.bk))
   ;<  ~  bind:m  (ex-equal !>('Three new posts.') !>(text.i.runs.bk))
-  ;<  ~  bind:m  (ex-equal !>(&) !>((~(has in flags.bk) s)))
+  ;<  ~  bind:m  (ex-equal !>(`(set sid:sur)`~) !>(flags.bk))
   ;<  res=(unit (unit cage))  bind:m  (get-peek /x/sessions)
-  ;<  ~  bind:m
-    %+  ex-equal  !>(`(unit json)``(pairs:enjs:format ~[['reason' s+'routine: feeds']]))
-    !>((~(get by (session-row res s)) 'needsAttention'))
-  ;<  *  bind:m  (soak (output-env s '{"turn":"working"}'))
-  ;<  sav2=vase  bind:m  get-save
-  (ex-equal !>(`(set sid:sur)`~) !>(flags:(only-book sav2)))
+  (ex-equal !>(`(unit json)``~) !>((~(get by (session-row res s)) 'needsAttention')))
 ::  a schedule that is not quiet reports even the marker
 ++  test-a-loud-schedule-reports-the-marker
   %-  eval-mare
