@@ -171,6 +171,29 @@ A session starts only on the controller's own machine or on a machine in its dev
 
 The states are kept on the ship they were set on. The task host follows its own, so the rule for tasks holds when the controller is the task host. A pause set on one controller is not known to another controller of the same machine, or to a task host that is not that controller. A machine does refuse new work while its own state, set on that machine, is paused or draining, whichever ship asks.
 
+## Owners and members
+
+Each machine has owners and members. A ship the machine allows is a member and can run sessions there. An owner can also log in a Claude account, add or change a connection, change the harness settings, force a harness update, and change the owners. The machine's own ship is always an owner and cannot be removed.
+
+A machine with no explicit owners keeps the old rule. Its only allowed ship is its owner, and with two or more allowed ships only the machine's own ship is. Naming an owner makes the rule explicit. An upgrade changes nothing until you do.
+
+Change the owners from the Machines screen, where each machine lists its owners and members, or with the admin poke `{"action":"own","ship":"~ship"}` or `{"action":"disown","ship":"~ship"}` (mark `reins-admin`). Add `"host":"~machine"` to change another machine you own. A machine that is not yours shows the lines but disables the buttons and says only an owner can use them. On a member's own app, the owner-only actions (log in an account, add a connection, harness settings, forced update) are disabled with the same reason.
+
+The rules are these.
+
+- Adding an owner also allows it.
+- Disallowing an owner removes it from the owners.
+- The last remote owner cannot be removed while two or more ships are allowed, because that would leave nobody who owns the machine.
+- Members see nothing of other members' sessions.
+
+A session that runs `reins new` passes its own key as its parent. The start then goes to the machine's controller for that parent session, so a session's children are listed with it. With no parent, the start goes to the machine's only remote owner, or runs on the machine itself.
+
+### Copying between ships
+
+Projects (the held feature requests), schedules and connection records move straight from one ship to another, with no file in between. On the ship that receives, choose **Copy from ship** in the Machines screen and name the sending ship, or poke `{"action":"accept-copy","ship":"~sender"}`. That arms one copy from that ship for an hour. Then, on the sending ship, choose **Copy to ship** and name the receiver, or poke `{"action":"copy-to","ship":"~receiver"}`.
+
+The copy carries ids, names, hosts, grants, allowlists and confirm sets, and never a password or key. Those stay in each machine's `connections.json`, so a copied connection arrives as unknown and needs its secret entered on its machine. Schedules arrive turned off. A request arrives held. An entry whose id or name the receiver already has is not overwritten. The receiver's log lists what came across and what was skipped. The arm is spent by one copy and lapses after an hour.
+
 ## Docs
 
 - Releasing and deploying: [`RELEASING.md`](RELEASING.md)

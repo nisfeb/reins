@@ -217,6 +217,19 @@ Deploy the host comets before the controller, as always. The states live on the 
 
 This desk also starts sessions only on its own machine and on the machines in its device list. Before deploying, check that every machine the controller starts sessions on is in `/x/devices`: one that was only allowed, and never added as a device, is refused after the deploy with `reins: the machine is not a device here; add it first`, and its schedules are skipped and its queued requests stopped with the same reason. A task host that another ship designated is the exception: it drives the machines its tasks name whether or not it lists them. A task host that the controller neither lists as a device nor allows is no longer watched again after its feed is kicked, so allow it or add it as a device. A state-17 backup cannot be restored onto a state-16 desk, so going back to the older desk means restoring the state backup taken before the deploy.
 
+### The state-21 migration
+
+The desk that adds owners saves state-21: state-20 with three new fields in front, the owners of this machine, the owners other machines last reported, and the one-shot copy arm. Loading an older state sets all three empty and changes nothing else. With no owners set, a machine keeps the old rule, so nothing is lost or locked out by the upgrade. This release bumps the protocol from 20 to 21, so the harnesses need Update all and the client needs the new build. It also adds two marks, `reins-owners` and `reins-copy`, and a field on the start request, so the release review gate asks for `--reviewed`.
+
+Check these after the deploy.
+
+- The commit prints `gall: bumped %reins` and no `reins-state-migration-failed`.
+- The state version reads 21, such as with `-:(cue .^(@ %gx /=reins=/export/noun))` in the dojo.
+- `/x/devices` lists the same devices as before, each with an `owners` field, and `self` carries one too. A machine whose desk is still older shows `null`.
+- The allowed ships are as they were, and the sessions, tasks and schedules did not change.
+
+Deploy the host comets before the controller, as always. A controller learns a machine's owners from the machine's `/health` feed, so a machine on an older desk shows no owners and is treated as before. To move a cluster's projects, schedules and connection records to a new controller, arm the copy on the new controller (`{"action":"accept-copy","ship":"~old"}`) and send it from the old one (`{"action":"copy-to","ship":"~new"}`) within the hour. Schedules arrive off, so turn them on after checking them. Connection secrets do not travel, so enter each one again on its machine.
+
 ### Restoring the agent's state
 
 A state backup puts the agent's data back as it was when the backup was taken. Restore one when a deploy has damaged the data, after deploying a desk that fixes the migration, or after going back to the backed-up desk. Sessions, devices and tasks changed since the backup are lost.
