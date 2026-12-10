@@ -496,8 +496,14 @@ class ReinsApi(
 
     override suspend fun openQueues(): Flow<JsonElement> = watch("reins", "/queue")
 
+    // a read mark is a hint: sent once, and a lost one never replaces the channel
     override suspend fun seen(body: JsonObject) {
-        pokeAcked("reins", "reins-seen", body)
+        val out = try {
+            pokeOnce(conn, "reins", "reins-seen", body)
+        } catch (e: ChannelDeleted) {
+            PokeOutcome.NotSent
+        }
+        if (out != PokeOutcome.Acked) throw PokeUnconfirmed("reins-seen: no ack")
     }
 
     override suspend fun queues(): Map<Sid, List<QueuedMsg>> =

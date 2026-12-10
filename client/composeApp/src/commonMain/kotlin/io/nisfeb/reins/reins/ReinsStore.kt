@@ -306,10 +306,21 @@ class ReinsStore(
     /**
      * [sid] was read up to [active] on this device: our ship keeps the newest
      * mark, so the session reads as read on our other devices too. Quiet on
-     * failure: an older desk refuses the mark, and the local one still holds.
+     * failure, and the local mark still holds. A refusal is an older desk,
+     * which will refuse again; anything else calls [onFail], so it is sent
+     * again on the next look.
      */
-    fun markSeen(sid: Sid, active: Long) {
-        scope.launch { runCatching { feed.seen(seenDo(sid, active)) } }
+    fun markSeen(sid: Sid, active: Long, onFail: () -> Unit) {
+        scope.launch {
+            try {
+                feed.seen(seenDo(sid, active))
+            } catch (c: CancellationException) {
+                throw c
+            } catch (_: PokeRefused) {
+            } catch (_: Exception) {
+                onFail()
+            }
+        }
     }
 
     private fun launchPoke(

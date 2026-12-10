@@ -61,7 +61,7 @@ class ReadMarksTest {
     @Test
     fun seeingASessionTellsTheShipOnce() {
         val shared = mutableListOf<Pair<String, Long>>()
-        val marks = ReadMarks(MemoryPrefs(), share = { sid, at -> shared += sid.key to at }) { 100 }
+        val marks = ReadMarks(MemoryPrefs(), share = { sid, at, _ -> shared += sid.key to at }) { 100 }
         marks.see(s("a", 110))
         marks.see(s("a", 110))
         // the ship already has it: nothing to send
@@ -69,5 +69,16 @@ class ReadMarksTest {
         // read here before the ship knew: still sent
         marks.see(s("a", 120, seen = 110))
         assertEquals(listOf("a" to 110L, "a" to 120L), shared)
+    }
+
+    @Test
+    fun aFailedSendIsSentAgain() {
+        val shared = mutableListOf<Long>()
+        var fail: () -> Unit = {}
+        val marks = ReadMarks(MemoryPrefs(), share = { _, at, onFail -> shared += at; fail = onFail }) { 100 }
+        marks.see(s("a", 110))
+        fail()
+        marks.see(s("a", 110))
+        assertEquals(listOf(110L, 110L), shared)
     }
 }

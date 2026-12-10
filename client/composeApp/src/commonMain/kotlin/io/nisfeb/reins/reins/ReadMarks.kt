@@ -22,12 +22,13 @@ import kotlinx.serialization.json.put
  */
 class ReadMarks(
     private val prefs: Prefs,
-    private val share: (Sid, Long) -> Unit = { _, _ -> },
+    private val share: (Sid, Long, onFail: () -> Unit) -> Unit = { _, _, _ -> },
     now: () -> Long = { System.currentTimeMillis() / 1000 },
 ) {
     private val seen = mutableStateMapOf<String, Long>()
-    // the marks sent to our ship and not yet in a summary, so one view sends once
-    private val sent = HashMap<String, Long>()
+    // the marks sent to our ship and not yet in a summary, so one view sends
+    // once; a failed send leaves, from the store's thread, to be sent again
+    private val sent = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val since = mutableStateOf(0L)
 
     init {
@@ -51,8 +52,9 @@ class ReadMarks(
             save()
         }
         if ((s.seen ?: Long.MIN_VALUE) < s.active && (sent[k] ?: Long.MIN_VALUE) < s.active) {
-            sent[k] = s.active
-            share(s.sid, s.active)
+            val at = s.active
+            sent[k] = at
+            share(s.sid, at) { sent.remove(k, at) }
         }
     }
 
