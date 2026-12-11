@@ -194,6 +194,15 @@ test('a start given a session id resumes that conversation where the agent can',
   } finally { s.kill(); }
 });
 
+test('a resume that replays the conversation, as Hermes does, does not show it again', async () => {
+  const { s, ev } = startWith('resume replay', { resume: 'old1' });
+  try {
+    s.send('which');
+    await waitFor(() => turnDone(ev), 10_000, 'turn done');
+    assert.deepEqual(said(ev), [{ acpSession: 'old1' }, { text: 'old1' }]);
+  } finally { s.kill(); }
+});
+
 test('an agent that only loads replays the conversation, which is not shown again', async () => {
   const { s, ev } = startWith('load', { resume: 'old1' });
   try {

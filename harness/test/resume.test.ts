@@ -21,18 +21,21 @@ function events(ship: FakeShip): any[] {
 // a stand-in for the Claude Code driver: records starts and sends, and
 // lets the test emit what the real one would. It says running, then the
 // CLI's init names the session; silent says nothing, hung only running.
-function claudeLike(o: { silent?: boolean; hung?: boolean } = {}) {
+// [agent] an ACP one instead (antigravity, hermes), which names its acpSession
+function claudeLike(o: { silent?: boolean; hung?: boolean; agent?: string } = {}) {
+  const agent = o.agent ?? 'claude-code';
+  const idKey = agent === 'claude-code' ? 'claudeSession' : 'acpSession';
   const started: { sid: any; cwd: string; opts: any; ev: EventEmitter; sent: string[]; killed: boolean }[] = [];
   const d: Driver = {
-    type: 'claude-code',
-    discover: async () => [{ id: 'claude-code', type: 'claude-code', name: 'Claude', meta: '{}' }],
+    type: agent,
+    discover: async () => [{ id: agent, type: agent, name: agent, meta: '{}' }],
     start: (s, _a, cwd, opts) => {
       const ev = new EventEmitter();
       const rec = { sid: s, cwd, opts: JSON.parse(opts), ev, sent: [] as string[], killed: false };
       started.push(rec);
       if (!o.silent) queueMicrotask(() => {
         ev.emit('status', { status: 'running', detail: '' });
-        if (!o.hung) ev.emit('output', { content: JSON.stringify({ claudeSession: rec.opts.resume ?? 'cs-new' }) });
+        if (!o.hung) ev.emit('output', { content: JSON.stringify({ [idKey]: rec.opts.resume ?? 'cs-new' }) });
       });
       return { events: ev, send(t: string) { rec.sent.push(t); }, answerPermission() {},
         kill() { rec.killed = true; ev.emit('status', { status: 'killed', detail: '' }); } };
@@ -183,6 +186,40 @@ test('a resumed fleet session whose start throws releases its claim', async () =
     await two.harness.stop(); await two.ship.close();
     assert.equal(held, false);
   } finally { delete process.env.FLEET_HOME; }
+});
+
+test('an Antigravity or Hermes session is kept with its ACP session, so a restart brings it back', async () => {
+  for (const agent of ['antigravity', 'hermes']) {
+    const { d, started } = claudeLike({ agent });
+    const file = join(stateDir(), 'sessions.json');
+    const a = await harnessWith(d, file);
+    a.ship.sendReq('r1', { action: 'start', sid, agentId: agent, cwd: '/w/p', opts: JSON.stringify({ project: 'personal/p' }) });
+    await sleep(80);
+    started[0].ev.emit('output', { content: JSON.stringify({ acpSession: 'as-1' }) });
+    await sleep(30);
+    assert.deepEqual(a.harness.restartBlockers(), [], `${agent}: idle, and it comes back, so it holds no restart`);
+    await a.harness.stop(); await a.ship.close();
+    const saved = JSON.parse(readFileSync(file, 'utf8')).sessions;
+    assert.deepEqual(saved.map((s: any) => [s.agentId, s.acpSession, s.claudeSession]), [[agent, 'as-1', undefined]]);
+    const b = await harnessWith(d, file);
+    await sleep(100);
+    assert.equal(started.length, 2, agent);
+    assert.deepEqual(started[1].sid, sid);
+    assert.deepEqual(started[1].opts, { project: 'personal/p', resume: 'as-1' });
+    const outs = events(b.ship).filter(e => e.type === 'output' && e.sid.key === sid.key).map(e => JSON.parse(e.content));
+    assert.match(outs.find(o => o.note)?.note ?? '', /^resumed after harness restart/);
+    await b.harness.stop(); await b.ship.close();
+  }
+});
+
+test('an ACP session with no session id yet is not kept across a restart: it would end', async () => {
+  const { d } = claudeLike({ agent: 'antigravity', hung: true });
+  const file = join(stateDir(), 'sessions.json');
+  const { ship, harness } = await harnessWith(d, file);
+  ship.sendReq('r1', { action: 'start', sid, agentId: 'antigravity', cwd: '/w/p', opts: '{}' });
+  await sleep(80);
+  assert.deepEqual(harness.restartBlockers(), ['p: idle, would end']);
+  await harness.stop(); await ship.close();
 });
 
 test('a session started as a resume is kept before its first turn, so a restart brings it back', async () => {

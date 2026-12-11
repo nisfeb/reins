@@ -33,7 +33,8 @@ rl.on('line', async line => {
     if (m.params.sessionId === 'gone') return out({ jsonrpc: '2.0', id: m.id, error: { code: -32603, message: 'session gone not found' } });
     // like Hermes 0.20: an unknown one 'resumed' as a new session, named only in its _meta
     if (m.params.sessionId === 'lost') return out({ jsonrpc: '2.0', id: m.id, result: { ...opened(), _meta: { hermes: { sessionProvenance: { acpSessionId: 's9' } } } } });
-    if (m.method === 'session/load') {
+    // a load replays; so does Hermes 0.20's resume ('replay')
+    if (m.method === 'session/load' || caps.includes('replay')) {
       const replay = u => out({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: m.params.sessionId, update: u } });
       replay({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'old question' } });
       replay({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'old answer' } });

@@ -23,7 +23,7 @@ import type { AgentDescriptor, Image, ShipRequest, Sid } from './envelope.js';
 import { checkoutSha, harnessVersion, stampCheckout, HARNESS_DIR, type HarnessVersion } from './version.js';
 import { git as hardGit } from './git.js';
 import { autoRestart, blocking, npmIdle, sansElapsed, UpdateSession, UPDATE_AGENT, type UpdateSessionDeps } from './update.js';
-import { KeptSessions } from './persist.js';
+import { KeptSessions, type Kept } from './persist.js';
 import { HANDOFF_AGENTS, handoffSession } from './handoff.js';
 import { MOVE_AGENTS, MOVE_IMPORT, MoveExportSession, MoveImportSession, type MoveExportDeps } from './move.js';
 import { MoveRefused, prepare } from './move-work.js';
@@ -55,8 +55,14 @@ const PSEUDO_DRIVERS = new Set([CHANGES_AGENT, BACKUPS_AGENT, 'new-project']);
 
 // the scratch directory a general session runs in, inside a project root
 export const GENERAL_DIR = '.reins-general';
-// only Claude Code sessions can be resumed (the SDK's resume option)
+// Claude Code's resume (the SDK's resume option), which rollovers, task
+// worktrees and moves build on
 const RESUMABLE = 'claude-code';
+// the agents whose sessions are kept across a harness restart and resumed:
+// Claude Code, and the ACP agents by their ACP session (drivers/acp.ts)
+const KEPT_AGENTS = new Set([RESUMABLE, ANTIGRAVITY_AGENT, 'hermes']);
+// the conversation a kept session resumes
+const conversation = (k: Kept | undefined) => k?.claudeSession ?? k?.acpSession;
 const RESUMED_NOTE = 'resumed after harness restart';
 const INTERRUPTED_NOTE = '; the last turn was interrupted; send a message to continue';
 // resumes that may begin without the session reporting in before it is dropped
@@ -444,7 +450,7 @@ export class Harness {
       // one with no conversation yet has nothing to resume, unless it still
       // holds a rollover's summary: that one starts afresh with it
       const carried = typeof k.opts.carried === 'string' && k.opts.carried ? k.opts.carried : null;
-      if (!driver || driver.type !== RESUMABLE || (!k.claudeSession && !carried) || this.sessions.has(key)
+      if (!driver || !KEPT_AGENTS.has(driver.type) || (!conversation(k) && !carried) || this.sessions.has(key)
           || (k.attempts ?? 0) >= MAX_RESUMES) {
         this.kept.remove(key);
         continue;
@@ -463,7 +469,7 @@ export class Harness {
           let s: DriverSession;
           try {
             s = driver.start(k.sid, k.agentId, k.cwd,
-              JSON.stringify({ ...opts, ...(k.claudeSession ? { resume: k.claudeSession } : {}),
+              JSON.stringify({ ...opts, ...(conversation(k) ? { resume: conversation(k) } : {}),
                 ...(carried ? { preamble: carried } : {}), ...(held ? { env: { FLEET_WHO: held.who } } : {}) }));
           } catch (e) { abandon(); throw e; }
           queueMicrotask(() => s.events.emit('output', { content: JSON.stringify({ note }) }));
@@ -666,8 +672,9 @@ export class Harness {
           };
           // a resume start already knows its conversation: keep it now, so a
           // restart before its first turn brings it back instead of losing it
-          if (driver.type === RESUMABLE) this.kept.put({ sid: req.sid, agentId: req.agentId, cwd, opts, inFlight: false,
-            ...(typeof opts.resume === 'string' && opts.resume ? { claudeSession: opts.resume } : {}) });
+          if (KEPT_AGENTS.has(driver.type)) this.kept.put({ sid: req.sid, agentId: req.agentId, cwd, opts, inFlight: false,
+            ...(typeof opts.resume === 'string' && opts.resume
+              ? { [driver.type === RESUMABLE ? 'claudeSession' : 'acpSession']: opts.resume } : {}) });
           if (set && this.fleet) {
             const fleet = this.fleet;
             const who = fleet.who(req.sid.key);
@@ -944,7 +951,7 @@ export class Harness {
 
   // the same, each described: the working ones, then the idle ones it would end
   restartBlockers(): string[] {
-    const ending = [...this.sessions].filter(([k, l]) => l.turns !== undefined && l.turns.mark === 'idle' && !this.kept.get(k)?.claudeSession);
+    const ending = [...this.sessions].filter(([k, l]) => l.turns !== undefined && l.turns.mark === 'idle' && !conversation(this.kept.get(k)));
     return [...this.workingBlockers(), ...ending.map(([k, l]) => `${this.project(k, l)}: idle, would end`)];
   }
 
@@ -1317,7 +1324,7 @@ export class Harness {
     if (!o || typeof o !== 'object') return;
     // the CLI's init (or a turn) shows the session came up: a driver says
     // running before the CLI answers, so a resume that hangs never is
-    if (typeof o.claudeSession === 'string' || typeof o.text === 'string' || o.tool) {
+    if (typeof o.claudeSession === 'string' || typeof o.acpSession === 'string' || typeof o.text === 'string' || o.tool) {
       const l = this.sessions.get(key);
       if (l) l.up = true;
     }
@@ -1326,6 +1333,7 @@ export class Harness {
       this.kept.update(key, k => { k.claudeSession = o.claudeSession; });
       this.settleCarried(key);
     }
+    else if (typeof o.acpSession === 'string') this.kept.update(key, k => { k.acpSession = o.acpSession; });
     // only a turn's output proves it came up: the init report above comes
     // on every resume, even one that then crashes the harness
     else if ((typeof o.text === 'string' || o.tool) && this.kept.get(key)?.attempts) this.kept.update(key, k => { delete k.attempts; });

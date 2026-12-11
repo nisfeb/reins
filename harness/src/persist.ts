@@ -1,4 +1,4 @@
-// What it takes to bring a Claude session back after the harness
+// What it takes to bring a Claude or ACP session back after the harness
 // restarts: kept in a small private file beside the config, rewritten
 // whole (temp + rename) on every change, so a crash leaves it current.
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -11,6 +11,7 @@ export interface Kept {
   cwd: string;
   opts: Record<string, unknown>;     // the start opts, as the client sent them
   claudeSession?: string;            // the latest SDK session id: what resume needs
+  acpSession?: string;               // an ACP agent's (Antigravity, Hermes) session id
   inFlight: boolean;                 // a turn was running
   fleet?: { set: string; who: string };   // the fleet claim it holds
   attempts?: number;                 // resumes begun since it last reported in

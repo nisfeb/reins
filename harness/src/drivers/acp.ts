@@ -71,6 +71,10 @@ function reinsMode(id: string): string {
   return Object.keys(MODE_IDS).find(k => MODE_IDS[k].includes(id)) ?? id;
 }
 
+// what an agent says of the session itself, not of its conversation: taken
+// even while an old conversation replays
+const SESSION_STATE = new Set(['current_mode_update', 'available_commands_update', 'session_info_update', 'config_option_update']);
+
 // what a tool's result shows at most, as Claude's sessions do
 const RESULT_MAX_BYTES = 4096;
 
@@ -106,7 +110,7 @@ export class AcpSession implements DriverSession {
   private queued = 0;
   private dead = false;
   private finished = false;
-  // an old conversation being loaded: its replay is not new output
+  // an old conversation being opened: what it replays is not new output
   private replaying = false;
   protected interrupted = false;
   // cost so far, from ACP usage_update (cumulative); null until reported
@@ -157,7 +161,8 @@ export class AcpSession implements DriverSession {
   }
 
   // A restart's conversation is taken up again where the agent can:
-  // resumed, else loaded (its replay muted), else a new one, said so
+  // resumed, else loaded, else a new one, said so. A load replays the
+  // conversation, and so does Hermes's resume (0.20): neither is shown
   private async open(cwd: string, resume: string | null, init: any): Promise<{ id: string; r: any }> {
     const fresh = async (why?: string) => {
       if (why) this.out({ note: `${why}: started a new conversation` });
@@ -168,7 +173,7 @@ export class AcpSession implements DriverSession {
     const caps = init?.agentCapabilities ?? {};
     const how = caps.sessionCapabilities?.resume ? 'session/resume' : caps.loadSession ? 'session/load' : null;
     if (!how) return fresh(`${this.o.name} cannot resume a conversation`);
-    this.replaying = how === 'session/load';
+    this.replaying = true;
     try {
       const r = await this.rpc(how, { sessionId: resume, cwd, mcpServers: [] });
       // Hermes (0.20) answers a resume of a conversation it lacks with a
@@ -297,8 +302,8 @@ export class AcpSession implements DriverSession {
   }
 
   private onUpdate(u: any) {
-    if (this.replaying) return;
     const kind = u?.sessionUpdate;
+    if (this.replaying && !SESSION_STATE.has(kind)) return;
     if (kind === 'agent_message_chunk' && u.content?.type === 'text') {
       this.chunk += u.content.text;
       if (this.settle) clearTimeout(this.settle);

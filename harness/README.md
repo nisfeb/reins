@@ -54,7 +54,7 @@ Files the harness keeps beside the config, all at mode 600:
 | File | What it holds |
 | --- | --- |
 | `account-tokens.json` | Each account's setup token |
-| `harness-sessions.json` | Claude Code sessions kept across a restart. An older harness used `sessions.json`, which is read once when the new file is missing and never written. |
+| `harness-sessions.json` | Claude Code, Antigravity and Hermes sessions kept across a restart. An older harness used `sessions.json`, which is read once when the new file is missing and never written. |
 | `claude-spend.json` | The day's Claude spend, while a cap is set |
 | `new-project-failed.json` | Names of failed new-project runs that may be cleaned up |
 | `task-worktrees.json` | The task worktrees the harness made and has not yet removed |
@@ -218,9 +218,9 @@ At `warnPct` and at 100% of each cap, the session logs a note once. A daily cap'
 
 ## Kept sessions
 
-Claude Code sessions survive a harness restart. Each running one is kept in `harness-sessions.json` beside the config. The file is mode 600 and is rewritten through a temp file and rename on every change, so a crash leaves it current. It holds each session's sid, agent, cwd, start opts with the current mode and model, the SDK session id, whether a turn was running, any fleet claim it holds, and what its checkpoints need (see "Checkpoints and rewind"). An older harness used `sessions.json`. Its entries are read once when `harness-sessions.json` is missing, and it is never written.
+Claude Code, Antigravity and Hermes sessions survive a harness restart. Each running one is kept in `harness-sessions.json` beside the config. The file is mode 600 and is rewritten through a temp file and rename on every change, so a crash leaves it current. It holds each session's sid, agent, cwd, start opts with the current mode and model, the SDK session id or the ACP session id, whether a turn was running, any fleet claim it holds, and what its checkpoints need (see "Checkpoints and rewind"). An older harness used `sessions.json`. Its entries are read once when `harness-sessions.json` is missing, and it is never written.
 
-A graceful stop (SIGTERM, or the update agent) ends those sessions without a terminal status. On start the harness lists them as live in its hello, so the ship keeps them running. It then restarts each under the same sid with the SDK's `resume` and logs `{"note":"resumed after harness restart"}`. The note adds that the last turn was interrupted when one was. No prompt is sent. A fleet set keeps its claim, re-taken if free and never reset. A pending permission request is lost, and the SDK asks again at the next tool use. A session that has not produced a turn's output after three resumes is dropped, and the ship marks it lost. An end from the ship drops a kept session at once.
+A graceful stop (SIGTERM, or the update agent) ends those sessions without a terminal status. On start the harness lists them as live in its hello, so the ship keeps them running. It then restarts each under the same sid with `resume` set to its conversation and logs `{"note":"resumed after harness restart"}`. The note adds that the last turn was interrupted when one was. No prompt is sent. A fleet set keeps its claim, re-taken if free and never reset. A pending permission request is lost, and the agent asks again at the next tool use. An Antigravity or Hermes session that has not logged its ACP session id yet has nothing to resume, so a restart still ends it. A session that has not produced a turn's output after three resumes is dropped, and the ship marks it lost. An end from the ship drops a kept session at once.
 
 ## Worktree cleanup
 
@@ -341,7 +341,7 @@ The agent is offered on any machine where `agy` is installed (`curl -fsSL https:
 
 A session shows each tool call with its input and result. The client picks a Gemini model and a permission mode at the start. reins's modes map to Antigravity's (`default`, `auto`, `accept-edits`, `plan`), and Stop cancels the turn. The model can't be switched mid-session yet, because the desk only accepts Claude model ids.
 
-Restart in the app resumes an Antigravity or Hermes conversation, as it does a Claude one. The harness logs the agent's ACP session id as `{"acpSession": "<id>"}`, and the app passes it back as `resume` in the start opts. The driver opens that conversation with `session/resume`, or with `session/load` when that is all the agent offers, and a load's replay of the old turns is not shown again. When the agent can do neither, or does not find the conversation, the session starts a new one and says so in a note. A session from a harness older than this logged no id, so it starts again blank.
+Restart in the app resumes an Antigravity or Hermes conversation, as it does a Claude one. The harness logs the agent's ACP session id as `{"acpSession": "<id>"}`, and the app passes it back as `resume` in the start opts. The driver opens that conversation with `session/resume`, or with `session/load` when that is all the agent offers. A replay of the old turns, which a load sends and Hermes sends on a resume too, is not shown again. When the agent can do neither, or does not find the conversation, the session starts a new one and says so in a note. A session from a harness older than this logged no id, so it starts again blank.
 
 ## Hermes
 
