@@ -204,7 +204,6 @@ class VoiceLoop(
 
     private var job: Job? = null
     private var watcher: Job? = null
-    private val notices = ArrayDeque<Notice>()
     private var lastNoticed: Sid? = null
     private var lastReplies: List<String> = emptyList()
     private var more: List<String> = emptyList()
@@ -343,7 +342,6 @@ class VoiceLoop(
 
     /** One dictation's words, the partial ones shown as they come; null for silence. */
     private suspend fun listen(): String? {
-        deliverNotices()
         delay(HANDS_FREE_LISTEN_DELAY_MS)
         if (withTimeoutOrNull(3_000) { dictation.state.first { !it.active } } == null) return null
         _heard.value = ""
@@ -639,7 +637,6 @@ class VoiceLoop(
         HeadsetLog.add("hands-free: opening ${desk.title(sid)}")
         _at.value = sid
         if (lastNoticed == sid) lastNoticed = null
-        notices.removeAll { it.sid == sid }
         desk.open(sid)
         converse(sid, brief = true)
     }
@@ -674,16 +671,11 @@ class VoiceLoop(
 
     private fun notice(n: Notice) {
         HeadsetLog.add("hands-free: notice: ${n.text}")
-        notices.removeAll { it.sid == n.sid }
-        notices.addLast(n)
         lastNoticed = n.sid
-        // only a tone now, nothing read unasked: the words wait for the
-        // next time the user talks to hands-free. At night not even the tone.
-        if (night()) { HeadsetLog.add("hands-free: quiet, the notice waits"); return }
+        // only a tone, never words: a tap is to talk where the user is, and
+        // "sessions" or "next session" goes to the news. At night not even
+        // the tone.
+        if (night()) { HeadsetLog.add("hands-free: quiet, no tone"); return }
         if (!speech.speaking.value && !dictation.state.value.active) speech.cue(n.cue)
-    }
-
-    private suspend fun deliverNotices() {
-        while (notices.isNotEmpty()) say(notices.removeFirst().text)
     }
 }

@@ -408,12 +408,41 @@ class VoiceLoopTest {
         assertEquals(said, speech.said.size, "but nothing said unasked")
         loop.tap()
         settle()
-        assertEquals("lattice needs you.", speech.said.last(), "said when the user next talks")
-        speech.done(); settle()
+        assertEquals(said, speech.said.size, "nor when the user next talks here")
         dictation.finish("next session")
         settle()
         assertEquals(listOf(b.sid), desk.opened)
         assertEquals(b.sid, loop.at.value)
+    }
+
+    // other sessions working, then a quiet loop in [a], ready for their news
+    private fun TestScope.others(vararg names: String): Pair<VoiceLoop, List<SessionSummary>> {
+        history()
+        val them = names.map { n -> summary(n, n, turn = TurnState.Working).also { desk.summary(it) } }
+        them.forEach { s -> desk.update(s.sid) { SessionUiState(log = listOf(0L to said("Done.")), status = "running") } }
+        val loop = loop()
+        loop.enter(a); loop.tap()
+        settle(); speech.done(); settle()
+        dictation.silence()
+        settle(5_000)
+        return loop to them
+    }
+
+    @Test
+    fun aTapInASessionListensThereAndReadsNoNews() = runTest {
+        val (loop, them) = others("lattice", "orrery", "talon")
+        val b = them.first()
+        them.forEach { desk.summary(it.copy(turn = TurnState.Idle)) }
+        desk.summary(b.copy(turn = TurnState.Idle, needsAttention = "pick a branch"))
+        settle()
+        val before = speech.said.size
+        val starts = dictation.starts
+        loop.tap()
+        settle()
+        assertEquals(before, speech.said.size, "no other session's status is read")
+        assertEquals(starts + 1, dictation.starts, "it listens at once")
+        assertEquals(a, loop.at.value)
+        assertEquals(0, desk.listed)
     }
 
     @Test
@@ -433,11 +462,13 @@ class VoiceLoopTest {
         settle(60_000)
         assertEquals(before, speech.said.size, "a loop finishing at night says nothing")
         assertEquals(cues, speech.cues.size, "not even a tone")
-        // morning: a tap, and the news is given before listening
+        // morning: a tap listens here, and the news stays unsaid
         night = false
+        val starts = dictation.starts
         loop.tap()
         settle()
-        assertEquals("lattice finished.", speech.said.last())
+        assertEquals(before, speech.said.size)
+        assertEquals(starts + 1, dictation.starts)
     }
 
     @Test
