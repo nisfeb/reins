@@ -14,6 +14,7 @@ import io.nisfeb.reins.reins.Sid
 import kotlinx.coroutines.flow.MutableStateFlow
 import androidx.compose.ui.window.application
 import io.nisfeb.reins.ui.App
+import io.nisfeb.reins.ui.WithLinuxPrimarySelection
 import io.nisfeb.reins.urbit.FilePrefs
 import io.nisfeb.reins.urbit.FileSessionStore
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -84,26 +85,28 @@ fun main() {
             // Regaining focus counts as a resume: dropped feeds retry at once.
             val focused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
             androidx.compose.runtime.LaunchedEffect(focused) { if (focused) resumed.tryEmit(Unit) }
-            App(
-                sessionStore = FileSessionStore(),
-                errorLog = errorLog,
-                platform = platform,
-                storeDispatcher = storeDispatcher,
-                httpClient = http,
-                prefs = FilePrefs(),
-                outbox = outbox,
-                appResumed = resumed,
-                // On Linux the desktop notifier shows it; elsewhere the tray.
-                // Neither takes actions, so a permission
-                // request is answered in the app: a click opens its session.
-                notifier = { n ->
-                    if (n.sid != null) lastNotified = n.sid
-                    val text = listOfNotNull(n.body, n.detail).joinToString("\n")
-                    if (isLinux) nativeNotify(n.title, text)
-                    else trayState.sendNotification(Notification(n.title, text, Notification.Type.Info))
-                },
-                openRequest = openRequest,
-            )
+            WithLinuxPrimarySelection {
+                App(
+                    sessionStore = FileSessionStore(),
+                    errorLog = errorLog,
+                    platform = platform,
+                    storeDispatcher = storeDispatcher,
+                    httpClient = http,
+                    prefs = FilePrefs(),
+                    outbox = outbox,
+                    appResumed = resumed,
+                    // On Linux the desktop notifier shows it; elsewhere the tray.
+                    // Neither takes actions, so a permission
+                    // request is answered in the app: a click opens its session.
+                    notifier = { n ->
+                        if (n.sid != null) lastNotified = n.sid
+                        val text = listOfNotNull(n.body, n.detail).joinToString("\n")
+                        if (isLinux) nativeNotify(n.title, text)
+                        else trayState.sendNotification(Notification(n.title, text, Notification.Type.Info))
+                    },
+                    openRequest = openRequest,
+                )
+            }
         }
     }
 
