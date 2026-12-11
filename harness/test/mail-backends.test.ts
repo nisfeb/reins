@@ -44,14 +44,21 @@ class FakeImap {
   next = 100;
   cur = '';
   log: string[] = [];
-  constructor() { for (const b of ['INBOX', 'Drafts', 'Sent', 'Archive', 'Receipts']) this.boxes.set(b, []); }
+  constructor() { for (const b of ['INBOX', 'Drafts', 'Sent', 'Archive', 'Receipts', 'Trash']) this.boxes.set(b, []); }
   async connect() { this.log.push('connect'); }
   on() {}
   async logout() { this.log.push('logout'); }
   close() {}
-  async list() {
-    return [{ path: 'INBOX' }, { path: 'Drafts', specialUse: '\\Drafts' }, { path: 'Sent', specialUse: '\\Sent' },
-      { path: 'Archive', specialUse: '\\Archive' }, { path: 'Receipts' }];
+  async list(opts?: any) {
+    const base = [
+      { path: 'INBOX' }, { path: 'Drafts', specialUse: '\\Drafts' }, { path: 'Sent', specialUse: '\\Sent' },
+      { path: 'Archive', specialUse: '\\Archive' }, { path: 'Receipts' }, { path: 'Trash', specialUse: '\\Trash' },
+    ];
+    if (!opts?.statusQuery) return base;
+    return base.map(b => {
+      const msgs = this.boxes.get(b.path) ?? [];
+      return { ...b, status: { path: b.path, messages: msgs.length, unseen: msgs.filter(m => !m.flags.has('\\Seen')).length } };
+    });
   }
   async getMailboxLock(f: string) {
     if (!this.boxes.has(f)) throw new Error(`no mailbox ${f}`);
@@ -75,14 +82,27 @@ class FakeImap {
     const m = this.box().find(x => x.uid === Number(uid));
     return m ? { uid: m.uid, source: m.raw, flags: m.flags, threadId: m.threadId } : false;
   }
-  async messageFlagsAdd(uid: string, f: string[]) { for (const x of f) this.box().find(m => m.uid === Number(uid))!.flags.add(x); return true; }
-  async messageFlagsRemove(uid: string, f: string[]) { for (const x of f) this.box().find(m => m.uid === Number(uid))!.flags.delete(x); return true; }
-  async messageMove(uid: string, to: string) {
-    const box = this.box(), i = box.findIndex(m => m.uid === Number(uid));
-    const [m] = box.splice(i, 1);
-    const nu = this.next++;
-    this.boxes.get(to)!.push({ ...m, uid: nu });
-    return { uidMap: new Map([[Number(uid), nu]]) };
+  async messageFlagsAdd(range: string, f: string[]) {
+    for (const uid of range.split(',').map(Number)) for (const x of f) this.box().find(m => m.uid === uid)!.flags.add(x);
+    return true;
+  }
+  async messageFlagsRemove(range: string, f: string[]) {
+    for (const uid of range.split(',').map(Number)) for (const x of f) this.box().find(m => m.uid === uid)!.flags.delete(x);
+    return true;
+  }
+  async messageMove(range: string, to: string) {
+    const uids = range.split(',').map(Number);
+    const box = this.box();
+    const uidMap = new Map<number, number>();
+    for (const uid of uids) {
+      const i = box.findIndex(m => m.uid === uid);
+      const [m] = box.splice(i, 1);
+      const nu = this.next++;
+      this.boxes.get(to)!.push({ ...m, uid: nu });
+      uidMap.set(uid, nu);
+    }
+    this.log.push(`move ${this.cur}->${to} (${uids.length})`);
+    return { uidMap };
   }
   async append(f: string, raw: Buffer, flags: string[]) {
     const uid = this.next++;
@@ -186,6 +206,7 @@ function fakeGoogle(opts: { refuse?: string } = {}) {
     if (p === '/messages/m1') return json(200, { id: 'm1', threadId: 't1', labelIds: ['INBOX'], raw: raw.toString('base64url') });
     if (p === '/threads/t1') return json(200, { messages: [{ id: 'm1' }] });
     if (p === '/messages/m1/modify') return json(200, {});
+    if (p === '/messages/batchModify' && method === 'POST') { sentBodies.push(JSON.parse(init.body)); return new Response(null, { status: 204 }); }
     if (p === '/messages/send') { sentBodies.push(JSON.parse(init.body)); return json(200, { id: `sent${sentBodies.length}` }); }
     if (p === '/drafts/r9' && method === 'GET') return json(200, { id: 'r9', message: { id: 'm9', threadId: 't9' } });
     if (p === '/drafts/r9' && method === 'DELETE') return new Response(null, { status: 204 });
@@ -228,4 +249,42 @@ test('Gmail: a refused refresh asks for a new sign-in', async () => {
   await assert.rejects(b.check(), (e: any) => e instanceof GmailAuthError && /sign in again/.test(e.message));
   const other = new GmailBackend({ ...G }, fakeGoogle({ refuse: 'server_error' }).f);
   await assert.rejects(other.check(), (e: any) => !(e instanceof GmailAuthError));
+});
+
+test('IMAP: folderInfo counts, searchPage pagination, markMany and moveMany', async () => {
+  const { imap, b } = await seeded();
+  const receipts = imap.boxes.get('Receipts')!;
+  receipts.push({ uid: 10, raw: await compose('shop@x.com', { to: ['me@example.com'], cc: [], bcc: [], subject: 'Promo', body: 'buy' }), flags: new Set() });
+  const info = await b.folderInfo();
+  const inboxInfo = info.find(f => f.name === 'INBOX')!;
+  assert.deepEqual(inboxInfo, { name: 'INBOX', total: 2, unread: 1 });
+  const p1 = await b.searchPage({ folder: 'INBOX', limit: 1, offset: 0 });
+  const p2 = await b.searchPage({ folder: 'INBOX', limit: 1, offset: 1 });
+  assert.equal(p1.total, 2);
+  assert.equal(p1.items.length, 1);
+  assert.equal(p2.total, 2);
+  assert.equal(p2.items.length, 1);
+  assert.notEqual(p1.items[0].id, p2.items[0].id);
+  // batch mark across two folders
+  assert.equal(await b.markMany(['1@INBOX', '10@Receipts', '1@INBOX'], { read: true }), 2);
+  assert.ok(imap.boxes.get('INBOX')!.find(m => m.uid === 1)!.flags.has('\\Seen'));
+  assert.ok(imap.boxes.get('Receipts')!.find(m => m.uid === 10)!.flags.has('\\Seen'));
+  // batch move across two folders + no-op for message already in Trash
+  imap.boxes.get('Trash')!.push({ uid: 99, raw: Buffer.from('x'), flags: new Set() });
+  assert.equal(await b.moveMany(['1@INBOX', '2@INBOX', '10@Receipts', '99@Trash'], 'Trash'), 3);
+  assert.equal(imap.boxes.get('INBOX')!.length, 0);
+  assert.equal(imap.boxes.get('Receipts')!.length, 0);
+  assert.equal(imap.boxes.get('Trash')!.length, 4);
+  assert.ok(imap.log.includes('move INBOX->Trash (2)'));
+  assert.ok(imap.log.includes('move Receipts->Trash (1)'));
+});
+
+test('Gmail: markMany and moveMany use batchModify', async () => {
+  const { f, calls, sentBodies } = fakeGoogle();
+  const b = new GmailBackend({ ...G }, f);
+  assert.equal(await b.markMany(['m1', 'm2', 'm1'], { read: true, flagged: false }), 2);
+  assert.equal(await b.moveMany(['m1', 'm2'], 'Trash'), 2);
+  assert.equal(calls.filter(c => c.includes('/messages/batchModify')).length, 2);
+  assert.deepEqual(sentBodies[0], { ids: ['m1', 'm2'], addLabelIds: [], removeLabelIds: ['UNREAD', 'STARRED'] });
+  assert.deepEqual(sentBodies[1], { ids: ['m1', 'm2'], addLabelIds: ['TRASH'], removeLabelIds: ['INBOX'] });
 });

@@ -34,11 +34,23 @@ export interface Outgoing {
   references?: string[];
 }
 
+export interface FolderInfo {
+  name: string;
+  total?: number;
+  unread?: number;
+}
+
 export interface SearchQuery {
   query?: string;
   folder?: string;
   since?: string;               // ISO date
   limit: number;
+  offset?: number;
+}
+
+export interface SearchPage {
+  items: Summary[];
+  total?: number;
 }
 
 export interface MailBackend {
@@ -46,13 +58,21 @@ export interface MailBackend {
   /** Log in and look: the account's address, or a throw saying why not. */
   check(): Promise<string>;
   folders(): Promise<string[]>;
+  /** Folders with message/unread counts when the server provides them. */
+  folderInfo?(): Promise<FolderInfo[]>;
   search(q: SearchQuery): Promise<Summary[]>;
+  /** Search returning both the page and the total match count when known. */
+  searchPage?(q: SearchQuery): Promise<SearchPage>;
   read(id: string): Promise<Message>;
   thread(id: string): Promise<Message[]>;
   attachment(id: string, part: string): Promise<{ name: string; type: string; data: Buffer }>;
   mark(id: string, change: { read?: boolean; flagged?: boolean }): Promise<void>;
+  /** Batch mark; returns the number of messages updated. */
+  markMany?(ids: string[], change: { read?: boolean; flagged?: boolean }): Promise<number>;
   /** Move to a folder (Gmail: a label, out of the inbox). "Archive" is the account's archive. Returns the message's id after. */
   move(id: string, folder: string): Promise<string>;
+  /** Batch move; returns the number of messages moved. */
+  moveMany?(ids: string[], folder: string): Promise<number>;
   /** Gmail only: add and remove labels. */
   label(id: string, add: string[], remove: string[]): Promise<void>;
   /** Save a draft, replacing [draftId] when given. Returns its id. */

@@ -5,7 +5,19 @@ import { ImapFlow, type ListResponse } from 'imapflow';
 import nodemailer from 'nodemailer';
 import type { ImapSecret } from '../connections.js';
 import { attachmentOf, compose, outgoingOf, parse } from './mime.js';
-import { MailError, type MailBackend, type Message, type Outgoing, type SearchQuery, type Summary } from './types.js';
+import { MailError, type FolderInfo, type MailBackend, type Message, type Outgoing, type SearchPage, type SearchQuery, type Summary } from './types.js';
+
+const IMAP_CHUNK = 500;
+function groupByFolder(ids: string[]): Map<string, number[]> {
+  const byFolder = new Map<string, Set<number>>();
+  for (const id of ids) {
+    const { uid, folder } = splitImapId(id);
+    let set = byFolder.get(folder);
+    if (!set) { set = new Set(); byFolder.set(folder, set); }
+    set.add(uid);
+  }
+  return new Map([...byFolder].map(([f, s]) => [f, [...s]]));
+}
 
 export function imapId(uid: number, folder: string): string { return `${uid}@${folder}`; }
 export function splitImapId(id: string): { uid: number; folder: string } {
@@ -100,12 +112,23 @@ export class ImapBackend implements MailBackend {
     return this.boxes.map(b => b.path);
   }
 
-  async search(q: SearchQuery): Promise<Summary[]> {
+  async folderInfo(): Promise<FolderInfo[]> {
+    this.boxes = await (await this.imap()).list({ statusQuery: { messages: true, unseen: true } });
+    return this.boxes.map(b => ({
+      name: b.path,
+      ...(b.status?.messages !== undefined ? { total: b.status.messages } : {}),
+      ...(b.status?.unseen !== undefined ? { unread: b.status.unseen } : {}),
+    }));
+  }
+
+  async searchPage(q: SearchQuery): Promise<SearchPage> {
     const folder = q.folder || 'INBOX';
+    const offset = Math.max(0, Math.floor(q.offset ?? 0));
     return this.inBox(folder, async c => {
       const uids = (await c.search(imapSearch(q.query, q.since) as any, { uid: true })) || [];
-      const want = uids.sort((a, b) => b - a).slice(0, q.limit);
-      if (!want.length) return [];
+      const total = uids.length;
+      const want = uids.sort((a, b) => b - a).slice(offset, offset + q.limit);
+      if (!want.length) return { items: [], total };
       const out: Summary[] = [];
       for await (const m of c.fetch(want.join(','), { uid: true, envelope: true, flags: true, internalDate: true }, { uid: true })) {
         const e = m.envelope;
@@ -113,8 +136,12 @@ export class ImapBackend implements MailBackend {
         out.push({ id: imapId(m.uid, folder), from: who(e?.from), to: who(e?.to), subject: e?.subject ?? '',
           date: new Date((e?.date ?? m.internalDate ?? 0) as any).toISOString(), flags: flagNames(m.flags), folder });
       }
-      return out.sort((a, b) => b.date.localeCompare(a.date));
+      return { items: out.sort((a, b) => b.date.localeCompare(a.date)), total };
     });
+  }
+
+  async search(q: SearchQuery): Promise<Summary[]> {
+    return (await this.searchPage(q)).items;
   }
 
   private async raw(id: string): Promise<{ raw: Buffer; flags: string[]; folder: string; threadId?: string }> {
@@ -159,6 +186,27 @@ export class ImapBackend implements MailBackend {
     });
   }
 
+  async markMany(ids: string[], change: { read?: boolean; flagged?: boolean }): Promise<number> {
+    const groups = groupByFolder(ids);
+    let count = 0;
+    for (const [folder, uids] of groups) {
+      await this.inBox(folder, async c => {
+        for (let i = 0; i < uids.length; i += IMAP_CHUNK) {
+          const seq = uids.slice(i, i + IMAP_CHUNK).join(',');
+          const set = async (on: boolean | undefined, flag: string) => {
+            if (on === undefined) return;
+            if (on) await c.messageFlagsAdd(seq, [flag], { uid: true });
+            else await c.messageFlagsRemove(seq, [flag], { uid: true });
+          };
+          await set(change.read, '\\Seen');
+          await set(change.flagged, '\\Flagged');
+        }
+      });
+      count += uids.length;
+    }
+    return count;
+  }
+
   async move(id: string, folder: string): Promise<string> {
     const { uid, folder: from } = splitImapId(id);
     const to = folder.toLowerCase() === 'archive' ? await this.special('\\Archive', 'Archive')
@@ -167,6 +215,25 @@ export class ImapBackend implements MailBackend {
     if (!moved) throw new MailError(`could not move ${id} to ${to}`);
     const now = moved.uidMap?.get(uid);
     return now ? imapId(now, to) : `moved to ${to}`;
+  }
+
+  async moveMany(ids: string[], folder: string): Promise<number> {
+    const groups = groupByFolder(ids);
+    const to = folder.toLowerCase() === 'archive' ? await this.special('\\Archive', 'Archive')
+      : folder.toLowerCase() === 'trash' ? await this.special('\\Trash', 'Trash') : folder;
+    let movedCount = 0;
+    for (const [from, uids] of groups) {
+      if (from === to) continue;
+      await this.inBox(from, async c => {
+        for (let i = 0; i < uids.length; i += IMAP_CHUNK) {
+          const chunk = uids.slice(i, i + IMAP_CHUNK);
+          const moved = await c.messageMove(chunk.join(','), to, { uid: true });
+          if (!moved) throw new MailError(`could not move ${chunk.length} messages from ${from} to ${to}`);
+          movedCount += chunk.length;
+        }
+      });
+    }
+    return movedCount;
   }
 
   async label(): Promise<void> {

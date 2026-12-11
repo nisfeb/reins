@@ -249,3 +249,33 @@ test('a Claude session gets its secrets in its environment, and no mail server f
   assert.equal(seen[1].env.GH_TOKEN, process.env.GH_TOKEN);
   assert.deepEqual(log, [['0v1', 'env', 'ok']]);
 });
+
+test('batch move/mark, folder counts, and search totals', async () => {
+  const f = fake();
+  const log: any[] = [];
+  f.b.folderInfo = async () => [{ name: 'INBOX', total: 12, unread: 3 }, { name: 'Promotions', total: 1200, unread: 1050 }];
+  f.b.searchPage = async q => {
+    f.calls.push(['searchPage', q]);
+    return { items: [msg('1@Promotions'), msg('2@Promotions')], total: 1050 };
+  };
+  f.b.moveMany = async (ids, folder) => { f.calls.push(['moveMany', ids, folder]); return ids.length; };
+  f.b.markMany = async (ids, c) => { f.calls.push(['markMany', ids, c]); return ids.length; };
+  const on = mailHandlers(grants(), {
+    backend: id => (id === FM ? f.b : null),
+    confirm: async () => true,
+    cwd: mkdtempSync(join(tmpdir(), 'reins-mail-')),
+    audit: e => log.push(e),
+  });
+  assert.equal(body(await on.folders({})), 'INBOX (12 total, 3 unread)\nPromotions (1200 total, 1050 unread)');
+  const sr = body(await on.search({ folder: 'Promotions', query: 'is:unread', limit: 2, offset: 0 }));
+  assert.match(sr, /\(showing 1-2 of 1050 matches; pass offset=2 for more\)$/);
+  assert.equal(body(await on.move({ ids: ['1@Promotions', '2@Promotions', '3@Promotions', '4@Promotions'], folder: 'Trash' })), 'moved 4 messages to Trash');
+  assert.equal(body(await on.mark({ ids: ['1@INBOX', '2@INBOX'], read: true })), 'marked 2 messages');
+  assert.equal(log.find(e => e.tool === 'mail_move')!.note, '4 messages (1@Promotions, 2@Promotions, 3@Promotions, ...) to Trash');
+  assert.equal(log.find(e => e.tool === 'mail_mark')!.note, '2 messages (1@INBOX, 2@INBOX), read');
+  // over-cap batch is rejected
+  const tooMany = Array.from({ length: 501 }, (_, i) => `${i + 1}@Promotions`);
+  const over = await on.move({ ids: tooMany, folder: 'Trash' });
+  assert.equal(over.isError, true);
+  assert.match(body(over), /at most 500/);
+});
