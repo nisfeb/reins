@@ -1648,6 +1648,22 @@ class ReinsStoreTest {
     }
 
     @Test
+    fun aLongAcpSessionKeepsTheIdItsRestartResumes() = runTest {
+        val feed = FakeFeed()
+        val store = ReinsStore(feed, testDispatcher(), controller, maxLog = 10)
+        store.openExisting(sid)
+        advanceUntilIdle()
+        feed.feed.emit(SessionUpdate(sid, 0, SessionEvent.Output(OutputContent.Raw("""{"acpSession":"a-1"}"""))))
+        for (i in 1L..40L) feed.feed.emit(SessionUpdate(sid, i, output("e$i")))
+        advanceUntilIdle()
+        val log = store.sessions.value[sid]!!.log
+        assertEquals("a-1", io.nisfeb.reins.reins.loggedSessionId(log, "acpSession"))
+        assertEquals("a-1", store.resumeIdOf(sid, "antigravity"))
+        assertEquals(null, store.resumeIdOf(sid, "shell"))
+        store.dispose()
+    }
+
+    @Test
     fun aTrimKeepsTheSlashCommandsUsageTurnAndStatus() = runTest {
         val feed = FakeFeed()
         val store = ReinsStore(feed, testDispatcher(), controller, maxLog = 10)

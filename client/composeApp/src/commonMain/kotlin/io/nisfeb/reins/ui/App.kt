@@ -36,7 +36,9 @@ import io.nisfeb.reins.reins.noticeText
 import io.nisfeb.reins.reins.runningCount
 import io.nisfeb.reins.reins.resumeOffer
 import io.nisfeb.reins.reins.toStartInfo
-import io.nisfeb.reins.reins.claudeSessionId
+import io.nisfeb.reins.reins.loggedSessionId
+import io.nisfeb.reins.reins.resumeKey
+import io.nisfeb.reins.reins.withResume
 import io.nisfeb.reins.reins.restartLabel
 import io.nisfeb.reins.reins.sessionProject
 import io.nisfeb.reins.reins.sessionSubtitle
@@ -461,16 +463,17 @@ private fun LoggedIn(
     androidx.compose.runtime.LaunchedEffect(onSession) { onSessionShowing(onSession) }
     // logging out leaves no session showing: the volume keys go back to volume
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { onSessionShowing(false) } }
-    // Restart a finished session in the same place: Claude Code resumes its
-    // conversation (its logged session id, fetched if not held), else a fresh start.
+    // Restart a finished session in the same place: Claude Code and the ACP
+    // agents resume their conversation (its logged id, fetched if not held),
+    // else a fresh start.
     val restartScope = androidx.compose.runtime.rememberCoroutineScope()
     fun restart(old: Sid, agentId: String, host: String, cwd: String, account: String?, project: String?,
                 model: String?, mode: String?, rawOpts: String, general: Boolean = io.nisfeb.reins.reins.isGeneralOpts(rawOpts)) {
         restartScope.launch {
             val claude = agentId == "claude-code"
-            val resume = if (claude) store.claudeSessionOf(old) else null
+            val resume = store.resumeIdOf(old, agentId)
             val opts = if (claude) startOpts(account, project, model, resume, mode, general = general)
-                else rawOpts.ifBlank { if (general) """{"general":true}""" else "{}" }
+                else withResume(rawOpts.ifBlank { if (general) """{"general":true}""" else "{}" }, resume)
             val sid = store.startSession(host, agentId, cwd, opts)
             store.adoptQueue(old, sid)   // what was queued for the old one goes on here
             store.refreshSessions()
@@ -1655,11 +1658,12 @@ private fun SessionPane(
         title = sessionProject(summary?.project, startInfo[s.sid]?.project, summary?.cwd ?: info?.cwd ?: "", s.title, general = isGeneral),
         subtitle = sessionSubtitle(summary?.agentId, s.host, info?.account, st?.model ?: info?.model),
         state = st ?: SessionUiState(),
-        // a finished session restarts from its footer: Claude Code resumes
-        // its conversation when its id is known, anything else starts afresh
+        // a finished session restarts from its footer: Claude Code and the
+        // ACP agents resume their conversation when its id is known, anything
+        // else starts afresh
         restartLabel = (summary?.agentId ?: "claude-code").let { agent ->
             restartLabel(agent, st?.status ?: "")?.let { l ->
-                if (agent == "claude-code" && resumeId == null && st != null && claudeSessionId(st.log) == null) "Start again" else l
+                if (resumeId == null && st != null && resumeKey(agent)?.let { loggedSessionId(st.log, it) } == null) "Start again" else l
             }
         },
         onRestart = info?.let { i ->

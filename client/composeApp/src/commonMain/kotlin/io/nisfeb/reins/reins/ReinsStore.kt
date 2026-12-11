@@ -1910,9 +1910,14 @@ class ReinsStore(
     }
 
     /** The Claude session id a session logged, for Restart; fetched when not held. */
-    suspend fun claudeSessionOf(sid: Sid): String? =
-        _sessions.value[sid]?.log?.let { claudeSessionId(it) }
-            ?: runCatching { claudeSessionId(feed.sessionLog(sid, 0L).map { it.seq to it.event }) }.getOrNull()
+    suspend fun claudeSessionOf(sid: Sid): String? = resumeIdOf(sid, "claude-code")
+
+    /** The conversation an [agentId] session logged, for Restart to resume; fetched when not held. */
+    suspend fun resumeIdOf(sid: Sid, agentId: String): String? {
+        val key = resumeKey(agentId) ?: return null
+        return _sessions.value[sid]?.log?.let { loggedSessionId(it, key) }
+            ?: runCatching { loggedSessionId(feed.sessionLog(sid, 0L).map { it.seq to it.event }, key) }.getOrNull()
+    }
 
     /**
      * Subscribe to `/tasks`, seed [tasks]/[taskHost] from the scries, then
@@ -2341,7 +2346,7 @@ private fun contentOf(e: SessionEvent): OutputContent? = (e as? SessionEvent.Out
 
 /**
  * What a trim of [dropped] must keep, in seq order: the first event naming
- * the Claude session (Resume and Restart), the newest turn and status
+ * the Claude or ACP session (Resume and Restart), the newest turn and status
  * events unless [kept] has newer ones, the newest commands block with
  * every description the dropped blocks gave (the slash menu), and one
  * usage block summing the dropped ones (the session's spend).
@@ -2350,7 +2355,7 @@ private fun pinnedOf(
     dropped: List<Pair<Long, SessionEvent>>, kept: List<Pair<Long, SessionEvent>>,
 ): List<Pair<Long, SessionEvent>> {
     val pins = mutableListOf<Pair<Long, SessionEvent>>()
-    dropped.firstOrNull { claudeSessionId(listOf(it)) != null }?.let { pins += it }
+    dropped.firstOrNull { e -> listOf("claudeSession", "acpSession").any { loggedSessionId(listOf(e), it) != null } }?.let { pins += it }
     if (kept.none { contentOf(it.second) is OutputContent.Turn })
         dropped.lastOrNull { contentOf(it.second) is OutputContent.Turn }?.let { pins += it }
     if (kept.none { it.second is SessionEvent.Status })

@@ -48,7 +48,10 @@ class ClearSessionsTest {
     @Test
     fun restartSaysWhatItWillDo() {
         assertEquals("Restart", restartLabel("claude-code", "done"))
-        assertEquals("Start again", restartLabel("hermes", "killed"))
+        // an ACP agent resumes its conversation too; one that cannot starts afresh
+        assertEquals("Restart", restartLabel("hermes", "killed"))
+        assertEquals("Restart", restartLabel("antigravity", "done"))
+        assertEquals("Start again", restartLabel("shell", "done"))
         assertEquals(null, restartLabel("claude-code", "running"))
         assertEquals(null, restartLabel("claude-code", "starting"))
         assertEquals("Restart", restartLabel("claude-code", "orphaned"))
@@ -105,7 +108,7 @@ class ClearSessionsTest {
     fun aFinishedRowOffersRestartOrStartAgain() = runComposeUiTest {
         val restarted = mutableListOf<String>()
         setContent {
-            SessionsList(listOf(row("0v2", "done"), row("0v3", "killed", agent = "hermes")), {}, clock = { now },
+            SessionsList(listOf(row("0v2", "done"), row("0v3", "killed", agent = "shell")), {}, clock = { now },
                 onRestart = { restarted.add(it.sid.key) })
         }
         onAllNodesWithContentDescription("Session actions")[0].performClick()

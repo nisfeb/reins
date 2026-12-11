@@ -160,13 +160,13 @@ val REMOVABLE_STATUSES = setOf("orphaned", "unreachable")
 fun SessionSummary.canRemove(): Boolean = status in REMOVABLE_STATUSES
 
 /**
- * What a finished session's Restart says: Claude Code resumes its
- * conversation ("Restart"); another agent starts afresh ("Start again").
- * Null while it runs.
+ * What a finished session's Restart says: Claude Code and the ACP agents
+ * resume their conversation ("Restart"); another agent starts afresh
+ * ("Start again"). Null while it runs.
  */
 fun restartLabel(agentId: String, status: String): String? = when {
     status !in FINISHED_STATUSES_ALL -> null
-    agentId == "claude-code" -> "Restart"
+    resumeKey(agentId) != null -> "Restart"
     else -> "Start again"
 }
 

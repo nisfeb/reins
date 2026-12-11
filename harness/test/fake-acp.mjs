@@ -1,4 +1,4 @@
-// Fake ACP agent for tests: answers initialize and session/new, and on each
+// Fake ACP agent for tests: answers initialize, session/new, resume and load, and on each
 // prompt streams two chunks, asks one permission if the text says "permit",
 // then ends the turn.
 import { createInterface } from 'node:readline';
@@ -6,6 +6,12 @@ const out = m => process.stdout.write(JSON.stringify(m) + '\n');
 let nextId = 1000;
 let costTurns = 0;
 const rich = process.env.FAKE_RICH === '1';
+const caps = process.env.FAKE_CAPS ?? '';
+// what opening a session offers: a rich agent (Antigravity's shape) has modes and a model option
+const opened = () => rich ? {
+  modes: { currentModeId: 'default', availableModes: [{ id: 'default', name: 'Default' }, { id: 'plan', name: 'Plan' }, { id: 'accept-edits', name: 'Accept edits' }, ...(process.env.FAKE_AUTO ? [{ id: 'auto', name: 'Auto' }] : [])] },
+  configOptions: [{ id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'gemini-4-neon-medium',
+    options: [{ value: 'gemini-4-neon-medium', name: 'Neon' }, { value: 'gemini-4-neon-high', name: 'Neon high' }] }] } : {};
 const calls = [];
 let held = null;
 // calls still running (a background command), carried into the next prompt
@@ -15,15 +21,25 @@ const rl = createInterface({ input: process.stdin });
 rl.on('line', async line => {
   const m = JSON.parse(line);
   if (m.id !== undefined && !m.method) { waiting.get(m.id)?.(m.result); waiting.delete(m.id); return; }
-  if (m.method === 'initialize') return out({ jsonrpc: '2.0', id: m.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+  // FAKE_CAPS: 'resume' and/or 'load', the ways it can open an old conversation
+  if (m.method === 'initialize') return out({ jsonrpc: '2.0', id: m.id, result: { protocolVersion: 1, agentCapabilities: {
+    ...(caps.includes('load') ? { loadSession: true } : {}), ...(caps.includes('resume') ? { sessionCapabilities: { resume: {} } } : {}) } } });
   if (m.method === 'session/new') {
     if (process.env.FAKE_AUTH === '1') return out({ jsonrpc: '2.0', id: m.id, error: { code: -32000, message: 'Authentication required' } });
-    // a rich agent (Antigravity's shape): modes and a model option
-    if (rich) return out({ jsonrpc: '2.0', id: m.id, result: { sessionId: 's1',
-      modes: { currentModeId: 'default', availableModes: [{ id: 'default', name: 'Default' }, { id: 'plan', name: 'Plan' }, { id: 'accept-edits', name: 'Accept edits' }, ...(process.env.FAKE_AUTO ? [{ id: 'auto', name: 'Auto' }] : [])] },
-      configOptions: [{ id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'gemini-4-neon-medium',
-        options: [{ value: 'gemini-4-neon-medium', name: 'Neon' }, { value: 'gemini-4-neon-high', name: 'Neon high' }] }] } });
-    return out({ jsonrpc: '2.0', id: m.id, result: { sessionId: 's1' } });
+    return out({ jsonrpc: '2.0', id: m.id, result: { sessionId: 's1', ...opened() } });
+  }
+  // an old conversation, 'gone' unknown; a load replays it first
+  if (m.method === 'session/resume' || m.method === 'session/load') {
+    if (m.params.sessionId === 'gone') return out({ jsonrpc: '2.0', id: m.id, error: { code: -32603, message: 'session gone not found' } });
+    // like Hermes 0.20: an unknown one 'resumed' as a new session, named only in its _meta
+    if (m.params.sessionId === 'lost') return out({ jsonrpc: '2.0', id: m.id, result: { ...opened(), _meta: { hermes: { sessionProvenance: { acpSessionId: 's9' } } } } });
+    if (m.method === 'session/load') {
+      const replay = u => out({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: m.params.sessionId, update: u } });
+      replay({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'old question' } });
+      replay({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'old answer' } });
+      replay({ sessionUpdate: 'tool_call', toolCallId: 'r1', title: 'Old call', kind: 'read', status: 'completed', rawInput: {} });
+    }
+    return out({ jsonrpc: '2.0', id: m.id, result: opened() });
   }
   if (m.method === 'session/set_mode') { calls.push(`mode ${m.params.modeId}`); return out({ jsonrpc: '2.0', id: m.id, result: {} }); }
   if (m.method === 'session/set_config_option') { calls.push(`${m.params.configId} ${m.params.value}`); return out({ jsonrpc: '2.0', id: m.id, result: {} }); }
@@ -46,6 +62,7 @@ rl.on('line', async line => {
     const imgs = m.params.prompt.filter(b => b.type === 'image')
       .map(b => ` [image ${b.mimeType} ${b.data}]`).join('');
     const update = u => out({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 's1', update: u } });
+    if (text === 'which') { chunk(m.params.sessionId); return out({ jsonrpc: '2.0', id: m.id, result: { stopReason: 'end_turn' } }); }
     if (rich && text === 'calls') { chunk(calls.join(', ')); return out({ jsonrpc: '2.0', id: m.id, result: { stopReason: 'end_turn' } }); }
     if (rich && text === 'hold') { held = m.id; chunk('holding'); return; }
     // like agy waiting on a background command: a timer, a word, then quiet

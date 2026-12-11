@@ -72,7 +72,7 @@ test('hermes sends ACP image blocks after the text block', async () => {
   const s = new HermesDriver(process.execPath, { check: () => null, refresh: async () => {} }, [fake])
     .start(sid, 'hermes', '/tmp', '{}');
   const outs: string[] = [];
-  s.events.on('output', (e: any) => outs.push(JSON.parse(e.content).text));
+  s.events.on('output', (e: any) => { const t = JSON.parse(e.content).text; if (t !== undefined) outs.push(t); });
   try {
     s.send('pic', [jpg, png]);
     await waitFor(() => outs.length > 0, 10_000, 'the turn');
@@ -128,7 +128,7 @@ test('hermes: an images-only turn has no text block', async () => {
   const s = new HermesDriver(process.execPath, { check: () => null, refresh: async () => {} }, [fake])
     .start(sid, 'hermes', '/tmp', '{}');
   const outs: string[] = [];
-  s.events.on('output', (e: any) => outs.push(JSON.parse(e.content).text));
+  s.events.on('output', (e: any) => { const t = JSON.parse(e.content).text; if (t !== undefined) outs.push(t); });
   try {
     s.send('', [png]);
     await waitFor(() => outs.length > 0, 10_000, 'the turn');

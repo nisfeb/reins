@@ -733,11 +733,32 @@ fun isGeneralOpts(opts: String?): Boolean {
 }
 
 /** The Claude session id the harness logged, if any (for Resume). */
-fun claudeSessionId(log: List<Pair<Long, SessionEvent>>): String? =
+fun claudeSessionId(log: List<Pair<Long, SessionEvent>>): String? = loggedSessionId(log, "claudeSession")
+
+/** The conversation id the harness logged under [key] (see [resumeKey]), if any. */
+fun loggedSessionId(log: List<Pair<Long, SessionEvent>>, key: String): String? =
     log.firstNotNullOfOrNull { (_, e) ->
         val raw = ((e as? SessionEvent.Output)?.content as? OutputContent.Raw)?.json ?: return@firstNotNullOfOrNull null
-        runCatching { (Json.parseToJsonElement(raw) as? JsonObject)?.get("claudeSession").asStr() }.getOrNull()
+        runCatching { (Json.parseToJsonElement(raw) as? JsonObject)?.get(key).asStr() }.getOrNull()
     }
+
+/**
+ * Where an agent's harness logs the conversation a restart resumes: Claude
+ * Code's SDK session, or an ACP agent's session. Null
+ * for an agent that always starts afresh.
+ */
+fun resumeKey(agentId: String): String? = when (agentId) {
+    "claude-code" -> "claudeSession"
+    "antigravity", "hermes" -> "acpSession"
+    else -> null
+}
+
+/** [opts] (start opts JSON) resuming the conversation [id]; as they are when there is none. */
+fun withResume(opts: String, id: String?): String {
+    if (id == null) return opts
+    val o = runCatching { Json.parseToJsonElement(opts) as? JsonObject }.getOrNull() ?: JsonObject(emptyMap())
+    return JsonObject(o + ("resume" to JsonPrimitive(id))).toString()
+}
 
 /** Start opts for the new-project agent. A plain project carries its root. */
 fun newProjectOpts(name: String, github: Boolean, plain: Boolean = false, root: String? = null): String = buildJsonObject {

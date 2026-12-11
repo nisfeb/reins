@@ -106,6 +106,8 @@ export class AcpSession implements DriverSession {
   private queued = 0;
   private dead = false;
   private finished = false;
+  // an old conversation being loaded: its replay is not new output
+  private replaying = false;
   protected interrupted = false;
   // cost so far, from ACP usage_update (cumulative); null until reported
   private cost: number | null = null;
@@ -140,10 +142,12 @@ export class AcpSession implements DriverSession {
       child.on('exit', code => { this.finish(code === 0 || this.dead ? 'done' : 'failed', `${o.name} exited ${code}`); this.failPending(new Error(`${o.name} exited ${code}`)); });
       createInterface({ input: child.stdout! }).on('line', l => this.onLine(l));
       this.events.emit('status', { status: 'running', detail: '' });
+      const resume = typeof given.resume === 'string' && given.resume ? given.resume : null;
       const session = this.rpc('initialize', { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: 'reins', version: '1' } })
-        .then(() => this.rpc('session/new', { cwd: dir, mcpServers: [] }))
-        .then(async r => {
-          const id = r.sessionId as string;
+        .then(init => this.open(dir, resume, init))
+        .then(async ({ id, r }) => {
+          // logged for a restart to resume (the app's Restart reads it)
+          this.out({ acpSession: id });
           if (o.rich) await this.setUp(id, r, given);
           return id;
         });
@@ -152,12 +156,37 @@ export class AcpSession implements DriverSession {
     });
   }
 
+  // A restart's conversation is taken up again where the agent can:
+  // resumed, else loaded (its replay muted), else a new one, said so
+  private async open(cwd: string, resume: string | null, init: any): Promise<{ id: string; r: any }> {
+    const fresh = async (why?: string) => {
+      if (why) this.out({ note: `${why}: started a new conversation` });
+      const r = await this.rpc('session/new', { cwd, mcpServers: [] });
+      return { id: r.sessionId as string, r };
+    };
+    if (!resume) return fresh();
+    const caps = init?.agentCapabilities ?? {};
+    const how = caps.sessionCapabilities?.resume ? 'session/resume' : caps.loadSession ? 'session/load' : null;
+    if (!how) return fresh(`${this.o.name} cannot resume a conversation`);
+    this.replaying = how === 'session/load';
+    try {
+      const r = await this.rpc(how, { sessionId: resume, cwd, mcpServers: [] });
+      // Hermes (0.20) answers a resume of a conversation it lacks with a
+      // new one, named only in its _meta: that one is the session now
+      const now = r?.sessionId ?? r?._meta?.hermes?.sessionProvenance?.acpSessionId ?? resume;
+      if (now !== resume) this.out({ note: `the conversation could not be resumed (${this.o.name} did not find it): started a new conversation` });
+      return { id: now, r };
+    } catch (e: any) {
+      return fresh(`the conversation could not be resumed (${e?.message ?? e})`);
+    } finally { this.replaying = false; }
+  }
+
   private setupError(e: any): string {
     if (e?.code === -32000 || /auth/i.test(String(e?.message ?? e))) return this.o.signIn ?? `${this.o.name} is not signed in`;
     return `acp setup: ${e?.message ?? e}`;
   }
 
-  // the modes and options a new session offers, then the start's mode and model
+  // the modes and options a session offers, then the start's mode and model
   private async setUp(id: string, r: any, given: Record<string, unknown>): Promise<void> {
     const available = r?.modes?.availableModes;
     if (Array.isArray(available)) this.modes = available.map((m: any) => String(m?.id)).filter(Boolean);
@@ -268,6 +297,7 @@ export class AcpSession implements DriverSession {
   }
 
   private onUpdate(u: any) {
+    if (this.replaying) return;
     const kind = u?.sessionUpdate;
     if (kind === 'agent_message_chunk' && u.content?.type === 'text') {
       this.chunk += u.content.text;

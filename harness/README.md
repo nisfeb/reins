@@ -341,6 +341,8 @@ The agent is offered on any machine where `agy` is installed (`curl -fsSL https:
 
 A session shows each tool call with its input and result. The client picks a Gemini model and a permission mode at the start. reins's modes map to Antigravity's (`default`, `auto`, `accept-edits`, `plan`), and Stop cancels the turn. The model can't be switched mid-session yet, because the desk only accepts Claude model ids.
 
+Restart in the app resumes an Antigravity or Hermes conversation, as it does a Claude one. The harness logs the agent's ACP session id as `{"acpSession": "<id>"}`, and the app passes it back as `resume` in the start opts. The driver opens that conversation with `session/resume`, or with `session/load` when that is all the agent offers, and a load's replay of the old turns is not shown again. When the agent can do neither, or does not find the conversation, the session starts a new one and says so in a note. A session from a harness older than this logged no id, so it starts again blank.
+
 ## Hermes
 
 Hermes is a second agent that runs `hermes acp` on OpenRouter, so it costs money. It is off by default. To enable it, set `hermes.enabled` to `true` and put your key in `hermes.openrouterKey`. The harness then offers the `hermes` driver and reports today's spend every 5 minutes.

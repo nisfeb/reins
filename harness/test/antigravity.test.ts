@@ -34,6 +34,22 @@ test('the start sets the mode and the model the agent offers, and says so', asyn
   } finally { s.kill(); }
 });
 
+test('a restart resumes agy\'s conversation and sets it up as a new one: mode and model', async () => {
+  const { s, ev } = start({ resume: 'old1', permissionMode: 'plan', model: 'gemini-4-neon-high' }, { FAKE_RICH: '1', FAKE_CAPS: 'resume' });
+  try {
+    s.send('calls');
+    await waitFor(() => turns(ev) >= 1, 10_000, 'turn');
+    s.send('which');
+    await waitFor(() => turns(ev) >= 2, 10_000, 'second turn');
+    const o = outs(ev);
+    assert.deepEqual(o[0], { acpSession: 'old1' });
+    assert.ok(o.some(x => x.mode === 'plan'), JSON.stringify(o));
+    assert.ok(o.some(x => x.text === 'model gemini-4-neon-high, mode plan'), JSON.stringify(o));
+    assert.ok(o.some(x => x.text === 'old1'), JSON.stringify(o));
+    assert.ok(!o.some(x => 'note' in x), 'no fallback note');
+  } finally { s.kill(); }
+});
+
 test('tool calls show with their input and result, in order with the text', async () => {
   const { s, ev } = start();
   try {
@@ -41,6 +57,7 @@ test('tool calls show with their input and result, in order with the text', asyn
     await waitFor(() => turns(ev) >= 1, 10_000, 'turn');
     const o = outs(ev).filter(x => !('mode' in x && Object.keys(x).length === 1 && (x.mode === 'default' || x.mode === 'auto')));
     assert.deepEqual(o, [
+      { acpSession: 's1' },
       { commands: [{ name: 'plan', description: 'make a plan' }] },
       { text: 'reading' },
       { tool: { id: 'c1', name: 'Read README.md', input: { path: 'README.md' } } },

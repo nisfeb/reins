@@ -7,6 +7,9 @@ import io.nisfeb.reins.reins.Dispatch
 import io.nisfeb.reins.reins.HermesSpend
 import io.nisfeb.reins.reins.MachineRank
 import io.nisfeb.reins.reins.claudeSessionId
+import io.nisfeb.reins.reins.loggedSessionId
+import io.nisfeb.reins.reins.resumeKey
+import io.nisfeb.reins.reins.withResume
 import io.nisfeb.reins.reins.parseDispatch
 import io.nisfeb.reins.reins.startOpts
 import io.nisfeb.reins.reins.OutputContent
@@ -539,5 +542,22 @@ class WireShapesTest {
                          1L to SessionEvent.Output(OutputContent.Text("hi")))
         assertEquals("sess-1", claudeSessionId(log))
         assertEquals(null, claudeSessionId(emptyList()))
+    }
+
+    @Test fun anAcpAgentsLoggedIdIsWhatItsRestartResumes() {
+        val log = listOf(0L to SessionEvent.Output(OutputContent.Raw("""{"acpSession":"a-1"}""")),
+                         1L to SessionEvent.Output(OutputContent.Text("hi")))
+        assertEquals("a-1", loggedSessionId(log, resumeKey("antigravity")!!))
+        assertEquals("a-1", loggedSessionId(log, resumeKey("hermes")!!))
+        assertEquals(null, loggedSessionId(log, resumeKey("claude-code")!!))
+        assertEquals(null, claudeSessionId(log))
+        assertEquals(null, resumeKey("shell"))
+    }
+
+    @Test fun withResumeKeepsTheStartsOptsAndNamesTheConversation() {
+        assertEquals("""{"project":"p","model":"m","resume":"a-2"}""",
+            withResume("""{"project":"p","model":"m","resume":"a-1"}""", "a-2"))
+        assertEquals("""{"general":true,"resume":"a-1"}""", withResume("""{"general":true}""", "a-1"))
+        assertEquals("""{"general":true}""", withResume("""{"general":true}""", null))
     }
 }

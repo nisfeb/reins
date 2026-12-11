@@ -16,7 +16,7 @@ function collect(s: any) {
   return ev;
 }
 
-const outputs = (ev: any[]) => ev.filter(([k]) => k === 'output').map(([, e]) => JSON.parse(e.content).text);
+const outputs = (ev: any[]) => ev.filter(([k]) => k === 'output').map(([, e]) => JSON.parse(e.content).text).filter(t => t !== undefined);
 const turnDone = (ev: any[], n = 1) => ev.filter(([k, e]) => k === 'status' && e.detail === 'turn done').length >= n;
 const perm = (ev: any[]) => ev.find(([k]) => k === 'permission-request')?.[1];
 
@@ -164,4 +164,56 @@ test('a plain allow never picks allow_always, even when it is the only allow', a
     s.answerPermission(perm(ev).reqId, 'allow');
     await waitFor(() => ev.some(([k, e]) => k === 'output' && e.content.includes('perm cancelled')), 10_000, 'perm cancelled');
   } finally { s.kill(); }
+});
+
+// a start with FAKE_CAPS set for the fake's spawn only
+function startWith(caps: string, opts: object) {
+  const saved = process.env.FAKE_CAPS;
+  process.env.FAKE_CAPS = caps;
+  const s = new HermesDriver(process.execPath, ok, [fake]).start(sid, 'hermes', '/tmp', JSON.stringify(opts));
+  queueMicrotask(() => { if (saved === undefined) delete process.env.FAKE_CAPS; else process.env.FAKE_CAPS = saved; });
+  return { s, ev: collect(s) };
+}
+const said = (ev: any[]) => ev.filter(([k]) => k === 'output').map(([, e]) => JSON.parse(e.content));
+
+test('a new session logs its ACP session id, for a restart to resume', async () => {
+  const { s, ev } = startWith('resume', {});
+  try {
+    s.send('which');
+    await waitFor(() => turnDone(ev), 10_000, 'turn done');
+    assert.deepEqual(said(ev).filter(o => !('usage' in o)), [{ acpSession: 's1' }, { text: 's1' }]);
+  } finally { s.kill(); }
+});
+
+test('a start given a session id resumes that conversation where the agent can', async () => {
+  const { s, ev } = startWith('resume load', { resume: 'old1' });
+  try {
+    s.send('which');
+    await waitFor(() => turnDone(ev), 10_000, 'turn done');
+    assert.deepEqual(said(ev), [{ acpSession: 'old1' }, { text: 'old1' }]);
+  } finally { s.kill(); }
+});
+
+test('an agent that only loads replays the conversation, which is not shown again', async () => {
+  const { s, ev } = startWith('load', { resume: 'old1' });
+  try {
+    s.send('which');
+    await waitFor(() => turnDone(ev), 10_000, 'turn done');
+    assert.deepEqual(said(ev), [{ acpSession: 'old1' }, { text: 'old1' }]);
+  } finally { s.kill(); }
+});
+
+test('an agent that cannot resume, or a resume that fails, starts afresh and says so', async () => {
+  for (const [caps, resume, why, now] of [['', 'old1', /cannot resume/, 's1'], ['resume', 'gone', /gone not found/, 's1'],
+    ['load', 'gone', /gone not found/, 's1'], ['resume', 'lost', /did not find it/, 's9']] as const) {
+    const { s, ev } = startWith(caps, { resume });
+    try {
+      s.send('which');
+      await waitFor(() => turnDone(ev), 10_000, 'turn done');
+      const o = said(ev);
+      assert.match(o[0].note ?? '', why, `${caps}: ${JSON.stringify(o)}`);
+      assert.match(o[0].note, /started a new conversation/);
+      assert.deepEqual(o.slice(1), [{ acpSession: now }, { text: now }]);
+    } finally { s.kill(); }
+  }
 });
