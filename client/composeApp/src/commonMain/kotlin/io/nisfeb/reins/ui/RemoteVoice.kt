@@ -67,7 +67,13 @@ internal object RemoteVoiceApi {
     fun normalizeBaseUrl(raw: String): String? {
         val t = raw.trim().trimEnd('/')
         if (t.isEmpty()) return null
-        return if (t.startsWith("http://") || t.startsWith("https://")) t else "http://$t"
+        val withScheme = if (t.startsWith("http://") || t.startsWith("https://")) t else "http://$t"
+        val schemeEnd = withScheme.indexOf("://") + 3
+        return if (withScheme.endsWith("/v1") && withScheme.length - 3 > schemeEnd) {
+            withScheme.dropLast(3).trimEnd('/')
+        } else {
+            withScheme
+        }
     }
 
     private fun isCoolingDown(base: String): Boolean =
@@ -95,11 +101,11 @@ internal object RemoteVoiceApi {
             put("speed", speed.coerceIn(0.5f, 2.0f).toDouble())
             put("response_format", "wav")
         }.toString()
-        val req = Request.Builder()
-            .url("$base/v1/audio/speech")
-            .post(bodyStr.toRequestBody(JSON_MEDIA))
-            .build()
         return try {
+            val req = Request.Builder()
+                .url("$base/v1/audio/speech")
+                .post(bodyStr.toRequestBody(JSON_MEDIA))
+                .build()
             client.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) {
                     noteFailure(base, "voice", "HTTP ${resp.code}")
@@ -127,11 +133,11 @@ internal object RemoteVoiceApi {
         val base = normalizeBaseUrl(rawBaseUrl) ?: return null
         if (samples.size < sampleRate / 5 || isCoolingDown(base)) return null
         val wav = encodePcm16Wav(samples, sampleRate)
-        val reqBuilder = Request.Builder()
-            .url("$base/v1/audio/transcriptions")
-            .post(wav.toRequestBody(WAV_MEDIA))
-        if (prompt.isNotBlank()) reqBuilder.header("X-Initial-Prompt", prompt)
         return try {
+            val reqBuilder = Request.Builder()
+                .url("$base/v1/audio/transcriptions")
+                .post(wav.toRequestBody(WAV_MEDIA))
+            if (prompt.isNotBlank()) reqBuilder.header("X-Initial-Prompt", prompt)
             client.newCall(reqBuilder.build()).execute().use { resp ->
                 if (!resp.isSuccessful) {
                     noteFailure(base, "mic", "HTTP ${resp.code}")

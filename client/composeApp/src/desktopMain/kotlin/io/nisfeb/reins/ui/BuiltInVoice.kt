@@ -116,8 +116,6 @@ internal class BuiltInVoice(
                 lines.filter { !it.startsWith("#") }.mapNotNull { it.substringBefore(" || ", "").takeIf { w -> w.isNotEmpty() } }.toHashSet()
             }
         }.getOrDefault(emptySet())
-        rate = e.sampleRate
-        line = runCatching { openLine(rate) }.onFailure { HeadsetLog.problem("voice: no speaker: ${it.message ?: it}") }.getOrNull()
         HeadsetLog.add("voice: loaded in ${System.currentTimeMillis() - t0} ms, ${known.size} words")
         engine = e
         return e

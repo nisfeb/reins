@@ -21,7 +21,7 @@ private class AndroidSpeech(private val context: Context) : Speech {
     override val available = true
     private val _speaking = MutableStateFlow(false)
     override val speaking: StateFlow<Boolean> = _speaking
-    init { VoiceFocus.follow(context, speaking) }
+    private val focus = VoiceFocus.follow(context, speaking)
     private val lock = Any()
     private var tts: TextToSpeech? = null
     private var ready = false
@@ -114,6 +114,7 @@ private class AndroidSpeech(private val context: Context) : Speech {
             tts = null
             ready = false
         }
+        focus?.cancel()
         _speaking.value = false
     }
 }
@@ -122,14 +123,21 @@ private class AndroidSpeech(private val context: Context) : Speech {
 actual fun rememberSpeech(voice: VoiceSettings?): Speech? {
     val context = LocalContext.current.applicationContext
     // reins's own voice where the build has it (or a remote voice server is configured)
-    val hasRemote = voice?.voiceServerUrl?.isNotBlank() == true
-    val speech = remember(hasRemote) {
-        BuiltInVoice(
-            context,
-            speed = { voice?.voiceSpeed ?: 1.0f },
-            serverUrl = { voice?.voiceServerUrl.orEmpty() },
-            serverVoice = { voice?.voiceServerVoice ?: DEFAULT_REMOTE_VOICE },
-        ).takeIf { it.present || hasRemote } ?: AndroidSpeech(context)
+    val hasLocal = remember(context) {
+        runCatching { context.assets.open("tts/tokens.txt").close(); true }.getOrDefault(false)
+    }
+    val useBuiltIn = hasLocal || voice?.voiceServerUrl?.isNotBlank() == true
+    val speech = remember(useBuiltIn) {
+        if (useBuiltIn) {
+            BuiltInVoice(
+                context,
+                speed = { voice?.voiceSpeed ?: 1.0f },
+                serverUrl = { voice?.voiceServerUrl.orEmpty() },
+                serverVoice = { voice?.voiceServerVoice ?: DEFAULT_REMOTE_VOICE },
+            )
+        } else {
+            AndroidSpeech(context)
+        }
     }
     DisposableEffect(speech) {
         onDispose { (speech as? BuiltInVoice)?.shutdown() ?: (speech as? AndroidSpeech)?.shutdown() }

@@ -113,4 +113,24 @@ class RemoteVoiceTest {
         assertEquals("http://100.64.0.1:10205", reloaded.voiceServerUrl)
         assertEquals("af_heart", reloaded.voiceServerVoice)
     }
+
+    @Test
+    fun normalizeBaseUrlTrimsSchemeSlashesAndTrailingV1() {
+        assertNull(RemoteVoiceApi.normalizeBaseUrl(""))
+        assertNull(RemoteVoiceApi.normalizeBaseUrl("   "))
+        assertEquals("http://100.64.0.1:10205", RemoteVoiceApi.normalizeBaseUrl("100.64.0.1:10205/"))
+        assertEquals("http://100.64.0.1:10205", RemoteVoiceApi.normalizeBaseUrl("http://100.64.0.1:10205/v1/"))
+        assertEquals("https://voice.example.ts.net", RemoteVoiceApi.normalizeBaseUrl("https://voice.example.ts.net/v1"))
+    }
+
+    @Test
+    fun malformedUrlReturnsNullInsteadOfThrowing() {
+        val samples = FloatArray(16000) { 0.1f }
+        for (bad in listOf("http://", "http://100.64.0.1:", "http://bad host:10205")) {
+            RemoteVoiceApi.resetCooldown()
+            assertNull(RemoteVoiceApi.synthesize(bad, "Hello"))
+            RemoteVoiceApi.resetCooldown()
+            assertNull(RemoteVoiceApi.transcribe(bad, samples, 16000))
+        }
+    }
 }

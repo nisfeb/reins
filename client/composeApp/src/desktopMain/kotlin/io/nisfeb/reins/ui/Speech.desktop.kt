@@ -115,14 +115,18 @@ private fun onPath(name: String): Boolean =
 @Composable
 actual fun rememberSpeech(voice: VoiceSettings?): Speech? {
     // reins's own voice where the build has it (or a remote voice server is set); else the OS's speech command
-    val hasRemote = voice?.voiceServerUrl?.isNotBlank() == true
-    val speech = remember(hasRemote) {
-        BuiltInVoice(
-            speed = { voice?.voiceSpeed ?: 1.0f },
-            serverUrl = { voice?.voiceServerUrl.orEmpty() },
-            serverVoice = { voice?.voiceServerVoice ?: DEFAULT_REMOTE_VOICE },
-        ).takeIf { it.present || hasRemote }
-            ?: speechCommand(System.getProperty("os.name").orEmpty(), ::onPath)?.let { CommandSpeech(it) }
+    val hasLocal = remember { VoiceModels.present("tts") }
+    val useBuiltIn = hasLocal || voice?.voiceServerUrl?.isNotBlank() == true
+    val speech = remember(useBuiltIn) {
+        if (useBuiltIn) {
+            BuiltInVoice(
+                speed = { voice?.voiceSpeed ?: 1.0f },
+                serverUrl = { voice?.voiceServerUrl.orEmpty() },
+                serverVoice = { voice?.voiceServerVoice ?: DEFAULT_REMOTE_VOICE },
+            )
+        } else {
+            speechCommand(System.getProperty("os.name").orEmpty(), ::onPath)?.let { CommandSpeech(it) }
+        }
     }
     DisposableEffect(speech) { onDispose { (speech as? BuiltInVoice)?.shutdown() ?: speech?.stop() } }
     return speech

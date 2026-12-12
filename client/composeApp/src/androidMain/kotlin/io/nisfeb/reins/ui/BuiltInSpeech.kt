@@ -186,7 +186,7 @@ internal class BuiltInSpeech(
                 s.inputFinished()
                 while (m.isReady(s)) m.decode(s)
                 said = tidy(m.getResult(s).text)
-                if (remoteUrl.isNotEmpty() && capturedSamples >= RATE / 4) {
+                if (remoteUrl.isNotEmpty() && said.isNotEmpty() && capturedSamples >= RATE / 4) {
                     val pcm = FloatArray(capturedSamples)
                     var off = 0
                     for (chunk in captured) { chunk.copyInto(pcm, off); off += chunk.size }

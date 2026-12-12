@@ -38,7 +38,7 @@ internal class BuiltInVoice(
 
     private val _speaking = MutableStateFlow(false)
     override val speaking: StateFlow<Boolean> = _speaking
-    init { VoiceFocus.follow(context, speaking) }
+    private val focus = VoiceFocus.follow(context, speaking)
 
     private val lock = Any()
     private var run = 0L
@@ -118,6 +118,7 @@ internal class BuiltInVoice(
     fun shutdown() {
         stop()
         closed = true
+        focus?.cancel()
         texts.put(-1L to "")
         sounds.put(Triple(-1L, FloatArray(0), rate))
     }
@@ -141,8 +142,6 @@ internal class BuiltInVoice(
                 lines.filter { !it.startsWith("#") }.mapNotNull { it.substringBefore(" || ", "").takeIf { w -> w.isNotEmpty() } }.toHashSet()
             }
         }.getOrDefault(emptySet())
-        rate = e.sampleRate()
-        track = newTrack(HeadsetRoute.held)
         HeadsetLog.add("voice: loaded in ${SystemClock.elapsedRealtime() - t0} ms, ${known.size} words")
         engine = e
         return e
