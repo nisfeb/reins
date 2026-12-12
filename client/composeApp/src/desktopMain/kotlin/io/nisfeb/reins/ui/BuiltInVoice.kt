@@ -35,9 +35,13 @@ internal fun pcm16(samples: FloatArray, from: Int = 0, count: Int = samples.size
 internal class BuiltInVoice(
     /** The pace, read for each sentence so a change applies at once: 1 is natural. */
     private val speed: () -> Float = { 1.0f },
+    /** Optional remote OpenAI-compatible TTS server URL; falls back to local sherpa-onnx when blank or unreachable. */
+    private val serverUrl: () -> String = { "" },
+    /** Remote voice name (e.g. am_michael, af_heart). */
+    private val serverVoice: () -> String = { DEFAULT_REMOTE_VOICE },
 ) : Speech {
     val present: Boolean = VoiceModels.present("tts")
-    override val available: Boolean get() = present
+    override val available: Boolean get() = present || serverUrl().isNotBlank()
     override val paced: Boolean get() = true
 
     private val _speaking = MutableStateFlow(false)
@@ -47,7 +51,7 @@ internal class BuiltInVoice(
     private var run = 0L
     private var pending = 0
     private val texts = LinkedBlockingQueue<Pair<Long, String>>()
-    private val sounds = LinkedBlockingQueue<Pair<Long, FloatArray>>()
+    private val sounds = LinkedBlockingQueue<Triple<Long, FloatArray, Int>>()
     private var started = false
     @Volatile private var closed = false
 
@@ -59,7 +63,7 @@ internal class BuiltInVoice(
     private fun current(r: Long) = synchronized(lock) { r == run && !closed }
 
     private fun add(text: String, flush: Boolean) {
-        if (!present || closed) return
+        if (!available || closed) return
         synchronized(lock) {
             if (flush) { run++; pending = 0; texts.clear(); sounds.clear() }
             pending++
@@ -91,7 +95,7 @@ internal class BuiltInVoice(
         stop()
         closed = true
         texts.put(-1L to "")
-        sounds.put(-1L to FloatArray(0))
+        sounds.put(Triple(-1L, FloatArray(0), rate))
     }
 
     private fun load(): OfflineTts? {
@@ -119,19 +123,51 @@ internal class BuiltInVoice(
         return e
     }
 
+    private fun lineFor(sampleRate: Int): SourceDataLine? {
+        val cur = line
+        if (cur != null && rate == sampleRate) return cur
+        runCatching { cur?.close() }
+        rate = sampleRate
+        return runCatching { openLine(sampleRate) }
+            .onFailure { HeadsetLog.problem("voice: no speaker: ${it.message ?: it}") }
+            .getOrNull().also { line = it }
+    }
+
     private fun make() {
         while (true) {
             val (r, text) = texts.take()
             if (closed) break
             try {
                 if (!current(r)) continue
+                val remote = serverUrl().trim()
+                if (remote.isNotEmpty()) {
+                    var failed = false
+                    for (s in voiceSentences(text)) {
+                        if (!current(r)) break
+                        val audio = if (!failed) RemoteVoiceApi.synthesize(remote, s, serverVoice(), speed()) else null
+                        if (audio != null && audio.samples.isNotEmpty()) {
+                            synchronized(lock) { if (r == run) { pending++; sounds.put(Triple(r, audio.samples, audio.sampleRate)) } }
+                        } else {
+                            failed = true
+                            val e = load() ?: continue
+                            val words = known
+                            for (ls in voiceSentences(voiceText(s, spelled = { HeadsetLog.add("voice: spelled out \"$it\"") }) { it in words })) {
+                                if (!current(r)) break
+                                val samples = e.generate(ls, 0, speed()).samples
+                                if (samples.isEmpty()) continue
+                                synchronized(lock) { if (r == run) { pending++; sounds.put(Triple(r, samples, e.sampleRate)) } }
+                            }
+                        }
+                    }
+                    continue
+                }
                 val e = load() ?: continue
                 val words = known
                 for (s in voiceSentences(voiceText(text, spelled = { HeadsetLog.add("voice: spelled out \"$it\"") }) { it in words })) {
                     if (!current(r)) break
                     val samples = e.generate(s, 0, speed()).samples
                     if (samples.isEmpty()) continue
-                    synchronized(lock) { if (r == run) { pending++; sounds.put(r to samples) } }
+                    synchronized(lock) { if (r == run) { pending++; sounds.put(Triple(r, samples, e.sampleRate)) } }
                 }
             } catch (t: Throwable) {
                 HeadsetLog.problem("voice: failed: ${t.message ?: t}")
@@ -144,9 +180,9 @@ internal class BuiltInVoice(
 
     private fun play() {
         while (true) {
-            val (r, samples) = sounds.take()
+            val (r, samples, sampleRate) = sounds.take()
             if (closed) break
-            val l = line
+            val l = if (samples.isNotEmpty() && current(r)) lineFor(sampleRate) else null
             try {
                 if (l == null || !current(r)) continue
                 var at = 0

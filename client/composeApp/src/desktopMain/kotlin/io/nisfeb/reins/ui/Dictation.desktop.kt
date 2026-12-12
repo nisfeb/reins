@@ -302,7 +302,8 @@ actual fun rememberDictation(): Dictation? {
     // the command the user set, when there is one; else reins's own recognizer
     val byCommand = settings.dictationCommand.isNotBlank() || !VoiceModels.present("stt")
     val dictation = remember(settings, byCommand) {
-        if (byCommand) CommandDictation(command = { settings.dictationCommand }) else BuiltInDictation()
+        if (byCommand) CommandDictation(command = { settings.dictationCommand })
+        else BuiltInDictation(serverUrl = { settings.voiceServerUrl })
     }
     DisposableEffect(dictation) { onDispose { dictation.cancel() } }
     return dictation

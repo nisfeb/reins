@@ -39,10 +39,11 @@ private class AndroidDictation(
     private val context: Context,
     private val permit: (granted: (Boolean) -> Unit) -> Unit,
     private val headset: () -> Boolean = { false },
+    private val serverUrl: () -> String = { "" },
     // the system's own speech prompt (an activity), the last resort; null where there is none
     private val prompt: ((Intent, (String?) -> Unit) -> Unit)? = null,
 ) : Dictation {
-    private val builtIn = BuiltInSpeech(context)
+    private val builtIn = BuiltInSpeech(context, serverUrl = serverUrl)
     override val available: Boolean = builtIn.present ||
         runCatching { SpeechRecognizer.isRecognitionAvailable(context) }.getOrDefault(false)
     private val _state = MutableStateFlow<DictationState>(DictationState.Idle)
@@ -336,6 +337,7 @@ actual fun rememberDictation(): Dictation? {
             context,
             permit = { granted -> answer[0] = granted; launcher.launch(Manifest.permission.RECORD_AUDIO) },
             headset = { voice?.handsFree == true },
+            serverUrl = { voice?.voiceServerUrl.orEmpty() },
             prompt = { intent, got -> heard[0] = got; promptLauncher.launch(intent) },
         )
     }

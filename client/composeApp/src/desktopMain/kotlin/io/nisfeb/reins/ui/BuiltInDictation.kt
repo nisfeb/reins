@@ -21,7 +21,10 @@ import kotlinx.coroutines.flow.StateFlow
  * first dictation and stays loaded; sound heard while it loads is kept,
  * so the first words are not lost. The microphone is [DesktopMic]'s.
  */
-internal class BuiltInDictation : Dictation {
+internal class BuiltInDictation(
+    /** Optional remote OpenAI-compatible STT server URL; refines the final transcript via GPU Whisper when reachable. */
+    private val serverUrl: () -> String = { "" },
+) : Dictation {
     override val available: Boolean = VoiceModels.present("stt") && hasMicrophone()
     private val _state = MutableStateFlow<DictationState>(DictationState.Idle)
     override val state: StateFlow<DictationState> = _state
@@ -88,6 +91,10 @@ internal class BuiltInDictation : Dictation {
             var error: String? = null
             try { work@ do {
                 val early = ArrayList<FloatArray>()
+                val captured = ArrayList<FloatArray>()
+                var capturedSamples = 0
+                val maxCaptured = DesktopMic.RATE * LONGEST_S.toInt()
+                val remoteUrl = serverUrl().trim()
                 fun feed(m: OnlineRecognizer, s: OnlineStream, samples: FloatArray) {
                     s.acceptWaveform(samples, DesktopMic.RATE)
                     while (m.isReady(s)) m.decode(s)
@@ -97,6 +104,10 @@ internal class BuiltInDictation : Dictation {
                 while (!cancelled) {
                     val samples = heard.poll(100, TimeUnit.MILLISECONDS)
                     if (samples == null) { if (finishing) break else continue }
+                    if (remoteUrl.isNotEmpty() && capturedSamples < maxCaptured) {
+                        captured += samples
+                        capturedSamples += samples.size
+                    }
                     // a microphone (a headset's most of all) gives exact zeros until it is really running
                     if (!hearing && samples.any { it != 0f }) {
                         hearing = true
@@ -125,6 +136,16 @@ internal class BuiltInDictation : Dictation {
                 s.inputFinished()
                 while (m.isReady(s)) m.decode(s)
                 said = tidy(m.getResult(s).text)
+                if (remoteUrl.isNotEmpty() && capturedSamples >= DesktopMic.RATE / 4) {
+                    val pcm = FloatArray(capturedSamples)
+                    var off = 0
+                    for (chunk in captured) { chunk.copyInto(pcm, off); off += chunk.size }
+                    val remote = RemoteVoiceApi.transcribe(remoteUrl, pcm, DesktopMic.RATE)
+                    if (!remote.isNullOrBlank()) {
+                        said = tidy(remote)
+                        HeadsetLog.add("mic: remote whisper \"$said\"")
+                    }
+                }
             } while (false) } catch (e: Exception) {
                 error = "Dictation failed: ${e.message ?: e}"
             } finally {

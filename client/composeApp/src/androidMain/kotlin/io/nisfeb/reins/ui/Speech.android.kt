@@ -121,9 +121,16 @@ private class AndroidSpeech(private val context: Context) : Speech {
 @Composable
 actual fun rememberSpeech(voice: VoiceSettings?): Speech? {
     val context = LocalContext.current.applicationContext
-    // reins's own voice where the build has it: one voice on every phone, and
-    // phones with no engine of their own (GrapheneOS) still speak
-    val speech = remember { BuiltInVoice(context) { voice?.voiceSpeed ?: 1.0f }.takeIf { it.present } ?: AndroidSpeech(context) }
+    // reins's own voice where the build has it (or a remote voice server is configured)
+    val hasRemote = voice?.voiceServerUrl?.isNotBlank() == true
+    val speech = remember(hasRemote) {
+        BuiltInVoice(
+            context,
+            speed = { voice?.voiceSpeed ?: 1.0f },
+            serverUrl = { voice?.voiceServerUrl.orEmpty() },
+            serverVoice = { voice?.voiceServerVoice ?: DEFAULT_REMOTE_VOICE },
+        ).takeIf { it.present || hasRemote } ?: AndroidSpeech(context)
+    }
     DisposableEffect(speech) {
         onDispose { (speech as? BuiltInVoice)?.shutdown() ?: (speech as? AndroidSpeech)?.shutdown() }
     }

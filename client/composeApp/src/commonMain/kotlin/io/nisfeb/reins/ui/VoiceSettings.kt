@@ -47,6 +47,8 @@ class VoiceSettings(private val prefs: Prefs) : VoicePrefs {
     private var logOn by mutableStateOf(prefs.get(KEY_LOG) == "true")
     private var pace by mutableStateOf(prefs.get(KEY_SPEED)?.toFloatOrNull()?.takeIf { it in VOICE_SPEEDS.map { s -> s.first } } ?: 1.0f)
     private var confirm by mutableStateOf(prefs.get(KEY_CONFIRM) == "true")
+    private var serverUrl by mutableStateOf(prefs.get(KEY_SERVER_URL).orEmpty())
+    private var serverVoice by mutableStateOf(prefs.get(KEY_SERVER_VOICE)?.takeIf { it.isNotBlank() } ?: DEFAULT_REMOTE_VOICE)
 
     init { HeadsetLog.on = logOn }
 
@@ -106,6 +108,16 @@ class VoiceSettings(private val prefs: Prefs) : VoicePrefs {
         get() = command
         set(c) { command = c; prefs.put(KEY_COMMAND, c) }
 
+    /** Optional remote OpenAI-compatible STT/TTS server (e.g. a local GPU host over Tailscale); blank uses built-in offline models. */
+    var voiceServerUrl: String
+        get() = serverUrl
+        set(u) { serverUrl = u; prefs.put(KEY_SERVER_URL, u); RemoteVoiceApi.resetCooldown() }
+
+    /** Voice name requested from the remote TTS server (e.g. am_michael, af_heart). */
+    var voiceServerVoice: String
+        get() = serverVoice
+        set(v) { serverVoice = v; prefs.put(KEY_SERVER_VOICE, v) }
+
     private companion object {
         const val KEY_SEND = "voice.sendOnStop"
         const val KEY_USED = "voice.dictationUsed"
@@ -115,6 +127,8 @@ class VoiceSettings(private val prefs: Prefs) : VoicePrefs {
         const val KEY_LOG = "voice.log"
         const val KEY_SPEED = "voice.speed"
         const val KEY_CONFIRM = "voice.confirmBeforeSend"
+        const val KEY_SERVER_URL = "voice.serverUrl"
+        const val KEY_SERVER_VOICE = "voice.serverVoice"
     }
 }
 
@@ -191,6 +205,33 @@ fun VoiceSettingsContent(settings: VoiceSettings, dictation: Dictation?, speech:
                 ) {
                     RadioButton(selected = settings.voiceSpeed == speed, onClick = null, modifier = Modifier.padding(8.dp))
                     Text(name)
+                }
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        FieldHeader("Remote voice server")
+        Spacer(Modifier.height(4.dp))
+        var serverInput by remember { mutableStateOf(settings.voiceServerUrl) }
+        OutlinedTextField(
+            value = serverInput,
+            onValueChange = { serverInput = it; settings.voiceServerUrl = it.trim() },
+            label = { Text("Voice server URL") },
+            placeholder = { Text(REMOTE_VOICE_EXAMPLE) },
+            singleLine = true,
+            textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+            modifier = Modifier.fillMaxWidth().testTag("voice-server-url"),
+        )
+        Hint("Optional OpenAI-compatible STT and TTS server (for example $REMOTE_VOICE_EXAMPLE over Tailscale). " +
+            "Falls back automatically to reins's built-in offline models when unreachable.")
+        if (settings.voiceServerUrl.isNotBlank()) {
+            Spacer(Modifier.height(8.dp))
+            REMOTE_VOICE_OPTIONS.forEach { (id, label) ->
+                Row(
+                    Modifier.fillMaxWidth().selectable(selected = settings.voiceServerVoice == id, onClick = { settings.voiceServerVoice = id }),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(selected = settings.voiceServerVoice == id, onClick = null, modifier = Modifier.padding(8.dp))
+                    Text(label)
                 }
             }
         }

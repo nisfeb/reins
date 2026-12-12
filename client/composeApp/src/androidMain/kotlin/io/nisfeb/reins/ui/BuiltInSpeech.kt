@@ -25,7 +25,11 @@ import kotlin.concurrent.thread
  * thread that does nothing else, so slow recognition never makes it drop
  * sound.
  */
-internal class BuiltInSpeech(private val context: Context) {
+internal class BuiltInSpeech(
+    private val context: Context,
+    /** Optional remote OpenAI-compatible STT server URL; refines the final transcript via GPU Whisper when reachable. */
+    private val serverUrl: () -> String = { "" },
+) {
     /** Whether this build carries the model. */
     val present: Boolean = runCatching { context.assets.open("stt/tokens.txt").close(); true }.getOrDefault(false)
 
@@ -135,10 +139,18 @@ internal class BuiltInSpeech(private val context: Context) {
                     return end.heard(samples.size, said)
                 }
                 val early = ArrayList<FloatArray>()   // heard while the model loads
+                val captured = ArrayList<FloatArray>()
+                var capturedSamples = 0
+                val maxCaptured = RATE * 120
+                val remoteUrl = serverUrl().trim()
                 while (!cancelled) {
                     val samples = sound.poll(100, TimeUnit.MILLISECONDS)
                     if (samples == null) {
                         if (micDone) break else continue
+                    }
+                    if (remoteUrl.isNotEmpty() && capturedSamples < maxCaptured) {
+                        captured += samples
+                        capturedSamples += samples.size
                     }
                     val m = model
                     if (m == null) {
@@ -163,11 +175,27 @@ internal class BuiltInSpeech(private val context: Context) {
                 // what was heard and not yet worked through, then a moment of
                 // silence to let the last word through, then the end
                 early.forEach { feed(m, s, it) }; early.clear()
-                generateSequence { sound.poll() }.forEach { feed(m, s, it) }
+                generateSequence { sound.poll() }.forEach {
+                    if (remoteUrl.isNotEmpty() && capturedSamples < maxCaptured) {
+                        captured += it
+                        capturedSamples += it.size
+                    }
+                    feed(m, s, it)
+                }
                 feed(m, s, FloatArray(RATE * 6 / 10))
                 s.inputFinished()
                 while (m.isReady(s)) m.decode(s)
                 said = tidy(m.getResult(s).text)
+                if (remoteUrl.isNotEmpty() && capturedSamples >= RATE / 4) {
+                    val pcm = FloatArray(capturedSamples)
+                    var off = 0
+                    for (chunk in captured) { chunk.copyInto(pcm, off); off += chunk.size }
+                    val remote = RemoteVoiceApi.transcribe(remoteUrl, pcm, RATE)
+                    if (!remote.isNullOrBlank()) {
+                        said = tidy(remote)
+                        HeadsetLog.add("mic: remote whisper \"$said\"")
+                    }
+                }
             } } catch (e: Exception) {
                 error = "Dictation failed: ${e.message ?: e}"
             } finally {
