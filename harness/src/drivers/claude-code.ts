@@ -28,7 +28,7 @@ import { isMailTool, MAIL_SERVER, mailTools, type AuditEntry } from '../mail/too
 type QueryFn = typeof query;
 
 // start opts and control turns this harness understands (see the meta)
-export const CLAUDE_FEATURES = ['rollover', 'stop-task', 'rewind', 'host-jobs', 'task-worktrees', 'labels', 'general', 'move'];
+export const CLAUDE_FEATURES = ['rollover', 'stop-task', 'rewind', 'host-jobs', 'task-worktrees', 'labels', 'general', 'inference', 'move'];
 // what a general (no-project) session is told on top of the user's full
 // Claude Code prompt: it keeps CLAUDE.md, plugins, skills and MCP servers
 // (memory among them), and only learns it has no codebase to work in
@@ -36,6 +36,12 @@ export const GENERAL_PROMPT_NOTE =
   'This session is not tied to any project or codebase. Its working directory is a scratch directory. Help with whatever is asked, using your memory, tools and general knowledge.';
 // tools a reviewer never gets: anything that writes, or starts an agent
 export const REVIEW_DENIED_TOOLS = ['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Task', 'Agent', 'Bash', 'BashOutput', 'KillShell', 'WebFetch', 'WebSearch'];
+// pure text inference: no tools, no filesystem, no MCP, no user settings
+export const INFERENCE_SYSTEM_PROMPT =
+  'You are a pure text inference endpoint with no tools, no filesystem access, and no external integrations. Follow the prompt and return only the requested answer.';
+export const INFERENCE_DENIED_TOOLS = [
+  ...REVIEW_DENIED_TOOLS, 'Read', 'Glob', 'Grep', 'LS', 'TodoWrite', 'Skill', 'ToolSearch',
+];
 // the status detail a session started with sayReady gives once the CLI is up
 export const READY_DETAIL = 'ready';
 const PERMISSION_TIMEOUT_MS = 10 * 60 * 1000;
@@ -190,9 +196,12 @@ class ClaudeCodeSession implements DriverSession {
       // a peer reviewer the harness runs (review.ts): trimmed like a general
       // session, but in the project, with no tool that writes
       const review = opts.review === true;
+      // pure text inference (used by Orrery and other untrusted-input callers):
+      // no tools, no settings, no MCP, no mail grants
+      const inference = opts.inference === true;
       // never the harness's own directory (its checkout, under systemd);
-      // a general (no-project) session defaults to the OS temp directory
-      const dir = cwd || (general ? tmpdir() : '');
+      // a general or inference (no-project) session defaults to the OS temp directory
+      const dir = cwd || (general || inference ? tmpdir() : '');
       if (!dir) {
         this.events.emit('status', { status: 'failed', detail: 'no directory to work in' });
         return;
@@ -220,8 +229,8 @@ class ClaudeCodeSession implements DriverSession {
       const effort = isEffort(opts.effort) ? opts.effort : null;
       // a project on another machine: its mount must answer first. A
       // resumed session waits for it (a restart may beat the mount back).
-      // A general session is never bound to a project host.
-      const host = general || review ? null : hostFor(this.hosts, dir);
+      // A general, review, or inference session is never bound to a project host.
+      const host = general || review || inference ? null : hostFor(this.hosts, dir);
       if (host) {
         const gone = await this.awaitHost(host, typeof opts.resume === 'string');
         if (this.killed) return;
@@ -234,8 +243,8 @@ class ClaudeCodeSession implements DriverSession {
       }
       // the mail connections its start grants (owner-only: the harness
       // strips them from any other start), served by this process; never
-      // for a reviewer
-      const grants = review ? [] : parseGrants(opts.connections);
+      // for a reviewer or pure inference session
+      const grants = review || inference ? [] : parseGrants(opts.connections);
       // a plain secret is set in the environment; the rest are mail
       const held = new Map(grants.map(g => [g.id, this.connLookup(g.id)] as const));
       const mailGrants = grants.filter(g => { const h = held.get(g.id); return h ? isMailSecret(h) : g.scopes.some(x => x !== 'use'); });
@@ -262,7 +271,15 @@ class ClaudeCodeSession implements DriverSession {
         prompt: this.input,
         options: {
           cwd: dir,
-          ...(review ? {
+          ...(inference ? {
+            systemPrompt: INFERENCE_SYSTEM_PROMPT,
+            settingSources: [],
+            mcpServers: {},
+            strictMcpConfig: true,
+            skills: [],
+            tools: [],
+            disallowedTools: INFERENCE_DENIED_TOOLS,
+          } : review ? {
             systemPrompt: REVIEW_SYSTEM_PROMPT,
             settingSources: [],
             mcpServers: {},
@@ -307,9 +324,11 @@ class ClaudeCodeSession implements DriverSession {
           ...(model && model !== 'default' ? { model } : {}),
           ...(effort ? { effort } : {}),
           // the mail tools hold themselves to their grants and ask the
-          // user themselves (confirm), so the CLI's own prompt is skipped
+          // user themselves (confirm), so the CLI's own prompt is skipped.
+          // pure inference sessions deny every tool unconditionally.
           canUseTool: (toolName: string, input: Record<string, unknown>, o?: { suggestions?: unknown[] }) =>
-            isMailTool(toolName) ? Promise.resolve({ behavior: 'allow' as const, updatedInput: input })
+            inference ? Promise.resolve({ behavior: 'deny' as const, message: 'tools are disabled in inference mode' })
+              : isMailTool(toolName) ? Promise.resolve({ behavior: 'allow' as const, updatedInput: input })
               : this.requestPermission(toolName, input, o?.suggestions),
         },
       });
@@ -385,6 +404,9 @@ class ClaudeCodeSession implements DriverSession {
             const said = blocks.filter((b: any) => b?.type === 'text').map((b: any) => String(b.text)).join(' ').trim();
             this.authFailed = said.replace(/\s+/g, ' ').slice(0, LOGGED_OUT_REASON_MAX) || 'authentication failed';
             this.input.close();
+          }
+          if (typeof (message as any).error === 'string' && (message as any).error) {
+            this.events.emit('status', { status: 'running', detail: `turn failed: ${(message as any).error}` });
           }
           for (const block of blocks) {
             if (block.type === 'text') {

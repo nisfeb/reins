@@ -828,6 +828,12 @@
     =^  cards  state  (handle-do:hc !<(do:reins vase))
     [cards this(git-state live-git:hc, attention live-attention:hc)]
   ::
+      %json
+    ?>  =(our.bowl src.bowl)
+    =/  act=do:reins  ~|('reins: bad do json' (need (de-do:lib !<(json vase))))
+    =^  cards  state  (handle-do:hc act)
+    [cards this(git-state live-git:hc, attention live-attention:hc)]
+  ::
       %reins-device-do
     ::  a device's harness (its reins CLI) starts or drives a session we
     ::  control on it (protocol 19)
@@ -1165,7 +1171,7 @@
     ?:  |(?=(~ who) ?=(~ key) ?=(~ fro))  [~ ~]
     =/  s=sid:reins  [(need who) (need key)]
     =/  ses  (session-of:hc s)
-    ?~  ses  [~ ~]
+    ?~  ses  ``json+!>(`json`[%a ~])
     :^  ~  ~  %json
     !>  ^-  json
     :-  %a

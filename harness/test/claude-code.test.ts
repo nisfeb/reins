@@ -913,3 +913,30 @@ test('a reviewer runs in its project, trimmed, in default mode, with no tool tha
   assert.equal(seen[0].enableFileCheckpointing, undefined);
   s.kill();
 });
+
+test('an inference session strips all tools, settings, MCP, and mail grants and denies every tool call', async () => {
+  const { tmpdir } = await import('node:os');
+  const { INFERENCE_DENIED_TOOLS, INFERENCE_SYSTEM_PROMPT } = await import('../src/drivers/claude-code.js');
+  const seen: any[] = [];
+  const driver = new ClaudeCodeDriver(accounts, fakeQuery(seen) as any);
+  const s = driver.start(sid, 'claude-code', '', JSON.stringify({
+    inference: true,
+    permissionMode: 'default',
+    connections: [{ id: 'work', scopes: ['read', 'send'] }],
+  }));
+  collect(s);
+  s.send('classify this');
+  await sleep(20);
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].cwd, tmpdir());
+  assert.equal(seen[0].systemPrompt, INFERENCE_SYSTEM_PROMPT);
+  assert.deepEqual(seen[0].settingSources, []);
+  assert.deepEqual(seen[0].mcpServers, {});
+  assert.equal(seen[0].strictMcpConfig, true);
+  assert.deepEqual(seen[0].skills, []);
+  assert.deepEqual(seen[0].tools, []);
+  assert.deepEqual(seen[0].disallowedTools, INFERENCE_DENIED_TOOLS);
+  const res = await seen[0].canUseTool('mcp__reins-mail__mail_search', { query: 'inbox' });
+  assert.equal(res.behavior, 'deny');
+  s.kill();
+});

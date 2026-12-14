@@ -9357,4 +9357,32 @@
     (expect-eq:test !>(`seen-do:sur`[s-sid 9]) !>((vale [s-sid 9])))
     (expect-eq:test !>(%.n) !>(-:(mule |.((vale 42)))))
   ==
+::  local %json poke dispatches do:reins (so grubbery apps need no clay marc)
+::  and missing session log scry returns empty array instead of [~ ~]
+++  test-json-do-poke-and-empty-log-scry
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ::  missing session log scry returns [] rather than [~ ~]
+  ;<  res=(unit (unit cage))  bind:m  (get-peek `path`~[%x %session ~.~zod ~.0v99 %log ~.0])
+  ?>  ?=([~ ~ %json *] res)
+  ;<  ~  bind:m  (ex-equal !>(`json`[%a ~]) !>(!<(json q.u.u.res)))
+  ::  %json poke from another ship is refused
+  =/  cmd=json
+    %-  pairs:enjs:format
+    :~  ['host' s+'~zod']
+        :-  'command'
+        %-  pairs:enjs:format
+        :~  ['action' s+'start-session']
+            ['sid' (en-sid:lib [~zod `@uv`0v77])]
+            ['agentId' s+'echo']
+            ['cwd' s+'/tmp']
+            ['opts' s+'{"inference":true}']
+        ==
+    ==
+  ;<  ~  bind:m  (ex-fail ((do-as ~nec) (do-poke %json !>(cmd))))
+  ::  %json poke from our own ship starts the session
+  ;<  caz=(list card)  bind:m  (do-poke %json !>(cmd))
+  (ex-equal !>(&) !>((spits-act caz 'start')))
 --
