@@ -13,7 +13,7 @@ import javax.sound.sampled.TargetDataLine
  * which takes a moment and often a beep, so while hands-free [hold]s it
  * the line stays open between dictations, the sound in between thrown
  * away, and closes after [IDLE_MS] unused. One reader thread hands each
- * tenth of a second to the current [listen]er.
+ * 50 ms chunk to the current [listen]er.
  */
 internal object DesktopMic {
     const val RATE = 16_000
@@ -45,9 +45,18 @@ internal object DesktopMic {
     fun listen(to: (FloatArray) -> Unit): Boolean {
         synchronized(lock) {
             idle?.cancel(false); idle = null
+            if (line != null) {
+                sink = to
+                HeadsetLog.add("mic: line already open")
+                return false
+            }
+        }
+        // Probe pactl outside [lock] so DesktopMic.hold (touched on the UI thread) never stalls on it
+        val btSwitch = DesktopBluetoothAudio.switchExpected()
+        synchronized(lock) {
+            idle?.cancel(false); idle = null
             sink = to
             if (line != null) { HeadsetLog.add("mic: line already open"); return false }
-            val btSwitch = DesktopBluetoothAudio.switchExpected()
             val l = AudioSystem.getLine(DataLine.Info(TargetDataLine::class.java, DICTATION_FORMAT)) as TargetDataLine
             l.open(DICTATION_FORMAT, RATE / 5 * 2)
             l.start()
@@ -117,9 +126,14 @@ internal object DesktopBluetoothAudio {
 
     private fun runPactl(vararg args: String): String? = runCatching {
         val p = ProcessBuilder(listOf("pactl") + args).redirectErrorStream(true).start()
+        var out = ""
+        val reader = Thread(
+            { out = runCatching { p.inputStream.readAllBytes().decodeToString() }.getOrDefault("") },
+            "reins-pactl",
+        ).apply { isDaemon = true; start() }
         if (!p.waitFor(500, TimeUnit.MILLISECONDS)) { p.destroyForcibly(); return null }
-        if (p.exitValue() != 0) return null
-        p.inputStream.readAllBytes().decodeToString()
+        reader.join(200)
+        if (p.exitValue() != 0) null else out
     }.getOrNull()
 
     /** Pure parser: true when `pactl info` reports a Bluetooth default sink. */
@@ -170,11 +184,25 @@ internal object DesktopBluetoothAudio {
         return flush()
     }
 
-    /** Pure decision: true when a Bluetooth headset will need to switch/wake its mic source before live audio arrives. */
+    /** Pure parser: true when `pactl info` has no real capture mic as Default Source (blank or a `.monitor` sink loopback). */
+    internal fun defaultSourceIsMissingOrMonitor(pactlInfo: String): Boolean {
+        val src = pactlInfo.lineSequence()
+            .firstOrNull { it.trimStart().startsWith("Default Source:") }
+            ?.substringAfter("Default Source:")
+            ?.trim().orEmpty()
+        return src.isEmpty() || src.endsWith(".monitor")
+    }
+
+    /**
+     * Pure decision: true when a Bluetooth headset will need to switch or wake
+     * its mic source before live audio arrives. When a real non-Bluetooth
+     * hardware mic (e.g. a laptop or USB mic) is the Default Source, no
+     * Bluetooth profile switch occurs even if output is on Bluetooth A2DP.
+     */
     internal fun bluetoothSwitchExpected(pactlInfo: String, pactlCards: String, pactlSourcesShort: String): Boolean {
         if (isBluetoothInputRunning(pactlSourcesShort)) return false
         if (isBluetoothDefaultSource(pactlInfo)) return true
-        return isBluetoothDefaultSink(pactlInfo) && hasA2dpHeadsetCard(pactlCards)
+        return isBluetoothDefaultSink(pactlInfo) && defaultSourceIsMissingOrMonitor(pactlInfo) && hasA2dpHeadsetCard(pactlCards)
     }
 
     private fun isBluetoothMicSourceName(name: String): Boolean =

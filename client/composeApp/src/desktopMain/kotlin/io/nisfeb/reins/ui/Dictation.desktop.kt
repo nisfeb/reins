@@ -140,48 +140,39 @@ internal class LineRecorder(private val maxSeconds: Int = 120) : Recorder {
         val reader = Thread({
             val buf = ByteArray(1_600)   // 50 ms
             val pause = PauseDetector()
-            val gate = MicReadyGate(
-                requiredChunks = if (btSwitch) 4 else 3,
-                minPeak = 2,
-                settleMs = if (btSwitch) DesktopBluetoothAudio.BT_SETTLE_MS else 0L,
+            val startGate = MicStartGate<ByteArray>(
+                needsRouteWait = btSwitch,
+                checkRouteReady = { DesktopBluetoothAudio.isInputReady() },
+                routeTimeoutMs = DesktopBluetoothAudio.SWITCH_TIMEOUT_MS,
             )
-            val preRoll = ArrayList<ByteArray>()
-            val startedAt = System.currentTimeMillis()
-            var routeReady = !btSwitch
-            var lastRouteCheck = 0L
-            var hearing = false
             val limit = maxSeconds * 32_000
             var told = false
             while (true) {
                 val n = runCatching { line.read(buf, 0, buf.size) }.getOrDefault(-1)
                 if (n <= 0) break
-                if (!hearing) {
-                    if (!routeReady) {
-                        val now = System.currentTimeMillis()
-                        if (now - lastRouteCheck >= 150L) {
-                            lastRouteCheck = now
-                            if (DesktopBluetoothAudio.isInputReady() || now - startedAt >= DesktopBluetoothAudio.SWITCH_TIMEOUT_MS) {
-                                routeReady = true
-                            }
+                val copy = buf.copyOf(n)
+                when (val res = startGate.step(copy) { it.feedPcm16Le(buf, n) }) {
+                    MicStartOutcome.Waiting -> continue
+                    MicStartOutcome.TimedOut -> {
+                        if (!told) { told = true; onPause() }
+                        break
+                    }
+                    is MicStartOutcome.Ready -> {
+                        onHearing()
+                        val full = synchronized(heard) {
+                            res.chunks.forEach { heard.write(it, 0, it.size) }
+                            heard.size() >= limit
                         }
-                        if (!routeReady) { gate.resetRoute(); preRoll.clear(); continue }
+                        val paused = res.chunks.any { pause.feed(it, it.size) }
+                        if (!told && (paused || full)) { told = true; onPause() }
+                        if (full) break
                     }
-                    gate.routeActive()
-                    if (!gate.feedPcm16Le(buf, n)) {
-                        if (preRoll.size >= 6) preRoll.removeAt(0)
-                        preRoll.add(buf.copyOf(n))
-                        continue
-                    }
-                    hearing = true
-                    onHearing()
-                    synchronized(heard) {
-                        preRoll.forEach { heard.write(it, 0, it.size) }
-                        preRoll.clear()
+                    MicStartOutcome.Live -> {
+                        val full = synchronized(heard) { heard.write(buf, 0, n); heard.size() >= limit }
+                        if (!told && (pause.feed(buf, n) || full)) { told = true; onPause() }
+                        if (full) break
                     }
                 }
-                val full = synchronized(heard) { heard.write(buf, 0, n); heard.size() >= limit }
-                if (!told && (pause.feed(buf, n) || full)) { told = true; onPause() }
-                if (full) break
             }
         }, "reins-dictation-mic").apply { isDaemon = true; start() }
         fun close() {
@@ -275,7 +266,10 @@ internal class CommandDictation(
         worker.execute {
             val rec = runCatching {
                 recorder.start(
-                    onPause = { finish(g) },
+                    onPause = {
+                        val starting = synchronized(lock) { gen == g && _state.value == DictationState.Starting }
+                        if (starting) cancel() else finish(g)
+                    },
                     onHearing = {
                         synchronized(lock) {
                             if (gen == g && _state.value == DictationState.Starting) _state.value = DictationState.Listening

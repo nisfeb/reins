@@ -79,18 +79,18 @@ internal class BuiltInDictation(
             }
             var stream: OnlineStream? = null
             var said = ""
-            var hearing = false
             var error: String? = null
             val endRule = if (handsFree()) SpeechEnd.handsFree(DesktopMic.RATE) else SpeechEnd.tapped(DesktopMic.RATE)
-            val gate = MicReadyGate(
-                requiredChunks = if (btSwitch) 4 else 3,
-                minPeak = 2,
-                settleMs = if (btSwitch) DesktopBluetoothAudio.BT_SETTLE_MS else 0L,
+            val startGate = MicStartGate<FloatArray>(
+                needsRouteWait = btSwitch,
+                checkRouteReady = { DesktopBluetoothAudio.isInputReady() },
+                routeTimeoutMs = DesktopBluetoothAudio.SWITCH_TIMEOUT_MS,
+                onRouteReady = { timedOut ->
+                    if (btSwitch) HeadsetLog.add(
+                        if (timedOut) "mic: bluetooth input timed out, using active mic" else "mic: bluetooth input running",
+                    )
+                },
             )
-            val preRoll = ArrayList<FloatArray>()
-            val startedAt = System.currentTimeMillis()
-            var routeReady = !btSwitch
-            var lastRouteCheck = 0L
             try { work@ do {
                 val early = ArrayList<FloatArray>()
                 val captured = ArrayList<FloatArray>()
@@ -123,52 +123,31 @@ internal class BuiltInDictation(
                 while (!cancelled) {
                     val samples = heard.poll(100, TimeUnit.MILLISECONDS)
                     if (samples == null) { if (finishing) break else continue }
-                    if (!hearing) {
-                        if (!routeReady) {
-                            val now = System.currentTimeMillis()
-                            if (now - lastRouteCheck >= ROUTE_POLL_MS) {
-                                lastRouteCheck = now
-                                if (DesktopBluetoothAudio.isInputReady()) {
-                                    routeReady = true
-                                    HeadsetLog.add("mic: bluetooth input running")
-                                } else if (now - startedAt >= DesktopBluetoothAudio.SWITCH_TIMEOUT_MS) {
-                                    routeReady = true
-                                    HeadsetLog.add("mic: bluetooth input timed out, using active mic")
-                                }
+                    when (val res = startGate.step(samples) { it.feedFloats(samples) }) {
+                        MicStartOutcome.Waiting -> { if (finishing) break else continue }
+                        MicStartOutcome.TimedOut -> { HeadsetLog.add("mic: no audio timed out"); break }
+                        is MicStartOutcome.Ready -> {
+                            HeadsetLog.add("mic: hearing")
+                            if (mine()) _state.compareAndSet(DictationState.Starting, DictationState.Listening)
+                            var over = false
+                            res.chunks.forEach { if (consume(it)) over = true }
+                            if (over) {
+                                if (error != null) break@work
+                                HeadsetLog.add("mic: endpoint"); break
                             }
-                            if (!routeReady) {
-                                gate.resetRoute()
-                                preRoll.clear()
-                                if (finishing) break else continue
+                            if (finishing) { HeadsetLog.add("mic: finish"); break }
+                        }
+                        MicStartOutcome.Live -> {
+                            if (consume(samples)) {
+                                if (error != null) break@work
+                                HeadsetLog.add("mic: endpoint"); break
                             }
+                            if (finishing) { HeadsetLog.add("mic: finish"); break }
                         }
-                        gate.routeActive()
-                        if (!gate.feedFloats(samples)) {
-                            if (preRoll.size >= PRE_ROLL_CHUNKS) preRoll.removeAt(0)
-                            preRoll.add(samples)
-                            if (finishing) break else continue
-                        }
-                        hearing = true
-                        HeadsetLog.add("mic: hearing")
-                        if (mine()) _state.compareAndSet(DictationState.Starting, DictationState.Listening)
-                        var over = false
-                        preRoll.forEach { if (consume(it)) over = true }
-                        preRoll.clear()
-                        if (consume(samples) || over) {
-                            if (error != null) break@work
-                            HeadsetLog.add("mic: endpoint"); break
-                        }
-                        if (finishing) { HeadsetLog.add("mic: finish"); break }
-                        continue
                     }
-                    if (consume(samples)) {
-                        if (error != null) break@work
-                        HeadsetLog.add("mic: endpoint"); break
-                    }
-                    if (finishing) { HeadsetLog.add("mic: finish"); break }
                 }
                 DesktopMic.release(sink)
-                if (cancelled || !hearing) break@work
+                if (cancelled || !startGate.isLive) break@work
                 if (mine()) _state.value = DictationState.Working
                 // stopped before the model was ready: recognize what was heard
                 val m = model ?: load()
@@ -236,8 +215,6 @@ internal class BuiltInDictation(
 
     private companion object {
         const val LONGEST_S = 120f
-        const val ROUTE_POLL_MS = 150L
-        const val PRE_ROLL_CHUNKS = 6
 
         /** The model's words with its first letter capitalized. */
         fun tidy(text: String): String = text.trim().replaceFirstChar { it.uppercase() }

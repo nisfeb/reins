@@ -1851,4 +1851,59 @@ class ReinsStoreTest {
         assertTrue("openSessionFrom(2)" in feed.calls, "${feed.calls}")
         store.dispose()
     }
+
+    @Test
+    fun quietRestoredLoadLeavesLiveTimesUntouched() = runTest {
+        val feed = FakeFeed()
+        feed.logResponse = { from ->
+            listOf(
+                LogEntry(0, SessionEvent.Output(OutputContent.User("old prompt"))),
+                LogEntry(1, output("old reply")),
+            ).filter { it.seq >= from }
+        }
+        val store = ReinsStore(feed, testDispatcher(), controller, clock = { 50_000L })
+        store.openExisting(sid, quietLoaded = true)
+        advanceUntilIdle()
+        assertNull(store.eventSeenAt(sid, 0), "historical user turn must not be stamped as just arrived")
+        assertNull(store.eventSeenAt(sid, 1), "historical output must not be stamped as just arrived")
+        feed.feed.emit(SessionUpdate(sid, 2, SessionEvent.Output(OutputContent.User("new prompt"))))
+        advanceUntilIdle()
+        assertEquals(50_000L, store.eventSeenAt(sid, 2))
+        store.dispose()
+    }
+
+    @Test
+    fun liveUpdateDoesNotClearReconnectingWhileHistoryLoadIsStillRetrying() = runTest {
+        var attempts = 0
+        val feed = object : FakeFeed() {
+            override suspend fun sessions(): List<SessionSummary> =
+                listOf(SessionSummary(sid, "~tyr", "claude-code", "/w", "running", 2))
+            override suspend fun sessionLog(sid: Sid, from: Long): List<LogEntry> {
+                calls.add("sessionLog($from)")
+                if (++attempts == 1) throw java.io.IOException("scry timeout")
+                return listOf(
+                    LogEntry(0, SessionEvent.Status("running", "")),
+                    LogEntry(1, SessionEvent.PermissionRequest("old-perm", "Bash", "{}")),
+                )
+            }
+        }
+        val store = newStore(feed)
+        store.refreshSessions()
+        runCurrent()
+        store.openExisting(sid)
+        runCurrent()
+        assertTrue(store.sessions.value[sid]!!.reconnecting)
+        // A live output arrives while history is still backing off: reconnecting stays true,
+        // and once history loads, the live output resolves the historical permission prompt.
+        feed.feed.emit(SessionUpdate(sid, 2, output("already continued")))
+        runCurrent()
+        assertTrue(store.sessions.value[sid]!!.reconnecting, "history load is still retrying")
+        advanceTimeBy(1_001)
+        runCurrent()
+        val st = store.sessions.value[sid]!!
+        assertEquals(false, st.reconnecting)
+        assertEquals(listOf(0L, 1L, 2L), st.log.map { it.first })
+        assertNull(st.pendingPermission, "live output after upTo resolved the historical prompt")
+        store.dispose()
+    }
 }

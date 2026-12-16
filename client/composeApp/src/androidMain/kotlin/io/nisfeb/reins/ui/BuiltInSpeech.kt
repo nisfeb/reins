@@ -116,52 +116,39 @@ internal class BuiltInSpeech(
                 HeadsetLog.add("mic: recording from ${rec.routedDevice?.productName ?: "?"} (${rec.routedDevice?.type})")
                 val reader = thread(name = "reins-mic", isDaemon = true) {
                     val chunk = ShortArray(RATE / 20)
-                    val gate = MicReadyGate(
-                        requiredChunks = if (mic != null) 4 else 3,
-                        minPeak = 2,
-                        settleMs = if (mic != null) BT_SETTLE_MS else 0L,
+                    val startGate = MicStartGate<FloatArray>(
+                        needsRouteWait = mic != null,
+                        checkRouteReady = { rec.routedDevice?.type in HeadsetRoute.MICS },
+                        routeTimeoutMs = ROUTE_FALLBACK_MS,
+                        routePollMs = 0L,
+                        onRouteReady = { timedOut ->
+                            if (mic != null) {
+                                HeadsetLog.add(
+                                    if (timedOut) "mic: route fallback (${rec.routedDevice?.productName ?: "?"}, ${rec.routedDevice?.type})"
+                                    else "mic: routed to ${rec.routedDevice?.productName ?: "?"} (${rec.routedDevice?.type})",
+                                )
+                            }
+                        },
                     )
-                    val preRoll = ArrayList<FloatArray>()
-                    val startedAt = System.currentTimeMillis()
-                    var heard = false
-                    var routeLogged = false
                     try {
                         while (!cancelled && !finishing && !stopped) {
                             val n = rec.read(chunk, 0, chunk.size)
                             if (n < 0) { micError = "Couldn't record from the microphone"; break }
                             if (n == 0) continue
-                            if (!heard) {
-                                // When a Bluetooth headset mic was requested, wait until AudioRecord
-                                // is actually routed to a Bluetooth mic (not temporarily reading the
-                                // phone mic while SCO settles), then require sustained varying audio.
-                                val routedType = rec.routedDevice?.type
-                                val routeOk = mic == null || routedType in HeadsetRoute.MICS ||
-                                    System.currentTimeMillis() - startedAt >= ROUTE_FALLBACK_MS
-                                if (!routeOk) {
-                                    gate.resetRoute()
-                                    preRoll.clear()
-                                    continue
-                                }
-                                if (mic != null && !routeLogged) {
-                                    routeLogged = true
-                                    HeadsetLog.add("mic: routed to ${rec.routedDevice?.productName ?: "?"} ($routedType)")
-                                }
-                                gate.routeActive()
-                                val floats = FloatArray(n) { chunk[it] / 32768f }
-                                if (gate.feedShorts(chunk, n)) {
-                                    heard = true
+                            val floats = FloatArray(n) { chunk[it] / 32768f }
+                            when (val res = startGate.step(floats) { it.feedShorts(chunk, n) }) {
+                                MicStartOutcome.Waiting -> continue
+                                is MicStartOutcome.Ready -> {
                                     HeadsetLog.add("mic: hearing")
                                     onHearing()
-                                    preRoll.forEach { sound.put(it) }
-                                    preRoll.clear()
-                                    sound.put(floats)
-                                } else {
-                                    if (preRoll.size >= PRE_ROLL_CHUNKS) preRoll.removeAt(0)
-                                    preRoll.add(floats)
+                                    res.chunks.forEach { sound.put(it) }
                                 }
-                                continue
+                                MicStartOutcome.Live -> sound.put(floats)
+                                MicStartOutcome.TimedOut -> {
+                                    HeadsetLog.add("mic: no audio timed out")
+                                    break
+                                }
                             }
-                            sound.put(FloatArray(n) { chunk[it] / 32768f })
                         }
                     } catch (e: Exception) {
                         micError = "Couldn't record from the microphone"
@@ -247,12 +234,8 @@ internal class BuiltInSpeech(
         const val RATE = 16000
         /** The microphone's own buffer, in seconds of sound. */
         const val MIC_BUFFER_S = 4
-        /** Minimum settle time after Bluetooth routing becomes active before declaring live. */
-        const val BT_SETTLE_MS = 400L
         /** Safety fallback if AudioRecord never reports a Bluetooth routedDevice. */
         const val ROUTE_FALLBACK_MS = 3_000L
-        /** Chunks kept while MicReadyGate confirms live audio so the first word is not clipped. */
-        const val PRE_ROLL_CHUNKS = 6
 
         /** The model's words with its first letter capitalized. */
         fun tidy(text: String): String = text.trim().replaceFirstChar { it.uppercase() }

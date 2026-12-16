@@ -23,6 +23,8 @@ import io.nisfeb.reins.ui.LocalDictation
 import io.nisfeb.reins.ui.LocalSpeech
 import io.nisfeb.reins.ui.LocalVoiceLoop
 import io.nisfeb.reins.ui.MicReadyGate
+import io.nisfeb.reins.ui.MicStartGate
+import io.nisfeb.reins.ui.MicStartOutcome
 import io.nisfeb.reins.ui.PendingImage
 import io.nisfeb.reins.ui.SessionScreen
 import io.nisfeb.reins.ui.Speech
@@ -111,10 +113,20 @@ class MicReadyGateTest {
 
     @Test
     fun detectsWhenLinuxBluetoothHeadsetNeedsProfileSwitch() {
-        val btInfo = """
+        val btWithMonitorInfo = """
+            Server Name: PulseAudio (on PipeWire 1.2.7)
+            Default Sink: bluez_output.AA_BB_CC_DD_EE_FF.1
+            Default Source: alsa_output.pci-0000_0b_00.4.iec958-stereo.monitor
+        """.trimIndent()
+        val btWithLaptopMicInfo = """
             Server Name: PulseAudio (on PipeWire 1.2.7)
             Default Sink: bluez_output.AA_BB_CC_DD_EE_FF.1
             Default Source: alsa_input.pci-0000_00_1f.3.analog-stereo
+        """.trimIndent()
+        val btDefaultSourceInfo = """
+            Server Name: PulseAudio (on PipeWire 1.2.7)
+            Default Sink: bluez_output.AA_BB_CC_DD_EE_FF.1
+            Default Source: bluez_input.AA_BB_CC_DD_EE_FF.0
         """.trimIndent()
         val a2dpHeadsetCards = """
             Card #42
@@ -125,12 +137,22 @@ class MicReadyGateTest {
                 Active Profile: a2dp-sink
         """.trimIndent()
         val noBtSources = "0\talsa_input.pci-0000_00_1f.3.analog-stereo\tPipeWire\ts16le 2ch 48000Hz\tIDLE"
+        val suspendedBtSources = "7\tbluez_input.AA_BB_CC_DD_EE_FF.0\tPipeWire\tfloat32le 1ch 16000Hz\tSUSPENDED"
         val runningBtSources = "7\tbluez_input.AA_BB_CC_DD_EE_FF.0\tPipeWire\tfloat32le 1ch 16000Hz\tRUNNING"
         val monitorOnlySources = "8\tbluez_output.AA_BB_CC_DD_EE_FF.1.monitor\tPipeWire\tfloat32le 2ch 48000Hz\tRUNNING"
 
-        assertTrue(DesktopBluetoothAudio.bluetoothSwitchExpected(btInfo, a2dpHeadsetCards, noBtSources))
-        assertTrue(DesktopBluetoothAudio.bluetoothSwitchExpected(btInfo, a2dpHeadsetCards, monitorOnlySources))
-        assertFalse(DesktopBluetoothAudio.bluetoothSwitchExpected(btInfo, a2dpHeadsetCards, runningBtSources))
+        // Bluetooth output + no real wired mic (monitor default source) -> PipeWire switches A2DP to HFP
+        assertTrue(DesktopBluetoothAudio.bluetoothSwitchExpected(btWithMonitorInfo, a2dpHeadsetCards, noBtSources))
+        assertTrue(DesktopBluetoothAudio.bluetoothSwitchExpected(btWithMonitorInfo, a2dpHeadsetCards, monitorOnlySources))
+        assertFalse(DesktopBluetoothAudio.bluetoothSwitchExpected(btWithMonitorInfo, a2dpHeadsetCards, runningBtSources))
+
+        // Bluetooth output + real laptop/USB mic as default source -> no profile switch (must not stall 4s)
+        assertFalse(DesktopBluetoothAudio.bluetoothSwitchExpected(btWithLaptopMicInfo, a2dpHeadsetCards, noBtSources))
+
+        // Bluetooth mic explicitly set as default source while suspended -> waits until RUNNING
+        assertTrue(DesktopBluetoothAudio.bluetoothSwitchExpected(btDefaultSourceInfo, a2dpHeadsetCards, suspendedBtSources))
+        assertFalse(DesktopBluetoothAudio.bluetoothSwitchExpected(btDefaultSourceInfo, a2dpHeadsetCards, runningBtSources))
+
         assertTrue(DesktopBluetoothAudio.isBluetoothInputRunning(runningBtSources))
         assertFalse(DesktopBluetoothAudio.isBluetoothInputRunning(monitorOnlySources))
 
@@ -143,7 +165,7 @@ class MicReadyGateTest {
                     headset-head-unit: Headset Head Unit (HSP/HFP) (sinks: 1, sources: 1, priority: 1, available: no)
                 Active Profile: a2dp-sink
         """.trimIndent()
-        assertFalse(DesktopBluetoothAudio.bluetoothSwitchExpected(btInfo, a2dpOnlyCards, noBtSources))
+        assertFalse(DesktopBluetoothAudio.bluetoothSwitchExpected(btWithMonitorInfo, a2dpOnlyCards, noBtSources))
 
         // Non-Bluetooth default sink and source do not wait
         val wiredInfo = """
@@ -151,6 +173,54 @@ class MicReadyGateTest {
             Default Source: alsa_input.pci-0000_00_1f.3.analog-stereo
         """.trimIndent()
         assertFalse(DesktopBluetoothAudio.bluetoothSwitchExpected(wiredInfo, a2dpHeadsetCards, noBtSources))
+    }
+
+    // -- MicStartGate -------------------------------------------------------
+
+    @Test
+    fun micStartGateTimesOutWhenMicNeverDeliversLiveAudio() {
+        var now = 0L
+        val g = MicStartGate<Int>(needsRouteWait = false, startTimeoutMs = 8_000L, clock = { now })
+        val zeros = ShortArray(80)
+        repeat(159) { i ->
+            now += 50
+            assertEquals(MicStartOutcome.Waiting, g.step(i) { it.feedShorts(zeros, zeros.size) })
+        }
+        now += 50
+        assertEquals(MicStartOutcome.TimedOut, g.step(999) { it.feedShorts(zeros, zeros.size) })
+        assertFalse(g.isLive)
+    }
+
+    @Test
+    fun micStartGateWaitsForRouteFlushesPreRollAndGoesLive() {
+        var now = 0L
+        var routed = false
+        val routeEvents = mutableListOf<Boolean>()
+        val g = MicStartGate<String>(
+            needsRouteWait = true,
+            checkRouteReady = { routed },
+            requiredChunks = 3,
+            settleMs = 200L,
+            routePollMs = 100L,
+            clock = { now },
+            onRouteReady = { routeEvents += it },
+        )
+        val live = shorts(-20, 25, -15, 30)
+
+        // Pre-route chunks are discarded even if live (e.g. fallback phone/laptop mic)
+        assertEquals(MicStartOutcome.Waiting, g.step("pre-route") { it.feedShorts(live, live.size) })
+        now += 150
+        routed = true
+        assertEquals(MicStartOutcome.Waiting, g.step("c1") { it.feedShorts(live, live.size) })
+        assertEquals(listOf(false), routeEvents)
+        now += 100
+        assertEquals(MicStartOutcome.Waiting, g.step("c2") { it.feedShorts(live, live.size) })
+        now += 150
+        val ready = g.step("c3") { it.feedShorts(live, live.size) }
+        assertTrue(ready is MicStartOutcome.Ready, "expected Ready, got $ready")
+        assertEquals(listOf("c1", "c2", "c3"), (ready as MicStartOutcome.Ready).chunks)
+        assertTrue(g.isLive)
+        assertEquals(MicStartOutcome.Live, g.step("c4") { it.feedShorts(live, live.size) })
     }
 
     // -- Hands-free UI never shows "listening" during Starting --------------

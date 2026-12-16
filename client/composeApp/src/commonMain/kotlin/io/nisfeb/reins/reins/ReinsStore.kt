@@ -451,6 +451,16 @@ class ReinsStore(
     // opening it later fetches the history before. Confined to [scope].
     private val head = mutableMapOf<Sid, Long>()
     private val headJobs = mutableMapOf<Sid, Job>()
+    // Separate reconnecting reasons so history-load and live-feed recovery
+    // never clear each other's reconnecting flag. Confined to [scope].
+    private val headReconnecting = mutableSetOf<Sid>()
+    private val feedReconnecting = mutableSetOf<Sid>()
+
+    private fun setReconnecting(sid: Sid, bucket: MutableSet<Sid>, on: Boolean) {
+        if (on) bucket += sid else bucket -= sid
+        val want = sid in headReconnecting || sid in feedReconnecting
+        if (_sessions.value[sid]?.reconnecting != want) update(sid) { it.copy(reconnecting = want) }
+    }
 
     /**
      * Prepend the logged entries before [upTo] that a live-only follow
@@ -460,7 +470,8 @@ class ReinsStore(
      */
     private fun startFillHead(sid: Sid, upTo: Long, fetchAllStamps: Boolean) {
         if (headJobs[sid]?.isActive == true) return
-        headJobs[sid] = scope.launch {
+        lateinit var me: Job
+        me = scope.launch {
             var attempt = 0
             try {
                 while (isActive) {
@@ -469,13 +480,15 @@ class ReinsStore(
                     } catch (c: CancellationException) {
                         throw c
                     } catch (_: Throwable) {
-                        update(sid) { it.copy(reconnecting = true) }
+                        setReconnecting(sid, headReconnecting, true)
                         backoff(attempt++)
                         continue
                     }
                     head.remove(sid)
                     val entries = older.filter { it.seq < upTo }.map { it.seq to it.event }
                     val hist = entries.fold(SessionUiState()) { acc, (_, ev) -> applyEventState(acc, ev) }
+                    headReconnecting -= sid
+                    val stillReconnecting = sid in feedReconnecting
                     update(sid) { st ->
                         val liveHasPrompt = st.log.any { it.second is SessionEvent.PermissionRequest }
                         val prompt = if (liveHasPrompt) st.pendingPermission
@@ -489,16 +502,17 @@ class ReinsStore(
                             model = st.model ?: hist.model,
                             mode = st.mode ?: hist.mode,
                             pendingPermission = prompt,
-                            reconnecting = false,
+                            reconnecting = stillReconnecting,
                         )
                     }
                     fetchStamps(sid, whole = fetchAllStamps)
                     return@launch
                 }
             } finally {
-                headJobs.remove(sid)
+                if (headJobs[sid] === me) headJobs.remove(sid)
             }
         }
+        headJobs[sid] = me
     }
 
     private val _notices = MutableSharedFlow<Notice>(extraBufferCapacity = 64)
@@ -560,13 +574,16 @@ class ReinsStore(
                 if (whole) fetchStamps(sid, true)
                 return@launch
             }
+            if (quietLoaded && sid in feedRefused) return@launch
             nextExpected.getOrPut(sid) { 0L }
             if (_sessions.value[sid]?.status in FINISHED_STATUSES) { // finished: nothing to follow
-                runCatching {
+                try {
                     catchUp(sid, quiet = quietLoaded)
                     if (quietLoaded) raiseQuiet(sid)
                     fetchStamps(sid, whole)
-                }
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (_: Throwable) {}
                 return@launch
             }
             collectJobs[sid] = scope.launch {
@@ -789,7 +806,7 @@ class ReinsStore(
                     scryFirst = false
                     if (_sessions.value[sid]?.status in FINISHED_STATUSES) throw Finished
                     openFrom(sid, nextExpected[sid] ?: 0L).also {
-                        update(sid) { s -> s.copy(reconnecting = false) }
+                        setReconnecting(sid, feedReconnecting, false)
                         kickOutbox() // back: what waits for a connection goes
                     }
                 } else {
@@ -797,7 +814,7 @@ class ReinsStore(
                         catchUp(sid)
                         fetchStamps(sid, whole = allStamps)
                         allStamps = false
-                        update(sid) { s -> s.copy(reconnecting = false) }
+                        setReconnecting(sid, feedReconnecting, false)
                         kickOutbox() // back: what waits for a connection goes
                     }
                 }
@@ -806,7 +823,7 @@ class ReinsStore(
                     // only new data proves the feed is healthy; a replayed
                     // backlog right before another kick must keep backing off
                     if (u.seq >= (nextExpected[sid] ?: 0L)) attempt = 0
-                    if (_sessions.value[sid]?.reconnecting == true) update(sid) { it.copy(reconnecting = false) }
+                    if (sid in feedReconnecting) setReconnecting(sid, feedReconnecting, false)
                     // a feed refused before has come through: that error is stale
                     if (_sessions.value[sid]?.error?.startsWith(FEED_REFUSED) == true)
                         update(sid) { if (it.error?.startsWith(FEED_REFUSED) == true) it.copy(error = null) else it }
@@ -825,14 +842,16 @@ class ReinsStore(
             } catch (e: SubscribeRefused) {
                 // the base path itself refused: asking every 30 s will not change that
                 feedRefused[sid] = clock()
-                update(sid) { it.copy(reconnecting = false, error = "$FEED_REFUSED: ${shipMessage(e.message) ?: "no reason given"}") }
+                feedReconnecting -= sid
+                val stillReconnecting = sid in headReconnecting
+                update(sid) { it.copy(reconnecting = stillReconnecting, error = "$FEED_REFUSED: ${shipMessage(e.message) ?: "no reason given"}") }
                 break
             } catch (_: Throwable) {
                 // the feed dropped or the retry failed; fall through to the backoff
             }
             flow = null
             if (_sessions.value[sid]?.status in FINISHED_STATUSES) break // nothing more will come
-            update(sid) { it.copy(reconnecting = true) }
+            setReconnecting(sid, feedReconnecting, true)
             backoff(attempt++)
         }
     }
@@ -1730,6 +1749,8 @@ class ReinsStore(
                 // cancelling the follow unsubscribes it (see [follow])
                 collectJobs.remove(sid)?.cancel()
                 headJobs.remove(sid)?.cancel()
+                headReconnecting.remove(sid)
+                feedReconnecting.remove(sid)
                 nextExpected.remove(sid)
                 head.remove(sid)
                 quietBelow.remove(sid)
@@ -2385,7 +2406,7 @@ class ReinsStore(
 
     /** Append a logged entry; one that came [live] (not a replay) is stamped now unless the ship's stamp is known. */
     private fun appendEvent(sid: Sid, seq: Long, event: SessionEvent, live: Boolean = false, notify: Boolean = true) {
-        noteLive(sid, seq, event)
+        if (notify) noteLive(sid, seq, event)
         val now = clock()
         update(sid) { state ->
             val log = boundLog(state.log + (seq to event), maxLog)

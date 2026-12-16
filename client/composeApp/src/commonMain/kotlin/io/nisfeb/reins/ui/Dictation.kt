@@ -264,3 +264,102 @@ class MicReadyGate(
         }
     }
 }
+
+/** Result of feeding one audio chunk to [MicStartGate] while waiting for a live mic. */
+sealed interface MicStartOutcome<out T> {
+    /** Still waiting for route switch or sustained live audio. */
+    data object Waiting : MicStartOutcome<Nothing>
+    /** Mic just became live: [chunks] holds the buffered pre-roll followed by the confirming chunk. */
+    data class Ready<T>(val chunks: List<T>) : MicStartOutcome<T>
+    /** Already live: pass the chunk straight through. */
+    data object Live : MicStartOutcome<Nothing>
+    /** Timed out before live audio ever arrived; caller should stop waiting. */
+    data object TimedOut : MicStartOutcome<Nothing>
+}
+
+/**
+ * Shared startup controller for microphone readers (Android built-in, desktop
+ * built-in, and desktop command recorder). Coordinates:
+ * - waiting for an expected input route switch (e.g. Bluetooth SCO/HFP) up to
+ *   [routeTimeoutMs] (checked at most every [routePollMs]),
+ * - gating on [MicReadyGate] with a small [preRollLimit] chunk buffer so words
+ *   spoken right as audio stabilizes are preserved, and
+ * - timing out after [startTimeoutMs] if the mic never delivers live audio
+ *   (broken SCO link, muted mic, or noise gate outputting exact zeros).
+ */
+class MicStartGate<T>(
+    needsRouteWait: Boolean,
+    private val checkRouteReady: () -> Boolean = { true },
+    requiredChunks: Int = if (needsRouteWait) 4 else 3,
+    minPeak: Int = 2,
+    settleMs: Long = if (needsRouteWait) BT_SETTLE_MS else 0L,
+    private val routeTimeoutMs: Long = ROUTE_TIMEOUT_MS,
+    private val routePollMs: Long = ROUTE_POLL_MS,
+    private val startTimeoutMs: Long = START_TIMEOUT_MS,
+    private val preRollLimit: Int = PRE_ROLL_CHUNKS,
+    private val clock: () -> Long = { System.currentTimeMillis() },
+    private val onRouteReady: (timedOut: Boolean) -> Unit = {},
+) {
+    private val gate = MicReadyGate(requiredChunks = requiredChunks, minPeak = minPeak, settleMs = settleMs, clock = clock)
+    private val preRoll = ArrayList<T>()
+    private val startedAt = clock()
+    private var routeReady = !needsRouteWait
+    private var routeReadyAt = if (needsRouteWait) -1L else startedAt
+    private var lastRouteCheck = 0L
+    private var live = false
+
+    val isLive: Boolean get() = live
+
+    /**
+     * Feed one chunk [chunk] whose liveness is computed by [checkLive].
+     * Returns [MicStartOutcome.Ready] once, then [MicStartOutcome.Live], or
+     * [MicStartOutcome.TimedOut] if [startTimeoutMs] passes without live audio.
+     */
+    fun step(chunk: T, checkLive: (MicReadyGate) -> Boolean): MicStartOutcome<T> {
+        if (live) return MicStartOutcome.Live
+        val now = clock()
+        if (!routeReady) {
+            if (lastRouteCheck == 0L || now - lastRouteCheck >= routePollMs) {
+                lastRouteCheck = now
+                if (checkRouteReady()) {
+                    routeReady = true
+                    routeReadyAt = now
+                    onRouteReady(false)
+                } else if (now - startedAt >= routeTimeoutMs) {
+                    routeReady = true
+                    routeReadyAt = now
+                    onRouteReady(true)
+                }
+            }
+            if (!routeReady) {
+                gate.resetRoute()
+                preRoll.clear()
+                return MicStartOutcome.Waiting
+            }
+        }
+        gate.routeActive()
+        if (checkLive(gate)) {
+            live = true
+            val out = ArrayList<T>(preRoll.size + 1)
+            out.addAll(preRoll)
+            out.add(chunk)
+            preRoll.clear()
+            return MicStartOutcome.Ready(out)
+        }
+        if (preRoll.size >= preRollLimit) preRoll.removeAt(0)
+        preRoll.add(chunk)
+        if (now - routeReadyAt >= startTimeoutMs) {
+            preRoll.clear()
+            return MicStartOutcome.TimedOut
+        }
+        return MicStartOutcome.Waiting
+    }
+
+    companion object {
+        const val BT_SETTLE_MS = 400L
+        const val ROUTE_TIMEOUT_MS = 3_500L
+        const val ROUTE_POLL_MS = 150L
+        const val START_TIMEOUT_MS = 8_000L
+        const val PRE_ROLL_CHUNKS = 6
+    }
+}

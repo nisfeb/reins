@@ -109,12 +109,11 @@ private class AndroidDictation(
         }
     }
 
-    /** Make a Bluetooth headset's microphone the one used; true when its link was newly set up. */
-    private fun routeToHeadset(): Boolean {
-        if (!headset()) { HeadsetRoute.drop(); routed = false; return false }
-        val fresh = HeadsetRoute.take(context)
+    /** Hold a Bluetooth headset's microphone when hands-free wants it, updating [routed]. */
+    private fun routeToHeadset() {
+        if (!headset()) { HeadsetRoute.drop(); routed = false; return }
+        HeadsetRoute.take(context)
         routed = HeadsetRoute.held
-        return fresh
     }
 
     // the dictation is over: the link goes at once. Held, it keeps the headset
