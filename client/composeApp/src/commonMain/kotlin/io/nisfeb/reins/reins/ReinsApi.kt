@@ -447,7 +447,11 @@ class ReinsApi(
 
     override suspend fun sessionLog(sid: Sid, from: Long): List<LogEntry> =
         parseLogEntries(
-            conn.channel.scry("reins", "/session/${sid.controller}/${sid.key}/log/${udText(from)}"),
+            conn.channel.scry(
+                "reins",
+                "/session/${sid.controller}/${sid.key}/log/${udText(from)}",
+                timeoutSecs = LOG_SCRY_TIMEOUT_SECS,
+            ),
         )
 
     override suspend fun sessionStamps(sid: Sid, from: Long): Map<Long, Long> =
@@ -718,6 +722,9 @@ class ReinsApi(
 
 /** How long a poke waits for Eyre's ack before its channel is presumed dead. */
 const val POKE_ACK_TIMEOUT_MS = 15_000L
+
+/** Cap on a full session-log scry (a 5,000-entry session is the largest response). */
+const val LOG_SCRY_TIMEOUT_SECS = 60L
 
 /** A stream with no byte, not even Eyre's ~20 s heartbeat, for this long has gone stale. */
 const val STREAM_STALE_MS = 45_000L

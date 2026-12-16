@@ -1570,11 +1570,11 @@ class ReinsStoreTest {
         advanceUntilIdle()
         assertTrue("closeSession" in feed.calls, "the cancelled follow still unsubscribes")
         assertEquals(0, feed.feed.subscriptionCount.value)
-        // nothing of it is kept: opened again, it starts from the top
+        // nothing of it is kept: opened again, it starts from the top (scry before subscribe)
         feed.calls.clear()
         store.openExisting(sid)
         advanceUntilIdle()
-        assertEquals(listOf("openSession", "sessionLog(0)"), feed.calls.filter { it.startsWith("open") || it.startsWith("sessionLog") })
+        assertEquals(listOf("sessionLog(0)", "openSession"), feed.calls.filter { it.startsWith("open") || it.startsWith("sessionLog") })
         store.dispose()
     }
 
@@ -1709,6 +1709,146 @@ class ReinsStoreTest {
         advanceUntilIdle()
         assertTrue(store.sessions.value[sid]!!.error.orEmpty().contains("backfill gave up"))
         assertTrue(errors.any { "stalled" in it.message.orEmpty() }, "$errors")
+        store.dispose()
+    }
+
+    @Test
+    fun openingALongSessionScriesHistoryBeforeSubscribingAndStaysQuiet() = runTest {
+        val feed = FakeFeed()
+        // trimmed long-running session: oldest kept entry is seq 1000
+        feed.logResponse = { from ->
+            listOf(
+                LogEntry(1000, SessionEvent.Status("running", "")),
+                LogEntry(1001, SessionEvent.Output(OutputContent.Text("earlier reply"))),
+                LogEntry(1002, SessionEvent.PermissionRequest("old-perm", "Bash", "{}")),
+                LogEntry(1003, SessionEvent.Output(OutputContent.Text("already resumed"))),
+                LogEntry(1004, SessionEvent.Status("running", "turn done")),
+            ).filter { it.seq >= from }
+        }
+        val store = newStore(feed)
+        val notices = mutableListOf<Notice>()
+        val collector = launch { store.notices.collect { notices += it } }
+        store.openExisting(sid, quietLoaded = true)
+        advanceUntilIdle()
+        val st = store.sessions.value[sid]!!
+        assertEquals(listOf(1000L, 1001L, 1002L, 1003L, 1004L), st.log.map { it.first })
+        assertEquals("running", st.status)
+        // scried before subscribing, and subscribed from the end (never the base path)
+        val scryIdx = feed.calls.indexOf("sessionLog(0)")
+        val subIdx = feed.calls.indexOf("openSessionFrom(1005)")
+        assertTrue(scryIdx >= 0 && subIdx > scryIdx, "expected scry before /from subscribe: ${feed.calls}")
+        assertTrue("openSession" !in feed.calls, "must not replay whole log via base path: ${feed.calls}")
+        assertTrue(notices.isEmpty(), "historical entries must not fire notifications: $notices")
+        // a new live event after opening still lands and notifies
+        feed.feed.emit(SessionUpdate(sid, 1005, SessionEvent.PermissionRequest("new-perm", "Edit", "{}")))
+        advanceUntilIdle()
+        assertEquals(1, notices.size)
+        collector.cancel()
+        store.dispose()
+    }
+
+    @Test
+    fun openingAFinishedSessionLoadsHistoryWithoutSubscribing() = runTest {
+        val feed = FakeFeed()
+        feed.logResponse = { from ->
+            listOf(
+                LogEntry(0, SessionEvent.Status("running", "")),
+                LogEntry(1, output("finished text")),
+                LogEntry(2, SessionEvent.Status("done", "")),
+            ).filter { it.seq >= from }
+        }
+        val store = newStore(feed)
+        store.openExisting(sid, quietLoaded = true)
+        advanceUntilIdle()
+        val st = store.sessions.value[sid]!!
+        assertEquals(listOf(0L, 1L, 2L), st.log.map { it.first })
+        assertEquals("done", st.status)
+        assertTrue(feed.calls.none { it.startsWith("open") }, "finished session needs no subscription: ${feed.calls}")
+        store.dispose()
+    }
+
+    @Test
+    fun fillHeadPopulatesStatusModelModeAndPendingPermission() = runTest {
+        val feed = object : FakeFeed() {
+            override suspend fun sessions(): List<SessionSummary> =
+                listOf(SessionSummary(sid, "~tyr", "claude-code", "/w", "running", 4))
+        }
+        feed.logResponse = { from ->
+            listOf(
+                LogEntry(0, SessionEvent.Status("running", "")),
+                LogEntry(1, SessionEvent.Output(OutputContent.Model("claude-opus-4-6"))),
+                LogEntry(2, SessionEvent.Output(OutputContent.Mode("plan"))),
+                LogEntry(3, SessionEvent.PermissionRequest("perm-1", "Bash", "{}")),
+            ).filter { it.seq >= from }
+        }
+        val store = newStore(feed)
+        store.refreshSessions()
+        advanceUntilIdle()
+        // live follow alone has no history yet
+        assertTrue(store.sessions.value[sid]!!.log.isEmpty())
+        store.openExisting(sid)
+        advanceUntilIdle()
+        val st = store.sessions.value[sid]!!
+        assertEquals(listOf(0L, 1L, 2L, 3L), st.log.map { it.first })
+        assertEquals("running", st.status)
+        assertEquals("claude-opus-4-6", st.model)
+        assertEquals("plan", st.mode)
+        assertEquals("perm-1", st.pendingPermission?.reqId)
+        store.dispose()
+    }
+
+    @Test
+    fun fillHeadRetriesOnTransientFailureInsteadOfLeavingSessionBlank() = runTest {
+        var attempts = 0
+        val feed = object : FakeFeed() {
+            override suspend fun sessions(): List<SessionSummary> =
+                listOf(SessionSummary(sid, "~tyr", "claude-code", "/w", "running", 2))
+            override suspend fun sessionLog(sid: Sid, from: Long): List<LogEntry> {
+                calls.add("sessionLog($from)")
+                if (++attempts == 1) throw java.io.IOException("scry timeout")
+                return listOf(LogEntry(0, output("h0")), LogEntry(1, output("h1")))
+            }
+        }
+        val store = newStore(feed)
+        store.refreshSessions()
+        runCurrent()
+        store.openExisting(sid)
+        runCurrent()
+        assertEquals(1, attempts)
+        assertTrue(store.sessions.value[sid]!!.reconnecting)
+        assertTrue(store.sessions.value[sid]!!.log.isEmpty())
+        // after the 1s backoff, fillHead retries and populates the history
+        advanceTimeBy(1_001)
+        runCurrent()
+        val st = store.sessions.value[sid]!!
+        assertEquals(listOf(0L, 1L), st.log.map { it.first })
+        assertEquals(false, st.reconnecting)
+        store.dispose()
+    }
+
+    @Test
+    fun openExistingRetriesWhenInitialLogScryFails() = runTest {
+        var attempts = 0
+        val feed = object : FakeFeed() {
+            override suspend fun sessionLog(sid: Sid, from: Long): List<LogEntry> {
+                calls.add("sessionLog($from)")
+                if (++attempts == 1) throw java.io.IOException("ship busy")
+                return listOf(LogEntry(0, SessionEvent.Status("running", "")), LogEntry(1, output("back")))
+            }
+        }
+        val errors = mutableListOf<Throwable>()
+        val store = ReinsStore(feed, testDispatcher(), controller, onError = { errors += it })
+        store.openExisting(sid, quietLoaded = true)
+        runCurrent()
+        assertEquals(1, attempts)
+        assertTrue(errors.isEmpty(), "transient scry failure must retry instead of crashing: $errors")
+        assertTrue(store.sessions.value[sid]!!.reconnecting)
+        advanceTimeBy(1_001)
+        runCurrent()
+        val st = store.sessions.value[sid]!!
+        assertEquals(listOf(0L, 1L), st.log.map { it.first })
+        assertEquals(false, st.reconnecting)
+        assertTrue("openSessionFrom(2)" in feed.calls, "${feed.calls}")
         store.dispose()
     }
 }

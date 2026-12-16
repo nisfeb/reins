@@ -1626,6 +1626,19 @@ private fun SessionPane(
     onSeen: (io.nisfeb.reins.reins.SessionSummary) -> Unit = {},
 ) {
     val st = sessions[s.sid]
+    // Load history whenever a pane mounts: restored desktop workspace panes
+    // (and panes revealed on a tab switch) never went through the session
+    // list's click handler, and refreshSessions follows running sessions from
+    // their current end without history.
+    androidx.compose.runtime.LaunchedEffect(s.sid) {
+        if (!s.fresh) {
+            store.openExisting(
+                s.sid,
+                quietBelow = store.summaries.value.firstOrNull { it.sid == s.sid }?.events ?: 0L,
+                quietLoaded = true,
+            )
+        }
+    }
     val seenSummary = summaries.firstOrNull { it.sid == s.sid }
     val seenFocused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
     androidx.compose.runtime.LaunchedEffect(seenSummary?.active, seenFocused) {

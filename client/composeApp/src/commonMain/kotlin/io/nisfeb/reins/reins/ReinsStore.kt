@@ -415,7 +415,7 @@ class ReinsStore(
         val sid = s.sid
         if (sid !in nextExpected) {
             nextExpected[sid] = s.events
-            head[sid] = s.events
+            if (s.events > 0L) head[sid] = s.events
         }
         quietBelow[sid] = maxOf(quietBelow[sid] ?: 0L, s.events)
         if (sid !in _sessions.value) _sessions.value = _sessions.value + (sid to SessionUiState())
@@ -450,13 +450,55 @@ class ReinsStore(
     // Per session followed from its current end: the first seq held, so
     // opening it later fetches the history before. Confined to [scope].
     private val head = mutableMapOf<Sid, Long>()
+    private val headJobs = mutableMapOf<Sid, Job>()
 
-    /** Prepend the logged entries before [upTo] that a live-only follow skipped. */
-    private suspend fun fillHead(sid: Sid, upTo: Long) {
-        val older = runCatching { feed.sessionLog(sid, 0L) }.getOrNull() ?: return
-        head.remove(sid)
-        val entries = older.filter { it.seq < upTo }.map { it.seq to it.event }
-        update(sid) { st -> st.copy(log = boundLog((entries + st.log).distinctBy { it.first }.sortedBy { it.first }, maxLog, 0)) }
+    /**
+     * Prepend the logged entries before [upTo] that a live-only follow
+     * skipped, retrying with backoff on transient failure so a slow or busy
+     * ship at boot never leaves a session blank. Also folds status, model,
+     * mode and any open permission prompt from the loaded history.
+     */
+    private fun startFillHead(sid: Sid, upTo: Long, fetchAllStamps: Boolean) {
+        if (headJobs[sid]?.isActive == true) return
+        headJobs[sid] = scope.launch {
+            var attempt = 0
+            try {
+                while (isActive) {
+                    val older = try {
+                        feed.sessionLog(sid, 0L)
+                    } catch (c: CancellationException) {
+                        throw c
+                    } catch (_: Throwable) {
+                        update(sid) { it.copy(reconnecting = true) }
+                        backoff(attempt++)
+                        continue
+                    }
+                    head.remove(sid)
+                    val entries = older.filter { it.seq < upTo }.map { it.seq to it.event }
+                    val hist = entries.fold(SessionUiState()) { acc, (_, ev) -> applyEventState(acc, ev) }
+                    update(sid) { st ->
+                        val liveHasPrompt = st.log.any { it.second is SessionEvent.PermissionRequest }
+                        val prompt = if (liveHasPrompt) st.pendingPermission
+                            else st.log.fold(hist) { acc, (_, ev) -> applyEventState(acc, ev) }.pendingPermission
+                        val merged = (entries + st.log).distinctBy { it.first }.sortedBy { it.first }
+                        val log = boundLog(merged, maxLog, 0)
+                        st.copy(
+                            log = log,
+                            stamps = boundStamps(st.stamps, log),
+                            status = st.status.ifEmpty { hist.status },
+                            model = st.model ?: hist.model,
+                            mode = st.mode ?: hist.mode,
+                            pendingPermission = prompt,
+                            reconnecting = false,
+                        )
+                    }
+                    fetchStamps(sid, whole = fetchAllStamps)
+                    return@launch
+                }
+            } finally {
+                headJobs.remove(sid)
+            }
+        }
     }
 
     private val _notices = MutableSharedFlow<Notice>(extraBufferCapacity = 64)
@@ -499,27 +541,36 @@ class ReinsStore(
 
     /**
      * Follow a session this client did not start here (from the session
-     * list, or after a restart): subscribe and backfill its log. A session
-     * already followed is left alone.
+     * list, or after a restart): load its history and subscribe from its end.
+     * With [quietLoaded], entries already on the ship when loaded never fire
+     * notifications even if [quietBelow] was not known yet (e.g. a restored
+     * workspace pane opening before the session list arrives).
      */
-    fun openExisting(sid: Sid, quietBelow: Long = 0) {
+    fun openExisting(sid: Sid, quietBelow: Long = 0, quietLoaded: Boolean = false) {
         scope.launch {
             this@ReinsStore.quietBelow[sid] = maxOf(this@ReinsStore.quietBelow[sid] ?: 0L, quietBelow)
             if (sid !in _sessions.value) _sessions.value = _sessions.value + (sid to SessionUiState())
-            head[sid]?.let { fillHead(sid, it) }
+            val pendingHead = head[sid]
             // the first open asks for every stamp held: a live follow knew only its own
             val whole = stampsOpened.add(sid)
-            if (collectJobs[sid]?.isActive == true) { fetchStamps(sid, whole); return@launch }
+            if (pendingHead != null) {
+                startFillHead(sid, pendingHead, fetchAllStamps = whole)
+                if (collectJobs[sid]?.isActive == true) return@launch
+            } else if (collectJobs[sid]?.isActive == true) {
+                if (whole) fetchStamps(sid, true)
+                return@launch
+            }
             nextExpected.getOrPut(sid) { 0L }
             if (_sessions.value[sid]?.status in FINISHED_STATUSES) { // finished: nothing to follow
-                catchUp(sid)
-                fetchStamps(sid, whole)
+                runCatching {
+                    catchUp(sid, quiet = quietLoaded)
+                    if (quietLoaded) raiseQuiet(sid)
+                    fetchStamps(sid, whole)
+                }
                 return@launch
             }
             collectJobs[sid] = scope.launch {
-                val first = runCatching { openFrom(sid, nextExpected[sid] ?: 0L) }.getOrNull()
-                if (first != null) { catchUp(sid); fetchStamps(sid, whole) }
-                follow(sid, first)
+                follow(sid, first = null, catchUpBeforeOpen = true, quietInitial = quietLoaded, wholeStamps = whole)
             }
         }
     }
@@ -695,9 +746,15 @@ class ReinsStore(
      * with backoff: re-subscribe via [SessionFeed.openSession], then backfill
      * from [nextExpected] so the facts missed while down land in order.
      */
-    private suspend fun follow(sid: Sid, first: Flow<SessionUpdate>?) {
+    private suspend fun follow(
+        sid: Sid,
+        first: Flow<SessionUpdate>?,
+        catchUpBeforeOpen: Boolean = false,
+        quietInitial: Boolean = false,
+        wholeStamps: Boolean = false,
+    ) {
         try {
-            followLoop(sid, first)
+            followLoop(sid, first, catchUpBeforeOpen, quietInitial, wholeStamps)
         } finally {
             // finished or dropped: let go of the subscription rather than
             // hold it open forever, even when cancelled. On dispose the
@@ -707,16 +764,42 @@ class ReinsStore(
         }
     }
 
-    private suspend fun followLoop(sid: Sid, first: Flow<SessionUpdate>?) {
+    private suspend fun followLoop(
+        sid: Sid,
+        first: Flow<SessionUpdate>?,
+        catchUpBeforeOpen: Boolean = false,
+        quietInitial: Boolean = false,
+        wholeStamps: Boolean = false,
+    ) {
         var flow: Flow<SessionUpdate>? = first
+        var scryFirst = catchUpBeforeOpen
+        var quiet = quietInitial
+        var allStamps = wholeStamps
         var attempt = 0
         while (true) {
             try {
-                val f = flow ?: openFrom(sid, nextExpected[sid] ?: 0L).also {
-                    catchUp(sid)
-                    fetchStamps(sid)
-                    update(sid) { s -> s.copy(reconnecting = false) }
-                    kickOutbox() // back: what waits for a connection goes
+                val f = flow ?: if (scryFirst) {
+                    // Load history over HTTP first so opening a long session
+                    // subscribes from its current end instead of replaying
+                    // thousands of individual SSE facts on Eyre.
+                    catchUp(sid, quiet = quiet)
+                    if (quiet) { raiseQuiet(sid); quiet = false }
+                    fetchStamps(sid, whole = allStamps)
+                    allStamps = false
+                    scryFirst = false
+                    if (_sessions.value[sid]?.status in FINISHED_STATUSES) throw Finished
+                    openFrom(sid, nextExpected[sid] ?: 0L).also {
+                        update(sid) { s -> s.copy(reconnecting = false) }
+                        kickOutbox() // back: what waits for a connection goes
+                    }
+                } else {
+                    openFrom(sid, nextExpected[sid] ?: 0L).also {
+                        catchUp(sid)
+                        fetchStamps(sid, whole = allStamps)
+                        allStamps = false
+                        update(sid) { s -> s.copy(reconnecting = false) }
+                        kickOutbox() // back: what waits for a connection goes
+                    }
                 }
                 flow = null
                 f.collect { u ->
@@ -760,16 +843,21 @@ class ReinsStore(
     }
 
     /** Apply every logged entry from [nextExpected] on that is contiguous. */
-    private suspend fun catchUp(sid: Sid) {
+    private suspend fun catchUp(sid: Sid, quiet: Boolean = false) {
         val entries = feed.sessionLog(sid, nextExpected[sid] ?: 0L).sortedBy { it.seq }
         skipTrimmed(sid, entries)
         for (e in entries) {
             val exp = nextExpected[sid] ?: 0L
             if (e.seq < exp) continue
             if (e.seq > exp) break
-            appendEvent(sid, e.seq, e.event)
+            appendEvent(sid, e.seq, e.event, notify = !quiet)
             nextExpected[sid] = e.seq + 1
         }
+    }
+
+    private fun raiseQuiet(sid: Sid) {
+        val next = nextExpected[sid] ?: 0L
+        quietBelow[sid] = maxOf(quietBelow[sid] ?: 0L, next)
     }
 
     // Bumped by [reconnectNow]; a backoff wait ends early when it changes.
@@ -1641,6 +1729,7 @@ class ReinsStore(
             for (sid in sids) {
                 // cancelling the follow unsubscribes it (see [follow])
                 collectJobs.remove(sid)?.cancel()
+                headJobs.remove(sid)?.cancel()
                 nextExpected.remove(sid)
                 head.remove(sid)
                 quietBelow.remove(sid)
@@ -2256,52 +2345,58 @@ class ReinsStore(
         }
     }
 
+    /** Pure state projection of one logged event onto [state] (status, model, mode, pending permission). */
+    private fun applyEventState(state: SessionUiState, event: SessionEvent): SessionUiState {
+        var next = state
+        // anything logged proves an unconfirmed start went through
+        if (next.startUnconfirmed) next = next.copy(startUnconfirmed = false, error = null)
+        when (event) {
+            is SessionEvent.PermissionRequest -> next = next.copy(pendingPermission = event)
+            // any status but running means the harness let go of the session,
+            // and with it any prompt it was waiting on (the SDK asks again)
+            is SessionEvent.Status -> next = next.copy(status = event.status,
+                pendingPermission = if (event.status == "running") next.pendingPermission else null)
+            is SessionEvent.Output -> when (val c = event.content) {
+                is OutputContent.Mode -> next = next.copy(mode = c.mode)
+                is OutputContent.Model -> next = next.copy(model = c.model)
+                is OutputContent.Label -> {}
+                // the harness's own lines, not the agent's: a turn marked
+                // working or unknown (a quiet turn waiting on a prompt is
+                // marked unknown), the echo of a message sent, a prompt
+                // queued behind the turn, spend and the command list.
+                // None of them means the prompt was answered
+                is OutputContent.Turn ->
+                    if (c.working == false) next = next.copy(pendingPermission = null)
+                // and a peer review's cards and notes, which the harness
+                // writes while the agent may still be waiting on a prompt
+                is OutputContent.User, is OutputContent.Spend, is OutputContent.Commands, is OutputContent.Review -> {}
+                is OutputContent.Note ->
+                    if (!c.text.startsWith("queued:") && !isReviewNote(c.text)) next = next.copy(pendingPermission = null)
+                // any other output means the agent proceeded past any prompt
+                // it was blocked on (answered here, elsewhere, or auto-
+                // allowed), so a lingering request is resolved. The agent
+                // emits nothing while a permission is genuinely pending.
+                else -> next = next.copy(pendingPermission = null)
+            }
+            else -> {}
+        }
+        return next
+    }
+
     /** Append a logged entry; one that came [live] (not a replay) is stamped now unless the ship's stamp is known. */
-    private fun appendEvent(sid: Sid, seq: Long, event: SessionEvent, live: Boolean = false) {
+    private fun appendEvent(sid: Sid, seq: Long, event: SessionEvent, live: Boolean = false, notify: Boolean = true) {
         noteLive(sid, seq, event)
         val now = clock()
         update(sid) { state ->
             val log = boundLog(state.log + (seq to event), maxLog)
             var stamps = if (log.size <= state.log.size) boundStamps(state.stamps, log) else state.stamps
             if (live && seq >= (quietBelow[sid] ?: 0L) && seq !in stamps) stamps = stamps + (seq to now)
-            var next = state.copy(log = log, stamps = stamps)
-            // anything logged proves an unconfirmed start went through
-            if (next.startUnconfirmed) next = next.copy(startUnconfirmed = false, error = null)
-            when (event) {
-                is SessionEvent.PermissionRequest -> next = next.copy(pendingPermission = event)
-                // any status but running means the harness let go of the session,
-                // and with it any prompt it was waiting on (the SDK asks again)
-                is SessionEvent.Status -> next = next.copy(status = event.status,
-                    pendingPermission = if (event.status == "running") next.pendingPermission else null)
-                is SessionEvent.Output -> when (val c = event.content) {
-                    is OutputContent.Mode -> next = next.copy(mode = c.mode)
-                    is OutputContent.Model -> next = next.copy(model = c.model)
-                    // the ship decides whether the label becomes the title (a
-                    // session named by hand keeps its name): ask it
-                    is OutputContent.Label -> if (live) refreshSessions()
-                    // the harness's own lines, not the agent's: a turn marked
-                    // working or unknown (a quiet turn waiting on a prompt is
-                    // marked unknown), the echo of a message sent, a prompt
-                    // queued behind the turn, spend and the command list.
-                    // None of them means the prompt was answered
-                    is OutputContent.Turn ->
-                        if (c.working == false) next = next.copy(pendingPermission = null)
-                    // and a peer review's cards and notes, which the harness
-                    // writes while the agent may still be waiting on a prompt
-                    is OutputContent.User, is OutputContent.Spend, is OutputContent.Commands, is OutputContent.Review -> {}
-                    is OutputContent.Note ->
-                        if (!c.text.startsWith("queued:") && !isReviewNote(c.text)) next = next.copy(pendingPermission = null)
-                    // any other output means the agent proceeded past any prompt
-                    // it was blocked on (answered here, elsewhere, or auto-
-                    // allowed), so a lingering request is resolved. The agent
-                    // emits nothing while a permission is genuinely pending.
-                    else -> next = next.copy(pendingPermission = null)
-                }
-                else -> {}
-            }
-            next
+            applyEventState(state.copy(log = log, stamps = stamps), event)
         }
-        maybeNotify(sid, seq, event)
+        // the ship decides whether the label becomes the title (a
+        // session named by hand keeps its name): ask it
+        if (live && (event as? SessionEvent.Output)?.content is OutputContent.Label) refreshSessions()
+        if (notify) maybeNotify(sid, seq, event)
     }
 
     // Atomic read-modify-write: callable from any thread without losing a
