@@ -31,14 +31,21 @@ private fun waitFor(what: String, ms: Long = 5_000, ok: () -> Boolean) {
 }
 
 /** A microphone that records nothing real: [finish] writes a few bytes, or fails as told. */
-private class FakeRecorder(private val records: Boolean = true, private val opens: Boolean = true) : Recorder {
+private class FakeRecorder(
+    private val records: Boolean = true,
+    private val opens: Boolean = true,
+    private val autoHear: Boolean = true,
+) : Recorder {
     var pause: (() -> Unit)? = null
+    var hearing: (() -> Unit)? = null
     val started = CountDownLatch(1)
     @Volatile var discarded = 0
     @Volatile var finished = 0
-    override fun start(onPause: () -> Unit): Recording {
+    override fun start(onPause: () -> Unit, onHearing: () -> Unit): Recording {
         if (!opens) throw IllegalStateException("no line")
         pause = onPause
+        hearing = onHearing
+        if (autoHear) onHearing()
         started.countDown()
         return object : Recording {
             override fun finish(file: File): Boolean { finished++; if (records) file.writeText("RIFF"); return records }
@@ -189,10 +196,11 @@ class DictationTest {
         val finals = Collections.synchronizedList(mutableListOf<String>())
         val stateAtFinal = Collections.synchronizedList(mutableListOf<DictationState>())
         d.start({ partials.add(it) }, { finals.add(it); stateAtFinal.add(d.state.value) })
-        assertEquals(DictationState.Listening, d.state.value)
+        // stays Starting until the recorder confirms live audio
         // a second start while one runs is ignored
         d.start({}, { finals.add("second") })
         rec.started.await()
+        waitFor("listening") { d.state.value == DictationState.Listening }
         d.stop()
         assertEquals(DictationState.Working, d.state.value)
         inCommand.await()
@@ -236,9 +244,9 @@ class DictationTest {
         assertEquals(DictationState.Error("The dictation command failed (2): model not found"), d.state.value)
         assertEquals(emptyList(), finals.toList())
         assertFalse(files.single().exists())
-        // the next start clears the error
+        // the next start clears the error and waits for live audio
         d.start({}, {})
-        assertEquals(DictationState.Listening, d.state.value)
+        assertTrue(d.state.value == DictationState.Starting || d.state.value == DictationState.Listening)
         d.cancel()
     }
 
@@ -328,5 +336,29 @@ class DictationTest {
         assertTrue(d.available)
         assertEquals(1, asked)
         assertFalse(CommandDictation({ "stt" }, FakeRecorder(), CommandRunner { _, _, _ -> null }, microphone = { false }).available)
+    }
+
+    @Test
+    fun commandDictationStaysStartingUntilLiveAudioArrives() {
+        val rec = FakeRecorder(autoHear = false)
+        val d = CommandDictation({ "stt {file}" }, rec, CommandRunner { _, _, _ -> CommandResult(0, "ok", "") },
+            microphone = { true }, tempFile = ::temp)
+        d.start({}, {})
+        rec.started.await()
+        assertEquals(DictationState.Starting, d.state.value)
+        // stop before live audio cancels cleanly without running the command
+        d.stop()
+        assertEquals(DictationState.Idle, d.state.value)
+
+        // starting again and receiving live audio moves Starting -> Listening
+        val rec2 = FakeRecorder(autoHear = false)
+        val d2 = CommandDictation({ "stt {file}" }, rec2, CommandRunner { _, _, _ -> CommandResult(0, "hello", "") },
+            microphone = { true }, tempFile = ::temp)
+        d2.start({}, {})
+        rec2.started.await()
+        assertEquals(DictationState.Starting, d2.state.value)
+        rec2.hearing!!()
+        assertEquals(DictationState.Listening, d2.state.value)
+        d2.cancel()
     }
 }

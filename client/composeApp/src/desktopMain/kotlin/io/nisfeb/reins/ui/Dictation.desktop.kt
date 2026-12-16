@@ -116,9 +116,9 @@ internal interface Recording {
     fun discard()
 }
 
-/** Opens the microphone; [onPause] is called (on its own thread) when the speaker pauses or the time is up. */
-internal fun interface Recorder {
-    fun start(onPause: () -> Unit): Recording
+/** Opens the microphone; [onHearing] fires once live audio flows, [onPause] when the speaker pauses or time is up. */
+internal interface Recorder {
+    fun start(onPause: () -> Unit, onHearing: () -> Unit = {}): Recording
 }
 
 /** Whether this machine has a microphone line for [DICTATION_FORMAT]. */
@@ -131,19 +131,54 @@ internal fun hasMicrophone(): Boolean =
  * ends by itself at a pause or after [maxSeconds].
  */
 internal class LineRecorder(private val maxSeconds: Int = 120) : Recorder {
-    override fun start(onPause: () -> Unit): Recording {
+    override fun start(onPause: () -> Unit, onHearing: () -> Unit): Recording {
+        val btSwitch = DesktopBluetoothAudio.switchExpected()
         val line = AudioSystem.getLine(DataLine.Info(TargetDataLine::class.java, DICTATION_FORMAT)) as TargetDataLine
         line.open(DICTATION_FORMAT)
         line.start()
         val heard = ByteArrayOutputStream()
         val reader = Thread({
-            val buf = ByteArray(3_200)   // a tenth of a second
+            val buf = ByteArray(1_600)   // 50 ms
             val pause = PauseDetector()
+            val gate = MicReadyGate(
+                requiredChunks = if (btSwitch) 4 else 3,
+                minPeak = 2,
+                settleMs = if (btSwitch) DesktopBluetoothAudio.BT_SETTLE_MS else 0L,
+            )
+            val preRoll = ArrayList<ByteArray>()
+            val startedAt = System.currentTimeMillis()
+            var routeReady = !btSwitch
+            var lastRouteCheck = 0L
+            var hearing = false
             val limit = maxSeconds * 32_000
             var told = false
             while (true) {
                 val n = runCatching { line.read(buf, 0, buf.size) }.getOrDefault(-1)
                 if (n <= 0) break
+                if (!hearing) {
+                    if (!routeReady) {
+                        val now = System.currentTimeMillis()
+                        if (now - lastRouteCheck >= 150L) {
+                            lastRouteCheck = now
+                            if (DesktopBluetoothAudio.isInputReady() || now - startedAt >= DesktopBluetoothAudio.SWITCH_TIMEOUT_MS) {
+                                routeReady = true
+                            }
+                        }
+                        if (!routeReady) { gate.resetRoute(); preRoll.clear(); continue }
+                    }
+                    gate.routeActive()
+                    if (!gate.feedPcm16Le(buf, n)) {
+                        if (preRoll.size >= 6) preRoll.removeAt(0)
+                        preRoll.add(buf.copyOf(n))
+                        continue
+                    }
+                    hearing = true
+                    onHearing()
+                    synchronized(heard) {
+                        preRoll.forEach { heard.write(it, 0, it.size) }
+                        preRoll.clear()
+                    }
+                }
                 val full = synchronized(heard) { heard.write(buf, 0, n); heard.size() >= limit }
                 if (!told && (pause.feed(buf, n) || full)) { told = true; onPause() }
                 if (full) break
@@ -232,13 +267,22 @@ internal class CommandDictation(
             if (_state.value.active) return
             if (!available) { _state.value = DictationState.Error("Dictation is not set up"); return }
             this.onFinal = onFinal
-            // listening from the tap, so a second tap before the line opens is a stop, not a second start
-            _state.value = DictationState.Listening
+            // stay in Starting until the microphone is actually open and delivering audio
+            _state.value = DictationState.Starting
             ++gen
         }
         // opening the line can block: off the UI thread
         worker.execute {
-            val rec = runCatching { recorder.start { finish(g) } }
+            val rec = runCatching {
+                recorder.start(
+                    onPause = { finish(g) },
+                    onHearing = {
+                        synchronized(lock) {
+                            if (gen == g && _state.value == DictationState.Starting) _state.value = DictationState.Listening
+                        }
+                    },
+                )
+            }
             synchronized(lock) {
                 if (gen != g) { rec.getOrNull()?.discard(); return@execute }
                 rec.onSuccess { recording = it }
@@ -247,7 +291,10 @@ internal class CommandDictation(
         }
     }
 
-    override fun stop() = finish(synchronized(lock) { gen })
+    override fun stop() {
+        val (starting, g) = synchronized(lock) { (_state.value == DictationState.Starting) to gen }
+        if (starting) cancel() else finish(g)
+    }
 
     // the recording of dictation [g] ends: run the command on it
     private fun finish(g: Long) {
@@ -303,8 +350,11 @@ actual fun rememberDictation(): Dictation? {
     val byCommand = settings.dictationCommand.isNotBlank() || !VoiceModels.present("stt")
     val dictation = remember(settings, byCommand) {
         if (byCommand) CommandDictation(command = { settings.dictationCommand })
-        else BuiltInDictation(serverUrl = { settings.voiceServerUrl })
+        else BuiltInDictation(handsFree = { settings.handsFree }, serverUrl = { settings.voiceServerUrl })
     }
     DisposableEffect(dictation) { onDispose { dictation.cancel() } }
+    androidx.compose.runtime.LaunchedEffect(dictation) {
+        if (settings.dictationUsed || settings.handsFree) dictation.prepare()
+    }
     return dictation
 }

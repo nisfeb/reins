@@ -1059,12 +1059,19 @@ fun SessionScreen(
                 val heard by l.heard.collectAsState()
                 val running by l.running.collectAsState()
                 if (running) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (doing != VoiceDoing.Listening) "" else if (heard.isBlank()) "listening…" else "hearing: $heard",
+                    val status = when {
+                        doing == VoiceDoing.Starting -> "getting the microphone ready…"
+                        doing != VoiceDoing.Listening -> ""
+                        heard.isBlank() -> "listening…"
+                        else -> "hearing: $heard"
+                    }
+                    Text(status,
                         color = TermDim, style = MaterialTheme.typography.labelMedium,
                         modifier = Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 2.dp).testTag("handsFreeHeard"))
                     // ends the conversation: nothing is read or heard after
                     TextButton(onClick = { l.quiet() }, modifier = Modifier.padding(horizontal = 4.dp).testTag("handsFreeStop")) {
-                        Text("■ stop listening", color = TermAccent, style = MaterialTheme.typography.labelMedium)
+                        Text(if (doing == VoiceDoing.Listening) "■ stop listening" else "■ stop",
+                            color = TermAccent, style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }

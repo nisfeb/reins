@@ -1,7 +1,5 @@
 package io.nisfeb.reins.ui
 
-import com.k2fsa.sherpa.onnx.EndpointConfig
-import com.k2fsa.sherpa.onnx.EndpointRule
 import com.k2fsa.sherpa.onnx.FeatureConfig
 import com.k2fsa.sherpa.onnx.OnlineModelConfig
 import com.k2fsa.sherpa.onnx.OnlineRecognizer
@@ -22,6 +20,8 @@ import kotlinx.coroutines.flow.StateFlow
  * so the first words are not lost. The microphone is [DesktopMic]'s.
  */
 internal class BuiltInDictation(
+    /** Hands-free, where a shorter pause ends the turn; else tapped dictation waits longer. */
+    private val handsFree: () -> Boolean = { false },
     /** Optional remote OpenAI-compatible STT server URL; refines the final transcript via GPU Whisper when reachable. */
     private val serverUrl: () -> String = { "" },
 ) : Dictation {
@@ -51,16 +51,8 @@ internal class BuiltInDictation(
                             )
                             .setTokens("$dir/tokens.txt").setNumThreads(2).setDebug(false).build(),
                     )
-                    .setEndpointConfig(
-                        EndpointConfig.builder()
-                            // nothing said at all: give up
-                            .setRule1(EndpointRule.builder().setMustContainNonSilence(false).setMinTrailingSilence(NO_SPEECH_S).setMinUtteranceLength(0f).build())
-                            // a pause after speech: the message is done
-                            .setRule2(EndpointRule.builder().setMustContainNonSilence(true).setMinTrailingSilence(PAUSE_S).setMinUtteranceLength(0f).build())
-                            .setRule3(EndpointRule.builder().setMustContainNonSilence(false).setMinTrailingSilence(0f).setMinUtteranceLength(LONGEST_S).build())
-                            .build(),
-                    )
-                    .setEnableEndpoint(true)
+                    // the end is judged here, by each run's own SpeechEnd
+                    .setEnableEndpoint(false)
                     .build(),
             )
         }.onFailure { loadFailed = it.message ?: it.toString(); HeadsetLog.problem("mic: model failed: $loadFailed") }
@@ -78,7 +70,7 @@ internal class BuiltInDictation(
 
         fun go() {
             if (model == null) thread(name = "reins-speech-model", isDaemon = true) { load() }
-            try {
+            val btSwitch = try {
                 DesktopMic.listen(sink)
             } catch (e: Exception) {
                 HeadsetLog.problem("mic: couldn't open: ${e.message ?: e}")
@@ -89,43 +81,94 @@ internal class BuiltInDictation(
             var said = ""
             var hearing = false
             var error: String? = null
+            val endRule = if (handsFree()) SpeechEnd.handsFree(DesktopMic.RATE) else SpeechEnd.tapped(DesktopMic.RATE)
+            val gate = MicReadyGate(
+                requiredChunks = if (btSwitch) 4 else 3,
+                minPeak = 2,
+                settleMs = if (btSwitch) DesktopBluetoothAudio.BT_SETTLE_MS else 0L,
+            )
+            val preRoll = ArrayList<FloatArray>()
+            val startedAt = System.currentTimeMillis()
+            var routeReady = !btSwitch
+            var lastRouteCheck = 0L
             try { work@ do {
                 val early = ArrayList<FloatArray>()
                 val captured = ArrayList<FloatArray>()
                 var capturedSamples = 0
                 val maxCaptured = DesktopMic.RATE * LONGEST_S.toInt()
                 val remoteUrl = serverUrl().trim()
-                fun feed(m: OnlineRecognizer, s: OnlineStream, samples: FloatArray) {
+                fun feed(m: OnlineRecognizer, s: OnlineStream, samples: FloatArray): Boolean {
                     s.acceptWaveform(samples, DesktopMic.RATE)
                     while (m.isReady(s)) m.decode(s)
                     val text = tidy(m.getResult(s).text)
                     if (text != said) { said = text; if (text.isNotEmpty() && mine()) onPartial(text) }
+                    return endRule.heard(samples.size, said)
                 }
-                while (!cancelled) {
-                    val samples = heard.poll(100, TimeUnit.MILLISECONDS)
-                    if (samples == null) { if (finishing) break else continue }
+                fun consume(samples: FloatArray): Boolean {
                     if (remoteUrl.isNotEmpty() && capturedSamples < maxCaptured) {
                         captured += samples
                         capturedSamples += samples.size
                     }
-                    // a microphone (a headset's most of all) gives exact zeros until it is really running
-                    if (!hearing && samples.any { it != 0f }) {
+                    val m = model
+                    if (m == null) {
+                        loadFailed?.let { error = "Speech recognition couldn't start: $it"; return true }
+                        early += samples
+                        return false
+                    }
+                    val s = stream ?: m.createStream().also { s -> stream = s }
+                    var over = false
+                    if (early.isNotEmpty()) { early.forEach { if (feed(m, s, it)) over = true }; early.clear() }
+                    return feed(m, s, samples) || over
+                }
+                while (!cancelled) {
+                    val samples = heard.poll(100, TimeUnit.MILLISECONDS)
+                    if (samples == null) { if (finishing) break else continue }
+                    if (!hearing) {
+                        if (!routeReady) {
+                            val now = System.currentTimeMillis()
+                            if (now - lastRouteCheck >= ROUTE_POLL_MS) {
+                                lastRouteCheck = now
+                                if (DesktopBluetoothAudio.isInputReady()) {
+                                    routeReady = true
+                                    HeadsetLog.add("mic: bluetooth input running")
+                                } else if (now - startedAt >= DesktopBluetoothAudio.SWITCH_TIMEOUT_MS) {
+                                    routeReady = true
+                                    HeadsetLog.add("mic: bluetooth input timed out, using active mic")
+                                }
+                            }
+                            if (!routeReady) {
+                                gate.resetRoute()
+                                preRoll.clear()
+                                if (finishing) break else continue
+                            }
+                        }
+                        gate.routeActive()
+                        if (!gate.feedFloats(samples)) {
+                            if (preRoll.size >= PRE_ROLL_CHUNKS) preRoll.removeAt(0)
+                            preRoll.add(samples)
+                            if (finishing) break else continue
+                        }
                         hearing = true
                         HeadsetLog.add("mic: hearing")
                         if (mine()) _state.compareAndSet(DictationState.Starting, DictationState.Listening)
+                        var over = false
+                        preRoll.forEach { if (consume(it)) over = true }
+                        preRoll.clear()
+                        if (consume(samples) || over) {
+                            if (error != null) break@work
+                            HeadsetLog.add("mic: endpoint"); break
+                        }
+                        if (finishing) { HeadsetLog.add("mic: finish"); break }
+                        continue
                     }
-                    val m = model
-                    if (m == null) {
-                        loadFailed?.let { error = "Speech recognition couldn't start: $it"; break@work }
-                        early += samples
-                        if (finishing) break else continue
+                    if (consume(samples)) {
+                        if (error != null) break@work
+                        HeadsetLog.add("mic: endpoint"); break
                     }
-                    val s = stream ?: m.createStream().also { s -> stream = s; early.forEach { feed(m, s, it) }; early.clear() }
-                    feed(m, s, samples)
-                    if (m.isEndpoint(s) || finishing) { HeadsetLog.add("mic: ${if (finishing) "finish" else "endpoint"}"); break }
+                    if (finishing) { HeadsetLog.add("mic: finish"); break }
                 }
                 DesktopMic.release(sink)
-                if (cancelled) break@work
+                if (cancelled || !hearing) break@work
                 if (mine()) _state.value = DictationState.Working
                 // stopped before the model was ready: recognize what was heard
                 val m = model ?: load()
@@ -176,7 +219,10 @@ internal class BuiltInDictation(
         thread(name = "reins-dictation", isDaemon = true) { r.go() }
     }
 
-    override fun stop() { synchronized(lock) { run }?.finishing = true }
+    override fun stop() {
+        if (_state.value == DictationState.Starting) { cancel(); return }
+        synchronized(lock) { run }?.finishing = true
+    }
 
     override fun cancel() {
         val r = synchronized(lock) { run.also { run = null } } ?: return
@@ -184,10 +230,14 @@ internal class BuiltInDictation(
         _state.value = DictationState.Idle
     }
 
+    override fun prepare() {
+        if (available && model == null && loadFailed == null) thread(name = "reins-speech-model", isDaemon = true) { load() }
+    }
+
     private companion object {
-        const val NO_SPEECH_S = 6f
-        const val PAUSE_S = 1.6f
         const val LONGEST_S = 120f
+        const val ROUTE_POLL_MS = 150L
+        const val PRE_ROLL_CHUNKS = 6
 
         /** The model's words with its first letter capitalized. */
         fun tidy(text: String): String = text.trim().replaceFirstChar { it.uppercase() }

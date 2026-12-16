@@ -55,7 +55,8 @@ private class AndroidDictation(
     private var asking = false
     private val audio: AudioManager? = context.getSystemService(AudioManager::class.java)
     private var routed = false
-    private var starts = 0   // which start a delayed begin belongs to
+    private var starts = 0   // which start an async link wait belongs to
+    private var cancelLinkWait: (() -> Unit)? = null
     private var firstStage = 0   // the first recognizer that worked, tried first next time
     // other audio paused from the start of each dictation to its end
     private val focus = VoiceFocus.follow(context, state.map { it.active })
@@ -83,22 +84,29 @@ private class AndroidDictation(
         }.onFailure { asking = false; _state.value = DictationState.Error("Couldn't ask for the microphone") }
     }
 
-    // the headset route first where hands-free wants it, and a moment for its link to come up
+    // the headset route first where hands-free wants it, waiting for Android
+    // to confirm the Bluetooth communication link is actually active
     private fun begin(onPartial: (String) -> Unit, onFinal: (String) -> Unit, stage: Int = firstStage) {
         // active at once, so the music pauses before the headset's link goes to call mode
         _state.value = DictationState.Starting
         if (stage >= STAGE_PROMPT) { unroute(); listen(onPartial, onFinal, stage); return }
-        if (!routeToHeadset()) { listen(onPartial, onFinal, stage); return }
+        routeToHeadset()
+        if (!routed) { listen(onPartial, onFinal, stage); return }
         val mine = ++starts
         _state.value = DictationState.Starting
-        main.postDelayed({
-            if (mine != starts || recognizer != null || session != null) return@postDelayed
+        cancelLinkWait?.invoke()
+        cancelLinkWait = HeadsetRoute.awaitLink(context, HEADSET_LINK_TIMEOUT_MS) { connected ->
+            cancelLinkWait = null
+            if (mine != starts || recognizer != null || session != null) return@awaitLink
             when (_state.value) {
-                DictationState.Starting -> listen(onPartial, onFinal, stage)
+                DictationState.Starting -> {
+                    if (!connected) unroute()
+                    listen(onPartial, onFinal, stage)
+                }
                 // stopped before it began: nothing was heard
                 else -> { unroute(); _state.value = DictationState.Idle }
             }
-        }, HEADSET_LINK_MS)
+        }
     }
 
     /** Make a Bluetooth headset's microphone the one used; true when its link was newly set up. */
@@ -283,6 +291,8 @@ private class AndroidDictation(
 
     override fun cancel() = onMain {
         starts++
+        cancelLinkWait?.invoke()
+        cancelLinkWait = null
         session?.cancel()
         session = null
         recognizer?.let { r -> runCatching { r.cancel() } }
@@ -296,8 +306,8 @@ private class AndroidDictation(
     fun shutdown() { cancel(); onMain { focus?.cancel(); HeadsetRoute.drop() } }
 
     private companion object {
-        /** How long a Bluetooth headset's voice link takes to come up before the recognizer starts. */
-        const val HEADSET_LINK_MS = 800L
+        /** Max wait for Android to confirm a Bluetooth headset's communication/SCO link is active. */
+        const val HEADSET_LINK_TIMEOUT_MS = 4_000L
 
         // the recognizers tried in turn
         const val STAGE_BUILT_IN = 0

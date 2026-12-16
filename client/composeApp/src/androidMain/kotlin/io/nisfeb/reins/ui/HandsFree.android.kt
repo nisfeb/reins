@@ -171,6 +171,126 @@ internal object HeadsetRoute {
         return held
     }
 
+    /** Whether the Bluetooth communication device / SCO link is active right now. */
+    fun isLinkActive(context: Context): Boolean {
+        val a = audio ?: context.getSystemService(android.media.AudioManager::class.java).also { audio = it } ?: return false
+        return runCatching {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                a.communicationDevice?.type in MICS
+            } else {
+                @Suppress("DEPRECATION")
+                a.isBluetoothScoOn
+            }
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Wait until Android confirms the Bluetooth headset's communication device
+     * (API 31+) or SCO link (API < 31) is active, or [timeoutMs] elapses.
+     * Calls [onReady] once on the main thread with whether the link came up.
+     * Returns a cancel handle that unregisters any listener immediately.
+     */
+    fun awaitLink(context: Context, timeoutMs: Long, onReady: (connected: Boolean) -> Unit): () -> Unit {
+        val app = context.applicationContext
+        val a = audio ?: app.getSystemService(android.media.AudioManager::class.java).also { audio = it }
+        if (a == null) { onReady(false); return {} }
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+            if (runCatching { a.communicationDevice?.type in MICS }.getOrDefault(false)) {
+                HeadsetLog.add("mic: link already active")
+                onReady(true)
+                return {}
+            }
+            val main = android.os.Handler(android.os.Looper.getMainLooper())
+            var done = false
+            lateinit var listener: android.media.AudioManager.OnCommunicationDeviceChangedListener
+            val timeout = Runnable {
+                if (done) return@Runnable
+                done = true
+                runCatching { a.removeOnCommunicationDeviceChangedListener(listener) }
+                val active = runCatching { a.communicationDevice?.type in MICS }.getOrDefault(false)
+                HeadsetLog.add(if (active) "mic: link active at timeout" else "mic: link timed out")
+                onReady(active)
+            }
+            listener = android.media.AudioManager.OnCommunicationDeviceChangedListener { dev ->
+                if (done || dev?.type !in MICS) return@OnCommunicationDeviceChangedListener
+                done = true
+                main.removeCallbacks(timeout)
+                runCatching { a.removeOnCommunicationDeviceChangedListener(listener) }
+                HeadsetLog.add("mic: link active (${dev?.productName ?: "?"}, type=${dev?.type})")
+                onReady(true)
+            }
+            runCatching { a.addOnCommunicationDeviceChangedListener(app.mainExecutor, listener) }
+                .onFailure { done = true; onReady(false); return {} }
+            // Re-check after registering so a transition right before addListener cannot be missed
+            if (runCatching { a.communicationDevice?.type in MICS }.getOrDefault(false)) {
+                if (!done) {
+                    done = true
+                    runCatching { a.removeOnCommunicationDeviceChangedListener(listener) }
+                    HeadsetLog.add("mic: link active")
+                    onReady(true)
+                }
+                return {}
+            }
+            main.postDelayed(timeout, timeoutMs)
+            return {
+                if (!done) {
+                    done = true
+                    main.removeCallbacks(timeout)
+                    runCatching { a.removeOnCommunicationDeviceChangedListener(listener) }
+                }
+            }
+        } else {
+            val main = android.os.Handler(android.os.Looper.getMainLooper())
+            var done = false
+            lateinit var receiver: android.content.BroadcastReceiver
+            val timeout = Runnable {
+                if (done) return@Runnable
+                done = true
+                runCatching { app.unregisterReceiver(receiver) }
+                @Suppress("DEPRECATION")
+                val active = runCatching { a.isBluetoothScoOn }.getOrDefault(false)
+                HeadsetLog.add(if (active) "mic: SCO active at timeout" else "mic: SCO timed out")
+                onReady(active)
+            }
+            receiver = object : android.content.BroadcastReceiver() {
+                override fun onReceive(c: Context?, intent: Intent?) {
+                    if (done) return
+                    val state = intent?.getIntExtra(android.media.AudioManager.EXTRA_SCO_AUDIO_STATE, -1) ?: return
+                    if (state == android.media.AudioManager.SCO_AUDIO_STATE_CONNECTED) {
+                        done = true
+                        main.removeCallbacks(timeout)
+                        runCatching { app.unregisterReceiver(this) }
+                        HeadsetLog.add("mic: SCO connected")
+                        onReady(true)
+                    } else if (state == android.media.AudioManager.SCO_AUDIO_STATE_ERROR) {
+                        done = true
+                        main.removeCallbacks(timeout)
+                        runCatching { app.unregisterReceiver(this) }
+                        HeadsetLog.add("mic: SCO error")
+                        onReady(false)
+                    }
+                }
+            }
+            val filter = android.content.IntentFilter(android.media.AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED)
+            val sticky = runCatching { app.registerReceiver(receiver, filter) }.getOrNull()
+            if (sticky?.getIntExtra(android.media.AudioManager.EXTRA_SCO_AUDIO_STATE, -1) == android.media.AudioManager.SCO_AUDIO_STATE_CONNECTED) {
+                done = true
+                runCatching { app.unregisterReceiver(receiver) }
+                HeadsetLog.add("mic: SCO already connected")
+                onReady(true)
+                return {}
+            }
+            main.postDelayed(timeout, timeoutMs)
+            return {
+                if (!done) {
+                    done = true
+                    main.removeCallbacks(timeout)
+                    runCatching { app.unregisterReceiver(receiver) }
+                }
+            }
+        }
+    }
+
     /** Let the link go now (main thread). */
     fun drop() {
         if (!held) return

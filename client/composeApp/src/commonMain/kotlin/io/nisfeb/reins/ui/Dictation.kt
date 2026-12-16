@@ -146,3 +146,121 @@ class SpeechEnd(
         fun handsFree(rate: Int) = SpeechEnd(rate, noSpeechS = 8f, pauseS = 2f, longestS = 120f)
     }
 }
+
+/**
+ * Decides when a microphone stream is genuinely delivering live audio rather
+ * than pre-route zeros, a constant DC level, or a transient click during a
+ * Bluetooth profile switch.
+ *
+ * Requires [requiredChunks] consecutive chunks with non-constant samples
+ * (`min != max`) and peak amplitude at least [minPeak] (in 16-bit PCM units,
+ * out of 32768), with at least [settleMs] elapsed since [routeActive]. Any
+ * silent or flat chunk before ready resets the streak.
+ */
+class MicReadyGate(
+    private val requiredChunks: Int = 3,
+    private val minPeak: Int = 2,
+    private val settleMs: Long = 0L,
+    private val clock: () -> Long = { System.currentTimeMillis() },
+) {
+    private var ready = false
+    private var streak = 0
+    private var routeReadyAt = -1L
+
+    /** Whether live audio has been confirmed. */
+    val isReady: Boolean get() = ready
+
+    /** Record when the target input route (e.g. Bluetooth SCO or HFP) became active. */
+    fun routeActive() {
+        if (routeReadyAt < 0L) routeReadyAt = clock()
+    }
+
+    /** Clear any partial progress while waiting for an input route switch. */
+    fun resetRoute() {
+        if (ready) return
+        streak = 0
+        routeReadyAt = -1L
+    }
+
+    /** Feed [n] 16-bit PCM samples; returns true once live audio is confirmed. */
+    fun feedShorts(samples: ShortArray, n: Int): Boolean {
+        if (ready) return true
+        return step(hasLiveShorts(samples, n, minPeak))
+    }
+
+    /** Feed normalized float PCM samples in -1..1; returns true once live audio is confirmed. */
+    fun feedFloats(samples: FloatArray): Boolean {
+        if (ready) return true
+        return step(hasLiveFloats(samples, minPeak / 32768f))
+    }
+
+    /** Feed [len] bytes of 16-bit little-endian mono PCM; returns true once live audio is confirmed. */
+    fun feedPcm16Le(buf: ByteArray, len: Int): Boolean {
+        if (ready) return true
+        return step(hasLivePcm16Le(buf, len, minPeak))
+    }
+
+    private fun step(live: Boolean): Boolean {
+        if (!live) {
+            streak = 0
+            return false
+        }
+        if (routeReadyAt < 0L) routeReadyAt = clock()
+        streak++
+        if (streak >= requiredChunks && clock() - routeReadyAt >= settleMs) {
+            ready = true
+            return true
+        }
+        return false
+    }
+
+    companion object {
+        internal fun hasLiveShorts(samples: ShortArray, n: Int, minPeak: Int): Boolean {
+            val count = minOf(n, samples.size)
+            if (count < 2) return false
+            var min = Int.MAX_VALUE
+            var max = Int.MIN_VALUE
+            var peak = 0
+            for (i in 0 until count) {
+                val v = samples[i].toInt()
+                if (v < min) min = v
+                if (v > max) max = v
+                val a = kotlin.math.abs(v)
+                if (a > peak) peak = a
+            }
+            return min != max && peak >= minPeak
+        }
+
+        internal fun hasLiveFloats(samples: FloatArray, minPeak: Float): Boolean {
+            if (samples.size < 2) return false
+            var min = Float.POSITIVE_INFINITY
+            var max = Float.NEGATIVE_INFINITY
+            var peak = 0f
+            for (v in samples) {
+                if (v < min) min = v
+                if (v > max) max = v
+                val a = kotlin.math.abs(v)
+                if (a > peak) peak = a
+            }
+            return min != max && peak >= minPeak
+        }
+
+        internal fun hasLivePcm16Le(buf: ByteArray, len: Int, minPeak: Int): Boolean {
+            val end = minOf(len, buf.size)
+            if (end < 4) return false
+            var min = Int.MAX_VALUE
+            var max = Int.MIN_VALUE
+            var peak = 0
+            var i = 0
+            while (i + 1 < end) {
+                val v = ((buf[i].toInt() and 0xff) or (buf[i + 1].toInt() shl 8)).toShort().toInt()
+                if (v < min) min = v
+                if (v > max) max = v
+                val a = kotlin.math.abs(v)
+                if (a > peak) peak = a
+                i += 2
+            }
+            return min != max && peak >= minPeak
+        }
+    }
+}

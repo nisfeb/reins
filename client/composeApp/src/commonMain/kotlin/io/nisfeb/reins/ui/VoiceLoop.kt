@@ -54,7 +54,7 @@ interface VoicePrefs {
 }
 
 /** What hands-free is doing, for the screen to show. */
-enum class VoiceDoing { Idle, Speaking, Listening, Waiting }
+enum class VoiceDoing { Idle, Starting, Speaking, Listening, Waiting }
 
 /** Something said that is not a message. */
 enum class VoiceCommand { Send, Cancel, StartOver, Again, Skip, More, Slower, Faster, Sessions, Next, Stop }
@@ -345,12 +345,27 @@ class VoiceLoop(
         delay(HANDS_FREE_LISTEN_DELAY_MS)
         if (withTimeoutOrNull(3_000) { dictation.state.first { !it.active } } == null) return null
         _heard.value = ""
-        _doing.value = VoiceDoing.Listening
+        _doing.value = VoiceDoing.Starting
         val got = CompletableDeferred<String>()
         dictation.start(onPartial = { _heard.value = it }, onFinal = { got.complete(it) })
-        if (withTimeoutOrNull(5_000) { dictation.state.first { it.active } } == null) return null
-        if (withTimeoutOrNull(LISTEN_MAX_MS) { dictation.state.first { !it.active } } == null) { dictation.cancel(); return null }
-        _doing.value = VoiceDoing.Idle
+        // Only advertise Listening once the microphone is genuinely receiving audio
+        // (DictationState.Listening), never during Starting/Bluetooth setup or Working.
+        val mirror = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            dictation.state.collect { st ->
+                _doing.value = when (st) {
+                    DictationState.Starting -> VoiceDoing.Starting
+                    DictationState.Listening -> VoiceDoing.Listening
+                    DictationState.Working, DictationState.Idle, is DictationState.Error -> VoiceDoing.Idle
+                }
+            }
+        }
+        try {
+            if (withTimeoutOrNull(5_000) { dictation.state.first { it.active } } == null) return null
+            if (withTimeoutOrNull(LISTEN_MAX_MS) { dictation.state.first { !it.active } } == null) { dictation.cancel(); return null }
+        } finally {
+            mirror.cancel()
+            _doing.value = VoiceDoing.Idle
+        }
         val words = if (got.isCompleted) got.await().trim() else ""
         HeadsetLog.add("hands-free: heard ${if (words.isEmpty()) "nothing" else "\"$words\""}")
         if (words.isNotEmpty()) lastAsked = clock()

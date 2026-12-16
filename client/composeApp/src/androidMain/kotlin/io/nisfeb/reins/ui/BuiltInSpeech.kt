@@ -116,15 +116,51 @@ internal class BuiltInSpeech(
                 HeadsetLog.add("mic: recording from ${rec.routedDevice?.productName ?: "?"} (${rec.routedDevice?.type})")
                 val reader = thread(name = "reins-mic", isDaemon = true) {
                     val chunk = ShortArray(RATE / 20)
+                    val gate = MicReadyGate(
+                        requiredChunks = if (mic != null) 4 else 3,
+                        minPeak = 2,
+                        settleMs = if (mic != null) BT_SETTLE_MS else 0L,
+                    )
+                    val preRoll = ArrayList<FloatArray>()
+                    val startedAt = System.currentTimeMillis()
                     var heard = false
+                    var routeLogged = false
                     try {
                         while (!cancelled && !finishing && !stopped) {
                             val n = rec.read(chunk, 0, chunk.size)
                             if (n < 0) { micError = "Couldn't record from the microphone"; break }
                             if (n == 0) continue
-                            // a microphone (a headset's most of all) gives silence, exact zeros,
-                            // until it is really running; real sound is never all zero
-                            if (!heard && (0 until n).any { chunk[it] != 0.toShort() }) { heard = true; HeadsetLog.add("mic: hearing"); onHearing() }
+                            if (!heard) {
+                                // When a Bluetooth headset mic was requested, wait until AudioRecord
+                                // is actually routed to a Bluetooth mic (not temporarily reading the
+                                // phone mic while SCO settles), then require sustained varying audio.
+                                val routedType = rec.routedDevice?.type
+                                val routeOk = mic == null || routedType in HeadsetRoute.MICS ||
+                                    System.currentTimeMillis() - startedAt >= ROUTE_FALLBACK_MS
+                                if (!routeOk) {
+                                    gate.resetRoute()
+                                    preRoll.clear()
+                                    continue
+                                }
+                                if (mic != null && !routeLogged) {
+                                    routeLogged = true
+                                    HeadsetLog.add("mic: routed to ${rec.routedDevice?.productName ?: "?"} ($routedType)")
+                                }
+                                gate.routeActive()
+                                val floats = FloatArray(n) { chunk[it] / 32768f }
+                                if (gate.feedShorts(chunk, n)) {
+                                    heard = true
+                                    HeadsetLog.add("mic: hearing")
+                                    onHearing()
+                                    preRoll.forEach { sound.put(it) }
+                                    preRoll.clear()
+                                    sound.put(floats)
+                                } else {
+                                    if (preRoll.size >= PRE_ROLL_CHUNKS) preRoll.removeAt(0)
+                                    preRoll.add(floats)
+                                }
+                                continue
+                            }
                             sound.put(FloatArray(n) { chunk[it] / 32768f })
                         }
                     } catch (e: Exception) {
@@ -211,6 +247,12 @@ internal class BuiltInSpeech(
         const val RATE = 16000
         /** The microphone's own buffer, in seconds of sound. */
         const val MIC_BUFFER_S = 4
+        /** Minimum settle time after Bluetooth routing becomes active before declaring live. */
+        const val BT_SETTLE_MS = 400L
+        /** Safety fallback if AudioRecord never reports a Bluetooth routedDevice. */
+        const val ROUTE_FALLBACK_MS = 3_000L
+        /** Chunks kept while MicReadyGate confirms live audio so the first word is not clipped. */
+        const val PRE_ROLL_CHUNKS = 6
 
         /** The model's words with its first letter capitalized. */
         fun tidy(text: String): String = text.trim().replaceFirstChar { it.uppercase() }
