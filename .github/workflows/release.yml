@@ -82,20 +82,12 @@ jobs:
           distribution: 'temurin'
           java-version: '25'
 
-      # Likely dead: this was for core-ktx 1.19 / lifecycle 2.11, which
-      # needed compileSdk 37. libs.versions.toml now pins core-ktx 1.13.1
-      # and lifecycle 2.8.6, and both Android modules use compileSdk 35
-      # (test.yml installs platforms;android-35). Kept until a release run
-      # confirms the runner's preinstalled platforms are enough; switch it
-      # to android-35 or drop it then. It tries the plain id first, then
-      # the minor-versioned id (platforms;android-37.x).
-      - name: Install Android SDK 37
+      - name: Install Android SDK 35
         if: steps.chk.outputs.have_keystore == 'true'
         run: |
           SDKMGR="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKMGR" --licenses >/dev/null 2>&1 || true
-          "$SDKMGR" "platforms;android-37" 2>/dev/null \
-            || "$SDKMGR" "platforms;android-37.0"
+          "$SDKMGR" "platforms;android-35"
 
       - name: Decode keystore
         if: steps.chk.outputs.have_keystore == 'true'
