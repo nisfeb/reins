@@ -51,13 +51,15 @@ data class FleetPlan(val machines: List<MachinePlan>, val shipNote: String)
  * The plan for updating the fleet's harnesses: every host [info] lists, by
  * name, with what each runs now and how many sessions an update would
  * end. Our own ship is not in it: its desk is deployed by hand after a
- * rehearsal, as [FleetPlan.shipNote] says.
+ * rehearsal, as [FleetPlan.shipNote] says. Nor is a watcher: it runs the
+ * probe, not a harness, and its desk refuses an update-harness session.
  */
 fun fleetPlan(our: String, info: DeviceInfo, summaries: List<SessionSummary>, live: Map<Sid, String>,
               liveTurns: Map<Sid, TurnState?> = emptyMap()): FleetPlan {
-    val shas = info.devices.mapNotNull { it.harnessVersion?.sha }
+    val hosts = info.devices.filterNot { it.isWatcher }
+    val shas = hosts.mapNotNull { it.harnessVersion?.sha }
     val usual = shas.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
-    val machines = info.devices.filter { it.ship != our }.sortedBy { it.ship }.map { d ->
+    val machines = hosts.filter { it.ship != our }.sortedBy { it.ship }.map { d ->
         val sha = d.harnessVersion?.sha
         MachinePlan(
             ship = d.ship, online = d.online, sha = sha, version = d.harnessVersion?.version, protocol = d.protocol,

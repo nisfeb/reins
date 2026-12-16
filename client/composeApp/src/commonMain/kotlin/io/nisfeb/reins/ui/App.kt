@@ -343,10 +343,12 @@ private fun LoggedIn(
     var fleetPlanned by remember { mutableStateOf<io.nisfeb.reins.reins.FleetPlan?>(null) }
     val inventoryByShip by store.inventoryByShip.collectAsState()
     // a machine's harness notes: its checkout ahead of the code it runs, or
-    // its release behind the newest known (a newer one found, else ours)
+    // its release behind the newest known (a newer one found, else ours).
+    // a watcher's probe version is not a harness release, so it is not compared
     fun harnessNotesFor(ship: String): List<String> = io.nisfeb.reins.reins.harnessNotes(
         inventoryByShip[ship],
-        if (ship == ourPatp) deviceInfo?.selfHarness else deviceInfo?.devices?.firstOrNull { it.ship == ship }?.harnessVersion,
+        if (ship == ourPatp) deviceInfo?.selfHarness
+        else deviceInfo?.devices?.firstOrNull { it.ship == ship }?.takeUnless { it.isWatcher }?.harnessVersion,
         appUpdate?.tag ?: CLIENT_VERSION,
     )
     val sessions by store.sessions.collectAsState()

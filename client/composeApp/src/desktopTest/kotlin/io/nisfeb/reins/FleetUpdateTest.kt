@@ -8,6 +8,7 @@ import io.nisfeb.reins.reins.SessionSummary
 import io.nisfeb.reins.reins.Sid
 import io.nisfeb.reins.reins.StepState
 import io.nisfeb.reins.reins.UpdateMode
+import io.nisfeb.reins.reins.canUpdateHarness
 import io.nisfeb.reins.reins.fleetPlan
 import io.nisfeb.reins.reins.fleetSummary
 import io.nisfeb.reins.reins.restartTarget
@@ -28,6 +29,8 @@ class FleetUpdateTest {
             Device("~dux", online = true, harness = "up", protocol = 9, harnessVersion = hv("aaa111")),
             Device("~bus", online = true, harness = "up", protocol = 8, harnessVersion = hv("bbb222")),
             Device("~old", online = true, harness = "up", protocol = 9, harnessVersion = null),
+            // a watcher's probe reports a version but runs no harness: never in the plan
+            Device("~wat", online = true, harness = "up", protocol = 9, harnessVersion = hv("watcher"), role = "watcher"),
             Device("~off", online = false, harness = "down", protocol = 9, harnessVersion = hv("aaa111")),
         ),
         protocol = 9, selfHarness = hv("aaa111"),
@@ -50,6 +53,8 @@ class FleetUpdateTest {
         assertEquals(false, plan.machines.first { it.ship == "~fus" }.shaDiffers)
         assertEquals(2, plan.machines.first { it.ship == "~dux" }.running)
         assertEquals("ship desk: deploy from foundation", plan.shipNote)
+        assertEquals(false, canUpdateHarness("~wat", "~ricsul", info), "the desk refuses update-harness on a watcher")
+        assertEquals(true, canUpdateHarness("~fus", "~ricsul", info))
     }
 
     @Test

@@ -38,11 +38,11 @@ private fun harnessWarning(ship: String, h: HarnessVersion): String? =
     if (h.protocol == CLIENT_PROTOCOL) null
     else "$ship: harness ${h.version} (${h.sha}) expects protocol ${h.protocol}, client $CLIENT_PROTOCOL — update needed"
 
-/** Whether [ship]'s harness can update itself: it reports a version (v0.2.0 on). */
+/** Whether [ship]'s harness can update itself: it reports a version (v0.2.0 on) and is not a watcher. */
 fun canUpdateHarness(ship: String, our: String, info: DeviceInfo?): Boolean = when {
     info == null -> false
     ship == our -> info.selfHarness != null
-    else -> info.devices.firstOrNull { it.ship == ship }?.harnessVersion != null
+    else -> info.devices.firstOrNull { it.ship == ship }?.let { !it.isWatcher && it.harnessVersion != null } == true
 }
 
 /** The commit a harness runs and the one its checkout is at now (short shas). */
