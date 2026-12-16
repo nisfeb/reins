@@ -3458,4 +3458,68 @@
           ['muteUntil' ?~(cm-until ~ (numb:enjs:format (da-unix u.cm-until)))]
       ==
   ==
+::  +skip-clear-agent: agents whose cleared sessions are operational
+::  helpers or shells, not coding work to snapshot for external readers
+::
+++  skip-clear-agent
+  |=  a=@ta
+  ^-  ?
+  |((helper-agent a) (runs-held a))
+::  +cleared-turns: extract up to 16 newest user/assistant text turns
+::  from a session log (newest first), clipped to 1000 chars each,
+::  returned ascending by seq. tool outputs and images are skipped
+::
+++  cleared-turns
+  |=  log=(list [seq=@ud =event:reins])
+  ^-  (list cleared-turn:reins)
+  =/  acc=(list cleared-turn:reins)  ~
+  =/  seen=@ud  0
+  =/  kept=@ud  0
+  |-
+  ?~  log  acc
+  ?:  |((gte seen 500) (gte kept 16))  acc
+  =/  e=event:reins  event.i.log
+  =/  got=(unit [role=?(%user %assistant) text=@t])
+    ?.  ?=(%output -.e)  ~
+    =/  j  (de:json:html content.e)
+    ?.  ?=([~ %o *] j)  ~
+    =/  u  (so-at p.u.j 'user')
+    ?:  &(?=(^ u) !=('' u.u))  `[%user (cut-chars u.u 1.000)]
+    =/  t  (so-at p.u.j 'text')
+    ?:  &(?=(^ t) !=('' u.t))  `[%assistant (cut-chars u.t 1.000)]
+    ~
+  ?~  got  $(log t.log, seen +(seen))
+  $(log t.log, seen +(seen), kept +(kept), acc [[seq.i.log role.u.got text.u.got] acc])
+::  +en-cleared: JSON array of cleared-session snapshots for /x/cleared
+::
+++  en-cleared
+  |=  cs=(list cleared-sess:reins)
+  ^-  json
+  :-  %a
+  %+  turn  cs
+  |=  c=cleared-sess:reins
+  %-  pairs:enjs:format
+  :~  ['sid' (en-sid sid.c)]
+      ['host' s+(scot %p host.c)]
+      ['agentId' s+`@t`agent-id.c]
+      ['cwd' s+cwd.c]
+      ['status' s+`@t`status.c]
+      ['project' s+project.c]
+      ['title' s+title.c]
+      ['opts' s+opts.c]
+      ['created' (numb:enjs:format (da-unix created.c))]
+      ['active' (numb:enjs:format (da-unix active.c))]
+      ['cleared' (numb:enjs:format (da-unix cleared.c))]
+      ['events' (numb:enjs:format events.c)]
+      ['git' ?~(git.c ~ (en-git-state u.git.c))]
+      :-  'turns'
+      :-  %a
+      %+  turn  turns.c
+      |=  t=cleared-turn:reins
+      %-  pairs:enjs:format
+      :~  ['seq' (numb:enjs:format seq.t)]
+          ['role' s+`@t`role.t]
+          ['text' s+text.t]
+      ==
+  ==
 --

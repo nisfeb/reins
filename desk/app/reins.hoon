@@ -7,7 +7,7 @@
 /-  reins
 /+  lib=reins, default-agent, dbug
 |%
-+$  versioned-state  $%(state-0 state-1 state-2 state-3 state-4 state-5 state-6 state-7 state-8 state-9 state-10 state-11 state-12 state-13 state-14 state-15 state-16 state-17 state-18 state-19 state-20 state-21 state-22 state-23)
++$  versioned-state  $%(state-0 state-1 state-2 state-3 state-4 state-5 state-6 state-7 state-8 state-9 state-10 state-11 state-12 state-13 state-14 state-15 state-16 state-17 state-18 state-19 state-20 state-21 state-22 state-23 state-24)
 +$  state-0
   $:  %0
       allow=(set ship)
@@ -799,6 +799,58 @@
       own=host-report:reins
       reports=(map ship host-report:reins)
   ==
+::  state-24: bounded snapshots of forgotten sessions we controlled
+::  (/x/cleared), so external readers (orrery) never miss cleared work
++$  state-24
+  $:  %24
+      cleared=(list cleared-sess:reins)
+      watch-hosts=(map ship watch-host:reins)
+      watch-timer=(unit @da)
+      watch-grace=(unit @da)
+      seen=(map sid:reins @ud)
+      owners=(set ship)
+      peers=(map ship owner-view:reins)
+      accept=(unit [from=ship until=@da])
+      connections=(map @uv connection:reins)
+      cx=conn-side:reins
+      books=(map @uv sched-book:reins)
+      dev-states=(map ship device-state:reins)
+      labels=(map sid:reins @t)
+      titled=(set sid:reins)
+      stamps=(map sid:reins (map @ud @da))
+      skew=(map sid:reins @ud)
+      requests=(map @uv request:reins)
+      schedules=(map @uv schedule:reins)
+      sched-timer=(unit @da)
+      spend=(map sid:reins sess-spend:reins)
+      history=(map ship (list sample:reins))
+      results=(map task-id:reins task-result:reins)
+      queues=(map sid:reins (list queued:reins))
+      delivering=(map sid:reins [=queued:reins acked=? worked=? lost=?])
+      injecting=(map sid:reins (list queued:reins))
+      turns=(map sid:reins [mark=?(%working %idle %unknown) at=@da])
+      designated-by=(unit ship)
+      moves=(map task-id:reins task-move:reins)
+      task-notes=(list [at=@da id=(unit task-id:reins) note=@t])
+      outbox=(map ship (list @ta))
+      waiting=(unit [host=ship dos=(list task-do:reins)])
+      versions=(map ship version-info:reins)
+      health=(map ship health:reins)
+      meta=(map sid:reins sess-meta:reins)
+      allow=(set ship)
+      harness=?(%up %down)
+      inventory=(list agent-desc:reins)
+      hosted=(map sid:reins session:reins)
+      devices=(map ship device:reins)
+      mirrored=(map sid:reins session:reins)
+      pending=(map @uv [=ship sid=(unit sid:reins) deadline=@da])
+      task-host=(unit ship)
+      tick=(unit @dr)
+      tasks=(map task-id:reins task:reins)
+      tick-timer=(unit @da)
+      own=host-report:reins
+      reports=(map ship host-report:reins)
+  ==
 +$  card  card:agent:gall
 --
 %-  agent:dbug
@@ -820,7 +872,7 @@
 ::  from a harness %report of kind login. transient: it holds no token and
 ::  need not survive a reload (a fresh /login re-reports). /x/logins reads it.
 =|  logins=(map ship (map @t login-result:reins))
-=|  state-23
+=|  state-24
 =*  state  -
 ^-  agent:gall
 =<
@@ -1168,6 +1220,20 @@
         (turn-mark:hc sid.s)
       ==
     (~(get by seen) sid.s)
+  ::
+  ::  bounded snapshots of sessions we controlled and forgot (state-24),
+  ::  newest first, for external readers such as orrery
+      [%x %cleared ~]
+    ``json+!>((en-cleared:lib prune-cleared:hc))
+  ::
+  ::  cleared sessions with cleared >= since (unix seconds)
+      [%x %cleared since=@ ~]
+    =/  sn  (de-seq:lib since.pole)
+    ?~  sn  [~ ~]
+    =/  cs=(list cleared-sess:reins)
+      %+  skim  prune-cleared:hc
+      |=(c=cleared-sess:reins (gte (da-unix:lib cleared.c) u.sn))
+    ``json+!>((en-cleared:lib cs))
   ::
       [%x %queue ~]
     ::  every session's queued messages, oldest first
@@ -2476,8 +2542,13 @@
   |=  old=versioned-state
   ^-  (quip card _state)
   =/  spin=(list card)  [%pass /lick %arvo %l %spin /'reins.sock']~
-  =/  was-9=?  ?=(?(%9 %10 %11 %12 %13 %14 %15 %16 %17 %18 %19 %20 %21 %22 %23) -.old)
+  =/  was-9=?  ?=(?(%9 %10 %11 %12 %13 %14 %15 %16 %17 %18 %19 %20 %21 %22 %23 %24) -.old)
   =.  state
+    ?:  ?=(%24 -.old)  old
+    ::  state-24 adds cleared-session snapshots, none on migrate
+    :+  %24  ~
+    =<  +
+    ^-  state-23
     ?:  ?=(%23 -.old)  old
     ::  state-23 adds fleet watchdog hosts, timer and startup grace
     :^  %23  ~  ~
@@ -2606,7 +2677,7 @@
   ::  waiting for a hello, and a device whose kick fell in a reload is back
   =/  known  ~(tap in ~(key by devices))
   ::  state 18 is new: every device we watch is active
-  =?  dev-states  !?=(?(%18 %19 %20 %21 %22 %23) -.old)
+  =?  dev-states  !?=(?(%18 %19 %20 %21 %22 %23 %24) -.old)
     (~(run by devices) |=(* `device-state:reins`%active))
   ::  state 9 is new: each session's turn mark, read from its log once
   =?  turns  !was-9
@@ -2622,7 +2693,7 @@
     `[sid.ses [%idle `@da`0]]
   ::  state 17 is new: a session renamed by hand before labels came keeps
   ::  its name (+hand-named), so the first label does not take it
-  =?  titled  !?=(?(%17 %18 %19 %20 %21 %22 %23) -.old)
+  =?  titled  !?=(?(%17 %18 %19 %20 %21 %22 %23 %24) -.old)
     %-  ~(gas in *(set sid:reins))
     %+  murn  (weld ~(val by hosted) ~(val by mirrored))
     |=  ses=session:reins
@@ -2633,7 +2704,7 @@
     `sid.ses
   ::  state 15 is new: each mirror's skew, from its log (+old-skew), and
   ::  before the rewatches below, which ask the host from it
-  =?  skew  !?=(?(%15 %16 %17 %18 %19 %20 %21 %22 %23) -.old)
+  =?  skew  !?=(?(%15 %16 %17 %18 %19 %20 %21 %22 %23 %24) -.old)
     %-  ~(gas by *(map sid:reins @ud))
     %+  murn  ~(val by mirrored)
     |=  ses=session:reins
@@ -2642,7 +2713,7 @@
     ?:(=(0 n) ~ `[sid.ses n])
   =/  rewatch=(list card)
     ;:  weld
-      ?:(?=(?(%3 %4 %5 %6 %7 %8 %9 %10 %11 %12 %13 %14 %15 %16 %17 %18 %19 %20 %21 %22 %23) -.old) ~ (turn known watch-report))
+      ?:(?=(?(%3 %4 %5 %6 %7 %8 %9 %10 %11 %12 %13 %14 %15 %16 %17 %18 %19 %20 %21 %22 %23 %24) -.old) ~ (turn known watch-report))
       ^-  (list card)
       (zing (turn known |=(w=ship (watch-missing w ~[%inv %hel %ver]))))
       ::  a mirror cut off by a kick may still run on its host: watch again,
@@ -2665,7 +2736,7 @@
   ::  and always grant a short grace period on reload so a controller restart
   ::  never false-pages for silent hosts before their next heartbeat lands
   =.  watch-grace  `(add now.bowl ~m3)
-  =?  watch-hosts  !?=(%23 -.old)
+  =?  watch-hosts  !?=(?(%23 %24) -.old)
     %-  ~(gas by *(map ship watch-host:reins))
     %+  murn  ~(tap by devices)
     |=  [s=ship *]
@@ -2863,7 +2934,7 @@
       (lth at u.cut)
     =|  cards=(list card)
     |-
-    ?~  old  [cards state]
+    ?~  old  [cards state(cleared prune-cleared)]
     =^  caz  state  (forget-do host.i.old sid.i.old)
     $(old t.old, cards (weld cards caz))
   ::
@@ -3074,14 +3145,63 @@
 ::  status: this lets a controller clear an unreachable remote session
 ::  whose host may never come back. the host still keeps its own copy.
 ::
+++  max-cleared  50
+++  cleared-ttl  ~d7
+++  prune-cleared
+  ^-  (list cleared-sess:reins)
+  %+  scag  max-cleared
+  %+  skim  cleared
+  |=  c=cleared-sess:reins
+  !(gth now.bowl (add cleared.c cleared-ttl))
+::  +record-cleared: snapshot a session we controlled before +forget
+::  drops it; skips helpers, shells, and sessions with no text turns
+::
+++  record-cleared
+  |=  ses=session:reins
+  ^+  cleared
+  ?.  =(controller.sid.ses our.bowl)  cleared
+  ?:  (skip-clear-agent:lib agent-id.ses)  cleared
+  =/  turns=(list cleared-turn:reins)  (cleared-turns:lib log.ses)
+  ?~  turns  cleared
+  =/  m=sess-meta:reins
+    (fall (~(get by meta) sid.ses) [*@t *@t *@t *@t created.ses *@t])
+  =/  cs=cleared-sess:reins
+    :*  sid.ses
+        host.ses
+        agent-id.ses
+        cwd.ses
+        status.ses
+        project.m
+        title.m
+        opts.m
+        created.ses
+        (max created.ses active.m)
+        now.bowl
+        next-seq.ses
+        (~(get by git-state) sid.ses)
+        turns
+    ==
+  =/  rest=(list cleared-sess:reins)
+    (skim cleared |=(c=cleared-sess:reins !=(sid.c sid.ses)))
+  %+  scag  max-cleared
+  %+  skim  `(list cleared-sess:reins)`[cs rest]
+  |=  c=cleared-sess:reins
+  !(gth now.bowl (add cleared.c cleared-ttl))
+::
 ++  forget
   |=  s=sid:reins
+  ^-  (quip card _state)
+  (forget-as s &)
+::
+++  forget-as
+  |=  [s=sid:reins keep=?]
   ^-  (quip card _state)
   =/  h  (~(get by hosted) s)
   =/  mi  (~(get by mirrored) s)
   =/  ses  ?^(h h mi)
   ?~  ses  ~|(%no-such-session !!)
   ?:  &(?=(^ h) !(finished status.u.ses))  ~|(%session-live !!)
+  =?  cleared  keep  (record-cleared u.ses)
   =/  leave=(list card)
     ?~  mi  ~
     [%pass [%sess (scot %p controller.s) (scot %uv key.s) ~] %agent [host.u.mi %reins] %leave ~]~
@@ -3168,10 +3288,15 @@
 ++  forget-do
   |=  [host=ship s=sid:reins]
   ^-  (quip card _state)
+  (forget-do-as host s &)
+::
+++  forget-do-as
+  |=  [host=ship s=sid:reins keep=?]
+  ^-  (quip card _state)
   ?.  |(=(controller.s our.bowl) (~(has by mirrored) s))
     ~|(%not-our-session !!)
   =/  mi  (~(get by mirrored) s)
-  =^  cards  state  (forget s)
+  =^  cards  state  (forget-as s keep)
   ?~  mi  [cards state]
   ?:  =(host.u.mi our.bowl)  [cards state]
   =/  end=(list card)
@@ -5154,7 +5279,7 @@
     |=  bk=sched-book:reins
     bk(ending (~(del in ending.bk) s))
   ?~  (session-of s)  `state
-  =/  r  (mule |.((forget-do our.bowl s)))
+  =/  r  (mule |.((forget-do-as our.bowl s |)))
   ?:  ?=(%| -.r)
     ((slog 'reins: a quiet run\'s session could not be cleared' ~) `state)
   p.r

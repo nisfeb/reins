@@ -740,8 +740,59 @@
       own=host-report:sur
       reports=(map ship host-report:sur)
   ==
+::  state-24-replica: state-24 adds cleared-session snapshots
++$  state-24-replica
+  $:  %24
+      cleared=(list cleared-sess:sur)
+      watch-hosts=(map ship watch-host:sur)
+      watch-timer=(unit @da)
+      watch-grace=(unit @da)
+      seen=(map sid:sur @ud)
+      owners=(set ship)
+      peers=(map ship owner-view:sur)
+      accept=(unit [from=ship until=@da])
+      connections=(map @uv connection:sur)
+      cx=conn-side:sur
+      books=(map @uv sched-book:sur)
+      dev-states=(map ship device-state:sur)
+      labels=(map sid:sur @t)
+      titled=(set sid:sur)
+      stamps=(map sid:sur (map @ud @da))
+      skew=(map sid:sur @ud)
+      requests=(map @uv request:sur)
+      schedules=(map @uv schedule:sur)
+      sched-timer=(unit @da)
+      spend=(map sid:sur sess-spend:sur)
+      history=(map ship (list sample:sur))
+      results=(map task-id:sur task-result:sur)
+      queues=(map sid:sur (list queued:sur))
+      delivering=(map sid:sur [=queued:sur acked=? worked=? lost=?])
+      injecting=(map sid:sur (list queued:sur))
+      turns=(map sid:sur [mark=?(%working %idle %unknown) at=@da])
+      designated-by=(unit ship)
+      moves=(map task-id:sur task-move:sur)
+      task-notes=(list [at=@da id=(unit task-id:sur) note=@t])
+      outbox=(map ship (list @ta))
+      waiting=(unit [host=ship dos=(list task-do:sur)])
+      versions=(map ship version-info:sur)
+      health=(map ship health:sur)
+      meta=(map sid:sur sess-meta:sur)
+      allow=(set ship)
+      harness=?(%up %down)
+      inventory=(list agent-desc:sur)
+      hosted=(map sid:sur session:sur)
+      devices=(map ship device:sur)
+      mirrored=(map sid:sur session:sur)
+      pending=(map @uv [ship=ship sid=(unit sid:sur) deadline=@da])
+      task-host=(unit ship)
+      tick=(unit @dr)
+      tasks=(map task-id:sur task:sur)
+      tick-timer=(unit @da)
+      own=host-report:sur
+      reports=(map ship host-report:sur)
+  ==
 ::  the agent's current state
-+$  state-now  state-23-replica
++$  state-now  state-24-replica
 ::  state-3-replica: state-3 as it was stored, with the old project shape.
 +$  state-3-replica
   $:  %3
@@ -1721,7 +1772,7 @@
   ;<  ~  bind:m  (ex-equal !>(devices.st16) !>(devices.st))
   ;<  ~  bind:m  (ex-equal !>(`(unit session:sur)``ses) !>((~(get by hosted.st) s-sid)))
   ;<  ~  bind:m  (ex-equal !>(`(map sid:sur @ud)`(my ~[[s-sid 1]])) !>(skew.st))
-  ;<  ~  bind:m  (ex-equal !>(`*`+.st16) !>(`*`+>+>+>+>+>+>+>.st))
+  ;<  ~  bind:m  (ex-equal !>(`*`+.st16) !>(`*`+>+>+>+>+>+>+>+.st))
   ::  and /x/devices says so
   ;<  res=(unit (unit cage))  bind:m  (get-peek /x/devices)
   ?>  ?=([~ ~ %json *] res)
@@ -1960,7 +2011,7 @@
   ;<  *         bind:m  (do-poke %reins-do !>(`do:sur`[~zod %send-turn s2 'write the docs' ~]))
   ;<  sav=vase  bind:m  get-save
   ::  as a state-16 had it: no labels, no record of who was renamed
-  =/  st16=state-16-replica  [%16 +>+>+>+>+>+>+>:(saved sav)]
+  =/  st16=state-16-replica  [%16 +>+>+>+>+>+>+>+:(saved sav)]
   ;<  *         bind:m  (do-load reins-agent `!>(st16))
   ;<  sav=vase  bind:m  get-save
   =/  st  (saved sav)
@@ -6770,7 +6821,7 @@
   ::  state-20's connections and their events, state-19's books,
   ::  state-18's machine states and state-17's labels and hand-renamed
   ::  sessions, which no older frozen state has, are left off
-  [%16 +>+>+>+>+>+>+>:st(tick-timer tick-timer.t, sched-timer sched-timer.t)]
+  [%16 +>+>+>+>+>+>+>+:st(tick-timer tick-timer.t, sched-timer sched-timer.t)]
 ::  the frozen state-16, loaded, is kept whole; its devices are all
 ::  active, and the one session whose title is not its first user turn
 ::  counts as renamed by hand
@@ -6806,7 +6857,7 @@
   =/  st  (saved sav)
   ::  it gains no books: its schedules are not quiet and have no runs
   ;<  ~  bind:m  (ex-equal !>(0) !>(~(wyt by books.st)))
-  (ex-equal !>(`*`old) !>(`*`[%18 +>+>+>+>+>+:st(tick-timer tick-timer.t, sched-timer sched-timer.t)]))
+  (ex-equal !>(`*`old) !>(`*`[%18 +>+>+>+>+>+>:st(tick-timer tick-timer.t, sched-timer sched-timer.t)]))
 ::  the frozen state-15 gains no stamps, the rest kept whole
 ++  test-frozen-load-15-keeps-everything
   %-  eval-mare
@@ -8282,7 +8333,7 @@
   =.  labels.st  (my ~[[s-sid 'mine']])
   =.  designated-by.st  `~nec
   =.  harness.st  %up
-  =/  old  [%20 +>+>+>+>.st]
+  =/  old  [%20 +>+>+>+>+.st]
   %-  eval-mare
   =/  m  (mare ,~)
   ;<  *         bind:m  (do-init %reins reins-agent)
@@ -8293,7 +8344,7 @@
   ;<  ~  bind:m  (ex-equal !>(*(map ship owner-view:sur)) !>(peers.got))
   ;<  ~  bind:m  (ex-equal !>(*(unit [from=ship until=@da])) !>(accept.got))
   ;<  ~  bind:m  (ex-equal !>(allow.st) !>(allow.got))
-  ;<  ~  bind:m  (ex-equal !>(`*`old) !>(`*`[%20 +>+>+>+>:got(tick-timer tick-timer.old, sched-timer sched-timer.old)]))
+  ;<  ~  bind:m  (ex-equal !>(`*`old) !>(`*`[%20 +>+>+>+>+:got(tick-timer tick-timer.old, sched-timer sched-timer.old)]))
   ::  and the old rule holds: two allowed ships, nobody owns
   ;<  ~  bind:m  (login-refused ~nec)
   ;<  *  bind:m  (do-poke %noun !>([%disallow ~bud]))
@@ -9358,7 +9409,7 @@
   =/  st=state-now  (hosting ~[s-sid])
   =.  owners.st  (sy ~[~nec])
   =.  labels.st  (my ~[[s-sid 'mine']])
-  =/  old  [%21 +>+>+.st]
+  =/  old  [%21 +>+>+>.st]
   %-  eval-mare
   =/  m  (mare ,~)
   ;<  *         bind:m  (do-init %reins reins-agent)
@@ -9366,7 +9417,7 @@
   ;<  sav=vase  bind:m  get-save
   =/  got  (saved sav)
   ;<  ~  bind:m  (ex-equal !>(*(map sid:sur @ud)) !>(seen.got))
-  (ex-equal !>(`*`old) !>(`*`[%21 +>+>+:got(tick-timer tick-timer.old, sched-timer sched-timer.old)]))
+  (ex-equal !>(`*`old) !>(`*`[%21 +>+>+>:got(tick-timer tick-timer.old, sched-timer sched-timer.old)]))
 ::  a session read on one device is read on all: the ship keeps the
 ::  newest mark, and /x/sessions says it
 ++  test-seen-keeps-the-newest-mark
@@ -9462,7 +9513,7 @@
   =/  st=state-now  *state-now
   =.  devices.st  (my ~[[~nec [& %up]]])
   =.  health.st   (my ~[[~nec [100 10 500 1.000 50 60 'active' ~2026.12.16..12.00.00]]])
-  =/  old  [%22 +>+>.st]
+  =/  old  [%22 +>+>+.st]
   %-  eval-mare
   =/  m  (mare ,~)
   ;<  *         bind:m  (do-init %reins reins-agent)
@@ -9602,4 +9653,152 @@
   ;<  ~  bind:m  (ex-equal !>(`(unit json)``s+'watcher') !>((~(get by p.i.p.ds) 'role')))
   ::  %start-session on a watcher host is refused
   (ex-fail (do-poke %reins-do !>(`do:sur`[~nec %start-session [~zod 0v7] ~.claude '/srv/app' '{}'])))
+::  forgetting a finished session we controlled snapshots its metadata,
+::  git state and recent turns into /x/cleared and /x/cleared/<since>
+++  test-cleared-snapshot-on-forget
+  =/  t0=@da  ~2026.12.16..12.00.00
+  =/  t1=@da  (add t0 ~m10)
+  =/  s=sid:sur  [~zod 0va1]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m  (set-now t0)
+  ;<  *  bind:m
+    (do-poke %reins-do !>(`do:sur`[~zod %start-session s ~.claude '/srv/reins' '{"project":"reins"}']))
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s '{"user":"fix watchdog bug"}')])
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s '{"text":"patched debounce logic"}')])
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (git-status-env s ['fix-wd' 1 0 2 1])])
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (status-env s 'done' '')])
+  ;<  *  bind:m  (set-now t1)
+  ;<  *  bind:m  (do-poke %reins-do !>(`do:sur`[~zod %forget-session s]))
+  ;<  r1=(unit (unit cage))  bind:m  (get-peek /x/cleared)
+  ?>  ?=([~ ~ %json *] r1)
+  =/  j1  !<(json q.u.u.r1)
+  ?>  ?=([%a [%o *] ~] j1)
+  =/  m1  p.i.p.j1
+  =/  g1  (~(got by m1) 'git')
+  ?>  ?=([%o *] g1)
+  =/  ts1  (~(got by m1) 'turns')
+  ?>  ?=([%a [%o *] [%o *] ~] ts1)
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``s+'reins') !>((~(get by m1) 'project')))
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``s+'fix watchdog bug') !>((~(get by m1) 'title')))
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``s+'fix-wd') !>((~(get by p.g1) 'branch')))
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``s+'user') !>((~(get by p.i.p.ts1) 'role')))
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``s+'assistant') !>((~(get by p.i.t.p.ts1) 'role')))
+  ::  /x/cleared/<since> filters by cleared unix seconds
+  =/  u1=@ud  (da-unix:lib t1)
+  =/  ok-path=path  /x/cleared/(scot %ud u1)
+  =/  hi-path=path  /x/cleared/(scot %ud +(u1))
+  ;<  r2=(unit (unit cage))  bind:m  (get-peek ok-path)
+  ?>  ?=([~ ~ %json *] r2)
+  =/  j2  !<(json q.u.u.r2)
+  ?>  ?=([%a *] j2)
+  ;<  ~  bind:m  (ex-equal !>(1) !>((lent p.j2)))
+  ;<  r3=(unit (unit cage))  bind:m  (get-peek hi-path)
+  ?>  ?=([~ ~ %json *] r3)
+  =/  j3  !<(json q.u.u.r3)
+  ;<  ~  bind:m  (ex-equal !>(`json`a+~) !>(j3))
+  ::  bad since returns [~ ~]
+  ;<  r4=(unit (unit cage))  bind:m  (get-peek /x/cleared/notanumber)
+  (ex-equal !>(`(unit (unit cage))`[~ ~]) !>(r4))
+::  shells, empty-log sessions, foreign-controlled sessions, and quiet
+::  scheduled clears are not recorded in cleared
+++  test-cleared-skips-nonwork-and-prunes-old
+  =/  t0=@da  ~2026.12.16..12.00.00
+  =/  s-shell=sid:sur  [~zod 0va2]
+  =/  s-empty=sid:sur  [~zod 0va3]
+  =/  s-real=sid:sur   [~zod 0va4]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m  (set-now t0)
+  ::  shell session with output: skipped
+  ;<  *  bind:m  (do-poke %reins-do !>(`do:sur`[~zod %start-session s-shell %shell '/srv/reins' '{}']))
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-shell '{"user":"ls"}')])
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (status-env s-shell 'done' '')])
+  ;<  *  bind:m  (do-poke %reins-do !>(`do:sur`[~zod %forget-session s-shell]))
+  ::  coding session with no text turns: skipped
+  ;<  *  bind:m  (do-poke %reins-do !>(`do:sur`[~zod %start-session s-empty ~.claude '/srv/reins' '{}']))
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (status-env s-empty 'done' '')])
+  ;<  *  bind:m  (do-poke %reins-do !>(`do:sur`[~zod %forget-session s-empty]))
+  ;<  r0=(unit (unit cage))  bind:m  (get-peek /x/cleared)
+  ?>  ?=([~ ~ %json *] r0)
+  ;<  ~  bind:m  (ex-equal !>(`json`a+~) !>(!<(json q.u.u.r0)))
+  ::  real session recorded, then expires after 7 days
+  ;<  *  bind:m  (do-poke %reins-do !>(`do:sur`[~zod %start-session s-real ~.claude '/srv/reins' '{"project":"reins"}']))
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-real '{"user":"build feature"}')])
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (status-env s-real 'done' '')])
+  ;<  *  bind:m  (do-poke %reins-do !>(`do:sur`[~zod %forget-session s-real]))
+  ;<  r1=(unit (unit cage))  bind:m  (get-peek /x/cleared)
+  ?>  ?=([~ ~ %json *] r1)
+  =/  j1  !<(json q.u.u.r1)
+  ?>  ?=([%a *] j1)
+  ;<  ~  bind:m  (ex-equal !>(1) !>((lent p.j1)))
+  ::  8 days later: pruned from /x/cleared and removed from state on %forget-finished
+  ;<  *  bind:m  (set-now (add t0 ~d8))
+  ;<  r2=(unit (unit cage))  bind:m  (get-peek /x/cleared)
+  ?>  ?=([~ ~ %json *] r2)
+  ;<  ~  bind:m  (ex-equal !>(`json`a+~) !>(!<(json q.u.u.r2)))
+  ;<  *  bind:m  (do-poke %noun !>([%forget-finished ~]))
+  ;<  sav=vase  bind:m  get-save
+  (ex-equal !>(0) !>((lent cleared:(saved sav))))
+::  state-23 to state-24: watch-hosts kept intact, cleared starts empty
+++  test-load-23-to-24-keeps-watch-hosts
+  =/  st=state-now  *state-now
+  =.  watch-hosts.st  (my ~[[~nec default-watch-host:lib]])
+  =/  old  [%23 +>.st]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(old))
+  ;<  sav=vase  bind:m  get-save
+  =/  got  (saved sav)
+  ;<  ~  bind:m  (ex-equal !>(&) !>((~(has by watch-hosts.got) ~nec)))
+  (ex-equal !>(0) !>((lent cleared.got)))
+::  foreign-controlled sessions forgotten on this host and quiet scheduled
+::  clears are not added to cleared
+++  test-cleared-skips-foreign-and-quiet-sched-clear
+  =/  t0=@da  ~2026.12.16..12.00.00
+  =/  s-for=sid:sur  [~nec 0vb1]
+  =/  s-q=sid:sur    [~zod 0vb2]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m  (set-now t0)
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~nec]))
+  ::  foreign controller starts a session here, logs turns, finishes, forgets
+  ;<  *  bind:m  (set-src ~nec)
+  ;<  *  bind:m  (do-poke %reins-command !>(`command:sur`[%start-session s-for ~.claude '/srv/app' '{"project":"app"}']))
+  ;<  *  bind:m  (set-src ~zod)
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-for '{"user":"hello"}')])
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (status-env s-for 'done' '')])
+  ;<  *  bind:m  (set-src ~nec)
+  ;<  *  bind:m  (do-poke %reins-command !>(`command:sur`[%forget-session s-for]))
+  ::  quiet scheduled clear via /sched-clear wake
+  ;<  *  bind:m  (set-src ~zod)
+  ;<  *  bind:m  (do-poke %reins-do !>(`do:sur`[~zod %start-session s-q ~.claude '/srv/reins' '{"project":"reins"}']))
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-q '{"user":"check status"}')])
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-q '{"text":"[SILENT]"}')])
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (status-env s-q 'done' '')])
+  ;<  *  bind:m  (do-arvo /sched-clear/~zod/0vb2 [%behn %wake ~])
+  ;<  r=(unit (unit cage))  bind:m  (get-peek /x/cleared)
+  ?>  ?=([~ ~ %json *] r)
+  (ex-equal !>(`json`a+~) !>(!<(json q.u.u.r)))
 --

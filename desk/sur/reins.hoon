@@ -561,4 +561,24 @@
       [%mute =ship check=(unit @t) duration=(unit @dr)]
       [%unmute =ship check=(unit @t)]
   ==
+::  cleared-session snapshots (state-24): trimmed turns + metadata kept
+::  briefly after +forget on the controller so external readers (orrery)
+::  never miss work from sessions cleared between polling passes
++$  cleared-turn  [seq=@ud role=?(%user %assistant) text=@t]
++$  cleared-sess
+  $:  =sid
+      host=ship
+      agent-id=@ta
+      cwd=@t
+      status=sess-status
+      project=@t
+      title=@t
+      opts=@t
+      created=@da
+      active=@da
+      cleared=@da
+      events=@ud
+      git=(unit git-state)
+      turns=(list cleared-turn)
+  ==
 --

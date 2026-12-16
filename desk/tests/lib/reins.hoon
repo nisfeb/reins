@@ -2409,4 +2409,83 @@
     (expect-eq !>(`(unit json)``s+'host') !>((~(get by p.i.t.p.ds) 'role')))
     (expect-eq !>(`(unit json)``s+'host') !>((~(get by p.sf) 'role')))
   ==
+++  test-skip-clear-agent
+  ;:  weld
+    (expect-eq !>(&) !>((skip-clear-agent:reins %shell)))
+    (expect-eq !>(&) !>((skip-clear-agent:reins %drain-scan)))
+    (expect-eq !>(&) !>((skip-clear-agent:reins %handoff-export)))
+    (expect-eq !>(&) !>((skip-clear-agent:reins %handoff-import)))
+    (expect-eq !>(&) !>((skip-clear-agent:reins %update-harness)))
+    (expect-eq !>(&) !>((skip-clear-agent:reins %new-project)))
+    (expect-eq !>(&) !>((skip-clear-agent:reins %reclaim)))
+    (expect-eq !>(&) !>((skip-clear-agent:reins %changes)))
+    (expect-eq !>(&) !>((skip-clear-agent:reins %backups)))
+    (expect-eq !>(&) !>((skip-clear-agent:reins %harness-config)))
+    (expect-eq !>(|) !>((skip-clear-agent:reins %claude-code)))
+    (expect-eq !>(|) !>((skip-clear-agent:reins %echo)))
+  ==
+++  test-cleared-turns
+  =/  long=@t  (crip (reap 1.200 'a'))
+  =/  big-json=@t  (cat 3 '{"text":"' (cat 3 long '"}'))
+  ::  newest first, as session.log stores it
+  =/  log=(list [seq=@ud =event:sur])
+    :~  [5 %output '{"turn":"idle"}']
+        [4 %output big-json]
+        [3 %output '{"tool":"Bash","input":"ls"}']
+        [2 %output '{"user":""}']
+        [1 %status %running 'git']
+        [0 %output '{"user":"fix the login bug"}']
+    ==
+  =/  ts  (cleared-turns:reins log)
+  ::  also test the 16-turn cap
+  =/  many=(list [seq=@ud =event:sur])
+    %+  turn  (gulf 0 19)
+    |=  i=@ud
+    =/  seq=@ud  (sub 19 i)
+    [seq %output '{"user":"msg"}']
+  =/  capped  (cleared-turns:reins many)
+  ?>  ?=([* * ~] ts)
+  ;:  weld
+    (expect-eq !>(0) !>(seq.i.ts))
+    (expect-eq !>(`?(%user %assistant)`%user) !>(role.i.ts))
+    (expect-eq !>('fix the login bug') !>(text.i.ts))
+    (expect-eq !>(4) !>(seq.i.t.ts))
+    (expect-eq !>(`?(%user %assistant)`%assistant) !>(role.i.t.ts))
+    (expect-eq !>(1.000) !>((met 3 text.i.t.ts)))
+    (expect-eq !>(16) !>((lent capped)))
+    (expect-eq !>(4) !>(seq:(snag 0 capped)))
+    (expect-eq !>(19) !>(seq:(snag 15 capped)))
+  ==
+++  test-en-cleared
+  =/  t0=@da  ~2026.12.16..12.00.00
+  =/  c=cleared-sess:sur
+    :*  [~zod 0v5]
+        ~nec
+        %claude-code
+        '/srv/reins'
+        %done
+        'reins'
+        'watchdog alerts'
+        '{"project":"reins"}'
+        t0
+        (add t0 ~m5)
+        (add t0 ~m10)
+        7
+        `['watchdog' 2 0 1 3]
+        ~[[0 %user 'add watchdog'] [4 %assistant 'done']]
+    ==
+  =/  j  (en-cleared:reins ~[c])
+  ?>  ?=([%a [%o *] ~] j)
+  =/  m  p.i.p.j
+  =/  g  (~(got by m) 'git')
+  ?>  ?=([%o *] g)
+  =/  ts  (~(got by m) 'turns')
+  ?>  ?=([%a [%o *] [%o *] ~] ts)
+  ;:  weld
+    (expect-eq !>(`(unit json)``s+'reins') !>((~(get by m) 'project')))
+    (expect-eq !>(`(unit json)``s+'watchdog alerts') !>((~(get by m) 'title')))
+    (expect-eq !>(`(unit json)``s+'watchdog') !>((~(get by p.g) 'branch')))
+    (expect-eq !>(`(unit json)``s+'user') !>((~(get by p.i.p.ts) 'role')))
+    (expect-eq !>(`(unit json)``s+'assistant') !>((~(get by p.i.t.p.ts) 'role')))
+  ==
 --
