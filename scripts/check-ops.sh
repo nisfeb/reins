@@ -463,7 +463,7 @@ rc=0; out=$(am me@mini --port 2222 --from comet) || rc=$?
 cu=$FH/.config/systemd/user/reins-comet.service
 ((rc == 1)) && [[ "$(tr '\n' ';' <"$F/log")" == 'tmux send-keys -t gw-reins C-d;tmux kill-server;systemctl daemon-reload;systemctl enable --now reins-comet;' ]] &&
   ! grep -q 'capture-pane' "$F/ssh.log" && [[ "$(stat -c %a "$pier")" == 700 && -x "$FH/.local/bin/reins-comet-stop" ]] &&
-  grep -qxF "ExecStart=$am/bin/tmux -L gw-reins new-session -d -s gw-reins -c %h/.local/share/groundwire-reins \"./$comet/.run --http-port 8140 $comet\"" "$cu" &&
+  grep -qxF "ExecStart=$am/bin/tmux -L gw-reins -f /dev/null new-session -d -s gw-reins -c %h/.local/share/groundwire-reins \"./$comet/.run --http-port 8140 $comet\"" "$cu" &&
   grep -qx 'ExecStop=%h/.local/bin/reins-comet-stop' "$cu" && [[ "$(readlink "$FH/piers/sampel")" == "$pier" ]] &&
   grep -q "    comet     ~$comet, unit reins-comet" <<<"$out" && grep -q 'stopped in step desk' <<<"$out" && grep -q 'does not show an empty prompt' <<<"$out" &&
   ok "comet hands a booted comet over from gw-onboard's tmux session to the reins-comet unit, without reading the screen" ||

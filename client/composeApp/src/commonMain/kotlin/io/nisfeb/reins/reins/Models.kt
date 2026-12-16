@@ -79,7 +79,47 @@ data class Device(
     val state: MachineState = MachineState.Active,
     /** Who owns it and who only runs sessions there (protocol 21); null until it reports, or from an older desk. */
     val owners: Ownership? = null,
+    /** Host capability role (protocol 22): "host" or "watcher" (non-dispatchable). */
+    val role: String = "host",
+) {
+    val isWatcher: Boolean get() = role == "watcher"
+}
+
+/** One local health check reported by a host's watchdog probe (protocol 22). */
+data class WatchdogCheck(
+    val id: String,
+    val name: String,
+    val severity: String,
+    val status: String,
+    val detail: String,
+    val latencyMs: Long? = null,
+    val streak: Long = 0,
+    val since: Long? = null,
+    val alerted: Boolean = false,
+    val muted: Boolean = false,
+    val muteUntil: Long? = null,
 )
+
+/** Per-host watchdog status from `/x/watchdog` (protocol 22). */
+data class WatchdogHost(
+    val ship: String,
+    val name: String,
+    val role: String = "host",
+    val enabled: Boolean = true,
+    val intervalS: Long = 60,
+    val missAfterS: Long = 180,
+    val remindS: Long = 3600,
+    val lastBeat: Long? = null,
+    val hostDown: Boolean = false,
+    val downSince: Long? = null,
+    val hostAlerted: Boolean = false,
+    val hostMuted: Boolean = false,
+    val hostMuteUntil: Long? = null,
+    val heartbeatMuted: Boolean = false,
+    val checks: List<WatchdogCheck> = emptyList(),
+) {
+    val isWatcher: Boolean get() = role == "watcher"
+}
 
 /**
  * `/x/devices` whole: the devices, this ship's own health, its desk
@@ -94,6 +134,8 @@ data class DeviceInfo(
     val hasStates: Boolean = false,
     /** This ship's own owners and members (protocol 21); null from an older desk. */
     val selfOwners: Ownership? = null,
+    /** This ship's own role (protocol 22): "host" or "watcher". */
+    val selfRole: String = "host",
 )
 
 /** An agent advertised by a harness. From `/x/inventory`. */

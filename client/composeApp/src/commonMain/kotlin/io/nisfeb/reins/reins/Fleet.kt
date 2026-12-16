@@ -51,17 +51,19 @@ fun machineActions(state: MachineState, self: Boolean = false): List<MachineActi
 fun machineStateOf(ship: String, ourPatp: String, selfState: MachineState, devices: List<Device>): MachineState =
     if (ship == ourPatp) selfState else devices.firstOrNull { it.ship == ship }?.state ?: MachineState.Active
 
-/** Whether new work (a session, a task) may be placed on [ship]: only on an active machine. */
+/** Whether new work (a session, a task) may be placed on [ship]: only on an active non-watcher machine. */
 fun mayPlaceWork(ship: String, ourPatp: String, selfState: MachineState, devices: List<Device>): Boolean =
-    machineStateOf(ship, ourPatp, selfState, devices) == MachineState.Active
+    devices.firstOrNull { it.ship == ship }?.isWatcher != true &&
+        machineStateOf(ship, ourPatp, selfState, devices) == MachineState.Active
 
-/** The machines new work may go to: our own first, then the devices, the active ones only. */
+/** The machines new work may go to: our own first, then the devices, active non-watchers only. */
 fun placeableMachines(ourPatp: String, selfState: MachineState, devices: List<Device>): List<String> =
-    (listOf(ourPatp) + devices.map { it.ship }).distinct().filter { mayPlaceWork(it, ourPatp, selfState, devices) }
+    (listOf(ourPatp) + devices.filterNot { it.isWatcher }.map { it.ship }).distinct()
+        .filter { mayPlaceWork(it, ourPatp, selfState, devices) }
 
 /** The machines left out of [placeableMachines], each with why: "~nec: paused". */
 fun heldMachineNotes(ourPatp: String, selfState: MachineState, devices: List<Device>): List<String> =
-    (listOf(ourPatp) + devices.map { it.ship }).distinct()
+    (listOf(ourPatp) + devices.filterNot { it.isWatcher }.map { it.ship }).distinct()
         .map { it to machineStateOf(it, ourPatp, selfState, devices) }
         .filter { it.second != MachineState.Active }
         .map { (ship, state) -> "${shortShip(ship)}: ${state.label}" }

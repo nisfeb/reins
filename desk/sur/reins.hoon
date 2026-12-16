@@ -239,6 +239,7 @@
       [%connection conn-result]                 ::  protocol 20
       [%conn-audit conn-audit]                  ::  protocol 20
       [%conn-mail conn-mail]                    ::  protocol 20
+      [%watchdog watchdog-report]               ::  protocol 22
   ==
 ::  project-info and host-report before last (state-3, older desks)
 +$  project-info-3  [name=@t path=@t branch=@t dirty=? ahead=@ud behind=@ud]
@@ -498,5 +499,66 @@
 +$  task-update
   $%  [%snapshot =task]
       [%removed id=task-id]
+  ==
+::  fleet watchdog (protocol 22): host dead-man's switch + local service
+::  health checks. watcher-only hosts never receive interactive sessions.
+::  operational metadata only: no secrets ever cross the wire or live here.
++$  host-role     ?(%host %watcher)
++$  check-status  ?(%ok %warn %fail)
++$  check-sev     ?(%warn %critical)
++$  check-result
+  $:  id=@t
+      name=@t
+      severity=check-sev
+      status=check-status
+      detail=@t
+      latency=(unit @ud)                        ::  milliseconds
+  ==
+::  a single check's alert tracking on the controller
++$  check-alert
+  $:  streak=@ud                                ::  consecutive non-ok ticks
+      since=(unit @da)                          ::  when current non-ok run began
+      alerted=?                                 ::  whether down/warn alert fired
+      alert-sev=(unit check-sev)                ::  severity of last fired alert
+      last-alert=(unit @da)                     ::  last alert or reminder time
+  ==
+::  per-host watchdog config, latest checks, alert state and mutes
++$  watch-host
+  $:  name=@t                                   ::  friendly name ('' -> short ship)
+      role=host-role                            ::  %host or %watcher (non-dispatchable)
+      enabled=?                                 ::  whether alerts fire for this host
+      interval=@dr                              ::  expected heartbeat cadence (default ~m1)
+      miss-after=@dr                            ::  silence before host-down alert (default ~m3)
+      remind=@dr                                ::  critical reminder cadence (default ~h1)
+      last-beat=(unit @da)                      ::  controller now when last beat landed
+      host-down=?                               ::  currently marked silent/down
+      down-since=(unit @da)                     ::  when silence began (last-beat)
+      host-alerted=?                            ::  whether host-down alert fired
+      host-last-alert=(unit @da)                ::  last host-down alert or reminder
+      checks=(list check-result)                ::  latest reported checks
+      alerts=(map @t check-alert)               ::  per-check debounce/alert state
+      host-mute=(unit (unit @da))               ::  ~: unmuted; [~ ~]: indefinite; [~ `t]: until t
+      check-mutes=(map @t (unit @da))           ::  check id -> ~ (indefinite) or `until
+  ==
+::  local probe report from harness or watcher daemon over lick
++$  watchdog-report
+  $:  name=@t
+      role=host-role
+      interval=@ud                              ::  seconds (0 = keep default 60)
+      checks=(list check-result)
+  ==
+::  client/dojo -> own ship, mark %reins-watchdog
++$  watchdog-do
+  $%  $:  %configure
+          =ship
+          name=(unit @t)
+          role=(unit host-role)
+          enabled=(unit ?)
+          interval=(unit @dr)
+          miss-after=(unit @dr)
+          remind=(unit @dr)
+      ==
+      [%mute =ship check=(unit @t) duration=(unit @dr)]
+      [%unmute =ship check=(unit @t)]
   ==
 --

@@ -394,6 +394,13 @@ class ReinsApi(
     override suspend fun deviceInfo(): DeviceInfo =
         parseDeviceInfo(conn.channel.scry("reins", "/devices"))
 
+    override suspend fun watchdog(): Map<String, WatchdogHost> =
+        runCatching { parseWatchdogAll(conn.channel.scry("reins", "/watchdog")) }.getOrDefault(emptyMap())
+
+    override suspend fun watchdogDo(json: JsonObject) {
+        pokeAcked("reins", "reins-watchdog", json)
+    }
+
     /** Harness status + its advertised agents. [ship] scopes to a remote harness. */
     override suspend fun history(): Map<String, List<Sample>> =
         parseHistoryAll(conn.channel.scry("reins", "/history"))

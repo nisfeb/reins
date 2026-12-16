@@ -558,9 +558,9 @@
       !>  ^-  (unit h-event:sur)  `[%do %start ~.echo '/w' '{}' ~]
     !>((mk ~[['parent' s+'x']]))
   ==
-::  protocol 21
-++  test-protocol-is-21
-  (expect-eq !>(21) !>(protocol:reins))
+::  protocol 22
+++  test-protocol-is-22
+  (expect-eq !>(22) !>(protocol:reins))
 ::  a restore carries the /x/export jam as @uw; anything else is refused
 ++  test-de-admin-restore-state
   =/  mk
@@ -2343,4 +2343,70 @@
     ==
   =/  out  (drop-report-flags:reins (my ~[[0v9 bk]]))
   (expect-eq !>(`(set sid:sur)`(sy ~[bad])) !>(flags:(~(got by out) 0v9)))
+::  fleet watchdog (protocol 22): codecs, duration formatting, mutes, roles
+++  test-watchdog-report-and-fact-round-trip
+  =/  raw=json
+    %-  dj
+    '{"name":"beelink","role":"watcher","intervalS":60,"checks":[{"id":"ha","name":"Home Assistant","severity":"critical","status":"ok","detail":"HTTP 200","latencyMs":12}]}'
+  =/  wr  (de-watchdog-report:reins raw)
+  ?>  ?=(^ wr)
+  =/  fact=json  (en-watchdog-fact:reins u.wr)
+  ;:  weld
+    (expect-eq !>('beelink') !>(name.u.wr))
+    (expect-eq !>(`host-role:sur`%watcher) !>(role.u.wr))
+    (expect-eq !>(60) !>(interval.u.wr))
+    (expect-eq !>(1) !>((lent checks.u.wr)))
+    (expect-eq !>(`(unit watchdog-report:sur)`wr) !>((de-watchdog-fact:reins fact)))
+    (expect-eq !>(`(unit watchdog-report:sur)`~) !>((de-watchdog-fact:reins (dj '{"type":"owners"}'))))
+  ==
+++  test-de-watchdog-do
+  ;:  weld
+    %+  expect-eq  !>(`(unit watchdog-do:sur)``[%mute ~nec ~ `~m30])
+    !>((de-watchdog-do:reins (dj '{"action":"mute","ship":"~nec","minutes":30}')))
+  ::
+    %+  expect-eq  !>(`(unit watchdog-do:sur)``[%mute ~nec `'ha' ~])
+    !>((de-watchdog-do:reins (dj '{"action":"mute","ship":"~nec","check":"ha"}')))
+  ::
+    %+  expect-eq  !>(`(unit watchdog-do:sur)``[%unmute ~nec `'ha'])
+    !>((de-watchdog-do:reins (dj '{"action":"unmute","ship":"~nec","check":"ha"}')))
+  ::
+    %+  expect-eq  !>(`(unit watchdog-do:sur)``[%configure ~nec `'beelink' `%watcher `& `~m1 `~m3 `~h1])
+    !>((de-watchdog-do:reins (dj '{"action":"configure","ship":"~nec","name":"beelink","role":"watcher","enabled":true,"intervalS":60,"missAfterS":180,"remindS":3600}')))
+  ==
+++  test-watchdog-helpers
+  =/  now=@da  ~2026.12.16..12.00.00
+  =/  w=watch-host:sur  default-watch-host:reins
+  =/  wm=watch-host:sur  w(host-mute ``(add now ~m10))
+  =/  wc=watch-host:sur  w(check-mutes (my ~[['ha' ~] ['disk' `(add now ~m5)]]))
+  ;:  weld
+    (expect-eq !>('45s') !>((fmt-duration:reins ~s45)))
+    (expect-eq !>('3m 12s') !>((fmt-duration:reins (add ~m3 ~s12))))
+    (expect-eq !>('1h 5m') !>((fmt-duration:reins (add ~h1 ~m5))))
+    (expect-eq !>('2d 3h') !>((fmt-duration:reins (add ~d2 ~h3))))
+    (expect-eq !>('beelink-ha') !>((slug-cord:reins 'Beelink_HA!')))
+    (expect-eq !>(%.y) !>((is-host-muted:reins wm now)))
+    (expect-eq !>(%.n) !>((is-host-muted:reins wm (add now ~m11))))
+    (expect-eq !>(%.y) !>((is-check-muted:reins wc 'ha' (add now ~d10))))
+    (expect-eq !>(%.y) !>((is-check-muted:reins wc 'disk' now)))
+    (expect-eq !>(%.n) !>((is-check-muted:reins wc 'disk' (add now ~m6))))
+    (expect-eq !>(%.n) !>((is-check-muted:reins wc 'other' now)))
+  ==
+++  test-with-device-roles
+  =/  base
+    %:  en-devices:reins
+      ~zod  %active  ~
+      ~[[~nec & %up %active] [~bud & %up %active]]
+      ~  ~
+    ==
+  =/  j  (with-device-roles:reins base ~zod (my ~[[~nec %watcher]]))
+  ?>  ?=([%o *] j)
+  =/  ds  (~(got by p.j) 'devices')
+  ?>  ?=([%a [%o *] [%o *] ~] ds)
+  =/  sf  (~(got by p.j) 'self')
+  ?>  ?=([%o *] sf)
+  ;:  weld
+    (expect-eq !>(`(unit json)``s+'watcher') !>((~(get by p.i.p.ds) 'role')))
+    (expect-eq !>(`(unit json)``s+'host') !>((~(get by p.i.t.p.ds) 'role')))
+    (expect-eq !>(`(unit json)``s+'host') !>((~(get by p.sf) 'role')))
+  ==
 --

@@ -103,3 +103,31 @@ test('load1 is the 1-minute load x100, an integer', () => {
   assert.ok(Number.isInteger(r.load1));
   assert.ok(r.load1 >= Math.floor(Math.min(before, after) * 100) - 1 && r.load1 <= Math.ceil(Math.max(before, after) * 100) + 1);
 });
+
+test('sendWatchdog runs probe script when checks.json exists and forces host role', async () => {
+  const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+  const dir = mkdtempSync(join(tmpdir(), 'reins-wd-'));
+  try {
+    const cfgFile = join(dir, 'checks.json');
+    const scriptFile = join(dir, 'probe.py');
+    writeFileSync(cfgFile, '{}');
+    writeFileSync(scriptFile, '#!/usr/bin/env python3\n');
+    const sent: Array<[string, any]> = [];
+    const { run, calls } = runner({
+      python3: { stdout: JSON.stringify({ name: 'foundation', role: 'watcher', intervalS: 60, checks: [{ id: 'disk', name: 'Disk', severity: 'critical', status: 'ok', detail: '40% used', latencyMs: 1 }] }) },
+    });
+    const r = new Reporter((k, b) => sent.push([k, b]), cfg, () => 0,
+      { run, checksConfig: cfgFile, probeScript: scriptFile });
+    await r.sendWatchdog();
+    assert.equal(calls.length, 1);
+    assert.ok(calls[0].includes('--once'));
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0][0], 'watchdog');
+    assert.equal(sent[0][1].role, 'host');
+    assert.equal(sent[0][1].checks[0].id, 'disk');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

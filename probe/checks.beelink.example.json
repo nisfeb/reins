@@ -1,0 +1,61 @@
+{
+  "name": "beelink",
+  "role": "watcher",
+  "intervalS": 60,
+  "checks": [
+    {
+      "id": "homeassistant-http",
+      "name": "Home Assistant HTTP",
+      "type": "http",
+      "severity": "critical",
+      "url": "http://127.0.0.1:8123/",
+      "expectStatus": 200,
+      "timeoutS": 5
+    },
+    {
+      "id": "core-docker",
+      "name": "Core Docker containers",
+      "type": "docker",
+      "severity": "critical",
+      "containers": ["homeassistant", "zwave-js-ui", "mosquitto", "rtl_433"],
+      "maxRestartsInWindow": 2,
+      "restartWindowS": 600,
+      "timeoutS": 5
+    },
+    {
+      "id": "usb-hardware",
+      "name": "USB hardware",
+      "type": "path",
+      "severity": "critical",
+      "paths": ["/dev/serial/by-id/usb-Nabu_Casa_ZWA-2_9070690DD138-if00"],
+      "usb": ["0bda:2838"]
+    },
+    {
+      "id": "ai-sidecars",
+      "name": "AI sidecars",
+      "type": "systemd",
+      "severity": "warn",
+      "scope": "user",
+      "units": ["wyoming-beast.service", "unifi-face-ai.service"],
+      "timeoutS": 5
+    },
+    {
+      "id": "root-disk",
+      "name": "Root disk usage",
+      "type": "disk",
+      "severity": "critical",
+      "path": "/",
+      "warnPct": 85,
+      "critPct": 95
+    },
+    {
+      "id": "ha-backup-freshness",
+      "name": "Home Assistant backup freshness",
+      "type": "freshness",
+      "severity": "warn",
+      "glob": "/mnt/unas/Backups/home-assistant/*.tar",
+      "maxAgeHours": 26,
+      "timeoutS": 5
+    }
+  ]
+}

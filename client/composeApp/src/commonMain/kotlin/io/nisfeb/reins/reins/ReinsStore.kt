@@ -72,6 +72,10 @@ interface SessionFeed {
 
     /** `/x/devices` whole, with this ship's own health; defaulted for fakes. */
     suspend fun deviceInfo(): DeviceInfo = DeviceInfo(devices())
+    /** Fleet watchdog status (`/x/watchdog`, protocol 22); empty from an older desk. */
+    suspend fun watchdog(): Map<String, WatchdogHost> = emptyMap()
+    /** Poke `reins-watchdog` (mute, unmute, configure; protocol 22). */
+    suspend fun watchdogDo(json: JsonObject) {}
     /** Each machine's health history (`/x/history`); none from an older desk. */
     suspend fun history(): Map<String, List<Sample>> = emptyMap()
 
@@ -351,6 +355,10 @@ class ReinsStore(
     private val _deviceInfo = MutableStateFlow<DeviceInfo?>(null)
     /** `/x/devices` whole, for the version banner; null until first read. */
     val deviceInfo: StateFlow<DeviceInfo?> = _deviceInfo.asStateFlow()
+
+    private val _watchdog = MutableStateFlow<Map<String, WatchdogHost>>(emptyMap())
+    /** Fleet watchdog status (`/x/watchdog`, protocol 22) by ship. */
+    val watchdog: StateFlow<Map<String, WatchdogHost>> = _watchdog.asStateFlow()
 
     // Confined to [scope], like the other cross-call maps.
     private val healthAlerts = HealthAlerts()
@@ -1318,7 +1326,26 @@ class ReinsStore(
     }
 
     fun refreshDevices() {
-        scope.launch { runCatching { feed.deviceInfo() }.onSuccess { applyDevices(it) } }
+        scope.launch {
+            runCatching { feed.deviceInfo() }.onSuccess { applyDevices(it) }
+            runCatching { feed.watchdog() }.onSuccess { _watchdog.value = it }
+        }
+    }
+
+    /** Mute watchdog alerts for [ship] (or one [check] on it) for [minutes] (null = until unmuted). */
+    fun muteWatchdog(ship: String, check: String? = null, minutes: Int? = null) {
+        launchPoke("muting watchdog on $ship") {
+            feed.watchdogDo(watchdogMute(ship, check, minutes))
+            runCatching { feed.watchdog() }.onSuccess { _watchdog.value = it }
+        }
+    }
+
+    /** Unmute watchdog alerts for [ship] (or one [check] on it). */
+    fun unmuteWatchdog(ship: String, check: String? = null) {
+        launchPoke("unmuting watchdog on $ship") {
+            feed.watchdogDo(watchdogUnmute(ship, check))
+            runCatching { feed.watchdog() }.onSuccess { _watchdog.value = it }
+        }
     }
 
     /** Take a device list; a machine turning red raises a health notice. */
@@ -1357,6 +1384,7 @@ class ReinsStore(
     // work may go (dispatch) and which tasks are held.
     private suspend fun refreshFleet() {
         runCatching { feed.deviceInfo() }.onSuccess { applyDevices(it) }
+        runCatching { feed.watchdog() }.onSuccess { _watchdog.value = it }
         runCatching { feed.dispatch() }.onSuccess { _dispatch.value = it }
         runCatching { feed.tasks() }.onSuccess { ts -> _tasks.value = ts.associateBy { it.id } }
     }

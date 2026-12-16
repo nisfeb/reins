@@ -7,7 +7,7 @@
 /-  reins
 /+  lib=reins, default-agent, dbug
 |%
-+$  versioned-state  $%(state-0 state-1 state-2 state-3 state-4 state-5 state-6 state-7 state-8 state-9 state-10 state-11 state-12 state-13 state-14 state-15 state-16 state-17 state-18 state-19 state-20 state-21 state-22)
++$  versioned-state  $%(state-0 state-1 state-2 state-3 state-4 state-5 state-6 state-7 state-8 state-9 state-10 state-11 state-12 state-13 state-14 state-15 state-16 state-17 state-18 state-19 state-20 state-21 state-22 state-23)
 +$  state-0
   $:  %0
       allow=(set ship)
@@ -748,6 +748,57 @@
       own=host-report:reins
       reports=(map ship host-report:reins)
   ==
+::  state-23 (protocol 22): fleet watchdog hosts, periodic dead-man's
+::  switch behn timer, and startup grace period after reload/controller gap
++$  state-23
+  $:  %23
+      watch-hosts=(map ship watch-host:reins)
+      watch-timer=(unit @da)
+      watch-grace=(unit @da)
+      seen=(map sid:reins @ud)
+      owners=(set ship)
+      peers=(map ship owner-view:reins)
+      accept=(unit [from=ship until=@da])
+      connections=(map @uv connection:reins)
+      cx=conn-side:reins
+      books=(map @uv sched-book:reins)
+      dev-states=(map ship device-state:reins)
+      labels=(map sid:reins @t)
+      titled=(set sid:reins)
+      stamps=(map sid:reins (map @ud @da))
+      skew=(map sid:reins @ud)
+      requests=(map @uv request:reins)
+      schedules=(map @uv schedule:reins)
+      sched-timer=(unit @da)
+      spend=(map sid:reins sess-spend:reins)
+      history=(map ship (list sample:reins))
+      results=(map task-id:reins task-result:reins)
+      queues=(map sid:reins (list queued:reins))
+      delivering=(map sid:reins [=queued:reins acked=? worked=? lost=?])
+      injecting=(map sid:reins (list queued:reins))
+      turns=(map sid:reins [mark=?(%working %idle %unknown) at=@da])
+      designated-by=(unit ship)
+      moves=(map task-id:reins task-move:reins)
+      task-notes=(list [at=@da id=(unit task-id:reins) note=@t])
+      outbox=(map ship (list @ta))
+      waiting=(unit [host=ship dos=(list task-do:reins)])
+      versions=(map ship version-info:reins)
+      health=(map ship health:reins)
+      meta=(map sid:reins sess-meta:reins)
+      allow=(set ship)
+      harness=?(%up %down)
+      inventory=(list agent-desc:reins)
+      hosted=(map sid:reins session:reins)
+      devices=(map ship device:reins)
+      mirrored=(map sid:reins session:reins)
+      pending=(map @uv [=ship sid=(unit sid:reins) deadline=@da])
+      task-host=(unit ship)
+      tick=(unit @dr)
+      tasks=(map task-id:reins task:reins)
+      tick-timer=(unit @da)
+      own=host-report:reins
+      reports=(map ship host-report:reins)
+  ==
 +$  card  card:agent:gall
 --
 %-  agent:dbug
@@ -769,7 +820,7 @@
 ::  from a harness %report of kind login. transient: it holds no token and
 ::  need not survive a reload (a fresh /login re-reports). /x/logins reads it.
 =|  logins=(map ship (map @t login-result:reins))
-=|  state-22
+=|  state-23
 =*  state  -
 ^-  agent:gall
 =<
@@ -913,6 +964,12 @@
     =^  cards  state  (handle-connection:hc !<(connection-do:reins vase))
     =^  more  state  sync-watch:hc
     [(weld cards more) this]
+  ::
+      %reins-watchdog
+    ::  fleet watchdog configuration and mute controls (protocol 22)
+    ?>  =(our.bowl src.bowl)
+    =^  cards  state  (handle-watchdog-do:hc !<(watchdog-do:reins vase))
+    [cards this]
   ==
 ::
 ++  on-watch
@@ -1002,9 +1059,15 @@
     =/  h  (~(get by health) our.bowl)
     ::  who owns us rides the same feed (protocol 21), as json
     =/  own=card  [%give %fact ~ %json !>((en-owners-fact:lib owner-view-now:hc))]
+    =/  wd=(list card)
+      =/  w  (~(get by watch-hosts) our.bowl)
+      ?~  w  ~
+      =/  wr=watchdog-report:reins
+        [name.u.w role.u.w (div interval.u.w ~s1) checks.u.w]
+      [%give %fact ~ %json !>((en-watchdog-fact:lib wr))]~
     :_  this
-    ?~  h  [own]~
-    [[%give %fact ~ %reins-health !>(u.h)] own ~]
+    ?~  h  [own wd]
+    [[%give %fact ~ %reins-health !>(u.h)] own wd]
   ::
       [%version ~]
     ?>  (allowed:hc src.bowl)
@@ -1035,16 +1098,22 @@
   ::
       [%x %devices ~]
     :^  ~  ~  %json
-    !>  %:  en-devices:lib
-          our.bowl
-          (state-of:hc our.bowl)
-          (~(put by peers) our.bowl owner-view-now:hc)
-          %+  turn  ~(tap by devices)
-          |=  [s=ship d=device:reins]
-          [s online.d harness.d (state-of:hc s)]
-          health
-          versions
-        ==
+    !>  %+  with-device-roles:lib
+          %:  en-devices:lib
+            our.bowl
+            (state-of:hc our.bowl)
+            (~(put by peers) our.bowl owner-view-now:hc)
+            %+  turn  ~(tap by devices)
+            |=  [s=ship d=device:reins]
+            [s online.d harness.d (state-of:hc s)]
+            health
+            versions
+          ==
+        [our.bowl roles-map:hc]
+  ::
+      [%x %watchdog ~]
+    ::  fleet watchdog status, checks, alert state and mutes (protocol 22)
+    ``json+!>((en-watchdog-all:lib watch-hosts now.bowl))
   ::
       [%x %history ~]
     ::  each machine's health history, its own scry so /x/devices stays small
@@ -1152,7 +1221,10 @@
       =/  d  (~(get by devices) s)
       ?.  ?&(?=(^ d) online.u.d ?=(%up harness.u.d))  ~
       `[s hr]
-    =/  hosts  ?.(?=(%up harness) remote [[our.bowl own-report:hc] remote])
+    =/  hosts=(list [s=ship hr=host-report:reins])
+      %+  skim
+        ?.(?=(%up harness) remote [[our.bowl own-report:hc] remote])
+      |=([s=ship *] !?=(%watcher (role-of:hc s)))
     =/  base=json  (en-dispatch:lib now.bowl hosts dev-states)
     ?>  ?=([%o *] base)
     ::  per project, what its last session we started was started with
@@ -1526,6 +1598,16 @@
         %poke-ack  `this
     ==
   ::
+      [%alert %trunk @ ~]
+    ?.  ?=(%poke-ack -.sign)  `this
+    ?~  p.sign  `this
+    ((slog 'reins: watchdog trunk alert nacked' u.p.sign) `this)
+  ::
+      [%alert %push @ ~]
+    ?.  ?=(%poke-ack -.sign)  `this
+    ?~  p.sign  `this
+    ((slog 'reins: watchdog push alert nacked' u.p.sign) `this)
+  ::
       [%inv @ ~]
     =/  who  (slaw %p i.t.wire)
     ?~  who  `this
@@ -1612,19 +1694,22 @@
     ?+    -.sign  `this
         %fact
       ?.  (~(has by devices) u.who)  `this  ::  in-flight fact after disallow
-      ::  who owns the machine (protocol 21): a json fact on the feed
+      ::  who owns the machine (protocol 21) or watchdog heartbeat (protocol 22)
       ?:  =(%json p.cage.sign)
-        =/  ov  (de-owners-fact:lib !<(json q.cage.sign))
-        ?~  ov  `this
-        `this(peers (~(put by peers) u.who u.ov))
+        =/  jon=json  !<(json q.cage.sign)
+        =/  ov  (de-owners-fact:lib jon)
+        ?^  ov  `this(peers (~(put by peers) u.who u.ov))
+        =/  wr  (de-watchdog-fact:lib jon)
+        ?~  wr  `this
+        =^  cards  state  (take-watchdog-report:hc u.who u.wr)
+        [cards this]
       ?.  =(%reins-health p.cage.sign)  `this
       =/  h  !<(health:reins q.cage.sign)
       =/  us  usage:(~(gut by reports) u.who *host-report:reins)
-      :-  ~
-      %_  this
-        health   (~(put by health) u.who h)
-        history  (sample-into:hc u.who (sample-of:lib h us now.bowl))
-      ==
+      =.  health   (~(put by health) u.who h)
+      =.  history  (sample-into:hc u.who (sample-of:lib h us now.bowl))
+      =^  cards  state  (take-host-beat:hc u.who)
+      [cards this]
     ::
         %kick
       ?.  (~(has by devices) u.who)  `this
@@ -1817,6 +1902,15 @@
     =/  key  (slaw %uv i.t.t.wire)
     ?:  |(?=(~ who) ?=(~ key))  `this
     =^  cards  state  (sched-clear:hc [u.who u.key])
+    [cards this]
+  ?:  ?=([%watchdog ~] wire)
+    ?.  ?=([%behn %wake *] sign)  `this
+    =/  prev-due=(unit @da)  watch-timer
+    =.  watch-timer  ~
+    ?^  error.sign
+      =^  cards  state  arm-watchdog:hc
+      ((slog 'reins: watchdog wake error, re-arming' ~) [cards this])
+    =^  cards  state  (watch-wake:hc prev-due)
     [cards this]
   (on-arvo:def wire sign)
 ::
@@ -2299,7 +2393,7 @@
     ::  updates the transient logins map, not state); nothing to do here
     ?:  ?=(%login -.report.u.hev)  `state
     ::  so is a connection's check, below
-    ?:  ?=(?(%connection %conn-audit %conn-mail) -.report.u.hev)  `state
+    ?:  ?=(?(%connection %conn-audit %conn-mail %watchdog) -.report.u.hev)  `state
     =.  own  (apply-report:lib own report.u.hev now.bowl)
     =/  hl  (health-of:lib body.u.env now.bowl)
     =?  health  ?=(^ hl)  (~(put by health) our.bowl u.hl)
@@ -2340,6 +2434,31 @@
     =/  fact=card
       [%give %fact ~[/report] %json !>((en-conn-mail-fact:lib our.bowl ml))]
     [(snoc cards fact) state git-state attention logins]
+  ?:  ?=([%report %watchdog *] u.hev)
+    =/  wr=watchdog-report:reins  +.report.u.hev
+    =/  cur=watch-host:reins  (~(gut by watch-hosts) our.bowl default-watch-host:lib)
+    =/  iv=@dr  ?:(=(0 interval.wr) interval.cur (mul ~s1 (max 10 interval.wr)))
+    =/  nxt=watch-host:reins
+      :*  ?:(=('' name.wr) name.cur name.wr)
+          role.wr
+          enabled.cur
+          iv
+          miss-after.cur
+          remind.cur
+          `now.bowl
+          host-down.cur
+          down-since.cur
+          host-alerted.cur
+          host-last-alert.cur
+          checks.wr
+          alerts.cur
+          host-mute.cur
+          check-mutes.cur
+      ==
+    =.  watch-hosts  (~(put by watch-hosts) our.bowl nxt)
+    =/  fact=card
+      [%give %fact ~[/health] %json !>((en-watchdog-fact:lib wr))]
+    [(snoc cards fact) state git-state attention logins]
   ?.  ?=([%report %login *] u.hev)
     [cards state git-state attention logins]
   =/  lr=login-result:reins  +.report.u.hev(at now.bowl)
@@ -2357,8 +2476,14 @@
   |=  old=versioned-state
   ^-  (quip card _state)
   =/  spin=(list card)  [%pass /lick %arvo %l %spin /'reins.sock']~
-  =/  was-9=?  ?=(?(%9 %10 %11 %12 %13 %14 %15 %16 %17 %18 %19 %20 %21 %22) -.old)
+  =/  was-9=?  ?=(?(%9 %10 %11 %12 %13 %14 %15 %16 %17 %18 %19 %20 %21 %22 %23) -.old)
   =.  state
+    ?:  ?=(%23 -.old)  old
+    ::  state-23 adds fleet watchdog hosts, timer and startup grace
+    :^  %23  ~  ~
+    :-  `(add now.bowl ~m3)
+    =<  +
+    ^-  state-22
     ?:  ?=(%22 -.old)  old
     ::  state-22 adds the read marks, none on migrate
     :+  %22  ~
@@ -2481,7 +2606,7 @@
   ::  waiting for a hello, and a device whose kick fell in a reload is back
   =/  known  ~(tap in ~(key by devices))
   ::  state 18 is new: every device we watch is active
-  =?  dev-states  !?=(?(%18 %19 %20 %21 %22) -.old)
+  =?  dev-states  !?=(?(%18 %19 %20 %21 %22 %23) -.old)
     (~(run by devices) |=(* `device-state:reins`%active))
   ::  state 9 is new: each session's turn mark, read from its log once
   =?  turns  !was-9
@@ -2497,7 +2622,7 @@
     `[sid.ses [%idle `@da`0]]
   ::  state 17 is new: a session renamed by hand before labels came keeps
   ::  its name (+hand-named), so the first label does not take it
-  =?  titled  !?=(?(%17 %18 %19 %20 %21 %22) -.old)
+  =?  titled  !?=(?(%17 %18 %19 %20 %21 %22 %23) -.old)
     %-  ~(gas in *(set sid:reins))
     %+  murn  (weld ~(val by hosted) ~(val by mirrored))
     |=  ses=session:reins
@@ -2508,7 +2633,7 @@
     `sid.ses
   ::  state 15 is new: each mirror's skew, from its log (+old-skew), and
   ::  before the rewatches below, which ask the host from it
-  =?  skew  !?=(?(%15 %16 %17 %18 %19 %20 %21 %22) -.old)
+  =?  skew  !?=(?(%15 %16 %17 %18 %19 %20 %21 %22 %23) -.old)
     %-  ~(gas by *(map sid:reins @ud))
     %+  murn  ~(val by mirrored)
     |=  ses=session:reins
@@ -2517,7 +2642,7 @@
     ?:(=(0 n) ~ `[sid.ses n])
   =/  rewatch=(list card)
     ;:  weld
-      ?:(?=(?(%3 %4 %5 %6 %7 %8 %9 %10 %11 %12 %13 %14 %15 %16 %17 %18 %19 %20 %21 %22) -.old) ~ (turn known watch-report))
+      ?:(?=(?(%3 %4 %5 %6 %7 %8 %9 %10 %11 %12 %13 %14 %15 %16 %17 %18 %19 %20 %21 %22 %23) -.old) ~ (turn known watch-report))
       ^-  (list card)
       (zing (turn known |=(w=ship (watch-missing w ~[%inv %hel %ver]))))
       ::  a mirror cut off by a kick may still run on its host: watch again,
@@ -2536,10 +2661,25 @@
   ::  to one timer after its next wake (every wake funnels through arm-tick,
   ::  which cancels the tracked timer and never re-tracks the orphan), and
   ::  last-prompted dedups any double-fire inside one interval.
+  ::  state 23 is new: seed watchdog entries from any known device health,
+  ::  and always grant a short grace period on reload so a controller restart
+  ::  never false-pages for silent hosts before their next heartbeat lands
+  =.  watch-grace  `(add now.bowl ~m3)
+  =?  watch-hosts  !?=(%23 -.old)
+    %-  ~(gas by *(map ship watch-host:reins))
+    %+  murn  ~(tap by devices)
+    |=  [s=ship *]
+    ^-  (unit [ship watch-host:reins])
+    =/  h  (~(get by health) s)
+    ?~  h  ~
+    =/  dw=watch-host:reins  default-watch-host:lib
+    `[s dw(last-beat `at.u.h)]
   =^  tcards  state  arm-tick
   ::  and the schedules' timer: a reload starts none, so wait afresh
   =^  scards  state  arm-sched
-  [:(weld spin rewatch tcards scards watch-tick [bind-hook arm-sweep]) state]
+  ::  and the watchdog timer: active whenever we watch any device
+  =^  wcards  state  arm-watchdog
+  [:(weld spin rewatch tcards scards wcards watch-tick [bind-hook arm-sweep]) state]
 ::  +restore: put back a state from /x/export (%restore-state). data is
 ::  that jam; it goes through +load as a saved state would. a jam that
 ::  does not cue, or a state that fits no known version, crashes the
@@ -2561,9 +2701,11 @@
     ~|  %reins-restore-bad-state
     !!
   =/  rest=(list card)
-    %+  weld
+    ;:  weld
       ?~(tick-timer ~ [%pass /tick %arvo %b %rest u.tick-timer]~)
-    ?~(sched-timer ~ [%pass /schedule %arvo %b %rest u.sched-timer]~)
+      ?~(sched-timer ~ [%pass /schedule %arvo %b %rest u.sched-timer]~)
+      ?~(watch-timer ~ [%pass /watchdog %arvo %b %rest u.watch-timer]~)
+    ==
   =^  cards  state  (load u.old)
   [(weld rest cards) state]
 ::  +handle-admin: local admin poke — controller-side cluster management
@@ -2616,39 +2758,44 @@
           [%pass [%hel (scot %p ship.act) ~] %agent [ship.act %reins] %leave ~]
           [%pass [%ver (scot %p ship.act) ~] %agent [ship.act %reins] %leave ~]
       ==
-    :_  %_  state
-          allow    (~(del in allow) ship.act)
-          owners   (~(del in owners) ship.act)
-          peers    (~(del by peers) ship.act)
-          devices  (~(del by devices) ship.act)
-          dev-states  (~(del by dev-states) ship.act)
-          reports  (~(del by reports) ship.act)
-          health   (~(del by health) ship.act)
-          history  (~(del by history) ship.act)
-          versions  (~(del by versions) ship.act)
-        ==
+    =.  state
+      %_  state
+        allow    (~(del in allow) ship.act)
+        owners   (~(del in owners) ship.act)
+        peers    (~(del by peers) ship.act)
+        devices  (~(del by devices) ship.act)
+        dev-states  (~(del by dev-states) ship.act)
+        watch-hosts  (~(del by watch-hosts) ship.act)
+        reports  (~(del by reports) ship.act)
+        health   (~(del by health) ship.act)
+        history  (~(del by history) ship.act)
+        versions  (~(del by versions) ship.act)
+      ==
+    =^  wcards  state  arm-watchdog
+    :_  state
     ::  who still owns us is told to the others, as it changed
-    %+  weld  leave
-    %+  weld
+    ;:  weld  leave  wcards
       ^-  (list card)
-      =/  v  (owner-view-of (~(del in owners) ship.act) (~(del in allow) ship.act))
+      =/  v  (owner-view-of owners allow)
       [%give %fact ~[/health] %json !>((en-owners-fact:lib v))]~
-    ^-  (list card)
-    %+  murn  ~(tap by sup.bowl)
-    |=  [=duct [=ship =path]]
-    ^-  (unit card)
-    ?.  =(ship ship.act)  ~
-    `[%give %kick ~[path] `ship]
+      ^-  (list card)
+      %+  murn  ~(tap by sup.bowl)
+      |=  [=duct [=ship =path]]
+      ^-  (unit card)
+      ?.  =(ship ship.act)  ~
+      `[%give %kick ~[path] `ship]
+    ==
   ::
       %watch-device
     ::  idempotent re-sync: a known device gets back any watch it lost
     =/  cards=(list card)  (watch-missing ship.act ~[%inv %rep %hel %ver])
-    ?:  (~(has by devices) ship.act)  [cards state]
-    :-  cards
-    %_  state
-      devices     (~(put by devices) ship.act [%.n %unknown])
-      dev-states  (~(put by dev-states) ship.act %active)
-    ==
+    ?:  (~(has by devices) ship.act)
+      =^  wcards  state  arm-watchdog
+      [(weld cards wcards) state]
+    =.  devices     (~(put by devices) ship.act [%.n %unknown])
+    =.  dev-states  (~(put by dev-states) ship.act %active)
+    =^  wcards  state  arm-watchdog
+    [(weld cards wcards) state]
   ::
   ::  task-manager admin: designate who owns the synced task list.
   ::  remote host → subscribe to its /tasks and /task-tick, and tell it to
@@ -2850,6 +2997,8 @@
 ++  held-refusal
   |=  [host=ship agent=@ta]
   ^-  (unit @t)
+  ?:  ?=(%watcher (role-of host))
+    `'reins: watcher-only host does not run interactive sessions'
   ?:  (runs-held:lib agent)  ~
   =/  st  (state-of host)
   ?-  st
@@ -5500,4 +5649,336 @@
     ==
   =.  requests  (~(put by requests) id.r r(status %stopped, note why))
   (next-request app.r)
+::  fleet watchdog (protocol 22)
+::
+::  +role-of: a ship's role (%host by default, %watcher when non-dispatchable)
+::
+++  role-of
+  |=  who=ship
+  ^-  host-role:reins
+  role:(~(gut by watch-hosts) who default-watch-host:lib)
+::
+++  roles-map
+  ^-  (map ship host-role:reins)
+  (~(run by watch-hosts) |=(w=watch-host:reins role.w))
+::  +arm-watchdog: keep one /watchdog behn timer running every ~s30 whenever
+::  we watch any device; rest it when we watch none
+::
+++  arm-watchdog
+  ^-  (quip card _state)
+  =/  rest=(list card)
+    ?~(watch-timer ~ [%pass /watchdog %arvo %b %rest u.watch-timer]~)
+  ?:  =(0 ~(wyt by devices))
+    [rest state(watch-timer ~)]
+  =/  due=@da  (add now.bowl ~s30)
+  :_  state(watch-timer `due)
+  (snoc rest [%pass /watchdog %arvo %b %wait due])
+::  +alert-tag: reins-health-<host>-<check>
+::
+++  alert-tag
+  |=  [who=ship w=watch-host:reins chk=@t]
+  ^-  @t
+  =/  hs=@t  (slug-cord:lib (host-label:lib who name.w))
+  =/  cs=@t  (slug-cord:lib chk)
+  (end [3 200] (cat 3 'reins-health-' (cat 3 hs (cat 3 '-' cs))))
+::  +emit-alert: send owner alert to Talon (%trunk) and web push (%grubbery)
+::
+++  emit-alert
+  |=  [tag=@t title=@t body=@t seq=@ud]
+  ^-  (list card)
+  =/  t=@t  (end [3 200] tag)
+  =/  h=@t  (end [3 400] title)
+  =/  b=@t  (end [3 1.000] body)
+  =/  chan=@ta  (crip "reins-wd-{(a-co:co (cut 3 [0 4] eny.bowl))}-{(a-co:co seq)}")
+  =/  push-pay=*  [%send [~ ~ ~ [h b ~ `'/apps/reins' `t]] (mix eny.bowl seq)]
+  =/  grub-cmd=[@ta %poke path @ta @tas *]
+    [chan %poke /sys/push %'main.push-state' %push-action push-pay]
+  :~  :*  %pass  [%alert %trunk chan ~]
+          %agent  [our.bowl %trunk]  %poke  %trunk-action
+          !>([%push-notice-as `@t`'reins' t h b `json`~])
+      ==
+      :*  %pass  [%alert %push chan ~]
+          %agent  [our.bowl %grubbery]  %poke  %grub-cmd
+          !>(grub-cmd)
+      ==
+  ==
+::  +take-host-beat: record a fresh heartbeat from watched device [who],
+::  clearing host-down and firing one Recovered alert if host-down had alerted
+::
+++  take-host-beat
+  |=  who=ship
+  ^-  (quip card _state)
+  =/  w=watch-host:reins  (prune-mutes:lib (~(gut by watch-hosts) who default-watch-host:lib) now.bowl)
+  =/  cards=(list card)
+    ?.  host-alerted.w  ~
+    =/  lbl=@t  (host-label:lib who name.w)
+    =/  dur=@t  (fmt-duration:lib (sub now.bowl (fall down-since.w now.bowl)))
+    %:  emit-alert
+      (alert-tag who w 'heartbeat')
+      (crip "Recovered: {(trip lbl)}")
+      (crip "{(trip lbl)} is back online (outage {(trip dur)})")
+      0
+    ==
+  =/  nw=watch-host:reins
+    :*  name.w  role.w  enabled.w  interval.w  miss-after.w  remind.w
+        `now.bowl  %.n  ~  %.n  ~
+        checks.w  alerts.w  host-mute.w  check-mutes.w
+    ==
+  [cards state(watch-hosts (~(put by watch-hosts) who nw))]
+::  +take-watchdog-report: process a /health watchdog fact from watched device
+::  [who]: updates host beat/role/checks and applies debounce + recovery rules
+::
+++  take-watchdog-report
+  |=  [who=ship wr=watchdog-report:reins]
+  ^-  (quip card _state)
+  =^  hcards  state  (take-host-beat who)
+  =/  w=watch-host:reins  (~(gut by watch-hosts) who default-watch-host:lib)
+  =/  old-iv=@dr  interval.w
+  =/  new-iv=@dr  ?:(=(0 interval.wr) old-iv (mul ~s1 (max 10 interval.wr)))
+  ::  if miss-after was the default 3x interval, scale it with interval
+  =/  new-miss=@dr
+    ?:  =(miss-after.w (mul 3 old-iv))  (mul 3 new-iv)
+    miss-after.w
+  =.  w
+    :*  ?:(=('' name.w) name.wr name.w)
+        role.wr
+        enabled.w
+        new-iv
+        new-miss
+        remind.w
+        last-beat.w
+        host-down.w
+        down-since.w
+        host-alerted.w
+        host-last-alert.w
+        checks.wr
+        alerts.w
+        host-mute.w
+        check-mutes.w
+    ==
+  =/  lbl=@t  (host-label:lib who name.w)
+  =/  cs=(list check-result:reins)  checks.wr
+  =|  nalerts=(map @t check-alert:reins)
+  =|  acards=(list card)
+  =/  seq=@ud  1
+  |-  ^-  (quip card _state)
+  ?~  cs
+    =/  fw=watch-host:reins
+      :*  name.w  role.w  enabled.w  interval.w  miss-after.w  remind.w
+          last-beat.w  host-down.w  down-since.w  host-alerted.w  host-last-alert.w
+          checks.w  nalerts  host-mute.w  check-mutes.w
+      ==
+    =.  watch-hosts  (~(put by watch-hosts) who fw)
+    [(weld hcards acards) state]
+  =/  c=check-result:reins  i.cs
+  =/  ca=check-alert:reins  (~(gut by alerts.w) id.c default-check-alert:lib)
+  ?:  ?=(%ok status.c)
+    ?.  alerted.ca
+      $(cs t.cs)
+    =/  dur=@t  (fmt-duration:lib (sub now.bowl (fall since.ca now.bowl)))
+    =/  rc=(list card)
+      %:  emit-alert
+        (alert-tag who w id.c)
+        (crip "Recovered: {(trip lbl)} {(trip name.c)}")
+        (crip "{(trip name.c)} is ok ({(trip detail.c)}; outage {(trip dur)})")
+        seq
+      ==
+    $(cs t.cs, acards (weld acards rc), seq +(seq))
+  ::  non-ok (%warn or %fail): increment debounce streak
+  =/  ns=@ud  +(streak.ca)
+  =/  sn=@da  (fall since.ca now.bowl)
+  =/  sev=check-sev:reins  (eff-check-sev:lib c)
+  =/  muted=?  (is-check-muted:lib w id.c now.bowl)
+  =/  fire=?
+    ?&  enabled.w
+        !muted
+        (gte ns 2)
+        ?|  !alerted.ca
+            &(?=(%critical sev) !=([~ %critical] alert-sev.ca))
+        ==
+    ==
+  ?.  fire
+    =/  nca=check-alert:reins  ca(streak ns, since `sn)
+    $(cs t.cs, nalerts (~(put by nalerts) id.c nca))
+  =/  tag-word=tape  ?:(?=(%critical sev) "CRITICAL" "WARN")
+  =/  fc=(list card)
+    %:  emit-alert
+      (alert-tag who w id.c)
+      (crip "{tag-word}: {(trip lbl)} {(trip name.c)}")
+      (crip "{(trip name.c)} {(trip `@t`status.c)}: {(trip detail.c)}")
+      seq
+    ==
+  =/  nca=check-alert:reins  [ns `sn %.y `sev `now.bowl]
+  $(cs t.cs, nalerts (~(put by nalerts) id.c nca), acards (weld acards fc), seq +(seq))
+::  +watch-wake: periodic /watchdog behn tick on controller. checks dead-man's
+::  switch silence, critical repeat reminders, and newly unmuted failing checks
+::
+++  watch-wake
+  |=  prev-due=(unit @da)
+  ^-  (quip card _state)
+  ::  a large gap past our scheduled wake means this controller was down or
+  ::  paused: grant a fresh 3m grace window so hosts can report before paging
+  =?  watch-grace  &(?=(^ prev-due) (gth now.bowl (add u.prev-due ~m2)))
+    `(add now.bowl ~m3)
+  =?  watch-grace  &(?=(^ watch-grace) (gte now.bowl u.watch-grace))
+    ~
+  =/  in-grace=?  ?=(^ watch-grace)
+  =/  entries=(list [s=ship w=watch-host:reins])  ~(tap by watch-hosts)
+  =|  out=(list card)
+  =/  seq=@ud  100
+  |-  ^-  (quip card _state)
+  ?~  entries
+    =^  acards  state  arm-watchdog
+    [(weld out acards) state]
+  =/  [who=ship raw=watch-host:reins]  i.entries
+  ?.  &(enabled.raw (~(has by devices) who))
+    $(entries t.entries)
+  =/  w=watch-host:reins  (prune-mutes:lib raw now.bowl)
+  =/  lbl=@t  (host-label:lib who name.w)
+  ::  1. Host dead-man's switch (missing heartbeat)
+  =/  [hcards=(list card) nw=watch-host:reins nseq=@ud]
+    ^-  [(list card) watch-host:reins @ud]
+    ?:  |(in-grace ?=(~ last-beat.w))  [~ w seq]
+    ?.  (gte now.bowl (add u.last-beat.w miss-after.w))  [~ w seq]
+    =/  ds=@da  (fall down-since.w u.last-beat.w)
+    =/  w1=watch-host:reins
+      :*  name.w  role.w  enabled.w  interval.w  miss-after.w  remind.w
+          last-beat.w  %.y  `ds  host-alerted.w  host-last-alert.w
+          checks.w  alerts.w  host-mute.w  check-mutes.w
+      ==
+    ?:  (is-check-muted:lib w1 'heartbeat' now.bowl)  [~ w1 seq]
+    =/  dur=@t  (fmt-duration:lib (sub now.bowl ds))
+    ?.  host-alerted.w1
+      =/  c=(list card)
+        %:  emit-alert
+          (alert-tag who w1 'heartbeat')
+          (crip "CRITICAL: {(trip lbl)} DOWN")
+          (crip "No heartbeat from {(trip lbl)} for {(trip dur)}")
+          seq
+        ==
+      =/  w2=watch-host:reins
+        :*  name.w1  role.w1  enabled.w1  interval.w1  miss-after.w1  remind.w1
+            last-beat.w1  host-down.w1  down-since.w1  %.y  `now.bowl
+            checks.w1  alerts.w1  host-mute.w1  check-mutes.w1
+        ==
+      [c w2 +(seq)]
+    ?.  &(?=(^ host-last-alert.w1) (gte now.bowl (add u.host-last-alert.w1 remind.w1)))
+      [~ w1 seq]
+    =/  c=(list card)
+      %:  emit-alert
+        (alert-tag who w1 'heartbeat')
+        (crip "STILL DOWN: {(trip lbl)}")
+        (crip "No heartbeat from {(trip lbl)} for {(trip dur)}")
+        seq
+      ==
+    =/  w2=watch-host:reins
+      :*  name.w1  role.w1  enabled.w1  interval.w1  miss-after.w1  remind.w1
+          last-beat.w1  host-down.w1  down-since.w1  host-alerted.w1  `now.bowl
+          checks.w1  alerts.w1  host-mute.w1  check-mutes.w1
+      ==
+    [c w2 +(seq)]
+  =.  w  nw
+  =.  out  (weld out hcards)
+  =.  seq  nseq
+  ::  2. Local checks: fire if mute just expired, or repeat critical reminders
+  =/  [ccards=(list card) calerts=(map @t check-alert:reins) cseq=@ud]
+    ?:  host-down.w  [~ alerts.w seq]
+    =/  cs=(list check-result:reins)  checks.w
+    =/  am=(map @t check-alert:reins)  alerts.w
+    =|  cc=(list card)
+    =/  sq=@ud  seq
+    |-  ^-  [(list card) (map @t check-alert:reins) @ud]
+    ?~  cs  [cc am sq]
+    =/  c=check-result:reins  i.cs
+    ?:  ?=(%ok status.c)  $(cs t.cs)
+    =/  ca=check-alert:reins  (~(gut by am) id.c default-check-alert:lib)
+    ?:  |((lth streak.ca 2) (is-check-muted:lib w id.c now.bowl))
+      $(cs t.cs)
+    =/  sev=check-sev:reins  (eff-check-sev:lib c)
+    ?.  alerted.ca
+      =/  tag-word=tape  ?:(?=(%critical sev) "CRITICAL" "WARN")
+      =/  fc=(list card)
+        %:  emit-alert
+          (alert-tag who w id.c)
+          (crip "{tag-word}: {(trip lbl)} {(trip name.c)}")
+          (crip "{(trip name.c)} {(trip `@t`status.c)}: {(trip detail.c)}")
+          sq
+        ==
+      =/  nca=check-alert:reins  ca(alerted %.y, alert-sev `sev, last-alert `now.bowl)
+      $(cs t.cs, cc (weld cc fc), am (~(put by am) id.c nca), sq +(sq))
+    ?.  ?&  ?=(%critical sev)
+            ?=(^ last-alert.ca)
+            (gte now.bowl (add u.last-alert.ca remind.w))
+        ==
+      $(cs t.cs)
+    =/  dur=@t  (fmt-duration:lib (sub now.bowl (fall since.ca now.bowl)))
+    =/  rc=(list card)
+      %:  emit-alert
+        (alert-tag who w id.c)
+        (crip "STILL FAILING: {(trip lbl)} {(trip name.c)}")
+        (crip "{(trip name.c)} still failing for {(trip dur)}: {(trip detail.c)}")
+        sq
+      ==
+    =/  nca=check-alert:reins  ca(last-alert `now.bowl)
+    $(cs t.cs, cc (weld cc rc), am (~(put by am) id.c nca), sq +(sq))
+  =/  fw=watch-host:reins
+    :*  name.w  role.w  enabled.w  interval.w  miss-after.w  remind.w
+        last-beat.w  host-down.w  down-since.w  host-alerted.w  host-last-alert.w
+        checks.w  calerts  host-mute.w  check-mutes.w
+    ==
+  =.  watch-hosts  (~(put by watch-hosts) who fw)
+  $(entries t.entries, out (weld out ccards), seq cseq)
+::  +handle-watchdog-do: configure host watchdog settings or mute/unmute
+::
+++  handle-watchdog-do
+  |=  act=watchdog-do:reins
+  ^-  (quip card _state)
+  ?-    -.act
+      %configure
+    =/  w=watch-host:reins  (~(gut by watch-hosts) ship.act default-watch-host:lib)
+    =/  nw=watch-host:reins
+      :*  (fall name.act name.w)
+          (fall role.act role.w)
+          (fall enabled.act enabled.w)
+          (fall interval.act interval.w)
+          (fall miss-after.act miss-after.w)
+          (fall remind.act remind.w)
+          last-beat.w
+          host-down.w
+          down-since.w
+          host-alerted.w
+          host-last-alert.w
+          checks.w
+          alerts.w
+          host-mute.w
+          check-mutes.w
+      ==
+    =.  watch-hosts  (~(put by watch-hosts) ship.act nw)
+    arm-watchdog
+  ::
+      %mute
+    =/  w=watch-host:reins  (~(gut by watch-hosts) ship.act default-watch-host:lib)
+    =/  until=(unit @da)  (bind duration.act |=(d=@dr (add now.bowl d)))
+    =/  hm=(unit (unit @da))  ?~(check.act `until host-mute.w)
+    =/  cm=(map @t (unit @da))
+      ?~(check.act check-mutes.w (~(put by check-mutes.w) u.check.act until))
+    =/  nw=watch-host:reins
+      :*  name.w  role.w  enabled.w  interval.w  miss-after.w  remind.w
+          last-beat.w  host-down.w  down-since.w  host-alerted.w  host-last-alert.w
+          checks.w  alerts.w  hm  cm
+      ==
+    `state(watch-hosts (~(put by watch-hosts) ship.act nw))
+  ::
+      %unmute
+    =/  w=watch-host:reins  (~(gut by watch-hosts) ship.act default-watch-host:lib)
+    =/  hm=(unit (unit @da))  ?~(check.act ~ host-mute.w)
+    =/  cm=(map @t (unit @da))
+      ?~(check.act check-mutes.w (~(del by check-mutes.w) u.check.act))
+    =/  nw=watch-host:reins
+      :*  name.w  role.w  enabled.w  interval.w  miss-after.w  remind.w
+          last-beat.w  host-down.w  down-since.w  host-alerted.w  host-last-alert.w
+          checks.w  alerts.w  hm  cm
+      ==
+    `state(watch-hosts (~(put by watch-hosts) ship.act nw))
+  ==
 --

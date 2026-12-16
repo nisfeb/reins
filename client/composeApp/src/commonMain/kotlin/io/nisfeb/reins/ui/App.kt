@@ -314,6 +314,7 @@ private fun LoggedIn(
     val usage by store.usage.collectAsState()
     val selfHealth by store.selfHealth.collectAsState()
     val deviceInfo by store.deviceInfo.collectAsState()
+    val watchdog by store.watchdog.collectAsState()
     val history by store.history.collectAsState()
     // a newer client release, asked of GitHub at most once a day
     var appUpdate by remember { mutableStateOf<io.nisfeb.reins.reins.AppRelease?>(null) }
@@ -847,6 +848,9 @@ private fun LoggedIn(
                 onAcceptCopy = { store.acceptCopyFrom(it) },
                 onCopyTo = { store.copyTo(it) },
             ),
+            watchdog = watchdog,
+            onMuteWatchdog = { ship, check, mins -> store.muteWatchdog(ship, check, mins) },
+            onUnmuteWatchdog = { ship, check -> store.unmuteWatchdog(ship, check) },
             devices = devices,
             localAgents = inventoryByShip[ourPatp],
             selfState = selfState,

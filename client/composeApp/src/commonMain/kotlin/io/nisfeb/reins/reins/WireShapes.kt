@@ -396,6 +396,7 @@ fun parseDeviceInfo(el: JsonElement): DeviceInfo {
             d["protocol"].asLong(), parseHarnessVersion(d["harnessVersion"]),
             machineState(d["state"].asStr()),
             parseOwnership(d["owners"]),
+            role = d["role"].asStr() ?: "host",
         )
     }
     val self = o["self"].obj()
@@ -405,7 +406,63 @@ fun parseDeviceInfo(el: JsonElement): DeviceInfo {
         machineState(self?.get("state").asStr()),
         hasStates = self?.get("state").asStr() != null,
         selfOwners = parseOwnership(self?.get("owners")),
+        selfRole = self?.get("role").asStr() ?: "host",
     )
+}
+
+/** Parse `/x/watchdog`: per-ship watchdog state, checks and mutes (protocol 22). */
+fun parseWatchdogAll(el: JsonElement): Map<String, WatchdogHost> =
+    el.obj().orEmpty().mapNotNull { (ship, v) ->
+        val o = v.obj() ?: return@mapNotNull null
+        val checks = o["checks"].arr().orEmpty().mapNotNull { ce ->
+            val co = ce.obj() ?: return@mapNotNull null
+            val id = co["id"].asStr() ?: return@mapNotNull null
+            WatchdogCheck(
+                id = id,
+                name = co["name"].asStr() ?: id,
+                severity = co["severity"].asStr() ?: "critical",
+                status = co["status"].asStr() ?: "ok",
+                detail = co["detail"].asStr() ?: "",
+                latencyMs = co["latencyMs"].asLong(),
+                streak = co["streak"].asLong() ?: 0,
+                since = co["since"].asLong(),
+                alerted = co["alerted"].asBool() == true,
+                muted = co["muted"].asBool() == true,
+                muteUntil = co["muteUntil"].asLong(),
+            )
+        }
+        ship to WatchdogHost(
+            ship = ship,
+            name = o["name"].asStr() ?: ship,
+            role = o["role"].asStr() ?: "host",
+            enabled = o["enabled"].asBool() != false,
+            intervalS = o["intervalS"].asLong() ?: 60,
+            missAfterS = o["missAfterS"].asLong() ?: 180,
+            remindS = o["remindS"].asLong() ?: 3600,
+            lastBeat = o["lastBeat"].asLong(),
+            hostDown = o["hostDown"].asBool() == true,
+            downSince = o["downSince"].asLong(),
+            hostAlerted = o["hostAlerted"].asBool() == true,
+            hostMuted = o["hostMuted"].asBool() == true,
+            hostMuteUntil = o["hostMuteUntil"].asLong(),
+            heartbeatMuted = o["heartbeatMuted"].asBool() == true,
+            checks = checks,
+        )
+    }.toMap()
+
+/** Build `%reins-watchdog` mute JSON poke (`minutes == null` mutes until unmuted). */
+fun watchdogMute(ship: String, check: String?, minutes: Int?): JsonObject = buildJsonObject {
+    put("action", "mute")
+    put("ship", ship)
+    if (check != null) put("check", check)
+    if (minutes != null) put("minutes", minutes)
+}
+
+/** Build `%reins-watchdog` unmute JSON poke (`check == null` unmutes the whole host). */
+fun watchdogUnmute(ship: String, check: String?): JsonObject = buildJsonObject {
+    put("action", "unmute")
+    put("ship", ship)
+    if (check != null) put("check", check)
 }
 
 /** Parse `/x/history`: each machine's history by ship; empty on malformed. */

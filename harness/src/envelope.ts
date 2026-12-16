@@ -68,7 +68,7 @@ export type HarnessEvent =
   // connection (protocol 20): {id, status, detail, address?}, secret-free.
   // conn-audit: one entry of a connection's activity log {id, sid, tool,
   // outcome, note}. conn-mail: a watched inbox's new mark {id, mark}
-  | { type: 'report'; kind: 'machine' | 'projects' | 'usage' | 'spend' | 'login' | 'connection' | 'conn-audit' | 'conn-mail'; body: unknown }
+  | { type: 'report'; kind: 'machine' | 'projects' | 'usage' | 'spend' | 'login' | 'connection' | 'conn-audit' | 'conn-mail' | 'watchdog'; body: unknown }
   // the reins CLI (protocol 19): ask this machine's controller to start a
   // session here, or to send, interrupt or end one it controls. An older
   // desk drops it as a bad event

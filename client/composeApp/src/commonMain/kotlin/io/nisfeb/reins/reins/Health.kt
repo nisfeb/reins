@@ -55,6 +55,31 @@ fun healthStatus(online: Boolean, harness: String, h: Health?, now: Long): Healt
     }
 }
 
+/** Combine [healthStatus] with a host's live [WatchdogHost] dead-man's switch and service checks. */
+fun watchdogHealthStatus(online: Boolean, harness: String, h: Health?, w: WatchdogHost?, now: Long): HealthStatus {
+    val base = healthStatus(online, harness, h, now)
+    if (w == null) return base
+    val red = mutableListOf<String>()
+    val amber = mutableListOf<String>()
+    if (w.hostDown) {
+        val age = w.downSince?.let { duration((now - it).coerceAtLeast(0)) } ?: "?"
+        red += "host silent $age"
+    }
+    w.checks.forEach { c ->
+        when (c.status) {
+            "fail" -> red += "${c.name}: ${c.detail.ifBlank { "fail" }}"
+            "warn" -> amber += "${c.name}: ${c.detail.ifBlank { "warn" }}"
+        }
+    }
+    if (base.level == HealthLevel.Red) red.addAll(0, base.reasons)
+    else if (base.level == HealthLevel.Amber) amber.addAll(0, base.reasons)
+    return when {
+        red.isNotEmpty() -> HealthStatus(HealthLevel.Red, red + amber)
+        amber.isNotEmpty() -> HealthStatus(HealthLevel.Amber, amber)
+        else -> base
+    }
+}
+
 /** One dense line of a machine's health, e.g. `disk 48.8G · mem 3.9G · load 0.40 · …`. */
 fun healthLine(h: Health): String = buildList {
     add("disk ${gb(h.diskFreeMb)}")

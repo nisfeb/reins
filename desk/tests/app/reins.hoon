@@ -34,6 +34,7 @@
 /=  owners-mark  /mar/reins/owners
 /=  seen-mark  /mar/reins/seen
 /=  copy-mark  /mar/reins/copy
+/=  watchdog-mark  /mar/reins/watchdog
 |%
 ::  state-2-replica: structural copy of app/reins.hoon's state-2 (its mold is
 ::  internal), built here and fed to +on-load via the soft-cast path.
@@ -689,8 +690,58 @@
       own=host-report:sur
       reports=(map ship host-report:sur)
   ==
+::  state-23-replica: state-23 adds fleet watchdog hosts, timer and grace
++$  state-23-replica
+  $:  %23
+      watch-hosts=(map ship watch-host:sur)
+      watch-timer=(unit @da)
+      watch-grace=(unit @da)
+      seen=(map sid:sur @ud)
+      owners=(set ship)
+      peers=(map ship owner-view:sur)
+      accept=(unit [from=ship until=@da])
+      connections=(map @uv connection:sur)
+      cx=conn-side:sur
+      books=(map @uv sched-book:sur)
+      dev-states=(map ship device-state:sur)
+      labels=(map sid:sur @t)
+      titled=(set sid:sur)
+      stamps=(map sid:sur (map @ud @da))
+      skew=(map sid:sur @ud)
+      requests=(map @uv request:sur)
+      schedules=(map @uv schedule:sur)
+      sched-timer=(unit @da)
+      spend=(map sid:sur sess-spend:sur)
+      history=(map ship (list sample:sur))
+      results=(map task-id:sur task-result:sur)
+      queues=(map sid:sur (list queued:sur))
+      delivering=(map sid:sur [=queued:sur acked=? worked=? lost=?])
+      injecting=(map sid:sur (list queued:sur))
+      turns=(map sid:sur [mark=?(%working %idle %unknown) at=@da])
+      designated-by=(unit ship)
+      moves=(map task-id:sur task-move:sur)
+      task-notes=(list [at=@da id=(unit task-id:sur) note=@t])
+      outbox=(map ship (list @ta))
+      waiting=(unit [host=ship dos=(list task-do:sur)])
+      versions=(map ship version-info:sur)
+      health=(map ship health:sur)
+      meta=(map sid:sur sess-meta:sur)
+      allow=(set ship)
+      harness=?(%up %down)
+      inventory=(list agent-desc:sur)
+      hosted=(map sid:sur session:sur)
+      devices=(map ship device:sur)
+      mirrored=(map sid:sur session:sur)
+      pending=(map @uv [ship=ship sid=(unit sid:sur) deadline=@da])
+      task-host=(unit ship)
+      tick=(unit @dr)
+      tasks=(map task-id:sur task:sur)
+      tick-timer=(unit @da)
+      own=host-report:sur
+      reports=(map ship host-report:sur)
+  ==
 ::  the agent's current state
-+$  state-now  state-22-replica
++$  state-now  state-23-replica
 ::  state-3-replica: state-3 as it was stored, with the old project shape.
 +$  state-3-replica
   $:  %3
@@ -1670,7 +1721,7 @@
   ;<  ~  bind:m  (ex-equal !>(devices.st16) !>(devices.st))
   ;<  ~  bind:m  (ex-equal !>(`(unit session:sur)``ses) !>((~(get by hosted.st) s-sid)))
   ;<  ~  bind:m  (ex-equal !>(`(map sid:sur @ud)`(my ~[[s-sid 1]])) !>(skew.st))
-  ;<  ~  bind:m  (ex-equal !>(`*`+.st16) !>(`*`+>+>+>+>+>+.st))
+  ;<  ~  bind:m  (ex-equal !>(`*`+.st16) !>(`*`+>+>+>+>+>+>+>.st))
   ::  and /x/devices says so
   ;<  res=(unit (unit cage))  bind:m  (get-peek /x/devices)
   ?>  ?=([~ ~ %json *] res)
@@ -1909,7 +1960,7 @@
   ;<  *         bind:m  (do-poke %reins-do !>(`do:sur`[~zod %send-turn s2 'write the docs' ~]))
   ;<  sav=vase  bind:m  get-save
   ::  as a state-16 had it: no labels, no record of who was renamed
-  =/  st16=state-16-replica  [%16 +>+>+>+>+>+:(saved sav)]
+  =/  st16=state-16-replica  [%16 +>+>+>+>+>+>+>:(saved sav)]
   ;<  *         bind:m  (do-load reins-agent `!>(st16))
   ;<  sav=vase  bind:m  get-save
   =/  st  (saved sav)
@@ -6719,7 +6770,7 @@
   ::  state-20's connections and their events, state-19's books,
   ::  state-18's machine states and state-17's labels and hand-renamed
   ::  sessions, which no older frozen state has, are left off
-  [%16 +>+>+>+>+>+:st(tick-timer tick-timer.t, sched-timer sched-timer.t)]
+  [%16 +>+>+>+>+>+>+>:st(tick-timer tick-timer.t, sched-timer sched-timer.t)]
 ::  the frozen state-16, loaded, is kept whole; its devices are all
 ::  active, and the one session whose title is not its first user turn
 ::  counts as renamed by hand
@@ -6755,7 +6806,7 @@
   =/  st  (saved sav)
   ::  it gains no books: its schedules are not quiet and have no runs
   ;<  ~  bind:m  (ex-equal !>(0) !>(~(wyt by books.st)))
-  (ex-equal !>(`*`old) !>(`*`[%18 +>+>+>+>:st(tick-timer tick-timer.t, sched-timer sched-timer.t)]))
+  (ex-equal !>(`*`old) !>(`*`[%18 +>+>+>+>+>+:st(tick-timer tick-timer.t, sched-timer sched-timer.t)]))
 ::  the frozen state-15 gains no stamps, the rest kept whole
 ++  test-frozen-load-15-keeps-everything
   %-  eval-mare
@@ -8231,7 +8282,7 @@
   =.  labels.st  (my ~[[s-sid 'mine']])
   =.  designated-by.st  `~nec
   =.  harness.st  %up
-  =/  old  [%20 +>+>+.st]
+  =/  old  [%20 +>+>+>+>.st]
   %-  eval-mare
   =/  m  (mare ,~)
   ;<  *         bind:m  (do-init %reins reins-agent)
@@ -8242,7 +8293,7 @@
   ;<  ~  bind:m  (ex-equal !>(*(map ship owner-view:sur)) !>(peers.got))
   ;<  ~  bind:m  (ex-equal !>(*(unit [from=ship until=@da])) !>(accept.got))
   ;<  ~  bind:m  (ex-equal !>(allow.st) !>(allow.got))
-  ;<  ~  bind:m  (ex-equal !>(`*`old) !>(`*`[%20 +>+>+:got(tick-timer tick-timer.old, sched-timer sched-timer.old)]))
+  ;<  ~  bind:m  (ex-equal !>(`*`old) !>(`*`[%20 +>+>+>+>:got(tick-timer tick-timer.old, sched-timer sched-timer.old)]))
   ::  and the old rule holds: two allowed ships, nobody owns
   ;<  ~  bind:m  (login-refused ~nec)
   ;<  *  bind:m  (do-poke %noun !>([%disallow ~bud]))
@@ -9307,7 +9358,7 @@
   =/  st=state-now  (hosting ~[s-sid])
   =.  owners.st  (sy ~[~nec])
   =.  labels.st  (my ~[[s-sid 'mine']])
-  =/  old  [%21 +>.st]
+  =/  old  [%21 +>+>+.st]
   %-  eval-mare
   =/  m  (mare ,~)
   ;<  *         bind:m  (do-init %reins reins-agent)
@@ -9315,7 +9366,7 @@
   ;<  sav=vase  bind:m  get-save
   =/  got  (saved sav)
   ;<  ~  bind:m  (ex-equal !>(*(map sid:sur @ud)) !>(seen.got))
-  (ex-equal !>(`*`old) !>(`*`[%21 +>:got(tick-timer tick-timer.old, sched-timer sched-timer.old)]))
+  (ex-equal !>(`*`old) !>(`*`[%21 +>+>+:got(tick-timer tick-timer.old, sched-timer sched-timer.old)]))
 ::  a session read on one device is read on all: the ship keeps the
 ::  newest mark, and /x/sessions says it
 ++  test-seen-keeps-the-newest-mark
@@ -9385,4 +9436,170 @@
   ::  %json poke from our own ship starts the session
   ;<  caz=(list card)  bind:m  (do-poke %json !>(cmd))
   (ex-equal !>(&) !>((spits-act caz 'start')))
+++  test-watchdog-mark-default-sample-validates
+  =/  vale  noun:~(grab watchdog-mark *watchdog-do:sur)
+  ;:  weld
+    (expect-eq:test !>(*watchdog-do:sur) !>($:vale))
+    (expect-eq:test !>(`watchdog-do:sur`[%unmute ~nec ~]) !>((vale [%unmute ~nec ~])))
+    (expect-eq:test !>(%.n) !>(-:(mule |.((vale 42)))))
+  ==
+::  count %trunk and %grubbery alert pokes emitted in a card list
+++  set-now
+  |=  t=@da
+  (jab-bowl |=(b=bowl:gall b(now t)))
+++  alert-pokes
+  |=  caz=(list card:agent:gall)
+  ^-  [trunk=@ud push=@ud]
+  %+  roll  caz
+  |=  [c=card:agent:gall [t=@ud p=@ud]]
+  ?:  ?=([%pass [%alert %trunk *] %agent [* %trunk] %poke %trunk-action *] c)
+    [+(t) p]
+  ?:  ?=([%pass [%alert %push *] %agent [* %grubbery] %poke %grub-cmd *] c)
+    [t +(p)]
+  [t p]
+::  state-22 to state-23: everything kept, existing devices with health seeded
+++  test-load-22-to-23-seeds-watchdog-and-grace
+  =/  st=state-now  *state-now
+  =.  devices.st  (my ~[[~nec [& %up]]])
+  =.  health.st   (my ~[[~nec [100 10 500 1.000 50 60 'active' ~2026.12.16..12.00.00]]])
+  =/  old  [%22 +>+>.st]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *         bind:m  (do-init %reins reins-agent)
+  ;<  *         bind:m  (set-now ~2026.12.16..12.01.00)
+  ;<  *         bind:m  (do-load reins-agent `!>(old))
+  ;<  sav=vase  bind:m  get-save
+  =/  got  (saved sav)
+  ;<  ~  bind:m  (ex-equal !>(`?`%.y) !>((~(has by watch-hosts.got) ~nec)))
+  ;<  ~  bind:m  (ex-equal !>(`?`%.y) !>(?=(^ watch-grace.got)))
+  (ex-equal !>(`?`%.y) !>(?=(^ watch-timer.got)))
+::  dead-man's switch: silent for 3m fires Talon + push alerts; reminder at 60m;
+::  recovery on next beat fires one Recovered alert with outage duration
+++  test-watchdog-dead-mans-switch-and-recovery
+  =/  t0=@da  ~2026.12.16..12.00.00
+  =/  wr=watchdog-report:sur  ['beelink' %watcher 60 ~]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (set-now t0)
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~nec]))
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
+  ::  configure remind=~m2 so we can test critical repeat without a 50m controller-pause gap
+  ;<  *  bind:m  (do-poke %reins-watchdog !>(`watchdog-do:sur`[%configure ~nec ~ ~ ~ ~ ~ `~m2]))
+  ::  first watchdog heartbeat arrives at t0
+  ;<  c0=(list card:agent:gall)  bind:m
+    (do-agent /hel/~nec [~nec %reins] [%fact %json !>((en-watchdog-fact:lib wr))])
+  ;<  ~  bind:m  (ex-equal !>([0 0]) !>((alert-pokes c0)))
+  ::  at t0 + 2m: still under 3m threshold, no alert
+  ;<  *  bind:m  (set-now (add t0 ~m2))
+  ;<  c1=(list card:agent:gall)  bind:m  (do-arvo /watchdog [%behn %wake ~])
+  ;<  ~  bind:m  (ex-equal !>([0 0]) !>((alert-pokes c1)))
+  ::  at t0 + 3m: dead-man's switch fires (1 trunk + 1 push)!
+  ;<  *  bind:m  (set-now (add t0 ~m3))
+  ;<  c2=(list card:agent:gall)  bind:m  (do-arvo /watchdog [%behn %wake ~])
+  ;<  ~  bind:m  (ex-equal !>([%c2 1 1]) !>([%c2 (alert-pokes c2)]))
+  ::  at t0 + 4m: no spam while under 2m remind interval
+  ;<  *  bind:m  (set-now (add t0 ~m4))
+  ;<  c3=(list card:agent:gall)  bind:m  (do-arvo /watchdog [%behn %wake ~])
+  ;<  ~  bind:m  (ex-equal !>([%c3 0 0]) !>([%c3 (alert-pokes c3)]))
+  ::  at t0 + 5m: critical reminder fires once
+  ;<  *  bind:m  (set-now (add t0 ~m5))
+  ;<  c4=(list card:agent:gall)  bind:m  (do-arvo /watchdog [%behn %wake ~])
+  ;<  ~  bind:m  (ex-equal !>([%c4 1 1]) !>([%c4 (alert-pokes c4)]))
+  ::  heartbeat resumes at t0 + 6m: single Recovered alert!
+  ;<  *  bind:m  (set-now (add t0 ~m6))
+  ;<  c5=(list card:agent:gall)  bind:m
+    (do-agent /hel/~nec [~nec %reins] [%fact %json !>((en-watchdog-fact:lib wr))])
+  ;<  ~  bind:m  (ex-equal !>([%c5 1 1]) !>([%c5 (alert-pokes c5)]))
+  ::  next healthy heartbeat sends no duplicate recovery
+  ;<  *  bind:m  (set-now (add t0 ~m7))
+  ;<  c6=(list card:agent:gall)  bind:m
+    (do-agent /hel/~nec [~nec %reins] [%fact %json !>((en-watchdog-fact:lib wr))])
+  (ex-equal !>([%c6 0 0]) !>([%c6 (alert-pokes c6)]))
+::  service check debounce (2 consecutive failures), warn no-repeat, critical repeat, recovery
+++  test-watchdog-check-debounce-mute-and-recovery
+  =/  t0=@da  ~2026.12.16..12.00.00
+  =/  ok-ha=check-result:sur   ['ha' 'Home Assistant' %critical %ok 'HTTP 200' `12]
+  =/  bad-ha=check-result:sur  ['ha' 'Home Assistant' %critical %fail 'HTTP 503' `50]
+  =/  ok-ai=check-result:sur   ['ai' 'AI sidecars' %warn %ok '2/2 active' `5]
+  =/  bad-ai=check-result:sur  ['ai' 'AI sidecars' %warn %warn 'wyoming: failed' `5]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (set-now t0)
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~nec]))
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
+  ::  1st fail: debounced (no alert!)
+  ;<  c1=(list card:agent:gall)  bind:m
+    (do-agent /hel/~nec [~nec %reins] [%fact %json !>((en-watchdog-fact:lib ['beelink' %watcher 60 ~[bad-ha bad-ai]]))])
+  ;<  ~  bind:m  (ex-equal !>([0 0]) !>((alert-pokes c1)))
+  ::  brief blip returns ok: no recovery alert since never alerted
+  ;<  *  bind:m  (set-now (add t0 ~m1))
+  ;<  c2=(list card:agent:gall)  bind:m
+    (do-agent /hel/~nec [~nec %reins] [%fact %json !>((en-watchdog-fact:lib ['beelink' %watcher 60 ~[ok-ha ok-ai]]))])
+  ;<  ~  bind:m  (ex-equal !>([0 0]) !>((alert-pokes c2)))
+  ::  mute 'ha' for 10m, then fail twice: only 'ai' alerts (ha is muted)
+  ;<  b=bowl:gall  bind:m  get-bowl
+  ;<  *  bind:m  (set-src our.b)
+  ;<  *  bind:m  (do-poke %reins-watchdog !>(`watchdog-do:sur`[%mute ~nec `'ha' `~m10]))
+  ;<  *  bind:m  (set-now (add t0 ~m2))
+  ;<  c3=(list card:agent:gall)  bind:m
+    (do-agent /hel/~nec [~nec %reins] [%fact %json !>((en-watchdog-fact:lib ['beelink' %watcher 60 ~[bad-ha bad-ai]]))])
+  ;<  ~  bind:m  (ex-equal !>([0 0]) !>((alert-pokes c3)))
+  ;<  *  bind:m  (set-now (add t0 ~m3))
+  ;<  c4=(list card:agent:gall)  bind:m
+    (do-agent /hel/~nec [~nec %reins] [%fact %json !>((en-watchdog-fact:lib ['beelink' %watcher 60 ~[bad-ha bad-ai]]))])
+  ;<  ~  bind:m  (ex-equal !>([1 1]) !>((alert-pokes c4)))
+  ::  after mute expires (t0 + 12m), watchdog wake fires the still-failing 'ha' alert
+  ;<  *  bind:m  (set-now (add t0 ~m12))
+  ;<  c5=(list card:agent:gall)  bind:m
+    (do-agent /hel/~nec [~nec %reins] [%fact %json !>((en-watchdog-fact:lib ['beelink' %watcher 60 ~[bad-ha bad-ai]]))])
+  ;<  ~  bind:m  (ex-equal !>([1 1]) !>((alert-pokes c5)))
+  ::  after 60m more: send a fresh heartbeat with both still failing, then wake:
+  ::  only critical 'ha' repeats (warn 'ai' does NOT repeat)
+  ;<  *  bind:m  (set-now (add t0 ~m73))
+  ;<  *  bind:m
+    (do-agent /hel/~nec [~nec %reins] [%fact %json !>((en-watchdog-fact:lib ['beelink' %watcher 60 ~[bad-ha bad-ai]]))])
+  ;<  c6=(list card:agent:gall)  bind:m  (do-arvo /watchdog [%behn %wake ~])
+  ;<  ~  bind:m  (ex-equal !>([1 1]) !>((alert-pokes c6)))
+  ::  both recover -> two recovery alerts (ha + ai)
+  ;<  *  bind:m  (set-now (add t0 ~m74))
+  ;<  c7=(list card:agent:gall)  bind:m
+    (do-agent /hel/~nec [~nec %reins] [%fact %json !>((en-watchdog-fact:lib ['beelink' %watcher 60 ~[ok-ha ok-ai]]))])
+  (ex-equal !>([2 2]) !>((alert-pokes c7)))
+::  watcher-only hosts are non-dispatchable: excluded from /x/dispatch and
+::  refused on %start-session
+++  test-watcher-host-is-non-dispatchable
+  =/  wr=watchdog-report:sur  ['beelink' %watcher 60 ~]
+  =/  hr=host-report:sur
+    :*  ~[[~.claude 'claude-code' 'Claude' '{}']]
+        `[4 10 16.000 8.000 100.000 0 ~['a']]
+        ~[['app' '/srv/app' 'main' | 0 0 ~2026.12.16..10.00.00]]
+        ~  ~  ~2026.12.16..12.00.00
+    ==
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~nec]))
+  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
+  ;<  *  bind:m  (do-agent /inv/~nec [~nec %reins] [%fact %reins-inventory !>([%up ~])])
+  ;<  *  bind:m  (do-agent /rep/~nec [~nec %reins] [%fact %reins-report !>(hr)])
+  ;<  *  bind:m  (do-agent /hel/~nec [~nec %reins] [%fact %json !>((en-watchdog-fact:lib wr))])
+  ::  /x/dispatch has no projects / no machines for the watcher host
+  ;<  res=(unit (unit cage))  bind:m  (get-peek /x/dispatch)
+  ?>  ?=([~ ~ %json *] res)
+  =/  j  !<(json q.u.u.res)
+  ?>  ?=([%o *] j)
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``a+~) !>((~(get by p.j) 'projects')))
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``a+~) !>((~(get by p.j) 'machines')))
+  ::  /x/devices marks ~nec as role="watcher"
+  ;<  dres=(unit (unit cage))  bind:m  (get-peek /x/devices)
+  ?>  ?=([~ ~ %json *] dres)
+  =/  dj  !<(json q.u.u.dres)
+  ?>  ?=([%o *] dj)
+  =/  ds  (~(got by p.dj) 'devices')
+  ?>  ?=([%a [%o *] ~] ds)
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``s+'watcher') !>((~(get by p.i.p.ds) 'role')))
+  ::  %start-session on a watcher host is refused
+  (ex-fail (do-poke %reins-do !>(`do:sur`[~nec %start-session [~zod 0v7] ~.claude '/srv/app' '{}'])))
 --

@@ -1,8 +1,12 @@
 // Sends report events: machine every 60 s, projects every 5 min, usage as
 // sessions see rate-limit events, spend when the spend tracker says so.
+import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
 import type { Config } from './config.js';
 import { machineReport, scanProjects, pierMb, cometStatus, runFile, type Run } from './reports.js';
 import { scanHostProjects } from './hosts.js';
+import { HARNESS_DIR } from './version.js';
 
 export interface RateLimitInfo { status: string; resetsAt?: number; rateLimitType?: string; utilization?: number }
 export interface UsageWindow { window: string; utilization: number; resetsAt: number; status: string }
@@ -25,6 +29,7 @@ export class Reporter {
               private live: () => number,
               private opts: { machineMs?: number; projectsMs?: number; pier?: string; run?: Run;
                               now?: () => number; projectsSoonMs?: number;
+                              checksConfig?: string; probeScript?: string;
                               // run with each machine report after the first
                               onTick?: () => Promise<void> } = {}) {
     this.started = this.now();
@@ -43,10 +48,28 @@ export class Reporter {
     this.comet = await cometStatus(run);
   }
 
+  // Run the shared local probe engine (--once) when checks.json exists on this host.
+  async sendWatchdog(): Promise<void> {
+    const cfgPath = this.opts.checksConfig ?? join(homedir(), '.config', 'reins', 'checks.json');
+    if (!existsSync(cfgPath)) return;
+    const script = this.opts.probeScript ?? resolve(HARNESS_DIR, '..', 'probe', 'reins_probe.py');
+    if (!existsSync(script)) return;
+    const run = this.opts.run ?? runFile;
+    try {
+      const { stdout } = await run('python3', [script, '--once', '--config', cfgPath], { timeout: 30_000 });
+      const parsed = JSON.parse(stdout);
+      if (parsed && typeof parsed === 'object' && Array.isArray(parsed.checks)) {
+        this.send('watchdog', { ...parsed, role: 'host' });
+      }
+    } catch (err) {
+      console.error(`[harness] watchdog probe failed: ${err}`);
+    }
+  }
+
   start(): void {
-    void this.refreshHealth().then(() => this.sendMachine());
+    void this.refreshHealth().then(() => { this.sendMachine(); void this.sendWatchdog(); });
     this.timers.push(setInterval(() => {
-      void this.refreshHealth().then(() => this.sendMachine());
+      void this.refreshHealth().then(() => { this.sendMachine(); void this.sendWatchdog(); });
       void this.opts.onTick?.().catch(e => console.error(`[harness] report tick: ${e}`));
     }, this.opts.machineMs ?? 60_000));
     this.timers.push(setInterval(() => this.sendProjects(), this.opts.projectsMs ?? 300_000));

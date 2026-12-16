@@ -14,7 +14,7 @@
 ::  ship <-> harness or ship <-> client protocol. a harness reports the one
 ::  it expects; the client compares both with its own.
 ::
-++  protocol  21
+++  protocol  22
 ::
 ++  en-env
   |=  [id=@t kind=@t body=json]
@@ -1411,6 +1411,9 @@
   ::
       %'conn-mail'
     (bind (de-conn-mail body) |=(m=conn-mail:reins [%conn-mail m]))
+  ::
+      %'watchdog'
+    (bind (de-watchdog-report body) |=(w=watchdog-report:reins [%watchdog w]))
   ==
 ::  +de-login-result: a login-verification report body {account, loggedIn,
 ::  detail}; the detail is clamped and never a token (the harness redacts)
@@ -1669,6 +1672,7 @@
     %connection  hr
     %conn-audit  hr
     %conn-mail   hr
+    %watchdog    hr
   ==
 ::  fleet dispatch: scoring. pure; the agent passes hosts whose harness is up.
 ::
@@ -3131,5 +3135,327 @@
       ==
       ['sid' ?~(sid.r ~ (en-sid u.sid.r))]
       ['note' s+note.r]
+  ==
+::  fleet watchdog (protocol 22)
+::
+++  default-check-alert
+  ^-  check-alert:reins
+  [0 ~ %.n ~ ~]
+::  +default-watch-host: initial config and alert state for a host
+::
+++  default-watch-host
+  ^-  watch-host:reins
+  :*  ''                                        ::  name
+      %host                                     ::  role
+      %.y                                       ::  enabled
+      ~m1                                       ::  interval (60s)
+      ~m3                                       ::  miss-after (3m)
+      ~h1                                       ::  remind (60m)
+      ~                                         ::  last-beat
+      %.n                                       ::  host-down
+      ~                                         ::  down-since
+      %.n                                       ::  host-alerted
+      ~                                         ::  host-last-alert
+      ~                                         ::  checks
+      ~                                         ::  alerts
+      ~                                         ::  host-mute
+      ~                                         ::  check-mutes
+  ==
+::  +de-host-role
+::
+++  de-host-role
+  |=  t=@t
+  ^-  (unit host-role:reins)
+  ?+  t  ~
+    %'host'     `%host
+    %'watcher'  `%watcher
+  ==
+::  +de-check-status
+::
+++  de-check-status
+  |=  t=@t
+  ^-  (unit check-status:reins)
+  ?+  t  ~
+    %'ok'    `%ok
+    %'warn'  `%warn
+    %'fail'  `%fail
+  ==
+::  +de-check-sev
+::
+++  de-check-sev
+  |=  t=@t
+  ^-  (unit check-sev:reins)
+  ?+  t  ~
+    %'warn'      `%warn
+    %'critical'  `%critical
+  ==
+::  +eff-check-sev: effective alerting severity for a non-ok check
+::
+++  eff-check-sev
+  |=  c=check-result:reins
+  ^-  check-sev:reins
+  ?:  ?=(%warn status.c)  %warn
+  severity.c
+::  +de-check-result: one check result from a probe payload (secret-free,
+::  fields clamped to keep ship state bounded)
+::
+++  de-check-result
+  |=  jon=json
+  ^-  (unit check-result:reins)
+  ?.  ?=([%o *] jon)  ~
+  =/  m  p.jon
+  =/  id  (so-at m 'id')
+  =/  st  (biff (so-at m 'status') de-check-status)
+  ?:  |(?=(~ id) ?=(~ st) =('' u.id))  ~
+  =/  nm  (end [3 80] (fall (so-at m 'name') u.id))
+  =/  sv  (fall (biff (so-at m 'severity') de-check-sev) %critical)
+  =/  dt  (end [3 200] (fall (so-at m 'detail') ''))
+  =/  la  (nu-at m 'latencyMs')
+  `[(end [3 64] u.id) nm sv u.st dt la]
+::
+++  en-check-result
+  |=  c=check-result:reins
+  ^-  json
+  %-  pairs:enjs:format
+  :~  ['id' s+id.c]
+      ['name' s+name.c]
+      ['severity' s+`@t`severity.c]
+      ['status' s+`@t`status.c]
+      ['detail' s+detail.c]
+      ['latencyMs' ?~(latency.c ~ (numb:enjs:format u.latency.c))]
+  ==
+::  +de-watchdog-report: local probe report body from harness or watcher
+::
+++  de-watchdog-report
+  |=  jon=json
+  ^-  (unit watchdog-report:reins)
+  ?.  ?=([%o *] jon)  ~
+  =/  m  p.jon
+  =/  nm  (end [3 64] (fall (so-at m 'name') ''))
+  =/  rl  (fall (biff (so-at m 'role') de-host-role) %host)
+  =/  iv  (fall (nu-at m 'intervalS') 60)
+  =/  cs  (~(get by m) 'checks')
+  =/  checks=(list check-result:reins)
+    ?.  ?=([~ %a *] cs)  ~
+    (scag 64 (murn p.u.cs de-check-result))
+  `[nm rl iv checks]
+::  +en-watchdog-fact: /health %json fact carrying role and latest checks
+::
+++  en-watchdog-fact
+  |=  w=watchdog-report:reins
+  ^-  json
+  %-  pairs:enjs:format
+  :~  ['type' s+'watchdog']
+      ['name' s+name.w]
+      ['role' s+`@t`role.w]
+      ['intervalS' (numb:enjs:format interval.w)]
+      ['checks' a+(turn checks.w en-check-result)]
+  ==
+::  +de-watchdog-fact: parse the /health %json fact back; ~ for any other
+::
+++  de-watchdog-fact
+  |=  jon=json
+  ^-  (unit watchdog-report:reins)
+  ?.  ?=([%o *] jon)  ~
+  ?.  =(`'watchdog' (so-at p.jon 'type'))  ~
+  (de-watchdog-report jon)
+::  +de-watchdog-do: client/dojo %reins-watchdog JSON poke
+::
+++  de-watchdog-do
+  |=  jon=json
+  ^-  (unit watchdog-do:reins)
+  ?.  ?=([%o *] jon)  ~
+  =/  m  p.jon
+  =/  act  (so-at m 'action')
+  ?~  act  ~
+  =/  shp  (biff (so-at m 'ship') (cury slaw %p))
+  ?~  shp  ~
+  ?+    u.act  ~
+      %'mute'
+    =/  chk=(unit @t)
+      =/  c  (so-at m 'check')
+      ?:  |(?=(~ c) =('' u.c))  ~
+      c
+    =/  dur=(unit @dr)
+      =/  ms  (nu-at m 'minutes')
+      ?^  ms  ?:(=(0 u.ms) ~ `(mul ~m1 u.ms))
+      =/  ss  (nu-at m 'seconds')
+      ?^  ss  ?:(=(0 u.ss) ~ `(mul ~s1 u.ss))
+      ~
+    `[%mute u.shp chk dur]
+  ::
+      %'unmute'
+    =/  chk=(unit @t)
+      =/  c  (so-at m 'check')
+      ?:  |(?=(~ c) =('' u.c))  ~
+      c
+    `[%unmute u.shp chk]
+  ::
+      %'configure'
+    =/  nm  (so-at m 'name')
+    =/  rl  (biff (so-at m 'role') de-host-role)
+    =/  en  (bo-at m 'enabled')
+    =/  iv  (bind (nu-at m 'intervalS') |=(s=@ud (mul ~s1 (max 10 s))))
+    =/  ma  (bind (nu-at m 'missAfterS') |=(s=@ud (mul ~s1 (max 30 s))))
+    =/  rm  (bind (nu-at m 'remindS') |=(s=@ud (mul ~s1 (max 60 s))))
+    `[%configure u.shp nm rl en iv ma rm]
+  ==
+::  +host-label: friendly host name when set, else short ship patp
+::
+++  host-label
+  |=  [s=ship name=@t]
+  ^-  @t
+  ?.  =('' name)  name
+  =/  t=tape  (trip (scot %p s))
+  =/  n=@ud  (lent t)
+  ?:  (lte n 20)  (scot %p s)
+  (crip (weld (scag 7 t) (weld ".." (slag (sub n 6) t))))
+::  +slug-cord: lowercase [a-z0-9-] tag component for push/trunk tags
+::
+++  slug-cord
+  |=  t=@t
+  ^-  @t
+  =/  raw=tape  (trip t)
+  =/  out=tape
+    %+  murn  raw
+    |=  c=@tD
+    ^-  (unit @tD)
+    ?:  &((gte c 'a') (lte c 'z'))  `c
+    ?:  &((gte c '0') (lte c '9'))  `c
+    ?:  &((gte c 'A') (lte c 'Z'))  `(add c 32)
+    ?:  |(=(c '-') =(c '_') =(c ' ') =(c '.'))  `'-'
+    ~
+  ?:  =(~ out)  'x'
+  (end [3 48] (crip out))
+::  +fmt-duration: human-readable outage length for recovery alerts
+::
+++  fmt-duration
+  |=  d=@dr
+  ^-  @t
+  =/  secs=@ud  (div d ~s1)
+  ?:  (lth secs 60)  (crip "{(a-co:co secs)}s")
+  =/  mins=@ud  (div secs 60)
+  =/  rsec=@ud  (mod secs 60)
+  ?:  (lth mins 60)
+    ?:  =(0 rsec)  (crip "{(a-co:co mins)}m")
+    (crip "{(a-co:co mins)}m {(a-co:co rsec)}s")
+  =/  hrs=@ud  (div mins 60)
+  =/  rmin=@ud  (mod mins 60)
+  ?:  (lth hrs 24)
+    ?:  =(0 rmin)  (crip "{(a-co:co hrs)}h")
+    (crip "{(a-co:co hrs)}h {(a-co:co rmin)}m")
+  =/  days=@ud  (div hrs 24)
+  =/  rhr=@ud  (mod hrs 24)
+  ?:  =(0 rhr)  (crip "{(a-co:co days)}d")
+  (crip "{(a-co:co days)}d {(a-co:co rhr)}h")
+::  +is-host-muted: whether the entire host is muted at [now]
+::
+++  is-host-muted
+  |=  [w=watch-host:reins now=@da]
+  ^-  ?
+  ?~  host-mute.w  %.n
+  ?~  u.host-mute.w  %.y
+  (lth now u.u.host-mute.w)
+::  +is-check-muted: whether [check-id] (or its host) is muted at [now]
+::
+++  is-check-muted
+  |=  [w=watch-host:reins id=@t now=@da]
+  ^-  ?
+  ?:  (is-host-muted w now)  %.y
+  =/  cm  (~(get by check-mutes.w) id)
+  ?~  cm  %.n
+  ?~  u.cm  %.y
+  (lth now u.u.cm)
+::  +prune-mutes: drop expired timed mutes from [w] at [now]
+::
+++  prune-mutes
+  |=  [w=watch-host:reins now=@da]
+  ^-  watch-host:reins
+  =/  hm=(unit (unit @da))
+    ?~  host-mute.w  ~
+    ?~  u.host-mute.w  host-mute.w
+    ?:((lth now u.u.host-mute.w) host-mute.w ~)
+  =/  cms=(map @t (unit @da))
+    %-  ~(gas by *(map @t (unit @da)))
+    %+  skim  ~(tap by check-mutes.w)
+    |=  [* u=(unit @da)]
+    ?~(u %.y (lth now u.u))
+  w(host-mute hm, check-mutes cms)
+::  +with-device-roles: attach 'role' ('host'|'watcher') to /x/devices JSON
+::
+++  with-device-roles
+  |=  [jon=json our=ship roles=(map ship host-role:reins)]
+  ^-  json
+  ?.  ?=([%o *] jon)  jon
+  =/  m  p.jon
+  =/  role-of
+    |=  s=ship
+    ^-  json
+    s+`@t`(~(gut by roles) s %host)
+  =/  devs=(unit json)  (~(get by m) 'devices')
+  =/  ndevs=json
+    ?.  ?=([~ %a *] devs)  (fall devs a+~)
+    :-  %a
+    %+  turn  p.u.devs
+    |=  e=json
+    ?.  ?=([%o *] e)  e
+    =/  sh  (biff (so-at p.e 'ship') (cury slaw %p))
+    ?~  sh  e
+    [%o (~(put by p.e) 'role' (role-of u.sh))]
+  =/  self=(unit json)  (~(get by m) 'self')
+  =/  nself=json
+    ?.  ?=([~ %o *] self)  (fall self ~)
+    [%o (~(put by p.u.self) 'role' (role-of our))]
+  [%o (~(put by (~(put by m) 'devices' ndevs)) 'self' nself)]
+::  +en-watchdog-all: /x/watchdog JSON map of ship -> watchdog status
+::
+++  en-watchdog-all
+  |=  [hosts=(map ship watch-host:reins) now=@da]
+  ^-  json
+  :-  %o
+  %-  ~(gas by *(map @t json))
+  %+  turn  ~(tap by hosts)
+  |=  [s=ship raw=watch-host:reins]
+  ^-  [@t json]
+  =/  w  (prune-mutes raw now)
+  =/  hm-until=(unit @da)
+    ?~  host-mute.w  ~
+    u.host-mute.w
+  :-  (scot %p s)
+  %-  pairs:enjs:format
+  :~  ['name' s+(host-label s name.w)]
+      ['rawName' s+name.w]
+      ['role' s+`@t`role.w]
+      ['enabled' b+enabled.w]
+      ['intervalS' (numb:enjs:format (div interval.w ~s1))]
+      ['missAfterS' (numb:enjs:format (div miss-after.w ~s1))]
+      ['remindS' (numb:enjs:format (div remind.w ~s1))]
+      ['lastBeat' ?~(last-beat.w ~ (numb:enjs:format (da-unix u.last-beat.w)))]
+      ['hostDown' b+host-down.w]
+      ['downSince' ?~(down-since.w ~ (numb:enjs:format (da-unix u.down-since.w)))]
+      ['hostAlerted' b+host-alerted.w]
+      ['hostMuted' b+(is-host-muted w now)]
+      ['hostMuteUntil' ?~(hm-until ~ (numb:enjs:format (da-unix u.hm-until)))]
+      ['heartbeatMuted' b+(is-check-muted w 'heartbeat' now)]
+      :-  'checks'
+      :-  %a
+      %+  turn  checks.w
+      |=  c=check-result:reins
+      =/  ca  (~(gut by alerts.w) id.c default-check-alert)
+      =/  cm  (~(get by check-mutes.w) id.c)
+      =/  cm-until=(unit @da)  ?~(cm ~ u.cm)
+      %-  pairs:enjs:format
+      :~  ['id' s+id.c]
+          ['name' s+name.c]
+          ['severity' s+`@t`severity.c]
+          ['status' s+`@t`status.c]
+          ['detail' s+detail.c]
+          ['latencyMs' ?~(latency.c ~ (numb:enjs:format u.latency.c))]
+          ['streak' (numb:enjs:format streak.ca)]
+          ['since' ?~(since.ca ~ (numb:enjs:format (da-unix u.since.ca)))]
+          ['alerted' b+alerted.ca]
+          ['muted' b+(is-check-muted w id.c now)]
+          ['muteUntil' ?~(cm-until ~ (numb:enjs:format (da-unix u.cm-until)))]
+      ==
   ==
 --

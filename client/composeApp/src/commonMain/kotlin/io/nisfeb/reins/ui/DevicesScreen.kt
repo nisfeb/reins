@@ -57,7 +57,10 @@ import io.nisfeb.reins.reins.HealthAlert
 import io.nisfeb.reins.reins.HarnessVersion
 import io.nisfeb.reins.reins.HealthLevel
 import io.nisfeb.reins.reins.HealthStatus
+import io.nisfeb.reins.reins.WatchdogCheck
+import io.nisfeb.reins.reins.WatchdogHost
 import io.nisfeb.reins.reins.healthLine
+import io.nisfeb.reins.reins.watchdogHealthStatus
 import io.nisfeb.reins.reins.Sample
 import io.nisfeb.reins.reins.sparkFractions
 import io.nisfeb.reins.reins.sparkSeries
@@ -171,6 +174,12 @@ fun DevicesScreen(
     onOpenSchedules: () -> Unit = {},
     /** Who owns each machine, and the pokes that change it or copy between ships (protocol 21); null offers none. */
     owners: OwnersUi? = null,
+    /** Fleet watchdog status per ship (protocol 22); empty on older desks. */
+    watchdog: Map<String, WatchdogHost> = emptyMap(),
+    /** Mute a host or check for [minutes] (null = until unmuted). */
+    onMuteWatchdog: ((ship: String, check: String?, minutes: Int?) -> Unit)? = null,
+    /** Unmute a host or check. */
+    onUnmuteWatchdog: ((ship: String, check: String?) -> Unit)? = null,
 ) {
     var newShip by remember { mutableStateOf("") }
     var tab by remember { mutableStateOf(0) }
@@ -211,6 +220,7 @@ fun DevicesScreen(
                 onSelectDevice = onSelectDevice, selfHealth = selfHealth, history = history,
                 selfHarness = selfHarness, versionLine = versionLine, capsOf = capsOf, alertsOf = alertsOf, harnessNotesOf = harnessNotesOf,
                 freeSpaceOf = freeSpaceOf, moveAllOf = moveAllOf, selfState = selfState, onMachineAction = onMachineAction, owners = owners,
+                watchdog = watchdog, onMuteWatchdog = onMuteWatchdog, onUnmuteWatchdog = onUnmuteWatchdog,
             )
         }
         return
@@ -375,6 +385,7 @@ fun DevicesScreen(
                 onSelectDevice = onSelectDevice, selfHealth = selfHealth, history = history,
                 selfHarness = selfHarness, versionLine = versionLine, capsOf = capsOf, alertsOf = alertsOf, harnessNotesOf = harnessNotesOf,
                 freeSpaceOf = freeSpaceOf, moveAllOf = moveAllOf, selfState = selfState, onMachineAction = onMachineAction, owners = owners,
+                watchdog = watchdog, onMuteWatchdog = onMuteWatchdog, onUnmuteWatchdog = onUnmuteWatchdog,
             )
         }
     }
@@ -407,6 +418,9 @@ private fun MachinesPanel(
     selfState: MachineState = MachineState.Active,
     onMachineAction: ((String, MachineAction) -> Unit)? = null,
     owners: OwnersUi? = null,
+    watchdog: Map<String, WatchdogHost> = emptyMap(),
+    onMuteWatchdog: ((ship: String, check: String?, minutes: Int?) -> Unit)? = null,
+    onUnmuteWatchdog: ((ship: String, check: String?) -> Unit)? = null,
 ) {
     // Pause and Start draining ask first; Resume and the checklist go straight through
     var asking by remember { mutableStateOf<Pair<String, MachineAction>?>(null) }
@@ -506,6 +520,9 @@ private fun MachinesPanel(
                 onAction = act?.let { f -> { a -> f(d.ship, a) } },
                 ownership = d.owners, canChangeOwners = weOwn(ourPatp, d.ship, d.owners),
                 onSetOwner = owners?.let { u -> { ship, on -> u.onSetOwner(d.ship, ship, on) } },
+                watchdog = watchdog[d.ship],
+                onMuteWatchdog = onMuteWatchdog?.let { f -> { chk, mins -> f(d.ship, chk, mins) } },
+                onUnmuteWatchdog = onUnmuteWatchdog?.let { f -> { chk -> f(d.ship, chk) } },
                 onClick = { onSelectDevice(d.ship) })
         }
         // none in the cluster yet: say so, and how to add one, rather than a blank list
@@ -549,15 +566,23 @@ private fun DeviceRow(
     notes: List<String> = emptyList(), onFreeSpace: (() -> Unit)? = null, onMoveAll: (() -> Unit)? = null,
     onAction: ((MachineAction) -> Unit)? = null,
     ownership: Ownership? = null, canChangeOwners: Boolean = true, onSetOwner: ((String, Boolean) -> Unit)? = null,
+    watchdog: WatchdogHost? = null,
+    onMuteWatchdog: ((check: String?, minutes: Int?) -> Unit)? = null,
+    onUnmuteWatchdog: ((check: String?) -> Unit)? = null,
     onClick: () -> Unit,
 ) {
+    val label = watchdog?.name?.takeIf { it.isNotBlank() && it != device.ship }
     MachineCard(
-        ship = device.ship, detail = null, harness = device.harness, health = device.health,
+        ship = device.ship, detail = label, harness = device.harness, health = device.health,
         version = device.harnessVersion, history = history,
-        status = healthStatus(device.online, device.harness, device.health, System.currentTimeMillis() / 1000),
-        onClick = onClick, caps = caps, alerts = alerts, notes = notes, onFreeSpace = onFreeSpace, onMoveAll = onMoveAll,
+        status = watchdogHealthStatus(device.online, device.harness, device.health, watchdog, System.currentTimeMillis() / 1000),
+        onClick = onClick, caps = caps, alerts = alerts, notes = notes,
+        onFreeSpace = if (device.isWatcher) null else onFreeSpace,
+        onMoveAll = if (device.isWatcher) null else onMoveAll,
         state = device.state, actions = machineActions(device.state), onAction = onAction,
         ownership = ownership, canChangeOwners = canChangeOwners, onSetOwner = onSetOwner,
+        isWatcher = device.isWatcher || watchdog?.isWatcher == true,
+        watchdog = watchdog, onMuteWatchdog = onMuteWatchdog, onUnmuteWatchdog = onUnmuteWatchdog,
     )
 }
 
@@ -585,6 +610,10 @@ private fun MachineCard(
     /** Whether this ship owns the machine: only an owner adds or removes owners. */
     canChangeOwners: Boolean = true,
     onSetOwner: ((String, Boolean) -> Unit)? = null,
+    isWatcher: Boolean = false,
+    watchdog: WatchdogHost? = null,
+    onMuteWatchdog: ((check: String?, minutes: Int?) -> Unit)? = null,
+    onUnmuteWatchdog: ((check: String?) -> Unit)? = null,
 ) {
     ReinsCard(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
@@ -595,8 +624,9 @@ private fun MachineCard(
                 HealthDot(status.level)
                 Spacer(Modifier.width(12.dp))
                 ShipLabel(ship, Modifier.weight(1f), detail = detail)
+                if (isWatcher) RoleBadge(ship)
                 StateBadge(ship, state)
-                HarnessBadge(harness)
+                HarnessBadge(if (isWatcher && harness == "up") "watcher" else harness)
             }
             // P2: a loud error-colour marker naming each crossed threshold.
             if (alerts.isNotEmpty()) {
@@ -616,6 +646,9 @@ private fun MachineCard(
                 )
             }
             HistorySparks(history)
+            watchdog?.let {
+                WatchdogBlock(ship, it, onMuteWatchdog, onUnmuteWatchdog)
+            }
             ownership?.let { OwnersBlock(ship, it, canChangeOwners, onSetOwner) }
             // the machine's Claude spend against its daily cost cap
             caps?.let {
@@ -742,9 +775,21 @@ private fun StateBadge(ship: String, state: MachineState) {
 }
 
 @Composable
+private fun RoleBadge(ship: String) {
+    Box(
+        modifier = Modifier.padding(end = 6.dp).clip(MaterialTheme.shapes.small)
+            .background(MaterialTheme.colorScheme.secondaryContainer)
+            .padding(horizontal = 8.dp, vertical = 4.dp).testTag("role:$ship"),
+    ) {
+        Text("watcher-only", style = MaterialTheme.typography.labelSmall)
+    }
+}
+
+@Composable
 private fun HarnessBadge(harness: String) {
     val (bg, label) = when (harness) {
         "up" -> MaterialTheme.colorScheme.primaryContainer to "harness up"
+        "watcher" -> MaterialTheme.colorScheme.primaryContainer to "probe up"
         "down" -> MaterialTheme.colorScheme.errorContainer to "harness down"
         else -> MaterialTheme.colorScheme.surfaceVariant to "harness ?"
     }
@@ -753,6 +798,96 @@ private fun HarnessBadge(harness: String) {
             .padding(horizontal = 8.dp, vertical = 4.dp),
     ) {
         Text(label, style = MaterialTheme.typography.labelSmall)
+    }
+}
+
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun WatchdogBlock(
+    ship: String,
+    w: WatchdogHost,
+    onMute: ((check: String?, minutes: Int?) -> Unit)?,
+    onUnmute: ((check: String?) -> Unit)?,
+) {
+    val now = System.currentTimeMillis() / 1000
+    Column(Modifier.padding(start = 24.dp, top = 6.dp).testTag("watchdog:$ship")) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            val beatText = when {
+                w.hostDown -> "HOST DOWN"
+                w.lastBeat != null -> "heartbeat ${(now - w.lastBeat).coerceAtLeast(0)}s ago"
+                else -> "no heartbeat yet"
+            }
+            Text(
+                beatText + if (w.hostMuted) " · muted" else "",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = if (w.hostDown) FontWeight.Bold else FontWeight.Normal),
+                color = if (w.hostDown) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            if (onMute != null && onUnmute != null) {
+                if (w.hostMuted) {
+                    TextButton(onClick = { onUnmute(null) }, modifier = Modifier.testTag("wdUnmute:$ship")) { Text("Unmute") }
+                } else {
+                    var menu by remember { mutableStateOf(false) }
+                    Box {
+                        TextButton(onClick = { menu = true }, modifier = Modifier.testTag("wdMute:$ship")) { Text("Mute…") }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            DropdownMenuItem(text = { Text("Mute 30m") }, onClick = { menu = false; onMute(null, 30) })
+                            DropdownMenuItem(text = { Text("Mute 2h") }, onClick = { menu = false; onMute(null, 120) })
+                            DropdownMenuItem(text = { Text("Mute until unmuted") }, onClick = { menu = false; onMute(null, null) })
+                        }
+                    }
+                }
+            }
+        }
+        w.checks.forEach { c ->
+            WatchdogCheckRow(ship, c, onMute, onUnmute)
+        }
+    }
+}
+
+@Composable
+private fun WatchdogCheckRow(
+    ship: String,
+    c: WatchdogCheck,
+    onMute: ((check: String?, minutes: Int?) -> Unit)?,
+    onUnmute: ((check: String?) -> Unit)?,
+) {
+    val level = when (c.status) {
+        "ok" -> HealthLevel.Green
+        "warn" -> HealthLevel.Amber
+        "fail" -> HealthLevel.Red
+        else -> HealthLevel.Unknown
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp).testTag("wdCheck:$ship:${c.id}"),
+    ) {
+        Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(healthColor(level)))
+        Spacer(Modifier.width(8.dp))
+        Column(Modifier.weight(1f)) {
+            val lat = c.latencyMs?.let { " · ${it}ms" }.orEmpty()
+            val muteSuffix = if (c.muted) " · muted" else ""
+            Text(
+                "${c.name}: ${c.detail.ifBlank { c.status }}$lat$muteSuffix",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (c.status == "ok") MaterialTheme.colorScheme.onSurface else healthColor(level),
+            )
+        }
+        if (onMute != null && onUnmute != null) {
+            if (c.muted) {
+                TextButton(onClick = { onUnmute(c.id) }, modifier = Modifier.testTag("wdUnmute:$ship:${c.id}")) { Text("Unmute") }
+            } else {
+                var menu by remember { mutableStateOf(false) }
+                Box {
+                    TextButton(onClick = { menu = true }, modifier = Modifier.testTag("wdMute:$ship:${c.id}")) { Text("Mute") }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(text = { Text("30m") }, onClick = { menu = false; onMute(c.id, 30) })
+                        DropdownMenuItem(text = { Text("2h") }, onClick = { menu = false; onMute(c.id, 120) })
+                        DropdownMenuItem(text = { Text("Until unmuted") }, onClick = { menu = false; onMute(c.id, null) })
+                    }
+                }
+            }
+        }
     }
 }
 

@@ -1,0 +1,12 @@
+[Unit]
+Description=reins watcher: local service health probes over the comet lick socket
+After=default.target reins-comet.service
+
+[Service]
+WorkingDirectory=%h/software/personal/reins/probe
+ExecStart=/usr/bin/python3 %h/software/personal/reins/probe/reins_probe.py --daemon --config %h/.config/reins/checks.json
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

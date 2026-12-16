@@ -4,7 +4,8 @@
 # checkout. See docs/FLEET.md.
 #
 #   scripts/add-machine.sh TARGET [--name NAME] [--port N]
-#                          [--project-root DIR ...] [--from STEP]
+#                          [--project-root DIR ...] [--watcher]
+#                          [--checks-config FILE] [--from STEP]
 #                          [--yes-controller] [--dry-run]
 #
 # TARGET is an ssh target (user@host or a host alias) this machine reaches
@@ -88,12 +89,14 @@ MAX_SKEW=${REINS_MAX_SKEW:-60}
 POLL=${REINS_POLL:-5}                       # seconds between looks at the target
 TICK=$((POLL > 0 ? POLL : 1))
 
-target='' name='' port=22 from=check yes='' roots=()
+target='' name='' port=22 from=check yes='' watcher='' checks_cfg='' roots=()
 while (($#)); do
   case $1 in
     --name) name=${2:?--name needs a value}; shift ;;
     --port) port=${2:?--port needs a value}; shift ;;
     --project-root) roots+=("${2:?--project-root needs a directory}"); shift ;;
+    --watcher) watcher=1 ;;
+    --checks-config) checks_cfg=${2:?--checks-config needs a file}; shift ;;
     --from) from=${2:?--from needs a step}; shift ;;
     --yes-controller) yes=1 ;;
     --dry-run) DRY=1 ;;
@@ -103,6 +106,7 @@ while (($#)); do
   esac
   shift
 done
+[[ -z "$checks_cfg" || -f "$checks_cfg" ]] || die "--checks-config '$checks_cfg' does not exist"
 [[ -n "$target" ]] || die "usage: add-machine.sh TARGET [--name NAME] [options] (see --help)"
 [[ "$target" =~ ^[A-Za-z0-9][A-Za-z0-9._@-]*$ ]] || die "target '$target' must be user@host or a host alias"
 [[ "$target" != local ]] || die "the target is another machine: this one is not added with this script"
@@ -142,7 +146,7 @@ runs() { # STEP: exit 0 when STEP is at or after --from
   return 1
 }
 would() { say "  [dry-run] would $*"; }
-RESUME="scripts/add-machine.sh $target --name $name$( ((port == 22)) || echo " --port $port")"
+RESUME="scripts/add-machine.sh $target --name $name$( ((port == 22)) || echo " --port $port")${watcher:+ --watcher}${checks_cfg:+ --checks-config $(printf '%q' "$checks_cfg")}"
 for r in "${roots[@]}"; do [[ "$r" == "~/software/personal" && ${#roots[@]} == 1 ]] || RESUME+=" --project-root $(printf '%q' "$r")"; done
 ssh_hint="ssh -t -p $port $target"
 
@@ -205,7 +209,7 @@ gw=$HOME/$1 co=$HOME/$2 port=$3 sess=$4
 p() { printf "%s=%s\n" "$1" "$2"; }
 p user "$(id -un)"; p home "$HOME"; p kernel "$(uname -s)"; p arch "$(uname -m)"
 p os "$(. /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-unknown}")"
-for t in git tmux socat rsync curl tar sha256sum node npm systemctl loginctl; do p "has_$t" "$(command -v "$t" 2>/dev/null || true)"; done
+for t in git tmux socat rsync curl tar sha256sum node npm python3 systemctl loginctl; do p "has_$t" "$(command -v "$t" 2>/dev/null || true)"; done
 p node "$(node --version 2>/dev/null || true)"
 p systemd "$(systemctl --user show-environment >/dev/null 2>&1 && echo yes || echo no)"
 p linger "$(loginctl show-user "$(id -un)" -p Linger 2>/dev/null | sed "s/^Linger=//" || true)"
@@ -237,6 +241,9 @@ p comet_unit "$(sha256sum "$u/reins-comet.service" 2>/dev/null | cut -d" " -f1)"
 p comet_active "$(systemctl --user is-active reins-comet 2>/dev/null || true)"
 p harness_unit "$(sha256sum "$u/reins-harness.service" 2>/dev/null | cut -d" " -f1)"
 p harness_active "$(systemctl --user is-active reins-harness 2>/dev/null || true)"
+p watcher_unit "$(sha256sum "$u/reins-watcher.service" 2>/dev/null | cut -d" " -f1)"
+p watcher_active "$(systemctl --user is-active reins-watcher 2>/dev/null || true)"
+p checks_mode "$(stat -c %a "$HOME/.config/reins/checks.json" 2>/dev/null || true)"
 p stop_script "$(sha256sum "$HOME/.local/bin/reins-comet-stop" 2>/dev/null | cut -d" " -f1)"
 [[ -e "$co" ]] && p co_exists yes
 p co_head "$(git -C "$co" rev-parse HEAD 2>/dev/null || true)"
@@ -323,13 +330,20 @@ step_check() {
   yes_() { printf '  ok     %s\n' "$*"; }
   [[ "${P[kernel]:-}" == Linux && "${P[arch]:-}" == x86_64 ]] && yes_ "${P[os]:-Linux} on x86_64, user ${P[user]:-?}, home $T_HOME" ||
     no "${P[kernel]:-?} on ${P[arch]:-?}: the pinned Groundwire release ($GW_ASSET) and this script are for Linux on x86_64"
-  for t in git tmux socat rsync curl tar sha256sum npm; do
-    have "has_$t" || no "$t is not installed (or not on the PATH of a non-interactive ssh shell)"
-  done
-  major=$(sed -nE 's/^v([0-9]+)\..*/\1/p' <<<"${P[node]:-}")
-  if [[ -z "$major" ]]; then no "node is not installed (the harness needs node >= $node_min on the PATH of a non-interactive ssh shell)"
-  elif ((major < node_min)); then no "node ${P[node]} is older than the harness needs (>= $node_min)"
-  else yes_ "node ${P[node]} at ${P[has_node]}, and git, tmux, socat, rsync, curl, tar"; fi
+  if [[ -n "$watcher" ]]; then
+    for t in tmux socat rsync curl tar sha256sum python3; do
+      have "has_$t" || no "$t is not installed (or not on the PATH of a non-interactive ssh shell)"
+    done
+    have has_python3 && yes_ "watcher-only mode: python3 at ${P[has_python3]}, and tmux, socat, rsync, curl, tar"
+  else
+    for t in git tmux socat rsync curl tar sha256sum npm; do
+      have "has_$t" || no "$t is not installed (or not on the PATH of a non-interactive ssh shell)"
+    done
+    major=$(sed -nE 's/^v([0-9]+)\..*/\1/p' <<<"${P[node]:-}")
+    if [[ -z "$major" ]]; then no "node is not installed (the harness needs node >= $node_min on the PATH of a non-interactive ssh shell)"
+    elif ((major < node_min)); then no "node ${P[node]} is older than the harness needs (>= $node_min)"
+    else yes_ "node ${P[node]} at ${P[has_node]}, and git, tmux, socat, rsync, curl, tar"; fi
+  fi
   if [[ "${P[systemd]:-}" != yes ]]; then no "systemd user services do not work for ${P[user]:-the user} (systemctl --user)"
   elif [[ "${P[linger]:-}" != yes ]]; then
     no "lingering is off for ${P[user]}: its services would stop at logout and not start at boot. Run this on $target, then run this script again:"
@@ -351,15 +365,17 @@ step_check() {
   local sockpath="$T_HOME/piers/sampel/.urb/dev/reins/reins.sock"
   ((${#sockpath} < 108)) || no "the home directory $T_HOME is too long: the harness socket path under ~/piers would pass 108 bytes"
   # the harness updates itself with git fetch origin: the machine itself
-  # must reach the repo, with its own key (the first contact's host key is
-  # accepted and kept, as a first ssh by hand would)
-  out=$(on_host "$M" env GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="$GIT_SSH" git ls-remote "$ORIGIN_URL" refs/heads/master) || true
-  if grep -qE '^[0-9a-f]{40}[[:space:]]+refs/heads/master$' <<<"$out"; then yes_ "reads the repo ($ORIGIN_URL)"
-  else
-    no "cannot read the repo $ORIGIN_URL from $target: $(grep -v '^$' <<<"$out" | tail -1)"
-    say "           The harness is cloned from there and updates itself from there. For an ssh remote, give"
-    say "           $target's user a key (ssh-keygen -t ed25519, no passphrase) and add its public half to"
-    say "           ~/.ssh/authorized_keys of the repo's host, then: ssh $target git ls-remote $ORIGIN_URL"
+  # must reach the repo, with its own key (skipped in --watcher mode, which
+  # installs probe/reins_probe.py directly over rsync)
+  if [[ -z "$watcher" ]]; then
+    out=$(on_host "$M" env GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="$GIT_SSH" git ls-remote "$ORIGIN_URL" refs/heads/master) || true
+    if grep -qE '^[0-9a-f]{40}[[:space:]]+refs/heads/master$' <<<"$out"; then yes_ "reads the repo ($ORIGIN_URL)"
+    else
+      no "cannot read the repo $ORIGIN_URL from $target: $(grep -v '^$' <<<"$out" | tail -1)"
+      say "           The harness is cloned from there and updates itself from there. For an ssh remote, give"
+      say "           $target's user a key (ssh-keygen -t ed25519, no passphrase) and add its public half to"
+      say "           ~/.ssh/authorized_keys of the repo's host, then: ssh $target git ls-remote $ORIGIN_URL"
+    fi
   fi
   if [[ -n "$T_SHIP" && -n "$ctl" ]]; then
     if [[ -n "$(device_of "$ctl" "$T_SHIP")" ]]; then say "  note   $ctl already watches $T_SHIP (the register step will find that done)"; fi
@@ -406,7 +422,7 @@ After=network-online.target
 [Service]
 Type=forking
 WorkingDirectory=%h/$GW_REL
-ExecStart=${P[has_tmux]:-/usr/bin/tmux} -L $GW_TMUX new-session -d -s $GW_TMUX -c %h/$GW_REL "./$1/.run --http-port $GW_HTTP_PORT $1"
+ExecStart=${P[has_tmux]:-/usr/bin/tmux} -L $GW_TMUX -f /dev/null new-session -d -s $GW_TMUX -c %h/$GW_REL "./$1/.run --http-port $GW_HTTP_PORT $1"
 ExecStop=%h/.local/bin/reins-comet-stop
 TimeoutStopSec=200
 Restart=always
@@ -671,7 +687,66 @@ UNIT
 harness_json() { jq -n --arg pier "~/piers/$1" '{pier: $pier, projectRoots: $ARGS.positional}' --args "${roots[@]}"; }
 harness_sha() { device_of_self | jq -r '.harnessVersion.sha // empty' 2>/dev/null || true; }
 device_of_self() { ship_json "$M" /devices/json 2>/dev/null | jq -c '.self' 2>/dev/null || true; }
+watcher_unit() {
+  cat <<UNIT
+[Unit]
+Description=reins watcher: local service health probes over the comet lick socket
+After=default.target reins-comet.service
+
+[Service]
+WorkingDirectory=%h/.local/share/reins-watcher
+ExecStart=${P[has_python3]:-/usr/bin/python3} %h/.local/share/reins-watcher/reins_probe.py --daemon --config %h/.config/reins/checks.json
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+UNIT
+}
+watcher_checks_json() {
+  if [[ -n "$checks_cfg" ]]; then
+    jq --arg pier "~/piers/$1" --arg name "$name" '. + {pier: $pier, role: "watcher", name: (.name // $name)}' "$checks_cfg"
+  else
+    jq -n --arg pier "~/piers/$1" --arg name "$name" '{name: $name, role: "watcher", pier: $pier, intervalS: 60, checks: []}'
+  fi
+}
 step_harness() {
+  if [[ -n "$watcher" ]]; then
+    if [[ -n "$DRY" ]]; then
+      would "install probe/reins_probe.py to ~/.local/share/reins-watcher/reins_probe.py on $target"
+      would "write ~/.config/reins/checks.json (mode 600), unless there is one"
+      would "write ~/.config/systemd/user/reins-watcher.service (Restart=always)"
+      would "systemctl --user enable --now reins-watcher, then wait for the watcher to report to the comet"
+      done_step harness "would install the watcher probe daemon"; return 0
+    fi
+    need_comet
+    local want i sha
+    act "install reins_probe.py on $target" on_host "$M" mkdir -p "$T_HOME/.local/share/reins-watcher"
+    rsync -a -e "$(rsync_ssh "$M")" "$REPO/probe/reins_probe.py" "$(rsync_dest "$M" "$T_HOME/.local/share/reins-watcher/reins_probe.py")"
+    on_host "$M" chmod 755 "$T_HOME/.local/share/reins-watcher/reins_probe.py"
+    if have checks_mode; then
+      say "  ~/.config/reins/checks.json is there already (left as it is)"
+      [[ "${P[checks_mode]}" == 600 ]] || act "make checks.json private (mode 600)" on_host "$M" chmod 600 "$T_HOME/.config/reins/checks.json"
+    else
+      say "  -> write ~/.config/reins/checks.json (mode 600): watcher role, pier ~/piers/$T_SHORT"
+      watcher_checks_json "$T_SHORT" | put_file "$T_HOME/.config/reins/checks.json" 600 || die "could not write checks.json on $target"
+    fi
+    want=$(watcher_unit | sha256sum | cut -d' ' -f1)
+    if [[ "${P[watcher_unit]:-}" == "$want" ]]; then say "  the reins-watcher unit is installed already"
+    else
+      say "  -> write ~/.config/systemd/user/reins-watcher.service"
+      watcher_unit | put_file "$T_HOME/.config/systemd/user/reins-watcher.service" 644 || die "could not write reins-watcher.service on $target"
+      on_host "$M" systemctl --user daemon-reload || die "systemctl --user daemon-reload failed on $target"
+    fi
+    if [[ "${P[watcher_active]:-}" == active ]]; then say "  reins-watcher runs already"
+    else act "enable and start reins-watcher on $target" on_host "$M" systemctl --user enable --now reins-watcher; fi
+    sha=''
+    for ((i = 0; i < 180; i += TICK)); do sha=$(harness_sha); [[ -z "$sha" ]] || break; sleep "$POLL"; done
+    [[ -n "$sha" ]] || die "reins-watcher on $target has not reported to $T_SHIP within 3 min (journalctl --user -u reins-watcher there)"
+    say "  ok: reins-watcher runs and reports to $T_SHIP"
+    done_step harness "watcher running ($sha)"
+    return 0
+  fi
   if [[ -n "$DRY" ]]; then
     would "clone $ORIGIN_URL to ~/$CO_REL on $target, unless it is there"
     would "run npm ci in ~/$CO_REL/harness, unless node_modules is whole"
@@ -801,8 +876,13 @@ step_registry() {
   fi
   [[ -e "$FLEET_FILE" ]] ||
     die "there is no fleet registry at $FLEET_FILE yet. Run scripts/fleet-registry.sh init --write first (it writes today's fleet there), then run this again"
-  act "add $name to $FLEET_FILE" "$REPO/scripts/fleet-registry.sh" add "$name" --ship "$T_SHIP" --ssh "$target" --port "$port" \
-    --home "$T_HOME" --pier "$T_PIER" --checkout "$T_CO" --tmux-server "$GW_TMUX" --tmux-pane "$GW_TMUX"
+  if [[ -n "$watcher" ]]; then
+    act "add $name (watcher) to $FLEET_FILE" "$REPO/scripts/fleet-registry.sh" add "$name" --ship "$T_SHIP" --ssh "$target" --port "$port" \
+      --home "$T_HOME" --pier "$T_PIER" --no-harness --tmux-server "$GW_TMUX" --tmux-pane "$GW_TMUX"
+  else
+    act "add $name to $FLEET_FILE" "$REPO/scripts/fleet-registry.sh" add "$name" --ship "$T_SHIP" --ssh "$target" --port "$port" \
+      --home "$T_HOME" --pier "$T_PIER" --checkout "$T_CO" --tmux-server "$GW_TMUX" --tmux-pane "$GW_TMUX"
+  fi
   done_step registry "added $name"
 }
 
@@ -827,5 +907,9 @@ for s in "${STEPS[@]}"; do
 done
 CURRENT=''
 summary
-say "  One thing is left, and it is yours: the Claude login. In the app, Machines, ${T_SHIP:-the new machine}, Accounts:"
-say "  paste a setup token (claude setup-token). Until then the machine can start no Claude session."
+if [[ -n "$watcher" ]]; then
+  say "  Watcher-only host ${T_SHIP:-the new machine} is non-dispatchable and reports health checks to ${ctl:-the controller}."
+else
+  say "  One thing is left, and it is yours: the Claude login. In the app, Machines, ${T_SHIP:-the new machine}, Accounts:"
+  say "  paste a setup token (claude setup-token). Until then the machine can start no Claude session."
+fi
