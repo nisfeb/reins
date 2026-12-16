@@ -2,6 +2,7 @@
   "name": "beelink",
   "role": "watcher",
   "intervalS": 60,
+  "bootGraceS": 120,
   "checks": [
     {
       "id": "homeassistant-http",

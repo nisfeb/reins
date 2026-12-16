@@ -251,6 +251,35 @@ class WatcherDaemonTests(unittest.TestCase):
             self.assertEqual(received[3]["body"]["reqId"], "req-1")
             self.assertIn("watcher-only", received[3]["body"]["msg"])
 
+    def test_daemon_boot_grace_sends_machine_but_defers_watchdog(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg_path = os.path.join(td, "checks.json")
+            state_path = os.path.join(td, "state.json")
+            with open(cfg_path, "w") as f:
+                json.dump(
+                    {
+                        "name": "beelink-test",
+                        "role": "watcher",
+                        "intervalS": 60,
+                        "bootGraceS": 120,
+                        "checks": [{"id": "c1", "type": "path", "paths": ["/nonexistent-during-boot"]}],
+                    },
+                    f,
+                )
+            daemon = rp.WatcherDaemon(os.path.join(td, "reins.sock"), cfg_path, state_path=state_path)
+            sent = []
+            daemon._send = lambda _sock, ev: sent.append(ev)
+            with mock.patch.object(rp, "_host_uptime_s", return_value=25.0):
+                delay = daemon._send_tick(None)
+            self.assertEqual([e.get("kind") for e in sent], ["machine"])
+            self.assertEqual(delay, 60)
+
+            sent.clear()
+            with mock.patch.object(rp, "_host_uptime_s", return_value=130.0):
+                delay = daemon._send_tick(None)
+            self.assertEqual([e.get("kind") for e in sent], ["machine", "watchdog"])
+            self.assertEqual(delay, 60)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -716,6 +716,13 @@ def _repo_version() -> tuple[str, str]:
     return version, sha
 
 
+def _host_uptime_s() -> float | None:
+    try:
+        return float(Path("/proc/uptime").read_text(encoding="utf-8").split()[0])
+    except Exception:
+        return None
+
+
 def machine_health_payload(started_at: float, pier_mb: int, comet: str) -> dict:
     total_kb, avail_kb = _meminfo_kb()
     try:
@@ -788,6 +795,10 @@ class WatcherDaemon:
             self.pier_mb = _pier_mb(self.pier or cfg.get("pier"))
         comet = _comet_status()
         self._send(sock, {"type": "report", "kind": "machine", "body": machine_health_payload(self.started_at, self.pier_mb, comet)})
+        boot_grace_s = int(cfg.get("bootGraceS", 120))
+        uptime_s = _host_uptime_s()
+        if boot_grace_s > 0 and uptime_s is not None and uptime_s < boot_grace_s:
+            return min(int(cfg["intervalS"]), max(5, int(boot_grace_s - uptime_s) + 1))
         payload = run_all_checks(cfg, self.state_path)
         self._send(sock, {"type": "report", "kind": "watchdog", "body": payload})
         return int(cfg["intervalS"])
