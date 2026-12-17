@@ -78,9 +78,11 @@ private class LoopDesk : VoiceDesk {
     val sent = mutableListOf<Pair<Sid, String>>()
     val answers = mutableListOf<Pair<String, Boolean>>()
     val opened = mutableListOf<Sid>()
+    val markedRead = mutableListOf<Pair<Sid, Long>>()
     var listed = 0
     override fun open(sid: Sid) { opened.add(sid) }
     override fun list() { listed++ }
+    override fun markRead(sid: Sid, events: Long) { markedRead.add(sid to events) }
     val pictures = mutableListOf<List<PendingImage>>()
     override fun send(sid: Sid, text: String, images: List<PendingImage>) {
         sent.add(sid to text)
@@ -335,6 +337,7 @@ class VoiceLoopTest {
         speech.done(); settle()
         assertEquals(listOf(long), speech.said, "never truncated or followed by a 'say more' prompt")
         assertEquals(Cue.Done, speech.cues.last())
+        assertEquals(listOf(a to 6L), desk.markedRead, "heard reply marks the session read")
         assertEquals(2, dictation.starts)
     }
 

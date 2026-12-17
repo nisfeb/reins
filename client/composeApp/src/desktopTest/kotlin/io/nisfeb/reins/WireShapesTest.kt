@@ -1,6 +1,7 @@
 package io.nisfeb.reins
 
 import io.nisfeb.reins.reins.AccountRank
+import io.nisfeb.reins.reins.parseSeenFact
 import io.nisfeb.reins.reins.seenDo
 import io.nisfeb.reins.reins.Assignee
 import io.nisfeb.reins.reins.Dispatch
@@ -559,5 +560,13 @@ class WireShapesTest {
             withResume("""{"project":"p","model":"m","resume":"a-1"}""", "a-2"))
         assertEquals("""{"general":true,"resume":"a-1"}""", withResume("""{"general":true}""", "a-1"))
         assertEquals("""{"general":true}""", withResume("""{"general":true}""", null))
+    }
+
+    @Test fun parseSeenFactReadsCrossDeviceSeenUpdate() {
+        val el = kotlinx.serialization.json.Json.parseToJsonElement(
+            """{"seen":{"sid":{"controller":"~zod","key":"0v1"},"active":500}}"""
+        )
+        assertEquals(Sid("~zod", "0v1") to 500L, parseSeenFact(el))
+        assertEquals(null, parseSeenFact(kotlinx.serialization.json.Json.parseToJsonElement("""{"forgotten":[]}""")))
     }
 }

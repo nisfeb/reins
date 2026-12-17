@@ -2343,6 +2343,11 @@
     ==
   =/  out  (drop-report-flags:reins (my ~[[0v9 bk]]))
   (expect-eq !>(`(set sid:sur)`(sy ~[bad])) !>(flags:(~(got by out) 0v9)))
+++  test-en-seen
+  =/  j=json  (en-seen:reins [~zod `@uv`0v1] 500)
+  ?>  ?=([%o *] j)
+  =/  inner=(unit json)  (~(get by p.j) 'seen')
+  (expect-eq !>(`(unit seen-do:sur)``[[~zod `@uv`0v1] 500]) !>(?~(inner ~ (de-seen-do:reins u.inner))))
 ::  fleet watchdog (protocol 22): codecs, duration formatting, mutes, roles
 ++  test-watchdog-report-and-fact-round-trip
   =/  raw=json

@@ -235,6 +235,14 @@ fun adminForgetFinished(olderThanDays: Int?): JsonObject = buildJsonObject {
 fun parseForgotten(el: JsonElement): List<Sid> =
     ((el as? JsonObject)?.get("forgotten") as? JsonArray).orEmpty().mapNotNull { parseSid(it) }
 
+/** A `/sessions` fact, `{"seen":{"sid":…,"active":N}}`: a device advanced a session's read mark. */
+fun parseSeenFact(el: JsonElement): Pair<Sid, Long>? {
+    val o = (el as? JsonObject)?.get("seen") as? JsonObject ?: return null
+    val sid = parseSid(o["sid"]) ?: return null
+    val active = o["active"].asLong() ?: return null
+    return sid to active
+}
+
 /** `{"action":"set-tick","interval":…|null}`. Explicit null clears the tick. */
 fun adminSetTick(interval: String?): JsonObject = buildJsonObject {
     put("action", "set-tick")

@@ -1002,13 +1002,18 @@
   ::
       %reins-seen
     ::  a session read on one of our devices (state-22): the newest mark
-    ::  wins, and marks for sessions no longer here are dropped
+    ::  wins, marks for sessions no longer here are dropped, and a real
+    ::  advance notifies every connected device on /sessions
     ?>  =(our.bowl src.bowl)
     =/  sd  !<(seen-do:reins vase)
     =/  here  |=(s=sid:reins |((~(has by hosted) s) (~(has by mirrored) s)))
     ?.  (here sid.sd)  `this
-    =.  seen  (~(put by seen) sid.sd (max active.sd (~(gut by seen) sid.sd 0)))
-    `this(seen (malt (skim ~(tap by seen) |=([s=sid:reins *] (here s)))))
+    =/  prev=@ud  (~(gut by seen) sid.sd 0)
+    =/  next=@ud  (max active.sd prev)
+    =.  seen  (~(put by seen) sid.sd next)
+    =.  seen  (malt (skim ~(tap by seen) |=([s=sid:reins *] (here s))))
+    ?:  =(next prev)  `this
+    [[%give %fact ~[/sessions] %json !>((en-seen:lib sid.sd next))]~ this]
   ::
       %reins-connection
     ::  our own service connections (protocol 20)
@@ -2202,9 +2207,13 @@
   =?  title.m  ?&(=('' title.m) ?=(%output -.e) !helper)
     (fall (turn-title:lib content.e) title.m)
   ::  the harness's label for it (protocol 16) replaces any title but one
-  ::  given by hand (+label-of, kept by +label-into)
+  ::  given by hand (+label-of, kept by +label-into). an async label only
+  ::  updates the title and never bumps active, so a background title does
+  ::  not mark a read session unread again
+  =/  is-label=?  &(?=(%output -.e) =('{"sessionTitle":' (end [3 16] content.e)))
   =/  lab  ?.(helper (label-of e) ~)
   =?  title.m  ?&(?=(^ lab) !(~(has in titled) s))  u.lab
+  ?:  is-label  (~(put by meta) s m)
   (~(put by meta) s m(active now.bowl))
 ::  +spend-into: an %output carrying {sessionSpend} sets the session's
 ::  cumulative spend; any other event leaves it as it was (an older
