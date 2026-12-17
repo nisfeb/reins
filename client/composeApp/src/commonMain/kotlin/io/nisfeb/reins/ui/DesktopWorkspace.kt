@@ -211,6 +211,9 @@ fun DesktopShell(
     waiting: (Sid) -> Boolean,
     /** Whether an idle session has a result you have not seen (the sidebar marks it). */
     unread: (SessionSummary) -> Boolean = { false },
+    /** Whether a session is starred/bookmarked, and callback to toggle it. */
+    starred: (SessionSummary) -> Boolean = { it.starred },
+    onToggleStar: ((SessionSummary) -> Unit)? = null,
     /** A session with a turn in flight: its pane breathes, as its row in the list does. */
     working: (Sid) -> Boolean = { false },
     /** A live session's last couple of output lines, for the pane row's subtext. */
@@ -379,6 +382,8 @@ fun DesktopShell(
                         activity = activity,
                         waiting = waiting,
                         unread = unread,
+                        starred = starred,
+                        onToggleStar = onToggleStar,
                         collapsibleFinished = true,
                         prominentProject = true,
                         search = search,

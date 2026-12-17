@@ -1082,6 +1082,12 @@
     ?~  shp=(biff (so-at m 'ship') (cury slaw %p))  ~
     `[%forget-device u.shp (fall (bo-at m 'force') |)]
   ::
+      %'set-starred'
+    =/  s  (de-sid (fall (~(get by m) 'sid') ~))
+    =/  st  (bo-at m 'starred')
+    ?:  |(?=(~ s) ?=(~ st))  ~
+    `[%set-starred u.s u.st]
+  ::
       %'restore-state'
     ::  data is the /x/export jam as @uw
     ?~  dat=(biff (so-at m 'data') (cury slaw %uw))  ~
@@ -2551,6 +2557,21 @@
   ^-  json
   %-  pairs:enjs:format
   ~[['seen' (pairs:enjs:format ~[['sid' (en-sid s)] ['active' (numb:enjs:format at)]])]]
+::  +with-starred: a /x/sessions row with whether the session is starred
+::  (state-25)
+::
+++  with-starred
+  |=  [row=json st=?]
+  ^-  json
+  ?.  ?=([%o *] row)  row
+  [%o (~(put by p.row) 'starred' [%b st])]
+::  +en-starred: a /sessions fact when a device stars or unstars a session
+::
+++  en-starred
+  |=  [s=sid:reins st=?]
+  ^-  json
+  %-  pairs:enjs:format
+  ~[['starred' (pairs:enjs:format ~[['sid' (en-sid s)] ['starred' [%b st]]])]]
 ::  +de-queue-do: a client's queue poke {action, sid, ...}
 ::
 ++  de-queue-do

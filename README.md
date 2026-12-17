@@ -56,7 +56,7 @@ client -> Eyre -> %reins agent -> lick -> harness -> AI driver
 ## Features
 
 - **Multi-agent sessions**: run Claude Code, Google Antigravity (Gemini via ACP), Hermes (OpenRouter via ACP), an optional line-mode shell, or the `echo` test driver on any machine in your cluster. Sessions support permission prompts with optional auto-allow, image attachments, slash commands, model and permission mode switches, message queuing, inject-now turns, general (no-project) sessions, and tool-free pure-inference mode.
-- **Desktop workspace and cross-device sync**: arrange sessions in panes and tabs on desktop, drag sessions between tabs, switch quickly with the session picker (`Ctrl+K`) and command palette (`Ctrl+Shift+P`), and receive corner toasts for sessions waiting on you. Read state syncs through the ship so a session read on one device appears read on all devices.
+- **Desktop workspace and cross-device sync**: arrange sessions in panes and tabs on desktop, drag sessions between tabs, switch quickly with the session picker (`Ctrl+K`) and command palette (`Ctrl+Shift+P`), and receive corner toasts for sessions waiting on you. Read state and starred/bookmarked sessions sync through the ship across all devices, keeping starred sessions pinned at the top and protected from finished-session sweeps.
 - **Voice mode**: built-in offline speech-to-text and text-to-speech (sherpa-onnx), optional remote OpenAI-compatible STT/TTS server with automatic offline fallback, push-to-talk hold gesture on the composer microphone, hands-free voice loop, and optional Meta smart glasses integration.
 - **Peer review and goal mode**: run automated multi-round peer reviews between Claude Code and Antigravity sessions (`/review`), or set a long-horizon goal (`/goal`) that keeps a Claude or Antigravity session working across turns until a judge marks it done or blocked.
 - **Work safety and mobility**: file checkpoints with dry-run preview and rewind, session rollover to a fresh context, transcript handoff, full session moves (commits, uncommitted changes, and transcript) between machines, isolated per-task git worktrees, read-only Changes diffs, safe disk reclaim ("Free up space"), and read-only drain checks.
@@ -185,7 +185,7 @@ Copies carry at most 500 items of each kind and skip connections whose host is n
 
 ## Documentation
 
-- **Agent (`%reins` desk):** [`desk/README.md`](desk/README.md) (currently **state 24**, **protocol 22**)
+- **Agent (`%reins` desk):** [`desk/README.md`](desk/README.md) (currently **state 25**, **protocol 22**)
 - **Harness daemon:** [`harness/README.md`](harness/README.md)
 - **Desktop and Android client:** [`client/README.md`](client/README.md)
 - **Fleet provisioning and watchdog:** [`docs/FLEET.md`](docs/FLEET.md)

@@ -40,34 +40,51 @@ private fun looksLikeFailure(reason: String): Boolean =
 enum class SidebarGrouping(val label: String) { Status("Status"), Project("Project"), Machine("Machine") }
 
 /**
- * The sidebar's live sections for [grouping], each a title and its sessions.
- * By status: Needs you, Working, Idle, each newest activity first, with the
- * idle ones you have not read leading Idle. By project or machine: the
- * sections holding something that needs you come first, then the most
- * recently active; inside one, what needs you leads, and unread idle ones
- * come before the rest of the idle.
+ * The sidebar's sections for [grouping], each a title and its sessions.
+ * Starred sessions (live or finished, excluding any already in Needs you)
+ * sit in a pinned "Starred" section right after Needs you so bookmarks
+ * never sink to the bottom or hide inside Finished.
+ *
+ * By status: Needs you, Starred, Working, Idle (unread idle leads Idle).
+ * By project or machine: Needs you (if any starred needs you, it leads
+ * its group), Starred pinned at the top, then project/machine sections.
  */
 fun sidebarSections(
     live: List<SessionSummary>,
     grouping: SidebarGrouping,
     statusOf: (SessionSummary) -> RowStatus,
+    starredFinished: List<SessionSummary> = emptyList(),
+    isStarred: (SessionSummary) -> Boolean = { it.starred },
 ): List<Pair<String, List<SessionSummary>>> {
-    val newest = live.sortedByDescending { it.active }
+    // needs you, working, unread idle, idle, finished
+    fun rank(s: SessionSummary) = statusOf(s).let { st -> st.group.ordinal * 2 + if (st.group == StatusGroup.Idle && !st.unread) 1 else 0 }
+    val newestLive = live.sortedByDescending { it.active }
+    val pinnedStarred = (newestLive.filter { statusOf(it).group != StatusGroup.NeedsYou && isStarred(it) } +
+        starredFinished.filter(isStarred))
+        .sortedWith(compareBy<SessionSummary> { rank(it) }.thenByDescending { it.active })
+    val restLive = newestLive.filter { statusOf(it).group == StatusGroup.NeedsYou || !isStarred(it) }
+
     if (grouping == SidebarGrouping.Status) {
-        val by = newest.groupBy { statusOf(it).group }
-        return listOf(StatusGroup.NeedsYou, StatusGroup.Working, StatusGroup.Idle)
-            .mapNotNull { g -> by[g]?.let { ss -> g.label to ss.sortedByDescending { statusOf(it).unread } } }
+        val by = restLive.groupBy { statusOf(it).group }
+        return buildList {
+            by[StatusGroup.NeedsYou]?.let { add(StatusGroup.NeedsYou.label to it) }
+            if (pinnedStarred.isNotEmpty()) add("Starred" to pinnedStarred)
+            by[StatusGroup.Working]?.let { add(StatusGroup.Working.label to it) }
+            by[StatusGroup.Idle]?.let { ss -> add(StatusGroup.Idle.label to ss.sortedByDescending { statusOf(it).unread }) }
+        }
     }
     val key: (SessionSummary) -> String = when (grouping) {
         SidebarGrouping.Machine -> { s -> shortShip(s.host) }
         else -> { s -> s.project.ifBlank { if (s.isGeneral()) "General" else "Other" } }
     }
-    // needs you, working, unread idle, idle
-    fun rank(s: SessionSummary) = statusOf(s).let { st -> st.group.ordinal * 2 + if (st.group == StatusGroup.Idle && !st.unread) 1 else 0 }
-    return newest.groupBy(key).entries
+    val grouped = restLive.groupBy(key).entries
         .map { (k, ss) -> k to ss.sortedWith(compareBy<SessionSummary> { rank(it) }.thenByDescending { it.active }) }
         .sortedWith(compareBy<Pair<String, List<SessionSummary>>> { (_, ss) -> ss.minOf { rank(it) } }
             .thenByDescending { (_, ss) -> ss.maxOf { it.active } })
+    return buildList {
+        if (pinnedStarred.isNotEmpty()) add("Starred" to pinnedStarred)
+        addAll(grouped)
+    }
 }
 
 /** A short mark for an agent, shown in its capsule. */

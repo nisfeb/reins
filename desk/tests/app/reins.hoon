@@ -791,8 +791,60 @@
       own=host-report:sur
       reports=(map ship host-report:sur)
   ==
+::  state-25-replica: state-25 adds starred sessions
++$  state-25-replica
+  $:  %25
+      starred=(set sid:sur)
+      cleared=(list cleared-sess:sur)
+      watch-hosts=(map ship watch-host:sur)
+      watch-timer=(unit @da)
+      watch-grace=(unit @da)
+      seen=(map sid:sur @ud)
+      owners=(set ship)
+      peers=(map ship owner-view:sur)
+      accept=(unit [from=ship until=@da])
+      connections=(map @uv connection:sur)
+      cx=conn-side:sur
+      books=(map @uv sched-book:sur)
+      dev-states=(map ship device-state:sur)
+      labels=(map sid:sur @t)
+      titled=(set sid:sur)
+      stamps=(map sid:sur (map @ud @da))
+      skew=(map sid:sur @ud)
+      requests=(map @uv request:sur)
+      schedules=(map @uv schedule:sur)
+      sched-timer=(unit @da)
+      spend=(map sid:sur sess-spend:sur)
+      history=(map ship (list sample:sur))
+      results=(map task-id:sur task-result:sur)
+      queues=(map sid:sur (list queued:sur))
+      delivering=(map sid:sur [=queued:sur acked=? worked=? lost=?])
+      injecting=(map sid:sur (list queued:sur))
+      turns=(map sid:sur [mark=?(%working %idle %unknown) at=@da])
+      designated-by=(unit ship)
+      moves=(map task-id:sur task-move:sur)
+      task-notes=(list [at=@da id=(unit task-id:sur) note=@t])
+      outbox=(map ship (list @ta))
+      waiting=(unit [host=ship dos=(list task-do:sur)])
+      versions=(map ship version-info:sur)
+      health=(map ship health:sur)
+      meta=(map sid:sur sess-meta:sur)
+      allow=(set ship)
+      harness=?(%up %down)
+      inventory=(list agent-desc:sur)
+      hosted=(map sid:sur session:sur)
+      devices=(map ship device:sur)
+      mirrored=(map sid:sur session:sur)
+      pending=(map @uv [ship=ship sid=(unit sid:sur) deadline=@da])
+      task-host=(unit ship)
+      tick=(unit @dr)
+      tasks=(map task-id:sur task:sur)
+      tick-timer=(unit @da)
+      own=host-report:sur
+      reports=(map ship host-report:sur)
+  ==
 ::  the agent's current state
-+$  state-now  state-24-replica
++$  state-now  state-25-replica
 ::  state-3-replica: state-3 as it was stored, with the old project shape.
 +$  state-3-replica
   $:  %3
@@ -1772,7 +1824,7 @@
   ;<  ~  bind:m  (ex-equal !>(devices.st16) !>(devices.st))
   ;<  ~  bind:m  (ex-equal !>(`(unit session:sur)``ses) !>((~(get by hosted.st) s-sid)))
   ;<  ~  bind:m  (ex-equal !>(`(map sid:sur @ud)`(my ~[[s-sid 1]])) !>(skew.st))
-  ;<  ~  bind:m  (ex-equal !>(`*`+.st16) !>(`*`+>+>+>+>+>+>+>+.st))
+  ;<  ~  bind:m  (ex-equal !>(`*`+.st16) !>(`*`+>+>+>+>+>+>+>+>.st))
   ::  and /x/devices says so
   ;<  res=(unit (unit cage))  bind:m  (get-peek /x/devices)
   ?>  ?=([~ ~ %json *] res)
@@ -2011,7 +2063,7 @@
   ;<  *         bind:m  (do-poke %reins-do !>(`do:sur`[~zod %send-turn s2 'write the docs' ~]))
   ;<  sav=vase  bind:m  get-save
   ::  as a state-16 had it: no labels, no record of who was renamed
-  =/  st16=state-16-replica  [%16 +>+>+>+>+>+>+>+:(saved sav)]
+  =/  st16=state-16-replica  [%16 +>+>+>+>+>+>+>+>:(saved sav)]
   ;<  *         bind:m  (do-load reins-agent `!>(st16))
   ;<  sav=vase  bind:m  get-save
   =/  st  (saved sav)
@@ -6821,7 +6873,7 @@
   ::  state-20's connections and their events, state-19's books,
   ::  state-18's machine states and state-17's labels and hand-renamed
   ::  sessions, which no older frozen state has, are left off
-  [%16 +>+>+>+>+>+>+>+:st(tick-timer tick-timer.t, sched-timer sched-timer.t)]
+  [%16 +>+>+>+>+>+>+>+>:st(tick-timer tick-timer.t, sched-timer sched-timer.t)]
 ::  the frozen state-16, loaded, is kept whole; its devices are all
 ::  active, and the one session whose title is not its first user turn
 ::  counts as renamed by hand
@@ -6857,7 +6909,7 @@
   =/  st  (saved sav)
   ::  it gains no books: its schedules are not quiet and have no runs
   ;<  ~  bind:m  (ex-equal !>(0) !>(~(wyt by books.st)))
-  (ex-equal !>(`*`old) !>(`*`[%18 +>+>+>+>+>+>:st(tick-timer tick-timer.t, sched-timer sched-timer.t)]))
+  (ex-equal !>(`*`old) !>(`*`[%18 +>+>+>+>+>+>+:st(tick-timer tick-timer.t, sched-timer sched-timer.t)]))
 ::  the frozen state-15 gains no stamps, the rest kept whole
 ++  test-frozen-load-15-keeps-everything
   %-  eval-mare
@@ -8333,7 +8385,7 @@
   =.  labels.st  (my ~[[s-sid 'mine']])
   =.  designated-by.st  `~nec
   =.  harness.st  %up
-  =/  old  [%20 +>+>+>+>+.st]
+  =/  old  [%20 +>+>+>+>+>.st]
   %-  eval-mare
   =/  m  (mare ,~)
   ;<  *         bind:m  (do-init %reins reins-agent)
@@ -8344,7 +8396,7 @@
   ;<  ~  bind:m  (ex-equal !>(*(map ship owner-view:sur)) !>(peers.got))
   ;<  ~  bind:m  (ex-equal !>(*(unit [from=ship until=@da])) !>(accept.got))
   ;<  ~  bind:m  (ex-equal !>(allow.st) !>(allow.got))
-  ;<  ~  bind:m  (ex-equal !>(`*`old) !>(`*`[%20 +>+>+>+>+:got(tick-timer tick-timer.old, sched-timer sched-timer.old)]))
+  ;<  ~  bind:m  (ex-equal !>(`*`old) !>(`*`[%20 +>+>+>+>+>:got(tick-timer tick-timer.old, sched-timer sched-timer.old)]))
   ::  and the old rule holds: two allowed ships, nobody owns
   ;<  ~  bind:m  (login-refused ~nec)
   ;<  *  bind:m  (do-poke %noun !>([%disallow ~bud]))
@@ -9409,7 +9461,7 @@
   =/  st=state-now  (hosting ~[s-sid])
   =.  owners.st  (sy ~[~nec])
   =.  labels.st  (my ~[[s-sid 'mine']])
-  =/  old  [%21 +>+>+>.st]
+  =/  old  [%21 +>+>+>+.st]
   %-  eval-mare
   =/  m  (mare ,~)
   ;<  *         bind:m  (do-init %reins reins-agent)
@@ -9417,7 +9469,7 @@
   ;<  sav=vase  bind:m  get-save
   =/  got  (saved sav)
   ;<  ~  bind:m  (ex-equal !>(*(map sid:sur @ud)) !>(seen.got))
-  (ex-equal !>(`*`old) !>(`*`[%21 +>+>+>:got(tick-timer tick-timer.old, sched-timer sched-timer.old)]))
+  (ex-equal !>(`*`old) !>(`*`[%21 +>+>+>+:got(tick-timer tick-timer.old, sched-timer sched-timer.old)]))
 ::  a session read on one device is read on all: the ship keeps the
 ::  newest mark, and /x/sessions says it
 ++  test-seen-keeps-the-newest-mark
@@ -9533,7 +9585,7 @@
   =/  st=state-now  *state-now
   =.  devices.st  (my ~[[~nec [& %up]]])
   =.  health.st   (my ~[[~nec [100 10 500 1.000 50 60 'active' ~2026.12.16..12.00.00]]])
-  =/  old  [%22 +>+>+.st]
+  =/  old  [%22 +>+>+>.st]
   %-  eval-mare
   =/  m  (mare ,~)
   ;<  *         bind:m  (do-init %reins reins-agent)
@@ -9777,7 +9829,7 @@
 ++  test-load-23-to-24-keeps-watch-hosts
   =/  st=state-now  *state-now
   =.  watch-hosts.st  (my ~[[~nec default-watch-host:lib]])
-  =/  old  [%23 +>.st]
+  =/  old  [%23 +>+.st]
   %-  eval-mare
   =/  m  (mare ,~)
   ;<  *  bind:m  (do-init %reins reins-agent)
@@ -9821,4 +9873,46 @@
   ;<  r=(unit (unit cage))  bind:m  (get-peek /x/cleared)
   ?>  ?=([~ ~ %json *] r)
   (ex-equal !>(`json`a+~) !>(!<(json q.u.u.r)))
+::  state-24 to state-25: cleared kept intact, starred starts empty
+++  test-load-24-to-25-keeps-cleared
+  =/  st=state-now  *state-now
+  =/  old  [%24 +>.st]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(old))
+  ;<  sav=vase  bind:m  get-save
+  (ex-equal !>(*(set sid:sur)) !>(starred:(saved sav)))
+::  starring toggles, broadcasts on /sessions, survives forget-finished, and clears on explicit forget
+++  test-starred-sessions-sync-and-survive-forget-finished
+  =/  s1=sid:sur  [~zod `@uv`0v10]
+  =/  s2=sid:sur  [~zod `@uv`0v11]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m  (do-poke %reins-do !>(`do:sur`[~zod %start-session s1 ~.echo '/tmp' opts-a]))
+  ;<  *  bind:m  (do-poke %reins-do !>(`do:sur`[~zod %start-session s2 ~.echo '/tmp' opts-a]))
+  ;<  *  bind:m  (do-arvo /lick [%lick %soak /'reins.sock' %reins (status-env s1 'done' '')])
+  ;<  *  bind:m  (do-arvo /lick [%lick %soak /'reins.sock' %reins (status-env s2 'done' '')])
+  ;<  c1=(list card)  bind:m  (do-poke %reins-admin !>(`admin:sur`[%set-starred s1 &]))
+  ;<  ~  bind:m
+    %+  ex-equal  !>(`(list card)`~[[%give %fact ~[/sessions] %json !>((en-starred:lib s1 &))]])
+    !>(c1)
+  ::  re-starring is a no-op with no duplicate fact
+  ;<  c2=(list card)  bind:m  (do-poke %reins-admin !>(`admin:sur`[%set-starred s1 &]))
+  ;<  ~  bind:m  (ex-equal !>(`(list card)`~) !>(c2))
+  ;<  r0=(unit (unit cage))  bind:m  (get-peek /x/sessions)
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``b+&) !>((~(get by (session-row r0 s1)) 'starred')))
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``b+|) !>((~(get by (session-row r0 s2)) 'starred')))
+  ::  forget-finished removes s2 but keeps starred s1
+  ;<  *  bind:m  (do-poke %reins-admin !>(`admin:sur`[%forget-finished ~]))
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(&) !>((~(has by hosted:(saved sav)) s1)))
+  ;<  ~  bind:m  (ex-equal !>(|) !>((~(has by hosted:(saved sav)) s2)))
+  ::  explicit forget drops s1 and removes its star
+  ;<  *  bind:m  (do-poke %reins-do !>(`do:sur`[~zod %forget-session s1]))
+  ;<  sav2=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(|) !>((~(has by hosted:(saved sav2)) s1)))
+  (ex-equal !>(|) !>((~(has in starred:(saved sav2)) s1)))
 --

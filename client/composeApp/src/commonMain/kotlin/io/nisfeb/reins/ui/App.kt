@@ -463,6 +463,10 @@ private fun LoggedIn(
     val readMarks = remember {
         io.nisfeb.reins.reins.ReadMarks(prefs, share = store::markSeen, requestRefresh = store::refreshSessions)
     }
+    // starred/bookmarked sessions (ship-synced on state-25, local fallback on older desks)
+    val starredSessions = remember {
+        io.nisfeb.reins.reins.StarredSessions(prefs, share = store::setStarred)
+    }
     androidx.compose.runtime.LaunchedEffect(summaries) { readMarks.reconcile(summaries) }
     androidx.compose.runtime.LaunchedEffect(textSteps) { textSteps.collect { stepText(it) } }
     val onSession = screen is Screen.Session
@@ -654,6 +658,7 @@ private fun LoggedIn(
             // a channel that went quiet while away is replaced first
             api.checkStale()
             readMarks.resetInFlight()
+            starredSessions.onReconnect()
             store.reconnectNow()
         }
     }
@@ -661,6 +666,7 @@ private fun LoggedIn(
     androidx.compose.runtime.LaunchedEffect(api) {
         api.reconnected.collect {
             readMarks.resetInFlight()
+            starredSessions.onReconnect()
             store.reconnectNow()
         }
     }
@@ -956,6 +962,8 @@ private fun LoggedIn(
                 restart(sum.sid, sum.agentId, sum.host, sum.cwd, i.account, i.project, i.model, i.mode, sum.opts)
             },
             unread = readMarks::unread,
+            starred = starredSessions::isStarred,
+            onToggleStar = { starredSessions.toggle(it.sid, it) },
         )
     }
     @Composable
@@ -1296,6 +1304,8 @@ private fun LoggedIn(
             },
             waiting = { sid -> sessions[sid]?.pendingPermission != null },
             unread = readMarks::unread,
+            starred = starredSessions::isStarred,
+            onToggleStar = { starredSessions.toggle(it.sid, it) },
             working = { sid -> liveSummaries.firstOrNull { it.sid == sid }?.isWorking() == true },
             preview = { sid -> sessions[sid]?.log?.let { lastOutputLines(it) } },
             activity = { sid -> sessions[sid]?.log?.let { activityLabel(it) } },
@@ -1337,6 +1347,8 @@ private fun LoggedIn(
                     onHeldShareConsumed = { heldShare = emptyList(); shareNote = null },
                     pipFor = ::pipFor,
                     onSeen = readMarks::see,
+                    starred = starredSessions.isStarred(sid, summaries.firstOrNull { it.sid == sid }),
+                    onToggleStar = { starredSessions.toggle(sid, summaries.firstOrNull { it.sid == sid }) },
                     restart = ::restart, rollover = ::rollover,
                     onHandoff = { handoffFor = it },
             onMove = { store.clearMove(); moveStays = false; moveFor = it }, moveMachines = moveInto,
@@ -1574,6 +1586,8 @@ private fun LoggedIn(
             onHeldShareConsumed = { heldShare = emptyList(); shareNote = null },
             pipFor = ::pipFor,
             onSeen = readMarks::see,
+            starred = starredSessions.isStarred(s.sid, summaries.firstOrNull { it.sid == s.sid }),
+            onToggleStar = { starredSessions.toggle(s.sid, summaries.firstOrNull { it.sid == s.sid }) },
             restart = ::restart, rollover = ::rollover,
             onHandoff = { handoffFor = it },
             onMove = { store.clearMove(); moveStays = false; moveFor = it }, moveMachines = moveInto,
@@ -1638,6 +1652,8 @@ private fun SessionPane(
     onPop: (by: String) -> Unit,
     /** The session is on screen in a focused window: what it has done is read. */
     onSeen: (Sid, io.nisfeb.reins.reins.SessionSummary?, Long) -> Unit = { _, _, _ -> },
+    starred: Boolean = false,
+    onToggleStar: (() -> Unit)? = null,
 ) {
     val st = sessions[s.sid]
     // Load history whenever a pane mounts: restored desktop workspace panes
@@ -1730,6 +1746,8 @@ private fun SessionPane(
             store.answerPermission(s.sid, reqId, s.host, allow)
         },
         onSetMode = { store.setMode(s.sid, s.host, it) },
+        starred = starred,
+        onToggleStar = onToggleStar,
         onDismissError = { store.clearError(s.sid) },
         onDismissNotice = { store.clearNotice(s.sid) },
         // a quiet switch needs both our desk and the host's on protocol 13

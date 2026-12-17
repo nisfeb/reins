@@ -135,6 +135,9 @@
       ::  are turned off and its requests stopped. refused, forced or
       ::  not, for the task host
       [%forget-device =ship force=?]
+      ::  star or unstar a session (state-25): pinned in the app and kept
+      ::  out of forget-finished / 30-day sweeps
+      [%set-starred =sid starred=?]
   ==
 +$  sess-status
   ?(%starting %running %done %failed %killed %orphaned %unreachable)

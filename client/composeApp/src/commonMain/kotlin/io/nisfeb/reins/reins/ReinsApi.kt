@@ -519,6 +519,10 @@ class ReinsApi(
         if (out != PokeOutcome.Acked) throw PokeUnconfirmed("reins-seen: no ack")
     }
 
+    override suspend fun setStarred(sid: Sid, starred: Boolean) {
+        pokeAcked("reins", "reins-admin", adminSetStarred(sid, starred))
+    }
+
     override suspend fun queues(): Map<Sid, List<QueuedMsg>> =
         ((conn.channel.scry("reins", "/queue") as? kotlinx.serialization.json.JsonArray) ?: throw IOException("no queue here"))
             .mapNotNull { parseQueue(it) }.toMap()
@@ -773,7 +777,7 @@ fun idempotentPoke(app: String, mark: String, json: JsonElement): Boolean {
     return when (mark) {
         "reins-do" -> action(o["command"]) in setOf("set-mode", "set-model", "forget-session")
         "reins-task-do" -> action(o) == "set-status"
-        "reins-admin" -> action(o) in setOf("allow", "disallow", "watch-device", "set-task-host", "set-tick", "forget-finished", "set-device-state", "own", "disown", "accept-copy")
+        "reins-admin" -> action(o) in setOf("allow", "disallow", "watch-device", "set-task-host", "set-tick", "forget-finished", "set-device-state", "own", "disown", "accept-copy", "set-starred")
         "settings-event" -> app == "settings" && "put-entry" in o
         else -> false
     }

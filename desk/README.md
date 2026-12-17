@@ -2,7 +2,7 @@
 
 `desk/` is the self-contained Urbit desk for `%reins`, the symmetric Gall agent that coordinates AI agent sessions, task lists, schedules, feature requests, service connections, and fleet health across a cluster of Urbit ships.
 
-Current version: **state 24**, **protocol 22**.
+Current version: **state 25**, **protocol 22**.
 
 ## Architecture
 
@@ -17,7 +17,7 @@ One ship in the cluster may also be designated the **task host**, running a behn
 
 | Path | Role |
 | --- | --- |
-| `app/reins.hoon` | Gall agent core (`state-0` through `state-24`, `on-poke`, `on-watch`, `on-peek`, `on-agent`, `on-arvo`, `on-load`) |
+| `app/reins.hoon` | Gall agent core (`state-0` through `state-25`, `on-poke`, `on-watch`, `on-peek`, `on-agent`, `on-arvo`, `on-load`) |
 | `sur/reins.hoon` | Shared protocol types: sessions, commands, reports, tasks, schedules, feature requests, connections, owners, copy, watchdog, and cleared-session snapshots |
 | `lib/reins.hoon` | Protocol version (`++protocol`, currently `22`), JSON encoders and decoders, dispatch ranking, and helper functions |
 | `mar/reins/*.hoon` | 21 custom marks for client pokes, inter-ship commands, and subscription facts |
@@ -68,7 +68,7 @@ For upgrading a running ship safely with state backups and verification, see [`.
 
 | Mark | Source | Purpose |
 | --- | --- | --- |
-| `reins-admin` (or `noun`) | Local ship | Allow/disallow, own/disown, watch device, set task host and tick, update harness, forget finished sessions, pause/drain/retire devices, arm or send ship copies, restore state |
+| `reins-admin` (or `noun`) | Local ship | Allow/disallow, own/disown, watch device, set task host and tick, update harness, forget finished sessions (skipping starred), star/unstar sessions, pause/drain/retire devices, arm or send ship copies, restore state |
 | `reins-do` | Local ship | Controller command envelope `[host cmd]` (start, send, inject, interrupt, answer permission, set mode/model/title, end, forget, login, connection secret ops) |
 | `json` | Local ship | Owner-only JSON `do` poke decoded via `de-do:lib`, allowing other ship apps to drive sessions using the kernel's built-in `%json` mark |
 | `reins-command` | Controller -> host | Inter-ship forwarded command |
@@ -122,7 +122,7 @@ All JSON scries are read under `/gx/reins/.../json` (except `/x/export`, which r
 | --- | --- | --- |
 | `/inventory` | Allowed ships | Initial and updated `reins-inventory` |
 | `/session/<who>/<key>[/<from>]` | Session controller or `our` | Replayed and live `reins-update` events plus side-channel `%json` git state and attention |
-| `/sessions` | `our` | `%json` notifications when sessions are forgotten |
+| `/sessions` | `our` | `%json` notifications when sessions are forgotten, read marks advance, or stars toggle |
 | `/queue` | `our` | Initial and live `%json` queue state per session |
 | `/tasks` | Owner or designator | `reins-task-update` snapshots/removals and `%json` task results |
 | `/task-tick` | Allowed ships | `%json` task-host tick schedule updates |
