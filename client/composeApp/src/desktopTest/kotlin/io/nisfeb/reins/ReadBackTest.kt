@@ -1,18 +1,29 @@
 package io.nisfeb.reins
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.MouseButton
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.runComposeUiTest
 import io.nisfeb.reins.reins.OutputContent
 import io.nisfeb.reins.reins.SessionEvent
@@ -63,21 +74,37 @@ private class QueueSpeech : Speech {
 }
 
 /** A dictation driven by the test: [hear] and [finish] play the recognizer. */
-private class FakeDictation(private val warmUp: Boolean = false) : Dictation {
+private class FakeDictation(
+    private val warmUp: Boolean = false,
+    private val askPermission: Boolean = false,
+) : Dictation {
     override val available = true
     override val state = MutableStateFlow<DictationState>(DictationState.Idle)
     private var partial: (String) -> Unit = {}
     private var final: (String) -> Unit = {}
     var cancelled = 0
+    var holdStarts = 0
+    var releasedToTap = 0
+    var stopped = 0
+    var holding = false
     override fun start(onPartial: (String) -> Unit, onFinal: (String) -> Unit) {
         partial = onPartial; final = onFinal
-        state.value = if (warmUp) DictationState.Starting else DictationState.Listening
+        if (!askPermission) state.value = if (warmUp) DictationState.Starting else DictationState.Listening
+    }
+    override fun startHoldToTalk(onPartial: (String) -> Unit, onFinal: (String) -> Unit) {
+        holdStarts++
+        holding = true
+        start(onPartial, onFinal)
+    }
+    override fun releaseHoldToTap() {
+        holding = false
+        releasedToTap++
     }
     fun live() { state.value = DictationState.Listening }
-    override fun stop() { state.value = DictationState.Working }
-    override fun cancel() { cancelled++; state.value = DictationState.Idle }
+    override fun stop() { stopped++; holding = false; state.value = DictationState.Working }
+    override fun cancel() { cancelled++; holding = false; state.value = DictationState.Idle }
     fun hear(words: String) = partial(words)
-    fun finish(words: String) { final(words); state.value = DictationState.Idle }
+    fun finish(words: String) { holding = false; final(words); state.value = DictationState.Idle }
 }
 
 @OptIn(ExperimentalTestApi::class)
@@ -542,6 +569,252 @@ class ReadBackTest {
         show(QueueSpeech(), VoiceSettings(MemoryPrefs()), dictation = null)
         onNodeWithContentDescription("Dictate").assertDoesNotExist()
         onNodeWithContentDescription("Send").assertExists()
+    }
+
+    @Test
+    fun holdingMicrophoneIsPushToTalkAndSurvivesPointerDrift() = runComposeUiTest {
+        val dictation = FakeDictation()
+        st = SessionUiState()
+        show(QueueSpeech(), VoiceSettings(MemoryPrefs()), dictation)
+        onNodeWithTag("mic").performTouchInput { down(center) }
+        mainClock.advanceTimeBy(600)
+        waitForIdle()
+        assertEquals(1, dictation.holdStarts)
+        assertTrue(dictation.holding)
+        assertEquals(DictationState.Listening, dictation.state.value)
+        onNodeWithTag("dictation-status").assertTextEquals("listening… release the microphone to finish")
+        dictation.hear("first thought")
+        waitForIdle()
+        // drifting off the button while holding does not drop push-to-talk
+        onNodeWithTag("mic").performTouchInput { moveBy(Offset(120f, -60f)) }
+        mainClock.advanceTimeBy(2_000)
+        waitForIdle()
+        assertEquals(0, dictation.stopped)
+        assertTrue(dictation.holding)
+        assertEquals(DictationState.Listening, dictation.state.value)
+        dictation.hear("first thought after big gap")
+        waitForIdle()
+        onNodeWithTag("mic").performTouchInput { up() }
+        waitForIdle()
+        assertEquals(1, dictation.stopped)
+        assertFalse(dictation.holding)
+        assertEquals(DictationState.Working, dictation.state.value)
+        dictation.finish("First thought after big gap.")
+        waitForIdle()
+        onNode(hasSetTextAction()).assertTextEquals("First thought after big gap.")
+    }
+
+    @Test
+    fun quickTapConvertsHoldStartToTapModeAndSecondTapStops() = runComposeUiTest {
+        val dictation = FakeDictation()
+        st = SessionUiState()
+        show(QueueSpeech(), VoiceSettings(MemoryPrefs()), dictation)
+        onNodeWithTag("mic").performTouchInput {
+            down(center)
+            advanceEventTime(80)
+            up()
+        }
+        waitForIdle()
+        assertEquals(1, dictation.holdStarts)
+        assertEquals(1, dictation.releasedToTap)
+        assertFalse(dictation.holding)
+        assertEquals(0, dictation.stopped)
+        assertEquals(DictationState.Listening, dictation.state.value)
+        onNodeWithTag("dictation-status").assertTextEquals("listening, speak now… tap the microphone to finish")
+        onNodeWithContentDescription("Stop dictation").performClick()
+        waitForIdle()
+        assertEquals(1, dictation.stopped)
+        assertFalse(dictation.holding)
+    }
+
+    @Test
+    fun quickTapWhileWarmingUpStaysInTapMode() = runComposeUiTest {
+        val dictation = FakeDictation(warmUp = true)
+        st = SessionUiState()
+        show(QueueSpeech(), VoiceSettings(MemoryPrefs()), dictation)
+        onNodeWithTag("mic").performTouchInput {
+            down(center)
+            advanceEventTime(80)
+            up()
+        }
+        waitForIdle()
+        assertFalse(dictation.holding)
+        assertEquals(0, dictation.cancelled)
+        assertEquals(DictationState.Starting, dictation.state.value)
+        onNodeWithTag("dictation-status").assertTextEquals("getting the microphone ready… wait")
+    }
+
+    @Test
+    fun releasingLongHoldWhileStillStartingCancelsCleanly() = runComposeUiTest {
+        val dictation = FakeDictation(warmUp = true)
+        st = SessionUiState()
+        show(QueueSpeech(), VoiceSettings(MemoryPrefs()), dictation)
+        onNodeWithTag("mic").performTouchInput { down(center) }
+        mainClock.advanceTimeBy(600)
+        waitForIdle()
+        onNodeWithTag("dictation-status").assertTextEquals("getting the microphone ready… keep holding")
+        onNodeWithTag("mic").performTouchInput { up() }
+        waitForIdle()
+        assertEquals(1, dictation.cancelled)
+        assertFalse(dictation.holding)
+        assertEquals(DictationState.Idle, dictation.state.value)
+    }
+
+    @Test
+    fun releasingDuringPermissionPromptClearsBackendHold() = runComposeUiTest {
+        val dictation = FakeDictation(askPermission = true)
+        st = SessionUiState()
+        show(QueueSpeech(), VoiceSettings(MemoryPrefs()), dictation)
+        onNodeWithTag("mic").performTouchInput { down(center) }
+        mainClock.advanceTimeBy(600)
+        waitForIdle()
+        assertTrue(dictation.holding)
+        assertEquals(DictationState.Idle, dictation.state.value)
+        onNodeWithTag("mic").performTouchInput { up() }
+        waitForIdle()
+        assertFalse(dictation.holding, "releasing during permission prompt must clear backend hold")
+    }
+
+    @Test
+    fun systemGestureCancelDuringHoldCancelsWithoutSending() = runComposeUiTest {
+        val dictation = FakeDictation()
+        val voice = VoiceSettings(MemoryPrefs()).apply { sendOnStop = true }
+        st = SessionUiState()
+        // SkikoInputDispatcher.enqueueCancel is a no-op, so simulate Android's
+        // onCancelPointerInput by consuming the up event on PointerEventPass.Initial.
+        var cancelNextUp = false
+        setContent {
+            CompositionLocalProvider(
+                LocalSpeech provides QueueSpeech(),
+                LocalVoiceSettings provides voice,
+                LocalDictation provides dictation,
+                LocalForeground provides true,
+            ) {
+                Box(
+                    Modifier.pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val ev = awaitPointerEvent(PointerEventPass.Initial)
+                                if (cancelNextUp) {
+                                    ev.changes.filter { !it.pressed }.forEach { it.consume() }
+                                }
+                            }
+                        }
+                    },
+                ) {
+                    SessionScreen(title = "t", state = st, onSend = { sent.add(it) }, onAnswerPermission = { _, _ -> }, onEnd = {}, onBack = {})
+                }
+            }
+        }
+        onNodeWithTag("mic").performTouchInput { down(center) }
+        mainClock.advanceTimeBy(600)
+        waitForIdle()
+        dictation.hear("half finished")
+        waitForIdle()
+        cancelNextUp = true
+        onNodeWithTag("mic").performTouchInput { up() }
+        waitForIdle()
+        assertFalse(dictation.holding)
+        assertEquals(0, dictation.stopped, "system cancel must not finish and auto-send")
+        assertEquals(1, dictation.cancelled)
+        assertEquals(emptyList(), sent)
+        assertEquals(DictationState.Idle, dictation.state.value)
+    }
+
+    @Test
+    fun desktopMouseHoldIgnoresRightClickAndEndsWhenPrimaryReleases() = runComposeUiTest {
+        val dictation = FakeDictation()
+        st = SessionUiState()
+        show(QueueSpeech(), VoiceSettings(MemoryPrefs()), dictation)
+        onNodeWithTag("mic").performMouseInput {
+            moveTo(center)
+            press(MouseButton.Secondary)
+            advanceEventTime(600)
+            release(MouseButton.Secondary)
+        }
+        waitForIdle()
+        assertEquals(0, dictation.holdStarts)
+        assertEquals(DictationState.Idle, dictation.state.value)
+
+        // left down, right down, then left up must still end the hold
+        onNodeWithTag("mic").performMouseInput {
+            moveTo(center)
+            press(MouseButton.Primary)
+        }
+        mainClock.advanceTimeBy(600)
+        waitForIdle()
+        assertEquals(1, dictation.holdStarts)
+        assertEquals(DictationState.Listening, dictation.state.value)
+        onNodeWithTag("mic").performMouseInput {
+            press(MouseButton.Secondary)
+            release(MouseButton.Primary)
+        }
+        waitForIdle()
+        assertEquals(1, dictation.stopped)
+        assertFalse(dictation.holding)
+        onNodeWithTag("mic").performMouseInput { release(MouseButton.Secondary) }
+        waitForIdle()
+    }
+
+    @Test
+    fun accessibilityClickStartsTapModeNotHold() = runComposeUiTest {
+        val dictation = FakeDictation()
+        st = SessionUiState()
+        show(QueueSpeech(), VoiceSettings(MemoryPrefs()), dictation)
+        onNodeWithTag("mic").performSemanticsAction(SemanticsActions.OnClick)
+        waitForIdle()
+        assertEquals(0, dictation.holdStarts)
+        assertFalse(dictation.holding)
+        assertEquals(DictationState.Listening, dictation.state.value)
+        onNodeWithTag("dictation-status").assertTextEquals("listening, speak now… tap the microphone to finish")
+    }
+
+    @Test
+    fun sendsOnStopWithPushToTalkSendsOnRelease() = runComposeUiTest {
+        val dictation = FakeDictation()
+        val voice = VoiceSettings(MemoryPrefs()).apply { sendOnStop = true }
+        st = SessionUiState()
+        show(QueueSpeech(), voice, dictation)
+        onNodeWithTag("mic").performTouchInput { down(center) }
+        mainClock.advanceTimeBy(600)
+        waitForIdle()
+        dictation.hear("ship it")
+        waitForIdle()
+        onNodeWithTag("mic").performTouchInput { up() }
+        waitForIdle()
+        assertEquals(1, dictation.stopped)
+        dictation.finish("Ship it.")
+        waitForIdle()
+        assertEquals(listOf("Ship it."), sent)
+    }
+
+    @Test
+    fun sendMidHoldCancelsCleanlyAndAnotherPaneDisablesMic() = runComposeUiTest {
+        val dictation = FakeDictation()
+        st = SessionUiState()
+        show(QueueSpeech(), VoiceSettings(MemoryPrefs()), dictation)
+        onNodeWithTag("mic").performTouchInput { down(center) }
+        mainClock.advanceTimeBy(600)
+        waitForIdle()
+        dictation.hear("hello")
+        waitForIdle()
+        // tap Send with a second finger while the first holds the mic
+        onNodeWithContentDescription("Send").performTouchInput {
+            down(1, center)
+            up(1)
+        }
+        waitForIdle()
+        assertEquals(1, dictation.cancelled)
+        assertEquals(listOf("hello"), sent)
+        // releasing after Send does nothing
+        onNodeWithTag("mic").performTouchInput { up(0) }
+        waitForIdle()
+        assertEquals(0, dictation.stopped)
+
+        // another pane's active dictation disables this composer's mic
+        dictation.state.value = DictationState.Listening
+        waitForIdle()
+        onNodeWithTag("mic").assertIsNotEnabled()
     }
 }
 

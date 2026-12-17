@@ -5,6 +5,7 @@ import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.os.SystemClock
 import com.k2fsa.sherpa.onnx.FeatureConfig
 import com.k2fsa.sherpa.onnx.OnlineModelConfig
 import com.k2fsa.sherpa.onnx.OnlineRecognizer
@@ -71,20 +72,29 @@ internal class BuiltInSpeech(
         private val mic: AudioDeviceInfo?,
         /** Hands-free, where only a pause ends it; else a tap does, and a pause may be longer. */
         handsFree: Boolean,
+        /** Push-to-talk: silence and thinking pauses never end the session until [finish] or [holdToTalk] turns false. */
+        holdToTalk: Boolean = false,
         /** Called once, when sound first comes from the microphone. */
         private val onHearing: () -> Unit,
         private val onPartial: (String) -> Unit,
         private val onDone: (text: String, error: String?) -> Unit,
     ) {
+        @Volatile var holdToTalk = holdToTalk
         @Volatile private var finishing = false
+        @Volatile private var finishAt = 0L
         @Volatile private var cancelled = false
         @Volatile private var stopped = false   // the recognizer has done with the microphone
         @Volatile private var micError: String? = null
         @Volatile private var micDone = false
         private val end = if (handsFree) SpeechEnd.handsFree(RATE) else SpeechEnd.tapped(RATE)
 
-        /** Stop listening and recognize what was heard. */
-        fun finish() { finishing = true }
+        /** Stop listening after a short tail so audio still in flight is not clipped. */
+        fun finish() {
+            if (!finishing) {
+                finishAt = SystemClock.elapsedRealtime() + FINISH_TAIL_MS
+                finishing = true
+            }
+        }
 
         /** Stop listening and say nothing. */
         fun cancel() { cancelled = true }
@@ -131,7 +141,7 @@ internal class BuiltInSpeech(
                         },
                     )
                     try {
-                        while (!cancelled && !finishing && !stopped) {
+                        while (!cancelled && !stopped && (!finishing || SystemClock.elapsedRealtime() < finishAt)) {
                             val n = rec.read(chunk, 0, chunk.size)
                             if (n < 0) { micError = "Couldn't record from the microphone"; break }
                             if (n == 0) continue
@@ -159,22 +169,31 @@ internal class BuiltInSpeech(
                     while (m.isReady(s)) m.decode(s)
                     val text = tidy(m.getResult(s).text)
                     if (text != said) { said = text; if (text.isNotEmpty()) onPartial(text) }
-                    return end.heard(samples.size, said)
+                    return end.heard(samples.size, said, holdToTalk = holdToTalk)
                 }
                 val early = ArrayList<FloatArray>()   // heard while the model loads
                 val captured = ArrayList<FloatArray>()
                 var capturedSamples = 0
-                val maxCaptured = RATE * 120
+                var captureOverflow = false
+                val maxCaptured = RATE * REMOTE_WHISPER_MAX_S
                 val remoteUrl = serverUrl().trim()
+                fun capture(samples: FloatArray) {
+                    if (remoteUrl.isEmpty() || captureOverflow) return
+                    if (capturedSamples + samples.size > maxCaptured) {
+                        captureOverflow = true
+                        captured.clear()
+                        capturedSamples = 0
+                        return
+                    }
+                    captured += samples
+                    capturedSamples += samples.size
+                }
                 while (!cancelled) {
                     val samples = sound.poll(100, TimeUnit.MILLISECONDS)
                     if (samples == null) {
                         if (micDone) break else continue
                     }
-                    if (remoteUrl.isNotEmpty() && capturedSamples < maxCaptured) {
-                        captured += samples
-                        capturedSamples += samples.size
-                    }
+                    capture(samples)
                     val m = model
                     if (m == null) {
                         loadFailed?.let { error = "Speech recognition couldn't start: $it"; return@work }
@@ -199,17 +218,14 @@ internal class BuiltInSpeech(
                 // silence to let the last word through, then the end
                 early.forEach { feed(m, s, it) }; early.clear()
                 generateSequence { sound.poll() }.forEach {
-                    if (remoteUrl.isNotEmpty() && capturedSamples < maxCaptured) {
-                        captured += it
-                        capturedSamples += it.size
-                    }
+                    capture(it)
                     feed(m, s, it)
                 }
                 feed(m, s, FloatArray(RATE * 6 / 10))
                 s.inputFinished()
                 while (m.isReady(s)) m.decode(s)
                 said = tidy(m.getResult(s).text)
-                if (remoteUrl.isNotEmpty() && said.isNotEmpty() && capturedSamples >= RATE / 4) {
+                if (remoteUrl.isNotEmpty() && !captureOverflow && said.isNotEmpty() && capturedSamples >= RATE / 4) {
                     val pcm = FloatArray(capturedSamples)
                     var off = 0
                     for (chunk in captured) { chunk.copyInto(pcm, off); off += chunk.size }
@@ -236,6 +252,10 @@ internal class BuiltInSpeech(
         const val MIC_BUFFER_S = 4
         /** Safety fallback if AudioRecord never reports a Bluetooth routedDevice. */
         const val ROUTE_FALLBACK_MS = 3_000L
+        /** Tail read after release so audio still in flight (including Bluetooth) is not clipped. */
+        const val FINISH_TAIL_MS = 250L
+        /** Cap buffered PCM for remote Whisper so long push-to-talk holds stay bounded in RAM and timeout. */
+        const val REMOTE_WHISPER_MAX_S = 120
 
         /** The model's words with its first letter capitalized. */
         fun tidy(text: String): String = text.trim().replaceFirstChar { it.uppercase() }

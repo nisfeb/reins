@@ -13,7 +13,18 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.isPrimaryPressed
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -1278,10 +1289,11 @@ private fun Composer(
     val voice = LocalVoiceSettings.current
     val dictState = dictation?.state?.collectAsState()?.value ?: DictationState.Idle
     var dictating by remember(draftKey) { mutableStateOf<DictationDraft?>(null) }
+    var holdingMic by remember(draftKey) { mutableStateOf(false) }
     var dictated by remember(draftKey) { mutableStateOf(false) }   // the draft holds dictated words
     var dictError by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(dictState) {
-        if (!dictState.active) dictating = null
+        if (!dictState.active) { dictating = null; holdingMic = false }
         dictError = (dictState as? DictationState.Error)?.text
         if (dictError == null) return@LaunchedEffect
         kotlinx.coroutines.delay(6_000)
@@ -1291,6 +1303,7 @@ private fun Composer(
         onDispose { if (dictating != null) dictation?.cancel() }
     }
     fun endDictation() {
+        holdingMic = false
         if (dictating == null) return
         dictating = null
         dictation?.cancel()
@@ -1343,31 +1356,57 @@ private fun Composer(
         field = TextFieldValue(d.text, TextRange(d.cursor))
         onDraftChange(d.text)
     }
+    fun startDictation(holdToTalk: Boolean) {
+        val d = dictation ?: return
+        if (d.state.value.active) return
+        onDictating()
+        holdingMic = holdToTalk
+        dictating = dictationInto(field.text, field.selection.min, field.selection.max)
+        val onPartial: (String) -> Unit = { words -> scope.launch { dictating?.let { show(it.heard(words)) } } }
+        val onFinal: (String) -> Unit = { words ->
+            scope.launch {
+                val into = dictating ?: return@launch
+                show(into.heard(words))
+                dictating = null
+                holdingMic = false
+                dictated = true
+                voice?.noteDictationUsed()
+                if (voice?.sendsOnStop == true) latestSubmit()
+            }
+        }
+        // the callbacks come on any thread: back to this one
+        if (holdToTalk) d.startHoldToTalk(onPartial, onFinal) else d.start(onPartial, onFinal)
+    }
     // the microphone: start, or end what is being heard, or give up on what is being worked out
     fun toggleDictation() {
         val d = dictation ?: return
+        val cur = d.state.value
         when {
-            dictating != null && dictState is DictationState.Starting -> { endDictation(); return }
-            dictating != null && dictState is DictationState.Listening -> { d.stop(); return }
-            dictating != null && dictState is DictationState.Working -> { endDictation(); return }
-            dictState.active -> return   // another pane's
+            dictating != null && cur is DictationState.Starting -> { endDictation(); return }
+            dictating != null && cur is DictationState.Listening -> { holdingMic = false; d.stop(); return }
+            dictating != null && cur is DictationState.Working -> { endDictation(); return }
+            cur.active -> return   // another pane's
         }
-        onDictating()
-        dictating = dictationInto(field.text, field.selection.min, field.selection.max)
-        // the callbacks come on any thread: back to this one
-        d.start(
-            onPartial = { words -> scope.launch { dictating?.let { show(it.heard(words)) } } },
-            onFinal = { words ->
-                scope.launch {
-                    val into = dictating ?: return@launch
-                    show(into.heard(words))
-                    dictating = null
-                    dictated = true
-                    voice?.noteDictationUsed()
-                    if (voice?.sendsOnStop == true) latestSubmit()
-                }
-            },
-        )
+        startDictation(holdToTalk = false)
+    }
+    // release after a push-to-talk press: quick tap switches to normal tapped mode,
+    // holding past the system long-press threshold finishes what was heard (or cancels if still starting)
+    fun finishMicHold(heldMs: Long, holdThresholdMs: Long, cancelled: Boolean) {
+        val d = dictation ?: return
+        if (!holdingMic) return
+        holdingMic = false
+        // always clear backend hold state (covers lifting during an Android permission prompt while still Idle)
+        d.releaseHoldToTap()
+        if (cancelled) {
+            endDictation()
+            return
+        }
+        if (heldMs < holdThresholdMs) return
+        val cur = d.state.value
+        when {
+            dictating != null && cur is DictationState.Listening -> d.stop()
+            dictating != null && cur is DictationState.Starting -> endDictation()
+        }
     }
 
 
@@ -1458,8 +1497,10 @@ private fun Composer(
                 modifier = Modifier.padding(start = 12.dp, top = 6.dp))
         }
         val dictationLine = when {
-            dictating != null && dictState is DictationState.Starting -> "getting the microphone ready… wait" to TermDim
-            dictating != null && dictState is DictationState.Listening -> "listening, speak now… tap the microphone to finish" to TermAccent
+            dictating != null && dictState is DictationState.Starting ->
+                (if (holdingMic) "getting the microphone ready… keep holding" else "getting the microphone ready… wait") to TermDim
+            dictating != null && dictState is DictationState.Listening ->
+                (if (holdingMic) "listening… release the microphone to finish" else "listening, speak now… tap the microphone to finish") to TermAccent
             dictating != null && dictState is DictationState.Working -> "working out what you said…" to TermDim
             else -> dictError?.let { it to TermWarn }
         }
@@ -1538,15 +1579,30 @@ private fun Composer(
                     enabled = true, tint = if (dictState.active) TermAccent else TermDim, onClick = onMic)
             } else if (dictation != null) {
                 val ours = dictating != null
-                when {
-                    ours && dictState is DictationState.Starting ->
-                        GlyphButton(MicGlyph, "Cancel dictation", enabled = true, tint = TermDim, onClick = ::toggleDictation)
-                    ours && dictState is DictationState.Listening ->
-                        GlyphButton(StopGlyph, "Stop dictation", enabled = true, tint = TermWarn, onClick = ::toggleDictation)
-                    ours && dictState is DictationState.Working ->
-                        GlyphButton(MicGlyph, "Cancel dictation", enabled = true, tint = TermAccent, onClick = ::toggleDictation)
-                    else -> GlyphButton(MicGlyph, "Dictate", enabled = !dictState.active, tint = TermDim, onClick = ::toggleDictation)
+                val micGlyph = if (ours && dictState is DictationState.Listening && !holdingMic) StopGlyph else MicGlyph
+                val micLabel = when {
+                    ours && dictState is DictationState.Listening -> "Stop dictation"
+                    ours && (dictState is DictationState.Starting || dictState is DictationState.Working) -> "Cancel dictation"
+                    else -> "Dictate"
                 }
+                val micEnabled = ours && dictState.active || !dictState.active
+                val micTint = when {
+                    ours && dictState is DictationState.Starting -> if (holdingMic) TermAccent else TermDim
+                    ours && dictState is DictationState.Listening -> TermWarn
+                    ours && dictState is DictationState.Working -> TermAccent
+                    else -> TermDim
+                }
+                MicHoldButton(
+                    key = dictation,
+                    glyph = micGlyph,
+                    label = micLabel,
+                    enabled = micEnabled,
+                    tint = micTint,
+                    isActive = { dictation.state.value.active },
+                    onPressIdle = { startDictation(holdToTalk = true) },
+                    onReleaseHold = { heldMs, thresholdMs, cancelled -> finishMicHold(heldMs, thresholdMs, cancelled) },
+                    onTapActive = { toggleDictation() },
+                )
             }
             // a long press sends now, into the running turn
             GlyphButton(SendGlyph, "Send", enabled = canSend, tint = TermAccent, onClick = { submit() },
@@ -1613,6 +1669,103 @@ private val TOUCH_TARGET = 48.dp
  * for either.
  */
 val LocalTouchTargets = androidx.compose.runtime.staticCompositionLocalOf { !isDesktopWorkspace }
+
+/**
+ * Composer microphone button with both quick-tap (toggle) and press-and-hold
+ * (push-to-talk). Rendered at one stable call site so its [pointerInput]
+ * gesture survives state changes from Idle through Starting to Listening, and
+ * tracks pointer release even if the finger or cursor drifts off the button.
+ */
+@Composable
+private fun MicHoldButton(
+    key: Any,
+    glyph: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    enabled: Boolean,
+    tint: Color,
+    isActive: () -> Boolean,
+    onPressIdle: () -> Unit,
+    onReleaseHold: (heldMs: Long, holdThresholdMs: Long, cancelled: Boolean) -> Unit,
+    onTapActive: () -> Unit,
+) {
+    val latestEnabled by rememberUpdatedState(enabled)
+    val latestIsActive by rememberUpdatedState(isActive)
+    val latestPressIdle by rememberUpdatedState(onPressIdle)
+    val latestReleaseHold by rememberUpdatedState(onReleaseHold)
+    val latestTapActive by rememberUpdatedState(onTapActive)
+    var pressed by remember { mutableStateOf(false) }
+    // No IconTooltip wrapper here: TooltipBox intercepts long-press on touch,
+    // which directly fights push-to-talk.
+    Box(
+        modifier = Modifier.testTag("mic")
+            .size(if (LocalTouchTargets.current) TOUCH_TARGET else 32.dp)
+            .clip(CornerSoft)
+            .then(if (pressed) Modifier.background(TermAccent.copy(alpha = 0.16f)) else Modifier)
+            .focusable(enabled = enabled)
+            .onKeyEvent { ev ->
+                if (!latestEnabled || ev.type != KeyEventType.KeyUp) return@onKeyEvent false
+                if (ev.key == Key.Enter || ev.key == Key.NumPadEnter || ev.key == Key.Spacebar) {
+                    latestTapActive()
+                    true
+                } else false
+            }
+            .pointerInput(key) {
+                val holdThresholdMs = viewConfiguration.longPressTimeoutMillis
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    if (!latestEnabled) return@awaitEachGesture
+                    if (down.type == PointerType.Mouse && !currentEvent.buttons.isPrimaryPressed) return@awaitEachGesture
+                    down.consume()
+                    val startedHold = !latestIsActive()
+                    pressed = true
+                    if (startedHold) latestPressIdle()
+                    var upTime = down.uptimeMillis
+                    var released = false
+                    try {
+                        while (true) {
+                            val ev = awaitPointerEvent()
+                            val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                            val mousePrimaryReleased = down.type == PointerType.Mouse && !ev.buttons.isPrimaryPressed
+                            if (!ch.pressed || mousePrimaryReleased) {
+                                // Compose turns system gesture cancel into an already-consumed up event
+                                if (!ch.pressed && ch.isConsumed && !mousePrimaryReleased) break
+                                upTime = ch.uptimeMillis
+                                ch.consume()
+                                released = true
+                                break
+                            }
+                            if (startedHold) ch.consume()
+                        }
+                    } finally {
+                        pressed = false
+                        if (startedHold) {
+                            latestReleaseHold((upTime - down.uptimeMillis).coerceAtLeast(0L), holdThresholdMs, !released)
+                        } else if (released) {
+                            latestTapActive()
+                        }
+                    }
+                }
+            }
+            .semantics {
+                contentDescription = label
+                role = Role.Button
+                if (!enabled) disabled()
+                else onClick(label = label) {
+                    if (!latestEnabled) return@onClick false
+                    latestTapActive()
+                    true
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        androidx.compose.material3.Icon(
+            glyph,
+            contentDescription = null,
+            tint = if (enabled) tint else TermDim.copy(alpha = 0.4f),
+            modifier = Modifier.size(20.dp),
+        )
+    }
+}
 
 /** A compact icon button: 32dp square for a pointer, 48dp for a finger, the glyph 20dp either way. */
 @Composable

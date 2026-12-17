@@ -60,14 +60,13 @@ android {
         }
     }
 
-    // Per-ABI APKs plus a universal one, as talon ships: the universal
-    // APK stays the simple sideload, the splits are smaller downloads.
+    // Build only arm64-v8a to keep release build time and asset count low.
     splits {
         abi {
             isEnable = true
             reset()
-            include("arm64-v8a", "armeabi-v7a", "x86_64")
-            isUniversalApk = true
+            include("arm64-v8a")
+            isUniversalApk = false
         }
     }
 

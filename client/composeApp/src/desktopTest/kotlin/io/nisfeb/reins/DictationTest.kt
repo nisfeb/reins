@@ -1,5 +1,6 @@
 package io.nisfeb.reins
 
+import io.nisfeb.reins.ui.lineRecorderShouldStop
 import io.nisfeb.reins.ui.CommandDictation
 import io.nisfeb.reins.ui.CommandResult
 import io.nisfeb.reins.ui.CommandRunner
@@ -38,13 +39,15 @@ private class FakeRecorder(
 ) : Recorder {
     var pause: (() -> Unit)? = null
     var hearing: (() -> Unit)? = null
+    var holdCheck: (() -> Boolean)? = null
     val started = CountDownLatch(1)
     @Volatile var discarded = 0
     @Volatile var finished = 0
-    override fun start(onPause: () -> Unit, onHearing: () -> Unit): Recording {
+    override fun start(onPause: () -> Unit, onHearing: () -> Unit, holdToTalk: () -> Boolean): Recording {
         if (!opens) throw IllegalStateException("no line")
         pause = onPause
         hearing = onHearing
+        holdCheck = holdToTalk
         if (autoHear) onHearing()
         started.countDown()
         return object : Recording {
@@ -360,5 +363,29 @@ class DictationTest {
         rec2.hearing!!()
         assertEquals(DictationState.Listening, d2.state.value)
         d2.cancel()
+    }
+
+    @Test
+    fun commandDictationPropagatesHoldToTalkAndReleaseToTap() {
+        val rec = FakeRecorder()
+        val got = Collections.synchronizedList(mutableListOf<String>())
+        val d = CommandDictation({ "stt {file}" }, rec, CommandRunner { _, _, _ -> CommandResult(0, "held text", "") },
+            microphone = { true }, tempFile = ::temp)
+        d.startHoldToTalk({}, { got.add(it) })
+        rec.started.await()
+        assertTrue(rec.holdCheck!!(), "holdToTalk starts true for push-to-talk")
+        d.releaseHoldToTap()
+        assertFalse(rec.holdCheck!!(), "releaseHoldToTap turns holdToTalk off")
+        d.stop()
+        waitFor("final text") { d.state.value == DictationState.Idle && got.size == 1 }
+        assertEquals(listOf("held text"), got)
+    }
+
+    @Test
+    fun lineRecorderSuppressesPauseWhileHeldButRespectsLimit() {
+        assertFalse(lineRecorderShouldStop(bytes = 10_000, limitBytes = 100_000, holdToTalk = true, paused = true))
+        assertTrue(lineRecorderShouldStop(bytes = 10_000, limitBytes = 100_000, holdToTalk = false, paused = true))
+        assertFalse(lineRecorderShouldStop(bytes = 10_000, limitBytes = 100_000, holdToTalk = false, paused = false))
+        assertTrue(lineRecorderShouldStop(bytes = 100_000, limitBytes = 100_000, holdToTalk = true, paused = false))
     }
 }

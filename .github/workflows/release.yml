@@ -152,74 +152,40 @@ jobs:
           VERSION_NAME: ${{ needs.tagcheck.outputs.version_name }}
         run: |
           set -euo pipefail
-          # ABI splits produce four APKs: arm64-v8a, armeabi-v7a,
-          # x86_64, and a universal fallback. The in-app updater
-          # consumes a single URL from latest.json, so the universal
-          # APK is published as reins-$VERSION_NAME.apk (the name
-          # the manifest template hardcodes). The per-arch splits
-          # ride along under suffixed names for users who want a
-          # smaller manual download.
-          # :androidApp, not :composeApp — the Android application
-          # moved to its own module so :composeApp could become a
-          # KMP library (AGP 10 drops the old pairing).
+          # Only arm64-v8a is built so release CI stays fast on private runners.
           APK_DIR=androidApp/build/outputs/apk/release
-          UNIVERSAL="$APK_DIR/androidApp-universal-release.apk"
-          if [ ! -f "$UNIVERSAL" ]; then
-            echo "::error::universal APK not found at $UNIVERSAL"
+          SRC="$APK_DIR/androidApp-arm64-v8a-release.apk"
+          if [ ! -f "$SRC" ]; then
+            echo "::error::arm64-v8a APK not found at $SRC"
             ls -la "$APK_DIR"
             exit 1
           fi
-          OUT_APK="reins-$VERSION_NAME.apk"
-          cp "$UNIVERSAL" "$OUT_APK"
-          STAGED=("$OUT_APK")
-          # Each split's URL and hash, so a device downloads the APK
-          # for its own architecture rather than the universal one,
-          # which is several times the size.
-          ANDROID='{}'
-          BASE="https://github.com/nisfeb/reins/releases/download/v$VERSION_NAME"
-          for abi in arm64-v8a armeabi-v7a x86_64; do
-            SRC="$APK_DIR/androidApp-$abi-release.apk"
-            if [ -f "$SRC" ]; then
-              DEST="reins-$VERSION_NAME-$abi.apk"
-              cp "$SRC" "$DEST"
-              STAGED+=("$DEST")
-              ANDROID=$(jq --arg k "$abi" --arg url "$BASE/$DEST" \
-                --arg sha "$(sha256sum "$DEST" | awk '{print $1}')" \
-                '.[$k] = {url: $url, sha256: $sha}' <<<"$ANDROID")
-            else
-              echo "::warning::missing split APK for $abi at $SRC"
-            fi
-          done
+          OUT_APK="reins-$VERSION_NAME-arm64-v8a.apk"
+          cp "$SRC" "$OUT_APK"
           SHA=$(sha256sum "$OUT_APK" | awk '{print $1}')
-          # Build latest.json with jq instead of sed. The previous
-          # sed pipeline used `|` as substitution delimiter and choked
-          # on commit messages containing `|` (caught real on
-          # 0.9.0-rc1: `(list | chat | thread visible at once)`).
-          # Triple-escaping `\` / `"` / `&` / `|` through two cascaded
-          # sed runs is also fragile. jq knows how to escape JSON
-          # strings; let it do that job. (The old
-          # release/manifest-template.json skeleton is gone — this jq
-          # invocation is the manifest's single source of truth.)
+          BASE="https://github.com/nisfeb/reins/releases/download/v$VERSION_NAME"
+          APK_URL="$BASE/$OUT_APK"
+          ANDROID=$(jq -n --arg url "$APK_URL" --arg sha "$SHA" \
+            '{"arm64-v8a": {url: $url, sha256: $sha}}')
           CHANGELOG="$(git log -1 --pretty=%B | tr '\n' ' ')"
           jq -n \
               --argjson versionCode "$VERSION_CODE" \
               --arg     versionName "$VERSION_NAME" \
+              --arg     url         "$APK_URL" \
               --arg     sha         "$SHA" \
               --arg     changelog   "$CHANGELOG" \
               --argjson android     "$ANDROID" \
               '{
                 versionCode: $versionCode,
                 versionName: $versionName,
-                url: ("https://github.com/nisfeb/reins/releases/download/v"
-                      + $versionName + "/reins-" + $versionName + ".apk"),
+                url: $url,
                 sha256: $sha,
                 minSdk: 29,
                 changelog: $changelog,
                 mandatory: false,
                 android: $android
               }' > latest.json
-          # Newline-separated list of staged paths for the upload step.
-          printf '%s\n' "${STAGED[@]}" > staged-apks.txt
+          printf '%s\n' "$OUT_APK" > staged-apks.txt
           echo "apks_file=staged-apks.txt" >> $GITHUB_OUTPUT
 
       - name: Upload Android APKs + manifest to draft release
@@ -250,91 +216,25 @@ jobs:
             upload_asset "$f"
           done
 
-  # Desktop matrix runs jpackage on each host OS so the per-platform
-  # installer toolchains are present (dpkg + fakeroot on Linux,
-  # hdiutil on macOS, WiX on Windows). Independent of build-android so
-  # the desktop pipeline ships even without Android signing secrets.
+  # Build only the Linux x86_64 AppImage to conserve private GitHub Actions
+  # build minutes (skip macOS, Windows, and deb installers).
   build-desktop:
     defaults:
       run:
         working-directory: client
     needs: tagcheck
+    runs-on: ubuntu-latest
     permissions:
       contents: write
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            target: packageReleaseDeb
-            artifact_glob: composeApp/build/compose/binaries/main-release/deb/*.deb
-            artifact_name: linux-deb
-          - os: macos-latest
-            target: packageReleaseDmg
-            artifact_glob: composeApp/build/compose/binaries/main-release/dmg/*.dmg
-            artifact_name: macos-dmg
-          - os: windows-latest
-            target: packageReleaseMsi
-            artifact_glob: composeApp/build/compose/binaries/main-release/msi/*.msi
-            artifact_name: windows-msi
-    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '25'
-      # macOS only: generate icon.icns from icon.png so the .app and .dmg
-      # get the reins logo instead of jpackage's default. Not committed.
-      - name: Generate macOS icon
-        if: runner.os == 'macOS'
-        run: ./scripts/build-macos-icns.sh
-        shell: bash
-      - name: Build native package (${{ matrix.target }})
-        run: ./gradlew :composeApp:${{ matrix.target }}
-        shell: bash
-      - name: Upload installer to draft release
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_ID: ${{ needs.tagcheck.outputs.release_id }}
-          GLOB: ${{ matrix.artifact_glob }}
-        run: |
-          set -euo pipefail
-          shopt -s nullglob
-          files=( ${GLOB} )
-          if [ "${#files[@]}" -eq 0 ]; then
-            echo "::error::No installer found matching $GLOB"
-            exit 1
-          fi
-          for f in "${files[@]}"; do
-            name=$(basename "$f")
-            existing=$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?per_page=100" \
-              --jq "[.[] | select(.name == \"$name\") | .id][0] // empty")
-            if [ -n "$existing" ]; then
-              gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$existing"
-            fi
-            curl -fsSL --retry 3 --retry-delay 2 \
-              -H "Authorization: Bearer $GH_TOKEN" \
-              -H "Content-Type: application/octet-stream" \
-              --data-binary "@$f" \
-              "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?name=$name" >/dev/null
-            echo "Uploaded $name"
-          done
-
-      # AppImage piggybacks on the Linux deb job so we don't pay for a
-      # second runner. The script invokes :createReleaseDistributable
-      # itself — packageReleaseDeb produces the deb directly without
-      # leaving the bundled-app dir behind, so we have to (re)build
-      # the app-image. The second gradle invocation is mostly cache
-      # hits since compileKotlinDesktop is up to date.
-      # appimagetool itself is invoked with --appimage-extract-and-run
-      # so this runner doesn't need FUSE.
-      - name: Build AppImage (Linux only)
-        if: runner.os == 'Linux'
+      - name: Build AppImage
         run: ./scripts/build-appimage.sh
-      - name: Upload AppImage to draft release (Linux only)
-        if: runner.os == 'Linux'
+      - name: Upload AppImage to draft release
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -371,8 +271,8 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?per_page=100" > assets.json
           jq -r '.[] | "\(.name)\t\(.size)\t\(.digest // "")"' assets.json
 
-          # Verify every required desktop installer kind is present exactly once.
-          for ext in deb dmg msi AppImage; do
+          # Verify the AppImage installer is present exactly once.
+          for ext in AppImage; do
             count=$(jq --arg ext ".$ext" '[.[] | select(.name | endswith($ext))] | length' assets.json)
             if [ "$count" -ne 1 ]; then
               echo "::error::Expected 1 *.$ext installer on draft release, found $count"
@@ -380,7 +280,7 @@ jobs:
             fi
           done
 
-          # Add desktop installer URLs and sha256 digests to latest.json if present.
+          # Add desktop installer URL and sha256 digest to latest.json if present.
           LATEST_ID=$(jq -r '[.[] | select(.name == "latest.json") | .id][0] // empty' assets.json)
           if [ -z "$LATEST_ID" ]; then
             echo "no latest.json (no keystore); desktop keeps the browser fallback"
@@ -391,7 +291,7 @@ jobs:
 
           BASE="https://github.com/nisfeb/reins/releases/download/${TAG_NAME}"
           DESKTOP='{}'
-          for pair in appimage:AppImage deb:deb dmg:dmg msi:msi; do
+          for pair in appimage:AppImage; do
             kind="${pair%%:*}"; ext="${pair#*:}"
             f=$(jq -r --arg ext ".$ext" '.[] | select(.name | endswith($ext)) | .name' assets.json)
             digest=$(jq -r --arg ext ".$ext" '.[] | select(.name | endswith($ext)) | .digest // ""' assets.json)

@@ -58,6 +58,7 @@ private class AndroidDictation(
     private var starts = 0   // which start an async link wait belongs to
     private var cancelLinkWait: (() -> Unit)? = null
     private var firstStage = 0   // the first recognizer that worked, tried first next time
+    private var holding = false
     // other audio paused from the start of each dictation to its end
     private val focus = VoiceFocus.follow(context, state.map { it.active })
 
@@ -65,8 +66,20 @@ private class AndroidDictation(
         if (Looper.myLooper() == Looper.getMainLooper()) block() else main.post(block)
     }
 
-    override fun start(onPartial: (String) -> Unit, onFinal: (String) -> Unit) = onMain {
+    override fun start(onPartial: (String) -> Unit, onFinal: (String) -> Unit) =
+        startInternal(onPartial, onFinal, holdToTalk = false)
+
+    override fun startHoldToTalk(onPartial: (String) -> Unit, onFinal: (String) -> Unit) =
+        startInternal(onPartial, onFinal, holdToTalk = true)
+
+    override fun releaseHoldToTap() = onMain {
+        holding = false
+        session?.holdToTalk = false
+    }
+
+    private fun startInternal(onPartial: (String) -> Unit, onFinal: (String) -> Unit, holdToTalk: Boolean) = onMain {
         if (_state.value.active || asking || !available) return@onMain
+        holding = holdToTalk
         _state.value = DictationState.Idle   // a new try clears the last one's error
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             begin(onPartial, onFinal)
@@ -78,10 +91,10 @@ private class AndroidDictation(
                 onMain {
                     asking = false
                     if (granted) begin(onPartial, onFinal)
-                    else _state.value = DictationState.Error("Dictation needs the microphone permission")
+                    else { holding = false; _state.value = DictationState.Error("Dictation needs the microphone permission") }
                 }
             }
-        }.onFailure { asking = false; _state.value = DictationState.Error("Couldn't ask for the microphone") }
+        }.onFailure { asking = false; holding = false; _state.value = DictationState.Error("Couldn't ask for the microphone") }
     }
 
     // the headset route first where hands-free wants it, waiting for Android
@@ -176,6 +189,7 @@ private class AndroidDictation(
             override fun onResults(results: Bundle?) {
                 if (!mine()) return
                 release()
+                holding = false
                 words(results).takeIf { it.isNotBlank() }?.let(onFinal)
                 _state.value = DictationState.Idle
             }
@@ -184,6 +198,7 @@ private class AndroidDictation(
                 // a recognizer that will not take this dictation: the next one
                 if (error in TURNED_AWAY && stage < STAGE_PROMPT) { next(); return }
                 release()
+                holding = false
                 _state.value = when (error) {
                     // silence is not a failure: the draft is as it was
                     SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> DictationState.Idle
@@ -209,6 +224,7 @@ private class AndroidDictation(
         s = builtIn.Session(
             mic,
             handsFree = headset(),
+            holdToTalk = holding,
             onHearing = { onMain { if (session === s && _state.value == DictationState.Starting) hearing(mic != null) } },
             onPartial = { words -> onMain { if (session === s) onPartial(words) } },
             onDone = { words, error ->
@@ -216,6 +232,7 @@ private class AndroidDictation(
                     if (error != null) HeadsetLog.problem("mic: $error") else HeadsetLog.add("mic: done \"$words\"")
                     if (session !== s) return@onMain
                     session = null
+                    holding = false
                     unroute()
                     if (error != null) { _state.value = DictationState.Error(error); return@onMain }
                     words.takeIf { it.isNotBlank() }?.let(onFinal)
@@ -277,6 +294,7 @@ private class AndroidDictation(
 
     // the results (or an error) follow in the listener
     override fun stop() = onMain {
+        holding = false
         val now = _state.value
         if (now != DictationState.Listening && now != DictationState.Starting) return@onMain
         // nothing heard yet: there is nothing to finish
@@ -289,6 +307,7 @@ private class AndroidDictation(
     }
 
     override fun cancel() = onMain {
+        holding = false
         starts++
         cancelLinkWait?.invoke()
         cancelLinkWait = null

@@ -39,6 +39,13 @@ interface Dictation {
      * dictation failed. Ignored while one is already [active].
      */
     fun start(onPartial: (String) -> Unit, onFinal: (String) -> Unit)
+    /**
+     * Start push-to-talk listening: stays open across long silences until
+     * [stop], [cancel], or [releaseHoldToTap] is called (up to [SpeechEnd.HOLD_LONGEST_S]).
+     */
+    fun startHoldToTalk(onPartial: (String) -> Unit, onFinal: (String) -> Unit) = start(onPartial, onFinal)
+    /** Convert an active hold-to-talk dictation into normal tap mode (quick tap released). */
+    fun releaseHoldToTap() {}
     /** Stop listening and finish with what was heard. */
     fun stop()
     /** Drop the dictation: nothing more is delivered. */
@@ -123,15 +130,21 @@ class SpeechEnd(
     private val noSpeechS: Float,
     private val pauseS: Float,
     private val longestS: Float,
+    private val holdLongestS: Float = HOLD_LONGEST_S,
 ) {
     private var total = 0L
     private var lastWord = 0L
     private var said = ""
 
-    /** [n] more samples were heard, and the words so far are [text]; true when the dictation is done. */
-    fun heard(n: Int, text: String): Boolean {
+    /**
+     * [n] more samples were heard, and the words so far are [text]; true when
+     * the dictation is done. While [holdToTalk] is true, silence and thinking
+     * gaps never end the dictation (only the [holdLongestS] safety cap does).
+     */
+    fun heard(n: Int, text: String, holdToTalk: Boolean = false): Boolean {
         total += n
         if (text != said) { said = text; lastWord = total }
+        if (holdToTalk) return total >= holdLongestS * rate
         return when {
             total >= longestS * rate -> true
             said.isBlank() -> total >= noSpeechS * rate
@@ -140,6 +153,8 @@ class SpeechEnd(
     }
 
     companion object {
+        /** Generous safety cap for local push-to-talk (10 minutes) so long thinking pauses never stop listening. */
+        const val HOLD_LONGEST_S = 600f
         /** A tap to finish is the way to end it, so a pause to think does not. */
         fun tapped(rate: Int) = SpeechEnd(rate, noSpeechS = 10f, pauseS = 3.5f, longestS = 120f)
         /** Hands-free: a pause is the only way to end it. */
