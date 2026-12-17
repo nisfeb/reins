@@ -184,6 +184,7 @@ class VoiceLoop(
     private var watcher: Job? = null
     private var lastNoticed: Sid? = null
     private var lastReplies: List<String> = emptyList()
+    private var lastRepliesSeq: Long = -1L
     // the message hands-free last sent in each session, to tell a dictated turn from a typed one
     // when the user last spoke to it or tapped: what follows soon after was asked for
     private var lastAsked = Long.MIN_VALUE / 2
@@ -472,18 +473,25 @@ class VoiceLoop(
         var readTo = mark
         val said = mutableListOf<String>()
         val kept = mutableListOf<String>()   // arrived while hushed: kept for "read that again"
+        var lastSpokenSeq = -1L
+        var lastKeptSeq = -1L
         val error = state(sid)?.error
         while (true) {
             val st = state(sid) ?: return false
             val hush = hushed()
-            for ((_, words) in spokenReplies(st.log, readTo, review)) {
-                if (hush) { kept += words; continue }
+            for ((seq, words) in spokenReplies(st.log, readTo, review)) {
+                if (hush) {
+                    kept += words
+                    lastKeptSeq = maxOf(lastKeptSeq, seq)
+                    continue
+                }
                 speech.enqueue(words)
                 said += words
+                lastSpokenSeq = maxOf(lastSpokenSeq, seq)
             }
             readTo = maxOf(readTo, lastSeq(st.log))
             if (st.error != null && st.error != error) {
-                if (hush) return asleep(said + kept)
+                if (hush) return asleep(said + kept, maxOf(lastSpokenSeq, lastKeptSeq))
                 heardOut()
                 speech.cue(Cue.Error)
                 say("That didn't work: ${gist(st.error, 160)}")
@@ -493,7 +501,7 @@ class VoiceLoop(
             if (p != null && p.reqId !in asked) {
                 asked += p.reqId
                 // asleep: the request waits on the screen, unasked
-                if (hush) return asleep(said + kept)
+                if (hush) return asleep(said + kept, maxOf(lastSpokenSeq, lastKeptSeq))
                 heardOut()
                 if (!askPermission(sid, p)) return false
                 _doing.value = VoiceDoing.Waiting
@@ -510,21 +518,26 @@ class VoiceLoop(
             else if ((end != null && end > mark) || st.status in FINISHED_STATUSES) break
             desk.sessions.first { it[sid] !== st }
         }
-        if (kept.isNotEmpty() || hushed()) return asleep(said + kept)
+        if (kept.isNotEmpty() || hushed()) return asleep(said + kept, maxOf(lastSpokenSeq, lastKeptSeq))
         heardOut()
-        if (said.isNotEmpty()) lastReplies = said
-        val events = lastSeq(state(sid)?.log.orEmpty()) + 1L
-        if (events > 0L) desk.markRead(sid, events)
+        if (said.isNotEmpty()) {
+            lastReplies = said
+            lastRepliesSeq = lastSpokenSeq
+            if (lastSpokenSeq >= 0L) desk.markRead(sid, lastSpokenSeq + 1L)
+        }
         speech.cue(Cue.Done)
         return true
     }
 
     // the turn ended (or stopped on something) while the user sleeps: no
     // tone, no question, the microphone stays shut; the replies wait for "again"
-    private fun asleep(replies: List<String>): Boolean {
+    private fun asleep(replies: List<String>, upToSeq: Long): Boolean {
         HeadsetLog.add("hands-free: quiet (screen off, Do Not Disturb): ${replies.size} replies kept")
         speech.stop()
-        if (replies.isNotEmpty()) lastReplies = replies
+        if (replies.isNotEmpty()) {
+            lastReplies = replies
+            lastRepliesSeq = upToSeq
+        }
         return false
     }
 
@@ -538,11 +551,14 @@ class VoiceLoop(
     }
 
     private suspend fun readAgain(sid: Sid) {
-        val texts = lastReplies.ifEmpty { spokenReplies(state(sid)?.log.orEmpty(), -1L).lastOrNull()?.let { listOf(it.second) }.orEmpty() }
-        if (texts.isEmpty()) say("Nothing to read yet.") else {
-            read(texts)
-            val events = lastSeq(state(sid)?.log.orEmpty()) + 1L
-            if (events > 0L) desk.markRead(sid, events)
+        val pair = if (lastReplies.isNotEmpty()) {
+            lastReplies to lastRepliesSeq
+        } else {
+            spokenReplies(state(sid)?.log.orEmpty(), -1L).lastOrNull()?.let { (seq, words) -> listOf(words) to seq }
+        }
+        if (pair == null) say("Nothing to read yet.") else {
+            read(pair.first)
+            if (pair.second >= 0L) desk.markRead(sid, pair.second + 1L)
         }
     }
 

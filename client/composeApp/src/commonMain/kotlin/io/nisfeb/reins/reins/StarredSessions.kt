@@ -19,6 +19,7 @@ class StarredSessions(
     private val share: (Sid, Boolean, onRefused: () -> Unit) -> Unit = { _, _, _ -> },
 ) {
     private val local = mutableStateMapOf<String, Boolean>()
+    private val migrating = mutableSetOf<String>()
     private var shipUnsupported = false
 
     init {
@@ -47,13 +48,42 @@ class StarredSessions(
         }
     }
 
+    /**
+     * If stars were saved locally while connected to a pre-state-25 desk, upload
+     * them once the ship is upgraded and accepts `set-starred`.
+     */
+    fun reconcile(summaries: List<SessionSummary>) {
+        if (shipUnsupported || local.isEmpty()) return
+        var dirty = false
+        for (s in summaries) {
+            val k = key(s.sid)
+            if (local[k] != true) continue
+            if (s.starred) {
+                local.remove(k)
+                migrating.remove(k)
+                dirty = true
+            } else if (migrating.add(k)) {
+                share(s.sid, true) {
+                    shipUnsupported = true
+                    migrating.remove(k)
+                }
+            }
+        }
+        if (dirty) saveLocal()
+    }
+
     fun onReconnect() {
         shipUnsupported = false
+        migrating.clear()
     }
 
     private fun setLocal(sid: Sid, starred: Boolean) {
         val k = key(sid)
         if (starred) local[k] = true else local.remove(k)
+        saveLocal()
+    }
+
+    private fun saveLocal() {
         prefs.put(PREF_KEY, buildJsonArray { local.keys.sorted().forEach { add(JsonPrimitive(it)) } }.toString())
     }
 

@@ -339,7 +339,16 @@ class ReinsStore(
         }
     }
 
+    // Monotonic mutation sequence for summary overlays so a stale /x/sessions
+    // scry that started before an optimistic toggle or live /sessions fact
+    // never overwrites newer starred or seen state.
+    private val summaryMutationGen = java.util.concurrent.atomic.AtomicLong(0L)
+    private val latestStar = java.util.concurrent.ConcurrentHashMap<Sid, Pair<Long, Boolean>>()
+    private val pendingStarOp = java.util.concurrent.ConcurrentHashMap<Sid, Long>()
+    private val knownSeen = java.util.concurrent.ConcurrentHashMap<Sid, Long>()
+
     private fun applySeen(sid: Sid, active: Long) {
+        knownSeen.merge(sid, active, ::maxOf)
         _summaries.update { list ->
             var changed = false
             val next = list.map { s ->
@@ -354,27 +363,40 @@ class ReinsStore(
 
     /**
      * Star or unstar [sid] on our ship (`set-starred`, state-25). Updates the
-     * summary list optimistically; an older desk refuses with [PokeRefused]
-     * and invokes [onRefused] so the client can fall back to local prefs.
+     * summary list optimistically; an older desk refuses with [PokeRefused],
+     * reverts the summary field, and invokes [onRefused] so the client can
+     * fall back to local prefs.
      */
     fun setStarred(sid: Sid, starred: Boolean, onRefused: () -> Unit = {}) {
         val before = _summaries.value.firstOrNull { it.sid == sid }?.starred
-        applyStarred(sid, starred)
+        val op = summaryMutationGen.incrementAndGet()
+        pendingStarOp[sid] = op
+        applyStarred(sid, starred, op)
         scope.launch {
             try {
                 feed.setStarred(sid, starred)
+                pendingStarOp.remove(sid, op)
             } catch (c: CancellationException) {
+                pendingStarOp.remove(sid, op)
                 throw c
             } catch (_: PokeRefused) {
+                if (pendingStarOp.remove(sid, op) && before != null) {
+                    applyStarred(sid, before, summaryMutationGen.incrementAndGet())
+                }
                 onRefused()
             } catch (e: Exception) {
-                if (before != null) applyStarred(sid, before)
+                if (pendingStarOp.remove(sid, op) && before != null) {
+                    applyStarred(sid, before, summaryMutationGen.incrementAndGet())
+                }
                 showProblem(describe(if (starred) "star" else "unstar", e), e)
             }
         }
     }
 
-    private fun applyStarred(sid: Sid, starred: Boolean) {
+    private fun applyStarred(sid: Sid, starred: Boolean, gen: Long = summaryMutationGen.incrementAndGet()) {
+        latestStar.compute(sid) { _, prev ->
+            if (prev == null || gen >= prev.first) gen to starred else prev
+        }
         _summaries.update { list ->
             var changed = false
             val next = list.map { s ->
@@ -447,22 +469,49 @@ class ReinsStore(
     // list only notifies on a false->true edge (not every refresh)
     private var needsAttentionSeen: Map<Sid, String> = emptyMap()
 
+    // Single-flight coalescing for refreshSessions(): concurrent callers set
+    // refreshAgain so at most one /x/sessions scry runs at a time and older
+    // responses never overwrite newer ones or in-flight optimistic updates.
+    private var refreshJob: Job? = null
+    private var refreshAgain = false
+
     /** Load the ship's list and follow its running sessions, for notifications. */
     fun refreshSessions() {
         scope.launch {
-            runCatching { feed.sessions() }.onSuccess { all ->
-                // a pseudo-agent's short looks (the Changes panel) are no one's sessions
-                val list = all.filterNot { it.agentId in HIDDEN_AGENTS }
-                _summaries.value = list
-                // F3: a session raising its hand since the last list notifies once
-                val (raised, seen) = needsAttentionNotices(needsAttentionSeen, list, focused.value, notifyPrefs)
-                needsAttentionSeen = seen
-                raised.forEach { _notices.tryEmit(it) }
-                // a feed the ship refused stays unasked while it is listed, for a while
-                val now = clock()
-                feedRefused.keys.retainAll(list.map { it.sid }.toSet())
-                feedRefused.values.removeAll { now - it >= FEED_REFUSED_RETRY_MS }
-                toFollow(list, collectJobs.filterValues { it.isActive }.keys + feedRefused.keys).forEach { followLive(it) }
+            if (refreshJob?.isActive == true) {
+                refreshAgain = true
+                return@launch
+            }
+            refreshJob = scope.launch {
+                do {
+                    refreshAgain = false
+                    val startGen = summaryMutationGen.get()
+                    runCatching { feed.sessions() }.onSuccess { all ->
+                        // a pseudo-agent's short looks (the Changes panel) are no one's sessions
+                        val list = all.filterNot { it.agentId in HIDDEN_AGENTS }.map { s ->
+                            val starOverlay = latestStar[s.sid]
+                            val starred = if (starOverlay != null && (starOverlay.first > startGen || pendingStarOp.containsKey(s.sid))) {
+                                starOverlay.second
+                            } else {
+                                if (starOverlay != null && starOverlay.first <= startGen) latestStar.remove(s.sid, starOverlay)
+                                s.starred
+                            }
+                            if (s.seen != null) knownSeen.merge(s.sid, s.seen, ::maxOf)
+                            val seen = knownSeen[s.sid]?.let { maxOf(it, s.seen ?: Long.MIN_VALUE) } ?: s.seen
+                            if (starred != s.starred || seen != s.seen) s.copy(starred = starred, seen = seen) else s
+                        }
+                        _summaries.value = list
+                        // F3: a session raising its hand since the last list notifies once
+                        val (raised, seen) = needsAttentionNotices(needsAttentionSeen, list, focused.value, notifyPrefs)
+                        needsAttentionSeen = seen
+                        raised.forEach { _notices.tryEmit(it) }
+                        // a feed the ship refused stays unasked while it is listed, for a while
+                        val now = clock()
+                        feedRefused.keys.retainAll(list.map { it.sid }.toSet())
+                        feedRefused.values.removeAll { now - it >= FEED_REFUSED_RETRY_MS }
+                        toFollow(list, collectJobs.filterValues { it.isActive }.keys + feedRefused.keys).forEach { followLive(it) }
+                    }
+                } while (refreshAgain)
             }
         }
     }
@@ -1818,6 +1867,9 @@ class ReinsStore(
             _sentTurns.update { it - sids }
             _turnSends.update { it - sids }
             for (sid in sids) {
+                latestStar.remove(sid)
+                pendingStarOp.remove(sid)
+                knownSeen.remove(sid)
                 // cancelling the follow unsubscribes it (see [follow])
                 collectJobs.remove(sid)?.cancel()
                 headJobs.remove(sid)?.cancel()
@@ -2111,10 +2163,10 @@ class ReinsStore(
         scope.launch { runCatching { feed.forgetSession(host, sid) } }
     }
 
-    /** Clear every finished session (idle longer than [olderThanDays], if given). */
+    /** Clear every unstarred finished session (idle longer than [olderThanDays], if given). */
     fun forgetFinished(olderThanDays: Int? = null) {
         val cut = olderThanDays?.let { clock() / 1000 - it * 86_400L }
-        drop(_summaries.value.filter { it.status in CLEARABLE_STATUSES && (cut == null || it.active < cut) }
+        drop(_summaries.value.filter { !it.starred && it.status in CLEARABLE_STATUSES && (cut == null || it.active < cut) }
             .map { it.sid }.toSet())
         scope.launch { runCatching { feed.forgetFinished(olderThanDays) } }
     }
