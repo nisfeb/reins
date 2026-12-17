@@ -50,4 +50,29 @@ class SpeechEndTest {
         assertTrue(handsFree.feed(2.5f, "So"))
         assertFalse(SpeechEnd.tapped(rate).feed(9f, ""))
     }
+
+    @Test fun holdToTalkNeverEndsOnSilenceOrLongPauses() {
+        val e = SpeechEnd.tapped(rate)
+        // 30s of initial silence before speaking: still listening
+        repeat(300) { assertFalse(e.heard(rate / 10, "", holdToTalk = true)) }
+        // speak a phrase, then pause for 60s to think: still listening
+        assertFalse(e.heard(rate / 10, "First part", holdToTalk = true))
+        repeat(600) { assertFalse(e.heard(rate / 10, "First part", holdToTalk = true)) }
+        // continue speaking well past the normal 120s tapped limit: still listening
+        repeat(400) { assertFalse(e.heard(rate / 10, "First part and second part", holdToTalk = true)) }
+    }
+
+    @Test fun releasingHoldToTapRestoresNormalPauseEnding() {
+        val e = SpeechEnd.tapped(rate)
+        assertFalse(e.heard(rate / 10, "Hello", holdToTalk = true))
+        // release to tap mode: a 3.5s pause now ends it
+        assertFalse(e.feed(3.0f, "Hello"))
+        assertTrue(e.feed(0.6f, "Hello"))
+    }
+
+    @Test fun holdToTalkStillRespectsSafetyCap() {
+        val e = SpeechEnd(rate, noSpeechS = 6f, pauseS = 2f, longestS = 10f, holdLongestS = 20f)
+        repeat(199) { assertFalse(e.heard(rate / 10, "still holding", holdToTalk = true)) }
+        assertTrue(e.heard(rate / 10, "still holding", holdToTalk = true))
+    }
 }

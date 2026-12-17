@@ -11,8 +11,10 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.runComposeUiTest
 import io.nisfeb.reins.reins.OutputContent
 import io.nisfeb.reins.reins.SessionEvent
@@ -69,12 +71,20 @@ private class FakeDictation(private val warmUp: Boolean = false) : Dictation {
     private var partial: (String) -> Unit = {}
     private var final: (String) -> Unit = {}
     var cancelled = 0
+    var holdStarts = 0
+    var releasedToTap = 0
+    var stopped = 0
     override fun start(onPartial: (String) -> Unit, onFinal: (String) -> Unit) {
         partial = onPartial; final = onFinal
         state.value = if (warmUp) DictationState.Starting else DictationState.Listening
     }
+    override fun startHoldToTalk(onPartial: (String) -> Unit, onFinal: (String) -> Unit) {
+        holdStarts++
+        start(onPartial, onFinal)
+    }
+    override fun releaseHoldToTap() { releasedToTap++ }
     fun live() { state.value = DictationState.Listening }
-    override fun stop() { state.value = DictationState.Working }
+    override fun stop() { stopped++; state.value = DictationState.Working }
     override fun cancel() { cancelled++; state.value = DictationState.Idle }
     fun hear(words: String) = partial(words)
     fun finish(words: String) { final(words); state.value = DictationState.Idle }
@@ -542,6 +552,82 @@ class ReadBackTest {
         show(QueueSpeech(), VoiceSettings(MemoryPrefs()), dictation = null)
         onNodeWithContentDescription("Dictate").assertDoesNotExist()
         onNodeWithContentDescription("Send").assertExists()
+    }
+
+    @Test
+    fun holdingMicrophoneIsPushToTalkAndSurvivesPointerDrift() = runComposeUiTest {
+        val dictation = FakeDictation()
+        st = SessionUiState()
+        show(QueueSpeech(), VoiceSettings(MemoryPrefs()), dictation)
+        onNodeWithContentDescription("Dictate").performTouchInput {
+            down(center)
+        }
+        mainClock.advanceTimeBy(500)
+        waitForIdle()
+        assertEquals(1, dictation.holdStarts)
+        assertEquals(0, dictation.releasedToTap)
+        assertEquals(DictationState.Listening, dictation.state.value)
+        onNodeWithTag("dictation-status").assertTextEquals("listening… release the microphone to finish")
+        dictation.hear("first thought")
+        waitForIdle()
+        // drifting off the button while holding does not drop push-to-talk
+        onNodeWithContentDescription("Stop dictation").performTouchInput {
+            moveBy(Offset(120f, -60f))
+        }
+        mainClock.advanceTimeBy(2_000)
+        waitForIdle()
+        assertEquals(0, dictation.stopped)
+        assertEquals(DictationState.Listening, dictation.state.value)
+        dictation.hear("first thought after big gap")
+        waitForIdle()
+        onNodeWithContentDescription("Stop dictation").performTouchInput {
+            up()
+        }
+        waitForIdle()
+        assertEquals(1, dictation.stopped)
+        assertEquals(0, dictation.releasedToTap)
+        assertEquals(DictationState.Working, dictation.state.value)
+        dictation.finish("First thought after big gap.")
+        waitForIdle()
+        onNode(hasSetTextAction()).assertTextEquals("First thought after big gap.")
+    }
+
+    @Test
+    fun quickTapConvertsHoldStartToTapModeAndSecondTapStops() = runComposeUiTest {
+        val dictation = FakeDictation()
+        st = SessionUiState()
+        show(QueueSpeech(), VoiceSettings(MemoryPrefs()), dictation)
+        onNodeWithContentDescription("Dictate").performTouchInput {
+            down(center)
+            advanceEventTime(80)
+            up()
+        }
+        waitForIdle()
+        assertEquals(1, dictation.holdStarts)
+        assertEquals(1, dictation.releasedToTap)
+        assertEquals(0, dictation.stopped)
+        assertEquals(DictationState.Listening, dictation.state.value)
+        onNodeWithTag("dictation-status").assertTextEquals("listening, speak now… tap the microphone to finish")
+        onNodeWithContentDescription("Stop dictation").performClick()
+        waitForIdle()
+        assertEquals(1, dictation.stopped)
+    }
+
+    @Test
+    fun releasingLongHoldWhileStillStartingCancelsCleanly() = runComposeUiTest {
+        val dictation = FakeDictation(warmUp = true)
+        st = SessionUiState()
+        show(QueueSpeech(), VoiceSettings(MemoryPrefs()), dictation)
+        onNodeWithContentDescription("Dictate").performTouchInput {
+            down(center)
+        }
+        mainClock.advanceTimeBy(500)
+        waitForIdle()
+        onNodeWithTag("dictation-status").assertTextEquals("getting the microphone ready… keep holding")
+        onNodeWithContentDescription("Cancel dictation").performTouchInput { up() }
+        waitForIdle()
+        assertEquals(1, dictation.cancelled)
+        assertEquals(DictationState.Idle, dictation.state.value)
     }
 }
 

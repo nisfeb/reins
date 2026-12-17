@@ -71,11 +71,14 @@ internal class BuiltInSpeech(
         private val mic: AudioDeviceInfo?,
         /** Hands-free, where only a pause ends it; else a tap does, and a pause may be longer. */
         handsFree: Boolean,
+        /** Push-to-talk: silence and thinking pauses never end the session until [finish] or [holdToTalk] turns false. */
+        holdToTalk: Boolean = false,
         /** Called once, when sound first comes from the microphone. */
         private val onHearing: () -> Unit,
         private val onPartial: (String) -> Unit,
         private val onDone: (text: String, error: String?) -> Unit,
     ) {
+        @Volatile var holdToTalk = holdToTalk
         @Volatile private var finishing = false
         @Volatile private var cancelled = false
         @Volatile private var stopped = false   // the recognizer has done with the microphone
@@ -159,19 +162,19 @@ internal class BuiltInSpeech(
                     while (m.isReady(s)) m.decode(s)
                     val text = tidy(m.getResult(s).text)
                     if (text != said) { said = text; if (text.isNotEmpty()) onPartial(text) }
-                    return end.heard(samples.size, said)
+                    return end.heard(samples.size, said, holdToTalk = holdToTalk)
                 }
                 val early = ArrayList<FloatArray>()   // heard while the model loads
                 val captured = ArrayList<FloatArray>()
                 var capturedSamples = 0
-                val maxCaptured = RATE * 120
                 val remoteUrl = serverUrl().trim()
+                fun maxCaptured(): Int = RATE * (if (holdToTalk) SpeechEnd.HOLD_LONGEST_S.toInt() else 120)
                 while (!cancelled) {
                     val samples = sound.poll(100, TimeUnit.MILLISECONDS)
                     if (samples == null) {
                         if (micDone) break else continue
                     }
-                    if (remoteUrl.isNotEmpty() && capturedSamples < maxCaptured) {
+                    if (remoteUrl.isNotEmpty() && capturedSamples < maxCaptured()) {
                         captured += samples
                         capturedSamples += samples.size
                     }
@@ -199,7 +202,7 @@ internal class BuiltInSpeech(
                 // silence to let the last word through, then the end
                 early.forEach { feed(m, s, it) }; early.clear()
                 generateSequence { sound.poll() }.forEach {
-                    if (remoteUrl.isNotEmpty() && capturedSamples < maxCaptured) {
+                    if (remoteUrl.isNotEmpty() && capturedSamples < maxCaptured()) {
                         captured += it
                         capturedSamples += it.size
                     }

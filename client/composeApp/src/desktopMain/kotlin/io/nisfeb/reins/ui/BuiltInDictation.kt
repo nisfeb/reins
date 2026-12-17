@@ -60,9 +60,10 @@ internal class BuiltInDictation(
     }
 
     /** One dictation: sound from the microphone in [heard], worked through on a thread of its own. */
-    private inner class Run(val onPartial: (String) -> Unit, val onFinal: (String) -> Unit) {
+    private inner class Run(val onPartial: (String) -> Unit, val onFinal: (String) -> Unit, holdToTalk: Boolean) {
         val heard = LinkedBlockingQueue<FloatArray>()
         val sink: (FloatArray) -> Unit = { heard.put(it) }
+        @Volatile var holdToTalk = holdToTalk
         @Volatile var finishing = false
         @Volatile var cancelled = false
 
@@ -95,16 +96,16 @@ internal class BuiltInDictation(
                 val early = ArrayList<FloatArray>()
                 val captured = ArrayList<FloatArray>()
                 var capturedSamples = 0
-                val maxCaptured = DesktopMic.RATE * LONGEST_S.toInt()
                 val remoteUrl = serverUrl().trim()
                 fun feed(m: OnlineRecognizer, s: OnlineStream, samples: FloatArray): Boolean {
                     s.acceptWaveform(samples, DesktopMic.RATE)
                     while (m.isReady(s)) m.decode(s)
                     val text = tidy(m.getResult(s).text)
                     if (text != said) { said = text; if (text.isNotEmpty() && mine()) onPartial(text) }
-                    return endRule.heard(samples.size, said)
+                    return endRule.heard(samples.size, said, holdToTalk = holdToTalk)
                 }
                 fun consume(samples: FloatArray): Boolean {
+                    val maxCaptured = DesktopMic.RATE * (if (holdToTalk) SpeechEnd.HOLD_LONGEST_S.toInt() else LONGEST_S.toInt())
                     if (remoteUrl.isNotEmpty() && capturedSamples < maxCaptured) {
                         captured += samples
                         capturedSamples += samples.size
@@ -189,18 +190,28 @@ internal class BuiltInDictation(
         }
     }
 
-    override fun start(onPartial: (String) -> Unit, onFinal: (String) -> Unit) {
+    override fun start(onPartial: (String) -> Unit, onFinal: (String) -> Unit) =
+        startInternal(onPartial, onFinal, holdToTalk = false)
+
+    override fun startHoldToTalk(onPartial: (String) -> Unit, onFinal: (String) -> Unit) =
+        startInternal(onPartial, onFinal, holdToTalk = true)
+
+    override fun releaseHoldToTap() {
+        synchronized(lock) { run }?.holdToTalk = false
+    }
+
+    private fun startInternal(onPartial: (String) -> Unit, onFinal: (String) -> Unit, holdToTalk: Boolean) {
         val r = synchronized(lock) {
             if (_state.value.active) return
             if (!available) { _state.value = DictationState.Error("Dictation is not set up"); return }
-            Run(onPartial, onFinal).also { run = it; _state.value = DictationState.Starting }
+            Run(onPartial, onFinal, holdToTalk).also { run = it; _state.value = DictationState.Starting }
         }
         thread(name = "reins-dictation", isDaemon = true) { r.go() }
     }
 
     override fun stop() {
         if (_state.value == DictationState.Starting) { cancel(); return }
-        synchronized(lock) { run }?.finishing = true
+        synchronized(lock) { run }?.let { it.holdToTalk = false; it.finishing = true }
     }
 
     override fun cancel() {
