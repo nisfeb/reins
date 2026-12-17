@@ -1,12 +1,8 @@
 name: release
 
-# Run by hand only, from a v* tag ("Use workflow from" -> the tag, so
-# GITHUB_REF is refs/tags/v...). The tag trigger is off while Actions
-# billing is blocked: every tag push failed in seconds and left a red X on
-# the release. Restore it when billing returns:
-#   push:
-#     tags:
-#       - 'v*'
+# Run manually from a v* tag ("Use workflow from" -> the tag, so
+# GITHUB_REF is refs/tags/v...). Kept manual so release builds run
+# intentionally after tagging rather than on every tag push.
 on:
   workflow_dispatch:
 
@@ -152,7 +148,7 @@ jobs:
           VERSION_NAME: ${{ needs.tagcheck.outputs.version_name }}
         run: |
           set -euo pipefail
-          # Only arm64-v8a is built so release CI stays fast on private runners.
+          # Only arm64-v8a is built to keep release build times and asset counts small.
           APK_DIR=androidApp/build/outputs/apk/release
           SRC="$APK_DIR/androidApp-arm64-v8a-release.apk"
           if [ ! -f "$SRC" ]; then
@@ -216,8 +212,8 @@ jobs:
             upload_asset "$f"
           done
 
-  # Build only the Linux x86_64 AppImage to conserve private GitHub Actions
-  # build minutes (skip macOS, Windows, and deb installers).
+  # Build only the Linux x86_64 AppImage to keep release build times and
+  # asset counts small (skip macOS, Windows, and deb installers).
   build-desktop:
     defaults:
       run:

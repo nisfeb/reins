@@ -1,12 +1,12 @@
 {
-  "name": "beelink",
+  "name": "monitor-1",
   "role": "watcher",
   "intervalS": 60,
   "bootGraceS": 120,
   "checks": [
     {
-      "id": "homeassistant-http",
-      "name": "Home Assistant HTTP",
+      "id": "web-app-http",
+      "name": "Web app HTTP",
       "type": "http",
       "severity": "critical",
       "url": "http://127.0.0.1:8123/",
@@ -18,7 +18,7 @@
       "name": "Core Docker containers",
       "type": "docker",
       "severity": "critical",
-      "containers": ["homeassistant", "zwave-js-ui", "mosquitto", "rtl_433"],
+      "containers": ["app", "broker"],
       "maxRestartsInWindow": 2,
       "restartWindowS": 600,
       "timeoutS": 5
@@ -28,16 +28,16 @@
       "name": "USB hardware",
       "type": "path",
       "severity": "critical",
-      "paths": ["/dev/serial/by-id/usb-Nabu_Casa_ZWA-2_9070690DD138-if00"],
-      "usb": ["0bda:2838"]
+      "paths": ["/dev/serial/by-id/usb-example-device-if00"],
+      "usb": ["1234:5678"]
     },
     {
-      "id": "ai-sidecars",
-      "name": "AI sidecars",
+      "id": "sidecar-services",
+      "name": "Sidecar services",
       "type": "systemd",
       "severity": "warn",
       "scope": "user",
-      "units": ["wyoming-beast.service", "unifi-face-ai.service"],
+      "units": ["example-worker.service"],
       "timeoutS": 5
     },
     {
@@ -50,11 +50,11 @@
       "critPct": 95
     },
     {
-      "id": "ha-backup-freshness",
-      "name": "Home Assistant backup freshness",
+      "id": "backup-freshness",
+      "name": "Backup freshness",
       "type": "freshness",
       "severity": "warn",
-      "glob": "/mnt/unas/Backups/home-assistant/*.tar",
+      "glob": "/mnt/backups/app/*.tar",
       "maxAgeHours": 26,
       "timeoutS": 5
     }

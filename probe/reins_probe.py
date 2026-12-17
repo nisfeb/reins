@@ -3,10 +3,10 @@
 
 Runs in two modes from the same zero-dependency Python 3 stdlib code:
   --once    Run configured checks once and print structured JSON to stdout.
-            Used by reins-harness on session hosts (foundation, beast) and CLI testing.
+            Used by reins-harness on session hosts and for CLI testing.
   --daemon  Connect to the local comet's %reins lick socket as a watcher-only host,
             sending machine health and check heartbeats every intervalS seconds.
-            Used by reins-watcher.service on watcher-only hosts (e.g. beelink).
+            Used by reins-watcher.service on watcher-only hosts.
 """
 
 from __future__ import annotations

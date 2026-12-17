@@ -45,6 +45,7 @@ The harness reads `~/.config/reins/harness.json`. Set `REINS_CONFIG` to use anot
 | `shell` | `true` offers the line-mode shell agent. See [Line-mode shell](#line-mode-shell). | `false` |
 | `shellControllers` | Ships allowed to start a shell, such as `["~zod"]`. | none |
 | `taskWorktrees` | `false` starts every task's session in the task's own directory, with no git worktree made for it. See [Task worktrees](#task-worktrees). | `true` |
+| `autoAllowSeconds` | Automatically allow unanswered permission requests after this many seconds (10 to 540, or `null` for off). See [Harness settings from the app](#harness-settings-from-the-app). | `null` |
 | `moveRemotes` | Host names a session move may push to and clone from, such as `["github.com"]`. See [Moving a session](#moving-a-session). | ssh remotes the project already has, and local paths |
 
 The harness never searches for keys. `openrouterKey` stays empty until you fill it in.
@@ -54,6 +55,7 @@ Files the harness keeps beside the config, all at mode 600:
 | File | What it holds |
 | --- | --- |
 | `account-tokens.json` | Each account's setup token |
+| `connections.json` | Credentials and tokens for mail and secret service connections |
 | `harness-sessions.json` | Claude Code, Antigravity and Hermes sessions kept across a restart. An older harness used `sessions.json`, which is read once when the new file is missing and never written. |
 | `claude-spend.json` | The day's Claude spend, while a cap is set |
 | `new-project-failed.json` | Names of failed new-project runs that may be cleaned up |
@@ -77,11 +79,13 @@ A setup token cannot read the profile, so it cannot report whose account it is. 
 
 ## Connections
 
-A connection is a mail account that sessions may use: a Fastmail (or any IMAP and SMTP) account with an app password, or a Gmail account signed in through Google. Add one in the app's Settings > Connections, on the machine that should hold it. Only the machine's owner may add one. The desk forwards the fields to the harness and never stores them. The harness stores them in `connections.json` beside the config, at mode 600, then checks them by logging in, and reports only `ok`, `failing` or `reauth` with a short reason. No password or token ever goes back to the ship.
+A connection is a mail account or a plain environment secret that sessions may use: a Fastmail (or any IMAP and SMTP) account with an app password, a Gmail account signed in through Google, or a named secret injected into a session's environment. Add one in the app's Settings > Connections, on the machine that should hold it. Only the machine's owner may add one. The desk forwards the fields to the harness and never stores them. The harness stores them in `connections.json` beside the config, at mode 600, then checks them (by logging in for mail accounts), and reports only `ok`, `failing` or `reauth` with a short reason. No password or token ever goes back to the ship.
 
-The ship keeps the rest: each connection's name and status, and its grants. A grant gives one project (or chats without a project) a set of scopes on one connection: `read`, `organize` (mark, move, label), `draft` and `send`. A grant can ask the user first for any of its scopes. Sending also needs the grant's allowlist: exact addresses, whole `@domain`s, or `*`. A recipient off the list is refused before anyone is asked, and an empty list reaches no one.
+The ship keeps the rest: each connection's name and status, and its grants. A grant gives one project (or chats without a project) a set of scopes on one connection: `read`, `organize` (mark, move, label), `draft` and `send` for mail, or `use` for a plain secret. A grant can ask the user first for any of its scopes. Sending also needs the grant's allowlist: exact addresses, whole `@domain`s, or `*`. A recipient off the list is refused before anyone is asked, and an empty list reaches no one.
 
-When a session starts, the ship adds the grants for its project, for connections this machine holds. The harness keeps them only on a start from the owner. The session then gets a `mail` MCP server with the tools its scopes allow: `mail_accounts`, `mail_folders`, `mail_search`, `mail_read`, `mail_thread`, `mail_attachment`, `mail_mark`, `mail_move`, `mail_label`, `mail_draft`, `mail_delete_draft` and `mail_send`. Mail text comes back fenced in `<mail-content>` and marked untrusted, since anyone can send mail. A tool whose scope needs confirming raises its own card, which auto-allow never answers. Attachments are saved under the session directory in `mail-attachments/`. A reviewer session never gets the mail tools.
+When a session starts, the ship adds the grants for its project, for connections this machine holds. The harness keeps them only on a start from the owner. Mail grants attach a `mail` MCP server with the tools their scopes allow: `mail_accounts`, `mail_folders`, `mail_search`, `mail_read`, `mail_thread`, `mail_attachment`, `mail_mark`, `mail_move`, `mail_label`, `mail_draft`, `mail_delete_draft` and `mail_send` (with batch moves and marks, folder counts, and paged search). Mail text comes back fenced in `<mail-content>` and marked untrusted, since anyone can send mail. A tool whose scope needs confirming raises its own card, which auto-allow never answers. Attachments are saved under the session directory in `mail-attachments/`. Secret grants expose the configured value in the session's environment variable (refusing names reserved by the session runtime). Every mail call and secret injection is reported to the ship's connection activity log (`conn-audit`) without leaking mail text or secret values. Neither a reviewer session nor a tool-free inference session receives connections.
+
+When an enabled event schedule waits on new mail in a connection, the controller asks the host harness to watch that inbox. The harness polls watched inboxes every two minutes and reports a `conn-mail` mark whenever new mail arrives; the watch set and last marks survive a restart.
 
 Gmail needs an OAuth client of your own, of the Desktop type, with the Gmail API enabled. Put its consent screen "In production", or Google expires the sign-in after 7 days. Removing a Gmail connection revokes its token.
 
@@ -157,7 +161,7 @@ A project can live on another machine and still be worked on from this one. `pro
 
 ```json
 "projectHosts": [
-  { "root": "~/mnt/brave", "ssh": "jegan@192.168.9.118", "port": 4141, "remoteRoot": "/home/jegan/software/brave" }
+  { "root": "~/mnt/remote-projects", "ssh": "user@remote-host", "port": 22, "remoteRoot": "/home/user/projects" }
 ]
 ```
 
@@ -180,19 +184,19 @@ Three guards come with it:
 
 The session's git trusts the repos under `root` (a mount shows the other machine's owner on every file, which git otherwise refuses as dubious ownership). The trust rides the session's environment; no config file is written. Git through an sshfs mount is slow, seconds for a status, so the note steers tree-walking git to `remote_exec`.
 
-The repos right under `root` are listed as projects, named `<root's name>/<repo>`, with no git state: a status of every repo through the mount is not worth its cost. `"list": false` leaves them out. The app's session list has a chip for each group of projects (`personal`, `brave`, and so on, from the project's root, or from the directory a session's own sits in), once there are two or more groups. A `projectRoots` entry under a host root is dropped with a warning, since scanning it as a local root would stall the harness when the mount hangs.
+The repos right under `root` are listed as projects, named `<root's name>/<repo>`, with no git state: a status of every repo through the mount is not worth its cost. `"list": false` leaves them out. The app's session list has a chip for each group of projects (from the project's root, or from the directory a session's own sits in), once there are two or more groups. A `projectRoots` entry under a host root is dropped with a warning, since scanning it as a local root would stall the harness when the mount hangs.
 
 For the mount itself, a systemd user unit with `reconnect` keeps it up across network drops, and `idmap=user` shows the files as yours:
 
 ```ini
-# ~/.config/systemd/user/mnt-brave.service
+# ~/.config/systemd/user/mnt-remote-projects.service
 [Unit]
-Description=sshfs mount of jegan's brave tree
+Description=sshfs mount of remote project tree
 After=network-online.target
 
 [Service]
-ExecStart=/usr/bin/sshfs -f -p 4141 -o reconnect,ServerAliveInterval=15,ServerAliveCountMax=3,idmap=user jegan@192.168.9.118:/home/jegan/software/brave %h/mnt/brave
-ExecStop=/usr/bin/fusermount3 -u %h/mnt/brave
+ExecStart=/usr/bin/sshfs -f -p 22 -o reconnect,ServerAliveInterval=15,ServerAliveCountMax=3,idmap=user user@remote-host:/home/user/projects %h/mnt/remote-projects
+ExecStop=/usr/bin/fusermount3 -u %h/mnt/remote-projects
 Restart=always
 RestartSec=10
 
@@ -272,9 +276,13 @@ The app offers "Rewind files to before this" in the menu of each of the user's t
 
 ### Goal mode
 
-The turn `/goal [turns=N] TEXT` on a Claude session sets a goal. The session keeps working on it across turns until a judge says it is done, it needs you, or its turn budget runs out (20 turns by default, 100 at most). `/goal` says how it stands, `/goal resume` asks the judge again after a pause, and `/goal stop` drops it. The app sets, resumes and drops goals from the session menu and shows the goal in the header.
+The turn `/goal [turns=N] TEXT` on a Claude Code or Antigravity session sets a goal (up to 16,000 characters). The session keeps working on it across turns until a judge says it is done, it needs you, or its turn budget runs out (20 turns by default, 100 at most). `/goal` says how it stands, `/goal resume` asks the judge again after a pause, and `/goal stop` drops it. The app sets, resumes and drops goals from the session menu and shows the goal in the header.
 
-TEXT goes to the session as its first turn. When every turn of the session is over, the judge (Sonnet, as the session's account, no tools) reads the goal and the end of the session's last reply and answers `DONE`, `CONTINUE` with the next instruction, or `BLOCKED` with a question for you. A `CONTINUE` goes to the session as its next turn. A `BLOCKED`, an interrupt, a judge that does not answer, or a harness restart pauses the goal. Your next turn carries it on once that turn ends. Each verdict goes into the log as a note. A goal is kept across a harness restart and comes back paused.
+TEXT goes to the session as its first turn. When every turn of the session is over, the judge (Sonnet, running with no tools as the session's Claude account, or as the harness's first Claude account for an Antigravity session) reads the goal and the end of the session's last reply and answers `DONE`, `CONTINUE` with the next instruction, or `BLOCKED` with a question for you. A `CONTINUE` goes to the session as its next turn. A `BLOCKED`, an interrupt, a judge that does not answer, or a harness restart pauses the goal. Your next turn carries it on once that turn ends. Each verdict goes into the log as a note. A goal is kept across a harness restart and comes back paused.
+
+### Tool-free inference mode
+
+Starting a `claude-code` session with `{"inference": true}` in its start opts runs pure text inference for automated or untrusted-input callers. In inference mode the driver strips all tools, user settings, skills, MCP servers, project host bindings, and connection grants, denies every tool callback unconditionally, defaults an empty `cwd` to the OS temp directory, and reports assistant error messages as failed turns.
 
 ## The reins command
 
@@ -367,10 +375,18 @@ REINS_PIER=~/piers/zod npm start
 
 `npm test` runs `test/run.mjs`. It points `TMPDIR` at a directory made for the run and removes it afterwards, so temp dirs made by tests never outlive the run. Pass test files to run only those, such as `node test/run.mjs test/update.test.ts`.
 
+## Watchdog probes
+
+When `~/.config/reins/checks.json` exists on a session host, the harness's reporter runs `../probe/reins_probe.py --once` on its reporting cadence and sends a `watchdog` report (`role: "host"`) to the ship alongside machine telemetry. For hosts that do not run Node or interactive coding sessions, run `probe/reins_probe.py --daemon` as a standalone watcher-only appliance. See [`../docs/FLEET.md`](../docs/FLEET.md#fleet-watchdog-and-watcher-only-hosts).
+
 ## Drivers
 
-- **echo** is a test double that echoes prompts back. It is useful for end-to-end checks without an AI agent.
-- **claude-code** drives Claude Code through the Agent SDK. It uses the account's login on this machine, or its stored setup token. No API key is needed.
+- **echo:** a test double that echoes prompts back. Useful for end-to-end checks without an AI agent.
+- **claude-code:** drives Claude Code through the Agent SDK using each account's local login or stored setup token. Supports checkpoints/rewind, rollover, handoff/move, task worktrees, cost caps, general sessions, and tool-free inference mode.
+- **antigravity:** drives Google Antigravity (`agy acp`) over the Agent Client Protocol for Gemini models. Enabled automatically when `agy` is found.
+- **hermes:** drives `hermes acp` over OpenRouter with a configurable daily spend cap. Off by default.
+- **shell:** optional persistent line-mode `bash` pseudo-terminal for explicitly listed controllers. Off by default.
+- **new-project:** optional project scaffolder backed by `hoon-development`'s `new-project` binary. Off by default.
 
 ## Running under systemd (user unit)
 
@@ -405,11 +421,11 @@ Started with `{"whenIdle":true}` in its opts, the update does all of the above u
 
 Unless forced, a turn that starts during the fetch, merge or `npm ci` holds the restart. The update says "update merged; waiting for N working sessions to restart" and waits with no limit, since the tree is already merged. A kill before the merge merges nothing. A kill after it leaves the merge in place and never restarts. If `npm ci` fails after the merge, the update fails saying node_modules is likely wiped and the harness was not restarted.
 
-Every text that counts working sessions (the refusal, the force note, the waits, the give-up, and "restart held: …") names them after the count, at most three, as in `1 session working (talon: background task "poll TestFlight", 47 min)`. Each says the session's project (its cwd's basename) and why it counts: a subagent or background task still running (which keeps a Claude session working after its turn ends), a turn silent for 10 minutes and marked unknown, or a turn in flight. The app's prefixes are unchanged, and a wait is said again when who holds it changes, not each minute.
+Every text that counts working sessions (the refusal, the force note, the waits, the give-up, and "restart held: …") names them after the count, at most three, as in `1 session working (myapp: background task "poll build", 47 min)`. Each says the session's project (its cwd's basename) and why it counts: a subagent or background task still running (which keeps a Claude session working after its turn ends), a turn silent for 10 minutes and marked unknown, or a turn in flight. The app's prefixes are unchanged, and a wait is said again when who holds it changes, not each minute.
 
 `npm ci` empties `node_modules` before it fills it, so the harness runs one at a time and once per commit, and an update that has earned its restart takes no second update: it is refused with "the harness is restarting onto an update". The unit's `ExecStartPre` runs `npm ci` when `node_modules` is missing at start, so an install cut short by a restart heals at the next start.
 
-The harness also restarts onto a moved checkout by itself, with no update session. Every minute, with the machine report, it reads the checkout's HEAD. A HEAD that has stayed put for a whole minute ahead of the running commit is a restart pending, as when master was fast-forwarded by hand, or an older harness merged an update and never restarted after it. The harness restarts onto it when the checkout is on master and clean, the running commit is an ancestor of HEAD, and nothing would be lost. Nothing is lost when no session has a turn in flight and no open session would end for good, such as a shell. Claude sessions are resumed after the restart, so an idle one never holds it. It runs `npm ci` first when needed, as above, and nothing is fetched or merged. A checkout moved back or onto another branch for a look is left alone. A check that holds the restart logs why once, as "restart held: …", and tries again a minute later. An `update-harness` session in flight handles its own restart.
+The harness also restarts onto a moved checkout by itself, with no update session. Every minute, with the machine report, it reads the checkout's HEAD. A HEAD that has stayed put for a whole minute ahead of the running commit is a restart pending, as when master was fast-forwarded by hand, or an older harness merged an update and never restarted after it. The harness restarts onto it when the checkout is on master and clean, the running commit is an ancestor of HEAD, and nothing would be lost. Nothing is lost when no session has a turn in flight and no open session would end for good, such as a shell. Claude Code, Antigravity and Hermes sessions are resumed after the restart, so an idle one never holds it. It runs `npm ci` first when needed, as above, and nothing is fetched or merged. A checkout moved back or onto another branch for a look is left alone. A check that holds the restart logs why once, as "restart held: …", and tries again a minute later. An `update-harness` session in flight handles its own restart.
 
 The harness's hello carries its version, checkout sha and the desk protocol it expects. The protocol is `PROTOCOL` in `src/version.ts`, equal to the desk's `++protocol`.
 
@@ -427,4 +443,5 @@ A remote update counts agent sessions working or unknown as busy. Pseudo-agent s
 
 ## More
 
-The original design spec is [`../docs/superpowers/specs/2026-06-10-reins-design.md`](../docs/superpowers/specs/2026-06-10-reins-design.md). It is historical. It describes the state-2 era, and the desk is now at state 15 and protocol 14.
+- `%reins` Gall agent reference (currently **state 24**, **protocol 22**): [`../desk/README.md`](../desk/README.md)
+- Original design spec (historical, state-2 era): [`../docs/superpowers/specs/2026-06-10-reins-design.md`](../docs/superpowers/specs/2026-06-10-reins-design.md)

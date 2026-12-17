@@ -63,9 +63,7 @@ jobs:
           if-no-files-found: ignore
 
   # Release is the only other workflow that builds Android, and it runs
-  # only by hand (workflow_dispatch); this catches a broken :androidApp
-  # before then. While Actions billing is blocked none of these jobs run,
-  # so the same checks are run locally (TESTING.md).
+  # manually (workflow_dispatch); this catches a broken :androidApp early.
   android:
     runs-on: ubuntu-latest
     defaults:

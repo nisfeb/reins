@@ -14,7 +14,7 @@ import okhttp3.Request
 /** A published release of the client: its tag ("v0.2.14") and its page. */
 data class AppRelease(val tag: String, val url: String)
 
-/** Where the latest release is read from; the repo is private, so without auth this usually fails, quietly. */
+/** Where the latest release is read from (public GitHub Releases API, no auth required). */
 const val RELEASES_LATEST = "https://api.github.com/repos/nisfeb/reins/releases/latest"
 
 /** The release check runs at most this often. */
@@ -48,7 +48,7 @@ fun parseRelease(body: String): AppRelease? {
 /**
  * Read the latest release over a client made from [http] with a 10 s
  * limit on the whole call (the app's own client never times out reads, for
- * its event stream); null on any failure (no network, a 404 without auth).
+ * its event stream); null on any failure (no network, rate limit, or error).
  */
 suspend fun fetchLatestRelease(http: OkHttpClient): AppRelease? = withContext(Dispatchers.IO) {
     val bounded = http.newBuilder().callTimeout(10, java.util.concurrent.TimeUnit.SECONDS).build()
