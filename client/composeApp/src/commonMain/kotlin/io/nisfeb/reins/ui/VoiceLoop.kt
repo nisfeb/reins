@@ -57,14 +57,12 @@ interface VoicePrefs {
 enum class VoiceDoing { Idle, Starting, Speaking, Listening, Waiting }
 
 /** Something said that is not a message. */
-enum class VoiceCommand { Send, Cancel, StartOver, Again, Skip, More, Slower, Faster, Sessions, Next, Stop }
+enum class VoiceCommand { Send, Cancel, StartOver, Again, Slower, Faster, Sessions, Next, Stop }
 
 /** Where in the conversation words were heard: what they can mean depends on it. */
 enum class VoiceStage {
     /** Listening for the next message. */
     Talk,
-    /** A long reply was cut short: "more" hears the rest. */
-    More,
     /** A dictation was read back: "send" sends it. */
     Confirm,
 }
@@ -91,10 +89,6 @@ private val TALK = mapOf(
         "never mind", "nevermind", "end conversation", "hands free off",
     ),
 )
-private val MORE = mapOf(
-    VoiceCommand.More to phrases("more", "say more", "tell me more", "read more", "the rest", "read the rest", "yes", "yeah", "go on", "keep going", "continue"),
-    VoiceCommand.Skip to phrases("skip", "skip it", "skip that", "no", "nope", "no thanks"),
-)
 private val CONFIRM = mapOf(
     VoiceCommand.Send to phrases("send", "send it", "send that", "yes", "yeah", "yep", "go ahead", "okay", "ok", "sure", "yes send it"),
     VoiceCommand.Cancel to phrases("cancel", "cancel that", "cancel it", "no", "nope", "don't send", "dont send", "don't send it", "never mind", "nevermind", "scratch that"),
@@ -110,26 +104,9 @@ fun voiceCommand(heard: String, stage: VoiceStage = VoiceStage.Talk): VoiceComma
     val s = said(heard)
     val table = when (stage) {
         VoiceStage.Talk -> TALK
-        VoiceStage.More -> MORE + TALK
         VoiceStage.Confirm -> CONFIRM + TALK.filterKeys { it == VoiceCommand.Slower || it == VoiceCommand.Faster || it == VoiceCommand.Stop }
     }
     return table.entries.firstOrNull { s in it.value }?.key
-}
-
-/** A reply longer than this is read as its first part, the rest on asking. */
-const val LONG_REPLY_CHARS = 600
-
-/** How much of a long reply is read before asking. */
-const val REPLY_GIST_CHARS = 400
-
-/** [text] as heard by ear: all of it, or for a long one its start and the rest held back. */
-fun forEar(text: String, long: Int = LONG_REPLY_CHARS, head: Int = REPLY_GIST_CHARS): Pair<String, String?> {
-    val t = text.trim()
-    if (t.length <= long) return t to null
-    val cut = t.substring(0, head)
-    val end = Regex("[.!?](\\s|$)").findAll(cut).lastOrNull()?.range?.first
-    val at = if (end != null && end >= head / 3) end + 1 else cut.lastIndexOf(' ').takeIf { it > 0 } ?: head
-    return t.substring(0, at).trim() to t.substring(at).trim().takeIf { it.isNotEmpty() }
 }
 
 /**
@@ -160,14 +137,13 @@ private data class Notice(val sid: Sid, val cue: Cue, val text: String)
  * Hands-free, the conversation itself. Nothing is read unasked: opening
  * a session says nothing, and a tap on the headset (or the microphone)
  * starts the conversation there. A message heard (read back first when
- * [VoicePrefs.confirmBeforeSend]) is sent, the turn's replies read as
- * they come (a long one cut short, the rest on "more"), a permission
- * asked aloud, and when the turn ends a tone plays and the microphone
- * opens again. Silence ends it. A tap on the headset stops what is being
- * said and ends the conversation, finishes what is being heard, or
- * otherwise starts listening. Other sessions that come to need the user
- * or finish a turn get a tone; their names are said the next time the
- * microphone opens.
+ * [VoicePrefs.confirmBeforeSend]) is sent, the turn's replies read in
+ * full as they come, a permission asked aloud, and when the turn ends
+ * a tone plays and the microphone opens again. Silence ends it. A tap
+ * on the headset stops what is being said and ends the conversation,
+ * finishes what is being heard, or otherwise starts listening. Other
+ * sessions that come to need the user or finish a turn get a tone;
+ * their names are said the next time the microphone opens.
  *
  * At night ([night]: the screen off and Do Not Disturb on) it says nothing
  * the user did not just ask for: announcements wait for the next time
@@ -206,7 +182,6 @@ class VoiceLoop(
     private var watcher: Job? = null
     private var lastNoticed: Sid? = null
     private var lastReplies: List<String> = emptyList()
-    private var more: List<String> = emptyList()
     // the message hands-free last sent in each session, to tell a dictated turn from a typed one
     // when the user last spoke to it or tapped: what follows soon after was asked for
     private var lastAsked = Long.MIN_VALUE / 2
@@ -289,7 +264,6 @@ class VoiceLoop(
         _running.value = false
         _doing.value = VoiceDoing.Idle
         _heard.value = ""
-        more = emptyList()
         speech.stop()
         if (dictation.state.value.active) dictation.cancel()
     }
@@ -375,7 +349,6 @@ class VoiceLoop(
     private suspend fun converse(sid: Sid, brief: Boolean) {
         val first = loaded(sid)
         if (first == null) { say("That session hasn't loaded."); return }
-        more = emptyList()
         // the last reply is part of the briefing only when it answers words spoken here
         if (brief) say(sessionBriefing(desk.title(sid), first, summary(sid), withLast = askedAloud(first.log, spoken[sid])))
         val asked = mutableSetOf<String>()
@@ -391,15 +364,6 @@ class VoiceLoop(
             }
             val heard = next ?: listen() ?: return
             next = null
-            if (more.isNotEmpty()) {
-                val rest = more
-                more = emptyList()
-                when (voiceCommand(heard, VoiceStage.More)) {
-                    VoiceCommand.More -> { read(rest); speech.cue(Cue.Done); continue }
-                    VoiceCommand.Skip -> continue
-                    else -> {}
-                }
-            }
             when (voiceCommand(heard)) {
                 VoiceCommand.Again -> { readAgain(sid); continue }
                 VoiceCommand.Slower -> { pace(-1); continue }
@@ -505,7 +469,6 @@ class VoiceLoop(
         _doing.value = VoiceDoing.Waiting
         var readTo = mark
         val said = mutableListOf<String>()
-        val held = mutableListOf<String>()
         val kept = mutableListOf<String>()   // arrived while hushed: kept for "read that again"
         val error = state(sid)?.error
         while (true) {
@@ -513,10 +476,8 @@ class VoiceLoop(
             val hush = hushed()
             for ((_, words) in spokenReplies(st.log, readTo, review)) {
                 if (hush) { kept += words; continue }
-                val (head, rest) = forEar(words)
-                speech.enqueue(head)
+                speech.enqueue(words)
                 said += words
-                if (rest != null) held += rest
             }
             readTo = maxOf(readTo, lastSeq(st.log))
             if (st.error != null && st.error != error) {
@@ -550,10 +511,6 @@ class VoiceLoop(
         if (kept.isNotEmpty() || hushed()) return asleep(said + kept)
         heardOut()
         if (said.isNotEmpty()) lastReplies = said
-        if (held.isNotEmpty()) {
-            more = held
-            say("There's more. Say more to hear it.")
-        }
         speech.cue(Cue.Done)
         return true
     }
@@ -564,7 +521,6 @@ class VoiceLoop(
         HeadsetLog.add("hands-free: quiet (screen off, Do Not Disturb): ${replies.size} replies kept")
         speech.stop()
         if (replies.isNotEmpty()) lastReplies = replies
-        more = emptyList()
         return false
     }
 

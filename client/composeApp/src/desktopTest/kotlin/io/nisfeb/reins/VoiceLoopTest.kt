@@ -16,7 +16,6 @@ import io.nisfeb.reins.ui.QUIET_GRACE_MS
 import io.nisfeb.reins.ui.VoiceLoop
 import io.nisfeb.reins.ui.VoicePrefs
 import io.nisfeb.reins.ui.VoiceStage
-import io.nisfeb.reins.ui.forEar
 import io.nisfeb.reins.ui.spokenReplies
 import io.nisfeb.reins.ui.reviewVoiceTurn
 import io.nisfeb.reins.ui.spokenReview
@@ -323,7 +322,7 @@ class VoiceLoopTest {
     }
 
     @Test
-    fun aLongReplyIsReadInPartAndTheRestOnMore() = runTest {
+    fun aLongReplyIsReadInFullWithoutAskingForMore() = runTest {
         history()
         loop().run { enter(a); tap() }
         settle(); speech.done(); settle()
@@ -332,15 +331,11 @@ class VoiceLoopTest {
         val long = (1..30).joinToString(" ") { "This is sentence number $it of the reply." }
         desk.arrive(a, asked("Explain it."), said(long), turnEnd)
         settle()
-        val head = speech.said.last()
-        assertTrue(head.length < long.length && long.startsWith(head), head)
+        assertEquals(long, speech.said.last())
         speech.done(); settle()
-        assertEquals("There's more. Say more to hear it.", speech.said.last())
-        speech.done(); settle()
-        dictation.finish("More.")
-        settle()
-        assertEquals(long.removePrefix(head).trim(), speech.said.last())
-        assertEquals(1, desk.sent.size, "\"more\" is not a message")
+        assertEquals(listOf(long), speech.said, "never truncated or followed by a 'say more' prompt")
+        assertEquals(Cue.Done, speech.cues.last())
+        assertEquals(2, dictation.starts)
     }
 
     @Test
@@ -547,7 +542,6 @@ class VoiceLoopTest {
     @Test
     fun commandsDependOnWhereTheyAreSaid() {
         assertNull(voiceCommand("No."), "a no to the agent's question is a message")
-        assertEquals(VoiceCommand.Skip, voiceCommand("No.", VoiceStage.More))
         assertEquals(VoiceCommand.Cancel, voiceCommand("No.", VoiceStage.Confirm))
         assertEquals(VoiceCommand.Send, voiceCommand("Yes, send it.", VoiceStage.Confirm))
         assertEquals(VoiceCommand.Stop, voiceCommand("That's all."))
@@ -565,15 +559,6 @@ class VoiceLoopTest {
         val md = "Here it is:\n\n```kotlin\nfun a() = 1\nfun b() = 2\nfun c() = 3\n```\n\nDone."
         assertEquals("Here it is: A 3 line Kotlin block. Done.", spokenReplies(listOf(0L to said(md)), -1L).single().second)
         assertEquals("A one line code block.", spokenReplies(listOf(0L to said("```\nls\n```")), -1L).single().second)
-    }
-
-    @Test
-    fun aShortReplyIsReadWholeALongOneCutAtASentence() {
-        assertEquals("Short." to null, forEar("Short."))
-        val long = "Sentence one is here. ".repeat(40).trim()
-        val (head, rest) = forEar(long)
-        assertTrue(head.endsWith(".") && head.length <= 400, head)
-        assertEquals(long, "$head $rest")
     }
 
     @Test
