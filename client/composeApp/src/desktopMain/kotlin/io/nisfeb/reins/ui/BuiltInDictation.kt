@@ -65,7 +65,15 @@ internal class BuiltInDictation(
         val sink: (FloatArray) -> Unit = { heard.put(it) }
         @Volatile var holdToTalk = holdToTalk
         @Volatile var finishing = false
+        @Volatile var finishAt = 0L
         @Volatile var cancelled = false
+
+        fun requestFinish() {
+            if (!finishing) {
+                finishAt = System.nanoTime() + FINISH_TAIL_NS
+                finishing = true
+            }
+        }
 
         fun mine() = synchronized(lock) { run === this }
 
@@ -96,7 +104,20 @@ internal class BuiltInDictation(
                 val early = ArrayList<FloatArray>()
                 val captured = ArrayList<FloatArray>()
                 var capturedSamples = 0
+                var captureOverflow = false
+                val maxCaptured = DesktopMic.RATE * LONGEST_S.toInt()
                 val remoteUrl = serverUrl().trim()
+                fun capture(samples: FloatArray) {
+                    if (remoteUrl.isEmpty() || captureOverflow) return
+                    if (capturedSamples + samples.size > maxCaptured) {
+                        captureOverflow = true
+                        captured.clear()
+                        capturedSamples = 0
+                        return
+                    }
+                    captured += samples
+                    capturedSamples += samples.size
+                }
                 fun feed(m: OnlineRecognizer, s: OnlineStream, samples: FloatArray): Boolean {
                     s.acceptWaveform(samples, DesktopMic.RATE)
                     while (m.isReady(s)) m.decode(s)
@@ -105,11 +126,7 @@ internal class BuiltInDictation(
                     return endRule.heard(samples.size, said, holdToTalk = holdToTalk)
                 }
                 fun consume(samples: FloatArray): Boolean {
-                    val maxCaptured = DesktopMic.RATE * (if (holdToTalk) SpeechEnd.HOLD_LONGEST_S.toInt() else LONGEST_S.toInt())
-                    if (remoteUrl.isNotEmpty() && capturedSamples < maxCaptured) {
-                        captured += samples
-                        capturedSamples += samples.size
-                    }
+                    capture(samples)
                     val m = model
                     if (m == null) {
                         loadFailed?.let { error = "Speech recognition couldn't start: $it"; return true }
@@ -121,9 +138,10 @@ internal class BuiltInDictation(
                     if (early.isNotEmpty()) { early.forEach { if (feed(m, s, it)) over = true }; early.clear() }
                     return feed(m, s, samples) || over
                 }
+                fun tailDone(): Boolean = finishing && System.nanoTime() >= finishAt
                 while (!cancelled) {
                     val samples = heard.poll(100, TimeUnit.MILLISECONDS)
-                    if (samples == null) { if (finishing) break else continue }
+                    if (samples == null) { if (tailDone()) break else continue }
                     when (val res = startGate.step(samples) { it.feedFloats(samples) }) {
                         MicStartOutcome.Waiting -> { if (finishing) break else continue }
                         MicStartOutcome.TimedOut -> { HeadsetLog.add("mic: no audio timed out"); break }
@@ -136,14 +154,14 @@ internal class BuiltInDictation(
                                 if (error != null) break@work
                                 HeadsetLog.add("mic: endpoint"); break
                             }
-                            if (finishing) { HeadsetLog.add("mic: finish"); break }
+                            if (tailDone()) { HeadsetLog.add("mic: finish"); break }
                         }
                         MicStartOutcome.Live -> {
                             if (consume(samples)) {
                                 if (error != null) break@work
                                 HeadsetLog.add("mic: endpoint"); break
                             }
-                            if (finishing) { HeadsetLog.add("mic: finish"); break }
+                            if (tailDone()) { HeadsetLog.add("mic: finish"); break }
                         }
                     }
                 }
@@ -153,13 +171,19 @@ internal class BuiltInDictation(
                 // stopped before the model was ready: recognize what was heard
                 val m = model ?: load()
                 if (m == null) { error = "Speech recognition couldn't start: $loadFailed"; break@work }
-                val s = stream ?: m.createStream().also { s -> stream = s; early.forEach { feed(m, s, it) }; early.clear() }
+                val s = stream ?: m.createStream().also { s -> stream = s }
+                early.forEach { feed(m, s, it) }; early.clear()
+                // drain any audio that arrived before the mic was released
+                generateSequence { heard.poll() }.forEach {
+                    capture(it)
+                    feed(m, s, it)
+                }
                 // a moment of silence lets the last word through, then the end
                 feed(m, s, FloatArray(DesktopMic.RATE * 6 / 10))
                 s.inputFinished()
                 while (m.isReady(s)) m.decode(s)
                 said = tidy(m.getResult(s).text)
-                if (remoteUrl.isNotEmpty() && said.isNotEmpty() && capturedSamples >= DesktopMic.RATE / 4) {
+                if (remoteUrl.isNotEmpty() && !captureOverflow && said.isNotEmpty() && capturedSamples >= DesktopMic.RATE / 4) {
                     val pcm = FloatArray(capturedSamples)
                     var off = 0
                     for (chunk in captured) { chunk.copyInto(pcm, off); off += chunk.size }
@@ -211,7 +235,7 @@ internal class BuiltInDictation(
 
     override fun stop() {
         if (_state.value == DictationState.Starting) { cancel(); return }
-        synchronized(lock) { run }?.let { it.holdToTalk = false; it.finishing = true }
+        synchronized(lock) { run }?.requestFinish()
     }
 
     override fun cancel() {
@@ -226,6 +250,8 @@ internal class BuiltInDictation(
 
     private companion object {
         const val LONGEST_S = 120f
+        /** Tail capture after release so audio still in flight is not clipped. */
+        const val FINISH_TAIL_NS = 250_000_000L
 
         /** The model's words with its first letter capitalized. */
         fun tidy(text: String): String = text.trim().replaceFirstChar { it.uppercase() }

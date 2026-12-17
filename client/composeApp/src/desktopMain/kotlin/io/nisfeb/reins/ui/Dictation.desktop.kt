@@ -125,10 +125,14 @@ internal interface Recorder {
 internal fun hasMicrophone(): Boolean =
     runCatching { AudioSystem.isLineSupported(DataLine.Info(TargetDataLine::class.java, DICTATION_FORMAT)) }.getOrDefault(false)
 
+/** Whether [LineRecorder] should stop after buffering [bytes] with [paused] detected. */
+internal fun lineRecorderShouldStop(bytes: Int, limitBytes: Int, holdToTalk: Boolean, paused: Boolean): Boolean =
+    bytes >= limitBytes || (!holdToTalk && paused)
+
 /**
  * The default microphone through javax.sound.sampled, held in memory
  * (32 kB a second) until [Recording.finish] writes the WAV. Recording
- * ends by itself at a pause or after [maxSeconds].
+ * ends by itself at a pause (unless held for push-to-talk) or after [maxSeconds].
  */
 internal class LineRecorder(private val maxSeconds: Int = 120) : Recorder {
     override fun start(onPause: () -> Unit, onHearing: () -> Unit, holdToTalk: () -> Boolean): Recording {
@@ -145,7 +149,7 @@ internal class LineRecorder(private val maxSeconds: Int = 120) : Recorder {
                 checkRouteReady = { DesktopBluetoothAudio.isInputReady() },
                 routeTimeoutMs = DesktopBluetoothAudio.SWITCH_TIMEOUT_MS,
             )
-            fun limitBytes(): Int = (if (holdToTalk()) SpeechEnd.HOLD_LONGEST_S.toInt() else maxSeconds) * 32_000
+            val limit = maxSeconds * 32_000
             var told = false
             while (true) {
                 val n = runCatching { line.read(buf, 0, buf.size) }.getOrDefault(-1)
@@ -159,19 +163,19 @@ internal class LineRecorder(private val maxSeconds: Int = 120) : Recorder {
                     }
                     is MicStartOutcome.Ready -> {
                         onHearing()
-                        val full = synchronized(heard) {
+                        val bytes = synchronized(heard) {
                             res.chunks.forEach { heard.write(it, 0, it.size) }
-                            heard.size() >= limitBytes()
+                            heard.size()
                         }
-                        val paused = !holdToTalk() && res.chunks.any { pause.feed(it, it.size) }
-                        if (!told && (paused || full)) { told = true; onPause() }
-                        if (full) break
+                        val paused = res.chunks.any { pause.feed(it, it.size) }
+                        if (!told && lineRecorderShouldStop(bytes, limit, holdToTalk(), paused)) { told = true; onPause() }
+                        if (bytes >= limit) break
                     }
                     MicStartOutcome.Live -> {
-                        val full = synchronized(heard) { heard.write(buf, 0, n); heard.size() >= limitBytes() }
-                        val paused = !holdToTalk() && pause.feed(buf, n)
-                        if (!told && (paused || full)) { told = true; onPause() }
-                        if (full) break
+                        val bytes = synchronized(heard) { heard.write(buf, 0, n); heard.size() }
+                        val paused = pause.feed(buf, n)
+                        if (!told && lineRecorderShouldStop(bytes, limit, holdToTalk(), paused)) { told = true; onPause() }
+                        if (bytes >= limit) break
                     }
                 }
             }

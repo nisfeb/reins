@@ -59,7 +59,6 @@ private class AndroidDictation(
     private var cancelLinkWait: (() -> Unit)? = null
     private var firstStage = 0   // the first recognizer that worked, tried first next time
     private var holding = false
-    private var heldPrefix = ""
     // other audio paused from the start of each dictation to its end
     private val focus = VoiceFocus.follow(context, state.map { it.active })
 
@@ -81,7 +80,6 @@ private class AndroidDictation(
     private fun startInternal(onPartial: (String) -> Unit, onFinal: (String) -> Unit, holdToTalk: Boolean) = onMain {
         if (_state.value.active || asking || !available) return@onMain
         holding = holdToTalk
-        heldPrefix = ""
         _state.value = DictationState.Idle   // a new try clears the last one's error
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             begin(onPartial, onFinal)
@@ -174,13 +172,6 @@ private class AndroidDictation(
         fun words(b: Bundle?) = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
         // a callback from a recognizer already let go changes nothing
         fun mine() = recognizer === r
-        fun combined(chunk: String): String =
-            listOf(heldPrefix, chunk.trim()).filter { it.isNotEmpty() }.joinToString(" ")
-        fun restartHeld() {
-            recognizer?.let { old -> runCatching { old.destroy() } }
-            recognizer = null
-            listen(onPartial, onFinal, stage)
-        }
         r.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {
                 if (!mine()) return
@@ -191,40 +182,23 @@ private class AndroidDictation(
             override fun onRmsChanged(rmsdB: Float) {}
             override fun onBufferReceived(buffer: ByteArray?) {}
             override fun onEvent(eventType: Int, params: Bundle?) {}
-            override fun onEndOfSpeech() { if (mine() && !holding) _state.value = DictationState.Working }
+            override fun onEndOfSpeech() { if (mine()) _state.value = DictationState.Working }
             override fun onPartialResults(partialResults: Bundle?) {
-                if (!mine()) return
-                val all = combined(words(partialResults))
-                if (all.isNotBlank()) onPartial(all)
+                if (mine()) words(partialResults).takeIf { it.isNotBlank() }?.let(onPartial)
             }
             override fun onResults(results: Bundle?) {
                 if (!mine()) return
-                val all = combined(words(results))
-                if (holding) {
-                    heldPrefix = all
-                    if (all.isNotBlank()) onPartial(all)
-                    restartHeld()
-                    return
-                }
                 release()
-                heldPrefix = ""
-                all.takeIf { it.isNotBlank() }?.let(onFinal)
+                holding = false
+                words(results).takeIf { it.isNotBlank() }?.let(onFinal)
                 _state.value = DictationState.Idle
             }
             override fun onError(error: Int) {
                 if (!mine()) return
                 // a recognizer that will not take this dictation: the next one
                 if (error in TURNED_AWAY && stage < STAGE_PROMPT) { next(); return }
-                val silence = error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
-                if (holding && silence) { restartHeld(); return }
-                val prefix = heldPrefix
                 release()
-                heldPrefix = ""
-                if (silence && prefix.isNotBlank()) {
-                    onFinal(prefix)
-                    _state.value = DictationState.Idle
-                    return
-                }
+                holding = false
                 _state.value = when (error) {
                     // silence is not a failure: the draft is as it was
                     SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> DictationState.Idle
@@ -237,12 +211,7 @@ private class AndroidDictation(
             .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
-        if (holding) {
-            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 60_000L)
-            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 60_000L)
-            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 60_000L)
-        }
-        if (_state.value != DictationState.Listening) _state.value = DictationState.Starting
+        _state.value = DictationState.Starting
         runCatching { r.startListening(intent) }.onFailure { next() }
     }
 
@@ -264,7 +233,6 @@ private class AndroidDictation(
                     if (session !== s) return@onMain
                     session = null
                     holding = false
-                    heldPrefix = ""
                     unroute()
                     if (error != null) { _state.value = DictationState.Error(error); return@onMain }
                     words.takeIf { it.isNotBlank() }?.let(onFinal)
@@ -331,16 +299,15 @@ private class AndroidDictation(
         if (now != DictationState.Listening && now != DictationState.Starting) return@onMain
         // nothing heard yet: there is nothing to finish
         if (now == DictationState.Starting) { cancel(); return@onMain }
-        session?.let { it.holdToTalk = false; _state.value = DictationState.Working; it.finish(); return@onMain }
+        session?.let { _state.value = DictationState.Working; it.finish(); return@onMain }
         // still waiting on the headset: there is nothing to finish
-        if (recognizer == null) { starts++; heldPrefix = ""; unroute(); _state.value = DictationState.Idle; return@onMain }
+        if (recognizer == null) { starts++; unroute(); _state.value = DictationState.Idle; return@onMain }
         _state.value = DictationState.Working
         runCatching { recognizer?.stopListening() }
     }
 
     override fun cancel() = onMain {
         holding = false
-        heldPrefix = ""
         starts++
         cancelLinkWait?.invoke()
         cancelLinkWait = null

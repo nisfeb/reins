@@ -1,5 +1,6 @@
 package io.nisfeb.reins
 
+import io.nisfeb.reins.ui.lineRecorderShouldStop
 import io.nisfeb.reins.ui.CommandDictation
 import io.nisfeb.reins.ui.CommandResult
 import io.nisfeb.reins.ui.CommandRunner
@@ -378,5 +379,13 @@ class DictationTest {
         d.stop()
         waitFor("final text") { d.state.value == DictationState.Idle && got.size == 1 }
         assertEquals(listOf("held text"), got)
+    }
+
+    @Test
+    fun lineRecorderSuppressesPauseWhileHeldButRespectsLimit() {
+        assertFalse(lineRecorderShouldStop(bytes = 10_000, limitBytes = 100_000, holdToTalk = true, paused = true))
+        assertTrue(lineRecorderShouldStop(bytes = 10_000, limitBytes = 100_000, holdToTalk = false, paused = true))
+        assertFalse(lineRecorderShouldStop(bytes = 10_000, limitBytes = 100_000, holdToTalk = false, paused = false))
+        assertTrue(lineRecorderShouldStop(bytes = 100_000, limitBytes = 100_000, holdToTalk = true, paused = false))
     }
 }

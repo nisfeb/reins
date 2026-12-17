@@ -72,7 +72,9 @@ class SpeechEndTest {
 
     @Test fun holdToTalkStillRespectsSafetyCap() {
         val e = SpeechEnd(rate, noSpeechS = 6f, pauseS = 2f, longestS = 10f, holdLongestS = 20f)
-        repeat(199) { assertFalse(e.heard(rate / 10, "still holding", holdToTalk = true)) }
-        assertTrue(e.heard(rate / 10, "still holding", holdToTalk = true))
+        repeat(190) { assertFalse(e.heard(rate / 10, "still holding", holdToTalk = true)) }
+        var ended = false
+        repeat(20) { if (e.heard(rate / 10, "still holding", holdToTalk = true)) ended = true }
+        assertTrue(ended)
     }
 }

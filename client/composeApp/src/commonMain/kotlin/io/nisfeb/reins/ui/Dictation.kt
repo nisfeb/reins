@@ -41,7 +41,7 @@ interface Dictation {
     fun start(onPartial: (String) -> Unit, onFinal: (String) -> Unit)
     /**
      * Start push-to-talk listening: stays open across long silences until
-     * [stop], [cancel], or [releaseHoldToTap] is called.
+     * [stop], [cancel], or [releaseHoldToTap] is called (up to [SpeechEnd.HOLD_LONGEST_S]).
      */
     fun startHoldToTalk(onPartial: (String) -> Unit, onFinal: (String) -> Unit) = start(onPartial, onFinal)
     /** Convert an active hold-to-talk dictation into normal tap mode (quick tap released). */
@@ -153,9 +153,7 @@ class SpeechEnd(
     }
 
     companion object {
-        /** How long a press on the microphone must be held to count as push-to-talk rather than a quick tap. */
-        const val HOLD_TO_TALK_MS = 300L
-        /** Generous safety cap for push-to-talk (10 minutes) so long thinking pauses never stop listening. */
+        /** Generous safety cap for local push-to-talk (10 minutes) so long thinking pauses never stop listening. */
         const val HOLD_LONGEST_S = 600f
         /** A tap to finish is the way to end it, so a pause to think does not. */
         fun tapped(rate: Int) = SpeechEnd(rate, noSpeechS = 10f, pauseS = 3.5f, longestS = 120f)
