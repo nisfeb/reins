@@ -4,7 +4,7 @@ A release is a version bump on `master` tagged `vX.Y.Z`, pushed to your remotes,
 
 Never commit a keystore, a keystore properties file, a token, or a `+code`. Keep them under `~/.config/reins/`, outside the repo, at mode `600`.
 
-Current desk version: **state 24**, **protocol 22**.
+Current desk version: **state 25**, **protocol 22**.
 
 ## The scripts
 

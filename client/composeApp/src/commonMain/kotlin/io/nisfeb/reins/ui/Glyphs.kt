@@ -114,3 +114,12 @@ val BarChartGlyph: ImageVector = glyph("BarChart",
 
 /** Material's upgrade: an up arrow over a bar. */
 val UpgradeGlyph: ImageVector = glyph("Upgrade", "M16,18v2H8v-2H16zM11,7.99V16h2V7.99h3L12,4L8,7.99H11z")
+
+/** Material's star (filled): a bookmarked session. */
+val StarGlyph: ImageVector = glyph("Star",
+    "M12,17.27L18.18,21l-1.64,-7.03L22,9.24l-7.19,-0.61L12,2 9.19,8.63 2,9.24l5.46,4.73L5.82,21z")
+
+/** Material's star_border (outlined): bookmark this session. */
+val StarOutlineGlyph: ImageVector = glyph("StarOutline",
+    "M22,9.24l-7.19,-0.62L12,2 9.19,8.63 2,9.24l5.46,4.73L5.82,21 12,17.27 18.18,21l-1.63,-7.03L22,9.24z" +
+        "M12,15.4l-3.76,2.27 1,-4.28 -3.32,-2.88 4.38,-0.38L12,6.1l1.71,4.04 4.38,0.38 -3.32,2.88 1,4.28L12,15.4z")

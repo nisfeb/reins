@@ -10,7 +10,7 @@ The `composeApp` KMP module holds all shared code (`commonMain` for Urbit plumbi
 
 - **Multi-agent sessions:** run Claude Code, Google Antigravity (Gemini), Hermes (OpenRouter), optional line-mode shells, and `echo` on any machine in the cluster. Supports permission prompts (starting in `auto` mode by default unless manual is chosen, with a mode chip on every session), image attachments (`Ctrl+V` paste or attach), slash commands, prompt history, model switching, message queuing, inject-now sends, general (no-project) sessions, peer review, and goal mode.
 - **Desktop workspace:** open multiple sessions in panes and tabs, drag sessions between tabs, switch quickly with the session picker (`Ctrl+K`) and command palette (`Ctrl+Shift+P`), receive corner toasts when another session needs attention, copy highlighted text directly to Linux PRIMARY selection, and customize themes and text size.
-- **Cross-device read sync:** unread turn indicators and read marks sync through the ship so a session read on one device appears read on all devices.
+- **Cross-device read sync and bookmarks:** unread turn indicators, read marks, and starred/bookmarked sessions sync through the ship across devices. Starred sessions stay pinned near the top of the list and are skipped by Clear finished and the 30-day forget sweep.
 - **Voice mode and dictation:** built-in offline STT and TTS (sherpa-onnx), optional remote OpenAI-compatible STT/TTS server (`Settings -> Voice`) with automatic offline fallback, push-to-talk hold gesture on the composer microphone (quick tap toggles dictation; press-and-hold records until release across pauses), hands-free voice loop, and optional Meta smart glasses integration (including taking photos on Android).
 - **Tasks, schedules, and feature requests:** dedicated screens for the synced task board, timer and event-driven schedules (with quiet-run switches and outcome history), and per-app feature request queues.
 - **Fleet dispatch, changes, and mobility:** New Session suggests the best machine and Claude account for a project. Inspect commits and diffs in the read-only Changes panel, rewind files to prior checkpoints, roll over long sessions, hand off transcripts, or move a session's work and transcript to another machine.
@@ -154,5 +154,5 @@ To verify cross-ship task mirroring by hand:
 
 ## More
 
-- `%reins` Gall agent reference (currently **state 24**, **protocol 22**): [`../desk/README.md`](../desk/README.md)
+- `%reins` Gall agent reference (currently **state 25**, **protocol 22**): [`../desk/README.md`](../desk/README.md)
 - Original design spec (historical, state-2 era): [`../docs/superpowers/specs/2026-06-10-reins-design.md`](../docs/superpowers/specs/2026-06-10-reins-design.md)

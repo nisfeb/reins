@@ -7,7 +7,7 @@
 /-  reins
 /+  lib=reins, default-agent, dbug
 |%
-+$  versioned-state  $%(state-0 state-1 state-2 state-3 state-4 state-5 state-6 state-7 state-8 state-9 state-10 state-11 state-12 state-13 state-14 state-15 state-16 state-17 state-18 state-19 state-20 state-21 state-22 state-23 state-24)
++$  versioned-state  $%(state-0 state-1 state-2 state-3 state-4 state-5 state-6 state-7 state-8 state-9 state-10 state-11 state-12 state-13 state-14 state-15 state-16 state-17 state-18 state-19 state-20 state-21 state-22 state-23 state-24 state-25)
 +$  state-0
   $:  %0
       allow=(set ship)
@@ -851,6 +851,59 @@
       own=host-report:reins
       reports=(map ship host-report:reins)
   ==
+::  state-25: starred/bookmarked sessions synced across devices and kept
+::  out of forget-finished / 30-day sweeps
++$  state-25
+  $:  %25
+      starred=(set sid:reins)
+      cleared=(list cleared-sess:reins)
+      watch-hosts=(map ship watch-host:reins)
+      watch-timer=(unit @da)
+      watch-grace=(unit @da)
+      seen=(map sid:reins @ud)
+      owners=(set ship)
+      peers=(map ship owner-view:reins)
+      accept=(unit [from=ship until=@da])
+      connections=(map @uv connection:reins)
+      cx=conn-side:reins
+      books=(map @uv sched-book:reins)
+      dev-states=(map ship device-state:reins)
+      labels=(map sid:reins @t)
+      titled=(set sid:reins)
+      stamps=(map sid:reins (map @ud @da))
+      skew=(map sid:reins @ud)
+      requests=(map @uv request:reins)
+      schedules=(map @uv schedule:reins)
+      sched-timer=(unit @da)
+      spend=(map sid:reins sess-spend:reins)
+      history=(map ship (list sample:reins))
+      results=(map task-id:reins task-result:reins)
+      queues=(map sid:reins (list queued:reins))
+      delivering=(map sid:reins [=queued:reins acked=? worked=? lost=?])
+      injecting=(map sid:reins (list queued:reins))
+      turns=(map sid:reins [mark=?(%working %idle %unknown) at=@da])
+      designated-by=(unit ship)
+      moves=(map task-id:reins task-move:reins)
+      task-notes=(list [at=@da id=(unit task-id:reins) note=@t])
+      outbox=(map ship (list @ta))
+      waiting=(unit [host=ship dos=(list task-do:reins)])
+      versions=(map ship version-info:reins)
+      health=(map ship health:reins)
+      meta=(map sid:reins sess-meta:reins)
+      allow=(set ship)
+      harness=?(%up %down)
+      inventory=(list agent-desc:reins)
+      hosted=(map sid:reins session:reins)
+      devices=(map ship device:reins)
+      mirrored=(map sid:reins session:reins)
+      pending=(map @uv [=ship sid=(unit sid:reins) deadline=@da])
+      task-host=(unit ship)
+      tick=(unit @dr)
+      tasks=(map task-id:reins task:reins)
+      tick-timer=(unit @da)
+      own=host-report:reins
+      reports=(map ship host-report:reins)
+  ==
 +$  card  card:agent:gall
 --
 %-  agent:dbug
@@ -872,7 +925,7 @@
 ::  from a harness %report of kind login. transient: it holds no token and
 ::  need not survive a reload (a fresh /login re-reports). /x/logins reads it.
 =|  logins=(map ship (map @t login-result:reins))
-=|  state-24
+=|  state-25
 =*  state  -
 ^-  agent:gall
 =<
@@ -1215,16 +1268,18 @@
     :-  %a
     %+  turn  all
     |=  [* s=session:reins]
-    %+  with-seen:lib
-      %:  en-session:lib
-        s
-        (~(get by meta) sid.s)
-        (~(get by spend) sid.s)
-        (~(get by git-state) sid.s)
-        (needs-of:hc sid.s)
-        (turn-mark:hc sid.s)
-      ==
-    (~(get by seen) sid.s)
+    %+  with-starred:lib
+      %+  with-seen:lib
+        %:  en-session:lib
+          s
+          (~(get by meta) sid.s)
+          (~(get by spend) sid.s)
+          (~(get by git-state) sid.s)
+          (needs-of:hc sid.s)
+          (turn-mark:hc sid.s)
+        ==
+      (~(get by seen) sid.s)
+    (~(has in starred) sid.s)
   ::
   ::  bounded snapshots of sessions we controlled and forgot (state-24),
   ::  newest first, for external readers such as orrery
@@ -2551,8 +2606,13 @@
   |=  old=versioned-state
   ^-  (quip card _state)
   =/  spin=(list card)  [%pass /lick %arvo %l %spin /'reins.sock']~
-  =/  was-9=?  ?=(?(%9 %10 %11 %12 %13 %14 %15 %16 %17 %18 %19 %20 %21 %22 %23 %24) -.old)
+  =/  was-9=?  ?=(?(%9 %10 %11 %12 %13 %14 %15 %16 %17 %18 %19 %20 %21 %22 %23 %24 %25) -.old)
   =.  state
+    ?:  ?=(%25 -.old)  old
+    ::  state-25 adds starred sessions, none on migrate
+    :+  %25  ~
+    =<  +
+    ^-  state-24
     ?:  ?=(%24 -.old)  old
     ::  state-24 adds cleared-session snapshots, none on migrate
     :+  %24  ~
@@ -2686,7 +2746,7 @@
   ::  waiting for a hello, and a device whose kick fell in a reload is back
   =/  known  ~(tap in ~(key by devices))
   ::  state 18 is new: every device we watch is active
-  =?  dev-states  !?=(?(%18 %19 %20 %21 %22 %23 %24) -.old)
+  =?  dev-states  !?=(?(%18 %19 %20 %21 %22 %23 %24 %25) -.old)
     (~(run by devices) |=(* `device-state:reins`%active))
   ::  state 9 is new: each session's turn mark, read from its log once
   =?  turns  !was-9
@@ -2702,7 +2762,7 @@
     `[sid.ses [%idle `@da`0]]
   ::  state 17 is new: a session renamed by hand before labels came keeps
   ::  its name (+hand-named), so the first label does not take it
-  =?  titled  !?=(?(%17 %18 %19 %20 %21 %22 %23 %24) -.old)
+  =?  titled  !?=(?(%17 %18 %19 %20 %21 %22 %23 %24 %25) -.old)
     %-  ~(gas in *(set sid:reins))
     %+  murn  (weld ~(val by hosted) ~(val by mirrored))
     |=  ses=session:reins
@@ -2713,7 +2773,7 @@
     `sid.ses
   ::  state 15 is new: each mirror's skew, from its log (+old-skew), and
   ::  before the rewatches below, which ask the host from it
-  =?  skew  !?=(?(%15 %16 %17 %18 %19 %20 %21 %22 %23 %24) -.old)
+  =?  skew  !?=(?(%15 %16 %17 %18 %19 %20 %21 %22 %23 %24 %25) -.old)
     %-  ~(gas by *(map sid:reins @ud))
     %+  murn  ~(val by mirrored)
     |=  ses=session:reins
@@ -2722,7 +2782,7 @@
     ?:(=(0 n) ~ `[sid.ses n])
   =/  rewatch=(list card)
     ;:  weld
-      ?:(?=(?(%3 %4 %5 %6 %7 %8 %9 %10 %11 %12 %13 %14 %15 %16 %17 %18 %19 %20 %21 %22 %23 %24) -.old) ~ (turn known watch-report))
+      ?:(?=(?(%3 %4 %5 %6 %7 %8 %9 %10 %11 %12 %13 %14 %15 %16 %17 %18 %19 %20 %21 %22 %23 %24 %25) -.old) ~ (turn known watch-report))
       ^-  (list card)
       (zing (turn known |=(w=ship (watch-missing w ~[%inv %hel %ver]))))
       ::  a mirror cut off by a kick may still run on its host: watch again,
@@ -2745,7 +2805,7 @@
   ::  and always grant a short grace period on reload so a controller restart
   ::  never false-pages for silent hosts before their next heartbeat lands
   =.  watch-grace  `(add now.bowl ~m3)
-  =?  watch-hosts  !?=(?(%23 %24) -.old)
+  =?  watch-hosts  !?=(?(%23 %24 %25) -.old)
     %-  ~(gas by *(map ship watch-host:reins))
     %+  murn  ~(tap by devices)
     |=  [s=ship *]
@@ -2938,6 +2998,7 @@
       %+  skim  all
       |=  x=session:reins
       ?.  (finished status.x)  |
+      ?:  (~(has in starred) sid.x)  |
       ?~  cut  &
       =/  at=@da  ?~(m=(~(get by meta) sid.x) created.x active.u.m)
       (lth at u.cut)
@@ -2968,6 +3029,18 @@
     =.  dev-states  (~(put by dev-states) ship.act state.act)
     ?.  ?=(%active state.act)  `state
     (next-requests queued-apps)
+  ::
+  ::  star or unstar a session (state-25): pinned in the app, synced live
+  ::  on /sessions, and protected from forget-finished / 30-day sweeps
+      %set-starred
+    =/  here  |=(s=sid:reins |((~(has by hosted) s) (~(has by mirrored) s)))
+    ?.  (here sid.act)  `state
+    =/  had=?  (~(has in starred) sid.act)
+    =.  starred
+      ?:(starred.act (~(put in starred) sid.act) (~(del in starred) sid.act))
+    =.  starred  (~(gas in *(set sid:reins)) (skim ~(tap in starred) here))
+    ?:  =(had starred.act)  `state
+    [[%give %fact ~[/sessions] %json !>((en-starred:lib sid.act starred.act))]~ state]
   ::
   ::  retire a machine: it leaves the device list as a disallow takes
   ::  it, and our mirrors of its sessions are forgotten (+forget, so our
@@ -3230,6 +3303,7 @@
   =.  mirrored  (~(del by mirrored) s)
   =.  meta  (~(del by meta) s)
   =.  titled  (~(del in titled) s)
+  =.  starred  (~(del in starred) s)
   =.  labels  (~(del by labels) s)
   ::  a request it ran can never finish now: it stops, and its app's
   ::  queue goes on

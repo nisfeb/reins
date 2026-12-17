@@ -183,6 +183,8 @@ data class SessionSummary(
      * older than state-22.
      */
     val seen: Long? = null,
+    /** Whether the user starred/bookmarked this session on the ship (state-25). */
+    val starred: Boolean = false,
 )
 
 /**

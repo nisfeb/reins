@@ -82,7 +82,7 @@ add-machine: stopped in step harness (above). Nothing after it was started.
   done before it:
     check     passed
     comet     ~sampel-palnet-..., unit reins-comet
-    desk      state-24, protocol 22
+    desk      state-25, protocol 22
   to resume, fix what it names and run:
     scripts/add-machine.sh user@host --name worker-1 --from harness
 ```

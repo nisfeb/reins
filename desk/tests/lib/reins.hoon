@@ -2348,6 +2348,21 @@
   ?>  ?=([%o *] j)
   =/  inner=(unit json)  (~(get by p.j) 'seen')
   (expect-eq !>(`(unit seen-do:sur)``[[~zod `@uv`0v1] 500]) !>(?~(inner ~ (de-seen-do:reins u.inner))))
+++  test-de-admin-and-en-starred
+  =/  a1  (de-admin:reins (dj '{"action":"set-starred","sid":{"controller":"~zod","key":"0v1"},"starred":true}'))
+  =/  a2  (de-admin:reins (dj '{"action":"set-starred","sid":{"controller":"~zod","key":"0v1"},"starred":false}'))
+  =/  bad  (de-admin:reins (dj '{"action":"set-starred","sid":{"controller":"~zod","key":"0v1"}}'))
+  =/  row  (with-starred:reins (dj '{"status":"running"}') &)
+  =/  fact  (en-starred:reins [~zod `@uv`0v1] &)
+  ?>  ?=([%o *] row)
+  ?>  ?=([%o *] fact)
+  ;:  weld
+    (expect-eq !>(`(unit admin:sur)``[%set-starred [~zod `@uv`0v1] &]) !>(a1))
+    (expect-eq !>(`(unit admin:sur)``[%set-starred [~zod `@uv`0v1] |]) !>(a2))
+    (expect-eq !>(`(unit admin:sur)`~) !>(bad))
+    (expect-eq !>(`(unit json)``b+&) !>((~(get by p.row) 'starred')))
+    (expect-eq !>(&) !>((~(has by p.fact) 'starred')))
+  ==
 ::  fleet watchdog (protocol 22): codecs, duration formatting, mutes, roles
 ++  test-watchdog-report-and-fact-round-trip
   =/  raw=json

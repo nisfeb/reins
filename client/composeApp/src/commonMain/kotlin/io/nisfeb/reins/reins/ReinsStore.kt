@@ -168,6 +168,9 @@ interface SessionFeed {
     /** Tell our ship a session was read (`reins-seen`, state-22); an older desk refuses it. */
     suspend fun seen(body: JsonObject) {}
 
+    /** Star or unstar a session (`set-starred` on `reins-admin`, state-25); an older desk refuses it. */
+    suspend fun setStarred(sid: Sid, starred: Boolean) {}
+
     /** Every session's queue now, then each change (`/queue`); an older desk refuses it. */
     suspend fun openQueues(): Flow<kotlinx.serialization.json.JsonElement> = emptyFlow()
 
@@ -343,6 +346,41 @@ class ReinsStore(
                 if (s.sid == sid && (s.seen ?: Long.MIN_VALUE) < active) {
                     changed = true
                     s.copy(seen = active)
+                } else s
+            }
+            if (changed) next else list
+        }
+    }
+
+    /**
+     * Star or unstar [sid] on our ship (`set-starred`, state-25). Updates the
+     * summary list optimistically; an older desk refuses with [PokeRefused]
+     * and invokes [onRefused] so the client can fall back to local prefs.
+     */
+    fun setStarred(sid: Sid, starred: Boolean, onRefused: () -> Unit = {}) {
+        val before = _summaries.value.firstOrNull { it.sid == sid }?.starred
+        applyStarred(sid, starred)
+        scope.launch {
+            try {
+                feed.setStarred(sid, starred)
+            } catch (c: CancellationException) {
+                throw c
+            } catch (_: PokeRefused) {
+                onRefused()
+            } catch (e: Exception) {
+                if (before != null) applyStarred(sid, before)
+                showProblem(describe(if (starred) "star" else "unstar", e), e)
+            }
+        }
+    }
+
+    private fun applyStarred(sid: Sid, starred: Boolean) {
+        _summaries.update { list ->
+            var changed = false
+            val next = list.map { s ->
+                if (s.sid == sid && s.starred != starred) {
+                    changed = true
+                    s.copy(starred = starred)
                 } else s
             }
             if (changed) next else list
@@ -1751,6 +1789,7 @@ class ReinsStore(
                             val gone = parseForgotten(el)
                             if (gone.isNotEmpty()) drop(gone.toSet())
                             parseSeenFact(el)?.let { (sid, active) -> applySeen(sid, active) }
+                            parseStarredFact(el)?.let { (sid, st) -> applyStarred(sid, st) }
                         }
                     } else {
                         feed.openForgotten().collect { sids -> attempt = 0; drop(sids.toSet()) }

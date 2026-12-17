@@ -231,6 +231,13 @@ fun adminForgetFinished(olderThanDays: Int?): JsonObject = buildJsonObject {
     olderThanDays?.let { put("olderThanDays", it) }
 }
 
+/** `{"action":"set-starred","sid":…,"starred":true|false}` (state-25). */
+fun adminSetStarred(sid: Sid, starred: Boolean): JsonObject = buildJsonObject {
+    put("action", "set-starred")
+    put("sid", sidObject(sid))
+    put("starred", starred)
+}
+
 /** A `/sessions` fact, `{"forgotten":[sid…]}`: the sessions the ship forgot. */
 fun parseForgotten(el: JsonElement): List<Sid> =
     ((el as? JsonObject)?.get("forgotten") as? JsonArray).orEmpty().mapNotNull { parseSid(it) }
@@ -241,6 +248,14 @@ fun parseSeenFact(el: JsonElement): Pair<Sid, Long>? {
     val sid = parseSid(o["sid"]) ?: return null
     val active = o["active"].asLong() ?: return null
     return sid to active
+}
+
+/** A `/sessions` fact, `{"starred":{"sid":…,"starred":true|false}}`: a device toggled a star. */
+fun parseStarredFact(el: JsonElement): Pair<Sid, Boolean>? {
+    val o = (el as? JsonObject)?.get("starred") as? JsonObject ?: return null
+    val sid = parseSid(o["sid"]) ?: return null
+    val starred = o["starred"].asBool() ?: return null
+    return sid to starred
 }
 
 /** `{"action":"set-tick","interval":…|null}`. Explicit null clears the tick. */
@@ -611,6 +626,8 @@ fun parseSessions(el: JsonElement): List<SessionSummary> {
             needsAttention = o["needsAttention"].obj()?.get("reason").asStr(),
             // seen is additive (state-22): absent or null on an older desk
             seen = o["seen"].asLong(),
+            // starred is additive (state-25): absent on an older desk
+            starred = o["starred"].asBool() == true,
         )
     }
 }

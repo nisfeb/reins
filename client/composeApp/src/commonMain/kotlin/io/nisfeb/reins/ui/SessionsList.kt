@@ -105,6 +105,10 @@ fun SessionsList(
     waiting: (Sid) -> Boolean = { false },
     /** Whether an idle session has a result you have not seen: it leads Idle, marked. */
     unread: (SessionSummary) -> Boolean = { false },
+    /** Whether a session is starred/bookmarked: pinned near the top and kept out of Clear finished. */
+    starred: (SessionSummary) -> Boolean = { it.starred },
+    /** Toggle a session's star/bookmark; null hides star actions (for tests/read-only callers). */
+    onToggleStar: ((SessionSummary) -> Unit)? = null,
     /** Desktop: the Finished group is a header that collapses, default collapsed. */
     collapsibleFinished: Boolean = false,
     /** Desktop: lead each row with the project (prominent), the generated title under it. */
@@ -158,17 +162,18 @@ fun SessionsList(
     // work and personal apart: a chip per group of projects, when there are two or more
     val groups = io.nisfeb.reins.reins.sessionGroups(shownSessions)
     val group = groupPick?.takeIf { it in groups }
-    val (live, finished) = groupSessions(shownSessions, query, group)
+    val (live, allFinished) = groupSessions(shownSessions, query, group)
+    val (starredFinished, finished) = allFinished.partition(starred)
     val now = clock()
     // transcript sessions that the name filter did not already surface, so one
     // session never shows twice; only when transcript search is wired and asked
     val transcriptHits = if (search != null && query.isNotBlank()) {
-        val shown = (live + finished).map { it.sid }.toSet()
+        val shown = (live + allFinished).map { it.sid }.toSet()
         remember(query, shown) { transcriptOnlyHits(search(query), shown) }
     } else emptyList()
     var grouping by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(SidebarGrouping.Status) }
     val statusOf: (SessionSummary) -> RowStatus = { s -> rowStatus(s, waiting(s.sid), activity(s.sid), preview(s.sid), unread(s)) }
-    val sections = sidebarSections(live, grouping, statusOf)
+    val sections = sidebarSections(live, grouping, statusOf, starredFinished, starred)
     Box(Modifier.fillMaxSize()) {
       Column(Modifier.fillMaxSize()) {
         // one search box for everything: name filter and, on desktop, transcripts
@@ -199,14 +204,29 @@ fun SessionsList(
                 val tone = if (grouping == SidebarGrouping.Status && title == StatusGroup.NeedsYou.label) StatusTone.Attention else null
                 item(key = "h$title") { SectionHeader(title, ss.size, tone = tone) }
                 items(ss, key = { "l" + it.sid.key }) { s ->
-                    // an orphaned or unreachable one counts as live (it may come
-                    // back): it can be restarted, never cleared
-                    SessionRow(s, now, onOpen, statusOf(s), open = isOpen(s.sid), focused = focused == s.sid,
-                        prominentProject = prominentProject, onOpenInNewTab = onOpenInNewTab, actions = {
-                        if (restartLabel(s.agentId, s.status) != null)
-                            RowActions(s, onRestart = { onRestart(s) }, onClear = null,
-                                onRemove = if (s.canRemove()) ({ confirmRemove = s }) else null)
-                    })
+                    val isStar = starred(s)
+                    val isFin = statusOf(s).group == StatusGroup.Finished
+                    val clearable = isFin && s.status in CLEARABLE_STATUSES
+                    val canRestart = restartLabel(s.agentId, s.status) != null
+                    val hasMenu = canRestart || clearable || onToggleStar != null
+                    SessionRow(
+                        s, now, onOpen, statusOf(s), open = isOpen(s.sid), focused = focused == s.sid,
+                        prominentProject = prominentProject, onOpenInNewTab = onOpenInNewTab,
+                        starred = isStar,
+                        onToggleStar = onToggleStar?.let { fn -> { fn(s) } },
+                        actions = {
+                            if (hasMenu) {
+                                RowActions(
+                                    s,
+                                    onRestart = { onRestart(s) },
+                                    onClear = if (clearable) ({ clear(s) }) else null,
+                                    onRemove = if (!isFin && s.canRemove()) ({ confirmRemove = s }) else null,
+                                    starred = isStar,
+                                    onToggleStar = onToggleStar?.let { fn -> { fn(s) } },
+                                )
+                            }
+                        },
+                    )
                 }
             }
             if (finished.isNotEmpty()) item(key = "hfinished") {
@@ -222,10 +242,21 @@ fun SessionsList(
             if (showFinished) items(finished, key = { "f" + it.sid.key }) { s ->
                 val clearable = s.status in CLEARABLE_STATUSES
                 Swipeable(enabled = isTapToOpenMenuSupported && clearable, onSwiped = { clear(s) }) {
-                    SessionRow(s, now, onOpen, statusOf(s), open = isOpen(s.sid), focused = focused == s.sid,
-                        prominentProject = prominentProject, onOpenInNewTab = onOpenInNewTab, actions = {
-                        RowActions(s, onRestart = { onRestart(s) }, onClear = if (clearable) ({ clear(s) }) else null)
-                    })
+                    SessionRow(
+                        s, now, onOpen, statusOf(s), open = isOpen(s.sid), focused = focused == s.sid,
+                        prominentProject = prominentProject, onOpenInNewTab = onOpenInNewTab,
+                        starred = false,
+                        onToggleStar = onToggleStar?.let { fn -> { fn(s) } },
+                        actions = {
+                            RowActions(
+                                s,
+                                onRestart = { onRestart(s) },
+                                onClear = if (clearable) ({ clear(s) }) else null,
+                                starred = false,
+                                onToggleStar = onToggleStar?.let { fn -> { fn(s) } },
+                            )
+                        },
+                    )
                 }
             }
             // desktop: sessions matched only by their transcript, under the name
@@ -294,9 +325,16 @@ fun transcriptOnlyHits(hits: List<SessionSearchHit>, shownSids: Set<Sid>): List<
 /** The undo window before a cleared session is forgotten on the ship. */
 private const val UNDO_MS = 5_000L
 
-/** A row's "⋯": Restart (or Start again), Clear, and Remove (unreachable). */
+/** A row's "⋯": Star/Unstar, Restart (or Start again), Clear, and Remove (unreachable). */
 @Composable
-private fun RowActions(s: SessionSummary, onRestart: () -> Unit, onClear: (() -> Unit)?, onRemove: (() -> Unit)? = null) {
+private fun RowActions(
+    s: SessionSummary,
+    onRestart: () -> Unit,
+    onClear: (() -> Unit)?,
+    onRemove: (() -> Unit)? = null,
+    starred: Boolean = false,
+    onToggleStar: (() -> Unit)? = null,
+) {
     var open by remember { mutableStateOf(false) }
     Box {
         IconTooltip("Session actions") {
@@ -306,6 +344,9 @@ private fun RowActions(s: SessionSummary, onRestart: () -> Unit, onClear: (() ->
             }
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            onToggleStar?.let { toggle ->
+                DropdownMenuItem(text = { Text(if (starred) "Unstar" else "Star") }, onClick = { open = false; toggle() })
+            }
             restartLabel(s.agentId, s.status)?.let { label ->
                 DropdownMenuItem(text = { Text(label) }, onClick = { open = false; onRestart() })
             }
@@ -345,6 +386,8 @@ private fun SessionRow(s: SessionSummary, now: Long, onOpen: (SessionSummary) ->
                        open: Boolean = false, focused: Boolean = false,
                        prominentProject: Boolean = false,
                        onOpenInNewTab: ((SessionSummary) -> Unit)? = null,
+                       starred: Boolean = false,
+                       onToggleStar: (() -> Unit)? = null,
                        actions: @Composable () -> Unit = {}) {
     // whether Shift was held as this click's press began (desktop)
     var shift by remember { mutableStateOf(false) }
@@ -400,8 +443,23 @@ private fun SessionRow(s: SessionSummary, now: Long, onOpen: (SessionSummary) ->
         }
         Spacer(Modifier.width(8.dp))
         Column(horizontalAlignment = Alignment.End, modifier = Modifier.padding(top = 3.dp)) {
-            if (unread) Box(Modifier.size(8.dp).background(colors.primary, CircleShape).semantics { contentDescription = "Unread" })
-            else StatusDot(status.tone)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (starred || (hovered && onToggleStar != null)) {
+                    val label = if (starred) "Unstar session" else "Star session"
+                    androidx.compose.material3.Icon(
+                        if (starred) StarGlyph else StarOutlineGlyph,
+                        contentDescription = label,
+                        tint = if (starred) colors.primary else colors.onSurfaceVariant.copy(alpha = 0.7f),
+                        modifier = Modifier
+                            .padding(end = 4.dp)
+                            .size(14.dp)
+                            .clip(CircleShape)
+                            .then(if (onToggleStar != null) Modifier.clickable(onClick = onToggleStar) else Modifier),
+                    )
+                }
+                if (unread) Box(Modifier.size(8.dp).background(colors.primary, CircleShape).semantics { contentDescription = "Unread" })
+                else StatusDot(status.tone)
+            }
             Spacer(Modifier.height(6.dp))
             Text(if (finished) io.nisfeb.reins.reins.sessionStatusLabel(s) else relativeAge(now, s.active),
                 style = MaterialTheme.typography.labelSmall, color = colors.outline)

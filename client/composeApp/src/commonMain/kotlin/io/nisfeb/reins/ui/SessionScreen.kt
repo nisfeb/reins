@@ -417,6 +417,9 @@ fun SessionScreen(
     initialDraft: String = "",
     /** Keep (or, with "", clear) the unsent composer text as it changes. */
     onDraftChange: (String) -> Unit = {},
+    /** Whether this session is starred/bookmarked, and callback to toggle it; null hides the star button. */
+    starred: Boolean = false,
+    onToggleStar: (() -> Unit)? = null,
 ) = TerminalTheme {
     val echoes = remember { mutableStateListOf<Echo>() }
     // a send our ship queued shows in the queue, not as "sending"
@@ -817,6 +820,15 @@ fun SessionScreen(
                 },
                 navigationIcon = { if (showBack) BackIcon(onClick = ::leave) },
                 actions = {
+                    onToggleStar?.let { toggle ->
+                        GlyphButton(
+                            if (starred) StarGlyph else StarOutlineGlyph,
+                            if (starred) "Unstar session" else "Star session",
+                            enabled = true,
+                            tint = if (starred) TermAccent else TermDim,
+                            onClick = toggle,
+                        )
+                    }
                     GlyphButton(SearchGlyph, "Search", enabled = true, tint = if (searching) TermAccent else TermDim,
                         onClick = { if (searching) closeSearch() else openSearch() })
                     // always offer the model chip (except on a shell), so the model can
