@@ -2262,13 +2262,18 @@
   =?  title.m  ?&(=('' title.m) ?=(%output -.e) !helper)
     (fall (turn-title:lib content.e) title.m)
   ::  the harness's label for it (protocol 16) replaces any title but one
-  ::  given by hand (+label-of, kept by +label-into). an async label only
-  ::  updates the title and never bumps active, so a background title does
-  ::  not mark a read session unread again
-  =/  is-label=?  &(?=(%output -.e) =('{"sessionTitle":' (end [3 16] content.e)))
+  ::  given by hand (+label-of, kept by +label-into). async metadata outputs
+  ::  (sessionTitle / sessionSpend) never bump active, so background updates
+  ::  do not mark a read session unread again
+  =/  meta-only=?
+    ?&  ?=(%output -.e)
+        ?|  =('{"sessionTitle":' (end [3 16] content.e))
+            =('{"sessionSpend":' (end [3 16] content.e))
+        ==
+    ==
   =/  lab  ?.(helper (label-of e) ~)
   =?  title.m  ?&(?=(^ lab) !(~(has in titled) s))  u.lab
-  ?:  is-label  (~(put by meta) s m)
+  ?:  meta-only  (~(put by meta) s m)
   (~(put by meta) s m(active now.bowl))
 ::  +spend-into: an %output carrying {sessionSpend} sets the session's
 ::  cumulative spend; any other event leaves it as it was (an older

@@ -17,6 +17,7 @@ import io.nisfeb.reins.reins.parseStarredFact
 import io.nisfeb.reins.reins.rowStatus
 import io.nisfeb.reins.reins.sidebarSections
 import io.nisfeb.reins.urbit.MemoryPrefs
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -168,7 +169,77 @@ class StarredSessionsTest {
         store.setStarred(sid, true, onRefused = { refusedCalled = true })
         runCurrent()
         assertTrue(refusedCalled)
+        assertFalse(store.summaries.value.single().starred, "reverts summary field on refusal")
         assertNull(store.problem.value)
         store.dispose()
+    }
+
+    @Test
+    fun forgetFinishedSkipsStarredSessionsLocally() = runTest {
+        val feed = object : BaseFeed() {
+            override suspend fun sessions(): List<SessionSummary> = listOf(
+                s("keep", active = 100, status = "done", starred = true),
+                s("drop", active = 100, status = "done", starred = false),
+                s("live", active = 100, status = "running", starred = false),
+            )
+        }
+        val store = ReinsStore(feed, testDispatcher(), "~zod")
+        store.refreshSessions()
+        runCurrent()
+        store.forgetFinished()
+        runCurrent()
+        assertEquals(listOf("keep", "live"), store.summaries.value.map { it.sid.key })
+        store.dispose()
+    }
+
+    @Test
+    fun staleRefreshDoesNotOverwriteOptimisticStar() = runTest {
+        val sid = Sid("~zod", "0v1")
+        val firstScry = CompletableDeferred<List<SessionSummary>>()
+        var calls = 0
+        val feed = object : BaseFeed() {
+            override suspend fun sessions(): List<SessionSummary> {
+                calls++
+                return if (calls == 1) listOf(s("0v1", active = 100, starred = false)) else firstScry.await()
+            }
+            override suspend fun setStarred(sid: Sid, starred: Boolean) {}
+        }
+        val store = ReinsStore(feed, testDispatcher(), "~zod")
+        store.refreshSessions()
+        runCurrent()
+        // Start a second scry that is still in flight when the user stars the session
+        store.refreshSessions()
+        runCurrent()
+        store.setStarred(sid, true)
+        runCurrent()
+        assertTrue(store.summaries.value.single().starred)
+        // Now the stale scry returns starred=false: must NOT overwrite the newer star
+        firstScry.complete(listOf(s("0v1", active = 100, starred = false)))
+        runCurrent()
+        assertTrue(store.summaries.value.single().starred, "stale scry must not clobber optimistic star")
+        store.dispose()
+    }
+
+    @Test
+    fun localFallbackStarsMigrateToUpgradedShipOnReconnect() {
+        val prefs = MemoryPrefs()
+        val uploaded = mutableListOf<Pair<Sid, Boolean>>()
+        var shipSupports = false
+        val mgr = StarredSessions(prefs) { sid, starred, onRefused ->
+            if (!shipSupports) onRefused() else uploaded += sid to starred
+        }
+        val row = s("a", active = 100, starred = false)
+        mgr.toggle(row.sid, row)
+        assertTrue(mgr.isStarred(row))
+        // Ship upgrades to state-25 and client reconnects
+        shipSupports = true
+        mgr.onReconnect()
+        mgr.reconcile(listOf(row))
+        assertEquals(listOf(row.sid to true), uploaded)
+        // Once ship confirms starred=true, local cache clears and does not re-upload
+        mgr.reconcile(listOf(row.copy(starred = true)))
+        mgr.onReconnect()
+        mgr.reconcile(listOf(row.copy(starred = false)))
+        assertEquals(listOf(row.sid to true), uploaded)
     }
 }

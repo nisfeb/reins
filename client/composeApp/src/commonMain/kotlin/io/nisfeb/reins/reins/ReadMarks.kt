@@ -26,15 +26,18 @@ class ReadMarks(
     private val prefs: Prefs,
     private val share: (Sid, Long, onFail: () -> Unit) -> Unit = { _, _, _ -> },
     private val requestRefresh: () -> Unit = {},
-    now: () -> Long = { System.currentTimeMillis() / 1000 },
+    private val now: () -> Long = { System.currentTimeMillis() / 1000 },
 ) {
+    private data class PendingView(val events: Long, val baselineEvents: Long, val at: Long)
+
     private val seen = mutableStateMapOf<String, Long>()
     // Marks sent to our ship and not yet confirmed in a summary, so one view
     // sends once; a failed send clears its entry to retry on the next sync.
     private val sent = java.util.concurrent.ConcurrentHashMap<String, Long>()
     // Live event counts seen on screen before /x/sessions caught up: resolved
-    // against the next summary whose event count matches.
-    private val pendingEvents = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    // against summaries that catch up within PENDING_TTL_SECS, then expired so
+    // a skew or trimmed log can never silently swallow future activity.
+    private val pendingEvents = java.util.concurrent.ConcurrentHashMap<String, PendingView>()
     private val since = mutableStateOf(0L)
 
     init {
@@ -57,8 +60,9 @@ class ReadMarks(
      * [sid] was viewed on screen (or heard aloud) up to [seenEvents] live events.
      * Marks [summary]'s `active` immediately when available, and if live events
      * are ahead of [summary] (or [summary] has not arrived yet), records
-     * [seenEvents] and requests a summary refresh so the ship's exact `active`
-     * is marked even if the user navigates away before the refresh returns.
+     * [seenEvents] and requests a summary refresh once when entering pending
+     * state so the ship's exact `active` is marked even if the user navigates
+     * away before the refresh returns.
      */
     fun see(sid: Sid, summary: SessionSummary?, seenEvents: Long) {
         val k = key(sid)
@@ -73,8 +77,20 @@ class ReadMarks(
         }
         if (summary == null || seenEvents > summary.events) {
             val want = maxOf(seenEvents, 1L)
-            pendingEvents.merge(k, want, ::maxOf)
-            requestRefresh()
+            val ts = now()
+            var firstPending = false
+            pendingEvents.compute(k) { _, prev ->
+                val activePrev = prev?.takeIf { ts - it.at <= PENDING_TTL_SECS }
+                if (activePrev == null) {
+                    firstPending = true
+                    PendingView(want, summary?.events ?: -1L, ts)
+                } else {
+                    activePrev.copy(events = maxOf(activePrev.events, want), at = ts)
+                }
+            }
+            if (firstPending) requestRefresh()
+        } else {
+            pendingEvents.remove(k)
         }
     }
 
@@ -85,6 +101,7 @@ class ReadMarks(
      */
     fun reconcile(summaries: List<SessionSummary>) {
         var dirty = false
+        val ts = now()
         for (s in summaries) {
             val k = key(s.sid)
             val shipSeen = s.seen
@@ -94,14 +111,24 @@ class ReadMarks(
             }
             val pending = pendingEvents[k]
             if (pending != null) {
-                if (s.events <= pending) {
-                    if ((seen[k] ?: Long.MIN_VALUE) < s.active) {
-                        seen[k] = s.active
-                        dirty = true
+                when {
+                    ts - pending.at > PENDING_TTL_SECS -> pendingEvents.remove(k, pending)
+                    s.events <= pending.events -> {
+                        if (s.events > pending.baselineEvents) {
+                            if ((seen[k] ?: Long.MIN_VALUE) < s.active) {
+                                seen[k] = s.active
+                                dirty = true
+                            }
+                            if (s.events >= pending.events) {
+                                pendingEvents.remove(k, pending)
+                            } else {
+                                pendingEvents.replace(k, pending, pending.copy(baselineEvents = s.events))
+                            }
+                        } else if (s.events >= pending.events) {
+                            pendingEvents.remove(k, pending)
+                        }
                     }
-                    if (s.events >= pending) pendingEvents.remove(k, pending)
-                } else {
-                    pendingEvents.remove(k, pending)
+                    else -> pendingEvents.remove(k, pending)
                 }
             }
             if (shipSeen != null && shipSeen > (seen[k] ?: Long.MIN_VALUE)) {
@@ -138,5 +165,6 @@ class ReadMarks(
         const val SEEN_PREF = "sessionsSeen"
         const val SINCE_PREF = "sessionsSeenSince"
         const val MAX_MARKS = 500
+        const val PENDING_TTL_SECS = 30L
     }
 }

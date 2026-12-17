@@ -467,7 +467,10 @@ private fun LoggedIn(
     val starredSessions = remember {
         io.nisfeb.reins.reins.StarredSessions(prefs, share = store::setStarred)
     }
-    androidx.compose.runtime.LaunchedEffect(summaries) { readMarks.reconcile(summaries) }
+    androidx.compose.runtime.LaunchedEffect(summaries) {
+        readMarks.reconcile(summaries)
+        starredSessions.reconcile(summaries)
+    }
     androidx.compose.runtime.LaunchedEffect(textSteps) { textSteps.collect { stepText(it) } }
     val onSession = screen is Screen.Session
     androidx.compose.runtime.LaunchedEffect(onSession) { onSessionShowing(onSession) }

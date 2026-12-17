@@ -183,4 +183,36 @@ class ReadMarksTest {
         marks.reconcile(listOf(s("a", 110, seen = null)))
         assertEquals(listOf(110L, 110L), shared, "retried after reconnect")
     }
+
+    @Test
+    fun streamingLiveEventsOnlyRequestsRefreshOnceUntilResolved() {
+        var refreshes = 0
+        val marks = ReadMarks(MemoryPrefs(), requestRefresh = { refreshes++ }) { 100 }
+        val stale = s("a", active = 120, events = 10, seen = 120)
+        marks.see(Sid("~zod", "a"), stale, seenEvents = 11)
+        marks.see(Sid("~zod", "a"), stale, seenEvents = 12)
+        marks.see(Sid("~zod", "a"), stale, seenEvents = 13)
+        assertEquals(1, refreshes, "must not fire one scry per streamed event")
+        // Once reconciled to 13, a later turn can request a fresh refresh again
+        marks.reconcile(listOf(s("a", active = 140, events = 13, seen = 120)))
+        marks.see(Sid("~zod", "a"), s("a", active = 140, events = 13, seen = 140), seenEvents = 14)
+        assertEquals(2, refreshes)
+    }
+
+    @Test
+    fun stuckPendingEventsExpiresInsteadOfSwallowingFutureActivity() {
+        var nowSec = 100L
+        val shared = mutableListOf<Long>()
+        val marks = ReadMarks(MemoryPrefs(), share = { _, at, _ -> shared += at }, now = { nowSec })
+        // Suppose client log seq is ahead of summary.events permanently (e.g. skew)
+        marks.see(Sid("~zod", "a"), s("a", active = 120, events = 10, seen = 120), seenEvents = 20)
+        // A stale poll with no event progress does not swallow a later active bump
+        marks.reconcile(listOf(s("a", active = 125, events = 10, seen = 120)))
+        assertTrue(marks.unread(s("a", active = 125, events = 10, seen = 120)))
+        // Past the 30s TTL, pending expires cleanly so future turns remain unread
+        nowSec = 200L
+        marks.reconcile(listOf(s("a", active = 180, events = 12, seen = 120)))
+        assertTrue(marks.unread(s("a", active = 180, events = 12, seen = 120)))
+        assertEquals(emptyList(), shared)
+    }
 }
