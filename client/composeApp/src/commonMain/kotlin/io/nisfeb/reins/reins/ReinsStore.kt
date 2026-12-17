@@ -153,6 +153,9 @@ interface SessionFeed {
     /** The sessions our ship forgets, as it forgets them (`/sessions`). */
     suspend fun openForgotten(): Flow<List<Sid>> = emptyFlow()
 
+    /** Raw JSON facts on `/sessions` (forgotten sessions and cross-device read marks), or null to use [openForgotten]. */
+    suspend fun openSessionFacts(): Flow<kotlinx.serialization.json.JsonElement>? = null
+
     /** Fleet dispatch ranking from `/x/dispatch`. */
     suspend fun dispatch(): Dispatch = Dispatch(emptyList(), emptyList(), emptyList())
 
@@ -307,23 +310,42 @@ class ReinsStore(
      * Run a poke, showing a rejection or a lost ack (on [sid]'s screen too)
      * rather than throwing it. [undo] rolls back what the caller assumed.
      */
+    // An older desk refused reins-seen: stop sending until [reconnectNow].
+    private var seenUnsupported = false
+
     /**
      * [sid] was read up to [active] on this device: our ship keeps the newest
      * mark, so the session reads as read on our other devices too. Quiet on
      * failure, and the local mark still holds. A refusal is an older desk,
-     * which will refuse again; anything else calls [onFail], so it is sent
-     * again on the next look.
+     * which will refuse again until reconnect; anything else calls [onFail],
+     * so it is sent again on the next sync.
      */
     fun markSeen(sid: Sid, active: Long, onFail: () -> Unit) {
         scope.launch {
+            if (seenUnsupported) return@launch
             try {
                 feed.seen(seenDo(sid, active))
+                applySeen(sid, active)
             } catch (c: CancellationException) {
                 throw c
             } catch (_: PokeRefused) {
+                seenUnsupported = true
             } catch (_: Exception) {
                 onFail()
             }
+        }
+    }
+
+    private fun applySeen(sid: Sid, active: Long) {
+        _summaries.update { list ->
+            var changed = false
+            val next = list.map { s ->
+                if (s.sid == sid && (s.seen ?: Long.MIN_VALUE) < active) {
+                    changed = true
+                    s.copy(seen = active)
+                } else s
+            }
+            if (changed) next else list
         }
     }
 
@@ -895,7 +917,8 @@ class ReinsStore(
      */
     fun reconnectNow() {
         wake.update { it + 1 }
-        scope.launch { feedRefused.clear(); stampsUnsupported = false }
+        scope.launch { feedRefused.clear(); stampsUnsupported = false; seenUnsupported = false }
+        refreshSessions()
         kickOutbox(recheck = true)
     }
 
@@ -1714,14 +1737,24 @@ class ReinsStore(
 
     private var forgottenJob: Job? = null
 
-    /** Follow the ship's forgotten sessions, so a clear from any client drops them here. */
+    /** Follow `/sessions` facts: forgotten sessions and cross-device read marks. */
     fun connectForgotten() {
         if (forgottenJob != null) return
         forgottenJob = scope.launch {
             var attempt = 0
             while (isActive) {
                 try {
-                    feed.openForgotten().collect { sids -> attempt = 0; drop(sids.toSet()) }
+                    val raw = feed.openSessionFacts()
+                    if (raw != null) {
+                        raw.collect { el ->
+                            attempt = 0
+                            val gone = parseForgotten(el)
+                            if (gone.isNotEmpty()) drop(gone.toSet())
+                            parseSeenFact(el)?.let { (sid, active) -> applySeen(sid, active) }
+                        }
+                    } else {
+                        feed.openForgotten().collect { sids -> attempt = 0; drop(sids.toSet()) }
+                    }
                 } catch (c: CancellationException) {
                     throw c
                 } catch (_: SubscribeRefused) {
@@ -2414,9 +2447,12 @@ class ReinsStore(
             if (live && seq >= (quietBelow[sid] ?: 0L) && seq !in stamps) stamps = stamps + (seq to now)
             applyEventState(state.copy(log = log, stamps = stamps), event)
         }
-        // the ship decides whether the label becomes the title (a
-        // session named by hand keeps its name): ask it
-        if (live && (event as? SessionEvent.Output)?.content is OutputContent.Label) refreshSessions()
+        // Keep /x/sessions fresh on async titles and turn completions so
+        // read marks pick up the ship's exact active time right away.
+        val out = (event as? SessionEvent.Output)?.content
+        if (live && (out is OutputContent.Label || (out is OutputContent.Turn && out.working == false))) {
+            refreshSessions()
+        }
         if (notify) maybeNotify(sid, seq, event)
     }
 

@@ -45,6 +45,8 @@ interface VoiceDesk {
     fun answer(sid: Sid, reqId: String, allow: Boolean)
     fun title(sid: Sid): String
     fun cwd(sid: Sid): String
+    /** The user heard this session's output up to [events] entries aloud. */
+    fun markRead(sid: Sid, events: Long) {}
 }
 
 /** The voice settings hands-free reads, and the pace it changes. */
@@ -511,6 +513,8 @@ class VoiceLoop(
         if (kept.isNotEmpty() || hushed()) return asleep(said + kept)
         heardOut()
         if (said.isNotEmpty()) lastReplies = said
+        val events = lastSeq(state(sid)?.log.orEmpty()) + 1L
+        if (events > 0L) desk.markRead(sid, events)
         speech.cue(Cue.Done)
         return true
     }
@@ -535,7 +539,11 @@ class VoiceLoop(
 
     private suspend fun readAgain(sid: Sid) {
         val texts = lastReplies.ifEmpty { spokenReplies(state(sid)?.log.orEmpty(), -1L).lastOrNull()?.let { listOf(it.second) }.orEmpty() }
-        if (texts.isEmpty()) say("Nothing to read yet.") else read(texts)
+        if (texts.isEmpty()) say("Nothing to read yet.") else {
+            read(texts)
+            val events = lastSeq(state(sid)?.log.orEmpty()) + 1L
+            if (events > 0L) desk.markRead(sid, events)
+        }
     }
 
     private suspend fun pace(step: Int) {

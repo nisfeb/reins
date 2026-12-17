@@ -460,7 +460,10 @@ private fun LoggedIn(
     val textScale = textSizes.conversation
     fun stepText(dir: Int) = textSizes.stepConversation(dir)
     // which sessions' news this device has read
-    val readMarks = remember { io.nisfeb.reins.reins.ReadMarks(prefs, share = store::markSeen) }
+    val readMarks = remember {
+        io.nisfeb.reins.reins.ReadMarks(prefs, share = store::markSeen, requestRefresh = store::refreshSessions)
+    }
+    androidx.compose.runtime.LaunchedEffect(summaries) { readMarks.reconcile(summaries) }
     androidx.compose.runtime.LaunchedEffect(textSteps) { textSteps.collect { stepText(it) } }
     val onSession = screen is Screen.Session
     androidx.compose.runtime.LaunchedEffect(onSession) { onSessionShowing(onSession) }
@@ -650,12 +653,16 @@ private fun LoggedIn(
         appResumed.collect {
             // a channel that went quiet while away is replaced first
             api.checkStale()
+            readMarks.resetInFlight()
             store.reconnectNow()
         }
     }
     // A replaced channel: every dropped feed resubscribes now, not after its backoff.
     androidx.compose.runtime.LaunchedEffect(api) {
-        api.reconnected.collect { store.reconnectNow() }
+        api.reconnected.collect {
+            readMarks.resetInFlight()
+            store.reconnectNow()
+        }
     }
 
     // The session list, and with it a feed on every live session so their
@@ -702,6 +709,9 @@ private fun LoggedIn(
             override fun answer(sid: Sid, reqId: String, allow: Boolean) = store.answerPermission(sid, reqId, hostOf(sid), allow)
             override fun title(sid: Sid) = titleOf(sid)
             override fun cwd(sid: Sid) = store.summaries.value.firstOrNull { it.sid == sid }?.cwd.orEmpty()
+            override fun markRead(sid: Sid, events: Long) {
+                readMarks.see(sid, store.summaries.value.firstOrNull { it.sid == sid }, events)
+            }
         }, speech, dictation, voice, voiceScope, night = quietNow, glasses = glasses)
     }
     val handsFreeOn = voiceLoop != null && voice?.handsFree == true
@@ -935,6 +945,7 @@ private fun LoggedIn(
             onOpenSettings = if (embedded || isDesktopWorkspace) null else { { push(Screen.Settings) } },
             statusPip = { ConnectionPip({ pipFor(null, null) }) },
             onOpenSession = {
+                readMarks.see(it)
                 store.openExisting(it.sid, it.events)
                 navigateToSession(it.sid, it.host, it.displayTitle())
             },
@@ -1266,7 +1277,10 @@ private fun LoggedIn(
             // what this client saw live is newer than the ship's list (as Devices does)
             listSessions = liveSummaries,
             // the shell tiles it into the workspace (its split-direction / new-tab choice)
-            onOpenSession = { sum -> store.openExisting(sum.sid, sum.events) },
+            onOpenSession = { sum ->
+                readMarks.see(sum)
+                store.openExisting(sum.sid, sum.events)
+            },
             onClearSession = { store.forget(it.sid, it.host) },
             onClearFinished = { store.forgetFinished() },
             onRestartSession = { sum ->
@@ -1623,7 +1637,7 @@ private fun SessionPane(
     /** Leaves the session, saying what left it ("back", "end", "clear", ...). */
     onPop: (by: String) -> Unit,
     /** The session is on screen in a focused window: what it has done is read. */
-    onSeen: (io.nisfeb.reins.reins.SessionSummary) -> Unit = {},
+    onSeen: (Sid, io.nisfeb.reins.reins.SessionSummary?, Long) -> Unit = { _, _, _ -> },
 ) {
     val st = sessions[s.sid]
     // Load history whenever a pane mounts: restored desktop workspace panes
@@ -1641,8 +1655,9 @@ private fun SessionPane(
     }
     val seenSummary = summaries.firstOrNull { it.sid == s.sid }
     val seenFocused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
-    androidx.compose.runtime.LaunchedEffect(seenSummary?.active, seenFocused) {
-        if (seenFocused) seenSummary?.let(onSeen)
+    val seenEvents = st?.log?.lastOrNull()?.first?.plus(1L) ?: 0L
+    androidx.compose.runtime.LaunchedEffect(seenSummary?.active, seenSummary?.events, seenEvents, seenFocused) {
+        if (seenFocused) onSeen(s.sid, seenSummary, seenEvents)
     }
     // the host's cost caps and spend: on entry, after each cap note, and every minute
     val capNotes = remember(st?.log) {

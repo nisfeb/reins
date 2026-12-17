@@ -2544,6 +2544,13 @@
   ^-  json
   ?.  ?=([%o *] row)  row
   [%o (~(put by p.row) 'seen' ?~(at ~ (numb:enjs:format u.at)))]
+::  +en-seen: a /sessions fact when a device advances a session's read mark
+::
+++  en-seen
+  |=  [s=sid:reins at=@ud]
+  ^-  json
+  %-  pairs:enjs:format
+  ~[['seen' (pairs:enjs:format ~[['sid' (en-sid s)] ['active' (numb:enjs:format at)]])]]
 ::  +de-queue-do: a client's queue poke {action, sid, ...}
 ::
 ++  de-queue-do

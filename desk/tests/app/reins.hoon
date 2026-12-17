@@ -9427,10 +9427,30 @@
   ;<  *  bind:m  (do-load reins-agent `!>(`state-now`(hosting ~[s-sid])))
   ;<  r0=(unit (unit cage))  bind:m  (get-peek /x/sessions)
   ;<  ~  bind:m  (ex-equal !>(`(unit json)``~) !>((~(get by (session-row r0 s-sid)) 'seen')))
-  ;<  *  bind:m  (do-poke %reins-seen !>(`seen-do:sur`[s-sid 500]))
-  ;<  *  bind:m  (do-poke %reins-seen !>(`seen-do:sur`[s-sid 400]))
+  ;<  c1=(list card)  bind:m  (do-poke %reins-seen !>(`seen-do:sur`[s-sid 500]))
+  ;<  ~  bind:m
+    %+  ex-equal  !>(`(list card)`~[[%give %fact ~[/sessions] %json !>((en-seen:lib s-sid 500))]])
+    !>(c1)
+  ;<  c2=(list card)  bind:m  (do-poke %reins-seen !>(`seen-do:sur`[s-sid 400]))
+  ;<  ~  bind:m  (ex-equal !>(`(list card)`~) !>(c2))
   ;<  r1=(unit (unit cage))  bind:m  (get-peek /x/sessions)
   (ex-equal !>(`(unit json)``n+'500') !>((~(get by (session-row r1 s-sid)) 'seen')))
+::  an async sessionTitle label updates the title without bumping active
+++  test-session-title-keeps-active
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m  (set-now ~2026.12.17..10.00.00)
+  ;<  *  bind:m
+    (do-poke %reins-do !>(`do:sur`[~zod %start-session s-sid ~.echo '/tmp' opts-a]))
+  ;<  *  bind:m  (set-now ~2026.12.17..10.05.00)
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid '{"sessionTitle":"late label"}')])
+  ;<  sav=vase  bind:m  get-save
+  =/  mt=sess-meta:sur  (~(got by meta:(saved sav)) s-sid)
+  ;<  ~  bind:m  (ex-equal !>('late label') !>(title.mt))
+  (ex-equal !>(~2026.12.17..10.00.00) !>(active.mt))
 ::  a mark for a session not here is dropped, and stale ones go with it
 ++  test-seen-drops-sessions-not-here
   %-  eval-mare

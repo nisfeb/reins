@@ -501,6 +501,8 @@ class ReinsApi(
 
     override suspend fun openForgotten(): Flow<List<Sid>> = watch("reins", "/sessions").map { parseForgotten(it) }
 
+    override suspend fun openSessionFacts(): Flow<JsonElement> = watch("reins", "/sessions")
+
     override suspend fun queueDo(body: JsonObject) {
         pokeAcked("reins", "reins-queue", body)
     }

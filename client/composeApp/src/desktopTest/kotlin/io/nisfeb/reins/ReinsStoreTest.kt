@@ -1906,4 +1906,31 @@ class ReinsStoreTest {
         assertNull(st.pendingPermission, "live output after upTo resolved the historical prompt")
         store.dispose()
     }
+
+    @Test
+    fun seenFactOnSessionsFeedUpdatesSummaryInRealTime() = runTest {
+        val facts = kotlinx.coroutines.flow.MutableSharedFlow<kotlinx.serialization.json.JsonElement>()
+        val feed = object : FakeFeed() {
+            override suspend fun sessions(): List<SessionSummary> =
+                listOf(SessionSummary(sid, "~tyr", "claude-code", "/w", "running", 2, active = 500, seen = null))
+            override suspend fun openSessionFacts(): kotlinx.coroutines.flow.Flow<kotlinx.serialization.json.JsonElement> = facts
+        }
+        val store = newStore(feed)
+        store.refreshSessions()
+        store.connectForgotten()
+        runCurrent()
+        assertNull(store.summaries.value.single().seen)
+        facts.emit(kotlinx.serialization.json.Json.parseToJsonElement(
+            """{"seen":{"sid":{"controller":"${sid.controller}","key":"${sid.key}"},"active":500}}"""
+        ))
+        runCurrent()
+        assertEquals(500L, store.summaries.value.single().seen)
+        // An older seen fact never rolls back a newer mark
+        facts.emit(kotlinx.serialization.json.Json.parseToJsonElement(
+            """{"seen":{"sid":{"controller":"${sid.controller}","key":"${sid.key}"},"active":400}}"""
+        ))
+        runCurrent()
+        assertEquals(500L, store.summaries.value.single().seen)
+        store.dispose()
+    }
 }
