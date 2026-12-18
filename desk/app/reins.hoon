@@ -2279,7 +2279,7 @@
   |=  [s=sid:reins e=event:reins]
   ^+  spend
   ?.  ?=(%output -.e)  spend
-  ?.  =('{"sessionSpend":' (end [3 16] content.e))  spend
+  ?.  (starts-with:lib '{"sessionSpend":' content.e)  spend
   =/  sp  (turn-spend:lib content.e)
   ?~  sp  spend
   (~(put by spend) s u.sp)
@@ -2297,7 +2297,7 @@
   |=  e=event:reins
   ^-  (unit @t)
   ?.  ?=(%output -.e)  ~
-  ?.  =('{"sessionTitle":' (end [3 16] content.e))  ~
+  ?.  (starts-with:lib '{"sessionTitle":' content.e)  ~
   (turn-label:lib content.e)
 ::  +label-into: a session's label is kept as it comes, whether or not it
 ::  is the title now, so a name given by hand can be taken off again

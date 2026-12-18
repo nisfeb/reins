@@ -186,7 +186,9 @@
       %permission-request  |
   ::
       %status
-    ::  only terminal statuses and turn-ending statuses mark real activity
+    ::  feed restored is always mirror housekeeping, even for finished sessions;
+    ::  otherwise only terminal and turn-ending statuses mark real activity
+    ?:  =('feed restored' detail.e)  &
     ?!  ?|  ?=(?(%done %failed %killed) status.e)
             &(?=(%running status.e) (starts-with 'turn ' detail.e))
         ==
@@ -202,7 +204,6 @@
         (starts-with '{"commands":' c)
         (starts-with '{"acpSession":' c)
         (starts-with '{"claudeSession":' c)
-        (starts-with '{"codexThread":' c)
         =('{"note":"resumed after harness restart"}' c)
     ==
   ==

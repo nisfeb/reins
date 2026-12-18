@@ -2510,6 +2510,12 @@
   ==
 ++  test-quiet-event
   ;:  weld
+    ::  +starts-with edge cases
+    (expect-eq !>(|) !>((starts-with:reins 'turn ' '')))
+    (expect-eq !>(|) !>((starts-with:reins 'turn ' 'tur')))
+    (expect-eq !>(&) !>((starts-with:reins 'turn ' 'turn ')))
+    (expect-eq !>(&) !>((starts-with:reins 'turn ' 'turn done')))
+    (expect-eq !>(|) !>((starts-with:reins '{"model":' '{"models":[]}')))
     ::  lifecycle, reconnect, and metadata housekeeping are quiet
     (expect-eq !>(&) !>((quiet-event:reins [%status %orphaned 'harness disconnected'])))
     (expect-eq !>(&) !>((quiet-event:reins [%status %running 're-attached'])))
@@ -2517,6 +2523,7 @@
     (expect-eq !>(&) !>((quiet-event:reins [%status %running 'ready'])))
     (expect-eq !>(&) !>((quiet-event:reins [%status %unreachable 'host refused subscription'])))
     (expect-eq !>(&) !>((quiet-event:reins [%status %running 'feed restored'])))
+    (expect-eq !>(&) !>((quiet-event:reins [%status %done 'feed restored'])))
     (expect-eq !>(&) !>((quiet-event:reins [%output '{"sessionTitle":"Fix bug"}'])))
     (expect-eq !>(&) !>((quiet-event:reins [%output '{"sessionSpend":{"usd":10,"tokens":5}}'])))
     (expect-eq !>(&) !>((quiet-event:reins [%output '{"turn":"idle"}'])))
@@ -2527,7 +2534,6 @@
     (expect-eq !>(&) !>((quiet-event:reins [%output '{"commands":[{"name":"plan"}]}'])))
     (expect-eq !>(&) !>((quiet-event:reins [%output '{"acpSession":"abc"}'])))
     (expect-eq !>(&) !>((quiet-event:reins [%output '{"claudeSession":"abc"}'])))
-    (expect-eq !>(&) !>((quiet-event:reins [%output '{"codexThread":"abc"}'])))
     (expect-eq !>(&) !>((quiet-event:reins [%output '{"note":"resumed after harness restart"}'])))
     ::  real conversation, turn ends, permissions, terminals, and warnings are not quiet
     (expect-eq !>(|) !>((quiet-event:reins [%permission-request 'r1' 'Bash' '{}'])))
@@ -2535,9 +2541,11 @@
     (expect-eq !>(|) !>((quiet-event:reins [%status %running 'turn failed: error'])))
     (expect-eq !>(|) !>((quiet-event:reins [%status %done ''])))
     (expect-eq !>(|) !>((quiet-event:reins [%status %failed 'crashed'])))
+    (expect-eq !>(|) !>((quiet-event:reins [%status %failed 'lost on harness restart'])))
     (expect-eq !>(|) !>((quiet-event:reins [%status %killed ''])))
     (expect-eq !>(|) !>((quiet-event:reins [%output '{"user":"hello"}'])))
     (expect-eq !>(|) !>((quiet-event:reins [%output '{"text":"hi"}'])))
+    (expect-eq !>(|) !>((quiet-event:reins [%output '{"models":[]}'])))
     (expect-eq !>(|) !>((quiet-event:reins [%output '{"tool":{"id":"1","name":"Bash","input":{}}}'])))
     (expect-eq !>(|) !>((quiet-event:reins [%output '{"toolResult":{"id":"1","ok":true,"text":""}}'])))
     (expect-eq !>(|) !>((quiet-event:reins [%output '{"usage":{"inputTokens":1,"outputTokens":1}}'])))
