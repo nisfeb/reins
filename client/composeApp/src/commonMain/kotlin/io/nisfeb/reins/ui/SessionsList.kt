@@ -76,6 +76,8 @@ import io.nisfeb.reins.reins.RowStatus
 import io.nisfeb.reins.reins.SidebarGrouping
 import io.nisfeb.reins.reins.StatusGroup
 import io.nisfeb.reins.reins.StatusTone
+import io.nisfeb.reins.reins.endIdleConfirmText
+import io.nisfeb.reins.reins.endableIdleSessions
 import io.nisfeb.reins.reins.rowStatus
 import io.nisfeb.reins.reins.sidebarSections
 import io.nisfeb.reins.ui.theme.LocalDesign
@@ -89,6 +91,7 @@ import io.nisfeb.reins.ui.theme.toneColor
  * with a search box. A finished row's actions (its "⋯", or a swipe on
  * Android) clear it, with five seconds to undo before [onClear], or
  * restart it ([onRestart]); "Clear finished" asks, then [onClearFinished].
+ * When [onEndIdle] is set, "End idle" asks, then ends unstarred idle sessions.
  */
 @Composable
 fun SessionsList(
@@ -97,6 +100,10 @@ fun SessionsList(
     onClear: (SessionSummary) -> Unit = {},
     onClearFinished: () -> Unit = {},
     onRestart: (SessionSummary) -> Unit = {},
+    /** End a single running session from its row menu; null hides the action. */
+    onEndSession: ((SessionSummary) -> Unit)? = null,
+    /** Bulk-end idle sessions after confirmation; null hides "End idle" actions. */
+    onEndIdle: ((List<SessionSummary>) -> Unit)? = null,
     /** A live session's last couple of output lines, for the row's subtext (desktop). */
     preview: (Sid) -> String? = { null },
     /** What a working session's turn is doing right now (P1), shown on its row; null when idle/unknown. */
@@ -141,6 +148,8 @@ fun SessionsList(
     var hidden by remember { mutableStateOf(setOf<Sid>()) }
     var undoable by remember { mutableStateOf<SessionSummary?>(null) }
     var confirm by remember { mutableStateOf(false) }
+    // idle sessions queued for bulk-end confirmation, paired with an optional scope label
+    var confirmEndIdle by remember { mutableStateOf<Pair<Set<Sid>, String?>?>(null) }
     // a live-but-unreachable session the user asked to remove, awaiting the warning
     var confirmRemove by remember { mutableStateOf<SessionSummary?>(null) }
     LaunchedEffect(undoable) {
@@ -174,6 +183,17 @@ fun SessionsList(
     var grouping by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(SidebarGrouping.Status) }
     val statusOf: (SessionSummary) -> RowStatus = { s -> rowStatus(s, waiting(s.sid), activity(s.sid), preview(s.sid), unread(s)) }
     val sections = sidebarSections(live, grouping, statusOf, starredFinished, starred)
+    val endableIdle = if (onEndIdle != null) endableIdleSessions(live, waiting = waiting, starred = starred) else emptyList()
+    val trimmedQuery = query.trim()
+    val listScope = when {
+        trimmedQuery.isNotEmpty() && group != null -> "in $group matching \"$trimmedQuery\""
+        trimmedQuery.isNotEmpty() -> "matching \"$trimmedQuery\""
+        group != null -> "in $group"
+        else -> null
+    }
+    val sectionsWithEndable = if (onEndIdle != null && grouping != SidebarGrouping.Status) {
+        sections.count { (t, ss) -> t != "Starred" && endableIdleSessions(ss, waiting = waiting, starred = starred).isNotEmpty() }
+    } else 0
     Box(Modifier.fillMaxSize()) {
       Column(Modifier.fillMaxSize()) {
         // one search box for everything: name filter and, on desktop, transcripts
@@ -200,15 +220,57 @@ fun SessionsList(
                 item { Text("No sessions yet", Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
+            if (grouping != SidebarGrouping.Status && sectionsWithEndable >= 2 && endableIdle.isNotEmpty()) {
+                item(key = "hend-all-idle") {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Spacer(Modifier.weight(1f))
+                        Text(
+                            "End all idle (${endableIdle.size})",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.clip(Radii.sm)
+                                .clickable { confirmEndIdle = endableIdle.map { it.sid }.toSet() to listScope }
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+            }
             sections.forEach { (title, ss) ->
                 val tone = if (grouping == SidebarGrouping.Status && title == StatusGroup.NeedsYou.label) StatusTone.Attention else null
-                item(key = "h$title") { SectionHeader(title, ss.size, tone = tone) }
+                val sectionEndable = when {
+                    onEndIdle == null || title == "Starred" -> emptyList()
+                    grouping == SidebarGrouping.Status && title != StatusGroup.Idle.label -> emptyList()
+                    else -> endableIdleSessions(ss, waiting = waiting, starred = starred)
+                }
+                val sectionScope = when (grouping) {
+                    SidebarGrouping.Status -> listScope
+                    SidebarGrouping.Project -> if (trimmedQuery.isNotEmpty()) "in $title matching \"$trimmedQuery\"" else "in $title"
+                    SidebarGrouping.Machine -> if (trimmedQuery.isNotEmpty()) "on $title matching \"$trimmedQuery\"" else "on $title"
+                }
+                item(key = "h$title") {
+                    SectionHeader(title, ss.size, tone = tone) {
+                        if (sectionEndable.isNotEmpty()) {
+                            Text(
+                                "End idle",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.clip(Radii.sm)
+                                    .clickable { confirmEndIdle = sectionEndable.map { it.sid }.toSet() to sectionScope }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                }
                 items(ss, key = { "l" + it.sid.key }) { s ->
                     val isStar = starred(s)
                     val isFin = statusOf(s).group == StatusGroup.Finished
                     val clearable = isFin && s.status in CLEARABLE_STATUSES
                     val canRestart = restartLabel(s.agentId, s.status) != null
-                    val hasMenu = canRestart || clearable || onToggleStar != null
+                    val canEnd = !isFin && s.status == "running" && onEndSession != null
+                    val hasMenu = canRestart || clearable || (!isFin && s.canRemove()) || canEnd || onToggleStar != null
                     SessionRow(
                         s, now, onOpen, statusOf(s), open = isOpen(s.sid), focused = focused == s.sid,
                         prominentProject = prominentProject, onOpenInNewTab = onOpenInNewTab,
@@ -221,6 +283,7 @@ fun SessionsList(
                                     onRestart = { onRestart(s) },
                                     onClear = if (clearable) ({ clear(s) }) else null,
                                     onRemove = if (!isFin && s.canRemove()) ({ confirmRemove = s }) else null,
+                                    onEnd = if (canEnd) ({ onEndSession(s) }) else null,
                                     starred = isStar,
                                     onToggleStar = onToggleStar?.let { fn -> { fn(s) } },
                                 )
@@ -296,6 +359,27 @@ fun SessionsList(
             dismissButton = { TextButton(onClick = { confirmRemove = null }) { Text("Cancel") } },
         )
     }
+    confirmEndIdle?.let { (targetSids, scope) ->
+        // Re-check against current state so a session that started working or
+        // got starred while the dialog was open is never ended.
+        val liveTargets = endableIdleSessions(sessions.filter { it.sid in targetSids }, waiting = waiting, starred = starred)
+        if (liveTargets.isEmpty()) {
+            confirmEndIdle = null
+        } else {
+            val unreadCount = liveTargets.count(unread)
+            AlertDialog(
+                onDismissRequest = { confirmEndIdle = null },
+                text = { Text(endIdleConfirmText(liveTargets.size, unreadCount, scope)) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        confirmEndIdle = null
+                        onEndIdle?.invoke(liveTargets)
+                    }) { Text(if (liveTargets.size == 1) "End" else "End all") }
+                },
+                dismissButton = { TextButton(onClick = { confirmEndIdle = null }) { Text("Cancel") } },
+            )
+        }
+    }
     if (confirm) {
         val clearable = finished.filter { it.status in CLEARABLE_STATUSES }
         val n = clearable.size
@@ -325,13 +409,14 @@ fun transcriptOnlyHits(hits: List<SessionSearchHit>, shownSids: Set<Sid>): List<
 /** The undo window before a cleared session is forgotten on the ship. */
 private const val UNDO_MS = 5_000L
 
-/** A row's "⋯": Star/Unstar, Restart (or Start again), Clear, and Remove (unreachable). */
+/** A row's "⋯": Star/Unstar, End (running), Restart (or Start again), Clear, and Remove (unreachable). */
 @Composable
 private fun RowActions(
     s: SessionSummary,
     onRestart: () -> Unit,
     onClear: (() -> Unit)?,
     onRemove: (() -> Unit)? = null,
+    onEnd: (() -> Unit)? = null,
     starred: Boolean = false,
     onToggleStar: (() -> Unit)? = null,
 ) {
@@ -346,6 +431,9 @@ private fun RowActions(
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             onToggleStar?.let { toggle ->
                 DropdownMenuItem(text = { Text(if (starred) "Unstar" else "Star") }, onClick = { open = false; toggle() })
+            }
+            onEnd?.let { e ->
+                DropdownMenuItem(text = { Text("End") }, onClick = { open = false; e() })
             }
             restartLabel(s.agentId, s.status)?.let { label ->
                 DropdownMenuItem(text = { Text(label) }, onClick = { open = false; onRestart() })

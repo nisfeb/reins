@@ -26,6 +26,10 @@ data class FleetRow(
     val activity: String? = null,
     /** The session's needs-attention reason (F3); null when none is warranted. Drives a loud marker. */
     val needsAttention: String? = null,
+    /** Whether bulk "End idle" should end this row (running, idle, unstarred, not waiting/system). */
+    val endableIdle: Boolean = false,
+    /** Whether this endable idle row has an unread reply, for the bulk-end confirmation dialog. */
+    val unread: Boolean = false,
 )
 
 /** A machine's rows for the grid: its ship and that host's sessions, in display order. */
@@ -45,6 +49,9 @@ fun SessionSummary.sessionModel(): String = toStartInfo().model.orEmpty()
  */
 fun fleetRows(
     summaries: List<SessionSummary>,
+    waiting: (Sid) -> Boolean = { false },
+    starred: (SessionSummary) -> Boolean = { it.starred },
+    unread: (SessionSummary) -> Boolean = { false },
     activity: (Sid) -> String? = { null },
 ): List<FleetGroup> {
     // working first, then newest active; a stable sort keeps input order on a full tie
@@ -55,6 +62,7 @@ fun fleetRows(
             FleetGroup(
                 host = host,
                 rows = rows.sortedWith(order).map { s ->
+                    val endable = isEndableIdle(s, waiting(s.sid), starred(s))
                     FleetRow(
                         sid = s.sid,
                         host = s.host,
@@ -71,6 +79,8 @@ fun fleetRows(
                         git = s.git?.label() ?: "",
                         activity = activity(s.sid),
                         needsAttention = s.needsAttention,
+                        endableIdle = endable,
+                        unread = endable && unread(s),
                     )
                 },
             )

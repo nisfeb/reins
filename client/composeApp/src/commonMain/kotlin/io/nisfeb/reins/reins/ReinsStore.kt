@@ -12,7 +12,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -1524,6 +1529,41 @@ class ReinsStore(
 
     fun endSession(sid: Sid, host: String) {
         launchPoke("end", sid) { feed.do_(host, endSession(sid)) }
+    }
+
+    /**
+     * End several sessions in bulk (e.g. "End idle"). Runs with bounded
+     * concurrency so one slow host does not stall the rest without flooding
+     * Eyre, reports any failures once, then refreshes the session list.
+     */
+    fun endSessions(targets: List<Pair<Sid, String>>): Job = scope.launch {
+        val unique = targets.distinctBy { it.first }
+        if (unique.isEmpty()) return@launch
+        val gate = Semaphore(4)
+        val failures = coroutineScope {
+            unique.map { (sid, host) ->
+                async {
+                    gate.withPermit {
+                        try {
+                            feed.do_(host, endSession(sid))
+                            null
+                        } catch (c: CancellationException) {
+                            throw c
+                        } catch (e: Exception) {
+                            update(sid) { it.copy(error = describe("end", e)) }
+                            sid to e
+                        }
+                    }
+                }
+            }.awaitAll().filterNotNull()
+        }
+        if (failures.isNotEmpty()) {
+            val first = failures.first().second
+            val msg = if (failures.size == 1) describe("end", first)
+            else "Couldn't end ${failures.size} of ${unique.size} sessions: ${describe("end", first)}"
+            showProblem(msg, first)
+        }
+        refreshSessions()
     }
 
     /** Stop a session's current turn and its subagents; the session stays. */

@@ -205,6 +205,8 @@ fun DesktopShell(
     onClearSession: (SessionSummary) -> Unit,
     onClearFinished: () -> Unit,
     onRestartSession: (SessionSummary) -> Unit,
+    onEndSession: ((SessionSummary) -> Unit)? = null,
+    onEndIdle: ((List<SessionSummary>) -> Unit)? = null,
     titleOf: (Sid) -> String,
     /** A session's project, shown prominent in the pane header; null when unknown. */
     projectOf: (Sid) -> String?,
@@ -378,6 +380,8 @@ fun DesktopShell(
                         onClear = onClearSession,
                         onClearFinished = onClearFinished,
                         onRestart = onRestartSession,
+                        onEndSession = onEndSession,
+                        onEndIdle = onEndIdle,
                         preview = preview,
                         activity = activity,
                         waiting = waiting,

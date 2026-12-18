@@ -964,6 +964,8 @@ private fun LoggedIn(
                 val i = sum.toStartInfo()
                 restart(sum.sid, sum.agentId, sum.host, sum.cwd, i.account, i.project, i.model, i.mode, sum.opts)
             },
+            onEndSession = { store.endSession(it.sid, it.host) },
+            onEndIdle = { targets -> store.endSessions(targets.map { it.sid to it.host }) },
             unread = readMarks::unread,
             starred = starredSessions::isStarred,
             onToggleStar = { starredSessions.toggle(it.sid, it) },
@@ -1036,15 +1038,20 @@ private fun LoggedIn(
         val live = summaries.map { sum ->
             sessions[sum.sid]?.log?.let { io.nisfeb.reins.reins.turnState(it) }?.let { sum.copy(turn = it) } ?: sum
         }
-        val groups = io.nisfeb.reins.reins.fleetRows(live) { sid ->
-            sessions[sid]?.log?.let { activityLabel(it) }
-        }
+        val groups = io.nisfeb.reins.reins.fleetRows(
+            summaries = live,
+            activity = { sid -> sessions[sid]?.log?.let { activityLabel(it) } },
+            waiting = { sid -> sessions[sid]?.pendingPermission != null },
+            starred = starredSessions::isStarred,
+            unread = readMarks::unread,
+        )
         FleetScreen(
             groups = groups,
             onOpen = { sid, host -> navigateToSession(sid, host, titleOf(sid)) },
             onStop = { sid, host -> store.interrupt(sid, host) },
             onBack = { pop() },
             onRefresh = { store.refreshSessions() },
+            onEndIdle = { rows -> store.endSessions(rows.map { it.sid to it.host }) },
             embedded = embedded,
         )
     }
@@ -1298,6 +1305,8 @@ private fun LoggedIn(
                 val i = sum.toStartInfo()
                 restart(sum.sid, sum.agentId, sum.host, sum.cwd, i.account, i.project, i.model, i.mode, sum.opts)
             },
+            onEndSession = { store.endSession(it.sid, it.host) },
+            onEndIdle = { targets -> store.endSessions(targets.map { it.sid to it.host }) },
             // generated short titles for panes and tabs; project shown prominent separately
             titleOf = { sid -> summaries.firstOrNull { it.sid == sid }?.sessionSummaryTitle() ?: titleOf(sid) },
             projectOf = { sid ->
