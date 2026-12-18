@@ -2606,8 +2606,7 @@ class ReinsStore(
             if (live && seq >= (quietBelow[sid] ?: 0L) && seq !in stamps) stamps = stamps + (seq to now)
             applyEventState(state.copy(log = log, stamps = stamps), event)
         }
-        if (event is SessionEvent.Status && event.status in FINISHED_STATUSES) {
-            pendingEnd.remove(sid)
+        if (live && event is SessionEvent.Status && (event.status == "done" || event.status == "killed")) {
             _summaries.update { list -> list.map { if (it.sid == sid && it.isLive()) it.copy(status = event.status) else it } }
         }
         // Keep /x/sessions fresh on async titles and turn completions so
