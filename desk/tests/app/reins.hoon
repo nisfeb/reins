@@ -9503,6 +9503,97 @@
   =/  mt=sess-meta:sur  (~(got by meta:(saved sav)) s-sid)
   ;<  ~  bind:m  (ex-equal !>('late label') !>(title.mt))
   (ex-equal !>(~2026.12.17..10.00.00) !>(active.mt))
+::  a full host reboot and harness restart replay leaves active untouched
+::  for an idle session, while an interrupted-turn note still bumps active
+++  test-host-reboot-keeps-active
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *  bind:m  (set-now ~2026.12.17..10.00.00)
+  ;<  *  bind:m
+    (do-poke %reins-do !>(`do:sur`[~zod %start-session s-sid ~.echo '/tmp' opts-a]))
+  ;<  *  bind:m  (set-now ~2026.12.17..10.05.00)
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid '{"text":"done"}')])
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (status-env s-sid 'running' 'turn done')])
+  ::  host reboots two hours later and replays lifecycle + resume housekeeping
+  ;<  *  bind:m  (set-now ~2026.12.17..12.00.00)
+  ;<  *  bind:m  (do-arvo /lick [%lick %soak /'reins.sock' %disconnect ~])
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (hello-live-env ~[s-sid])])
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid '{"turn":"idle"}')])
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (status-env s-sid 'running' '')])
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid '{"note":"resumed after harness restart"}')])
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid '{"acpSession":"abc"}')])
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid '{"claudeSession":"def"}')])
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid '{"codexThread":"ghi"}')])
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid '{"mode":"auto"}')])
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid '{"model":"gemini-4-neon-high"}')])
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid '{"effort":"high"}')])
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid '{"commands":[{"name":"plan"}]}')])
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid '{"sessionTitle":"Rebooted Session"}')])
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid '{"sessionSpend":{"usd":10,"tokens":5}}')])
+  ;<  sav1=vase  bind:m  get-save
+  =/  mt1=sess-meta:sur  (~(got by meta:(saved sav1)) s-sid)
+  ;<  ~  bind:m  (ex-equal !>('Rebooted Session') !>(title.mt1))
+  ;<  ~  bind:m  (ex-equal !>(~2026.12.17..10.05.00) !>(active.mt1))
+  ::  an interrupted turn note IS user-visible news and bumps active
+  ;<  *  bind:m  (set-now ~2026.12.17..12.05.00)
+  ;<  *  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid '{"note":"resumed after harness restart; the last turn was interrupted; send a message to continue"}')])
+  ;<  sav2=vase  bind:m  get-save
+  =/  mt2=sess-meta:sur  (~(got by meta:(saved sav2)) s-sid)
+  (ex-equal !>(~2026.12.17..12.05.00) !>(active.mt2))
+::  mirror unreachable, feed restored, and mirrored reboot events leave active untouched
+++  test-mirror-reconnect-keeps-active
+  %-  eval-mare
+  =/  m  (mare ,~)
+  =/  st=state-now  *state-now
+  =/  ses=session:sur  [s-sid ~nec ~.echo '/tmp' %running ~2026.12.17..10.00.00 ~ ~ 1]
+  =.  mirrored.st  (my ~[[s-sid ses]])
+  =.  meta.st      (my ~[[s-sid ['reins' '' 'auto' '' ~2026.12.17..10.05.00 'Mirrored']]])
+  =/  w=wire       /sess/~zod/0v2
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(st))
+  ;<  *  bind:m  (set-now ~2026.12.17..12.00.00)
+  ::  mirror fails and restores across a remote host reboot
+  ;<  *  bind:m  (do-arvo /sess-retry/~zod/0v2 [%behn %wake ~])
+  ;<  *  bind:m  (do-agent w [~nec %reins] %watch-ack `[leaf+"refused" ~])
+  ;<  *  bind:m  (do-arvo /sess-retry/~zod/0v2 [%behn %wake ~])
+  ;<  *  bind:m  (do-agent w [~nec %reins] %watch-ack ~)
+  ::  mirrored reboot housekeeping facts arrive from the remote host
+  ;<  *  bind:m
+    (do-agent w [~nec %reins] %fact %reins-update !>(`update:sur`[s-sid 1 [%status %orphaned 'harness disconnected']]))
+  ;<  *  bind:m
+    (do-agent w [~nec %reins] %fact %reins-update !>(`update:sur`[s-sid 2 [%status %running 're-attached']]))
+  ;<  *  bind:m
+    (do-agent w [~nec %reins] %fact %reins-update !>(`update:sur`[s-sid 3 [%output '{"turn":"idle"}']]))
+  ;<  *  bind:m
+    (do-agent w [~nec %reins] %fact %reins-update !>(`update:sur`[s-sid 4 [%output '{"note":"resumed after harness restart"}']]))
+  ;<  *  bind:m
+    (do-agent w [~nec %reins] %fact %reins-update !>(`update:sur`[s-sid 5 [%output '{"mode":"auto"}']]))
+  ;<  sav1=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(~2026.12.17..10.05.00) !>(active:(~(got by meta:(saved sav1)) s-sid)))
+  ::  real mirrored agent output still advances active
+  ;<  *  bind:m  (set-now ~2026.12.17..12.10.00)
+  ;<  *  bind:m
+    (do-agent w [~nec %reins] %fact %reins-update !>(`update:sur`[s-sid 6 [%output '{"text":"new answer"}']]))
+  ;<  sav2=vase  bind:m  get-save
+  (ex-equal !>(~2026.12.17..12.10.00) !>(active:(~(got by meta:(saved sav2)) s-sid)))
 ::  a mark for a session not here is dropped, and stale ones go with it
 ++  test-seen-drops-sessions-not-here
   %-  eval-mare

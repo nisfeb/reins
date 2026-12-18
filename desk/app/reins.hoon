@@ -2262,18 +2262,12 @@
   =?  title.m  ?&(=('' title.m) ?=(%output -.e) !helper)
     (fall (turn-title:lib content.e) title.m)
   ::  the harness's label for it (protocol 16) replaces any title but one
-  ::  given by hand (+label-of, kept by +label-into). async metadata outputs
-  ::  (sessionTitle / sessionSpend) never bump active, so background updates
-  ::  do not mark a read session unread again
-  =/  meta-only=?
-    ?&  ?=(%output -.e)
-        ?|  =('{"sessionTitle":' (end [3 16] content.e))
-            =('{"sessionSpend":' (end [3 16] content.e))
-        ==
-    ==
+  ::  given by hand (+label-of, kept by +label-into). lifecycle, reconnect,
+  ::  and metadata housekeeping (+quiet-event:lib) never bump active, so
+  ::  background updates and host reboots do not mark read sessions unread
   =/  lab  ?.(helper (label-of e) ~)
   =?  title.m  ?&(?=(^ lab) !(~(has in titled) s))  u.lab
-  ?:  meta-only  (~(put by meta) s m)
+  ?:  (quiet-event:lib e)  (~(put by meta) s m)
   (~(put by meta) s m(active now.bowl))
 ::  +spend-into: an %output carrying {sessionSpend} sets the session's
 ::  cumulative spend; any other event leaves it as it was (an older
