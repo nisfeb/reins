@@ -167,6 +167,45 @@
   ^-  ?
   ?.  ?=(%status -.e)  |
   |(=('git' detail.e) =('needs-attention' detail.e))
+::  +starts-with: whether cord txt begins with prefix pre
+::
+++  starts-with
+  |=  [pre=@t txt=@t]
+  ^-  ?
+  =(pre (end [3 (met 3 pre)] txt))
+::  +quiet-event: lifecycle, reconnect, or metadata housekeeping that must
+::  not bump sess-meta.active (which drives recency sorting and unread
+::  marks). rebooting a host replays disconnect, re-attach, turn-idle,
+::  driver startup, and resume bookkeeping for every idle session, none of
+::  which is new conversation activity.
+::
+++  quiet-event
+  |=  e=event:reins
+  ^-  ?
+  ?-    -.e
+      %permission-request  |
+  ::
+      %status
+    ::  only terminal statuses and turn-ending statuses mark real activity
+    ?!  ?|  ?=(?(%done %failed %killed) status.e)
+            &(?=(%running status.e) (starts-with 'turn ' detail.e))
+        ==
+  ::
+      %output
+    =/  c=@t  content.e
+    ?|  (starts-with '{"sessionTitle":' c)
+        (starts-with '{"sessionSpend":' c)
+        (starts-with '{"turn":' c)
+        (starts-with '{"mode":' c)
+        (starts-with '{"model":' c)
+        (starts-with '{"effort":' c)
+        (starts-with '{"commands":' c)
+        (starts-with '{"acpSession":' c)
+        (starts-with '{"claudeSession":' c)
+        (starts-with '{"codexThread":' c)
+        =('{"note":"resumed after harness restart"}' c)
+    ==
+  ==
 ::  +en-side: a hosted session's git state and needs-attention reason,
 ::  host to its watchers beside its status:
 ::  {"side":{"sid":..,"git":{..}|null,"attention":".."|null}}, null
