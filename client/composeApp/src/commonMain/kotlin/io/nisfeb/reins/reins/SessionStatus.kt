@@ -1,5 +1,7 @@
 package io.nisfeb.reins.reins
 
+import io.nisfeb.reins.ui.BACKUPS_AGENT
+
 /** Where a session sits in the sidebar, most pressing first. */
 enum class StatusGroup(val label: String) {
     NeedsYou("Needs you"), Working("Working"), Idle("Idle"), Finished("Finished"),
@@ -17,14 +19,19 @@ data class RowStatus(val group: StatusGroup, val tone: StatusTone, val message: 
 /** Live statuses that mean the machine is out of reach, not that the session ended. */
 private val OUT_OF_REACH = setOf("orphaned", "unreachable", "lost")
 
-/** System and scaffolding agents that bulk "End idle" must never stop. */
-private val SYSTEM_IDLE_EXCLUDED = PSEUDO_AGENTS + setOf("new-project", CHANGES_AGENT, "backups")
+/** System and scaffolding agents that bulk "End idle" and row End never stop. */
+private val SYSTEM_AGENTS = PSEUDO_AGENTS + setOf("new-project", CHANGES_AGENT, BACKUPS_AGENT)
+
+/** Whether [agentId] is a system or scaffolding agent rather than a user session. */
+fun isSystemSession(agentId: String): Boolean =
+    agentId in SYSTEM_AGENTS || agentId.startsWith("handoff-")
 
 /**
  * Whether [s] is an idle session that bulk "End idle" should end: running
  * (not finished, still starting, or out of reach), not a system/scaffolding
- * agent, not starred, and in [StatusGroup.Idle] (not waiting on permission,
- * not needing attention, and not working).
+ * agent, not starred, explicitly reported idle by the ship ([TurnState.Idle],
+ * since null/unknown turns are treated as still busy), and in
+ * [StatusGroup.Idle] (not waiting on permission or needing attention).
  */
 fun isEndableIdle(
     s: SessionSummary,
@@ -32,8 +39,9 @@ fun isEndableIdle(
     starred: Boolean = s.starred,
 ): Boolean {
     if (s.status != "running") return false
-    if (s.agentId in SYSTEM_IDLE_EXCLUDED || s.agentId.startsWith("handoff-")) return false
+    if (isSystemSession(s.agentId)) return false
     if (starred) return false
+    if (s.turn != TurnState.Idle) return false
     return rowStatus(s, waiting).group == StatusGroup.Idle
 }
 
@@ -46,7 +54,7 @@ fun endableIdleSessions(
 
 /**
  * Confirmation text for ending [count] idle sessions (optionally scoped, e.g.
- * "in reins" or "on ~beast"), calling out any with unread replies.
+ * "in reins" or "on ~sampel-palnet"), calling out any with unread replies.
  */
 fun endIdleConfirmText(count: Int, unreadCount: Int, scope: String? = null): String {
     val noun = "idle session${if (count == 1) "" else "s"}"
@@ -56,7 +64,7 @@ fun endIdleConfirmText(count: Int, unreadCount: Int, scope: String? = null): Str
         unreadCount == 1 -> " 1 has an unread reply."
         else -> " $unreadCount have unread replies."
     }
-    return "End $count $noun$where?$unreadNote Their transcripts stay in Finished and can be restarted."
+    return "End $count $noun$where?$unreadNote Their transcripts stay in Finished."
 }
 
 /**
@@ -136,6 +144,6 @@ fun agentMark(agentId: String): String = when {
     agentId.startsWith("antigravity") -> "AG"
     agentId.startsWith("gemini") -> "Ge"
     agentId == "shell" -> ">_"
-    agentId.startsWith("handoff-") || agentId in setOf("drain-scan", "reclaim", "update-harness", "harness-config", "changes", "backups") -> "··"
+    isSystemSession(agentId) && agentId != "new-project" -> "··"
     else -> agentId.take(2).replaceFirstChar { it.uppercase() }
 }

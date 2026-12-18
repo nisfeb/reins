@@ -1035,9 +1035,7 @@ private fun LoggedIn(
     fun FleetContent(embedded: Boolean) {
         androidx.compose.runtime.LaunchedEffect(Unit) { store.refreshSessions() }
         // what this client saw live is newer than the ship's list (as Devices/Workspace do)
-        val live = summaries.map { sum ->
-            sessions[sum.sid]?.log?.let { io.nisfeb.reins.reins.turnState(it) }?.let { sum.copy(turn = it) } ?: sum
-        }
+        val live = io.nisfeb.reins.reins.withLiveTurns(summaries, sessions)
         val groups = io.nisfeb.reins.reins.fleetRows(
             summaries = live,
             activity = { sid -> sessions[sid]?.log?.let { activityLabel(it) } },

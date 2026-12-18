@@ -31,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -93,7 +95,7 @@ fun FleetScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.clip(Radii.sm)
-                                    .clickable { confirmEndIdle = allIdle.map { it.sid }.toSet() to null }
+                                    .clickable(role = Role.Button) { confirmEndIdle = allIdle.map { it.sid }.toSet() to null }
                                     .padding(horizontal = 8.dp, vertical = 4.dp),
                             )
                         }
@@ -129,7 +131,7 @@ fun FleetScreen(
                     actions = {
                         if (allIdle.isNotEmpty()) {
                             TextButton(onClick = { confirmEndIdle = allIdle.map { it.sid }.toSet() to null }) {
-                                Text("End idle (${allIdle.size})")
+                                Text("End all idle (${allIdle.size})")
                             }
                         }
                         TextButton(onClick = onRefresh) { Text("Refresh") }
@@ -138,24 +140,28 @@ fun FleetScreen(
             },
         ) { padding -> body(padding) }
     }
-    confirmEndIdle?.let { (targetSids, scope) ->
-        val liveTargets = allIdle.filter { it.sid in targetSids }
-        if (liveTargets.isEmpty()) {
-            confirmEndIdle = null
-        } else {
-            val unreadCount = liveTargets.count { it.unread }
-            AlertDialog(
-                onDismissRequest = { confirmEndIdle = null },
-                text = { Text(endIdleConfirmText(liveTargets.size, unreadCount, scope)) },
-                confirmButton = {
-                    TextButton(onClick = {
-                        confirmEndIdle = null
-                        onEndIdle?.invoke(liveTargets)
-                    }) { Text(if (liveTargets.size == 1) "End" else "End all") }
-                },
-                dismissButton = { TextButton(onClick = { confirmEndIdle = null }) { Text("Cancel") } },
-            )
-        }
+    val pendingEndIdle = confirmEndIdle
+    val liveEndIdleTargets = if (pendingEndIdle != null) {
+        val (targetSids, _) = pendingEndIdle
+        allIdle.filter { it.sid in targetSids }
+    } else emptyList()
+    LaunchedEffect(pendingEndIdle, liveEndIdleTargets.isEmpty()) {
+        if (pendingEndIdle != null && liveEndIdleTargets.isEmpty()) confirmEndIdle = null
+    }
+    if (pendingEndIdle != null && liveEndIdleTargets.isNotEmpty()) {
+        val (_, scope) = pendingEndIdle
+        val unreadCount = liveEndIdleTargets.count { it.unread }
+        AlertDialog(
+            onDismissRequest = { confirmEndIdle = null },
+            text = { Text(endIdleConfirmText(liveEndIdleTargets.size, unreadCount, scope)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmEndIdle = null
+                    onEndIdle?.invoke(liveEndIdleTargets)
+                }) { Text(if (liveEndIdleTargets.size == 1) "End" else "End all") }
+            },
+            dismissButton = { TextButton(onClick = { confirmEndIdle = null }) { Text("Cancel") } },
+        )
     }
 }
 
@@ -171,7 +177,7 @@ private fun MachineHeader(g: FleetGroup, onEndIdle: (() -> Unit)? = null) {
                     "End idle",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.clip(Radii.sm).clickable(onClick = onEndIdle)
+                    modifier = Modifier.clip(Radii.sm).clickable(role = Role.Button, onClick = onEndIdle)
                         .semantics { contentDescription = "End idle on ${shortShip(g.host)}" }
                         .padding(horizontal = 8.dp, vertical = 4.dp),
                 )

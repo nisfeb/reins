@@ -480,6 +480,16 @@ class ReinsStore(
     private var refreshJob: Job? = null
     private var refreshAgain = false
 
+    // Sessions whose end-session poke was acked, awaiting the harness's
+    // terminal status so rows drop out of Idle right away without bouncing back
+    // on an immediate refresh before the harness finishes shutting down.
+    private val pendingEnd = java.util.concurrent.ConcurrentHashMap<Sid, Long>()
+
+    private fun markEnding(sid: Sid) {
+        pendingEnd[sid] = clock()
+        _summaries.update { list -> list.map { if (it.sid == sid && it.isLive()) it.copy(status = "killed") else it } }
+    }
+
     /** Load the ship's list and follow its running sessions, for notifications. */
     fun refreshSessions() {
         scope.launch {
@@ -492,6 +502,7 @@ class ReinsStore(
                     refreshAgain = false
                     val startGen = summaryMutationGen.get()
                     runCatching { feed.sessions() }.onSuccess { all ->
+                        val now = clock()
                         // a pseudo-agent's short looks (the Changes panel) are no one's sessions
                         val list = all.filterNot { it.agentId in HIDDEN_AGENTS }.map { s ->
                             val starOverlay = latestStar[s.sid]
@@ -503,16 +514,28 @@ class ReinsStore(
                             }
                             if (s.seen != null) knownSeen.merge(s.sid, s.seen, ::maxOf)
                             val seen = knownSeen[s.sid]?.let { maxOf(it, s.seen ?: Long.MIN_VALUE) } ?: s.seen
-                            if (starred != s.starred || seen != s.seen) s.copy(starred = starred, seen = seen) else s
+                            val endAt = pendingEnd[s.sid]
+                            val status = when {
+                                endAt == null -> s.status
+                                !s.isLive() || now - endAt >= PENDING_END_GRACE_MS -> {
+                                    pendingEnd.remove(s.sid, endAt)
+                                    s.status
+                                }
+                                else -> "killed"
+                            }
+                            if (starred != s.starred || seen != s.seen || status != s.status) {
+                                s.copy(starred = starred, seen = seen, status = status)
+                            } else s
                         }
+                        val listedSids = list.map { it.sid }.toSet()
+                        pendingEnd.keys.retainAll(listedSids)
                         _summaries.value = list
                         // F3: a session raising its hand since the last list notifies once
                         val (raised, seen) = needsAttentionNotices(needsAttentionSeen, list, focused.value, notifyPrefs)
                         needsAttentionSeen = seen
                         raised.forEach { _notices.tryEmit(it) }
                         // a feed the ship refused stays unasked while it is listed, for a while
-                        val now = clock()
-                        feedRefused.keys.retainAll(list.map { it.sid }.toSet())
+                        feedRefused.keys.retainAll(listedSids)
                         feedRefused.values.removeAll { now - it >= FEED_REFUSED_RETRY_MS }
                         toFollow(list, collectJobs.filterValues { it.isActive }.keys + feedRefused.keys).forEach { followLive(it) }
                     }
@@ -1528,13 +1551,17 @@ class ReinsStore(
     }
 
     fun endSession(sid: Sid, host: String) {
-        launchPoke("end", sid) { feed.do_(host, endSession(sid)) }
+        launchPoke("end", sid) {
+            feed.do_(host, endSession(sid))
+            markEnding(sid)
+        }
     }
 
     /**
      * End several sessions in bulk (e.g. "End idle"). Runs with bounded
      * concurrency so one slow host does not stall the rest without flooding
-     * Eyre, reports any failures once, then refreshes the session list.
+     * Eyre, marks acked targets finished optimistically, reports any failures
+     * once, then refreshes the session list.
      */
     fun endSessions(targets: List<Pair<Sid, String>>): Job = scope.launch {
         val unique = targets.distinctBy { it.first }
@@ -1546,6 +1573,7 @@ class ReinsStore(
                     gate.withPermit {
                         try {
                             feed.do_(host, endSession(sid))
+                            markEnding(sid)
                             null
                         } catch (c: CancellationException) {
                             throw c
@@ -2578,6 +2606,10 @@ class ReinsStore(
             if (live && seq >= (quietBelow[sid] ?: 0L) && seq !in stamps) stamps = stamps + (seq to now)
             applyEventState(state.copy(log = log, stamps = stamps), event)
         }
+        if (event is SessionEvent.Status && event.status in FINISHED_STATUSES) {
+            pendingEnd.remove(sid)
+            _summaries.update { list -> list.map { if (it.sid == sid && it.isLive()) it.copy(status = event.status) else it } }
+        }
         // Keep /x/sessions fresh on async titles and turn completions so
         // read marks pick up the ship's exact active time right away.
         val out = (event as? SessionEvent.Output)?.content
@@ -2693,6 +2725,9 @@ private fun pinnedOf(
 
 /** Image turns kept per session for thumbnails; older ones show as "[N images]". */
 const val MAX_SENT_TURNS = 50
+
+/** How long an acked end-session poke keeps a session shown as killed across immediate refreshes. */
+const val PENDING_END_GRACE_MS = 10_000L
 
 /**
  * Where a turn sent from here stands: awaiting its ack, acked (or found in
