@@ -230,27 +230,45 @@ class BulkEndIdleTest {
     }
 
     @Test
-    fun storeLiveTerminalStatusUpdatesSummariesInPlace() = runTest {
+    fun storeLiveTerminalStatusUpdatesSummariesInPlaceAndSurvivesStaleRefresh() = runTest {
         val updates = MutableSharedFlow<SessionUpdate>()
-        val sid = Sid("~zod", "a")
+        val sidA = Sid("~zod", "a")
+        val sidB = Sid("~zod", "b")
+        val sidC = Sid("~zod", "c")
         val feed = object : SessionFeed {
             override suspend fun openSession(sid: Sid): Flow<SessionUpdate> = updates
             override suspend fun sessionLog(sid: Sid, from: Long): List<LogEntry> = emptyList()
             override suspend fun admin(action: String, ship: String) {}
             override suspend fun devices(): List<Device> = emptyList()
-            override suspend fun sessions(): List<SessionSummary> = listOf(s("a", host = "~fus"))
+            override suspend fun sessions(): List<SessionSummary> =
+                listOf(s("a", host = "~fus"), s("b", host = "~fus"), s("c", host = "~fus"))
             override suspend fun do_(host: String, command: JsonObject) {}
         }
         val dispatcher = coroutineContext[ContinuationInterceptor] as CoroutineDispatcher
-        val store = ReinsStore(feed, dispatcher, "~zod")
+        val store = ReinsStore(feed, dispatcher, "~zod", clock = { 1_000L })
         try {
             store.refreshSessions()
             runCurrent()
-            assertEquals("running", store.summaries.value.single().status)
-            // s("a") starts with events = 3, so followLive subscribes from seq 3
-            updates.emit(SessionUpdate(sid, 3, SessionEvent.Status("killed", "")))
+            assertEquals("running", store.summaries.value.first { it.sid == sidA }.status)
+            assertEquals("running", store.summaries.value.first { it.sid == sidB }.status)
+            assertEquals("running", store.summaries.value.first { it.sid == sidC }.status)
+
+            // Ending "a" + receiving live killed + an immediate stale refresh still returning "running" keeps "a" killed
+            store.endSession(sidA, "~fus")
             runCurrent()
-            assertEquals("killed", store.summaries.value.single().status)
+            updates.emit(SessionUpdate(sidA, 3, SessionEvent.Status("killed", "")))
+            runCurrent()
+            store.refreshSessions()
+            runCurrent()
+            assertEquals("killed", store.summaries.value.first { it.sid == sidA }.status)
+
+            // Live "failed" does not overwrite summary in place (desk +revived can restore it); live "done" does
+            updates.emit(SessionUpdate(sidB, 3, SessionEvent.Status("failed", "transient")))
+            runCurrent()
+            assertEquals("running", store.summaries.value.first { it.sid == sidB }.status)
+            updates.emit(SessionUpdate(sidC, 3, SessionEvent.Status("done", "")))
+            runCurrent()
+            assertEquals("done", store.summaries.value.first { it.sid == sidC }.status)
         } finally {
             store.dispose()
         }
@@ -401,12 +419,14 @@ class BulkEndIdleTest {
     }
 
     @Test
-    fun devicesScreenWiresWaitingSessionToExcludeFromEndIdle() = runDesktopComposeUiTest(width = 420, height = 800) {
-        val ended = mutableListOf<String>()
+    fun devicesScreenTracksReactiveWaitingSessionState() = runDesktopComposeUiTest(width = 420, height = 800) {
+        val ended = mutableListOf<List<String>>()
         val rows = listOf(
             s("wait", active = now),
             s("idle", active = now - 10),
         )
+        // Drive waiting from a Compose state delegate without changing `rows`
+        var waitingKey by mutableStateOf<String?>(null)
         setContent {
             DevicesScreen(
                 ourPatp = "~zod",
@@ -419,15 +439,23 @@ class BulkEndIdleTest {
                 onNewSession = {},
                 onOpenTasks = {},
                 sessions = rows,
-                waitingSession = { it.sid.key == "wait" },
-                onEndIdle = { targets -> ended.addAll(targets.map { it.sid.key }) },
+                waitingSession = { it.sid.key == waitingKey },
+                onEndIdle = { targets -> ended.add(targets.map { it.sid.key }) },
                 showSessionsTab = true,
             )
         }
+        // Initially neither is waiting -> both are endable idle
+        onNodeWithText("End idle").performClick()
+        onNodeWithText("End 2 idle sessions?", substring = true).assertIsDisplayed()
+        onNodeWithText("Cancel").performClick()
+
+        // Flip waiting state without changing `rows` -> "wait" must drop out of End idle right away
+        waitingKey = "wait"
+        waitForIdle()
         onNodeWithText("End idle").performClick()
         onNodeWithText("End 1 idle session?", substring = true).assertIsDisplayed()
         onNodeWithText("End").performClick()
-        assertEquals(listOf("idle"), ended)
+        assertEquals(listOf(listOf("idle")), ended)
     }
 
     @Test

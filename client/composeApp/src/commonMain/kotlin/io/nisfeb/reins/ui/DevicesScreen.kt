@@ -383,9 +383,9 @@ fun DevicesScreen(
             }
             if (tab == 0) {
                 HandsFreeSessionPicker()
-                val waitingSids = remember(sessions, waitingSession) {
-                    sessions.filter(waitingSession).map { it.sid }.toSet()
-                }
+                // Computed directly (no remember) so reactive Compose state reads
+                // inside waitingSession are tracked on every recomposition.
+                val waitingSids = sessions.filter(waitingSession).map { it.sid }.toSet()
                 SessionsList(
                     sessions, onOpenSession, onClearSession, onClearFinished, onRestartSession,
                     onEndSession = onEndSession, onEndIdle = onEndIdle,
