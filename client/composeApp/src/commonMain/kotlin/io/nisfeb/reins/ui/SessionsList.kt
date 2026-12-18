@@ -55,6 +55,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.rememberUpdatedState
 import io.nisfeb.reins.reins.CLEARABLE_STATUSES
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import kotlinx.coroutines.delay
@@ -76,8 +77,11 @@ import io.nisfeb.reins.reins.RowStatus
 import io.nisfeb.reins.reins.SidebarGrouping
 import io.nisfeb.reins.reins.StatusGroup
 import io.nisfeb.reins.reins.StatusTone
+import io.nisfeb.reins.reins.TurnState
 import io.nisfeb.reins.reins.endIdleConfirmText
 import io.nisfeb.reins.reins.endableIdleSessions
+import io.nisfeb.reins.reins.isEndableIdle
+import io.nisfeb.reins.reins.isSystemSession
 import io.nisfeb.reins.reins.rowStatus
 import io.nisfeb.reins.reins.sidebarSections
 import io.nisfeb.reins.ui.theme.LocalDesign
@@ -150,6 +154,8 @@ fun SessionsList(
     var confirm by remember { mutableStateOf(false) }
     // idle sessions queued for bulk-end confirmation, paired with an optional scope label
     var confirmEndIdle by remember { mutableStateOf<Pair<Set<Sid>, String?>?>(null) }
+    // a running row that is working, starred, Needs you, or unknown-turn, awaiting End confirmation
+    var confirmEndRow by remember { mutableStateOf<SessionSummary?>(null) }
     // a live-but-unreachable session the user asked to remove, awaiting the warning
     var confirmRemove by remember { mutableStateOf<SessionSummary?>(null) }
     LaunchedEffect(undoable) {
@@ -232,7 +238,7 @@ fun SessionsList(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.clip(Radii.sm)
-                                .clickable { confirmEndIdle = endableIdle.map { it.sid }.toSet() to listScope }
+                                .clickable(role = Role.Button) { confirmEndIdle = endableIdle.map { it.sid }.toSet() to listScope }
                                 .padding(horizontal = 8.dp, vertical = 4.dp),
                         )
                     }
@@ -253,12 +259,14 @@ fun SessionsList(
                 item(key = "h$title") {
                     SectionHeader(title, ss.size, tone = tone) {
                         if (sectionEndable.isNotEmpty()) {
+                            val cd = sectionScope?.let { "End idle $it" } ?: "End idle"
                             Text(
                                 "End idle",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.clip(Radii.sm)
-                                    .clickable { confirmEndIdle = sectionEndable.map { it.sid }.toSet() to sectionScope }
+                                    .clickable(role = Role.Button) { confirmEndIdle = sectionEndable.map { it.sid }.toSet() to sectionScope }
+                                    .semantics { contentDescription = cd }
                                     .padding(horizontal = 8.dp, vertical = 4.dp),
                             )
                         }
@@ -269,7 +277,7 @@ fun SessionsList(
                     val isFin = statusOf(s).group == StatusGroup.Finished
                     val clearable = isFin && s.status in CLEARABLE_STATUSES
                     val canRestart = restartLabel(s.agentId, s.status) != null
-                    val canEnd = !isFin && s.status == "running" && onEndSession != null
+                    val canEnd = !isFin && s.status == "running" && !isSystemSession(s.agentId) && onEndSession != null
                     val hasMenu = canRestart || clearable || (!isFin && s.canRemove()) || canEnd || onToggleStar != null
                     SessionRow(
                         s, now, onOpen, statusOf(s), open = isOpen(s.sid), focused = focused == s.sid,
@@ -283,7 +291,10 @@ fun SessionsList(
                                     onRestart = { onRestart(s) },
                                     onClear = if (clearable) ({ clear(s) }) else null,
                                     onRemove = if (!isFin && s.canRemove()) ({ confirmRemove = s }) else null,
-                                    onEnd = if (canEnd) ({ onEndSession(s) }) else null,
+                                    onEnd = if (canEnd) ({
+                                        if (isEndableIdle(s, waiting(s.sid), isStar)) onEndSession(s)
+                                        else confirmEndRow = s
+                                    }) else null,
                                     starred = isStar,
                                     onToggleStar = onToggleStar?.let { fn -> { fn(s) } },
                                 )
@@ -359,26 +370,51 @@ fun SessionsList(
             dismissButton = { TextButton(onClick = { confirmRemove = null }) { Text("Cancel") } },
         )
     }
-    confirmEndIdle?.let { (targetSids, scope) ->
-        // Re-check against current state so a session that started working or
-        // got starred while the dialog was open is never ended.
-        val liveTargets = endableIdleSessions(sessions.filter { it.sid in targetSids }, waiting = waiting, starred = starred)
-        if (liveTargets.isEmpty()) {
-            confirmEndIdle = null
-        } else {
-            val unreadCount = liveTargets.count(unread)
-            AlertDialog(
-                onDismissRequest = { confirmEndIdle = null },
-                text = { Text(endIdleConfirmText(liveTargets.size, unreadCount, scope)) },
-                confirmButton = {
-                    TextButton(onClick = {
-                        confirmEndIdle = null
-                        onEndIdle?.invoke(liveTargets)
-                    }) { Text(if (liveTargets.size == 1) "End" else "End all") }
-                },
-                dismissButton = { TextButton(onClick = { confirmEndIdle = null }) { Text("Cancel") } },
-            )
+    // Re-check against current state so a session that started working or
+    // got starred while the dialog was open is never ended.
+    val pendingEndIdle = confirmEndIdle
+    val liveEndIdleTargets = if (pendingEndIdle != null) {
+        val (targetSids, _) = pendingEndIdle
+        endableIdleSessions(sessions.filter { it.sid in targetSids }, waiting = waiting, starred = starred)
+    } else emptyList()
+    LaunchedEffect(pendingEndIdle, liveEndIdleTargets.isEmpty()) {
+        if (pendingEndIdle != null && liveEndIdleTargets.isEmpty()) confirmEndIdle = null
+    }
+    if (pendingEndIdle != null && liveEndIdleTargets.isNotEmpty()) {
+        val (_, scope) = pendingEndIdle
+        val unreadCount = liveEndIdleTargets.count(unread)
+        AlertDialog(
+            onDismissRequest = { confirmEndIdle = null },
+            text = { Text(endIdleConfirmText(liveEndIdleTargets.size, unreadCount, scope)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmEndIdle = null
+                    onEndIdle?.invoke(liveEndIdleTargets)
+                }) { Text(if (liveEndIdleTargets.size == 1) "End" else "End all") }
+            },
+            dismissButton = { TextButton(onClick = { confirmEndIdle = null }) { Text("Cancel") } },
+        )
+    }
+    confirmEndRow?.let { s ->
+        val st = statusOf(s)
+        val why = when {
+            st.group == StatusGroup.NeedsYou -> "It is waiting for your attention."
+            st.group == StatusGroup.Working -> "It is currently working."
+            s.turn != TurnState.Idle -> "Its turn state is unknown and it may still be working."
+            starred(s) -> "It is starred."
+            else -> "It is still active."
         }
+        AlertDialog(
+            onDismissRequest = { confirmEndRow = null },
+            text = { Text("End ${s.displayTitle()}? $why Its transcript stays in Finished.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmEndRow = null
+                    onEndSession?.invoke(s)
+                }) { Text("End") }
+            },
+            dismissButton = { TextButton(onClick = { confirmEndRow = null }) { Text("Cancel") } },
+        )
     }
     if (confirm) {
         val clearable = finished.filter { it.status in CLEARABLE_STATUSES }

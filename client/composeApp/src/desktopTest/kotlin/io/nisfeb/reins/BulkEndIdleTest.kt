@@ -14,8 +14,10 @@ import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import io.nisfeb.reins.reins.Device
 import io.nisfeb.reins.reins.LogEntry
+import io.nisfeb.reins.reins.PENDING_END_GRACE_MS
 import io.nisfeb.reins.reins.PokeRefused
 import io.nisfeb.reins.reins.ReinsStore
+import io.nisfeb.reins.reins.SessionEvent
 import io.nisfeb.reins.reins.SessionFeed
 import io.nisfeb.reins.reins.SessionSummary
 import io.nisfeb.reins.reins.SessionUpdate
@@ -25,11 +27,14 @@ import io.nisfeb.reins.reins.endIdleConfirmText
 import io.nisfeb.reins.reins.endableIdleSessions
 import io.nisfeb.reins.reins.fleetRows
 import io.nisfeb.reins.reins.isEndableIdle
+import io.nisfeb.reins.reins.isSystemSession
+import io.nisfeb.reins.ui.DevicesScreen
 import io.nisfeb.reins.ui.FleetScreen
 import io.nisfeb.reins.ui.SessionsList
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -80,68 +85,84 @@ class BulkEndIdleTest {
     )
 
     @Test
-    fun endableIdleFiltersWorkingStarredNeedsYouOutOfReachStartingAndSystemAgents() {
+    fun endableIdleFiltersWorkingUnknownNullStarredNeedsYouOutOfReachStartingAndSystemAgents() {
         val waitingSid = Sid("~zod", "wait")
         val localStarSid = Sid("~zod", "lstar")
         val all = listOf(
             s("idle-a", turn = TurnState.Idle),
-            s("idle-null", turn = null),
-            s("idle-shell", agent = "shell", turn = null),
+            s("idle-shell", agent = "shell", turn = TurnState.Idle),
+            // null and Unknown turns are treated as busy (silent long-running turn or older harness)
+            s("turn-null", turn = null),
+            s("turn-unknown", turn = TurnState.Unknown),
+            s("shell-null", agent = "shell", turn = null),
             s("working", turn = TurnState.Working),
             s("wait", turn = TurnState.Idle),
             s("attention", needsAttention = "turn failed"),
             s("starred", starred = true),
             s("lstar", starred = false),
-            s("starting", status = "starting", turn = null),
+            s("starting", status = "starting", turn = TurnState.Idle),
             s("orphaned", status = "orphaned"),
             s("unreachable", status = "unreachable"),
             s("lost", status = "lost"),
             s("done", status = "done"),
             s("failed", status = "failed"),
             s("killed", status = "killed"),
-            s("upd", agent = "update-harness", turn = null),
-            s("newp", agent = "new-project", turn = null),
-            s("handoff", agent = "handoff-export", turn = null),
-            s("drain", agent = "drain-scan", turn = null),
-            s("reclaim", agent = "reclaim", turn = null),
-            s("cfg", agent = "harness-config", turn = null),
-            s("chg", agent = "changes", turn = null),
-            s("bak", agent = "backups", turn = null),
+            s("upd", agent = "update-harness", turn = TurnState.Idle),
+            s("newp", agent = "new-project", turn = TurnState.Idle),
+            s("handoff", agent = "handoff-export", turn = TurnState.Idle),
+            s("drain", agent = "drain-scan", turn = TurnState.Idle),
+            s("reclaim", agent = "reclaim", turn = TurnState.Idle),
+            s("cfg", agent = "harness-config", turn = TurnState.Idle),
+            s("chg", agent = "changes", turn = TurnState.Idle),
+            s("bak", agent = "backups", turn = TurnState.Idle),
         )
         val picked = endableIdleSessions(
             all,
             waiting = { it == waitingSid },
             starred = { it.starred || it.sid == localStarSid },
         )
-        assertEquals(listOf("idle-a", "idle-null", "idle-shell"), picked.map { it.sid.key })
+        assertEquals(listOf("idle-a", "idle-shell"), picked.map { it.sid.key })
         assertTrue(isEndableIdle(s("ok"), waiting = false))
+        assertFalse(isEndableIdle(s("ok", turn = null), waiting = false))
+        assertFalse(isEndableIdle(s("ok", turn = TurnState.Unknown), waiting = false))
         assertFalse(isEndableIdle(s("ok"), waiting = true))
         assertFalse(isEndableIdle(s("ok"), waiting = false, starred = true))
+        assertTrue(isSystemSession("update-harness"))
+        assertTrue(isSystemSession("new-project"))
+        assertTrue(isSystemSession("backups"))
+        assertFalse(isSystemSession("claude-code"))
     }
 
     @Test
     fun confirmTextFormatsCountsUnreadAndScope() {
         assertEquals(
-            "End 1 idle session? Their transcripts stay in Finished and can be restarted.",
+            "End 1 idle session? Their transcripts stay in Finished.",
             endIdleConfirmText(1, 0),
         )
         assertEquals(
-            "End 4 idle sessions? 1 has an unread reply. Their transcripts stay in Finished and can be restarted.",
+            "End 4 idle sessions? 1 has an unread reply. Their transcripts stay in Finished.",
             endIdleConfirmText(4, 1),
         )
         assertEquals(
-            "End 5 idle sessions in reins? 2 have unread replies. Their transcripts stay in Finished and can be restarted.",
+            "End 5 idle sessions in reins? 2 have unread replies. Their transcripts stay in Finished.",
             endIdleConfirmText(5, 2, "in reins"),
         )
         assertEquals(
-            "End 2 idle sessions on ~dux? Their transcripts stay in Finished and can be restarted.",
+            "End 2 idle sessions on ~dux? Their transcripts stay in Finished.",
             endIdleConfirmText(2, 0, "on ~dux"),
         )
     }
 
     @Test
-    fun storeEndSessionsEndsAllUniqueTargetsAndToleratesPartialFailures() = runTest {
+    fun storeEndSessionsMarksAckedKilledOptimisticallyAcrossImmediateRefreshAndToleratesPartialFailures() = runTest {
         val ended = mutableListOf<Pair<String, String>>()
+        var nowMs = 1_000L
+        var serverRows = listOf(
+            s("a", host = "~fus"),
+            s("b", host = "~bus"),
+            s("bad1", host = "~dux"),
+            s("bad2", host = "~dux"),
+        )
         var refreshes = 0
         val feed = object : SessionFeed {
             override suspend fun openSession(sid: Sid): Flow<SessionUpdate> = emptyFlow()
@@ -150,7 +171,7 @@ class BulkEndIdleTest {
             override suspend fun devices(): List<Device> = emptyList()
             override suspend fun sessions(): List<SessionSummary> {
                 refreshes++
-                return emptyList()
+                return serverRows
             }
             override suspend fun do_(host: String, command: JsonObject) {
                 val action = (command["action"] as? JsonPrimitive)?.content
@@ -161,15 +182,20 @@ class BulkEndIdleTest {
             }
         }
         val dispatcher = coroutineContext[ContinuationInterceptor] as CoroutineDispatcher
-        val store = ReinsStore(feed, dispatcher, "~zod")
+        val store = ReinsStore(feed, dispatcher, "~zod", clock = { nowMs })
         try {
+            store.refreshSessions()
+            runCurrent()
+            assertEquals(1, refreshes)
+
             // Empty list does nothing
             store.endSessions(emptyList())
             runCurrent()
-            assertEquals(0, refreshes)
+            assertEquals(1, refreshes)
             assertNull(store.problem.value)
 
-            // Deduplicates duplicate sids, ends valid targets even when others fail, reports once, refreshes
+            // Deduplicates duplicate sids, ends valid targets even when others fail, reports once,
+            // and keeps acked targets shown as killed even while the ship still reports running.
             val job = store.endSessions(
                 listOf(
                     Sid("~zod", "a") to "~fus",
@@ -183,10 +209,48 @@ class BulkEndIdleTest {
             job.join()
             assertEquals(setOf("~fus" to "a", "~bus" to "b"), ended.toSet())
             assertEquals(2, ended.size)
-            assertEquals(1, refreshes)
+            assertEquals(2, refreshes)
+            val byKey = store.summaries.value.associateBy { it.sid.key }
+            assertEquals("killed", byKey["a"]?.status)
+            assertEquals("killed", byKey["b"]?.status)
+            assertEquals("running", byKey["bad1"]?.status)
+            assertEquals("running", byKey["bad2"]?.status)
             val prob = store.problem.value
             assertNotNull(prob)
             assertTrue(prob.contains("2 of 4"), "unexpected problem: $prob")
+
+            // After the pending-end grace window elapses, a refresh falls back to the ship's true status.
+            nowMs += PENDING_END_GRACE_MS + 1
+            store.refreshSessions()
+            runCurrent()
+            assertEquals("running", store.summaries.value.first { it.sid.key == "a" }.status)
+        } finally {
+            store.dispose()
+        }
+    }
+
+    @Test
+    fun storeLiveTerminalStatusUpdatesSummariesInPlace() = runTest {
+        val updates = MutableSharedFlow<SessionUpdate>()
+        val sid = Sid("~zod", "a")
+        val feed = object : SessionFeed {
+            override suspend fun openSession(sid: Sid): Flow<SessionUpdate> = updates
+            override suspend fun sessionLog(sid: Sid, from: Long): List<LogEntry> = emptyList()
+            override suspend fun admin(action: String, ship: String) {}
+            override suspend fun devices(): List<Device> = emptyList()
+            override suspend fun sessions(): List<SessionSummary> = listOf(s("a", host = "~fus"))
+            override suspend fun do_(host: String, command: JsonObject) {}
+        }
+        val dispatcher = coroutineContext[ContinuationInterceptor] as CoroutineDispatcher
+        val store = ReinsStore(feed, dispatcher, "~zod")
+        try {
+            store.refreshSessions()
+            runCurrent()
+            assertEquals("running", store.summaries.value.single().status)
+            // s("a") starts with events = 3, so followLive subscribes from seq 3
+            updates.emit(SessionUpdate(sid, 3, SessionEvent.Status("killed", "")))
+            runCurrent()
+            assertEquals("killed", store.summaries.value.single().status)
         } finally {
             store.dispose()
         }
@@ -200,9 +264,10 @@ class BulkEndIdleTest {
             s("idle2", active = now - 10),
             s("star", starred = true, active = now - 20),
             s("work", turn = TurnState.Working, active = now - 30),
+            s("unk", turn = TurnState.Unknown, active = now - 35),
             s("attn", needsAttention = "check PR", active = now - 40),
             s("orph", status = "orphaned", active = now - 50),
-            s("upd", agent = "update-harness", turn = null, active = now - 60),
+            s("upd", agent = "update-harness", turn = TurnState.Idle, active = now - 60),
         )
         setContent {
             SessionsList(
@@ -228,8 +293,10 @@ class BulkEndIdleTest {
     fun sessionsListHidesEndIdleWhenOnlyNonEndableRowsSitInIdle() = runComposeUiTest {
         val rows = listOf(
             s("orph", status = "orphaned"),
-            s("upd", agent = "update-harness", turn = null),
-            s("start", status = "starting", turn = null),
+            s("upd", agent = "update-harness", turn = TurnState.Idle),
+            s("start", status = "starting", turn = TurnState.Idle),
+            s("unk", turn = TurnState.Unknown),
+            s("nullturn", turn = null),
         )
         setContent {
             SessionsList(sessions = rows, onOpen = {}, onEndIdle = {}, clock = { now })
@@ -259,7 +326,7 @@ class BulkEndIdleTest {
         assertEquals(2, onAllNodesWithText("End idle").fetchSemanticsNodes().size)
 
         // End idle on first project (personal/reins)
-        onAllNodesWithText("End idle")[0].performClick()
+        onNodeWithContentDescription("End idle in personal/reins").performClick()
         onNodeWithText("End 2 idle sessions in personal/reins?", substring = true).assertIsDisplayed()
         onNodeWithText("End all").performClick()
         assertEquals(listOf(listOf("r1", "r2")), ended)
@@ -295,19 +362,72 @@ class BulkEndIdleTest {
     }
 
     @Test
-    fun sessionsListRowMenuOffersEndWhenWired() = runComposeUiTest {
+    fun sessionsListRowMenuEndsIdleDirectlyConfirmsActiveAndExcludesSystemAgents() = runComposeUiTest {
         val ended = mutableListOf<String>()
+        val rows = listOf(
+            s("work", turn = TurnState.Working, active = now),
+            s("idle", turn = TurnState.Idle, active = now - 10),
+            s("upd", agent = "update-harness", turn = TurnState.Idle, active = now - 20),
+        )
         setContent {
             SessionsList(
-                sessions = listOf(s("r1")),
+                sessions = rows,
                 onOpen = {},
                 onEndSession = { ended.add(it.sid.key) },
                 clock = { now },
             )
         }
+        // Only "work" and "idle" get an actions menu; the system agent ("upd") does not
+        assertEquals(2, onAllNodesWithContentDescription("Session actions").fetchSemanticsNodes().size)
+
+        // Working row (first in Status grouping): End asks confirmation first
         onAllNodesWithContentDescription("Session actions")[0].performClick()
         onNodeWithText("End").performClick()
-        assertEquals(listOf("r1"), ended)
+        assertEquals(emptyList(), ended)
+        onNodeWithText("It is currently working.", substring = true).assertIsDisplayed()
+        onNodeWithText("Cancel").performClick()
+        assertEquals(emptyList(), ended)
+
+        // Confirm ending the working row
+        onAllNodesWithContentDescription("Session actions")[0].performClick()
+        onNodeWithText("End").performClick()
+        onNodeWithText("End").performClick()
+        assertEquals(listOf("work"), ended)
+
+        // Unstarred idle row (second): End runs immediately without extra prompt
+        onAllNodesWithContentDescription("Session actions")[1].performClick()
+        onNodeWithText("End").performClick()
+        assertEquals(listOf("work", "idle"), ended)
+    }
+
+    @Test
+    fun devicesScreenWiresWaitingSessionToExcludeFromEndIdle() = runDesktopComposeUiTest(width = 420, height = 800) {
+        val ended = mutableListOf<String>()
+        val rows = listOf(
+            s("wait", active = now),
+            s("idle", active = now - 10),
+        )
+        setContent {
+            DevicesScreen(
+                ourPatp = "~zod",
+                devices = emptyList(),
+                localAgents = null,
+                onRefresh = {},
+                onBack = {},
+                onAddDevice = {},
+                onSelectDevice = {},
+                onNewSession = {},
+                onOpenTasks = {},
+                sessions = rows,
+                waitingSession = { it.sid.key == "wait" },
+                onEndIdle = { targets -> ended.addAll(targets.map { it.sid.key }) },
+                showSessionsTab = true,
+            )
+        }
+        onNodeWithText("End idle").performClick()
+        onNodeWithText("End 1 idle session?", substring = true).assertIsDisplayed()
+        onNodeWithText("End").performClick()
+        assertEquals(listOf("idle"), ended)
     }
 
     @Test
@@ -338,8 +458,8 @@ class BulkEndIdleTest {
                 onEndIdle = { rows -> ended.add(rows.map { it.sid.key }) },
             )
         }
-        // Global top-bar End idle (2)
-        onNodeWithText("End idle (2)").performClick()
+        // Global top-bar End all idle (2)
+        onNodeWithText("End all idle (2)").performClick()
         onNodeWithText("End 2 idle sessions? 1 has an unread reply.", substring = true).assertIsDisplayed()
         onNodeWithText("End all").performClick()
         assertEquals(listOf("f1", "d1"), ended.single())
@@ -355,6 +475,37 @@ class BulkEndIdleTest {
         onNodeWithText("End 1 idle session on ~fus? 1 has an unread reply.", substring = true).assertIsDisplayed()
         onNodeWithText("End").performClick()
         assertEquals(listOf("f1"), ended.last())
+    }
+
+    @Test
+    fun fleetScreenRechecksIdleStateWhileConfirmDialogIsOpen() = runDesktopComposeUiTest(width = 700, height = 800) {
+        val ended = mutableListOf<String>()
+        var summaries by mutableStateOf(
+            listOf(
+                s("f1", host = "~fus", active = now),
+                s("d1", host = "~dux", active = now - 10),
+            )
+        )
+        setContent {
+            FleetScreen(
+                groups = fleetRows(summaries),
+                onOpen = { _, _ -> },
+                onStop = { _, _ -> },
+                onBack = {},
+                onEndIdle = { rows -> ended.addAll(rows.map { it.sid.key }) },
+            )
+        }
+        onNodeWithText("End all idle (2)").performClick()
+        onNodeWithText("End 2 idle sessions?", substring = true).assertIsDisplayed()
+        // f1 becomes working before the user confirms
+        summaries = listOf(
+            s("f1", host = "~fus", turn = TurnState.Working, active = now),
+            s("d1", host = "~dux", active = now - 10),
+        )
+        waitForIdle()
+        onNodeWithText("End 1 idle session?", substring = true).assertIsDisplayed()
+        onNodeWithText("End").performClick()
+        assertEquals(listOf("d1"), ended)
     }
 
     @Test

@@ -185,6 +185,8 @@ fun DevicesScreen(
     onMuteWatchdog: ((ship: String, check: String?, minutes: Int?) -> Unit)? = null,
     /** Unmute a host or check. */
     onUnmuteWatchdog: ((ship: String, check: String?) -> Unit)? = null,
+    /** Whether to show the phone Sessions|Machines tabs (desktop defaults to machines only). */
+    showSessionsTab: Boolean = !isDesktopWorkspace,
 ) {
     var newShip by remember { mutableStateOf("") }
     var tab by remember { mutableStateOf(0) }
@@ -365,7 +367,7 @@ fun DevicesScreen(
             }
             // The desktop workspace shows the session list in its side pane, so this
             // screen is purely the machines panel; the phone keeps its Sessions|Devices tabs.
-            if (isDesktopWorkspace) {
+            if (!showSessionsTab) {
                 MachinesPanel(
                     ourPatp = ourPatp, devices = devices, localAgents = localAgents,
                     newShip = newShip, onNewShip = { newShip = it }, onAddDevice = { onAddDevice(it); newShip = "" },
@@ -381,10 +383,13 @@ fun DevicesScreen(
             }
             if (tab == 0) {
                 HandsFreeSessionPicker()
+                val waitingSids = remember(sessions, waitingSession) {
+                    sessions.filter(waitingSession).map { it.sid }.toSet()
+                }
                 SessionsList(
                     sessions, onOpenSession, onClearSession, onClearFinished, onRestartSession,
                     onEndSession = onEndSession, onEndIdle = onEndIdle,
-                    waiting = { sid -> sessions.firstOrNull { it.sid == sid }?.let(waitingSession) == true },
+                    waiting = { it in waitingSids },
                     unread = unread, starred = starred, onToggleStar = onToggleStar,
                 )
                 return@Column
