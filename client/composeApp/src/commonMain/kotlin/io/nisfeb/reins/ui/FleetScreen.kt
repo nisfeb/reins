@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -30,16 +31,23 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.nisfeb.reins.reins.FleetGroup
 import io.nisfeb.reins.reins.FleetRow
 import io.nisfeb.reins.reins.Sid
+import io.nisfeb.reins.reins.endIdleConfirmText
 import io.nisfeb.reins.reins.modelLabel
 import io.nisfeb.reins.reins.shortShip
 
@@ -58,9 +66,14 @@ fun FleetScreen(
     onStop: (Sid, String) -> Unit,
     onBack: () -> Unit,
     onRefresh: () -> Unit = {},
+    /** Bulk-end idle sessions (per machine or across the fleet) after confirmation; null hides the actions. */
+    onEndIdle: ((List<FleetRow>) -> Unit)? = null,
     /** Rendered inside the Settings nav: drop the Scaffold + top bar, show just the body. */
     embedded: Boolean = false,
 ) {
+    val allIdle = if (onEndIdle != null) groups.flatMap { g -> g.rows.filter { it.endableIdle } } else emptyList()
+    val machinesWithIdle = if (onEndIdle != null) groups.count { g -> g.rows.any { it.endableIdle } } else 0
+    var confirmEndIdle by remember { mutableStateOf<Pair<Set<Sid>, String?>?>(null) }
     val body: @Composable (PaddingValues) -> Unit = { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             if (groups.isEmpty()) {
@@ -68,8 +81,34 @@ fun FleetScreen(
                     style = MaterialTheme.typography.bodyMedium)
             } else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (embedded && machinesWithIdle >= 2 && allIdle.isNotEmpty()) {
+                    item(key = "hend-all-idle") {
+                        Row(
+                            Modifier.fillMaxWidth().padding(top = 6.dp, end = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Spacer(Modifier.weight(1f))
+                            Text(
+                                "End all idle (${allIdle.size})",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.clip(Radii.sm)
+                                    .clickable { confirmEndIdle = allIdle.map { it.sid }.toSet() to null }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                }
                 for (g in groups) {
-                    stickyHeader(key = "h-" + g.host) { MachineHeader(g) }
+                    val machineIdle = if (onEndIdle != null) g.rows.filter { it.endableIdle } else emptyList()
+                    stickyHeader(key = "h-" + g.host) {
+                        MachineHeader(
+                            g,
+                            onEndIdle = if (machineIdle.isNotEmpty()) {
+                                { confirmEndIdle = machineIdle.map { it.sid }.toSet() to "on ${shortShip(g.host)}" }
+                            } else null,
+                        )
+                    }
                     items(g.rows, key = { it.sid.key }) { row ->
                         FleetRowView(row, onOpen = { onOpen(row.sid, row.host) },
                             onStop = { onStop(row.sid, row.host) })
@@ -78,26 +117,65 @@ fun FleetScreen(
             }
         }
     }
-    if (embedded) { body(PaddingValues(0.dp)); return }
-    Scaffold(
-        topBar = {
-            @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
-            ReinsTopBar(
-                title = { Text("Fleet") },
-                navigationIcon = { BackIcon(onBack) },
-                actions = { TextButton(onClick = onRefresh) { Text("Refresh") } },
+    if (embedded) {
+        body(PaddingValues(0.dp))
+    } else {
+        Scaffold(
+            topBar = {
+                @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+                ReinsTopBar(
+                    title = { Text("Fleet") },
+                    navigationIcon = { BackIcon(onBack) },
+                    actions = {
+                        if (allIdle.isNotEmpty()) {
+                            TextButton(onClick = { confirmEndIdle = allIdle.map { it.sid }.toSet() to null }) {
+                                Text("End idle (${allIdle.size})")
+                            }
+                        }
+                        TextButton(onClick = onRefresh) { Text("Refresh") }
+                    },
+                )
+            },
+        ) { padding -> body(padding) }
+    }
+    confirmEndIdle?.let { (targetSids, scope) ->
+        val liveTargets = allIdle.filter { it.sid in targetSids }
+        if (liveTargets.isEmpty()) {
+            confirmEndIdle = null
+        } else {
+            val unreadCount = liveTargets.count { it.unread }
+            AlertDialog(
+                onDismissRequest = { confirmEndIdle = null },
+                text = { Text(endIdleConfirmText(liveTargets.size, unreadCount, scope)) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        confirmEndIdle = null
+                        onEndIdle?.invoke(liveTargets)
+                    }) { Text(if (liveTargets.size == 1) "End" else "End all") }
+                },
+                dismissButton = { TextButton(onClick = { confirmEndIdle = null }) { Text("Cancel") } },
             )
-        },
-    ) { padding -> body(padding) }
+        }
+    }
 }
 
 /** A sticky header for one machine, as a sidebar group's: its short ship, its count, and how many work. */
 @Composable
-private fun MachineHeader(g: FleetGroup) {
+private fun MachineHeader(g: FleetGroup, onEndIdle: (() -> Unit)? = null) {
     val working = g.rows.count { it.working }
     Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)) {
         SectionHeader(shortShip(g.host), g.rows.size, Modifier.padding(start = 0.dp)) {
             if (working > 0) TonePill("$working working", StatusTone.Working)
+            if (onEndIdle != null) {
+                Text(
+                    "End idle",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.clip(Radii.sm).clickable(onClick = onEndIdle)
+                        .semantics { contentDescription = "End idle on ${shortShip(g.host)}" }
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
         }
     }
 }

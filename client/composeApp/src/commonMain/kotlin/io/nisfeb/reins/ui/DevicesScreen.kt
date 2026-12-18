@@ -116,6 +116,8 @@ fun DevicesScreen(
     onClearSession: (SessionSummary) -> Unit = {},
     onClearFinished: () -> Unit = {},
     onRestartSession: (SessionSummary) -> Unit = {},
+    onEndSession: ((SessionSummary) -> Unit)? = null,
+    onEndIdle: ((List<SessionSummary>) -> Unit)? = null,
     /** Whether an idle session has a result you have not seen. */
     unread: (SessionSummary) -> Boolean = { false },
     /** Whether a session is starred/bookmarked, and callback to toggle it. */
@@ -379,8 +381,12 @@ fun DevicesScreen(
             }
             if (tab == 0) {
                 HandsFreeSessionPicker()
-                SessionsList(sessions, onOpenSession, onClearSession, onClearFinished, onRestartSession,
-                    unread = unread, starred = starred, onToggleStar = onToggleStar)
+                SessionsList(
+                    sessions, onOpenSession, onClearSession, onClearFinished, onRestartSession,
+                    onEndSession = onEndSession, onEndIdle = onEndIdle,
+                    waiting = { sid -> sessions.firstOrNull { it.sid == sid }?.let(waitingSession) == true },
+                    unread = unread, starred = starred, onToggleStar = onToggleStar,
+                )
                 return@Column
             }
             MachinesPanel(

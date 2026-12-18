@@ -17,6 +17,48 @@ data class RowStatus(val group: StatusGroup, val tone: StatusTone, val message: 
 /** Live statuses that mean the machine is out of reach, not that the session ended. */
 private val OUT_OF_REACH = setOf("orphaned", "unreachable", "lost")
 
+/** System and scaffolding agents that bulk "End idle" must never stop. */
+private val SYSTEM_IDLE_EXCLUDED = PSEUDO_AGENTS + setOf("new-project", CHANGES_AGENT, "backups")
+
+/**
+ * Whether [s] is an idle session that bulk "End idle" should end: running
+ * (not finished, still starting, or out of reach), not a system/scaffolding
+ * agent, not starred, and in [StatusGroup.Idle] (not waiting on permission,
+ * not needing attention, and not working).
+ */
+fun isEndableIdle(
+    s: SessionSummary,
+    waiting: Boolean,
+    starred: Boolean = s.starred,
+): Boolean {
+    if (s.status != "running") return false
+    if (s.agentId in SYSTEM_IDLE_EXCLUDED || s.agentId.startsWith("handoff-")) return false
+    if (starred) return false
+    return rowStatus(s, waiting).group == StatusGroup.Idle
+}
+
+/** The subset of [sessions] that bulk "End idle" should end, keeping input order. */
+fun endableIdleSessions(
+    sessions: List<SessionSummary>,
+    waiting: (Sid) -> Boolean = { false },
+    starred: (SessionSummary) -> Boolean = { it.starred },
+): List<SessionSummary> = sessions.filter { isEndableIdle(it, waiting(it.sid), starred(it)) }
+
+/**
+ * Confirmation text for ending [count] idle sessions (optionally scoped, e.g.
+ * "in reins" or "on ~beast"), calling out any with unread replies.
+ */
+fun endIdleConfirmText(count: Int, unreadCount: Int, scope: String? = null): String {
+    val noun = "idle session${if (count == 1) "" else "s"}"
+    val where = scope?.takeIf { it.isNotBlank() }?.let { " $it" }.orEmpty()
+    val unreadNote = when {
+        unreadCount <= 0 -> ""
+        unreadCount == 1 -> " 1 has an unread reply."
+        else -> " $unreadCount have unread replies."
+    }
+    return "End $count $noun$where?$unreadNote Their transcripts stay in Finished and can be restarted."
+}
+
 /**
  * The status of [s]. [waiting] is a pending permission or question; the ship's
  * needs-attention reason says why when it gives one. A working session says
