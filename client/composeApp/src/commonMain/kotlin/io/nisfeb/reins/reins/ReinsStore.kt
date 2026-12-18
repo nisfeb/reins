@@ -483,10 +483,11 @@ class ReinsStore(
     // Sessions whose end-session poke was acked, awaiting the harness's
     // terminal status so rows drop out of Idle right away without bouncing back
     // on an immediate refresh before the harness finishes shutting down.
-    private val pendingEnd = java.util.concurrent.ConcurrentHashMap<Sid, Long>()
+    // Maps sid to (ackedAtMs, displayStatus), updated if live "done" arrives.
+    private val pendingEnd = java.util.concurrent.ConcurrentHashMap<Sid, Pair<Long, String>>()
 
     private fun markEnding(sid: Sid) {
-        pendingEnd[sid] = clock()
+        pendingEnd[sid] = clock() to "killed"
         _summaries.update { list -> list.map { if (it.sid == sid && it.isLive()) it.copy(status = "killed") else it } }
     }
 
@@ -514,14 +515,14 @@ class ReinsStore(
                             }
                             if (s.seen != null) knownSeen.merge(s.sid, s.seen, ::maxOf)
                             val seen = knownSeen[s.sid]?.let { maxOf(it, s.seen ?: Long.MIN_VALUE) } ?: s.seen
-                            val endAt = pendingEnd[s.sid]
+                            val endEntry = pendingEnd[s.sid]
                             val status = when {
-                                endAt == null -> s.status
-                                !s.isLive() || now - endAt >= PENDING_END_GRACE_MS -> {
-                                    pendingEnd.remove(s.sid, endAt)
+                                endEntry == null -> s.status
+                                !s.isLive() || now - endEntry.first >= PENDING_END_GRACE_MS -> {
+                                    pendingEnd.remove(s.sid, endEntry)
                                     s.status
                                 }
-                                else -> "killed"
+                                else -> endEntry.second
                             }
                             if (starred != s.starred || seen != s.seen || status != s.status) {
                                 s.copy(starred = starred, seen = seen, status = status)
@@ -2607,7 +2608,10 @@ class ReinsStore(
             applyEventState(state.copy(log = log, stamps = stamps), event)
         }
         if (live && event is SessionEvent.Status && (event.status == "done" || event.status == "killed")) {
-            _summaries.update { list -> list.map { if (it.sid == sid && it.isLive()) it.copy(status = event.status) else it } }
+            pendingEnd.computeIfPresent(sid) { _, cur -> cur.first to event.status }
+            _summaries.update { list ->
+                list.map { if (it.sid == sid && (it.isLive() || pendingEnd.containsKey(sid))) it.copy(status = event.status) else it }
+            }
         }
         // Keep /x/sessions fresh on async titles and turn completions so
         // read marks pick up the ship's exact active time right away.

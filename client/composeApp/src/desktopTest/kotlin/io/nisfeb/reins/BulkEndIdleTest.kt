@@ -253,14 +253,16 @@ class BulkEndIdleTest {
             assertEquals("running", store.summaries.value.first { it.sid == sidB }.status)
             assertEquals("running", store.summaries.value.first { it.sid == sidC }.status)
 
-            // Ending "a" + receiving live killed + an immediate stale refresh still returning "running" keeps "a" killed
+            // Ending "a" + receiving live done + an immediate stale refresh still returning "running" keeps "a" done
             store.endSession(sidA, "~fus")
             runCurrent()
-            updates.emit(SessionUpdate(sidA, 3, SessionEvent.Status("killed", "")))
+            assertEquals("killed", store.summaries.value.first { it.sid == sidA }.status)
+            updates.emit(SessionUpdate(sidA, 3, SessionEvent.Status("done", "")))
             runCurrent()
+            assertEquals("done", store.summaries.value.first { it.sid == sidA }.status)
             store.refreshSessions()
             runCurrent()
-            assertEquals("killed", store.summaries.value.first { it.sid == sidA }.status)
+            assertEquals("done", store.summaries.value.first { it.sid == sidA }.status)
 
             // Live "failed" does not overwrite summary in place (desk +revived can restore it); live "done" does
             updates.emit(SessionUpdate(sidB, 3, SessionEvent.Status("failed", "transient")))
@@ -269,6 +271,32 @@ class BulkEndIdleTest {
             updates.emit(SessionUpdate(sidC, 3, SessionEvent.Status("done", "")))
             runCurrent()
             assertEquals("done", store.summaries.value.first { it.sid == sidC }.status)
+        } finally {
+            store.dispose()
+        }
+    }
+
+    @Test
+    fun storeReplayedHistoryTerminalStatusDoesNotOverwriteSummaryInPlace() = runTest {
+        val sid = Sid("~zod", "h1")
+        val feed = object : SessionFeed {
+            override suspend fun openSession(sid: Sid): Flow<SessionUpdate> = emptyFlow()
+            override suspend fun sessionLog(sid: Sid, from: Long): List<LogEntry> =
+                if (from == 0L) listOf(LogEntry(0L, SessionEvent.Status("killed", ""))) else emptyList()
+            override suspend fun admin(action: String, ship: String) {}
+            override suspend fun devices(): List<Device> = emptyList()
+            override suspend fun sessions(): List<SessionSummary> = listOf(s("h1", host = "~fus"))
+            override suspend fun do_(host: String, command: JsonObject) {}
+        }
+        val dispatcher = coroutineContext[ContinuationInterceptor] as CoroutineDispatcher
+        val store = ReinsStore(feed, dispatcher, "~zod")
+        try {
+            store.refreshSessions()
+            runCurrent()
+            store.openExisting(sid)
+            runCurrent()
+            // Replayed history (live = false) updates session state, not the summary list
+            assertEquals("running", store.summaries.value.single().status)
         } finally {
             store.dispose()
         }
