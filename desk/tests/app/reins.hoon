@@ -9534,8 +9534,6 @@
   ;<  *  bind:m
     (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid '{"claudeSession":"def"}')])
   ;<  *  bind:m
-    (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid '{"codexThread":"ghi"}')])
-  ;<  *  bind:m
     (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid '{"mode":"auto"}')])
   ;<  *  bind:m
     (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid '{"model":"gemini-4-neon-high"}')])
@@ -9548,7 +9546,12 @@
   ;<  *  bind:m
     (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid '{"sessionSpend":{"usd":10,"tokens":5}}')])
   ;<  sav1=vase  bind:m  get-save
-  =/  mt1=sess-meta:sur  (~(got by meta:(saved sav1)) s-sid)
+  =/  st1  (saved sav1)
+  =/  mt1=sess-meta:sur  (~(got by meta.st1) s-sid)
+  =/  ses1=session:sur   (~(got by hosted.st1) s-sid)
+  ::  2 pre-reboot events + 13 reboot housekeeping events = 15 logged entries
+  ;<  ~  bind:m  (ex-equal !>(15) !>(next-seq.ses1))
+  ;<  ~  bind:m  (ex-equal !>(`sess-status:sur`%running) !>(status.ses1))
   ;<  ~  bind:m  (ex-equal !>('Rebooted Session') !>(title.mt1))
   ;<  ~  bind:m  (ex-equal !>(~2026.12.17..10.05.00) !>(active.mt1))
   ::  an interrupted turn note IS user-visible news and bumps active
@@ -9573,6 +9576,8 @@
   ::  mirror fails and restores across a remote host reboot
   ;<  *  bind:m  (do-arvo /sess-retry/~zod/0v2 [%behn %wake ~])
   ;<  *  bind:m  (do-agent w [~nec %reins] %watch-ack `[leaf+"refused" ~])
+  ;<  sav0=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(`sess-status:sur`%unreachable) !>(status:(~(got by mirrored:(saved sav0)) s-sid)))
   ;<  *  bind:m  (do-arvo /sess-retry/~zod/0v2 [%behn %wake ~])
   ;<  *  bind:m  (do-agent w [~nec %reins] %watch-ack ~)
   ::  mirrored reboot housekeeping facts arrive from the remote host
@@ -9587,7 +9592,12 @@
   ;<  *  bind:m
     (do-agent w [~nec %reins] %fact %reins-update !>(`update:sur`[s-sid 5 [%output '{"mode":"auto"}']]))
   ;<  sav1=vase  bind:m  get-save
-  ;<  ~  bind:m  (ex-equal !>(~2026.12.17..10.05.00) !>(active:(~(got by meta:(saved sav1)) s-sid)))
+  =/  st1  (saved sav1)
+  =/  ses1=session:sur  (~(got by mirrored.st1) s-sid)
+  ::  1 initial + unreachable + feed restored + 5 mirrored facts = 8 entries
+  ;<  ~  bind:m  (ex-equal !>(8) !>(next-seq.ses1))
+  ;<  ~  bind:m  (ex-equal !>(`sess-status:sur`%running) !>(status.ses1))
+  ;<  ~  bind:m  (ex-equal !>(~2026.12.17..10.05.00) !>(active:(~(got by meta.st1) s-sid)))
   ::  real mirrored agent output still advances active
   ;<  *  bind:m  (set-now ~2026.12.17..12.10.00)
   ;<  *  bind:m

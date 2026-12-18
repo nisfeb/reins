@@ -63,6 +63,8 @@ const RESUMABLE = 'claude-code';
 const KEPT_AGENTS = new Set([RESUMABLE, ANTIGRAVITY_AGENT, 'hermes']);
 // the conversation a kept session resumes
 const conversation = (k: Kept | undefined) => k?.claudeSession ?? k?.acpSession;
+// desk/lib/reins.hoon +quiet-event matches this exact string so idle resumes
+// do not bump active; keep both in sync if the wording changes.
 const RESUMED_NOTE = 'resumed after harness restart';
 const INTERRUPTED_NOTE = '; the last turn was interrupted; send a message to continue';
 // resumes that may begin without the session reporting in before it is dropped
@@ -455,7 +457,7 @@ export class Harness {
         this.kept.remove(key);
         continue;
       }
-      const { preamble: _p, env: _e, carried: _c, goal: keptGoal, ...opts } = k.opts;
+      const { preamble: _p, env: _e, carried: _c, goal: keptGoal, note: _n, ...opts } = k.opts;
       const note = RESUMED_NOTE + (k.inFlight ? INTERRUPTED_NOTE : '');
       this.kept.update(key, kk => { kk.inFlight = false; });
       const session = new DeferredSession(this.connected.then(async () => {

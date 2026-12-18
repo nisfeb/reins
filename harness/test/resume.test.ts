@@ -131,6 +131,23 @@ test('on start, kept sessions come back under the same sid, resumed, with a note
   await harness.stop(); await ship.close();
 });
 
+test('a resumed session strips one-shot handoff note and emits the exact quiet resumed note when idle', async () => {
+  const file = join(stateDir(), 'sessions.json');
+  writeFileSync(file, JSON.stringify({ sessions: [
+    { sid, agentId: 'claude-code', cwd: '/w/p',
+      opts: { account: 'work', permissionMode: 'plan', note: 'handed off from ~lodnyd' },
+      claudeSession: 'cs-4', inFlight: false },
+  ] }));
+  const { d, started } = claudeLike();
+  const { ship, harness } = await harnessWith(d, file);
+  await sleep(100);
+  assert.equal(started.length, 1);
+  assert.deepEqual(started[0].opts, { account: 'work', permissionMode: 'plan', resume: 'cs-4' });
+  const outs = events(ship).filter(e => e.type === 'output' && e.sid.key === '0v9').map(e => JSON.parse(e.content));
+  assert.deepEqual(outs.filter(o => o.note).map(o => o.note), ['resumed after harness restart']);
+  await harness.stop(); await ship.close();
+});
+
 test('a resumed fleet session keeps its claim: no stale release, no claim again, no reset', async () => {
   const s = stub();
   const cfg = { ...loadConfig('/nonexistent'), fleet: { bin: s.bin, sets: { 'personal/reins': 'reins' } } };
