@@ -47,6 +47,10 @@ interface VoiceDesk {
     fun cwd(sid: Sid): String
     /** The user heard this session's output up to [events] entries aloud. */
     fun markRead(sid: Sid, events: Long) {}
+    /** Unsent text currently in [sid]'s composer, or "" when none. */
+    fun draft(sid: Sid): String = ""
+    /** Clear [sid]'s unsent composer text once hands-free has sent it. */
+    fun clearDraft(sid: Sid) {}
 }
 
 /** The voice settings hands-free reads, and the pace it changes. */
@@ -180,6 +184,14 @@ class VoiceLoop(
     /** A conversation, a list reading or an announcement is under way. */
     val running: StateFlow<Boolean> = _running
 
+    private val _drafting = MutableStateFlow(false)
+    /** True while listening for the next message in [at] (not a permission, confirmation or list pick). */
+    val drafting: StateFlow<Boolean> = _drafting
+
+    private val _draftCleared = MutableStateFlow<Map<Sid, Long>>(emptyMap())
+    /** Incremented for a session each time hands-free sends and clears its composer draft. */
+    val draftCleared: StateFlow<Map<Sid, Long>> = _draftCleared
+
     private var job: Job? = null
     private var watcher: Job? = null
     private var lastNoticed: Sid? = null
@@ -267,6 +279,7 @@ class VoiceLoop(
         job = null
         _running.value = false
         _doing.value = VoiceDoing.Idle
+        _drafting.value = false
         _heard.value = ""
         speech.stop()
         if (dictation.state.value.active) dictation.cancel()
@@ -288,6 +301,7 @@ class VoiceLoop(
                     job = null
                     _running.value = false
                     _doing.value = VoiceDoing.Idle
+                    _drafting.value = false
                     _heard.value = ""
                 }
             }
@@ -295,6 +309,11 @@ class VoiceLoop(
         job = me
         _running.value = true
         me.start()
+    }
+
+    private fun consumeDraft(sid: Sid) {
+        desk.clearDraft(sid)
+        _draftCleared.value = _draftCleared.value + (sid to ((_draftCleared.value[sid] ?: 0L) + 1L))
     }
 
     // -- the conversation
@@ -366,7 +385,12 @@ class VoiceLoop(
                 if (!follow(sid, lastSeq(state(sid)?.log.orEmpty()), asked)) return
                 continue
             }
-            val heard = next ?: listen() ?: return
+            val heard = next ?: try {
+                _drafting.value = true
+                listen()
+            } finally {
+                _drafting.value = false
+            } ?: return
             next = null
             when (voiceCommand(heard)) {
                 VoiceCommand.Again -> { readAgain(sid); continue }
@@ -377,9 +401,12 @@ class VoiceLoop(
                 VoiceCommand.Stop -> { say("Okay."); return }
                 else -> {}
             }
+            val draft = desk.draft(sid)
             // "review this", "have Neon review PR 12", "stop the review": a
-            // control turn, sent at once, and the whole review followed aloud
-            val review = reviewVoiceTurn(heard)
+            // control turn, sent at once, and the whole review followed aloud.
+            // Only when the composer is empty; a typed draft is a prefix for
+            // the spoken message.
+            val review = if (draft.isBlank()) reviewVoiceTurn(heard) else null
             if (review != null) {
                 val sum = summary(sid)
                 if (sum != null && (reviewerFor(sum.agentId) == null || sum.isGeneral())) {
@@ -388,6 +415,7 @@ class VoiceLoop(
                 }
                 val mark = lastSeq(state(sid)?.log.orEmpty())
                 HeadsetLog.add("hands-free: ${review.removePrefix("/")}")
+                if (draft.isNotEmpty()) consumeDraft(sid)
                 desk.send(sid, review)
                 speech.cue(Cue.Sent)
                 if (!follow(sid, mark, asked, review = true)) return
@@ -397,19 +425,21 @@ class VoiceLoop(
             // glasses goes with the words, sent at once
             val looked = lookVoiceTurn(heard)
             if (looked != null) {
-                if (!look(sid, looked, asked)) return
+                if (!look(sid, looked, asked, draft)) return
                 continue
             }
-            val text = if (prefs.confirmBeforeSend) {
+            val spokenText = if (prefs.confirmBeforeSend) {
                 when (val c = confirm(heard)) {
                     is Confirmed.Send -> c.text
                     Confirmed.Cancelled -> { say("Cancelled."); continue }
                     Confirmed.Silence -> { say("Not sent."); return }
                 }
             } else heard
+            val text = appendDictation(draft, spokenText)
             val mark = lastSeq(state(sid)?.log.orEmpty())
             HeadsetLog.add("hands-free: sending")
             spoken[sid] = text
+            if (draft.isNotEmpty()) consumeDraft(sid)
             desk.send(sid, text)
             speech.cue(Cue.Sent)
             if (!follow(sid, mark, asked)) return
@@ -418,7 +448,7 @@ class VoiceLoop(
 
     // a picture from the glasses, sent with [text]; false when the
     // conversation should end there
-    private suspend fun look(sid: Sid, text: String, asked: MutableSet<String>): Boolean {
+    private suspend fun look(sid: Sid, text: String, asked: MutableSet<String>, draft: String = ""): Boolean {
         val cam = glasses?.takeIf { it.available }
         if (cam == null) { say("There's no glasses camera here."); return true }
         say("Looking.")
@@ -428,9 +458,11 @@ class VoiceLoop(
             say("No picture: ${e.message ?: "the glasses didn't answer"}.")
             return true
         }
+        val combined = appendDictation(draft, text)
         val mark = lastSeq(state(sid)?.log.orEmpty())
-        spoken[sid] = text
-        desk.send(sid, text, listOf(image))
+        spoken[sid] = combined
+        if (draft.isNotEmpty()) consumeDraft(sid)
+        desk.send(sid, combined, listOf(image))
         speech.cue(Cue.Sent)
         return follow(sid, mark, asked)
     }

@@ -1151,9 +1151,18 @@ fun SessionScreen(
             val outbox = remember(turnSends) { turnSends.filter { it.state == io.nisfeb.reins.reins.SendState.Offline } }
             if (queued.isNotEmpty() || outbox.isNotEmpty()) QueueChips(queued, onEditQueued, onDeleteQueued, onMoveQueued, onSendQueuedNow, today,
                 outbox, onEditOffline, onDeleteOffline)
+            val loopDraftClear = loop?.let { l -> l.draftCleared.collectAsState().value[sid] ?: 0L } ?: 0L
+            val loopHeard = loop?.let { l ->
+                val at by l.at.collectAsState()
+                val drafting by l.drafting.collectAsState()
+                val heard by l.heard.collectAsState()
+                if (at == sid && drafting) heard else null
+            }
             Composer(
                 // hands-free: the microphone is the loop's, as the headset's button is
                 onMic = loop?.let { l -> { l.tap() } },
+                draftClear = loopDraftClear,
+                loopHeard = loopHeard,
                 history = history,
                 ask = ask,
                 commands = slashItems(
@@ -1227,6 +1236,10 @@ private fun Composer(
     onDraftChange: (String) -> Unit = {},
     /** Hands-free: the microphone button taps the conversation instead of dictating into the draft. */
     onMic: (() -> Unit)? = null,
+    /** Incremented when hands-free sends and clears this session's draft. */
+    draftClear: Long = 0L,
+    /** Live partial words from hands-free while listening for this session's next message, or null. */
+    loopHeard: String? = null,
 ) {
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -1301,11 +1314,14 @@ private fun Composer(
     val voice = LocalVoiceSettings.current
     val dictState = dictation?.state?.collectAsState()?.value ?: DictationState.Idle
     var dictating by remember(draftKey) { mutableStateOf<DictationDraft?>(null) }
+    var pendingDictation by remember(draftKey) { mutableStateOf<DictationDraft?>(null) }
+    var dictationRun by remember(draftKey) { mutableStateOf(0) }
     var holdingMic by remember(draftKey) { mutableStateOf(false) }
     var dictated by remember(draftKey) { mutableStateOf(false) }   // the draft holds dictated words
     var dictError by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(dictState) {
         if (!dictState.active) { dictating = null; holdingMic = false }
+        if (dictState is DictationState.Error) pendingDictation = null
         dictError = (dictState as? DictationState.Error)?.text
         if (dictError == null) return@LaunchedEffect
         kotlinx.coroutines.delay(6_000)
@@ -1316,15 +1332,24 @@ private fun Composer(
     }
     fun endDictation() {
         holdingMic = false
-        if (dictating == null) return
+        if (dictating == null && pendingDictation == null) return
+        dictationRun++
         dictating = null
+        pendingDictation = null
         dictation?.cancel()
     }
+    // Hands-free preview/clear coordination: keep the typed base while hands-free
+    // previews spoken words after it, and drop the field once hands-free sends.
+    var seenClear by remember(draftKey) { mutableStateOf(draftClear) }
+    var loopPreviewBase by remember(draftKey) { mutableStateOf<TextFieldValue?>(null) }
     // a change by hand: beside the dictated words it carries on, into them it ends
     fun typed(v: TextFieldValue) {
         if (v.text != field.text) {
+            loopPreviewBase = null
             onTyped()
-            if (dictState.active) dictating?.let { d -> d.edited(v.text)?.also { dictating = it } ?: endDictation() }
+            if (dictState.active) dictating?.let { d ->
+                d.edited(v.text)?.also { dictating = it; pendingDictation = it } ?: endDictation()
+            }
             if (v.text.isBlank()) dictated = false
         }
         field = v
@@ -1333,8 +1358,30 @@ private fun Composer(
 
     fun set(text: String) {
         endDictation()
+        loopPreviewBase = null
         if (text.isBlank()) dictated = false
         field = TextFieldValue(text, TextRange(text.length)); onDraftChange(text)
+    }
+    LaunchedEffect(draftKey, draftClear) {
+        if (draftClear != seenClear) {
+            seenClear = draftClear
+            loopPreviewBase = null
+            set("")
+        }
+    }
+    LaunchedEffect(draftKey, loopHeard) {
+        if (loopHeard == null) {
+            val base = loopPreviewBase
+            if (base != null) {
+                loopPreviewBase = null
+                field = base
+            }
+            return@LaunchedEffect
+        }
+        if (loopHeard.isBlank()) return@LaunchedEffect
+        val base = loopPreviewBase ?: field.takeIf { it.text.isNotBlank() }?.also { loopPreviewBase = it } ?: return@LaunchedEffect
+        val preview = appendDictation(base.text, loopHeard)
+        field = TextFieldValue(preview, TextRange(preview.length))
     }
     fun runSlash(item: SlashItem) {
         // a session command goes in the composer, to send with any arguments
@@ -1365,6 +1412,7 @@ private fun Composer(
     val latestSubmit by androidx.compose.runtime.rememberUpdatedState { submit() }
     fun show(d: DictationDraft) {
         dictating = d
+        pendingDictation = d
         field = TextFieldValue(d.text, TextRange(d.cursor))
         onDraftChange(d.text)
     }
@@ -1373,13 +1421,18 @@ private fun Composer(
         if (d.state.value.active) return
         onDictating()
         holdingMic = holdToTalk
-        dictating = dictationInto(field.text, field.selection.min, field.selection.max)
-        val onPartial: (String) -> Unit = { words -> scope.launch { dictating?.let { show(it.heard(words)) } } }
+        val run = ++dictationRun
+        val start = dictationInto(field.text, field.selection.min, field.selection.max)
+        dictating = start
+        pendingDictation = start
+        val onPartial: (String) -> Unit = { words -> scope.launch { if (dictationRun == run) dictating?.let { show(it.heard(words)) } } }
         val onFinal: (String) -> Unit = { words ->
             scope.launch {
-                val into = dictating ?: return@launch
+                if (dictationRun != run) return@launch
+                val into = dictating ?: pendingDictation ?: return@launch
                 show(into.heard(words))
                 dictating = null
+                pendingDictation = null
                 holdingMic = false
                 dictated = true
                 voice?.noteDictationUsed()

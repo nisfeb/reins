@@ -79,6 +79,7 @@ private class LoopDesk : VoiceDesk {
     val answers = mutableListOf<Pair<String, Boolean>>()
     val opened = mutableListOf<Sid>()
     val markedRead = mutableListOf<Pair<Sid, Long>>()
+    val drafts = mutableMapOf<Sid, String>()
     var listed = 0
     override fun open(sid: Sid) { opened.add(sid) }
     override fun list() { listed++ }
@@ -94,6 +95,8 @@ private class LoopDesk : VoiceDesk {
     }
     override fun title(sid: Sid) = summaries.value.firstOrNull { it.sid == sid }?.title ?: sid.key
     override fun cwd(sid: Sid) = "/"
+    override fun draft(sid: Sid) = drafts[sid] ?: ""
+    override fun clearDraft(sid: Sid) { drafts.remove(sid) }
 
     fun update(sid: Sid, f: (SessionUiState) -> SessionUiState) {
         sessions.value = sessions.value + (sid to f(sessions.value[sid] ?: SessionUiState()))
@@ -733,5 +736,121 @@ class VoiceLoopTest {
         settle()
         assertTrue(desk.sent.isEmpty())
         assertEquals("Only a Claude or Antigravity project session can be reviewed.", speech.said.last())
+    }
+
+    @Test
+    fun aTypedDraftIsPrependedToSpokenTextAndClearedOnSend() = runTest {
+        history()
+        desk.drafts[a] = "fleet set reins: ~fus http://localhost:8131, ~dux http://localhost:8132"
+        val loop = loop()
+        loop.enter(a); loop.tap()
+        settle()
+        assertTrue(loop.drafting.value)
+        dictation.finish("Fix the speech to text prefix.")
+        settle()
+        assertEquals(
+            listOf(a to "fleet set reins: ~fus http://localhost:8131, ~dux http://localhost:8132 Fix the speech to text prefix."),
+            desk.sent,
+        )
+        assertEquals("", desk.draft(a), "draft is cleared after send")
+        assertEquals(1L, loop.draftCleared.value[a], "composer is notified to clear the field")
+        // next turn in the same conversation sends without the old prefix
+        desk.arrive(a, asked(desk.sent.single().second), said("Done."), turnEnd)
+        settle(); speech.done(); settle()
+        dictation.finish("Run tests.")
+        settle()
+        assertEquals(a to "Run tests.", desk.sent.last())
+    }
+
+    @Test
+    fun aTypedDraftEndingWithNewlinesPreservesWhitespace() = runTest {
+        history()
+        desk.drafts[a] = "fleet set reins: ~fus http://localhost:8131\n\n"
+        val loop = loop()
+        loop.enter(a); loop.tap()
+        settle()
+        dictation.finish("Fix this")
+        settle()
+        assertEquals(listOf(a to "fleet set reins: ~fus http://localhost:8131\n\nFix this"), desk.sent)
+        assertEquals("", desk.draft(a))
+    }
+
+    @Test
+    fun voiceCommandsAndSilenceLeaveATypedDraftIntact() = runTest {
+        history()
+        desk.drafts[a] = "keep this prefix"
+        val loop = loop()
+        loop.enter(a); loop.tap()
+        settle()
+        dictation.finish("slower")
+        settle(); speech.done(); settle()
+        assertEquals("keep this prefix", desk.draft(a), "slower does not clear draft")
+        assertTrue(desk.sent.isEmpty())
+        dictation.finish("stop")
+        settle(); speech.done(); settle()
+        assertEquals("keep this prefix", desk.draft(a), "stop does not clear draft")
+        assertNull(loop.draftCleared.value[a])
+        loop.tap(); settle()
+        dictation.silence()
+        settle()
+        assertEquals("keep this prefix", desk.draft(a), "silence does not clear draft")
+    }
+
+    @Test
+    fun confirmBeforeSendKeepsDraftOnCancelAndPrependsItOnSend() = runTest {
+        history()
+        prefs.confirmBeforeSend = true
+        desk.drafts[a] = "prefix:"
+        val loop = loop()
+        loop.enter(a); loop.tap()
+        settle()
+        dictation.finish("wrong thing")
+        settle(); speech.done(); settle()
+        dictation.finish("cancel")
+        settle(); speech.done(); settle()
+        assertEquals("prefix:", desk.draft(a), "cancelled message leaves draft intact")
+        assertTrue(desk.sent.isEmpty())
+        dictation.finish("right thing")
+        settle(); speech.done(); settle()
+        dictation.finish("actually better thing")
+        settle(); speech.done(); settle()
+        dictation.finish("send")
+        settle()
+        assertEquals(listOf(a to "prefix: actually better thing"), desk.sent)
+        assertEquals("", desk.draft(a))
+    }
+
+    @Test
+    fun aTypedDraftPreventsReviewShortcutFromDroppingThePrefix() = runTest {
+        history()
+        desk.drafts[a] = "Context: PR 42."
+        val loop = loop()
+        loop.enter(a); loop.tap()
+        settle()
+        dictation.finish("review this")
+        settle()
+        assertEquals(listOf(a to "Context: PR 42. review this"), desk.sent)
+        assertEquals("", desk.draft(a))
+    }
+
+    @Test
+    fun aLookWithATypedDraftCombinesThemAndClearsOnlyWhenSent() = runTest {
+        history()
+        desk.drafts[a] = "Context:"
+        val failLoop = lookLoop(Lens { Result.failure(IllegalStateException("no camera")) })
+        failLoop.enter(a); failLoop.tap()
+        settle()
+        dictation.finish("take a picture")
+        settle(); speech.done(); settle()
+        assertEquals("Context:", desk.draft(a), "failed capture keeps the draft")
+        failLoop.quiet()
+
+        val okLoop = lookLoop(Lens { Result.success(jpeg()) })
+        okLoop.enter(a); okLoop.tap()
+        settle()
+        dictation.finish("Look, what plant is this?")
+        settle(); speech.done(); settle()
+        assertEquals(listOf(a to "Context: Look, what plant is this?"), desk.sent)
+        assertEquals("", desk.draft(a))
     }
 }
