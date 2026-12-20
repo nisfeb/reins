@@ -721,6 +721,8 @@ private fun LoggedIn(
             override fun markRead(sid: Sid, events: Long) {
                 readMarks.see(sid, store.summaries.value.firstOrNull { it.sid == sid }, events)
             }
+            override fun draft(sid: Sid) = store.draftOf(sid)
+            override fun clearDraft(sid: Sid) = store.setDraft(sid, "")
         }, speech, dictation, voice, voiceScope, night = quietNow, glasses = glasses)
     }
     val handsFreeOn = voiceLoop != null && voice?.handsFree == true

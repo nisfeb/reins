@@ -120,6 +120,16 @@ fun dictationInto(text: String, selMin: Int, selMax: Int): DictationDraft {
 }
 
 /**
+ * Append dictated [words] after existing [draft] text, inserting a space
+ * only when [draft] has non-whitespace text and does not already end with
+ * whitespace. A blank [draft] yields just the trimmed [words].
+ */
+fun appendDictation(draft: String, words: String): String {
+    if (draft.isBlank()) return words.trim()
+    return dictationInto(draft, draft.length, draft.length).heard(words).text
+}
+
+/**
  * When a dictation is over, judged on the sound itself (counted in
  * samples, so a slow phone hears the same pauses as a fast one): [noSpeechS]
  * of sound with no words at all, a pause of [pauseS] after words (no new

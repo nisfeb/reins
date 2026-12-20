@@ -9,6 +9,7 @@ import io.nisfeb.reins.ui.DictationState
 import io.nisfeb.reins.ui.PauseDetector
 import io.nisfeb.reins.ui.Recorder
 import io.nisfeb.reins.ui.Recording
+import io.nisfeb.reins.ui.appendDictation
 import io.nisfeb.reins.ui.dictationArgv
 import io.nisfeb.reins.ui.dictationInto
 import io.nisfeb.reins.ui.dictationOutput
@@ -117,6 +118,16 @@ class DictationTest {
         val typed = d.edited("abc")!!
         assertEquals(DictationDraft("abc", ""), typed)
         assertEquals("abc said", typed.heard("said").text)
+    }
+
+    @Test
+    fun appendDictationAddsAfterExistingDraft() {
+        assertEquals("hello", appendDictation("", "hello"))
+        assertEquals("hello", appendDictation("   ", " hello "))
+        assertEquals("prefix hello", appendDictation("prefix", "hello"))
+        assertEquals("prefix hello", appendDictation("prefix ", " hello "))
+        assertEquals("fleet set reins: ~fus\n\nfix this", appendDictation("fleet set reins: ~fus\n\n", "fix this"))
+        assertEquals("prefix", appendDictation("prefix", "   "))
     }
 
     // the command
