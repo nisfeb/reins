@@ -352,10 +352,12 @@ const val DEFAULT_PERMISSION_MODE = "auto"
 val BUILTIN_MODELS: List<Pair<String, String>> = listOf(
     "default" to "Default (latest)",
     "claude-fable-5-2" to "Fable 5.2",
+    "claude-opus-5-6" to "Opus 5.6",
+    "claude-sonnet-5-6" to "Sonnet 5.6",
+    "claude-haiku-5-5" to "Haiku 5.5",
     "claude-opus-5-5" to "Opus 5.5",
     "claude-fable-5-1" to "Fable 5.1",
     "claude-sonnet-5-5" to "Sonnet 5.5",
-    "claude-haiku-5-5" to "Haiku 5.5",
     "claude-opus-5" to "Opus 5",
     "claude-sonnet-5" to "Sonnet 5",
     "claude-fable-5" to "Fable 5",

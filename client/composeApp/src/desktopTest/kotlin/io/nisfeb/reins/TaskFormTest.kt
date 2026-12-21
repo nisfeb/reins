@@ -71,15 +71,15 @@ class TaskFormTest {
         assertEquals(listOf("personal/reins"), projectOptions(dispatch, emptyMap(), "rei"))
         assertEquals(listOf("personal/reins", "personal/talon"), projectOptions(dispatch, mapOf("personal/reins" to 999L), "pers"))
         assertEquals(
-            listOf("default", "claude-fable-5-2", "claude-opus-5-5", "claude-fable-5-1", "claude-sonnet-5-5",
-                "claude-haiku-5-5", "claude-opus-5", "claude-sonnet-5", "claude-fable-5",
-                "claude-opus-4-8", "claude-haiku-4-5"),
+            listOf("default", "claude-fable-5-2", "claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5",
+                "claude-opus-5-5", "claude-fable-5-1", "claude-sonnet-5-5", "claude-opus-5", "claude-sonnet-5",
+                "claude-fable-5", "claude-opus-4-8", "claude-haiku-4-5"),
             modelOptions(""))
-        assertEquals(listOf("claude-sonnet-5-5", "claude-sonnet-5"), modelOptions("son"))
+        assertEquals(listOf("claude-sonnet-5-6", "claude-sonnet-5-5", "claude-sonnet-5"), modelOptions("son"))
         // a full model id typed in is offered as is
         assertEquals(listOf("claude-opus-4-1"), modelOptions("claude-opus-4-1"))
         // a partial claude- prefix still shows the matches, not just the literal
-        assertEquals(listOf("claude-opus-5-5", "claude-opus-5", "claude-opus-4-8"), modelOptions("claude-opus"))
+        assertEquals(listOf("claude-opus-5-6", "claude-opus-5-5", "claude-opus-5", "claude-opus-4-8"), modelOptions("claude-opus"))
     }
 
     @Test
