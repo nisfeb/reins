@@ -872,7 +872,7 @@ class VoiceLoopTest {
     }
 
     @Test
-    fun aDraftUpdatedBeforeListenForMessageClearsStaleHeardPreview() = runTest {
+    fun listenForMessageClearsStaleHeardBeforeAdvertisingDrafting() = runTest {
         history()
         desk.drafts[a] = "prefix"
         val loop = loop()
@@ -881,8 +881,9 @@ class VoiceLoopTest {
         dictation.hearing("slower")
         dictation.finish("slower")
         settle(); speech.done()
-        // advance past speaking but before HANDS_FREE_LISTEN_DELAY_MS finishes
+        // advance past speaking but still inside HANDS_FREE_LISTEN_DELAY_MS (before listen() clears _heard)
         advanceTimeBy(100); runCurrent()
-        assertEquals("", loop.heard.value, "stale words from the prior turn are cleared before the next listen")
+        assertTrue(loop.drafting.value, "next message listen is active during listen delay")
+        assertEquals("", loop.heard.value, "stale words from the prior turn are cleared before drafting turns true")
     }
 }
