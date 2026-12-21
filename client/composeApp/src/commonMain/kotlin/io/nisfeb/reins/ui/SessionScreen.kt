@@ -1151,18 +1151,11 @@ fun SessionScreen(
             val outbox = remember(turnSends) { turnSends.filter { it.state == io.nisfeb.reins.reins.SendState.Offline } }
             if (queued.isNotEmpty() || outbox.isNotEmpty()) QueueChips(queued, onEditQueued, onDeleteQueued, onMoveQueued, onSendQueuedNow, today,
                 outbox, onEditOffline, onDeleteOffline)
-            val loopDraftClear = loop?.let { l -> l.draftCleared.collectAsState().value[sid] ?: 0L } ?: 0L
-            val loopHeard = loop?.let { l ->
-                val at by l.at.collectAsState()
-                val drafting by l.drafting.collectAsState()
-                val heard by l.heard.collectAsState()
-                if (at == sid && drafting) heard else null
-            }
             Composer(
                 // hands-free: the microphone is the loop's, as the headset's button is
                 onMic = loop?.let { l -> { l.tap() } },
-                draftClear = loopDraftClear,
-                loopHeard = loopHeard,
+                voiceLoop = loop,
+                voiceSid = sid,
                 history = history,
                 ask = ask,
                 commands = slashItems(
@@ -1236,10 +1229,10 @@ private fun Composer(
     onDraftChange: (String) -> Unit = {},
     /** Hands-free: the microphone button taps the conversation instead of dictating into the draft. */
     onMic: (() -> Unit)? = null,
-    /** Incremented when hands-free sends and clears this session's draft. */
-    draftClear: Long = 0L,
-    /** Live partial words from hands-free while listening for this session's next message, or null. */
-    loopHeard: String? = null,
+    /** Active hands-free loop for this session, collected inside Composer to avoid redrawing the transcript on partials. */
+    voiceLoop: VoiceLoop? = null,
+    /** Session id paired with [voiceLoop]. */
+    voiceSid: io.nisfeb.reins.reins.Sid? = null,
 ) {
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -1320,8 +1313,19 @@ private fun Composer(
     var dictated by remember(draftKey) { mutableStateOf(false) }   // the draft holds dictated words
     var dictError by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(dictState) {
-        if (!dictState.active) { dictating = null; holdingMic = false }
-        if (dictState is DictationState.Error) pendingDictation = null
+        if (!dictState.active) {
+            dictating = null
+            holdingMic = false
+            // yield once so an already-dispatched onFinal coroutine can consume pendingDictation;
+            // on silence or error it is cleared cleanly afterward
+            if (dictState is DictationState.Error) {
+                pendingDictation = null
+            } else if (pendingDictation != null) {
+                val run = dictationRun
+                kotlinx.coroutines.yield()
+                if (dictationRun == run && !dictState.active) pendingDictation = null
+            }
+        }
         dictError = (dictState as? DictationState.Error)?.text
         if (dictError == null) return@LaunchedEffect
         kotlinx.coroutines.delay(6_000)
@@ -1332,23 +1336,35 @@ private fun Composer(
     }
     fun endDictation() {
         holdingMic = false
-        if (dictating == null && pendingDictation == null) return
+        val hadActive = dictating != null
+        if (!hadActive && pendingDictation == null) return
         dictationRun++
         dictating = null
         pendingDictation = null
-        dictation?.cancel()
+        // only cancel the shared Dictation when this composer owns an active run;
+        // never cancel a hands-free loop's listen because of a stale pendingDictation
+        if (hadActive) dictation?.cancel()
     }
-    // Hands-free preview/clear coordination: keep the typed base while hands-free
-    // previews spoken words after it, and drop the field once hands-free sends.
+    // Hands-free preview/clear coordination: collected inside Composer so partial
+    // words do not recompose the transcript above it.
+    val draftClear = voiceLoop?.let { l -> l.draftCleared.collectAsState().value[voiceSid] ?: 0L } ?: 0L
+    val loopHeard = voiceLoop?.let { l ->
+        val at by l.at.collectAsState()
+        val drafting by l.drafting.collectAsState()
+        val heard by l.heard.collectAsState()
+        if (voiceSid != null && at == voiceSid && drafting) heard else null
+    }
     var seenClear by remember(draftKey) { mutableStateOf(draftClear) }
     var loopPreviewBase by remember(draftKey) { mutableStateOf<TextFieldValue?>(null) }
     // a change by hand: beside the dictated words it carries on, into them it ends
     fun typed(v: TextFieldValue) {
+        if (loopPreviewBase != null) return
         if (v.text != field.text) {
-            loopPreviewBase = null
             onTyped()
             if (dictState.active) dictating?.let { d ->
                 d.edited(v.text)?.also { dictating = it; pendingDictation = it } ?: endDictation()
+            } else {
+                pendingDictation = null
             }
             if (v.text.isBlank()) dictated = false
         }
@@ -1394,6 +1410,7 @@ private fun Composer(
         }
     }
     fun submit(now: Boolean = false) {
+        if (loopPreviewBase != null) return
         if (field.text.isBlank() && images.isEmpty()) return
         val action = if (images.isEmpty()) parseSlash(field.text) else null
         val handled = when (action) {
@@ -1485,6 +1502,8 @@ private fun Composer(
         val altOnly = ev.isAltPressed && !ev.isShiftPressed && !ev.isCtrlPressed && !ev.isMetaPressed
         val text = field.text
         val sel = field.selection
+        // while hands-free is previewing words into a draft, block composer editing and history keys
+        if (loopPreviewBase != null && (ev.key == Key.Enter || ev.key == Key.NumPadEnter || ev.key == Key.DirectionUp || ev.key == Key.DirectionDown)) return true
         // an untouched recall may be walked further from anywhere in it
         val recalled = histIndex?.let { history.getOrNull(it) == text } == true
         return when {
@@ -1614,7 +1633,7 @@ private fun Composer(
             }
         }
         // [clip] [› text, one line tall, growing to six] [send]: sized to its content
-        val canSend = field.text.isNotBlank() || images.isNotEmpty()
+        val canSend = (field.text.isNotBlank() || images.isNotEmpty()) && loopPreviewBase == null
         Row(
             modifier = Modifier.fillMaxWidth().testTag("composer").padding(horizontal = 4.dp, vertical = 4.dp),
             verticalAlignment = Alignment.Bottom,
@@ -1630,6 +1649,7 @@ private fun Composer(
                 BasicTextField(
                     value = field,
                     onValueChange = ::typed,
+                    readOnly = loopPreviewBase != null,
                     modifier = Modifier.weight(1f).focusRequester(focus).onPreviewKeyEvent(::onKey),
                     textStyle = MaterialTheme.typography.bodyMedium.copy(color = TermBright),
                     cursorBrush = SolidColor(TermAccent),
