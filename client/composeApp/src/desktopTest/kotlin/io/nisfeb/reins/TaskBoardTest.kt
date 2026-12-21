@@ -301,11 +301,11 @@ class TaskBoardTest {
     @Test
     fun theGroupChipsFilterTheBoard() = runDesktopComposeUiTest(width = 1600, height = 900) {
         board()
-        onNodeWithText("brave").performClick()
+        onNodeWithTag("filter-project-brave/ads").performClick()
         onNodeWithText("old chore").assertIsDisplayed()
         onNodeWithText("ship the screen").assertDoesNotExist()
         onNodeWithContentDescription("Review: 0").assertIsDisplayed()
-        onNodeWithText("All").performClick()
+        onNodeWithTag("filter-project-all").performClick()
         onNodeWithText("ship the screen").assertIsDisplayed()
     }
 

@@ -505,6 +505,8 @@ data class Task(
     val result: TaskResult? = null,
     /** Its machine's state when that keeps the task host from starting it (paused or draining); null otherwise, or an older desk. */
     val held: MachineState? = null,
+    /** Unified board and Lattice sheet metadata (protocol 23); null from an older desk. */
+    val meta: TaskMeta? = null,
 )
 
 /**
@@ -520,6 +522,8 @@ sealed interface TaskUpdate {
     data class Removed(val id: String) : TaskUpdate
     /** A task's result, apart from its snapshot (v0.2.18). */
     data class Result(val id: String, val result: TaskResult) : TaskUpdate
+    /** A task's unified board/sheet metadata, apart from its snapshot (protocol 23). */
+    data class Meta(val id: String, val meta: TaskMeta) : TaskUpdate
 }
 
 /** The cluster's task host + tick interval. From `/x/task-host`; both nullable. */

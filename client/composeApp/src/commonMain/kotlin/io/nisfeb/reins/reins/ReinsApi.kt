@@ -428,11 +428,11 @@ class ReinsApi(
     override suspend fun connectionLog(id: String): List<ConnEvent>? =
         runCatching { parseConnLog(conn.channel.scry("reins", "/connection-log/$id")) }.getOrNull()
 
-    override suspend fun requests(): List<Request>? =
-        runCatching { parseRequests(conn.channel.scry("reins", "/requests")) }.getOrNull()
+    override suspend fun sheets(): SheetsResponse? =
+        runCatching { parseSheetsResponse(conn.channel.scry("reins", "/sheets")) }.getOrNull()
 
-    override suspend fun requestDo(json: JsonObject) {
-        pokeAcked("reins", "reins-request", json)
+    override suspend fun sheetDo(json: JsonObject) {
+        pokeAcked("reins", "reins-sheet", json)
     }
 
     override suspend fun inventory(ship: String?): Pair<String, List<AgentDesc>> {
@@ -534,6 +534,42 @@ class ReinsApi(
     /** Poke `reins-task-do`: add a new task. */
     override suspend fun addTask(project: String, item: String, assignee: Assignee, cwd: String) {
         pokeAcked("reins", "reins-task-do", taskAdd(project, item, assignee, cwd))
+    }
+
+    /** Poke `reins-task-do`: add a unified board card with explicit ready gate (protocol 23). */
+    override suspend fun addCard(
+        project: String,
+        title: String,
+        item: String,
+        assignee: Assignee,
+        cwd: String,
+        opts: String,
+        ready: Boolean,
+    ) {
+        pokeAcked("reins", "reins-task-do", taskAddCard(project, title, item, assignee, cwd, opts, ready))
+    }
+
+    /** Poke `reins-task-do`: edit a board card (protocol 23). */
+    override suspend fun editTask(
+        id: String,
+        project: String,
+        title: String,
+        item: String,
+        assignee: Assignee,
+        cwd: String,
+        opts: String,
+    ) {
+        pokeAcked("reins", "reins-task-do", taskEdit(id, project, title, item, assignee, cwd, opts))
+    }
+
+    /** Poke `reins-task-do`: toggle explicit human readiness on a card (protocol 23). */
+    override suspend fun setTaskReady(id: String, ready: Boolean) {
+        pokeAcked("reins", "reins-task-do", taskSetReady(id, ready))
+    }
+
+    /** Poke `reins-task-do`: update a card's priority (protocol 23). */
+    override suspend fun setTaskPriority(id: String, priority: Long) {
+        pokeAcked("reins", "reins-task-do", taskSetPriority(id, priority))
     }
 
     /** Poke `reins-task-do`: set a task's status (`open`/`parked`/`done`/`cancelled`). */
@@ -776,7 +812,8 @@ fun idempotentPoke(app: String, mark: String, json: JsonElement): Boolean {
     fun action(x: JsonElement?) = ((x as? JsonObject)?.get("action") as? JsonPrimitive)?.contentOrNull
     return when (mark) {
         "reins-do" -> action(o["command"]) in setOf("set-mode", "set-model", "forget-session")
-        "reins-task-do" -> action(o) == "set-status"
+        "reins-task-do" -> action(o) in setOf("set-status", "set-ready", "set-priority", "edit")
+        "reins-sheet" -> action(o) in setOf("update", "sync", "archive")
         "reins-admin" -> action(o) in setOf("allow", "disallow", "watch-device", "set-task-host", "set-tick", "forget-finished", "set-device-state", "own", "disown", "accept-copy", "set-starred")
         "settings-event" -> app == "settings" && "put-entry" in o
         else -> false

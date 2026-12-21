@@ -102,10 +102,10 @@ interface SessionFeed {
     /** A connection's activity (`/x/connection-log/<id>`), newest first; null from a desk that keeps none. */
     suspend fun connectionLog(id: String): List<ConnEvent>? = null
 
-    /** Our feature requests (`/x/requests`, protocol 14); null from a desk that has none. */
-    suspend fun requests(): List<Request>? = null
-    /** Poke `reins-request` (add, edit, remove, start, unqueue, move, stop). */
-    suspend fun requestDo(json: JsonObject) {}
+    /** Collaborative Lattice workstream sheets (`/x/sheets`, protocol 23); null from an older desk. */
+    suspend fun sheets(): SheetsResponse? = null
+    /** Poke `reins-sheet` (create, update, sync, archive, ack-spec-edit; protocol 23). */
+    suspend fun sheetDo(json: JsonObject) {}
 
     /**
      * Harness status + advertised agents. [ship] scopes to a remote harness;
@@ -125,6 +125,28 @@ interface SessionFeed {
     suspend fun tasks(): List<Task> = emptyList()
     suspend fun taskHost(): TaskHost = TaskHost(null, null)
     suspend fun addTask(project: String, item: String, assignee: Assignee, cwd: String) {}
+    suspend fun addCard(
+        project: String,
+        title: String,
+        item: String,
+        assignee: Assignee,
+        cwd: String,
+        opts: String = "",
+        ready: Boolean = true,
+    ) {
+        addTask(project, item, assignee, cwd)
+    }
+    suspend fun editTask(
+        id: String,
+        project: String,
+        title: String,
+        item: String,
+        assignee: Assignee,
+        cwd: String,
+        opts: String = "",
+    ) {}
+    suspend fun setTaskReady(id: String, ready: Boolean) {}
+    suspend fun setTaskPriority(id: String, priority: Long) {}
     suspend fun setTaskStatus(id: String, status: String) {}
     suspend fun deleteTask(id: String) {}
     suspend fun promptNow(id: String) {}
@@ -1673,6 +1695,7 @@ class ReinsStore(
         runCatching { feed.watchdog() }.onSuccess { _watchdog.value = it }
         runCatching { feed.dispatch() }.onSuccess { _dispatch.value = it }
         runCatching { feed.tasks() }.onSuccess { ts -> _tasks.value = ts.associateBy { it.id } }
+        runCatching { feed.sheets() }.onSuccess { if (it != null) _sheets.value = it }
     }
 
     /**
@@ -1799,19 +1822,56 @@ class ReinsStore(
     /** Our scheduled runs, as of the last [refreshSchedules]; null until read, or from an older desk. */
     val schedules: StateFlow<List<Schedule>?> = _schedules.asStateFlow()
 
-    private val _requests = MutableStateFlow<List<Request>?>(null)
-    /** Our feature requests, as of the last [refreshRequests]; null until read, or from an older desk. */
-    val requests: StateFlow<List<Request>?> = _requests.asStateFlow()
+    private val _sheets = MutableStateFlow<SheetsResponse?>(null)
+    /** Collaborative Lattice workstream sheets (`/x/sheets`, protocol 23); null until read, or from an older desk. */
+    val sheets: StateFlow<SheetsResponse?> = _sheets.asStateFlow()
 
-    fun refreshRequests() {
-        scope.launch { runCatching { feed.requests() }.onSuccess { _requests.value = it } }
+    fun refreshSheets() {
+        scope.launch { runCatching { feed.sheets() }.onSuccess { if (it != null) _sheets.value = it } }
     }
 
-    /** Change our requests ([requestAdd] and the rest), then read them again. */
-    fun requestDo(json: JsonObject, label: String) {
-        launchPoke(label) {
-            feed.requestDo(json)
-            runCatching { feed.requests() }.onSuccess { _requests.value = it }
+    /** Create a new collaborative Lattice workstream sheet, refreshing sheets afterward. */
+    fun createSheet(name: String, concurrency: Int, defaults: SheetDefaults) {
+        launchPoke("creating sheet") {
+            feed.sheetDo(sheetCreate(name, concurrency, defaults))
+            runCatching { feed.sheets() }.onSuccess { if (it != null) _sheets.value = it }
+            runCatching { feed.tasks() }.onSuccess { ts -> _tasks.value = ts.associateBy { it.id } }
+        }
+    }
+
+    /** Update an existing workstream sheet's name, concurrency, or execution defaults. */
+    fun updateSheet(id: String, name: String, concurrency: Int, defaults: SheetDefaults) {
+        launchPoke("updating sheet") {
+            feed.sheetDo(sheetUpdate(id, name, concurrency, defaults))
+            runCatching { feed.sheets() }.onSuccess { if (it != null) _sheets.value = it }
+            runCatching { feed.tasks() }.onSuccess { ts -> _tasks.value = ts.associateBy { it.id } }
+        }
+    }
+
+    /** Request an immediate reconciliation sync from Lattice for [id]. */
+    fun syncSheet(id: String) {
+        launchPoke("syncing sheet") {
+            feed.sheetDo(sheetSync(id))
+            runCatching { feed.sheets() }.onSuccess { if (it != null) _sheets.value = it }
+            runCatching { feed.tasks() }.onSuccess { ts -> _tasks.value = ts.associateBy { it.id } }
+        }
+    }
+
+    /** Archive a workstream sheet: stops syncing and hides its cards automatically. */
+    fun archiveSheet(id: String) {
+        launchPoke("archiving sheet") {
+            feed.sheetDo(sheetArchive(id))
+            runCatching { feed.sheets() }.onSuccess { if (it != null) _sheets.value = it }
+            runCatching { feed.tasks() }.onSuccess { ts -> _tasks.value = ts.associateBy { it.id } }
+        }
+    }
+
+    /** Acknowledge a post-start sheet spec edit, optionally spawning a draft follow-up task. */
+    fun ackSpecEdit(taskId: String, spawn: Boolean) {
+        launchPoke(if (spawn) "creating follow-up task" else "dismissing spec edit") {
+            feed.sheetDo(sheetAckSpecEdit(taskId, spawn))
+            runCatching { feed.tasks() }.onSuccess { ts -> _tasks.value = ts.associateBy { it.id } }
+            runCatching { feed.sheets() }.onSuccess { if (it != null) _sheets.value = it }
         }
     }
 
@@ -2272,6 +2332,7 @@ class ReinsStore(
                         val flow = feed.openTasks() // suspends until subscribed
                         _tasks.value = feed.tasks().associateBy { it.id }
                         _taskHost.value = feed.taskHost()
+                        runCatching { feed.sheets() }.onSuccess { if (it != null) _sheets.value = it }
                         _tasksError.value = null // connected: clear the degraded marker
                         attempt = 0
                         flow.collect { applyTaskUpdate(it) }
@@ -2293,6 +2354,55 @@ class ReinsStore(
 
     fun addTask(project: String, item: String, assignee: Assignee, cwd: String) {
         launchPoke("new task") { feed.addTask(project, item, assignee, cwd) }
+    }
+
+    /** Add a unified board card with optional title, opts, and explicit ready state (protocol 23). */
+    fun addCard(
+        project: String,
+        title: String,
+        item: String,
+        assignee: Assignee,
+        cwd: String,
+        opts: String = "",
+        ready: Boolean = true,
+    ) {
+        launchPoke("new task") {
+            feed.addCard(project, title, item, assignee, cwd, opts, ready)
+            runCatching { feed.tasks() }.onSuccess { ts -> _tasks.value = ts.associateBy { it.id } }
+        }
+    }
+
+    /** Edit a board card's project, title, spec, assignee, cwd, or opts (protocol 23). */
+    fun editTask(
+        id: String,
+        project: String,
+        title: String,
+        item: String,
+        assignee: Assignee,
+        cwd: String,
+        opts: String = "",
+    ) {
+        launchPoke("edit task") {
+            feed.editTask(id, project, title, item, assignee, cwd, opts)
+            runCatching { feed.tasks() }.onSuccess { ts -> _tasks.value = ts.associateBy { it.id } }
+        }
+    }
+
+    /** Explicitly mark a card Ready (moves Draft/Parked -> Queued) or back to Draft (protocol 23). */
+    fun setTaskReady(id: String, ready: Boolean) {
+        launchPoke(if (ready) "mark ready" else "mark draft") {
+            feed.setTaskReady(id, ready)
+            runCatching { feed.tasks() }.onSuccess { ts -> _tasks.value = ts.associateBy { it.id } }
+            runCatching { feed.sheets() }.onSuccess { if (it != null) _sheets.value = it }
+        }
+    }
+
+    /** Change a card's ordering priority (protocol 23). */
+    fun setTaskPriority(id: String, priority: Long) {
+        launchPoke("task priority") {
+            feed.setTaskPriority(id, priority)
+            runCatching { feed.tasks() }.onSuccess { ts -> _tasks.value = ts.associateBy { it.id } }
+        }
     }
 
     fun markDone(id: String) {
@@ -2388,11 +2498,13 @@ class ReinsStore(
                 _tasks.value = _tasks.value + (u.task.id to u.task.copy(
                     result = u.task.result ?: had?.result,
                     held = u.task.held ?: had?.held?.takeIf { u.task.status == "open" && u.task.session == null },
+                    meta = u.task.meta ?: had?.meta,
                 ))
             }
             is TaskUpdate.Removed -> _tasks.value = _tasks.value - u.id
             // the host sends results after the tasks: one for a task we do not know is stale
             is TaskUpdate.Result -> _tasks.value[u.id]?.let { _tasks.value = _tasks.value + (u.id to it.copy(result = u.result)) }
+            is TaskUpdate.Meta -> _tasks.value[u.id]?.let { _tasks.value = _tasks.value + (u.id to it.copy(meta = u.meta)) }
         }
     }
 

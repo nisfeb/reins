@@ -135,6 +135,60 @@ fun taskAdd(project: String, item: String, assignee: Assignee, cwd: String): Jso
     put("cwd", cwd)
 }
 
+/** `{"action":"add-card","project":…,"title":…,"item":…,"assignee":{…},"cwd":…,"opts":…,"ready":bool}` (protocol 23). */
+fun taskAddCard(
+    project: String,
+    title: String,
+    item: String,
+    assignee: Assignee,
+    cwd: String,
+    opts: String = "",
+    ready: Boolean = true,
+): JsonObject = buildJsonObject {
+    put("action", "add-card")
+    put("project", project)
+    put("title", title)
+    put("item", item)
+    put("assignee", assigneeObject(assignee))
+    put("cwd", cwd)
+    put("opts", opts)
+    put("ready", ready)
+}
+
+/** `{"action":"edit","id":…,"project":…,"title":…,"item":…,"assignee":{…},"cwd":…,"opts":…}` (protocol 23). */
+fun taskEdit(
+    id: String,
+    project: String,
+    title: String,
+    item: String,
+    assignee: Assignee,
+    cwd: String,
+    opts: String = "",
+): JsonObject = buildJsonObject {
+    put("action", "edit")
+    put("id", id)
+    put("project", project)
+    put("title", title)
+    put("item", item)
+    put("assignee", assigneeObject(assignee))
+    put("cwd", cwd)
+    put("opts", opts)
+}
+
+/** `{"action":"set-ready","id":…,"ready":bool}` (protocol 23). */
+fun taskSetReady(id: String, ready: Boolean): JsonObject = buildJsonObject {
+    put("action", "set-ready")
+    put("id", id)
+    put("ready", ready)
+}
+
+/** `{"action":"set-priority","id":…,"priority":N}` (protocol 23). */
+fun taskSetPriority(id: String, priority: Long): JsonObject = buildJsonObject {
+    put("action", "set-priority")
+    put("id", id)
+    put("priority", priority)
+}
+
 /** `{"action":"set-status","id":…,"status":"open"|"parked"|"done"|"cancelled"}`. */
 fun taskSetStatus(id: String, status: String): JsonObject = buildJsonObject {
     put("action", "set-status")
@@ -691,7 +745,8 @@ fun parseTask(el: JsonElement?): Task? {
     val session = parseSid(o["session"])
     return Task(id, project, item, assignee, cwd, status, created, creator, lastPrompted, session,
         o["lastRun"].asLong() ?: daToUnix(lastPrompted), parseTaskResult(o["result"]),
-        machineState(o["held"].asStr()).takeIf { it != MachineState.Active })
+        machineState(o["held"].asStr()).takeIf { it != MachineState.Active },
+        parseTaskMeta(o["meta"]))
 }
 
 /** A task's result: `{"status","text","at","session"}`; null when absent or malformed. */
@@ -714,6 +769,7 @@ fun parseTaskUpdate(el: JsonElement): TaskUpdate? {
         "snapshot" -> parseTask(o["task"])?.let { TaskUpdate.Snapshot(it) }
         "removed" -> o["id"].asStr()?.let { TaskUpdate.Removed(it) }
         "result" -> o["id"].asStr()?.let { id -> parseTaskResult(o["result"])?.let { TaskUpdate.Result(id, it) } }
+        "meta" -> o["id"].asStr()?.let { id -> parseTaskMeta(o["meta"])?.let { TaskUpdate.Meta(id, it) } }
         else -> null
     }
 }

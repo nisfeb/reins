@@ -445,33 +445,6 @@ class LiveE2eTest {
         }
     }
 
-    /**
-     * Feature requests (protocol 14), live: two for one app, both started,
-     * run one at a time. The echo agent repeats its prompt, done token and
-     * all, so each finishes as soon as it runs and the next starts.
-     */
-    @Test
-    fun requestQueueEcho() {
-        if (System.getenv("REINS_E2E") != "1") return
-        live { api, _, _ ->
-            val app = "e2e-requests-${System.currentTimeMillis()}"
-            api.requestDo(io.nisfeb.reins.reins.requestAdd(app, "first request"))
-            api.requestDo(io.nisfeb.reins.reins.requestAdd(app, "second request"))
-            val mine = { runBlocking { api.requests() }.orEmpty().filter { it.app == app } }
-            assertTrue(mine().size == 2 && mine().all { it.status == io.nisfeb.reins.reins.RequestStatus.Held }, "held: ${mine()}")
-            val run = io.nisfeb.reins.reins.RequestRun(host, "echo", "/tmp", "{}")
-            val first = mine().single { it.text == "first request" }
-            val second = mine().single { it.text == "second request" }
-            api.requestDo(io.nisfeb.reins.reins.requestStart(first.id, run))
-            api.requestDo(io.nisfeb.reins.reins.requestStart(second.id, run))
-            withTimeout(60_000) { awaitUntil { mine().all { it.status == io.nisfeb.reins.reins.RequestStatus.Done } } }
-            val done = mine()
-            assertTrue(done.all { it.sid != null } && done.map { it.sid }.toSet().size == 2, "each its own session: $done")
-            done.forEach { api.requestDo(io.nisfeb.reins.reins.requestRemove(it.id)) }
-            assertTrue(mine().isEmpty())
-        }
-    }
-
     /** Poll until [cond] holds; the caller wraps this in a bounded withTimeout. */
     private suspend fun awaitUntil(cond: () -> Boolean) {
         while (!cond()) delay(200)
