@@ -124,12 +124,16 @@ import io.nisfeb.reins.reins.PERMISSION_MODES
 import io.nisfeb.reins.reins.SessionEvent
 import io.nisfeb.reins.reins.SentTurn
 import io.nisfeb.reins.reins.SessionUiState
+import io.nisfeb.reins.reins.Sid
 import io.nisfeb.reins.reins.modeLabel
 import io.nisfeb.reins.reins.MODELS
 import io.nisfeb.reins.reins.modelLabel
 import io.nisfeb.reins.reins.sessionUsage
 import io.nisfeb.reins.reins.statusLine
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.foundation.Image
@@ -1232,7 +1236,7 @@ private fun Composer(
     /** Active hands-free loop for this session, collected inside Composer to avoid redrawing the transcript on partials. */
     voiceLoop: VoiceLoop? = null,
     /** Session id paired with [voiceLoop]. */
-    voiceSid: io.nisfeb.reins.reins.Sid? = null,
+    voiceSid: Sid? = null,
 ) {
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -1316,14 +1320,15 @@ private fun Composer(
         if (!dictState.active) {
             dictating = null
             holdingMic = false
-            // yield once so an already-dispatched onFinal coroutine can consume pendingDictation;
-            // on silence or error it is cleared cleanly afterward
+            // BuiltInDictation, CommandDictation, and AndroidDictation invoke onFinal
+            // right before setting Idle, so yield once to let an already-queued onFinal
+            // coroutine consume pendingDictation; on silence or error it is cleared cleanly.
             if (dictState is DictationState.Error) {
                 pendingDictation = null
             } else if (pendingDictation != null) {
                 val run = dictationRun
                 kotlinx.coroutines.yield()
-                if (dictationRun == run && !dictState.active) pendingDictation = null
+                if (dictationRun == run) pendingDictation = null
             }
         }
         dictError = (dictState as? DictationState.Error)?.text
@@ -1347,14 +1352,12 @@ private fun Composer(
     }
     // Hands-free preview/clear coordination: collected inside Composer so partial
     // words do not recompose the transcript above it.
-    val draftClear = voiceLoop?.let { l -> l.draftCleared.collectAsState().value[voiceSid] ?: 0L } ?: 0L
     val loopHeard = voiceLoop?.let { l ->
         val at by l.at.collectAsState()
         val drafting by l.drafting.collectAsState()
         val heard by l.heard.collectAsState()
         if (voiceSid != null && at == voiceSid && drafting) heard else null
     }
-    var seenClear by remember(draftKey) { mutableStateOf(draftClear) }
     var loopPreviewBase by remember(draftKey) { mutableStateOf<TextFieldValue?>(null) }
     // a change by hand: beside the dictated words it carries on, into them it ends
     fun typed(v: TextFieldValue) {
@@ -1378,9 +1381,10 @@ private fun Composer(
         if (text.isBlank()) dictated = false
         field = TextFieldValue(text, TextRange(text.length)); onDraftChange(text)
     }
-    LaunchedEffect(draftKey, draftClear) {
-        if (draftClear != seenClear) {
-            seenClear = draftClear
+    LaunchedEffect(draftKey, voiceLoop, voiceSid) {
+        val loop = voiceLoop ?: return@LaunchedEffect
+        val sid = voiceSid ?: return@LaunchedEffect
+        loop.draftCleared.map { it[sid] }.distinctUntilChanged().drop(1).collect {
             loopPreviewBase = null
             set("")
         }
@@ -1394,12 +1398,16 @@ private fun Composer(
             }
             return@LaunchedEffect
         }
-        if (loopHeard.isBlank()) return@LaunchedEffect
+        if (loopHeard.isBlank()) {
+            loopPreviewBase?.let { field = it }
+            return@LaunchedEffect
+        }
         val base = loopPreviewBase ?: field.takeIf { it.text.isNotBlank() }?.also { loopPreviewBase = it } ?: return@LaunchedEffect
         val preview = appendDictation(base.text, loopHeard)
         field = TextFieldValue(preview, TextRange(preview.length))
     }
     fun runSlash(item: SlashItem) {
+        if (loopPreviewBase != null) return
         // a session command goes in the composer, to send with any arguments
         val cmd = item.own ?: run { set("${item.command} "); return }
         set("")

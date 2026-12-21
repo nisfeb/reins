@@ -151,6 +151,10 @@ class HandsFreeMicTest {
         // Composer is read-only and Send is disabled while previewing so partial words cannot be edited or double-sent
         onNode(hasSetTextAction()).assertDoesNotExist()
         onNodeWithContentDescription("Send").assertIsNotEnabled()
+        // A blank partial after a non-blank partial restores the base draft rather than leaving stale words
+        dictation.hearing("")
+        waitForIdle()
+        onNodeWithText("fleet set reins: ~fus").assertExists()
 
         dictation.finish("fix the bug now")
         mainClock.advanceTimeBy(1_000)
@@ -265,5 +269,53 @@ class HandsFreeMicTest {
         waitForIdle()
         assertEquals(listOf(a to "prefix hello"), desk.sent)
         onNode(hasSetTextAction()).assertTextEquals("")
+    }
+
+    @Test fun togglingHandsFreeOffAndOnAfterSendKeepsNewTypedDraft() = runComposeUiTest {
+        val speech = MicSpeech()
+        val dictation = MicDictation()
+        val desk = MicDesk(a)
+        var handsFree by mutableStateOf(true)
+        setContent {
+            val scope = rememberCoroutineScope()
+            val loop = remember { VoiceLoop(desk, speech, dictation, MicPrefs(), scope) }
+            LaunchedEffect(loop, handsFree) { loop.enabled = handsFree }
+            CompositionLocalProvider(
+                LocalSpeech provides speech,
+                LocalDictation provides dictation,
+                LocalVoiceLoop provides loop.takeIf { handsFree },
+            ) {
+                SessionScreen(
+                    "reins", desk.sessions.value[a]!!, {}, { _, _ -> }, {}, {},
+                    sid = a,
+                    initialDraft = desk.draft(a),
+                    onDraftChange = { if (it.isEmpty()) desk.drafts.remove(a) else desk.drafts[a] = it },
+                )
+            }
+        }
+        waitForIdle()
+        // 1. Send once with a draft so draftCleared[a] becomes 1
+        onNode(hasSetTextAction()).performTextInput("first prefix")
+        waitForIdle()
+        onNodeWithContentDescription("Talk").performClick()
+        mainClock.advanceTimeBy(1_000)
+        waitForIdle()
+        dictation.finish("spoken")
+        mainClock.advanceTimeBy(1_000)
+        waitForIdle()
+        assertEquals(listOf(a to "first prefix spoken"), desk.sent)
+        onNode(hasSetTextAction()).assertTextEquals("")
+
+        // 2. Turn hands-free off, type a new draft, and turn hands-free back on
+        handsFree = false
+        waitForIdle()
+        onNode(hasSetTextAction()).performTextInput("second prefix")
+        waitForIdle()
+        handsFree = true
+        waitForIdle()
+
+        // Both composer field and store draft must keep the newly typed text
+        assertEquals("second prefix", desk.draft(a))
+        onNode(hasSetTextAction()).assertTextEquals("second prefix")
     }
 }
