@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -313,7 +314,7 @@ class VoiceLoop(
 
     private fun consumeDraft(sid: Sid) {
         desk.clearDraft(sid)
-        _draftCleared.value = _draftCleared.value + (sid to ((_draftCleared.value[sid] ?: 0L) + 1L))
+        _draftCleared.update { it + (sid to ((it[sid] ?: 0L) + 1L)) }
     }
 
     // -- the conversation
@@ -369,6 +370,17 @@ class VoiceLoop(
         return words.takeIf { it.isNotEmpty() }
     }
 
+    /** Listen for the next user message in a session, clearing stale partials before advertising [drafting]. */
+    private suspend fun listenForMessage(): String? {
+        _heard.value = ""
+        _drafting.value = true
+        return try {
+            listen()
+        } finally {
+            _drafting.value = false
+        }
+    }
+
     private suspend fun converse(sid: Sid, brief: Boolean) {
         val first = loaded(sid)
         if (first == null) { say("That session hasn't loaded."); return }
@@ -385,12 +397,7 @@ class VoiceLoop(
                 if (!follow(sid, lastSeq(state(sid)?.log.orEmpty()), asked)) return
                 continue
             }
-            val heard = next ?: try {
-                _drafting.value = true
-                listen()
-            } finally {
-                _drafting.value = false
-            } ?: return
+            val heard = next ?: listenForMessage() ?: return
             next = null
             when (voiceCommand(heard)) {
                 VoiceCommand.Again -> { readAgain(sid); continue }
@@ -401,12 +408,13 @@ class VoiceLoop(
                 VoiceCommand.Stop -> { say("Okay."); return }
                 else -> {}
             }
-            val draft = desk.draft(sid)
+            val initialDraft = desk.draft(sid)
             // "review this", "have Neon review PR 12", "stop the review": a
             // control turn, sent at once, and the whole review followed aloud.
-            // Only when the composer is empty; a typed draft is a prefix for
-            // the spoken message.
-            val review = if (draft.isBlank()) reviewVoiceTurn(heard) else null
+            // With a typed draft present, keep "/review stop" working (without
+            // touching the draft), and treat review-start phrases as spoken text
+            // appended to the draft.
+            val review = reviewVoiceTurn(heard)?.takeIf { initialDraft.isBlank() || it == "/review stop" }
             if (review != null) {
                 val sum = summary(sid)
                 if (sum != null && (reviewerFor(sum.agentId) == null || sum.isGeneral())) {
@@ -415,7 +423,9 @@ class VoiceLoop(
                 }
                 val mark = lastSeq(state(sid)?.log.orEmpty())
                 HeadsetLog.add("hands-free: ${review.removePrefix("/")}")
-                if (draft.isNotEmpty()) consumeDraft(sid)
+                // drop whitespace-only draft when starting or stopping a review, but keep non-blank typed text
+                val curDraft = desk.draft(sid)
+                if (curDraft.isNotEmpty() && curDraft.isBlank()) consumeDraft(sid)
                 desk.send(sid, review)
                 speech.cue(Cue.Sent)
                 if (!follow(sid, mark, asked, review = true)) return
@@ -425,16 +435,18 @@ class VoiceLoop(
             // glasses goes with the words, sent at once
             val looked = lookVoiceTurn(heard)
             if (looked != null) {
-                if (!look(sid, looked, asked, draft)) return
+                if (!look(sid, looked, asked)) return
                 continue
             }
             val spokenText = if (prefs.confirmBeforeSend) {
-                when (val c = confirm(heard)) {
+                when (val c = confirm(sid, heard)) {
                     is Confirmed.Send -> c.text
                     Confirmed.Cancelled -> { say("Cancelled."); continue }
                     Confirmed.Silence -> { say("Not sent."); return }
                 }
             } else heard
+            // re-read the draft right before sending so anything typed during confirm is included, never silently wiped
+            val draft = desk.draft(sid)
             val text = appendDictation(draft, spokenText)
             val mark = lastSeq(state(sid)?.log.orEmpty())
             HeadsetLog.add("hands-free: sending")
@@ -448,7 +460,7 @@ class VoiceLoop(
 
     // a picture from the glasses, sent with [text]; false when the
     // conversation should end there
-    private suspend fun look(sid: Sid, text: String, asked: MutableSet<String>, draft: String = ""): Boolean {
+    private suspend fun look(sid: Sid, text: String, asked: MutableSet<String>): Boolean {
         val cam = glasses?.takeIf { it.available }
         if (cam == null) { say("There's no glasses camera here."); return true }
         say("Looking.")
@@ -458,6 +470,7 @@ class VoiceLoop(
             say("No picture: ${e.message ?: "the glasses didn't answer"}.")
             return true
         }
+        val draft = desk.draft(sid)
         val combined = appendDictation(draft, text)
         val mark = lastSeq(state(sid)?.log.orEmpty())
         spoken[sid] = combined
@@ -473,12 +486,13 @@ class VoiceLoop(
         data object Silence : Confirmed
     }
 
-    // the dictation read back; "send" sends it, anything else said replaces it
-    private suspend fun confirm(heard: String): Confirmed {
+    // the dictation (including any typed draft prefix) read back; "send" sends it, anything else said replaces the spoken part
+    private suspend fun confirm(sid: Sid, heard: String): Confirmed {
         var text = heard
         var first = true
         while (true) {
-            say(if (first) "$text. Say send, cancel, or say it again." else "$text. Send it?")
+            val preview = appendDictation(desk.draft(sid), text)
+            say(if (first) "$preview. Say send, cancel, or say it again." else "$preview. Send it?")
             first = false
             val h = listen() ?: return Confirmed.Silence
             when (voiceCommand(h, VoiceStage.Confirm)) {

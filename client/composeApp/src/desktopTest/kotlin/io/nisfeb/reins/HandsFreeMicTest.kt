@@ -8,9 +8,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.runComposeUiTest
@@ -59,6 +61,8 @@ private class MicDictation : Dictation {
     override fun cancel() { state.value = DictationState.Idle }
     fun hearing(words: String) = partial(words)
     fun finish(words: String) { final(words); state.value = DictationState.Idle }
+    fun goIdleFirst() { state.value = DictationState.Idle }
+    fun deliverFinalAfterIdle(words: String) { final(words) }
 }
 
 private class MicDesk(sid: Sid) : VoiceDesk {
@@ -142,8 +146,11 @@ class HandsFreeMicTest {
 
         dictation.hearing("fix the bug")
         waitForIdle()
-        onNode(hasSetTextAction()).assertTextEquals("fleet set reins: ~fus fix the bug")
+        onNodeWithText("fleet set reins: ~fus fix the bug").assertExists()
         assertEquals("fleet set reins: ~fus", desk.draft(a), "partial preview does not double-store spoken words")
+        // Composer is read-only and Send is disabled while previewing so partial words cannot be edited or double-sent
+        onNode(hasSetTextAction()).assertDoesNotExist()
+        onNodeWithContentDescription("Send").assertIsNotEnabled()
 
         dictation.finish("fix the bug now")
         mainClock.advanceTimeBy(1_000)
@@ -209,6 +216,54 @@ class HandsFreeMicTest {
         dictation.finish("spoken part")
         waitForIdle()
         assertEquals(listOf("prefix: spoken part"), sent)
+        onNode(hasSetTextAction()).assertTextEquals("")
+    }
+
+    @Test fun composerDictationSilenceDoesNotCancelLaterHandsFreeListen() = runComposeUiTest {
+        val speech = MicSpeech()
+        val dictation = MicDictation()
+        val desk = MicDesk(a)
+        var handsFree by mutableStateOf(false)
+        setContent {
+            val scope = rememberCoroutineScope()
+            val loop = remember { VoiceLoop(desk, speech, dictation, MicPrefs(), scope) }
+            LaunchedEffect(loop, handsFree) { loop.enabled = handsFree }
+            CompositionLocalProvider(
+                LocalSpeech provides speech,
+                LocalDictation provides dictation,
+                LocalVoiceLoop provides loop.takeIf { handsFree },
+            ) {
+                SessionScreen(
+                    "reins", desk.sessions.value[a]!!, {}, { _, _ -> }, {}, {},
+                    sid = a,
+                    initialDraft = desk.draft(a),
+                    onDraftChange = { if (it.isEmpty()) desk.drafts.remove(a) else desk.drafts[a] = it },
+                )
+            }
+        }
+        waitForIdle()
+        // start non-hands-free dictation and end in silence
+        onNodeWithContentDescription("Dictate").performClick()
+        waitForIdle()
+        dictation.goIdleFirst()
+        waitForIdle()
+        // a late onFinal arriving after Idle + manual edit must not overwrite newly typed text
+        onNode(hasSetTextAction()).performTextInput("prefix")
+        waitForIdle()
+        dictation.deliverFinalAfterIdle("stale words")
+        waitForIdle()
+        onNode(hasSetTextAction()).assertTextEquals("prefix")
+        // now enable hands-free and start listening; sending clears the field without cancelling hands-free
+        handsFree = true
+        waitForIdle()
+        onNodeWithContentDescription("Talk").performClick()
+        mainClock.advanceTimeBy(1_000)
+        waitForIdle()
+        assertEquals(DictationState.Listening, dictation.state.value)
+        dictation.finish("hello")
+        mainClock.advanceTimeBy(1_000)
+        waitForIdle()
+        assertEquals(listOf(a to "prefix hello"), desk.sent)
         onNode(hasSetTextAction()).assertTextEquals("")
     }
 }

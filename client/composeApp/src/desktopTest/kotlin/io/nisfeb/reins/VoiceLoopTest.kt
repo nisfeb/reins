@@ -797,7 +797,7 @@ class VoiceLoopTest {
     }
 
     @Test
-    fun confirmBeforeSendKeepsDraftOnCancelAndPrependsItOnSend() = runTest {
+    fun confirmBeforeSendReadsBackCombinedDraftKeepsItOnCancelAndSendsItOnSend() = runTest {
         history()
         prefs.confirmBeforeSend = true
         desk.drafts[a] = "prefix:"
@@ -805,15 +805,21 @@ class VoiceLoopTest {
         loop.enter(a); loop.tap()
         settle()
         dictation.finish("wrong thing")
-        settle(); speech.done(); settle()
+        settle()
+        assertEquals("prefix: wrong thing. Say send, cancel, or say it again.", speech.said.last())
+        speech.done(); settle()
         dictation.finish("cancel")
         settle(); speech.done(); settle()
         assertEquals("prefix:", desk.draft(a), "cancelled message leaves draft intact")
         assertTrue(desk.sent.isEmpty())
         dictation.finish("right thing")
-        settle(); speech.done(); settle()
+        settle()
+        assertEquals("prefix: right thing. Say send, cancel, or say it again.", speech.said.last())
+        speech.done(); settle()
         dictation.finish("actually better thing")
-        settle(); speech.done(); settle()
+        settle()
+        assertEquals("prefix: actually better thing. Send it?", speech.said.last())
+        speech.done(); settle()
         dictation.finish("send")
         settle()
         assertEquals(listOf(a to "prefix: actually better thing"), desk.sent)
@@ -821,15 +827,22 @@ class VoiceLoopTest {
     }
 
     @Test
-    fun aTypedDraftPreventsReviewShortcutFromDroppingThePrefix() = runTest {
+    fun aTypedDraftPreventsReviewStartShortcutButStillAllowsStopReview() = runTest {
         history()
         desk.drafts[a] = "Context: PR 42."
         val loop = loop()
         loop.enter(a); loop.tap()
         settle()
+        dictation.finish("stop the review")
+        settle()
+        assertEquals(listOf(a to "/review stop"), desk.sent)
+        assertEquals("Context: PR 42.", desk.draft(a), "stopping a review leaves the typed draft intact")
+        desk.arrive(a, SessionEvent.Output(OutputContent.Note("no review is running")))
+        settle(); speech.done(); settle()
+
         dictation.finish("review this")
         settle()
-        assertEquals(listOf(a to "Context: PR 42. review this"), desk.sent)
+        assertEquals(a to "Context: PR 42. review this", desk.sent.last())
         assertEquals("", desk.draft(a))
     }
 
@@ -845,12 +858,31 @@ class VoiceLoopTest {
         assertEquals("Context:", desk.draft(a), "failed capture keeps the draft")
         failLoop.quiet()
 
-        val okLoop = lookLoop(Lens { Result.success(jpeg()) })
+        val okLoop = lookLoop(Lens {
+            // simulate a draft change arriving while the glasses capture is in flight
+            desk.drafts[a] = "Context updated:"
+            Result.success(jpeg())
+        })
         okLoop.enter(a); okLoop.tap()
         settle()
         dictation.finish("Look, what plant is this?")
         settle(); speech.done(); settle()
-        assertEquals(listOf(a to "Context: Look, what plant is this?"), desk.sent)
+        assertEquals(listOf(a to "Context updated: Look, what plant is this?"), desk.sent)
         assertEquals("", desk.draft(a))
+    }
+
+    @Test
+    fun aDraftUpdatedBeforeListenForMessageClearsStaleHeardPreview() = runTest {
+        history()
+        desk.drafts[a] = "prefix"
+        val loop = loop()
+        loop.enter(a); loop.tap()
+        settle()
+        dictation.hearing("slower")
+        dictation.finish("slower")
+        settle(); speech.done()
+        // advance past speaking but before HANDS_FREE_LISTEN_DELAY_MS finishes
+        advanceTimeBy(100); runCurrent()
+        assertEquals("", loop.heard.value, "stale words from the prior turn are cleared before the next listen")
     }
 }
