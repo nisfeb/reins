@@ -520,3 +520,281 @@ test('a worktree being handed to a start counts as in hand until the start is pl
   await p;
   assert.deepEqual(trees.inHand(), []);
 });
+
+test('required worktree placement fails closed on every failure mode and clears inHand', async () => {
+  const r = rig();
+  // path in the way
+  mkdirSync(r.tree);
+  let placedCalls = 0;
+  const trees = new TaskTrees({ file: r.file, cwds: nobody });
+  await assert.rejects(
+    () => trees.place(r.main, TASK, SID, () => { placedCalls++; }, { required: true }),
+    /reins: failed to create isolated worktree for parallel task: .*in the way/,
+  );
+  assert.equal(placedCalls, 0);
+  assert.deepEqual(trees.all(), []);
+  assert.deepEqual(trees.inHand(), []);
+
+  // non-git directory
+  const plain = mkdtempSync(join(tmpdir(), 'reins-tt-req-plain-'));
+  await assert.rejects(
+    () => trees.place(plain, TASK, SID, undefined, { required: true }),
+    /reins: failed to create isolated worktree for parallel task: .*not a git repository/,
+  );
+
+  // already a linked worktree
+  const linked = join(r.root, 'linked');
+  git(r.main, 'worktree', 'add', '-q', '-b', 'linked', linked);
+  await assert.rejects(
+    () => trees.place(linked, TASK, SID, undefined, { required: true }),
+    /reins: failed to create isolated worktree for parallel task: .*already a linked worktree/,
+  );
+
+  // git error / index lock during worktree add
+  const r2 = rig();
+  const lockErr: Run = (c, a, o) => a.includes('add')
+    ? Promise.reject(Object.assign(new Error('lock'), { stderr: "fatal: Unable to create '.git/index.lock': File exists.\n" }))
+    : runFile(c, a, o);
+  await assert.rejects(
+    () => new TaskTrees({ run: lockErr, cwds: nobody }).place(r2.main, TASK, SID, undefined, { required: true }),
+    /reins: failed to create isolated worktree for parallel task: .*index\.lock/,
+  );
+
+  // remote project host mount
+  const host = { root: r2.root, ssh: 'u@h', port: null, remoteRoot: '/r', mounted: false, list: true, guard: [] };
+  await assert.rejects(
+    () => new TaskTrees({ hosts: [host], cwds: nobody }).place(r2.main, TASK, SID, undefined, { required: true }),
+    /reins: failed to create isolated worktree for parallel task: .*remote project host/,
+  );
+
+  // taskWorktrees disabled in config
+  await assert.rejects(
+    () => new TaskTrees({ create: false, cwds: nobody }).place(r2.main, TASK, SID, undefined, { required: true }),
+    /reins: failed to create isolated worktree for parallel task: .*disabled/,
+  );
+
+  // missing cwd or invalid task id
+  await assert.rejects(
+    () => new TaskTrees({ cwds: nobody }).place('', TASK, SID, undefined, { required: true }),
+    /reins: failed to create isolated worktree for parallel task: .*no working directory/,
+  );
+  await assert.rejects(
+    () => new TaskTrees({ cwds: nobody }).place(r2.main, 'not-a-task', SID, undefined, { required: true }),
+    /reins: failed to create isolated worktree for parallel task: .*missing or invalid task id/,
+  );
+});
+
+test('TaskTrees persists acpSession alongside claude and resumes ACP sessions in their worktree', async () => {
+  const r = rig();
+  const trees = new TaskTrees({ file: r.file, cwds: nobody });
+  const p = await trees.place(r.main, TASK, SID, undefined, { required: true });
+  assert.equal(p.cwd, r.tree);
+  trees.ran(SID, 'acp-sess-1', 'acp');
+
+  // persisted to disk and reloaded across restarts
+  const saved = JSON.parse(readFileSync(r.file, 'utf8')).trees;
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].acpSession, 'acp-sess-1');
+  assert.equal(saved[0].claude, undefined);
+
+  const reloaded = new TaskTrees({ file: r.file, cwds: nobody });
+  // claude lookup does not match an ACP session id
+  assert.equal(reloaded.resumed('acp-sess-1', '~zod/0vc', 'claude'), null);
+  // ACP lookup finds the worktree and rebinds sid
+  const found = reloaded.resumed('acp-sess-1', '~zod/0vb', 'acp');
+  assert.equal(found?.path, r.tree);
+  assert.equal(found?.cwd, r.tree);
+  assert.equal(found?.sid, '~zod/0vb');
+  assert.equal(reloaded.forSession('~zod/0vb')?.acpSession, 'acp-sess-1');
+  // untyped lookup also finds acpSession
+  assert.equal(reloaded.resumed('acp-sess-1', '~zod/0vd')?.path, r.tree);
+  assert.equal(reloaded.resumed('acp-missing', '~zod/0ve', 'acp'), null);
+});
+
+function acpLike(type: 'antigravity' | 'hermes') {
+  const started: { sid: any; cwd: string; opts: any; ev: EventEmitter; killed: boolean }[] = [];
+  const d: Driver = {
+    type,
+    discover: async () => [{ id: type, type, name: type, meta: '{}' }],
+    start: (s, _a, cwd, opts) => {
+      const ev = new EventEmitter();
+      const rec = { sid: s, cwd, opts: JSON.parse(opts), ev, killed: false };
+      started.push(rec);
+      queueMicrotask(() => {
+        ev.emit('status', { status: 'running', detail: '' });
+        ev.emit('output', { content: JSON.stringify({ acpSession: rec.opts.resume ?? `as-${started.length}` }) });
+      });
+      return { events: ev, send() {}, answerPermission() {},
+        kill() { rec.killed = true; ev.emit('status', { status: 'killed', detail: '' }); } };
+    },
+  };
+  return { d, started };
+}
+
+test('opts.worktree === true activates isolated worktrees for claude-code, antigravity, and hermes', async () => {
+  for (const agent of ['claude-code', 'antigravity', 'hermes'] as const) {
+    const r = rig();
+    const { d, started } = agent === 'claude-code' ? claudeLike() : acpLike(agent);
+    const h = await up([d, new ChangesDriver()], r);
+    h.ship.sendReq('r1', { action: 'start', sid, agentId: agent, cwd: r.main,
+      opts: JSON.stringify({ model: 'm', task: TASK, worktree: true }) });
+    await until(() => started.length === 1);
+    assert.equal(started[0].cwd, r.tree, `${agent} starts in worktree`);
+    assert.match(started[0].opts.preamble, new RegExp(`git worktree made for this task: ${r.tree}, on branch task/${TAG}`));
+    await until(() => notes(h.ship).length === 1);
+    assert.match(notes(h.ship)[0], new RegExp(`^working in ${r.tree} on branch task/${TAG}`));
+    // kept session and task-worktrees.json both track the session and worktree
+    await until(() => {
+      const saved = JSON.parse(readFileSync(r.file, 'utf8')).trees;
+      return saved.length === 1 && (agent === 'claude-code' ? saved[0].claude === 'cs-1' : saved[0].acpSession === 'as-1');
+    });
+    await until(() => JSON.parse(readFileSync(h.stateFile, 'utf8')).sessions[0]?.cwd === r.tree);
+    // changes look follows the worktree for ACP drivers as well as Claude
+    writeFileSync(join(r.tree, 'wip'), 'x\n');
+    h.ship.sendReq('c1', { action: 'start', sid: { controller: '~zod', key: '0vc1' }, agentId: 'changes', cwd: r.main,
+      opts: JSON.stringify({ action: 'list', of: sid }) });
+    await until(() => events(h.ship).some(e => e.type === 'output' && e.sid.key === '0vc1'));
+    const ch = JSON.parse(events(h.ship).find(e => e.type === 'output' && e.sid.key === '0vc1').content).changes;
+    assert.deepEqual(ch.dirty, ['?? wip']);
+    await h.down();
+  }
+});
+
+test('opts.worktree === true fails closed on worktree failure for claude-code and ACP drivers', async () => {
+  // 1. Path collision (in the way) for claude-code, antigravity, hermes
+  for (const agent of ['claude-code', 'antigravity', 'hermes'] as const) {
+    const r = rig();
+    mkdirSync(r.tree);
+    const { d, started } = agent === 'claude-code' ? claudeLike() : acpLike(agent);
+    const h = await up([d], r);
+    h.ship.sendReq('r1', { action: 'start', sid, agentId: agent, cwd: r.main,
+      opts: JSON.stringify({ task: TASK, worktree: true }) });
+    await until(() => events(h.ship).some(e => e.type === 'status' && e.status === 'failed'));
+    const fail = events(h.ship).find(e => e.type === 'status' && e.status === 'failed');
+    assert.match(fail.detail, /reins: failed to create isolated worktree for parallel task: .*in the way/);
+    assert.equal(started.length, 0, `${agent} must never start in shared checkout on failure`);
+    assert.deepEqual(JSON.parse(readFileSync(h.stateFile, 'utf8')).sessions, []);
+    await h.down();
+  }
+
+  // 2. Non-git directory fails closed
+  {
+    const r = rig();
+    const plain = mkdtempSync(join(tmpdir(), 'reins-tt-nongit-'));
+    const { d, started } = acpLike('antigravity');
+    const h = await up([d], r);
+    h.ship.sendReq('r1', { action: 'start', sid, agentId: 'antigravity', cwd: plain,
+      opts: JSON.stringify({ task: TASK, worktree: true }) });
+    await until(() => events(h.ship).some(e => e.type === 'status' && e.status === 'failed'));
+    const fail = events(h.ship).find(e => e.type === 'status' && e.status === 'failed');
+    assert.match(fail.detail, /reins: failed to create isolated worktree for parallel task: .*not a git repository/);
+    assert.equal(started.length, 0);
+    await h.down();
+  }
+
+  // 3. Git lock / worktree add error fails closed
+  {
+    const r = rig();
+    const lockRun: Run = (c, a, o) => a.includes('add')
+      ? Promise.reject(Object.assign(new Error('lock'), { stderr: "fatal: Unable to create '.git/index.lock': File exists.\n" }))
+      : runFile(c, a, o);
+    const { d, started } = acpLike('hermes');
+    const h = await up([d], r, { taskTrees: { file: r.file, cwds: nobody, run: lockRun } });
+    h.ship.sendReq('r1', { action: 'start', sid, agentId: 'hermes', cwd: r.main,
+      opts: JSON.stringify({ task: TASK, worktree: true }) });
+    await until(() => events(h.ship).some(e => e.type === 'status' && e.status === 'failed'));
+    const fail = events(h.ship).find(e => e.type === 'status' && e.status === 'failed');
+    assert.match(fail.detail, /reins: failed to create isolated worktree for parallel task: .*index\.lock/);
+    assert.equal(started.length, 0);
+    await h.down();
+  }
+
+  // 4. taskWorktrees disabled (create: false) or unconfigured (taskTrees: null) fails closed
+  for (const extra of [{ taskTrees: { file: rig().file, create: false, cwds: nobody } }, { taskTrees: null }]) {
+    const r = rig();
+    const { d, started } = claudeLike();
+    const h = await up([d], r, extra);
+    h.ship.sendReq('r1', { action: 'start', sid, agentId: 'claude-code', cwd: r.main,
+      opts: JSON.stringify({ task: TASK, worktree: true }) });
+    await until(() => events(h.ship).some(e => e.type === 'status' && e.status === 'failed'));
+    const fail = events(h.ship).find(e => e.type === 'status' && e.status === 'failed');
+    assert.match(fail.detail, /reins: failed to create isolated worktree for parallel task:/);
+    assert.equal(started.length, 0);
+    await h.down();
+  }
+});
+
+test('opts.worktree omitted or false preserves soft-fallback for claude-code and no worktree for ACP drivers', async () => {
+  // claude-code with worktree: false falls back softly when worktree fails
+  const r1 = rig();
+  mkdirSync(r1.tree);
+  const c = claudeLike();
+  const h1 = await up([c.d], r1);
+  h1.ship.sendReq('r1', { action: 'start', sid, agentId: 'claude-code', cwd: r1.main,
+    opts: JSON.stringify({ task: TASK, worktree: false }) });
+  await until(() => c.started.length === 1);
+  assert.equal(c.started[0].cwd, r1.main);
+  await until(() => notes(h1.ship).length === 1);
+  assert.match(notes(h1.ship)[0], /no worktree for this task .*in the way/);
+  assert.equal(events(h1.ship).some(e => e.type === 'status' && e.status === 'failed'), false);
+  await h1.down();
+
+  // antigravity and hermes without worktree: true stay in the main checkout
+  for (const agent of ['antigravity', 'hermes'] as const) {
+    const r = rig();
+    const a = acpLike(agent);
+    const h = await up([a.d], r);
+    h.ship.sendReq('r1', { action: 'start', sid, agentId: agent, cwd: r.main,
+      opts: JSON.stringify({ task: TASK }) });
+    h.ship.sendReq('r2', { action: 'start', sid: { controller: '~zod', key: '0vb' }, agentId: agent, cwd: r.main,
+      opts: JSON.stringify({ task: TASK, worktree: false }) });
+    h.ship.sendReq('r3', { action: 'start', sid: { controller: '~zod', key: '0vc' }, agentId: agent, cwd: r.main,
+      opts: JSON.stringify({ worktree: true }) }); // no task id
+    await until(() => a.started.length === 3);
+    assert.deepEqual(a.started.map(s => s.cwd), [r.main, r.main, r.main]);
+    assert.equal(existsSync(r.tree), false);
+    await h.down();
+  }
+});
+
+test('resumed ACP sessions return to their task worktree across restart and conversation resume', async () => {
+  for (const agent of ['antigravity', 'hermes'] as const) {
+    const r = rig();
+    const { d, started } = acpLike(agent);
+    let h = await up([d], r);
+    h.ship.sendReq('r1', { action: 'start', sid, agentId: agent, cwd: r.main,
+      opts: JSON.stringify({ model: 'm', task: TASK, worktree: true }) });
+    await until(() => started.length === 1);
+    assert.equal(started[0].cwd, r.tree);
+    await until(() => JSON.parse(readFileSync(r.file, 'utf8')).trees[0]?.acpSession === 'as-1');
+    commit(r.tree, 'b', '2\n');
+
+    // 1. Harness restart resumes the kept ACP session in its worktree
+    await h.down();
+    h = await up([d], r);
+    await until(() => started.length === 2);
+    assert.equal(started[1].cwd, r.tree);
+    assert.equal(started[1].opts.resume, 'as-1');
+    assert.equal(started[1].opts.preamble, undefined);
+
+    // 2. Kill session, then app restarts it by acpSession id alone (no task opt)
+    h.ship.sendReq('k1', { action: 'kill', sid });
+    await until(() => events(h.ship).some(e => e.type === 'status' && e.status === 'killed'));
+    const again = { controller: '~zod', key: '0vb' };
+    h.ship.sendReq('r2', { action: 'start', sid: again, agentId: agent, cwd: r.main,
+      opts: JSON.stringify({ model: 'm', resume: 'as-1' }) });
+    await until(() => started.length === 3);
+    assert.equal(started[2].cwd, r.tree);
+    assert.equal(started[2].opts.resume, 'as-1');
+    assert.equal(started[2].opts.preamble, undefined);
+    await until(() => notes(h.ship).some(n => /^back in .* the worktree this session's task was given/.test(n)));
+    await until(() => JSON.parse(readFileSync(h.stateFile, 'utf8')).sessions[0]?.cwd === r.tree);
+
+    // Unknown ACP resume id stays in the asked cwd
+    h.ship.sendReq('r3', { action: 'start', sid: { controller: '~zod', key: '0vc' }, agentId: agent, cwd: r.main,
+      opts: JSON.stringify({ resume: 'as-unknown' }) });
+    await until(() => started.length === 4);
+    assert.equal(started[3].cwd, r.main);
+    await h.down();
+  }
+});

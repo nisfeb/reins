@@ -11,7 +11,7 @@ import { sidKey, NO_MODES, NO_MODELS, NO_CAP, NO_REWIND, modelCommand, rewindCom
 import { Reporter, type RateLimitInfo } from './reporter.js';
 import { sessionGitState, gitHeadSha, type Run } from './reports.js';
 import { listWorktrees, reapWorktrees } from './worktrees.js';
-import { TaskTrees, type Placed, type TaskTreeDeps } from './task-worktrees.js';
+import { TaskTrees, taskTag, type Placed, type TaskTreeDeps } from './task-worktrees.js';
 import { addFleetSet, loadConfig, type Config } from './config.js';
 import { basename, join, sep } from 'node:path';
 import { existsSync, mkdirSync } from 'node:fs';
@@ -651,20 +651,29 @@ export class Harness {
             : Promise.resolve('');
           // a task session's conversation restarted by its id alone (the
           // app's restart) is found only where it ran: its worktree
-          const back = !general && driver.type === RESUMABLE && opts.task === undefined && typeof opts.resume === 'string' && opts.resume
-            ? this.taskTrees?.resumed(opts.resume, key) ?? null : null;
+          const codingDriver = KEPT_AGENTS.has(driver.type);
+          const back = !general && codingDriver && opts.task === undefined && typeof opts.resume === 'string' && opts.resume
+            ? this.taskTrees?.resumed(opts.resume, key, driver.type === RESUMABLE ? 'claude' : 'acp') ?? null : null;
           const cwd = back?.cwd ?? (req.cwd || (general ? this.generalDir() : ''));
           // a task's session works in a worktree of its own (task-worktrees.ts),
           // found or made once any rollover is through; the session's cwd,
-          // kept record and git snapshot follow where it really starts
-          const trees = !general && driver.type === RESUMABLE && this.taskTrees?.wanted(opts.task) ? this.taskTrees : null;
-          const placed: Promise<Placed> | null = trees && carried.then(() => trees.place(req.cwd, opts.task, key, p => {
-            const live = this.sessions.get(key);
-            if (!live || live.sid !== req.sid) return;   // ended while it was made
-            live.cwd = p.cwd || undefined;
-            this.kept.update(key, k => { k.cwd = p.cwd; });
-            this.recordGitStart(key);
-          }));
+          // kept record and git snapshot follow where it really starts.
+          // When opts.worktree === true alongside a valid task id (parallel
+          // workstream tasks), isolated worktrees are mandatory for all coding
+          // drivers and fail closed if creation fails.
+          const requireWorktree = !general && codingDriver && opts.worktree === true && taskTag(opts.task) !== null;
+          const trees = requireWorktree
+            ? this.taskTrees
+            : !general && driver.type === RESUMABLE && this.taskTrees?.wanted(opts.task) ? this.taskTrees : null;
+          const placed: Promise<Placed> | null = requireWorktree && !trees
+            ? carried.then(() => Promise.reject(new Error('reins: failed to create isolated worktree for parallel task: task worktrees are not enabled on this machine')))
+            : trees && carried.then(() => trees.place(req.cwd, opts.task, key, p => {
+              const live = this.sessions.get(key);
+              if (!live || live.sid !== req.sid) return;   // ended while it was made
+              live.cwd = p.cwd || undefined;
+              this.kept.update(key, k => { k.cwd = p.cwd; });
+              this.recordGitStart(key);
+            }, requireWorktree ? { required: true } : undefined));
           const here: Promise<Placed> = placed ?? Promise.resolve(back
             ? { cwd, note: `back in ${cwd} on branch ${back.branch}, the worktree this session's task was given` } : { cwd });
           // said once, to a conversation that does not know it yet
@@ -1330,12 +1339,14 @@ export class Harness {
       const l = this.sessions.get(key);
       if (l) l.up = true;
     }
-    if (typeof o.claudeSession === 'string') this.taskTrees?.ran(key, o.claudeSession);
     if (typeof o.claudeSession === 'string') {
+      this.taskTrees?.ran(key, o.claudeSession, 'claude');
       this.kept.update(key, k => { k.claudeSession = o.claudeSession; });
       this.settleCarried(key);
+    } else if (typeof o.acpSession === 'string') {
+      this.taskTrees?.ran(key, o.acpSession, 'acp');
+      this.kept.update(key, k => { k.acpSession = o.acpSession; });
     }
-    else if (typeof o.acpSession === 'string') this.kept.update(key, k => { k.acpSession = o.acpSession; });
     // only a turn's output proves it came up: the init report above comes
     // on every resume, even one that then crashes the harness
     else if ((typeof o.text === 'string' || o.tool) && this.kept.get(key)?.attempts) this.kept.update(key, k => { delete k.attempts; });

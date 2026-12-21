@@ -21,14 +21,19 @@ import { listWorktrees, processCwds, unsafeToRemove } from './worktrees.js';
 import { hostFor, type ProjectHost } from './hosts.js';
 
 // sid: the last session that worked in it, for a look at its changes
-// after; cwd: where in it; claude: that session's conversation, which the
-// CLI files under the directory it ran in, so a resume must start there
-export interface TaskTree { task: string; main: string; path: string; branch: string; sid?: string; cwd?: string; claude?: string }
+// after; cwd: where in it; claude / acpSession: that session's
+// conversation, so a resume by its id starts back in this worktree
+export interface TaskTree { task: string; main: string; path: string; branch: string; sid?: string; cwd?: string; claude?: string; acpSession?: string }
 
 // where a task's session starts: [cwd] is the worktree (or the directory
 // in it that matches the one asked for) when [tree] is set, else the cwd
 // asked for. note goes in the session's log; tell is said to the agent.
 export interface Placed { cwd: string; tree?: TaskTree; note?: string; tell?: string }
+
+export interface PlaceOptions {
+  /** Fail closed when an isolated worktree cannot be created (parallel tasks). */
+  required?: boolean;
+}
 
 export interface TaskTreeDeps {
   file?: string;                   // where the made ones are kept
@@ -81,25 +86,34 @@ export class TaskTrees {
   all(): TaskTree[] { return [...this.trees]; }
   // the worktree session [sid] worked in last, while it is still there
   forSession(sid: string): TaskTree | undefined { return this.trees.find(t => t.sid === sid); }
-  // session [sid]'s conversation is [claude]: kept, for a resume by its id
-  ran(sid: string, claude: string): void {
+  // session [sid]'s conversation is [id]: kept, for a resume by its id
+  ran(sid: string, id: string, kind: 'claude' | 'acp' = 'claude'): void {
     const t = this.forSession(sid);
-    if (!t || t.claude === claude) return;
-    t.claude = claude;
+    if (!t) return;
+    if (kind === 'acp') {
+      if (t.acpSession === id) return;
+      t.acpSession = id;
+    } else {
+      if (t.claude === id) return;
+      t.claude = id;
+    }
     this.save();
   }
-  // A start that resumes conversation [claude] with no task named (the
+  // A start that resumes conversation [id] with no task named (the
   // app's restart of a session) works where that conversation ran, while
   // its worktree is there: now session [sid]'s. null for any other.
-  resumed(claude: string, sid: string): TaskTree | null {
-    const t = this.trees.find(o => o.claude === claude);
+  resumed(id: string, sid: string, kind?: 'claude' | 'acp'): TaskTree | null {
+    const t = this.trees.find(o =>
+      kind === 'claude' ? o.claude === id
+        : kind === 'acp' ? o.acpSession === id
+          : o.claude === id || o.acpSession === id);
     if (!t?.cwd || !existsSync(t.cwd)) return null;
     t.sid = sid;
     this.save();
     return t;
   }
   // is a worktree due for task [id] at all (before any look at the cwd)
-  wanted(id: unknown): boolean { return this.d.create !== false && taskTag(id) !== null; }
+  wanted(id: unknown, required = false): boolean { return (required || this.d.create !== false) && taskTag(id) !== null; }
 
   private git(cwd: string, args: string[], timeout = 30_000, also?: string[]): Promise<string> {
     return hardGit(cwd, args, { timeout, also }, this.run);
@@ -126,10 +140,13 @@ export class TaskTrees {
   }
 
   // Where the session [sid] of task [id], asked to start in [cwd], works.
-  // Never rejects: anything that stops the worktree leaves the cwd as asked,
-  // with a note when it was a failure (not when no worktree is due).
+  // Unless [opts.required] is true, never rejects: anything that stops the
+  // worktree leaves the cwd as asked, with a note when it was a failure
+  // (not when no worktree is due). When [opts.required] is true, fails
+  // closed instead of falling back to the shared checkout.
   // [placed] runs before a sweep can, so the caller can mark it in use.
-  place(cwd: string, id: unknown, sid: string, placed?: (p: Placed) => void): Promise<Placed> {
+  place(cwd: string, id: unknown, sid: string, placed?: (p: Placed) => void, opts?: PlaceOptions): Promise<Placed> {
+    const required = opts?.required === true;
     // from before git is asked until the session is in it, the worktree is
     // spoken for: freeing space runs outside this queue and sees no session
     // there yet, so it asks inHand() too
@@ -139,8 +156,11 @@ export class TaskTrees {
     const done = () => { for (const w of want) { const n = (this.hand.get(w) ?? 1) - 1; if (n > 0) this.hand.set(w, n); else this.hand.delete(w); } };
     return this.locked(async () => {
       let p: Placed;
-      try { p = await this.make(cwd, id, sid); }
-      catch (e) { p = { cwd, note: `no worktree for this task (${errLine(e)}); working in ${cwd}` }; }
+      try { p = await this.make(cwd, id, sid, required); }
+      catch (e) {
+        if (required) throw new Error(`reins: failed to create isolated worktree for parallel task: ${errLine(e)}`);
+        p = { cwd, note: `no worktree for this task (${errLine(e)}); working in ${cwd}` };
+      }
       try { placed?.(p); } catch { /* the caller's own trouble */ }
       return p;
     }).finally(done);
@@ -157,18 +177,41 @@ export class TaskTrees {
     return out;
   }
 
-  private async make(cwd: string, id: unknown, sid: string): Promise<Placed> {
+  private async make(cwd: string, id: unknown, sid: string, required = false): Promise<Placed> {
     const tag = taskTag(id);
-    if (this.d.create === false || !tag || !cwd) return { cwd };
+    if (!tag) {
+      if (required) throw new Error('missing or invalid task id');
+      return { cwd };
+    }
+    if (!cwd) {
+      if (required) throw new Error('no working directory specified');
+      return { cwd };
+    }
+    if (this.d.create === false) {
+      if (required) throw new Error('task worktrees are disabled on this machine');
+      return { cwd };
+    }
     // a project host's tree is a mount of another machine: left alone
-    if (hostFor(this.d.hosts ?? [], cwd)) return { cwd };
+    if (hostFor(this.d.hosts ?? [], cwd)) {
+      if (required) throw new Error(`${cwd} is under a remote project host`);
+      return { cwd };
+    }
     let top: string, gitDir: string, common: string, prefix: string;
     try {
       [top, gitDir, common, prefix] = (await this.git(cwd,
         ['rev-parse', '--path-format=absolute', '--show-toplevel', '--git-dir', '--git-common-dir', '--show-prefix'], 10_000)).split('\n');
-    } catch { return { cwd }; }   // not a repo (or a bare one): nothing to do
-    if (!top || !gitDir || gitDir !== common) return { cwd };   // a linked worktree already
-    if (hostFor(this.d.hosts ?? [], top)) return { cwd };
+    } catch (e) {
+      if (required) throw new Error(`${cwd} is not a git repository (${errLine(e)})`);
+      return { cwd };   // not a repo (or a bare one): nothing to do
+    }
+    if (!top || !gitDir || gitDir !== common) {
+      if (required) throw new Error(!top || !gitDir ? `${cwd} is not a git working tree` : `${cwd} is already a linked worktree`);
+      return { cwd };   // a linked worktree already
+    }
+    if (hostFor(this.d.hosts ?? [], top)) {
+      if (required) throw new Error(`${top} is under a remote project host`);
+      return { cwd };
+    }
     const path = join(dirname(top), `${basename(top)}-task-${tag}`);
     const branch = `task/${tag}`;
     const tree: TaskTree = { task: String(id), main: top, path, branch, sid };
