@@ -3718,6 +3718,18 @@
 ++  sheet-headers
   ^-  (list @t)
   ~['ID' 'Ready' 'Status' 'Project' 'Title' 'Spec' 'Priority' 'Notes']
+::  +clean-sheet-cell: normalize a Reins-owned sheet cell (Status/Notes):
+::  strip C0 control bytes (< 0x20 except \t and \n), trim whitespace, and
+::  cap at [max] UTF-8 bytes so write-back and read-back always converge
+::
+++  clean-sheet-cell
+  |=  [t=@t max=@ud]
+  ^-  @t
+  =/  cleaned=@t
+    %-  crip
+    %+  skim  (trip t)
+    |=(c=@tD |(=(9 c) =(10 c) (gte c 32)))
+  (trim-ws (cut-bytes (trim-ws cleaned) max))
 ::  +sheet-slug: lowercase [a-z0-9-] slug from a sheet name, collapsing
 ::  repeated dashes and trimming leading/trailing dashes (max 48 bytes)
 ::
@@ -3734,6 +3746,7 @@
       |-  ^-  tape
       ?~  res  ~
       ?:(=('-' i.res) $(res t.res) res)
+    =.  res  (scag 48 res)
     =/  rev=tape  (flop res)
     =.  rev
       |-  ^-  tape
@@ -3741,7 +3754,7 @@
       ?:(=('-' i.rev) $(rev t.rev) rev)
     =/  fin=tape  (flop rev)
     ?~  fin  'sheet'
-    (end [3 48] (crip fin))
+    (crip fin)
   =/  c=@tD  i.raw
   ?:  |(&((gte c 'a') (lte c 'z')) &((gte c '0') (lte c '9')))
     $(raw t.raw, out [c out], dash |)
@@ -3796,7 +3809,7 @@
       ''                                        ::  title
       100                                       ::  priority
       0                                         ::  row-order
-      ?=(%parked status.t)                      ::  draft
+      &(!st ?=(%parked status.t))               ::  draft (%.n for started)
       ?=(%open status.t)                        ::  ready
       st                                        ::  started
       ?:(st `item.t ~)                          ::  frozen-spec
@@ -3808,6 +3821,9 @@
       '{}'                                      ::  opts
       ?:(?=(%open status.t) `created.t ~)       ::  queued-at
       ''                                        ::  note
+      %.y                                       ::  id-confirmed
+      ''                                        ::  row-project
+      %.n                                       ::  owner-parked
   ==
 ::  +opt-cord-at: optional nullable string field; omitted/null/'' -> `~;
 ::  non-string non-null -> ~ (invalid)
@@ -3950,6 +3966,7 @@
     =/  rv  (nu-at m 'rev')
     =/  rs  (~(get by m) 'rows')
     ?.  &(?=(^ rv) ?=([~ %a *] rs))  ~
+    ?:  (gth (lent p.u.rs) 2.000)  ~
     =/  parsed=(list sheet-row:reins)  (murn p.u.rs de-sheet-row)
     ?:  =(%'rows' u.br)  `[%rows u.id u.rv parsed]
     `[%stale u.id u.rv parsed]
@@ -3979,6 +3996,8 @@
       ['opts' s+opts.m]
       ['queuedAt' ?~(queued-at.m ~ (numb:enjs:format (da-unix u.queued-at.m)))]
       ['note' s+note.m]
+      ['idConfirmed' b+id-confirmed.m]
+      ['ownerParked' b+owner-parked.m]
   ==
 ::  +with-task-meta: attach additive "meta" field to a /x/tasks row
 ::

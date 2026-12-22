@@ -2793,4 +2793,68 @@
     (expect-eq !>(`(unit json)``s+'batch') !>((~(get by p.b) 'type')))
     (expect-eq !>(2) !>((lent p.its)))
   ==
+++  test-sheet-slug-trailing-dash-and-punctuation
+  =/  a47=@t  (crip (reap 47 'a'))
+  =/  a48=@t  (crip (reap 48 'a'))
+  =/  a50=@t  (crip (reap 50 'a'))
+  ;:  weld
+    ::  47 'a' + ' b' cuts at byte 48 ('-') and strips the trailing dash
+    (expect-eq !>(a47) !>((sheet-slug:reins (cat 3 a47 ' b'))))
+    ::  punctuation not in separator set is dropped
+    (expect-eq !>('ab') !>((sheet-slug:reins 'a!b')))
+    ::  max 48 bytes
+    (expect-eq !>(a48) !>((sheet-slug:reins a50)))
+  ==
+++  test-clean-sheet-cell-strips-c0-and-clamps
+  =/  dirty=@t  (crip (weld "  \1b[31mhi\0d\0a\09there\07  " ""))
+  =/  long=@t   (crip (reap 1.200 'x'))
+  ;:  weld
+    (expect-eq !>('[31mhi\0a\09there') !>((clean-sheet-cell:reins dirty 1.000)))
+    (expect-eq !>(1.000) !>((met 3 (clean-sheet-cell:reins long 1.000))))
+  ==
+++  test-de-sheet-bridge-row-cap-2000
+  =/  row-j=json
+    %-  pairs:enjs:format
+    :~  ['row' (numb:enjs:format 2)]
+        ['id' s+'']
+        ['ready' s+'']
+        ['status' s+'']
+        ['project' s+'p']
+        ['title' s+'T']
+        ['spec' s+'S']
+        ['priority' s+'']
+        ['notes' s+'']
+    ==
+  =/  mk-rows
+    |=  n=@ud
+    ^-  json
+    %-  pairs:enjs:format
+    :~  ['bridge' s+'rows']
+        ['sheetId' s+'0v1']
+        ['rev' (numb:enjs:format 1)]
+        ['rows' [%a (reap n row-j)]]
+    ==
+  ;:  weld
+    (expect !>(?=(^ (de-sheet-bridge:reins (mk-rows 2.000)))))
+    (expect-eq !>(`(unit sheet-bridge:sur)`~) !>((de-sheet-bridge:reins (mk-rows 2.001))))
+  ==
+++  test-default-task-meta-started-and-wire-fields
+  =/  t0=@da  ~2026.12.21..10.00.00
+  =/  t-started-parked=task:sur
+    [`@uv`0v1 'p' 'item' [~zod %claude-code ''] '/p' %parked t0 ~zod `t0 ~]
+  =/  t-unstarted-parked=task:sur
+    [`@uv`0v2 'p' 'item' [~zod %claude-code ''] '/p' %parked t0 ~zod ~ ~]
+  =/  m1=task-meta:sur  (default-task-meta:reins t-started-parked)
+  =/  m2=task-meta:sur  (default-task-meta:reins t-unstarted-parked)
+  =/  j1=json  (en-task-meta:reins m1 ~)
+  ?>  ?=([%o *] j1)
+  ;:  weld
+    ::  M4: started parked task is NOT a draft
+    (expect-eq !>([& | & |]) !>([started.m1 draft.m1 id-confirmed.m1 owner-parked.m1]))
+    ::  unstarted parked task IS a draft
+    (expect-eq !>([| & & |]) !>([started.m2 draft.m2 id-confirmed.m2 owner-parked.m2]))
+    ::  additive wire fields present
+    (expect-eq !>(`(unit json)``b+&) !>((~(get by p.j1) 'idConfirmed')))
+    (expect-eq !>(`(unit json)``b+|) !>((~(get by p.j1) 'ownerParked')))
+  ==
 --

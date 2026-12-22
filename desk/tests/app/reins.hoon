@@ -9898,6 +9898,31 @@
       ['rev' (numb:enjs:format rev)]
       ['rows' [%a rs]]
   ==
+++  patched-bridge-j
+  |=  [sid=sheet-id:sur rev=@ud]
+  ^-  json
+  %-  pairs:enjs:format
+  :~  ['bridge' s+'patched']
+      ['sheetId' s+(scot %uv sid)]
+      ['rev' (numb:enjs:format rev)]
+  ==
+++  created-bridge-j
+  |=  [sid=sheet-id:sur page=@t rev=@ud]
+  ^-  json
+  %-  pairs:enjs:format
+  :~  ['bridge' s+'created']
+      ['sheetId' s+(scot %uv sid)]
+      ['page' s+page]
+      ['rev' (numb:enjs:format rev)]
+  ==
+++  error-bridge-j
+  |=  [sid=sheet-id:sur detail=@t]
+  ^-  json
+  %-  pairs:enjs:format
+  :~  ['bridge' s+'error']
+      ['sheetId' s+(scot %uv sid)]
+      ['detail' s+detail]
+  ==
 ::  1. state-25 -> state-26 lossless migration: tasks + all 5 request statuses
 ++  test-load-25-to-26-migrates-tasks-and-all-five-request-statuses
   =/  t0=@da  ~2026.12.21..10.00.00
@@ -9948,8 +9973,9 @@
   =/  m25  (~(got by task-meta.got) `@uv`0v25)
   ;<  ~  bind:m  (ex-equal !>(`task-status:sur`%parked) !>(status:(~(got by tasks.got) `@uv`0v21)))
   ;<  ~  bind:m  (ex-equal !>(`[task-source:sur ? ? ?]`[%request & | |]) !>([source.m21 draft.m21 ready.m21 started.m21]))
-  ;<  ~  bind:m  (ex-equal !>(`task-status:sur`%open) !>(status:(~(got by tasks.got) `@uv`0v22)))
-  ;<  ~  bind:m  (ex-equal !>(`[task-source:sur ? ? ?]`[%request | & |]) !>([source.m22 draft.m22 ready.m22 started.m22]))
+  ;<  ~  bind:m  (ex-equal !>(`task-status:sur`%parked) !>(status:(~(got by tasks.got) `@uv`0v22)))
+  ;<  ~  bind:m  (ex-equal !>(`[task-source:sur ? ? ?]`[%request & | |]) !>([source.m22 draft.m22 ready.m22 started.m22]))
+  ;<  ~  bind:m  (ex-equal !>('migrated from feature requests queue; mark Ready to run') !>(note.m22))
   ;<  ~  bind:m  (ex-equal !>(`task-status:sur`%open) !>(status:(~(got by tasks.got) `@uv`0v23)))
   ;<  ~  bind:m  (ex-equal !>(`[task-source:sur ? ? ?]`[%request | & &]) !>([source.m23 draft.m23 ready.m23 started.m23]))
   ;<  ~  bind:m  (ex-equal !>(`(unit sid:sur)``s-sid) !>(session:(~(got by tasks.got) `@uv`0v23)))
@@ -10048,7 +10074,10 @@
         (mk-row-j 3 '' 'ready' '' 'proj-b' 'High' 'Spec B' 'high' '')
         (mk-row-j 4 '' 'x' '' 'proj-c' 'Med' 'Spec C' 'medium' '')
     ==
-  ;<  c1=(list card)  bind:m  (bridge-poke (rows-bridge-j 'rows' sid 1 rs))
+  ;<  c0=(list card)  bind:m  (bridge-poke (rows-bridge-j 'rows' sid 1 rs))
+  ::  C2 gate: newly minted blank-ID rows do NOT start until ID is confirmed
+  ;<  ~  bind:m  (ex-equal !>(0) !>((lent (start-opts-list c0))))
+  ;<  c1=(list card)  bind:m  (bridge-poke (patched-bridge-j sid 2))
   ::  STRICTLY ONE starts across all projects (highest priority: proj-b), no worktree on conc=1
   =/  starts1  (start-opts-list c1)
   ;<  ~  bind:m  (ex-equal !>(1) !>((lent starts1)))
@@ -10105,7 +10134,9 @@
         (mk-row-j 3 '' '1' '' 'proj-b' 'Row 3 explicit proj' 'Spec 3' '' '')
         (mk-row-j 4 '' 'true' '' 'proj-c' 'Row 4 queued' 'Spec 4' '' '')
     ==
-  ;<  c1=(list card)  bind:m  (bridge-poke (rows-bridge-j 'rows' sid 1 rs))
+  ;<  c0=(list card)  bind:m  (bridge-poke (rows-bridge-j 'rows' sid 1 rs))
+  ;<  ~  bind:m  (ex-equal !>(0) !>((lent (start-opts-list c0))))
+  ;<  c1=(list card)  bind:m  (bridge-poke (patched-bridge-j sid 2))
   =/  starts  (start-opts-list c1)
   ;<  ~  bind:m  (ex-equal !>(2) !>((lent starts)))
   ;<  ~  bind:m
@@ -10130,6 +10161,7 @@
     (bridge-poke (pairs:enjs:format ~[['bridge' s+'created'] ['sheetId' s+(scot %uv sid)] ['page' s+'boards/freeze'] ['rev' (numb:enjs:format 0)]]))
   ;<  *  bind:m
     (bridge-poke (rows-bridge-j 'rows' sid 1 ~[(mk-row-j 2 '' 'yes' '' 'proj-a' 'Card' 'Original spec v1' '' '')]))
+  ;<  *  bind:m  (bridge-poke (patched-bridge-j sid 2))
   ;<  sav2=vase  bind:m  get-save
   =/  t0=task:sur  (head ~(val by tasks:(saved sav2)))
   =/  m0=task-meta:sur  (~(got by task-meta:(saved sav2)) id.t0)
@@ -10137,7 +10169,7 @@
   ;<  ~  bind:m  (ex-equal !>(`(unit @t)``'Original spec v1') !>(frozen-spec.m0))
   ::  collaborator edits Spec mid-run -> NEVER injects turn; freezes original; sets flag
   ;<  ce=(list card)  bind:m
-    (bridge-poke (rows-bridge-j 'rows' sid 2 ~[(mk-row-j 2 short-id.m0 'yes' 'Working' 'proj-a' 'Card' 'Updated spec v2' '' '')]))
+    (bridge-poke (rows-bridge-j 'rows' sid 3 ~[(mk-row-j 2 short-id.m0 'yes' 'Working' 'proj-a' 'Card' 'Updated spec v2' '' '')]))
   ;<  ~  bind:m  (ex-equal !>(|) !>((spits-act ce 'send')))
   ;<  sav3=vase  bind:m  get-save
   =/  t1=task:sur  (~(got by tasks:(saved sav3)) id.t0)
@@ -10174,14 +10206,18 @@
   =/  rs=(list json)
     :~  (mk-row-j 2 '' 'yes' '' 'proj-a' 'Started' 'Run me' '' '')
         (mk-row-j 3 '' '' '' 'proj-a' 'Draft' 'Wait me' '' '')
+        (mk-row-j 4 '' '' '' 'proj-a' 'Survivor' 'Keep me' '' '')
     ==
   ;<  *  bind:m  (bridge-poke (rows-bridge-j 'rows' sid 1 rs))
+  ;<  *  bind:m  (bridge-poke (patched-bridge-j sid 2))
   ;<  sav2=vase  bind:m  get-save
   =/  st2  (saved sav2)
   =/  ts=task:sur  (head (skim ~(val by tasks.st2) |=(t=task:sur =(item.t 'Run me'))))
   =/  td=task:sur  (head (skim ~(val by tasks.st2) |=(t=task:sur =(item.t 'Wait me'))))
-  ::  delete both rows in sheet
-  ;<  *  bind:m  (bridge-poke (rows-bridge-j 'rows' sid 2 ~))
+  =/  tk=task:sur  (head (skim ~(val by tasks.st2) |=(t=task:sur =(item.t 'Keep me'))))
+  =/  kk=@t  short-id:(~(got by task-meta.st2) id.tk)
+  ::  delete rows 2 and 3 in sheet while survivor row 4 remains
+  ;<  *  bind:m  (bridge-poke (rows-bridge-j 'rows' sid 3 ~[(mk-row-j 4 kk '' '' 'proj-a' 'Survivor' 'Keep me' '' '')]))
   ;<  sav3=vase  bind:m  get-save
   =/  st3  (saved sav3)
   =/  ts2=task:sur       (~(got by tasks.st3) id.ts)
@@ -10210,6 +10246,7 @@
     (bridge-poke (pairs:enjs:format ~[['bridge' s+'created'] ['sheetId' s+(scot %uv sid)] ['page' s+'boards/arc'] ['rev' (numb:enjs:format 0)]]))
   ;<  *  bind:m
     (bridge-poke (rows-bridge-j 'rows' sid 1 ~[(mk-row-j 2 '' 'yes' '' 'proj-a' 'Active' 'Go' '' '') (mk-row-j 3 '' '' '' 'proj-a' 'Draft' 'Hold' '' '')]))
+  ;<  *  bind:m  (bridge-poke (patched-bridge-j sid 2))
   ;<  ca=(list card)  bind:m  (do-poke %reins-sheet !>(`sheet-do:sur`[%archive sid]))
   ::  unwatch-sheet emitted, NO kill spit
   ;<  ~  bind:m  (ex-equal !>(|) !>((spits-kill ca)))
@@ -10286,7 +10323,9 @@
     :~  (mk-row-j 2 '' 'yes' '' '' 'NoProj' 'Missing proj spec' 'high' '')
         (mk-row-j 3 '' 'yes' '' 'proj-a' 'HasProj' 'Wait for zod' 'low' '')
     ==
-  ;<  c1=(list card)  bind:m  (bridge-poke (rows-bridge-j 'rows' sid 1 rs))
+  ;<  c0=(list card)  bind:m  (bridge-poke (rows-bridge-j 'rows' sid 1 rs))
+  ;<  ~  bind:m  (ex-equal !>(|) !>((spits-act c0 'start')))
+  ;<  c1=(list card)  bind:m  (bridge-poke (patched-bridge-j sid 2))
   ;<  ~  bind:m  (ex-equal !>(|) !>((spits-act c1 'start')))
   ;<  sav2=vase  bind:m  get-save
   =/  st2  (saved sav2)
@@ -10336,4 +10375,508 @@
   =/  m3=task-meta:sur  (~(got by task-meta:(saved sav3)) id.t1)
   ;<  ~  bind:m  (ex-equal !>(25) !>(priority.m3))
   (ex-equal !>(`[task-status:sur ? ?]`[%open | &]) !>([status.t3 draft.m3 ready.m3]))
+::  12. C1: mass-deletion guard on empty rows + safe reappearance of started/done cards
+++  test-c1-empty-rows-guard-and-safe-reappearance
+  =/  defs=sheet-defaults:sur  [`'proj-a' ~ %claude-code 'sonnet' 'auto' ~]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(sheet-test-state))
+  ;<  *  bind:m  (do-poke %reins-sheet !>(`sheet-do:sur`[%create 'Guard' 1 defs]))
+  ;<  sav1=vase  bind:m  get-save
+  =/  sid=sheet-id:sur  id:(head ~(val by sheets:(saved sav1)))
+  ;<  *  bind:m  (bridge-poke (created-bridge-j sid 'boards/guard' 0))
+  =/  rs=(list json)
+    :~  (mk-row-j 2 '' 'yes' '' 'proj-a' 'DoneCard' 'Spec done' '' '')
+        (mk-row-j 3 '' '' '' 'proj-a' 'DraftCard' 'Spec draft' '' '')
+    ==
+  ;<  *  bind:m  (bridge-poke (rows-bridge-j 'rows' sid 1 rs))
+  ;<  *  bind:m  (bridge-poke (patched-bridge-j sid 2))
+  ;<  sav2=vase  bind:m  get-save
+  =/  st2  (saved sav2)
+  =/  td=task:sur  (head (skim ~(val by tasks.st2) |=(t=task:sur =(item.t 'Spec done'))))
+  =/  tf=task:sur  (head (skim ~(val by tasks.st2) |=(t=task:sur =(item.t 'Spec draft'))))
+  =/  kd=@t  short-id:(~(got by task-meta.st2) id.td)
+  =/  kf=@t  short-id:(~(got by task-meta.st2) id.tf)
+  ::  finish DoneCard
+  ;<  *  bind:m  (do-poke %reins-task-do !>(`task-do:sur`[%set-status id.td %done]))
+  ::  empty rows payload (e.g. renamed header) -> refuse reconcile, set %error, cards untouched
+  ;<  *  bind:m  (bridge-poke (rows-bridge-j 'rows' sid 3 ~))
+  ;<  sav3=vase  bind:m  get-save
+  =/  st3  (saved sav3)
+  =/  sh3  (~(got by sheets.st3) sid)
+  ;<  ~  bind:m  (ex-equal !>(`sheet-status:sur`%error) !>(status.sh3))
+  ;<  ~  bind:m  (ex-equal !>('empty sheet payload; check header row') !>(last-error.sh3))
+  ;<  ~  bind:m  (ex-equal !>(|) !>(removed-from-sheet:(~(got by task-meta.st3) id.td)))
+  ;<  ~  bind:m  (ex-equal !>(|) !>(hidden:(~(got by task-meta.st3) id.tf)))
+  ::  DoneCard temporarily missing while DraftCard stays -> marked removed-from-sheet
+  ;<  *  bind:m  (bridge-poke (rows-bridge-j 'rows' sid 4 ~[(mk-row-j 3 kf '' '' 'proj-a' 'DraftCard' 'Spec draft' '' '')]))
+  ;<  sav4=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(&) !>(removed-from-sheet:(~(got by task-meta:(saved sav4)) id.td)))
+  ::  DoneCard reappears with Ready=yes -> reconnects to original Done card, NO re-mint, NO start!
+  =/  back=(list json)
+    :~  (mk-row-j 2 kd 'yes' '' 'proj-a' 'DoneCard' 'Spec done' '' '')
+        (mk-row-j 3 kf '' '' 'proj-a' 'DraftCard' 'Spec draft' '' '')
+    ==
+  ;<  cr=(list card)  bind:m  (bridge-poke (rows-bridge-j 'rows' sid 5 back))
+  ;<  ~  bind:m  (ex-equal !>(|) !>((spits-act cr 'start')))
+  ;<  sav5=vase  bind:m  get-save
+  =/  st5  (saved sav5)
+  ;<  ~  bind:m  (ex-equal !>(2) !>(~(wyt by tasks.st5)))
+  ;<  ~  bind:m  (ex-equal !>(`task-status:sur`%done) !>(status:(~(got by tasks.st5) id.td)))
+  ;<  ~  bind:m  (ex-equal !>(|) !>(removed-from-sheet:(~(got by task-meta.st5) id.td)))
+  (ex-equal !>('') !>(note:(~(got by task-meta.st5) id.td)))
+::  13. Lattice C2: blank-ID confirmation gate + stale CAS dedup without duplicate dispatch
+++  test-c2-blank-id-confirmation-gate-and-stale-cas-dedup
+  =/  defs=sheet-defaults:sur  [`'proj-a' ~ %claude-code 'sonnet' 'auto' ~]
+  =/  t0=@da  ~2026.12.21..10.00.00
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(sheet-test-state))
+  ;<  *  bind:m  (set-now t0)
+  ;<  *  bind:m  (do-poke %reins-sheet !>(`sheet-do:sur`[%create 'Conf' 2 defs]))
+  ;<  sav1=vase  bind:m  get-save
+  =/  sid=sheet-id:sur  id:(head ~(val by sheets:(saved sav1)))
+  ;<  *  bind:m  (bridge-poke (created-bridge-j sid 'boards/conf' 0))
+  ::  blank-ID Ready row arrives -> unconfirmed, zero starts
+  ;<  c1=(list card)  bind:m
+    (bridge-poke (rows-bridge-j 'rows' sid 1 ~[(mk-row-j 2 '' 'yes' '' 'proj-a' 'Task A' 'Build A' '' '')]))
+  ;<  ~  bind:m  (ex-equal !>(|) !>((spits-act c1 'start')))
+  ;<  sav2=vase  bind:m  get-save
+  =/  t1=task:sur       (head ~(val by tasks:(saved sav2)))
+  =/  m1=task-meta:sur  (~(got by task-meta:(saved sav2)) id.t1)
+  ;<  ~  bind:m  (ex-equal !>(|) !>(id-confirmed.m1))
+  ::  tick-wake skips unconfirmed card; prompt-now refuses it
+  ;<  ct=(list card)  bind:m  (do-arvo /tick [%behn %wake ~])
+  ;<  ~  bind:m  (ex-equal !>(|) !>((spits-act ct 'start')))
+  ;<  ~  bind:m  (ex-fail (do-poke %reins-task-do !>(`task-do:sur`[%prompt-now id.t1])))
+  ::  CAS stale at later time with blank ID shifted to row 3 + another blank row -> NO duplicate of Task A!
+  ;<  *  bind:m  (set-now (add t0 ~s10))
+  =/  stale-rs=(list json)
+    :~  (mk-row-j 2 '' '' '' 'proj-a' 'Inserted' 'New draft' '' '')
+        (mk-row-j 3 '' 'yes' '' 'proj-a' 'Task A' 'Build A' '' '')
+    ==
+  ;<  cs=(list card)  bind:m  (bridge-poke (rows-bridge-j 'stale' sid 2 stale-rs))
+  ;<  ~  bind:m  (ex-equal !>(|) !>((spits-act cs 'start')))
+  ;<  sav3=vase  bind:m  get-save
+  =/  st3  (saved sav3)
+  ;<  ~  bind:m  (ex-equal !>(2) !>(~(wyt by tasks.st3)))
+  ;<  ~  bind:m  (ex-equal !>(3) !>(row-order:(~(got by task-meta.st3) id.t1)))
+  ::  stale patched with older rev=1 is ignored
+  ;<  cp0=(list card)  bind:m  (bridge-poke (patched-bridge-j sid 1))
+  ;<  ~  bind:m  (ex-equal !>(|) !>((spits-act cp0 'start')))
+  ::  patched at rev=3 confirms IDs and immediately starts Task A!
+  ;<  cp=(list card)  bind:m  (bridge-poke (patched-bridge-j sid 3))
+  ;<  ~  bind:m  (ex-equal !>(&) !>((spits-act cp 'start')))
+  ;<  sav4=vase  bind:m  get-save
+  =/  m4=task-meta:sur  (~(got by task-meta:(saved sav4)) id.t1)
+  (ex-equal !>([& &]) !>([id-confirmed.m4 started.m4]))
+::  14. M1 + M2 + M3: state-25 migration with task-host=~ and remote task-host=~nec
+++  test-m1-m2-m3-migration-no-task-host-and-remote-host
+  =/  t0=@da  ~2026.12.21..10.00.00
+  =/  rn=request-run:sur  [~zod %claude-code '/srv/p' '{"project":"p"}']
+  =/  rq=request:sur      [`@uv`0v31 'p' 'queued item' %queued t0 `t0 `rn ~ '']
+  ::  Case A (M1 + M3): task-host=~ with legacy queued request -> claims ~zod, migrates as parked draft
+  =/  st-a=state-now  *state-now
+  =.  task-host.st-a  ~
+  =.  requests.st-a   (my ~[[`@uv`0v31 rq]])
+  =/  old-a  [%25 +>+>+>.st-a]
+  ::  Case B (M2): task-host=`~nec with legacy queued request -> clears requests, never runs on hello/active
+  =/  st-b=state-now  *state-now
+  =.  task-host.st-b  `~nec
+  =.  requests.st-b   (my ~[[`@uv`0v31 rq]])
+  =/  old-b  [%25 +>+>+>.st-b]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(old-a))
+  ;<  sav-a=vase  bind:m  get-save
+  =/  ga  (saved sav-a)
+  ;<  ~  bind:m  (ex-equal !>(`(unit ship)``~zod) !>(task-host.ga))
+  ;<  ~  bind:m  (ex-equal !>(0) !>(~(wyt by requests.ga)))
+  ;<  ~  bind:m  (ex-equal !>(1) !>(~(wyt by tasks.ga)))
+  =/  ta=task:sur       (~(got by tasks.ga) `@uv`0v31)
+  =/  ma=task-meta:sur  (~(got by task-meta.ga) `@uv`0v31)
+  ;<  ~  bind:m  (ex-equal !>(`task-status:sur`%parked) !>(status.ta))
+  ;<  ~  bind:m  (ex-equal !>([& | |]) !>([draft.ma ready.ma started.ma]))
+  ;<  ~  bind:m  (ex-equal !>('migrated from feature requests queue; mark Ready to run') !>(note.ma))
+  ::  Case B: remote task host clears legacy requests and never runs them
+  ;<  *  bind:m  (do-load reins-agent `!>(old-b))
+  ;<  sav-b=vase  bind:m  get-save
+  =/  gb  (saved sav-b)
+  ;<  ~  bind:m  (ex-equal !>(`(unit ship)``~nec) !>(task-host.gb))
+  ;<  ~  bind:m  (ex-equal !>(0) !>(~(wyt by requests.gb)))
+  ;<  ~  bind:m  (ex-equal !>(0) !>(~(wyt by tasks.gb)))
+  ;<  ch=(list card)  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (hello-env ~)])
+  ;<  ~  bind:m  (ex-equal !>(|) !>((spits-act ch 'start')))
+  ;<  ca=(list card)  bind:m  (set-dev ~zod %active)
+  (ex-equal !>(|) !>((spits-act ca 'start')))
+::  15. M4 + Minor 5: reopening pre-upgrade started tasks AND reopened sheet card restarts cleanly
+++  test-m4-reopen-pre-upgrade-and-minor5-sheet-reopen
+  =/  t0=@da  ~2026.12.21..10.00.00
+  =/  st=state-now  sheet-test-state
+  =/  t-done=task:sur
+    [`@uv`0v41 'proj-a' 'old done' [~zod %claude-code 'sonnet'] '/srv/proj-a' %done t0 ~zod `t0 ~]
+  =/  t-park=task:sur
+    [`@uv`0v42 'proj-a' 'old parked' [~zod %claude-code 'sonnet'] '/srv/proj-a' %parked t0 ~zod `t0 ~]
+  =.  tasks.st  (my ~[[`@uv`0v41 t-done] [`@uv`0v42 t-park]])
+  =/  old  [%25 +>+>+>.st]
+  =/  defs=sheet-defaults:sur  [`'proj-a' ~ %claude-code 'sonnet' 'auto' ~]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(old))
+  ;<  *  bind:m  (set-now (add t0 ~m10))
+  ::  reopen pre-upgrade done and parked started tasks -> ready=%.y, draft=%.n, prompt-now succeeds!
+  ;<  *  bind:m  (do-poke %reins-task-do !>(`task-do:sur`[%set-status `@uv`0v41 %open]))
+  ;<  *  bind:m  (do-poke %reins-task-do !>(`task-do:sur`[%set-status `@uv`0v42 %open]))
+  ;<  sav1=vase  bind:m  get-save
+  =/  m41  (~(got by task-meta:(saved sav1)) `@uv`0v41)
+  =/  m42  (~(got by task-meta:(saved sav1)) `@uv`0v42)
+  ;<  ~  bind:m  (ex-equal !>([| & &]) !>([draft.m41 ready.m41 started.m41]))
+  ;<  ~  bind:m  (ex-equal !>([| & &]) !>([draft.m42 ready.m42 started.m42]))
+  ;<  cp1=(list card)  bind:m  (do-poke %reins-task-do !>(`task-do:sur`[%prompt-now `@uv`0v41]))
+  ;<  ~  bind:m  (ex-equal !>(&) !>((spits-act cp1 'start')))
+  ;<  cp2=(list card)  bind:m  (do-poke %reins-task-do !>(`task-do:sur`[%prompt-now `@uv`0v42]))
+  ;<  ~  bind:m  (ex-equal !>(&) !>((spits-act cp2 'start')))
+  ::  Minor 5: started sheet card done -> reopened -> restarts immediately via advance-sheet!
+  ;<  *  bind:m  (do-poke %reins-sheet !>(`sheet-do:sur`[%create 'Reopen' 1 defs]))
+  ;<  sav2=vase  bind:m  get-save
+  =/  sid=sheet-id:sur  id:(head ~(val by sheets:(saved sav2)))
+  ;<  *  bind:m  (bridge-poke (created-bridge-j sid 'boards/reopen' 0))
+  ;<  *  bind:m
+    (bridge-poke (rows-bridge-j 'rows' sid 1 ~[(mk-row-j 2 '' 'yes' '' 'proj-a' 'S1' 'Sheet spec' '' '')]))
+  ;<  *  bind:m  (bridge-poke (patched-bridge-j sid 2))
+  ;<  sav3=vase  bind:m  get-save
+  =/  ts=task:sur  (head (skim ~(val by tasks:(saved sav3)) |=(t=task:sur =(item.t 'Sheet spec'))))
+  ;<  *  bind:m  (do-poke %reins-task-do !>(`task-do:sur`[%set-status id.ts %done]))
+  ;<  sav4=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(`(unit sid:sur)`~) !>(session:(~(got by tasks:(saved sav4)) id.ts)))
+  ::  reopen sheet card -> slot free, so advance-sheet immediately restarts it with frozen-spec intact!
+  ;<  cr=(list card)  bind:m  (do-poke %reins-task-do !>(`task-do:sur`[%set-status id.ts %open]))
+  ;<  ~  bind:m  (ex-equal !>(&) !>((spits-act cr 'start')))
+  ;<  sav5=vase  bind:m  get-save
+  =/  ts5  (~(got by tasks:(saved sav5)) id.ts)
+  =/  ms5  (~(got by task-meta:(saved sav5)) id.ts)
+  ;<  ~  bind:m  (ex-equal !>(&) !>(?=(^ session.ts5)))
+  (ex-equal !>(`(unit @t)``'Sheet spec') !>(frozen-spec.ms5))
+::  16. M5: %delete on live sheet card cancels+hides and absorbs future syncs
+++  test-m5-delete-live-sheet-card-absorbs-future-syncs
+  =/  defs=sheet-defaults:sur  [`'proj-a' ~ %claude-code 'sonnet' 'auto' ~]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(sheet-test-state))
+  ;<  *  bind:m  (do-poke %reins-sheet !>(`sheet-do:sur`[%create 'DelLive' 1 defs]))
+  ;<  sav1=vase  bind:m  get-save
+  =/  sid=sheet-id:sur  id:(head ~(val by sheets:(saved sav1)))
+  ;<  *  bind:m  (bridge-poke (created-bridge-j sid 'boards/dellive' 0))
+  ;<  *  bind:m
+    (bridge-poke (rows-bridge-j 'rows' sid 1 ~[(mk-row-j 2 '' 'yes' '' 'proj-a' 'KillMe' 'Run once' '' '')]))
+  ;<  *  bind:m  (bridge-poke (patched-bridge-j sid 2))
+  ;<  sav2=vase  bind:m  get-save
+  =/  t0=task:sur       (head ~(val by tasks:(saved sav2)))
+  =/  k0=@t             short-id:(~(got by task-meta:(saved sav2)) id.t0)
+  ::  owner deletes card while sheet is live -> cancelled + hidden + short-id recorded in deleted-ids
+  ;<  cd=(list card)  bind:m  (do-poke %reins-task-do !>(`task-do:sur`[%delete id.t0]))
+  ;<  ~  bind:m  (ex-equal !>(&) !>((spits-kill cd)))
+  ;<  sav3=vase  bind:m  get-save
+  =/  st3  (saved sav3)
+  ;<  ~  bind:m  (ex-equal !>(`task-status:sur`%cancelled) !>(status:(~(got by tasks.st3) id.t0)))
+  ;<  ~  bind:m  (ex-equal !>(&) !>(hidden:(~(got by task-meta.st3) id.t0)))
+  ;<  ~  bind:m  (ex-equal !>(&) !>((~(has in deleted-ids:(~(got by sheets.st3) sid)) k0)))
+  ::  next sync still carries row with k0 and Ready=yes -> absorbed! no re-mint, no start!
+  ;<  cr=(list card)  bind:m
+    (bridge-poke (rows-bridge-j 'rows' sid 3 ~[(mk-row-j 2 k0 'yes' '' 'proj-a' 'KillMe' 'Run once' '' '')]))
+  ;<  ~  bind:m  (ex-equal !>(|) !>((spits-act cr 'start')))
+  ;<  sav4=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(1) !>(~(wyt by tasks:(saved sav4))))
+  (ex-equal !>(&) !>(hidden:(~(got by task-meta:(saved sav4)) id.t0)))
+::  17. M6: duplicate IDs use two-pass matching and mint copies as parked drafts
+++  test-m6-duplicate-ids-two-pass-and-draft-copies
+  =/  defs=sheet-defaults:sur  [`'proj-a' ~ %claude-code 'sonnet' 'auto' ~]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(sheet-test-state))
+  ;<  *  bind:m  (do-poke %reins-sheet !>(`sheet-do:sur`[%create 'Dup' 2 defs]))
+  ;<  sav1=vase  bind:m  get-save
+  =/  sid=sheet-id:sur  id:(head ~(val by sheets:(saved sav1)))
+  ;<  *  bind:m  (bridge-poke (created-bridge-j sid 'boards/dup' 0))
+  ;<  *  bind:m
+    (bridge-poke (rows-bridge-j 'rows' sid 1 ~[(mk-row-j 3 '' 'yes' '' 'proj-a' 'Orig' 'Original spec' '' '')]))
+  ;<  *  bind:m  (bridge-poke (patched-bridge-j sid 2))
+  ;<  sav2=vase  bind:m  get-save
+  =/  orig=task:sur  (head ~(val by tasks:(saved sav2)))
+  =/  k0=@t          short-id:(~(got by task-meta:(saved sav2)) id.orig)
+  ;<  *  bind:m  (do-poke %reins-task-do !>(`task-do:sur`[%set-status id.orig %done]))
+  ::  collaborator copies Done row and pastes it ABOVE original at row 2 with Ready=yes
+  =/  dup-rs=(list json)
+    :~  (mk-row-j 2 k0 'yes' '' 'proj-a' 'Copy' 'Copy spec' '' '')
+        (mk-row-j 3 k0 'yes' 'Done' 'proj-a' 'Orig' 'Original spec' '' '')
+    ==
+  ;<  cdup=(list card)  bind:m  (bridge-poke (rows-bridge-j 'rows' sid 3 dup-rs))
+  ::  ZERO starts! Original binds to row 3 (row-order match), no false spec-edit!
+  ;<  ~  bind:m  (ex-equal !>(|) !>((spits-act cdup 'start')))
+  ;<  sav3=vase  bind:m  get-save
+  =/  st3  (saved sav3)
+  ;<  ~  bind:m  (ex-equal !>(2) !>(~(wyt by tasks.st3)))
+  =/  mo3  (~(got by task-meta.st3) id.orig)
+  ;<  ~  bind:m  (ex-equal !>([3 |]) !>([row-order.mo3 spec-edited.mo3]))
+  ::  copy at row 2 minted as %parked draft with owner-parked=%.y and warning note
+  =/  cp=task:sur  (head (skim ~(val by tasks.st3) |=(t=task:sur !=(id.t id.orig))))
+  =/  mc=task-meta:sur  (~(got by task-meta.st3) id.cp)
+  ;<  ~  bind:m  (ex-equal !>(`task-status:sur`%parked) !>(status.cp))
+  ;<  ~  bind:m  (ex-equal !>([& | | &]) !>([draft.mc ready.mc id-confirmed.mc owner-parked.mc]))
+  ;<  ~  bind:m  (ex-equal !>('copied row: confirm and set Ready again') !>(note.mc))
+  ::  even after %patched confirms copy's new short-id AND next sync still has Ready=yes,
+  ::  copy stays parked until Ready is toggled or owner confirms!
+  ;<  cp1=(list card)  bind:m  (bridge-poke (patched-bridge-j sid 4))
+  ;<  ~  bind:m  (ex-equal !>(|) !>((spits-act cp1 'start')))
+  ;<  cp2=(list card)  bind:m
+    (bridge-poke (rows-bridge-j 'rows' sid 5 ~[(mk-row-j 2 short-id.mc 'yes' '' 'proj-a' 'Copy' 'Copy spec' '' '') (mk-row-j 3 k0 'yes' 'Done' 'proj-a' 'Orig' 'Original spec' '' '')]))
+  (ex-equal !>(|) !>((spits-act cp2 'start')))
+::  18. M7: task-host gating on sheets + archiving on host change and %stand-down
+++  test-m7-task-host-gating-and-archive-on-host-change
+  =/  defs=sheet-defaults:sur  [`'proj-a' ~ %claude-code 'sonnet' 'auto' ~]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(sheet-test-state))
+  ;<  *  bind:m  (do-poke %reins-sheet !>(`sheet-do:sur`[%create 'HostGate' 1 defs]))
+  ;<  sav1=vase  bind:m  get-save
+  =/  sid=sheet-id:sur  id:(head ~(val by sheets:(saved sav1)))
+  ;<  *  bind:m  (bridge-poke (created-bridge-j sid 'boards/hostgate' 0))
+  ;<  *  bind:m
+    (bridge-poke (rows-bridge-j 'rows' sid 1 ~[(mk-row-j 2 '' '' '' 'proj-a' 'T1' 'S1' '' '')]))
+  ::  move task-host away to ~nec -> sheet archived, unwatch-sheet emitted!
+  ;<  cm=(list card)  bind:m  (do-poke %reins-admin !>(`admin:sur`[%set-task-host `~nec]))
+  =/  fs  (sheets-facts cm)
+  ;<  ~  bind:m  (ex-equal !>(1) !>((lent fs)))
+  ?>  ?=(^ fs)
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``s+'unwatch-sheet') !>((~(get by i.fs) 'type')))
+  ;<  sav2=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(`sheet-status:sur`%archived) !>(status:(~(got by sheets:(saved sav2)) sid)))
+  ::  bridge rows while not task-host is ignored (zero tasks minted, zero starts)
+  ;<  cb=(list card)  bind:m
+    (bridge-poke (rows-bridge-j 'rows' sid 2 ~[(mk-row-j 2 '' 'yes' '' 'proj-a' 'T1' 'S1' '' '')]))
+  ;<  ~  bind:m  (ex-equal !>(|) !>((spits-act cb 'start')))
+  ::  also test %stand-down archives active sheets
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-poke %noun !>([%allow ~nec]))
+  ;<  *  bind:m  ((do-as ~nec) (do-poke %reins-designate !>(`designate:sur`[%be-host ~])))
+  ;<  *  bind:m  (set-src ~zod)
+  ;<  *  bind:m  (do-poke %reins-sheet !>(`sheet-do:sur`[%create 'Desig' 1 defs]))
+  ;<  sav3=vase  bind:m  get-save
+  =/  sid2=sheet-id:sur  id:(head ~(val by sheets:(saved sav3)))
+  ;<  *  bind:m  (bridge-poke (created-bridge-j sid2 'boards/desig' 0))
+  ;<  csd=(list card)  bind:m  ((do-as ~nec) (do-poke %reins-designate !>(`designate:sur`[%stand-down ~])))
+  =/  fs2  (sheets-facts csd)
+  ;<  ~  bind:m  (ex-equal !>(1) !>((lent fs2)))
+  ?>  ?=(^ fs2)
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``s+'unwatch-sheet') !>((~(get by i.fs2) 'type')))
+  ;<  sav4=vase  bind:m  get-save
+  (ex-equal !>(`sheet-status:sur`%archived) !>(status:(~(got by sheets:(saved sav4)) sid2)))
+::  19. M8: %creating retries create-sheet; failed-create %error never syncs; prior-created %error does sync
+++  test-m8-creating-retry-and-failed-create-safety
+  =/  defs=sheet-defaults:sur  [`'proj-a' ~ %claude-code 'sonnet' 'auto' ~]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(sheet-test-state))
+  ::  Sheet 1 stays %creating
+  ;<  *  bind:m  (do-poke %reins-sheet !>(`sheet-do:sur`[%create 'StillCreating' 1 defs]))
+  ;<  sav1=vase  bind:m  get-save
+  =/  s1=sheet-id:sur  id:(head ~(val by sheets:(saved sav1)))
+  ::  Sheet 2 fails create immediately (%error with last-sync=~, rev=0)
+  ;<  *  bind:m  (do-poke %reins-sheet !>(`sheet-do:sur`[%create 'Collided' 1 defs]))
+  ;<  sav2=vase  bind:m  get-save
+  =/  s2=sheet-id:sur
+    id:(head (skim ~(val by sheets:(saved sav2)) |=(s=sheet:sur =(name.s 'Collided'))))
+  ;<  *  bind:m  (bridge-poke (error-bridge-j s2 'page already exists'))
+  ::  manual %sync on failed-create sheet fails; manual %sync on %creating re-emits create-sheet
+  ;<  ~  bind:m  (ex-fail (do-poke %reins-sheet !>(`sheet-do:sur`[%sync s2])))
+  ;<  cm1=(list card)  bind:m  (do-poke %reins-sheet !>(`sheet-do:sur`[%sync s1]))
+  =/  mfs1  (sheets-facts cm1)
+  ;<  ~  bind:m  (ex-equal !>(1) !>((lent mfs1)))
+  ?>  ?=(^ mfs1)
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``s+'create-sheet') !>((~(get by i.mfs1) 'type')))
+  ::  Sheet 3 created first (last-sync != ~) then later hits %error
+  ;<  *  bind:m  (do-poke %reins-sheet !>(`sheet-do:sur`[%create 'Recoverable' 1 defs]))
+  ;<  sav3=vase  bind:m  get-save
+  =/  s3=sheet-id:sur
+    id:(head (skim ~(val by sheets:(saved sav3)) |=(s=sheet:sur =(name.s 'Recoverable'))))
+  ;<  *  bind:m  (bridge-poke (created-bridge-j s3 'boards/recoverable' 0))
+  ;<  *  bind:m  (bridge-poke (error-bridge-j s3 'transient read error'))
+  ::  /sheets watch snapshot includes ONLY s3 (never s1 creating or s2 failed-create)
+  ;<  wc=(list card)  bind:m  (do-watch /sheets)
+  =/  wfs  (sheets-facts wc)
+  ?>  ?=(^ wfs)
+  =/  wsh  (~(got by i.wfs) 'sheets')
+  ?>  ?=([%a *] wsh)
+  ;<  ~  bind:m  (ex-equal !>(1) !>((lent p.wsh)))
+  ::  sheet-sync-wake emits ONE batch with 2 items: create-sheet(s1) + sync-request(s3), NOTHING for s2!
+  ;<  cw=(list card)  bind:m  (do-arvo /sheet-sync [%behn %wake ~])
+  =/  sfs  (sheets-facts cw)
+  ;<  ~  bind:m  (ex-equal !>(1) !>((lent sfs)))
+  ?>  ?=(^ sfs)
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``s+'batch') !>((~(get by i.sfs) 'type')))
+  =/  its  (~(got by i.sfs) 'items')
+  ?>  ?=([%a *] its)
+  ;<  ~  bind:m  (ex-equal !>(2) !>((lent p.its)))
+  =/  types=(set @t)
+    %-  silt
+    %+  murn  p.its
+    |=(j=json ?.(?=([%o *] j) ~ (so-at:lib p.j 'type')))
+  (ex-equal !>(`(set @t)`(sy ~['create-sheet' 'sync-request'])) !>(types))
+::  20. M9 changed-only facts + Minor 1 blocked-card dedup + Minor 2 cell normalization
+++  test-m9-changed-only-and-minor1-minor2
+  =/  defs=sheet-defaults:sur  [~ ~ %claude-code 'sonnet' 'auto' ~]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(sheet-test-state))
+  ;<  *  bind:m  (do-poke %reins-sheet !>(`sheet-do:sur`[%create 'Quiet' 1 defs]))
+  ;<  sav1=vase  bind:m  get-save
+  =/  sid=sheet-id:sur  id:(head ~(val by sheets:(saved sav1)))
+  ;<  *  bind:m  (bridge-poke (created-bridge-j sid 'boards/quiet' 0))
+  ;<  *  bind:m
+    (bridge-poke (rows-bridge-j 'rows' sid 1 ~[(mk-row-j 2 '' 'yes' '' '' 'NoProj' 'Need proj' '' '')]))
+  ;<  *  bind:m  (bridge-poke (patched-bridge-j sid 2))
+  ::  flush patch so sheet-dirty is empty
+  ;<  *  bind:m  (do-arvo /sheet-patch [%behn %wake ~])
+  ::  Minor 1: second advance/sync-wake with same missing-project note emits ZERO meta facts and does not re-dirty
+  ;<  cw=(list card)  bind:m  (do-arvo /sheet-sync [%behn %wake ~])
+  =/  meta-count=@ud
+    %-  lent
+    %+  skim  cw
+    |=(c=card &(?=([%give %fact * %json *] c) =(~[/tasks] paths.p.c)))
+  ;<  ~  bind:m  (ex-equal !>(0) !>(meta-count))
+  ;<  sav2=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(|) !>((~(has in sheet-dirty:(saved sav2)) sid)))
+  ::  M9 + Minor 2: unchanged rows (with matching normalized status/notes + trailing space/CR) emit ZERO /tasks facts and do not dirty!
+  =/  t0=task:sur  (head ~(val by tasks:(saved sav2)))
+  =/  k0=@t        short-id:(~(got by task-meta:(saved sav2)) id.t0)
+  =/  note-cr=@t   (crip "  missing project: set Project column or sheet default\0d  ")
+  ;<  cu=(list card)  bind:m
+    (bridge-poke (rows-bridge-j 'rows' sid 3 ~[(mk-row-j 2 k0 'yes' ' Queued ' '' 'NoProj' 'Need proj' '' note-cr)]))
+  =/  task-facts=@ud
+    %-  lent
+    %+  skim  cu
+    |=(c=card &(?=([%give %fact *] c) =(~[/tasks] paths.p.c)))
+  ;<  ~  bind:m  (ex-equal !>(0) !>(task-facts))
+  ;<  sav3=vase  bind:m  get-save
+  (ex-equal !>(|) !>((~(has in sheet-dirty:(saved sav3)) sid)))
+::  21. Minor 3 owner-parked sticks across sync + Minor 4 default project update propagates
+++  test-minor3-owner-parked-and-minor4-default-project
+  =/  defs=sheet-defaults:sur  [`'proj-a' ~ %claude-code 'sonnet' 'auto' ~]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(sheet-test-state))
+  ;<  *  bind:m  (do-poke %reins-sheet !>(`sheet-do:sur`[%create 'Sticky' 1 defs]))
+  ;<  sav1=vase  bind:m  get-save
+  =/  sid=sheet-id:sur  id:(head ~(val by sheets:(saved sav1)))
+  ;<  *  bind:m  (bridge-poke (created-bridge-j sid 'boards/sticky' 0))
+  ::  row 2: blank Project (uses default), row 3: explicit proj-b, both drafts initially
+  =/  rs=(list json)
+    :~  (mk-row-j 2 '' '' '' '' 'DefaultProj' 'Spec def' '' '')
+        (mk-row-j 3 '' '' '' 'proj-b' 'ExplicitProj' 'Spec exp' '' '')
+    ==
+  ;<  *  bind:m  (bridge-poke (rows-bridge-j 'rows' sid 1 rs))
+  ;<  *  bind:m  (bridge-poke (patched-bridge-j sid 2))
+  ;<  sav2=vase  bind:m  get-save
+  =/  st2  (saved sav2)
+  =/  td=task:sur  (head (skim ~(val by tasks.st2) |=(t=task:sur =(item.t 'Spec def'))))
+  =/  te=task:sur  (head (skim ~(val by tasks.st2) |=(t=task:sur =(item.t 'Spec exp'))))
+  =/  kd=@t  short-id:(~(got by task-meta.st2) id.td)
+  =/  ke=@t  short-id:(~(got by task-meta.st2) id.te)
+  ::  Minor 4: update sheet default project to proj-c -> td updates to proj-c, te stays proj-b
+  ;<  *  bind:m  (do-poke %reins-sheet !>(`sheet-do:sur`[%update sid 'Sticky' 1 [`'proj-c' ~ %claude-code 'sonnet' 'auto' ~]]))
+  ;<  sav3=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>('proj-c') !>(project:(~(got by tasks:(saved sav3)) id.td)))
+  ;<  ~  bind:m  (ex-equal !>('proj-b') !>(project:(~(got by tasks:(saved sav3)) id.te)))
+  ::  Minor 3: owner parks unstarted card td while sheet later has Ready=yes
+  ::  First make td ready via owner, then park it via %set-status %parked -> keeps draft=%.y & sets owner-parked=%.y
+  ;<  *  bind:m  (do-poke %reins-task-do !>(`task-do:sur`[%set-status id.td %parked]))
+  ;<  sav4=vase  bind:m  get-save
+  =/  md4  (~(got by task-meta:(saved sav4)) id.td)
+  ;<  ~  bind:m  (ex-equal !>([& | &]) !>([draft.md4 ready.md4 owner-parked.md4]))
+  ::  sync with Ready=yes does NOT unpark owner-parked card!
+  ;<  c1=(list card)  bind:m
+    (bridge-poke (rows-bridge-j 'rows' sid 3 ~[(mk-row-j 2 kd 'yes' '' '' 'DefaultProj' 'Spec def' '' '') (mk-row-j 3 ke '' '' 'proj-b' 'ExplicitProj' 'Spec exp' '' '')]))
+  ;<  ~  bind:m  (ex-equal !>(|) !>((spits-act c1 'start')))
+  ::  collaborator toggles Ready off -> clears owner-parked
+  ;<  *  bind:m
+    (bridge-poke (rows-bridge-j 'rows' sid 4 ~[(mk-row-j 2 kd '' '' '' 'DefaultProj' 'Spec def' '' '') (mk-row-j 3 ke '' '' 'proj-b' 'ExplicitProj' 'Spec exp' '' '')]))
+  ;<  sav5=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(|) !>(owner-parked:(~(got by task-meta:(saved sav5)) id.td)))
+  ::  collaborator sets Ready=yes again -> NOW starts on updated default project proj-c!
+  ;<  c2=(list card)  bind:m
+    (bridge-poke (rows-bridge-j 'rows' sid 5 ~[(mk-row-j 2 kd 'yes' '' '' 'DefaultProj' 'Spec def' '' '') (mk-row-j 3 ke '' '' 'proj-b' 'ExplicitProj' 'Spec exp' '' '')]))
+  =/  starts  (start-opts-list c2)
+  ;<  ~  bind:m  (ex-equal !>(1) !>((lent starts)))
+  ?>  ?=(^ starts)
+  (ex-equal !>(`(unit json)``s+'proj-c') !>((~(get by i.starts) 'project')))
+::  22. Minor 6 (%ack-spec-edit guard + sheet link) + Minor 7 (empty cwd) + Nit (%edit opts guard)
+++  test-minor6-ack-spawn-minor7-empty-cwd-and-edit-opts
+  =/  defs=sheet-defaults:sur  [`'proj-a' ~ %claude-code 'sonnet' 'auto' ~]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(sheet-test-state))
+  ;<  *  bind:m  (do-poke %reins-sheet !>(`sheet-do:sur`[%create 'Follow' 1 defs]))
+  ;<  sav1=vase  bind:m  get-save
+  =/  sid=sheet-id:sur  id:(head ~(val by sheets:(saved sav1)))
+  ;<  *  bind:m  (bridge-poke (created-bridge-j sid 'boards/follow' 0))
+  ;<  *  bind:m
+    (bridge-poke (rows-bridge-j 'rows' sid 1 ~[(mk-row-j 2 '' 'yes' '' 'proj-a' 'Orig' 'Spec v1' '' '')]))
+  ;<  *  bind:m  (bridge-poke (patched-bridge-j sid 2))
+  ;<  sav2=vase  bind:m  get-save
+  =/  t0=task:sur  (head ~(val by tasks:(saved sav2)))
+  =/  m0=task-meta:sur  (~(got by task-meta:(saved sav2)) id.t0)
+  ::  Nit: %edit changing opts on a started task is refused; keeping same opts succeeds
+  ;<  ~  bind:m
+    (ex-fail (do-poke %reins-task-do !>(`task-do:sur`[%edit id.t0 'proj-a' 'Orig' 'Spec v1' [~zod %claude-code 'sonnet'] '/srv/proj-a' '{"worktree":false}'])))
+  ;<  *  bind:m
+    (do-poke %reins-task-do !>(`task-do:sur`[%edit id.t0 'proj-a' 'Orig renamed' 'Spec v1' [~zod %claude-code 'sonnet'] '/srv/proj-a' opts.m0]))
+  ::  Minor 6: %ack-spec-edit with spawn=%.y fails when spec-edited is %.n
+  ;<  ~  bind:m  (ex-fail (do-poke %reins-sheet !>(`sheet-do:sur`[%ack-spec-edit id.t0 %.y])))
+  ::  trigger spec edit, then spawn -> follow-up card linked to parent sheet, survives next sync, obeys conc=1!
+  ;<  *  bind:m
+    (bridge-poke (rows-bridge-j 'rows' sid 3 ~[(mk-row-j 2 short-id.m0 'yes' 'Working' 'proj-a' 'Orig' 'Spec v2' '' '')]))
+  ;<  *  bind:m  (do-poke %reins-sheet !>(`sheet-do:sur`[%ack-spec-edit id.t0 %.y]))
+  ;<  sav3=vase  bind:m  get-save
+  =/  fu=task:sur  (head (skim ~(val by tasks:(saved sav3)) |=(t=task:sur !=(id.t id.t0))))
+  =/  fm=task-meta:sur  (~(got by task-meta:(saved sav3)) id.fu)
+  ;<  ~  bind:m  (ex-equal !>(`(unit sheet-id:sur)``sid) !>(sheet.fm))
+  ;<  ~  bind:m  (ex-equal !>(&) !>(id-confirmed.fm))
+  ::  next sync does NOT cancel/hide the spawned manual follow-up card!
+  ;<  *  bind:m
+    (bridge-poke (rows-bridge-j 'rows' sid 4 ~[(mk-row-j 2 short-id.m0 'yes' 'Working' 'proj-a' 'Orig' 'Spec v2' '' '')]))
+  ;<  sav4=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(|) !>(hidden:(~(got by task-meta:(saved sav4)) id.fu)))
+  ::  marking follow-up Ready while t0 holds the only slot -> queued, does NOT start until t0 is Done!
+  ;<  cr=(list card)  bind:m  (do-poke %reins-task-do !>(`task-do:sur`[%set-ready id.fu %.y]))
+  ;<  ~  bind:m  (ex-equal !>(|) !>((spits-act cr 'start')))
+  ;<  cd=(list card)  bind:m  (do-poke %reins-task-do !>(`task-do:sur`[%set-status id.t0 %done]))
+  ;<  ~  bind:m  (ex-equal !>(&) !>((spits-act cd 'start')))
+  ::  Minor 7: migrated request with empty cwd resolves [host cwd] from fleet dispatch on start,
+  ::  and holds with a clear note when project has no active machine
+  ;<  *  bind:m  (do-poke %reins-request !>(`request-do:sur`[%add 'proj-a' 'Empty cwd task']))
+  ;<  *  bind:m  (do-poke %reins-request !>(`request-do:sur`[%add 'no-such-proj' 'Unresolved task']))
+  ;<  sav5=vase  bind:m  get-save
+  =/  tr=task:sur  (head (skim ~(val by tasks:(saved sav5)) |=(t=task:sur =(item.t 'Empty cwd task'))))
+  =/  tu=task:sur  (head (skim ~(val by tasks:(saved sav5)) |=(t=task:sur =(item.t 'Unresolved task'))))
+  ;<  *  bind:m  (do-poke %reins-task-do !>(`task-do:sur`[%set-ready id.tr %.y]))
+  ;<  *  bind:m  (do-poke %reins-task-do !>(`task-do:sur`[%set-ready id.tu %.y]))
+  ;<  c-ok=(list card)  bind:m  (do-poke %reins-task-do !>(`task-do:sur`[%prompt-now id.tr]))
+  ;<  ~  bind:m  (ex-equal !>(&) !>((spits-act c-ok 'start')))
+  ;<  c-no=(list card)  bind:m  (do-poke %reins-task-do !>(`task-do:sur`[%prompt-now id.tu]))
+  ;<  ~  bind:m  (ex-equal !>(|) !>((spits-act c-no 'start')))
+  ;<  sav6=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>('/srv/proj-a') !>(cwd:(~(got by tasks:(saved sav6)) id.tr)))
+  (ex-equal !>('no active machine has project no-such-proj') !>(note:(~(got by task-meta:(saved sav6)) id.tu)))
 --

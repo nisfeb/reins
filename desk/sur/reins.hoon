@@ -611,6 +611,7 @@
       last-sync=(unit @da)
       last-error=@t
       archived=(unit @da)
+      deleted-ids=(set @t)
   ==
 +$  task-source  ?(%manual %request %sheet)
 +$  task-meta
@@ -632,6 +633,9 @@
       opts=@t
       queued-at=(unit @da)
       note=@t
+      id-confirmed=?
+      row-project=@t
+      owner-parked=?
   ==
 +$  sheet-do
   $%  [%create name=@t concurrency=@ud defaults=sheet-defaults]
