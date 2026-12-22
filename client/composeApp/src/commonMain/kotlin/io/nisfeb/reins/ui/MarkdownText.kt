@@ -180,7 +180,10 @@ internal fun inlineAnnotated(text: String, codeBg: Color): AnnotatedString =
 // Strings, // line comments, and numbers: the few tokens that mean the same
 // across languages. Keywords are deliberately left out, since they differ by
 // language (hoon vs kotlin vs python) and colouring the wrong ones looks worse.
-private val CODE_TOKEN = Regex(""""(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|//[^\n]*|\b\d[\d._]*\b""")
+// The string bodies are unrolled and possessive (`*+`): java.util.regex
+// recurses once per repetition of a group like `(?:\\.|[^"\\])*`, so a long
+// quoted run overflowed the UI thread's stack and crashed the app.
+private val CODE_TOKEN = Regex(""""[^"\\]*+(?:\\.[^"\\]*+)*+"|'[^'\\]*+(?:\\.[^'\\]*+)*+'|//[^\n]*|\b\d[\d._]*\b""")
 
 /** Light syntax colour for a code block: strings, line comments and numbers. */
 fun highlightCode(code: String, string: Color, comment: Color, number: Color): AnnotatedString =
