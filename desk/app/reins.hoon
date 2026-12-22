@@ -7,7 +7,7 @@
 /-  reins
 /+  lib=reins, default-agent, dbug
 |%
-+$  versioned-state  $%(state-0 state-1 state-2 state-3 state-4 state-5 state-6 state-7 state-8 state-9 state-10 state-11 state-12 state-13 state-14 state-15 state-16 state-17 state-18 state-19 state-20 state-21 state-22 state-23 state-24 state-25)
++$  versioned-state  $%(state-0 state-1 state-2 state-3 state-4 state-5 state-6 state-7 state-8 state-9 state-10 state-11 state-12 state-13 state-14 state-15 state-16 state-17 state-18 state-19 state-20 state-21 state-22 state-23 state-24 state-25 state-26)
 +$  state-0
   $:  %0
       allow=(set ship)
@@ -904,6 +904,63 @@
       own=host-report:reins
       reports=(map ship host-report:reins)
   ==
+::  state-26: unified kanban board metadata + collaborative lattice sheets
++$  state-26
+  $:  %26
+      sheets=(map sheet-id:reins sheet:reins)
+      task-meta=(map task-id:reins task-meta:reins)
+      sheet-timer=(unit @da)
+      sheet-dirty=(set sheet-id:reins)
+      sheet-patch-timer=(unit @da)
+      starred=(set sid:reins)
+      cleared=(list cleared-sess:reins)
+      watch-hosts=(map ship watch-host:reins)
+      watch-timer=(unit @da)
+      watch-grace=(unit @da)
+      seen=(map sid:reins @ud)
+      owners=(set ship)
+      peers=(map ship owner-view:reins)
+      accept=(unit [from=ship until=@da])
+      connections=(map @uv connection:reins)
+      cx=conn-side:reins
+      books=(map @uv sched-book:reins)
+      dev-states=(map ship device-state:reins)
+      labels=(map sid:reins @t)
+      titled=(set sid:reins)
+      stamps=(map sid:reins (map @ud @da))
+      skew=(map sid:reins @ud)
+      requests=(map @uv request:reins)
+      schedules=(map @uv schedule:reins)
+      sched-timer=(unit @da)
+      spend=(map sid:reins sess-spend:reins)
+      history=(map ship (list sample:reins))
+      results=(map task-id:reins task-result:reins)
+      queues=(map sid:reins (list queued:reins))
+      delivering=(map sid:reins [=queued:reins acked=? worked=? lost=?])
+      injecting=(map sid:reins (list queued:reins))
+      turns=(map sid:reins [mark=?(%working %idle %unknown) at=@da])
+      designated-by=(unit ship)
+      moves=(map task-id:reins task-move:reins)
+      task-notes=(list [at=@da id=(unit task-id:reins) note=@t])
+      outbox=(map ship (list @ta))
+      waiting=(unit [host=ship dos=(list task-do:reins)])
+      versions=(map ship version-info:reins)
+      health=(map ship health:reins)
+      meta=(map sid:reins sess-meta:reins)
+      allow=(set ship)
+      harness=?(%up %down)
+      inventory=(list agent-desc:reins)
+      hosted=(map sid:reins session:reins)
+      devices=(map ship device:reins)
+      mirrored=(map sid:reins session:reins)
+      pending=(map @uv [=ship sid=(unit sid:reins) deadline=@da])
+      task-host=(unit ship)
+      tick=(unit @dr)
+      tasks=(map task-id:reins task:reins)
+      tick-timer=(unit @da)
+      own=host-report:reins
+      reports=(map ship host-report:reins)
+  ==
 +$  card  card:agent:gall
 --
 %-  agent:dbug
@@ -925,7 +982,7 @@
 ::  from a harness %report of kind login. transient: it holds no token and
 ::  need not survive a reload (a fresh /login re-reports). /x/logins reads it.
 =|  logins=(map ship (map @t login-result:reins))
-=|  state-25
+=|  state-26
 =*  state  -
 ^-  agent:gall
 =<
@@ -986,8 +1043,20 @@
   ::
       %json
     ?>  =(our.bowl src.bowl)
-    =/  act=do:reins  ~|('reins: bad do json' (need (de-do:lib !<(json vase))))
+    =/  jon=json  !<(json vase)
+    ?:  ?&(?=([%o *] jon) (~(has by p.jon) 'bridge'))
+      =/  br=sheet-bridge:reins
+        ~|('reins: bad sheet bridge json' (need (de-sheet-bridge:lib jon)))
+      =^  cards  state  (handle-sheet-bridge:hc br)
+      [cards this(git-state live-git:hc, attention live-attention:hc)]
+    =/  act=do:reins  ~|('reins: bad do json' (need (de-do:lib jon)))
     =^  cards  state  (handle-do:hc act)
+    [cards this(git-state live-git:hc, attention live-attention:hc)]
+  ::
+      %reins-sheet
+    ::  collaborative lattice workstream sheets (protocol 23)
+    ?>  =(our.bowl src.bowl)
+    =^  cards  state  (handle-sheet-do:hc !<(sheet-do:reins vase))
     [cards this(git-state live-git:hc, attention live-attention:hc)]
   ::
       %reins-device-do
@@ -1048,9 +1117,13 @@
     [cards this]
   ::
       %reins-request
-    ::  our own feature requests (protocol 14)
+    ::  requests retired into unified kanban board (protocol 23):
+    ::  %add creates a parked draft task; other arms return a clean error
     ?>  =(our.bowl src.bowl)
-    =^  cards  state  (handle-request:hc !<(request-do:reins vase))
+    =/  rd=request-do:reins  !<(request-do:reins vase)
+    ?.  ?=(%add -.rd)
+      ~|('reins: requests retired; use unified task board' !!)
+    =^  cards  state  (add-legacy-request:hc app.rd text.rd)
     [cards this]
   ::
       %reins-seen
@@ -1103,6 +1176,14 @@
     ?>  =(our.bowl src.bowl)
     `this
   ::
+      [%sheets ~]
+    ::  same-ship Lattice bridge subscription for workstream sheets (protocol 23)
+    ?>  =(our.bowl src.bowl)
+    =/  live=(list sheet:reins)
+      (skip ~(val by sheets) |=(s=sheet:reins ?=(%archived status.s)))
+    :_  this
+    [%give %fact ~ %json !>((en-sheets-snapshot:lib live now.bowl))]~
+  ::
       [%inventory ~]
     ?>  (allowed:hc src.bowl)
     :_  this
@@ -1143,16 +1224,22 @@
     ::  allowed ship: fleet monitoring follows them
     ?>  ?|((is-owner:hc src.bowl) =(designated-by `src.bowl))
     :_  this                        ::  replay every task as a snapshot
-    %+  weld
+    ;:  weld
       %+  turn  ~(val by tasks)
       |=  t=task:reins
       ^-  card
       [%give %fact ~ %reins-task-update !>(`task-update:reins`[%snapshot t])]
-    ::  then each task's result
-    %+  turn  ~(tap by results)
-    |=  [id=task-id:reins r=task-result:reins]
-    ^-  card
-    [%give %fact ~ %json !>((en-result-fact:lib id r))]
+      ::  then each task's result
+      %+  turn  ~(tap by results)
+      |=  [id=task-id:reins r=task-result:reins]
+      ^-  card
+      [%give %fact ~ %json !>((en-result-fact:lib id r))]
+      ::  then each task's metadata (additive json fact, protocol 23)
+      %+  turn  ~(val by tasks)
+      |=  t=task:reins
+      ^-  card
+      (emit-meta-only:hc id.t (meta-of:hc id.t t))
+    ==
   ::
       [%task-tick ~]
     ::  our tick schedule, now and at each re-arm (+arm-tick)
@@ -1244,8 +1331,13 @@
     ``json+!>((en-conn-log:lib (~(gut by log.cx) u.i ~)))
   ::
       [%x %requests ~]
-    ::  our feature requests (protocol 14), by app and queue order
-    ``json+!>((en-requests:lib ~(val by requests)))
+    ::  requests consolidated into unified task board (protocol 23); keep []
+    ::  for backward compatibility with older external readers
+    ``json+!>(`json`[%a ~])
+  ::
+      [%x %sheets ~]
+    ::  collaborative workstream sheets + live Lattice connection status
+    ``json+!>(en-sheets-now:hc)
   ::
       [%x %connections ~]
     ::  our service connections (protocol 20), by name. secret-free
@@ -1800,7 +1892,9 @@
         =/  mine  (~(gut by logins) who-m *(map @t login-result:reins))
         `this(logins (~(put by logins) who-m (~(put by mine) account.res res)))
       ?.  =(%reins-report p.cage.sign)  `this
-      `this(reports (~(put by reports) u.who !<(host-report:reins q.cage.sign)))
+      =.  reports  (~(put by reports) u.who !<(host-report:reins q.cage.sign))
+      =^  sc  state  advance-all-sheets:hc
+      [sc this]
     ::
         %kick
       ?.  (~(has by devices) u.who)  `this
@@ -2038,6 +2132,22 @@
       ((slog 'reins: watchdog wake error, re-arming' ~) [cards this])
     =^  cards  state  (watch-wake:hc prev-due)
     [cards this]
+  ?:  ?=([%sheet-sync ~] wire)
+    ?.  ?=([%behn %wake *] sign)  `this
+    =.  sheet-timer  ~
+    ?^  error.sign
+      =^  cards  state  arm-sheet-timer:hc
+      ((slog 'reins: sheet-sync wake error, re-arming' ~) [cards this])
+    =^  cards  state  sheet-sync-wake:hc
+    [cards this]
+  ?:  ?=([%sheet-patch ~] wire)
+    ?.  ?=([%behn %wake *] sign)  `this
+    =.  sheet-patch-timer  ~
+    ?^  error.sign
+      =^  cards  state  arm-sheet-patch:hc
+      ((slog 'reins: sheet-patch wake error, re-arming' ~) [cards this])
+    =^  cards  state  sheet-patch-wake:hc
+    [cards this]
   (on-arvo:def wire sign)
 ::
 ++  on-fail   on-fail:def
@@ -2199,10 +2309,11 @@
   =.  stamps  (stamp-entry new seq)
   =^  qc  state  (queue-on-event s e)
   =^  rc  state  (result-on-event s e)
+  =^  shc  state  (sheet-on-event s e)
   =^  fc  state  (request-on-event s e)
   =^  sc  state  (sched-on-event s e)
   :_  state
-  [[%give %fact (sess-paths s) %reins-update !>(upd)] :(weld qc rc fc sc)]
+  [[%give %fact (sess-paths s) %reins-update !>(upd)] :(weld qc rc shc fc sc)]
 ::  +keep-log: a session keeps its newest 5.000 entries, so a long one
 ::  cannot grow the ship's state without end; a shell keeps only its last
 ::  200, so what was typed and printed there does not stay on the ship.
@@ -2466,10 +2577,12 @@
         |=(x=sid:reins (spit-req (en-harness-req:lib [%end-session x])))
       ::  requests that waited for the harness start now
       =^  rq  state  (next-requests queued-apps)
+      ::  sheet cards waiting on our harness advance now
+      =^  sh  state  advance-all-sheets
       :_  state
       :+  fact-inventory
         [%give %fact ~[/version] %reins-version !>(own-version)]
-      :(weld cards strays rq)
+      :(weld cards strays rq sh)
     =/  s  q.i.all
     =/  was-live  ?=(?(%starting %running %orphaned) status.s)
     =/  is-live   (~(has in live-set) sid.s)
@@ -2528,11 +2641,15 @@
     =?  health  ?=(^ hl)  (~(put by health) our.bowl u.hl)
     =?  history  ?=(^ hl)
       (sample-into our.bowl (sample-of:lib u.hl usage.own now.bowl))
+    =^  sh  state
+      ?.  ?=(%projects -.report.u.hev)  `state
+      advance-all-sheets
     :_  state
-    %+  weld  (report-cards ~[/report])
-    ^-  (list card)
-    ?~  hl  ~
-    [%give %fact ~[/health] %reins-health !>(u.hl)]~
+    ;:  weld
+      (report-cards ~[/report])
+      ?~(hl ~ [%give %fact ~[/health] %reins-health !>(u.hl)]~)
+      sh
+    ==
     ==
   ::  a login-verification result: fold it into the transient logins map for
   ::  our own machine and fact it on /report (controllers mirror it), so the
@@ -2605,8 +2722,14 @@
   |=  old=versioned-state
   ^-  (quip card _state)
   =/  spin=(list card)  [%pass /lick %arvo %l %spin /'reins.sock']~
-  =/  was-9=?  ?=(?(%9 %10 %11 %12 %13 %14 %15 %16 %17 %18 %19 %20 %21 %22 %23 %24 %25) -.old)
+  =/  was-9=?  ?=(?(%9 %10 %11 %12 %13 %14 %15 %16 %17 %18 %19 %20 %21 %22 %23 %24 %25 %26) -.old)
   =.  state
+    ?:  ?=(%26 -.old)  old
+    ::  state-26 adds workstream sheets, unified task-meta, and sheet timers
+    :^  %26  ~  ~
+    :^  ~  ~  ~
+    =<  +
+    ^-  state-25
     ?:  ?=(%25 -.old)  old
     ::  state-25 adds starred sessions, none on migrate
     :+  %25  ~
@@ -2745,7 +2868,7 @@
   ::  waiting for a hello, and a device whose kick fell in a reload is back
   =/  known  ~(tap in ~(key by devices))
   ::  state 18 is new: every device we watch is active
-  =?  dev-states  !?=(?(%18 %19 %20 %21 %22 %23 %24 %25) -.old)
+  =?  dev-states  !?=(?(%18 %19 %20 %21 %22 %23 %24 %25 %26) -.old)
     (~(run by devices) |=(* `device-state:reins`%active))
   ::  state 9 is new: each session's turn mark, read from its log once
   =?  turns  !was-9
@@ -2761,7 +2884,7 @@
     `[sid.ses [%idle `@da`0]]
   ::  state 17 is new: a session renamed by hand before labels came keeps
   ::  its name (+hand-named), so the first label does not take it
-  =?  titled  !?=(?(%17 %18 %19 %20 %21 %22 %23 %24 %25) -.old)
+  =?  titled  !?=(?(%17 %18 %19 %20 %21 %22 %23 %24 %25 %26) -.old)
     %-  ~(gas in *(set sid:reins))
     %+  murn  (weld ~(val by hosted) ~(val by mirrored))
     |=  ses=session:reins
@@ -2772,7 +2895,7 @@
     `sid.ses
   ::  state 15 is new: each mirror's skew, from its log (+old-skew), and
   ::  before the rewatches below, which ask the host from it
-  =?  skew  !?=(?(%15 %16 %17 %18 %19 %20 %21 %22 %23 %24 %25) -.old)
+  =?  skew  !?=(?(%15 %16 %17 %18 %19 %20 %21 %22 %23 %24 %25 %26) -.old)
     %-  ~(gas by *(map sid:reins @ud))
     %+  murn  ~(val by mirrored)
     |=  ses=session:reins
@@ -2781,7 +2904,7 @@
     ?:(=(0 n) ~ `[sid.ses n])
   =/  rewatch=(list card)
     ;:  weld
-      ?:(?=(?(%3 %4 %5 %6 %7 %8 %9 %10 %11 %12 %13 %14 %15 %16 %17 %18 %19 %20 %21 %22 %23 %24 %25) -.old) ~ (turn known watch-report))
+      ?:(?=(?(%3 %4 %5 %6 %7 %8 %9 %10 %11 %12 %13 %14 %15 %16 %17 %18 %19 %20 %21 %22 %23 %24 %25 %26) -.old) ~ (turn known watch-report))
       ^-  (list card)
       (zing (turn known |=(w=ship (watch-missing w ~[%inv %hel %ver]))))
       ::  a mirror cut off by a kick may still run on its host: watch again,
@@ -2804,7 +2927,7 @@
   ::  and always grant a short grace period on reload so a controller restart
   ::  never false-pages for silent hosts before their next heartbeat lands
   =.  watch-grace  `(add now.bowl ~m3)
-  =?  watch-hosts  !?=(?(%23 %24 %25) -.old)
+  =?  watch-hosts  !?=(?(%23 %24 %25 %26) -.old)
     %-  ~(gas by *(map ship watch-host:reins))
     %+  murn  ~(tap by devices)
     |=  [s=ship *]
@@ -2813,12 +2936,18 @@
     ?~  h  ~
     =/  dw=watch-host:reins  default-watch-host:lib
     `[s dw(last-beat `at.u.h)]
+  ::  state 26 is new: populate task-meta for all existing tasks and migrate
+  ::  all existing requests into unified tasks + task-meta (source=%request)
+  =?  state  !?=(%26 -.old)  migrate-to-26
   =^  tcards  state  arm-tick
   ::  and the schedules' timer: a reload starts none, so wait afresh
   =^  scards  state  arm-sched
   ::  and the watchdog timer: active whenever we watch any device
   =^  wcards  state  arm-watchdog
-  [:(weld spin rewatch tcards scards wcards watch-tick [bind-hook arm-sweep]) state]
+  ::  and the sheet periodic sync + patch timers
+  =^  shcards  state  arm-sheet-timer
+  =^  spcards  state  arm-sheet-patch
+  [:(weld spin rewatch tcards scards wcards shcards spcards watch-tick [bind-hook arm-sweep]) state]
 ::  +restore: put back a state from /x/export (%restore-state). data is
 ::  that jam; it goes through +load as a saved state would. a jam that
 ::  does not cue, or a state that fits no known version, crashes the
@@ -2844,6 +2973,8 @@
       ?~(tick-timer ~ [%pass /tick %arvo %b %rest u.tick-timer]~)
       ?~(sched-timer ~ [%pass /schedule %arvo %b %rest u.sched-timer]~)
       ?~(watch-timer ~ [%pass /watchdog %arvo %b %rest u.watch-timer]~)
+      ?~(sheet-timer ~ [%pass /sheet-sync %arvo %b %rest u.sheet-timer]~)
+      ?~(sheet-patch-timer ~ [%pass /sheet-patch %arvo %b %rest u.sheet-patch-timer]~)
     ==
   =^  cards  state  (load u.old)
   [(weld rest cards) state]
@@ -3027,7 +3158,9 @@
       ~|('reins: no such device' !!)
     =.  dev-states  (~(put by dev-states) ship.act state.act)
     ?.  ?=(%active state.act)  `state
-    (next-requests queued-apps)
+    =^  rc  state  (next-requests queued-apps)
+    =^  sc  state  advance-all-sheets
+    [(weld rc sc) state]
   ::
   ::  star or unstar a session (state-25): pinned in the app, synced live
   ::  on /sessions, and protected from forget-finished / 30-day sweeps
@@ -3792,13 +3925,14 @@
   =^  dc  state  (check-task-done sid.upd event.upd)
   =^  qc  state  (queue-on-event sid.upd event.upd)
   =^  rc  state  (result-on-event sid.upd event.upd)
+  =^  shc  state  (sheet-on-event sid.upd event.upd)
   =^  fc  state  (request-on-event sid.upd event.upd)
   =^  sc  state  (sched-on-event sid.upd event.upd)
   :_  state
   %+  weld  oc
   ^-  (list card)
   :-  [%give %fact (sess-paths sid.upd) %reins-update !>(upd)]
-  :(weld dc qc rc fc sc)
+  :(weld dc qc rc shc fc sc)
 ::  +skew-of: how many of a mirror's log entries are our own
 ::
 ++  skew-of
@@ -4410,8 +4544,133 @@
           ~                                 ::  last-prompted
           ~                                 ::  session
       ==
-    :_  state(tasks (~(put by tasks) id new))
-    [(emit-task [%snapshot new])]~
+    =/  mt=task-meta:reins  (default-task-meta:lib new)
+    =.  tasks      (~(put by tasks) id new)
+    =.  task-meta  (~(put by task-meta) id mt)
+    :_  state
+    ~[(emit-task [%snapshot new]) (emit-meta id mt)]
+  ::
+      %add-card
+    ?.  =(task-host `our.bowl)  ~|('reins: not the task host' !!)
+    ?:  =(%shell agent.assignee.act)  ~|('reins: a task may not use the shell' !!)
+    ?.  (task-agent:lib agent.assignee.act)  ~|('reins: a task may not use that agent' !!)
+    ?.  (task-ok from device.assignee.act)  ~|('reins: not your device to task' !!)
+    ?.  ?&  (gth (met 3 item.act) 0)
+            (lte (met 3 item.act) 32.768)
+            (lte (met 3 opts.act) 4.096)
+            ?=([~ %o *] (de:json:html opts.act))
+        ==
+      ~|('reins: invalid card fields' !!)
+    =/  id=task-id:reins
+      (sham [eny.bowl now.bowl %card project.act title.act item.act ~(wyt by tasks)])
+    =/  tst=task-status:reins  ?:(ready.act %open %parked)
+    =/  new=task:reins
+      :*  id
+          project.act
+          item.act
+          assignee.act
+          cwd.act
+          tst
+          now.bowl
+          from
+          ~
+          ~
+      ==
+    =/  mt=task-meta:reins
+      :*  %manual
+          ~
+          ''
+          (cut-chars:lib title.act 200)
+          100
+          0
+          !ready.act
+          ready.act
+          %.n
+          ~
+          ~
+          %.n
+          %.n
+          %.n
+          %.n
+          opts.act
+          ?:(ready.act `now.bowl ~)
+          ''
+      ==
+    =.  tasks      (~(put by tasks) id new)
+    =.  task-meta  (~(put by task-meta) id mt)
+    :_  state
+    ~[(emit-task [%snapshot new]) (emit-meta id mt)]
+  ::
+      %edit
+    ?.  =(task-host `our.bowl)  ~|('reins: not the task host' !!)
+    =/  cur  (~(get by tasks) id.act)
+    ?~  cur  ~|('reins: no such task' !!)
+    ?:  =(%shell agent.assignee.act)  ~|('reins: a task may not use the shell' !!)
+    ?.  (task-agent:lib agent.assignee.act)  ~|('reins: a task may not use that agent' !!)
+    ?.  (task-ok from device.assignee.u.cur)  ~|('reins: not your device to task' !!)
+    ?.  (task-ok from device.assignee.act)  ~|('reins: not your device to task' !!)
+    ?.  ?&  (gth (met 3 item.act) 0)
+            (lte (met 3 item.act) 32.768)
+            (lte (met 3 opts.act) 4.096)
+            ?=([~ %o *] (de:json:html opts.act))
+        ==
+      ~|('reins: invalid card fields' !!)
+    =/  mt=task-meta:reins  (meta-of id.act u.cur)
+    ::  once started, frozen-spec and execution item remain immutable;
+    ::  editing never implicitly alters ready/draft/status
+    =/  new=task:reins
+      %=  u.cur
+        project   project.act
+        item      ?:(started.mt item.u.cur item.act)
+        assignee  assignee.act
+        cwd       cwd.act
+      ==
+    =/  nmt=task-meta:reins
+      mt(title (cut-chars:lib title.act 200), opts opts.act)
+    =.  tasks      (~(put by tasks) id.act new)
+    =.  task-meta  (~(put by task-meta) id.act nmt)
+    :_  state
+    ~[(emit-task [%snapshot new]) (emit-meta id.act nmt)]
+  ::
+      %set-ready
+    ?.  =(task-host `our.bowl)  ~|('reins: not the task host' !!)
+    =/  cur  (~(get by tasks) id.act)
+    ?~  cur  ~|('reins: no such task' !!)
+    ?.  (task-ok from device.assignee.u.cur)  ~|('reins: not your device to task' !!)
+    =/  mt=task-meta:reins  (meta-of id.act u.cur)
+    =/  new=task:reins
+      ?:  started.mt  u.cur
+      ?:  ready.act
+        ?:(?=(%parked status.u.cur) u.cur(status %open) u.cur)
+      ?:(?=(%open status.u.cur) u.cur(status %parked) u.cur)
+    =/  nmt=task-meta:reins
+      ?:  started.mt  mt
+      %=  mt
+        ready      ready.act
+        draft      !ready.act
+        queued-at  ?:(ready.act ?~(queued-at.mt `now.bowl queued-at.mt) ~)
+      ==
+    =.  tasks      (~(put by tasks) id.act new)
+    =.  task-meta  (~(put by task-meta) id.act nmt)
+    =^  dc  state
+      ?~  sheet.nmt  `state
+      (mark-sheet-dirty u.sheet.nmt)
+    =^  ac  state
+      ?.  &(?=(^ sheet.nmt) ready.act !started.nmt)  `state
+      (advance-sheet u.sheet.nmt)
+    [:(weld ~[(emit-task [%snapshot new]) (emit-meta id.act nmt)] dc ac) state]
+  ::
+      %set-priority
+    ?.  =(task-host `our.bowl)  ~|('reins: not the task host' !!)
+    =/  cur  (~(get by tasks) id.act)
+    ?~  cur  ~|('reins: no such task' !!)
+    ?.  (task-ok from device.assignee.u.cur)  ~|('reins: not your device to task' !!)
+    ?.  &((gth priority.act 0) (lte priority.act 9.999))
+      ~|('reins: priority must be 1..9999' !!)
+    =/  mt=task-meta:reins  (meta-of id.act u.cur)
+    =/  nmt=task-meta:reins  mt(priority priority.act)
+    =.  task-meta  (~(put by task-meta) id.act nmt)
+    [[(emit-meta id.act nmt)]~ state]
   ::
       %set-status
     ?.  =(task-host `our.bowl)  ~|('reins: not the task host' !!)
@@ -4426,6 +4685,14 @@
       ?:  &(done ?=(^ session.u.cur))  u.cur(status status.act, session ~)
       u.cur(status status.act)
     =.  tasks  (~(put by tasks) id.act new)
+    =/  mt=task-meta:reins  (meta-of id.act u.cur)
+    =/  nmt=task-meta:reins
+      ?:  &(!started.mt ?=(%open status.act))
+        mt(ready %.y, draft %.n, queued-at ?~(queued-at.mt `now.bowl queued-at.mt))
+      ?:  &(!started.mt ?=(%parked status.act))
+        mt(ready %.n, queued-at ~)
+      mt
+    =.  task-meta  (~(put by task-meta) id.act nmt)
     ::  the session it ends is its result, not the run before it
     =^  rc  state
       ?.  ?&(?=(?(%done %cancelled) status.act) ?=(^ session.u.cur))  `state
@@ -4438,7 +4705,15 @@
       ?:  ?&(?=(%parked status.act) ?=(^ session.u.cur))
         (park-task-session u.cur u.session.u.cur)
       `state
-    [:(weld rc ec [(emit-task [%snapshot new])]~) state]
+    =^  dc  state
+      ?~  sheet.nmt  `state
+      (mark-sheet-dirty u.sheet.nmt)
+    ::  slot handoff: moving a sheet card to Done/Cancelled/Parked (or Open)
+    ::  immediately advances the workstream scheduler
+    =^  ac  state
+      ?~  sheet.nmt  `state
+      (advance-sheet u.sheet.nmt)
+    [:(weld rc ec ~[(emit-task [%snapshot new]) (emit-meta id.act nmt)] dc ac) state]
   ::
       %move
     ::  a task moving here on a host change: only to a host, never a shell
@@ -4448,8 +4723,11 @@
     ?.  (task-ok from device.assignee.task.act)  ~|('reins: not your device to task' !!)
     ::  a repeat replaces it
     =/  t=task:reins  task.act(session ~)             ::  our loop starts it afresh
-    :_  state(tasks (~(put by tasks) id.t t))
-    [(emit-task [%snapshot t])]~
+    =/  mt=task-meta:reins  (meta-of id.t t)
+    =.  tasks      (~(put by tasks) id.t t)
+    =.  task-meta  (~(put by task-meta) id.t mt)
+    :_  state
+    ~[(emit-task [%snapshot t]) (emit-meta id.t mt)]
   ::
       %prompt-now
     ::  host only: the loop and its sessions live here
@@ -4459,6 +4737,13 @@
     ?.  ?=(%open status.u.cur)  ~|('reins: task is not open' !!)
     ?:  =(%shell agent.assignee.u.cur)  ~|('reins: a task may not use the shell' !!)
     ?.  (task-ok from device.assignee.u.cur)  ~|('reins: not your device to task' !!)
+    =/  mt=task-meta:reins  (meta-of id.act u.cur)
+    ::  explicit human readiness gate: never start a draft/unready card
+    ?:  |(!ready.mt draft.mt)
+      ~|('reins: draft task is not ready' !!)
+    ::  for an unstarted sheet card, route through workstream concurrency
+    ?:  &(?=(^ sheet.mt) !started.mt)
+      (advance-sheet u.sheet.mt)
     ::  a double tap (or two clients) must not prompt twice: 30 s apart at least
     ?:  ?&  ?=(^ last-prompted.u.cur)
             (gte now.bowl u.last-prompted.u.cur)
@@ -4477,16 +4762,22 @@
     =/  cur  (~(get by tasks) id.act)
     ?~  cur  ~|('reins: no such task' !!)
     ?.  (task-ok from device.assignee.u.cur)  ~|('reins: not your device to task' !!)
-    =.  tasks  (~(del by tasks) id.act)
-    =.  results  (~(del by results) id.act)
+    =/  mt=task-meta:reins  (meta-of id.act u.cur)
+    =.  tasks      (~(del by tasks) id.act)
+    =.  task-meta  (~(del by task-meta) id.act)
+    =.  results    (~(del by results) id.act)
     ::  deleting a task with a live session → tear the session down
     =^  ec  state
       ?~  session.u.cur  `state
       (end-task-session device.assignee.u.cur u.session.u.cur)
-    [(weld ec [(emit-task [%removed id.act])]~) state]
+    =^  ac  state
+      ?~  sheet.mt  `state
+      (advance-sheet u.sheet.mt)
+    [:(weld ec [(emit-task [%removed id.act])]~ ac) state]
   ==
 ::  +task-status: a task as the tasks scry shows it: with its next run
-::  (open tasks, while our tick is armed) and its bound session's state
+::  (open tasks, while our tick is armed), its bound session's state, and
+::  additive unified Kanban metadata (protocol 23)
 ::
 ++  task-status
   |=  t=task:reins
@@ -4510,14 +4801,21 @@
     ?^  (task-bound t)  ~
     =/  st  (state-of device.assignee.t)
     ?:(?=(%active st) ~ `st)
-  (en-task-status:lib t next info (~(get by results) id.t) held)
+  =/  tm=task-meta:reins  (meta-of id.t t)
+  %:  with-task-meta:lib
+    (en-task-status:lib t next info (~(get by results) id.t) held)
+    tm
+    (sheet-name-of sheet.tm)
+  ==
 ::  +route-task-do: controller role — apply locally if host, else forward
 ::
 ++  route-task-do
   |=  act=task-do:reins
   ^-  (quip card _state)
   ?~  task-host  ~|('reins: no task-host set' !!)
-  ?<  ?&(?=(%add -.act) !(task-agent:lib agent.assignee.act))   ::  see handle-task-do
+  ?<  ?&(?=(%add -.act) !(task-agent:lib agent.assignee.act))
+  ?<  ?&(?=(%add-card -.act) !(task-agent:lib agent.assignee.act))
+  ?<  ?&(?=(%edit -.act) !(task-agent:lib agent.assignee.act))
   ?:  =(u.task-host our.bowl)
     (handle-task-do our.bowl act)           ::  we own the list
   ::  a new host that has not agreed yet would take it as a non-host and
@@ -4539,7 +4837,8 @@
       %snapshot  (~(put by tasks) id.task.upd task.upd)
       %removed   (~(del by tasks) id.upd)
     ==
-  =?  results  ?=(%removed -.upd)  (~(del by results) id.upd)
+  =?  results    ?=(%removed -.upd)  (~(del by results) id.upd)
+  =?  task-meta  ?=(%removed -.upd)  (~(del by task-meta) id.upd)
   :_  state(tasks new-tasks)
   [(emit-task upd)]~                         ::  re-fact to local /tasks watchers
 ::  +arm-tick: (re)arm the single periodic /tick behn timer.
@@ -4804,6 +5103,7 @@
   =/  all=(list task:reins)  ~(val by tasks)
   =/  gone=(list card)  (turn all |=(t=task:reins (emit-task [%removed id.t])))
   =.  tasks  ~
+  =.  task-meta  ~
   =.  results  ~
   =|  ends=(list card)
   |-
@@ -4914,7 +5214,17 @@
   =/  due=(list task:reins)
     %+  skim  ~(val by tasks)
     |=  t=task:reins
+    =/  mt=task-meta:reins  (meta-of id.t t)
     ?&  ?=(%open status.t)
+        ::  never bypass explicit human readiness
+        ready.mt
+        !draft.mt
+        ::  sheet cards start ONLY through +advance-sheet (respecting
+        ::  workstream concurrency); tick-wake only nudges already-started
+        ::  sheet cards that still have a live bound session
+        ?|  ?=(~ sheet.mt)
+            &(started.mt ?=(^ (task-bound t)))
+        ==
         ::  ponytail: skip a due task whose assignee is THIS ship while the
         ::  local harness is down — driving it hits ~| %harness-down !! in
         ::  handle-command, which rolls back the whole wake (state + re-arm)
@@ -4935,8 +5245,9 @@
   =|  cards=(list card)
   |-
   ?~  due
+    =^  sh  state  advance-all-sheets
     =^  rc  state  arm-tick                   ::  re-arm the recurring chain
-    [(weld cards rc) state]
+    [:(weld cards sh rc) state]
   =^  caz  state  (prompt-task i.due)
   $(due t.due, cards (weld cards caz))
 ::  +task-bound: the session a task's next prompt nudges, or ~ when it
@@ -5001,7 +5312,14 @@
       %-  (slog leaf+"reins: task {<id.t>} is for {(scow %p host)}, not a device here; skipped" ~)
       `state
     =/  s=sid:reins  [our.bowl (sham [eny.bowl now.bowl id.t])]
-    =/  opts=@t  (en-opts model.assignee.t id.t)
+    =/  mt=task-meta:reins  (meta-of id.t t)
+    =/  opts=@t
+      =/  base=(unit json)  (de:json:html opts.mt)
+      ?.  ?=([~ %o *] base)  (en-opts model.assignee.t id.t)
+      =/  m=(map @t json)  p.u.base
+      =.  m  (~(put by m) 'model' s+model.assignee.t)
+      =.  m  (~(put by m) 'task' s+(scot %uv id.t))
+      (en:json:html [%o m])
     ::  ponytail: both handle-do drives mint the same req-key (same eny/now/key.s),
     ::  so the second put overwrites the first in `pending`. intentional and harmless
     ::  because start-session and send-turn share host+sid+deadline; acks are
@@ -5009,11 +5327,18 @@
     ::  ever needed.
     ::  +drive, not +handle-do: the host was checked just above
     =^  c1  state  (drive [host %start-session s agent.assignee.t cwd.t opts])
-    ::  first prompt: the item plus the completion contract (+done-token)
-    =^  c2  state  (handle-do [host %send-turn s (task-first-prompt:lib t) ~])
+    ::  first prompt: freeze spec permanently on start + completion contract
+    =/  nmt=task-meta:reins
+      ?:  started.mt  mt
+      mt(started %.y, frozen-spec `item.t)
     =/  nt=task:reins  t(session `s, last-prompted `now.bowl)
-    =.  tasks  (~(put by tasks) id.t nt)
-    [:(weld c1 c2 [(emit-task [%snapshot nt])]~) state]
+    =/  first=@t
+      ?:  =('' title.nmt)  (task-first-prompt:lib nt)
+      (sheet-task-prompt:lib nt nmt)
+    =^  c2  state  (handle-do [host %send-turn s first ~])
+    =.  tasks      (~(put by tasks) id.t nt)
+    =.  task-meta  (~(put by task-meta) id.t nmt)
+    [:(weld c1 c2 ~[(emit-task [%snapshot nt]) (emit-meta id.t nmt)]) state]
   ::  bound live session: a short status-check nudge, not a cold re-issue of
   ::  the full item (which caused from-scratch re-work every tick)
   ::  a session we control and know takes it through its queue, so it
@@ -6188,4 +6513,852 @@
       ==
     `state(watch-hosts (~(put by watch-hosts) ship.act nw))
   ==
+::  unified kanban board & collaborative lattice sheets (protocol 23)
+::
+::  +meta-of: look up task-meta for [id], falling back to synthesized default
+::
+++  meta-of
+  |=  [id=task-id:reins t=task:reins]
+  ^-  task-meta:reins
+  (~(gut by task-meta) id (default-task-meta:lib t))
+::  +sheet-name-of: look up sheet display name if [sid] is present
+::
+++  sheet-name-of
+  |=  sid=(unit sheet-id:reins)
+  ^-  (unit @t)
+  ?~  sid  ~
+  (bind (~(get by sheets) u.sid) |=(s=sheet:reins name.s))
+::  +emit-meta-only: /tasks %json meta fact targeted to current watch (~)
+::
+++  emit-meta-only
+  |=  [id=task-id:reins m=task-meta:reins]
+  ^-  card
+  [%give %fact ~ %json !>((en-meta-fact:lib id m (sheet-name-of sheet.m)))]
+::  +emit-meta: broadcast /tasks %json meta fact to all /tasks watchers
+::
+++  emit-meta
+  |=  [id=task-id:reins m=task-meta:reins]
+  ^-  card
+  [%give %fact ~[/tasks] %json !>((en-meta-fact:lib id m (sheet-name-of sheet.m)))]
+::  +lattice-connected: live from sup.bowl whether our own ship watches /sheets
+::
+++  lattice-connected
+  ^-  ?
+  %+  lien  ~(val by sup.bowl)
+  |=  [who=ship p=path]
+  &(=(our.bowl who) =(/sheets p))
+::  +emit-sheets: emit a %json intent fact on /sheets
+::
+++  emit-sheets
+  |=  jon=json
+  ^-  card
+  [%give %fact ~[/sheets] %json !>(jon)]
+::  +emit-sheets-many: emit a single intent as-is, or wrap 2+ intents into
+::  one {"type":"batch","items":[...],"at":...} %fact so Grubbery's
+::  single-slot subscription file never drops earlier intents in one event
+::
+++  emit-sheets-many
+  |=  items=(list json)
+  ^-  (list card)
+  ?~  items  ~
+  ?~  t.items  [(emit-sheets i.items)]~
+  [(emit-sheets (en-sheets-batch:lib items now.bowl))]~
+::  +migrate-to-26: populate task-meta for all existing tasks and migrate
+::  all existing requests into unified tasks + task-meta (clearing requests)
+::
+++  migrate-to-26
+  ^-  _state
+  ::  1. populate task-meta for every existing task
+  =/  tm=(map task-id:reins task-meta:reins)
+    %+  roll  ~(tap by tasks)
+    |=  [[id=task-id:reins t=task:reins] acc=_task-meta]
+    ?:  (~(has by acc) id)  acc
+    (~(put by acc) id (default-task-meta:lib t))
+  ::  2. migrate existing requests when this ship owns the task list
+  ?.  |(?=(~ task-host) =(task-host `our.bowl))
+    state(task-meta tm)
+  =/  rs=(list request:reins)  ~(val by requests)
+  =/  ts=(map task-id:reins task:reins)  tasks
+  =/  tm2=(map task-id:reins task-meta:reins)  tm
+  |-  ^-  _state
+  ?~  rs  state(tasks ts, task-meta tm2, requests ~)
+  =/  r=request:reins  i.rs
+  =/  dev=ship  ?~(run.r our.bowl host.u.run.r)
+  =/  ag=@ta    ?~(run.r %claude-code agent.u.run.r)
+  =/  cw=@t     ?~(run.r '' cwd.u.run.r)
+  =/  op=@t     ?~(run.r '{}' opts.u.run.r)
+  =/  md=@t
+    ?~  run.r  ''
+    =/  pj=(unit json)  (de:json:html opts.u.run.r)
+    ?.  ?=([~ %o *] pj)  ''
+    (fall (so-at:lib p.u.pj 'model') '')
+  =/  tst=task-status:reins
+    ?-  status.r
+      %held     %parked
+      %queued   %open
+      %running  %open
+      %done     %done
+      %stopped  %parked
+    ==
+  =/  drf=?  ?=(%held status.r)
+  =/  rdy=?  ?=(?(%queued %running %done) status.r)
+  =/  str=?  ?=(?(%running %done %stopped) status.r)
+  =/  frz=(unit @t)  ?:(str `text.r ~)
+  =/  ses=(unit sid:reins)  ?:(?=(%running status.r) sid.r ~)
+  =/  qat=(unit @da)  ?:(?=(%held status.r) ~ queued.r)
+  =/  lp=(unit @da)   ?:(str `(fall queued.r created.r) ~)
+  =/  t=task:reins
+    [id.r app.r text.r [dev ag md] cw tst created.r our.bowl lp ses]
+  =/  m=task-meta:reins
+    :*  %request  ~  ''  ''  100  0
+        drf  rdy  str  frz  ~
+        %.n  %.n  %.n  %.n  op  qat  note.r
+    ==
+  $(rs t.rs, ts (~(put by ts) id.r t), tm2 (~(put by tm2) id.r m))
+::  +add-legacy-request: backward-compat %reins-request %add -> parked draft card
+::
+++  add-legacy-request
+  |=  [app=@t text=@t]
+  ^-  (quip card _state)
+  =?  task-host  ?=(~ task-host)  `our.bowl
+  ?.  =(task-host `our.bowl)
+    ~|('reins: not the task host' !!)
+  =/  id=task-id:reins  (sham [eny.bowl now.bowl %request app text ~(wyt by tasks)])
+  =/  new=task:reins
+    :*  id
+        app
+        text
+        [our.bowl %claude-code '']
+        ''
+        %parked
+        now.bowl
+        our.bowl
+        ~
+        ~
+    ==
+  =/  mt=task-meta:reins
+    :*  %request
+        ~
+        ''
+        ''
+        100
+        0
+        %.y
+        %.n
+        %.n
+        ~
+        ~
+        %.n
+        %.n
+        %.n
+        %.n
+        '{}'
+        ~
+        ''
+    ==
+  =.  tasks      (~(put by tasks) id new)
+  =.  task-meta  (~(put by task-meta) id mt)
+  :_  state
+  ~[(emit-task [%snapshot new]) (emit-meta id mt)]
+::  +arm-sheet-timer: ~m2 periodic safety-net sync while any non-archived sheet exists
+::
+++  arm-sheet-timer
+  ^-  (quip card _state)
+  =/  rest=(list card)
+    ?~(sheet-timer ~ [%pass /sheet-sync %arvo %b %rest u.sheet-timer]~)
+  =/  has-live=?
+    (lien ~(val by sheets) |=(s=sheet:reins !?=(%archived status.s)))
+  ?.  has-live
+    [rest state(sheet-timer ~)]
+  =/  due=@da  (add now.bowl ~m2)
+  [(snoc rest [%pass /sheet-sync %arvo %b %wait due]) state(sheet-timer `due)]
+::  +arm-sheet-patch: ~s3 debounce timer while any sheet is in sheet-dirty
+::
+++  arm-sheet-patch
+  ^-  (quip card _state)
+  =/  rest=(list card)
+    ?~(sheet-patch-timer ~ [%pass /sheet-patch %arvo %b %rest u.sheet-patch-timer]~)
+  ?:  =(~ sheet-dirty)
+    [rest state(sheet-patch-timer ~)]
+  =/  due=@da  (add now.bowl ~s3)
+  [(snoc rest [%pass /sheet-patch %arvo %b %wait due]) state(sheet-patch-timer `due)]
+::  +mark-sheet-dirty: queue [sid] for debounced ~s3 patch-sheet emission
+::
+++  mark-sheet-dirty
+  |=  sid=sheet-id:reins
+  ^-  (quip card _state)
+  =/  sh  (~(get by sheets) sid)
+  ?~  sh  `state
+  ?.  ?=(%active status.u.sh)  `state
+  =.  sheet-dirty  (~(put in sheet-dirty) sid)
+  ?^  sheet-patch-timer  `state
+  =/  due=@da  (add now.bowl ~s3)
+  [[%pass /sheet-patch %arvo %b %wait due]~ state(sheet-patch-timer `due)]
+::  +sheet-sync-wake: periodic safety-net sync + scheduler recovery
+::
+++  sheet-sync-wake
+  ^-  (quip card _state)
+  =/  intents=(list json)
+    %+  murn  ~(val by sheets)
+    |=  s=sheet:reins
+    ^-  (unit json)
+    ?.  ?=(?(%active %error) status.s)  ~
+    `(en-sync-request:lib id.s page.s now.bowl)
+  =/  syncs=(list card)  (emit-sheets-many intents)
+  =^  ac  state  advance-all-sheets
+  =^  tc  state  arm-sheet-timer
+  [:(weld syncs ac tc) state]
+::  +sheet-patch-wake: flush debounced patch-sheet intents with CAS baseRev
+::
+++  sheet-patch-wake
+  ^-  (quip card _state)
+  =/  ids=(list sheet-id:reins)  ~(tap in sheet-dirty)
+  =.  sheet-dirty  ~
+  =/  intents=(list json)
+    %+  murn  ids
+    |=  sid=sheet-id:reins
+    ^-  (unit json)
+    =/  sh  (~(get by sheets) sid)
+    ?.  &(?=(^ sh) ?=(%active status.u.sh))  ~
+    =/  rows=(list [row=@ud cid=@t status=@t notes=@t])
+      %+  sort
+        %+  murn  ~(tap by tasks)
+        |=  [tid=task-id:reins t=task:reins]
+        =/  m  (meta-of tid t)
+        ?.  ?&  =(sheet.m `sid)
+                !removed-from-sheet.m
+                (gte row-order.m 2)
+            ==
+          ~
+        `[row-order.m short-id.m (sheet-status-label t m) (sheet-notes-label tid t m)]
+      |=  [a=[row=@ud *] b=[row=@ud *]]
+      (lth row.a row.b)
+    ?~  rows  ~
+    `(en-patch-sheet:lib id.u.sh page.u.sh rev.u.sh rows now.bowl)
+  [(emit-sheets-many intents) state]
+::  +sheet-status-label: Kanban state string written to sheet Status column
+::
+++  sheet-status-label
+  |=  [t=task:reins m=task-meta:reins]
+  ^-  @t
+  ?-    status.t
+    %done       'Done'
+    %cancelled  'Cancelled'
+      %parked
+    ?:(draft.m 'Draft' 'Parked')
+      %open
+    ?.  started.m  'Queued'
+    ?~  session.t  'Working'
+    =/  ses  (session-of u.session.t)
+    ?~  ses  'Working'
+    ?:  |(?=(^ (needs-of sid.u.ses)) ?=(?(%failed %killed %orphaned %unreachable) status.u.ses))
+      'Needs you'
+    ?:  ?=(%starting status.u.ses)  'Working'
+    ?.  ?=(%running status.u.ses)  'Review'
+    =/  tm  (turn-mark sid.u.ses)
+    ?~  tm  'Working'
+    ?:(?=(%idle u.tm) 'Review' 'Working')
+  ==
+::  +sheet-notes-label: operational feedback string for sheet Notes column
+::
+++  sheet-notes-label
+  |=  [tid=task-id:reins t=task:reins m=task-meta:reins]
+  ^-  @t
+  ?.  =('' note.m)  note.m
+  ?:  &(?=(%open status.t) ?=(^ session.t))
+    =/  na  (needs-of u.session.t)
+    ?^  na  (cut-chars:lib u.na 200)
+    =/  gi  (~(get by git-state) u.session.t)
+    ?~  gi  ''
+    ?:  (starts-with:lib 'task/' branch.u.gi)
+      (cat 3 'branch: ' branch.u.gi)
+    ''
+  ?:  ?=(%done status.t)
+    =/  res  (~(get by results) tid)
+    ?~  res  ''
+    (cut-chars:lib text.u.res 200)
+  ''
+::  +sheet-counts: live card counts [active queued drafts done] for one sheet
+::
+++  sheet-counts
+  |=  sid=sheet-id:reins
+  ^-  [active=@ud queued=@ud drafts=@ud done=@ud]
+  %+  roll  ~(tap by tasks)
+  |=  [[tid=task-id:reins t=task:reins] [ac=@ud qu=@ud dr=@ud dn=@ud]]
+  =/  m  (meta-of tid t)
+  ?.  =(sheet.m `sid)  [ac qu dr dn]
+  ?:  ?=(%done status.t)  [ac qu dr +(dn)]
+  ?:  &(?=(%open status.t) started.m)  [+(ac) qu dr dn]
+  ?:  &(?=(%open status.t) ready.m !draft.m !started.m !removed-from-sheet.m)
+    [ac +(qu) dr dn]
+  ?:  &(?=(%parked status.t) draft.m !removed-from-sheet.m)
+    [ac qu +(dr) dn]
+  [ac qu dr dn]
+::  +en-sheets-now: /x/sheets payload with live latticeConnected + counts
+::
+++  en-sheets-now
+  ^-  json
+  %+  en-sheets:lib  lattice-connected
+  %+  turn  ~(val by sheets)
+  |=  s=sheet:reins
+  =/  [ac=@ud qu=@ud dr=@ud dn=@ud]  (sheet-counts id.s)
+  [s ac qu dr dn]
+::  +sheet-on-event: mark a task's sheet dirty when its session changes state
+::
+++  sheet-on-event
+  |=  [s=sid:reins e=event:reins]
+  ^-  (quip card _state)
+  ?.  =(task-host `our.bowl)  `state
+  =/  relevant=?
+    ?-    -.e
+      %permission-request  %.y
+      %status              %.y
+        %output
+      ?|  =('{"turn":"idle"}' content.e)
+          =('{"turn":"working"}' content.e)
+      ==
+    ==
+  ?.  relevant  `state
+  =/  hit=(list [tid=task-id:reins t=task:reins])
+    (skim ~(tap by tasks) |=([* t=task:reins] =(`s session.t)))
+  ?~  hit  `state
+  =/  m  (meta-of tid.i.hit t.i.hit)
+  ?~  sheet.m  `state
+  (mark-sheet-dirty u.sheet.m)
+::  +handle-sheet-do: owner %reins-sheet poke handler
+::
+++  handle-sheet-do
+  |=  act=sheet-do:reins
+  ^-  (quip card _state)
+  ?-    -.act
+      %create
+    =/  nm=@t  (trim-ws:lib name.act)
+    ?.  &((gth (met 3 nm) 0) (lte (met 3 nm) 120))
+      ~|('reins: invalid sheet name' !!)
+    ?.  &((gte concurrency.act 1) (lte concurrency.act 32))
+      ~|('reins: concurrency must be 1..32' !!)
+    ?.  (task-agent:lib agent.defaults.act)
+      ~|('reins: sheet agent must be a coding agent' !!)
+    ?:  ?&  ?=(^ host.defaults.act)
+            |(!(known-host u.host.defaults.act) ?=(%watcher (role-of u.host.defaults.act)))
+        ==
+      ~|('reins: sheet host must be a known non-watcher machine' !!)
+    =?  task-host  ?=(~ task-host)  `our.bowl
+    ?.  =(task-host `our.bowl)
+      ~|('reins: sheets require this ship as task host' !!)
+    =/  id=sheet-id:reins  (sham [eny.bowl now.bowl %sheet nm ~(wyt by sheets)])
+    =/  used=(set @t)
+      (silt (turn ~(val by sheets) |=(s=sheet:reins page.s)))
+    =/  page=@t  (sheet-page:lib nm used)
+    =/  sh=sheet:reins
+      :*  id
+          nm
+          page
+          %creating
+          concurrency.act
+          defaults.act
+          0
+          now.bowl
+          ~
+          ''
+          ~
+      ==
+    =.  sheets  (~(put by sheets) id sh)
+    =^  tc  state  arm-sheet-timer
+    :_  state
+    [(emit-sheets (en-create-sheet:lib id page nm now.bowl)) tc]
+  ::
+      %update
+    =/  cur  (~(get by sheets) id.act)
+    ?~  cur  ~|('reins: no such sheet' !!)
+    ?:  ?=(%archived status.u.cur)  ~|('reins: sheet is archived' !!)
+    =/  nm=@t  (trim-ws:lib name.act)
+    ?.  &((gth (met 3 nm) 0) (lte (met 3 nm) 120))
+      ~|('reins: invalid sheet name' !!)
+    ?.  &((gte concurrency.act 1) (lte concurrency.act 32))
+      ~|('reins: concurrency must be 1..32' !!)
+    ?.  (task-agent:lib agent.defaults.act)
+      ~|('reins: sheet agent must be a coding agent' !!)
+    ?:  ?&  ?=(^ host.defaults.act)
+            |(!(known-host u.host.defaults.act) ?=(%watcher (role-of u.host.defaults.act)))
+        ==
+      ~|('reins: sheet host must be a known non-watcher machine' !!)
+    =/  upd=sheet:reins
+      u.cur(name nm, concurrency concurrency.act, defaults defaults.act)
+    =.  sheets  (~(put by sheets) id.act upd)
+    ?.  ?=(%active status.upd)  `state
+    (advance-sheet id.act)
+  ::
+      %sync
+    =/  cur  (~(get by sheets) id.act)
+    ?~  cur  ~|('reins: no such sheet' !!)
+    ?:  ?=(%archived status.u.cur)  ~|('reins: sheet is archived' !!)
+    :_  state
+    [(emit-sheets (en-sync-request:lib id.act page.u.cur now.bowl))]~
+  ::
+      %archive
+    =/  cur  (~(get by sheets) id.act)
+    ?~  cur  ~|('reins: no such sheet' !!)
+    ?:  ?=(%archived status.u.cur)  `state
+    =/  arc=sheet:reins  u.cur(status %archived, archived `now.bowl)
+    =.  sheets       (~(put by sheets) id.act arc)
+    =.  sheet-dirty  (~(del in sheet-dirty) id.act)
+    ::  hide all cards belonging to this sheet automatically without killing running sessions
+    =/  all=(list [tid=task-id:reins t=task:reins])  ~(tap by tasks)
+    =.  task-meta
+      %+  roll  all
+      |=  [[tid=task-id:reins t=task:reins] acc=_task-meta]
+      =/  m  (~(gut by acc) tid (default-task-meta:lib t))
+      ?.  =(sheet.m `id.act)  acc
+      (~(put by acc) tid m(hidden %.y))
+    =/  mcards=(list card)
+      %+  murn  all
+      |=  [tid=task-id:reins t=task:reins]
+      =/  m  (meta-of tid t)
+      ?.  =(sheet.m `id.act)  ~
+      `(emit-meta tid m)
+    =^  tc  state  arm-sheet-timer
+    =^  pc  state  arm-sheet-patch
+    :_  state
+    [(emit-sheets (en-unwatch-sheet:lib id.act page.u.cur now.bowl)) :(weld mcards tc pc)]
+  ::
+      %ack-spec-edit
+    =/  cur  (~(get by tasks) task.act)
+    ?~  cur  ~|('reins: no such task' !!)
+    =/  m  (meta-of task.act u.cur)
+    =/  nnote=@t
+      ?:  spawn.act  'Follow-up draft created'
+      ?:  =(note.m 'Spec edited in sheet after work started; flagged for follow-up')
+        ''
+      note.m
+    =/  nm=task-meta:reins
+      m(spec-edited %.n, spec-edit-acked %.y, note nnote)
+    =.  task-meta  (~(put by task-meta) task.act nm)
+    =^  dc  state
+      ?~  sheet.nm  `state
+      (mark-sheet-dirty u.sheet.nm)
+    ?.  spawn.act
+      [[(emit-meta task.act nm) dc] state]
+    ::  spawn a follow-up draft card in Parked (never auto-starts)
+    =/  fspec=@t  (fall sheet-spec.m item.u.cur)
+    =/  ftitle=@t
+      ?:  =('' title.m)  'Follow-up'
+      (cut-chars:lib (cat 3 'Follow-up: ' title.m) 200)
+    =/  nid=task-id:reins  (sham [eny.bowl now.bowl %followup task.act ~(wyt by tasks)])
+    =/  nt=task:reins
+      :*  nid
+          project.u.cur
+          fspec
+          assignee.u.cur
+          cwd.u.cur
+          %parked
+          now.bowl
+          our.bowl
+          ~
+          ~
+      ==
+    =/  nmt=task-meta:reins
+      :*  %manual
+          ~
+          ''
+          ftitle
+          priority.m
+          0
+          %.y
+          %.n
+          %.n
+          ~
+          ~
+          %.n
+          %.n
+          %.n
+          %.n
+          opts.m
+          ~
+          ''
+      ==
+    =.  tasks      (~(put by tasks) nid nt)
+    =.  task-meta  (~(put by task-meta) nid nmt)
+    :_  state
+    :(weld ~[(emit-meta task.act nm) (emit-task [%snapshot nt]) (emit-meta nid nmt)] dc)
+  ==
+::  +handle-sheet-bridge: owner %json bridge poke from same-ship Lattice
+::
+++  handle-sheet-bridge
+  |=  br=sheet-bridge:reins
+  ^-  (quip card _state)
+  =/  cur  (~(get by sheets) id.br)
+  ?~  cur  `state
+  ?:  ?=(%archived status.u.cur)  `state
+  ?-    -.br
+      %created
+    =/  upd=sheet:reins
+      u.cur(page page.br, rev rev.br, status %active, last-sync `now.bowl, last-error '')
+    =.  sheets  (~(put by sheets) id.br upd)
+    arm-sheet-timer
+  ::
+      %error
+    =/  upd=sheet:reins
+      u.cur(status %error, last-error (cut-chars:lib detail.br 300))
+    `state(sheets (~(put by sheets) id.br upd))
+  ::
+      %patched
+    =/  upd=sheet:reins
+      u.cur(rev rev.br, status %active, last-sync `now.bowl, last-error '')
+    `state(sheets (~(put by sheets) id.br upd))
+  ::
+      %rows
+    (reconcile-sheet id.br rev.br rows.br)
+  ::
+      %stale
+    ::  CAS mismatch: re-reconcile cleanly against Lattice's latest rev + rows
+    ::  so collaborator edits are never lost and needed Reins patches re-queue
+    (reconcile-sheet id.br rev.br rows.br)
+  ==
+::  +reconcile-sheet: merge incoming Lattice rows into board state
+::
+++  reconcile-sheet
+  |=  [sid=sheet-id:reins rev=@ud rows=(list sheet-row:reins)]
+  ^-  (quip card _state)
+  =/  sh  (~(get by sheets) sid)
+  ?~  sh  `state
+  ?:  ?=(%archived status.u.sh)  `state
+  =/  cur-sh=sheet:reins
+    u.sh(rev rev, last-sync `now.bowl, last-error '', status %active)
+  =.  sheets  (~(put by sheets) sid cur-sh)
+  ::  index existing cards in this sheet by short-id (excluding already-removed)
+  =/  [by-short=(map @t task-id:reins) used-shorts=(set @t)]
+    %+  roll  ~(tap by tasks)
+    |=  [[tid=task-id:reins t=task:reins] [bm=(map @t task-id:reins) us=(set @t)]]
+    =/  m  (meta-of tid t)
+    ?.  =(sheet.m `sid)  [bm us]
+    =?  us  !=('' short-id.m)  (~(put in us) short-id.m)
+    ?:  |(=('' short-id.m) removed-from-sheet.m)  [bm us]
+    [(~(put by bm) short-id.m tid) us]
+  =/  ts=_tasks  tasks
+  =/  tm=_task-meta  task-meta
+  =/  step1
+    =|  seen-tasks=(set task-id:reins)
+    =|  claimed-ids=(set @t)
+    =|  bindings=(list [tid=task-id:reins rep=sheet-row:reins])
+    =|  out=(list card)
+    =|  dirty=?
+    =/  idx=@ud  0
+    =/  rem=(list sheet-row:reins)  rows
+    |-
+    ^-  $:  ts=_tasks
+            tm=_task-meta
+            seen=(set task-id:reins)
+            binds=(list [tid=task-id:reins rep=sheet-row:reins])
+            out=(list card)
+            dirty=?
+        ==
+    ?~  rem  [ts tm seen-tasks bindings out dirty]
+    =/  rw=sheet-row:reins  i.rem
+    ::  ignore empty padding rows where both Title and Spec are blank
+    ?:  &(=('' (trim-ws:lib title.rw)) =('' (trim-ws:lib spec.rw)))
+      $(rem t.rem, idx +(idx))
+    =/  is-ready=?  (parse-ready:lib ready.rw)
+    =/  prio=@ud    (parse-priority:lib priority.rw)
+    =/  rproj=@t    (trim-ws:lib project.rw)
+    =/  eff-proj=@t  ?:(!=('' rproj) rproj (fall project.defaults.cur-sh ''))
+    =/  rtitle=@t   (cut-chars:lib (trim-ws:lib title.rw) 200)
+    =/  cell-id=@t  (trim-ws:lib id.rw)
+    =/  matched=(unit task-id:reins)
+      ?:  |(=('' cell-id) (~(has in claimed-ids) cell-id))  ~
+      (~(get by by-short) cell-id)
+    ?~  matched
+      ::  new row (blank, unknown, or duplicate copy-pasted ID): mint fresh card
+      =/  tid=task-id:reins
+        (sham [eny.bowl now.bowl %sheet-row sid row.rw idx title.rw spec.rw])
+      =/  short=@t  (short-card-id:lib tid used-shorts)
+      =/  tst=task-status:reins  ?:(is-ready %open %parked)
+      =/  nt=task:reins
+        :*  tid
+            eff-proj
+            spec.rw
+            [(fall host.defaults.cur-sh our.bowl) agent.defaults.cur-sh model.defaults.cur-sh]
+            ''
+            tst
+            now.bowl
+            our.bowl
+            ~
+            ~
+        ==
+      =/  nm=task-meta:reins
+        :*  %sheet
+            `sid
+            short
+            rtitle
+            prio
+            row.rw
+            !is-ready
+            is-ready
+            %.n
+            ~
+            ~
+            %.n
+            %.n
+            %.n
+            %.n
+            '{}'
+            ?:(is-ready `now.bowl ~)
+            ''
+        ==
+      %=  $
+        rem          t.rem
+        idx          +(idx)
+        ts           (~(put by ts) tid nt)
+        tm           (~(put by tm) tid nm)
+        used-shorts  (~(put in used-shorts) short)
+        seen-tasks   (~(put in seen-tasks) tid)
+        bindings     [[tid rw] bindings]
+        out          (weld out ~[(emit-task [%snapshot nt]) (emit-meta tid nm)])
+        dirty        %.y
+      ==
+    ::  existing card matched by unique ID
+    =/  tid=task-id:reins  u.matched
+    =/  cur=task:reins     (~(got by ts) tid)
+    =/  m=task-meta:reins  (~(gut by tm) tid (default-task-meta:lib cur))
+    =/  [nt=task:reins nm=task-meta:reins]
+      ?.  started.m
+        ::  unstarted: update fields; explicit Ready gate ONLY
+        =/  tst=task-status:reins
+          ?:  &(is-ready ?=(%parked status.cur))  %open
+          ?:  &(!is-ready ?=(%open status.cur))   %parked
+          status.cur
+        =/  qat=(unit @da)
+          ?:  is-ready  ?~(queued-at.m `now.bowl queued-at.m)
+          ~
+        :-  cur(project eff-proj, item spec.rw, status tst)
+        %=  m
+          title      rtitle
+          priority   prio
+          row-order  row.rw
+          ready      is-ready
+          draft      !is-ready
+          queued-at  qat
+        ==
+      ::  already started or completed: NEVER alter frozen-spec, item, status, ready, or draft
+      =/  fspec=@t  (fall frozen-spec.m item.cur)
+      =/  same=?    =((trim-ws:lib spec.rw) (trim-ws:lib fspec))
+      ?:  same
+        =/  nnote=@t
+          ?:  =(note.m 'Spec edited in sheet after work started; flagged for follow-up')
+            ''
+          note.m
+        :-  cur
+        m(row-order row.rw, title rtitle, sheet-spec ~, spec-edited %.n, note nnote)
+      ::  spec differs from frozen-spec: flag for follow-up, NEVER inject into session
+      =/  already-acked=?  &(spec-edit-acked.m =(`spec.rw sheet-spec.m))
+      ?:  already-acked
+        [cur m(row-order row.rw, title rtitle)]
+      :-  cur
+      %=  m
+        row-order        row.rw
+        title            rtitle
+        sheet-spec       `spec.rw
+        spec-edited      %.y
+        spec-edit-acked  %.n
+        note             'Spec edited in sheet after work started; flagged for follow-up'
+      ==
+    %=  $
+      rem          t.rem
+      idx          +(idx)
+      ts           (~(put by ts) tid nt)
+      tm           (~(put by tm) tid nm)
+      claimed-ids  (~(put in claimed-ids) cell-id)
+      seen-tasks   (~(put in seen-tasks) tid)
+      bindings     [[tid rw] bindings]
+      out          (weld out ~[(emit-task [%snapshot nt]) (emit-meta tid nm)])
+    ==
+  ::  row deletions: cards belonging to [sid] missing from seen.step1
+  =/  step2
+    =/  ts2=_tasks  ts.step1
+    =/  tm2=_task-meta  tm.step1
+    =/  out2=(list card)  out.step1
+    =/  all=(list [tid=task-id:reins t=task:reins])  ~(tap by ts2)
+    |-  ^-  [ts=_tasks tm=_task-meta out=(list card)]
+    ?~  all  [ts2 tm2 out2]
+    =/  tid  tid.i.all
+    =/  cur  t.i.all
+    =/  m  (~(gut by tm2) tid (default-task-meta:lib cur))
+    ?.  &(=(sheet.m `sid) !(~(has in seen.step1) tid) !removed-from-sheet.m)
+      $(all t.all)
+    ?.  started.m
+      ::  unstarted deleted row -> cancelled + hidden
+      =/  nt=task:reins  cur(status %cancelled)
+      =/  nm=task-meta:reins  m(hidden %.y, removed-from-sheet %.y, ready %.n)
+      %=  $
+        all   t.all
+        ts2   (~(put by ts2) tid nt)
+        tm2   (~(put by tm2) tid nm)
+        out2  (weld out2 ~[(emit-task [%snapshot nt]) (emit-meta tid nm)])
+      ==
+    ::  started deleted row -> preserve status, session, frozen-spec, results; mark removed
+    =/  nnote=@t
+      ?:  =('' note.m)  'Removed from source sheet'
+      (cut-chars:lib (cat 3 note.m '; Removed from source sheet') 300)
+    =/  nm=task-meta:reins  m(removed-from-sheet %.y, note nnote)
+    %=  $
+      all   t.all
+      tm2   (~(put by tm2) tid nm)
+      out2  (snoc out2 (emit-meta tid nm))
+    ==
+  =.  tasks      ts.step2
+  =.  task-meta  tm.step2
+  ::  advance workstream scheduler up to sheet concurrency
+  =^  ac  state  (advance-sheet sid)
+  ::  compare desired Reins-owned cells (ID, Status, Notes) against reported row values
+  =/  needs-patch=?
+    ?|  dirty.step1
+        %+  lien  binds.step1
+        |=  [tid=task-id:reins rep=sheet-row:reins]
+        =/  cur  (~(get by tasks) tid)
+        ?~  cur  %.n
+        =/  m  (meta-of tid u.cur)
+        ?|  !=(short-id.m (trim-ws:lib id.rep))
+            !=((sheet-status-label u.cur m) (trim-ws:lib status.rep))
+            !=((sheet-notes-label tid u.cur m) (trim-ws:lib notes.rep))
+        ==
+    ==
+  =^  pc  state
+    ?.  needs-patch  `state
+    (mark-sheet-dirty sid)
+  [:(weld out.step2 ac pc) state]
+::  +dispatchable-hosts: active, online, harness-up, non-watcher hosts
+::
+++  dispatchable-hosts
+  ^-  (list [ship host-report:reins])
+  =/  remote=(list [ship host-report:reins])
+    %+  murn  ~(tap by reports)
+    |=  [w=ship hr=host-report:reins]
+    =/  d  (~(get by devices) w)
+    ?.  ?&(?=(^ d) online.u.d ?=(%up harness.u.d))  ~
+    `[w hr]
+  =/  all=(list [w=ship hr=host-report:reins])
+    ?.  ?=(%up harness)  remote
+    [[our.bowl own-report] remote]
+  %+  skim  all
+  |=  [w=ship *]
+  &(!?=(%watcher (role-of w)) ?=(%active (state-of w)))
+::  +resolve-sheet-target: resolve [host cwd] or explanatory note for [proj]
+::
+++  resolve-sheet-target
+  |=  [proj=@t d=sheet-defaults:reins hosts=(list [=ship hr=host-report:reins])]
+  ^-  (each [=ship cwd=@t] @t)
+  ?^  host.d
+    =/  pin=ship  u.host.d
+    =/  hit=(list [=ship hr=host-report:reins])
+      (skim hosts |=([w=ship *] =(w pin)))
+    ?~  hit  [%| 'waiting: machine unavailable']
+    =/  ps=(list project-info:reins)
+      (skim projects.hr.i.hit |=(p=project-info:reins =(name.p proj)))
+    ?~  ps  [%| (cat 3 'no active machine has project ' proj)]
+    [%& pin path.i.ps]
+  =/  ranked=(list machine-rank:reins)  (rank-machines:lib proj hosts)
+  ?~  ranked  [%| (cat 3 'no active machine has project ' proj)]
+  [%& ship.i.ranked path.i.ranked]
+::  +advance-all-sheets: run +advance-sheet across every active sheet
+::
+++  advance-all-sheets
+  ^-  (quip card _state)
+  =/  ids=(list sheet-id:reins)
+    %+  murn  ~(val by sheets)
+    |=(s=sheet:reins ?.(?=(%active status.s) ~ `id.s))
+  =|  out=(list card)
+  |-  ^-  (quip card _state)
+  ?~  ids  [out state]
+  =^  c  state  (advance-sheet i.ids)
+  $(ids t.ids, out (weld out c))
+::  +advance-sheet: strict workstream-wide concurrency scheduler
+::
+++  advance-sheet
+  |=  sid=sheet-id:reins
+  ^-  (quip card _state)
+  =/  sh  (~(get by sheets) sid)
+  ?~  sh  `state
+  ?.  &(?=(%active status.u.sh) ?=(~ archived.u.sh))  `state
+  ::  occupied slots = ALL open + started cards in this sheet across ALL projects
+  ::  (Working, Needs you, AND Review all hold their slot until Done/Cancelled/Parked)
+  =/  occupied=@ud
+    %-  lent
+    %+  skim  ~(tap by tasks)
+    |=  [tid=task-id:reins t=task:reins]
+    =/  m  (meta-of tid t)
+    &(=(sheet.m `sid) ?=(%open status.t) started.m)
+  =/  conc=@ud  (max 1 concurrency.u.sh)
+  =/  free=@ud  ?:((gte occupied conc) 0 (sub conc occupied))
+  ?:  =(0 free)  `state
+  ::  eligible unstarted Ready cards in this sheet
+  =/  elig=(list [t=task:reins m=task-meta:reins])
+    %+  murn  ~(tap by tasks)
+    |=  [tid=task-id:reins t=task:reins]
+    =/  m  (meta-of tid t)
+    ?.  ?&  =(sheet.m `sid)
+            ?=(%open status.t)
+            ready.m
+            !draft.m
+            !started.m
+            !hidden.m
+            !removed-from-sheet.m
+        ==
+      ~
+    `[t m]
+  ?~  elig  `state
+  ::  sort ascending by (priority, row-order, queued-at, created, id)
+  =/  sorted=(list [t=task:reins m=task-meta:reins])
+    %+  sort  elig
+    |=  [a=[t=task:reins m=task-meta:reins] b=[t=task:reins m=task-meta:reins]]
+    ?.  =(priority.m.a priority.m.b)    (lth priority.m.a priority.m.b)
+    ?.  =(row-order.m.a row-order.m.b)  (lth row-order.m.a row-order.m.b)
+    =/  qa=@da  (fall queued-at.m.a created.t.a)
+    =/  qb=@da  (fall queued-at.m.b created.t.b)
+    ?.  =(qa qb)                        (lth qa qb)
+    ?.  =(created.t.a created.t.b)      (lth created.t.a created.t.b)
+    (lth id.t.a id.t.b)
+  =/  hosts=(list [=ship hr=host-report:reins])  dispatchable-hosts
+  =|  out=(list card)
+  =|  dirty=?
+  |-  ^-  (quip card _state)
+  ?:  |(=(0 free) ?=(~ sorted))
+    =^  pc  state
+      ?.  dirty  `state
+      (mark-sheet-dirty sid)
+    [(weld out pc) state]
+  =/  [cur=task:reins m=task-meta:reins]  i.sorted
+  =/  rproj=@t  (trim-ws:lib project.cur)
+  =/  eff-proj=@t  ?:(!=('' rproj) rproj (fall project.defaults.u.sh ''))
+  ?:  =('' eff-proj)
+    =/  msg=@t  'missing project: set Project column or sheet default'
+    =/  nm=task-meta:reins  m(note msg)
+    =.  task-meta  (~(put by task-meta) id.cur nm)
+    =.  out  (snoc out (emit-meta id.cur nm))
+    $(sorted t.sorted, dirty %.y)
+  =/  tgt  (resolve-sheet-target eff-proj defaults.u.sh hosts)
+  ?:  ?=(%| -.tgt)
+    =/  nm=task-meta:reins  m(note p.tgt)
+    =.  task-meta  (~(put by task-meta) id.cur nm)
+    =.  out  (snoc out (emit-meta id.cur nm))
+    $(sorted t.sorted, dirty %.y)
+  =/  [host=ship cwd=@t]  p.tgt
+  =/  opts=@t  (sheet-task-opts:lib defaults.u.sh eff-proj id.cur (gth conc 1))
+  =/  s-id=sid:reins  [our.bowl (sham [eny.bowl now.bowl %sheet-start id.cur])]
+  =/  nm=task-meta:reins
+    m(started %.y, frozen-spec `item.cur, opts opts, note '')
+  =/  nt=task:reins
+    %=  cur
+      project        eff-proj
+      assignee       [host agent.defaults.u.sh model.defaults.u.sh]
+      cwd            cwd
+      session        `s-id
+      last-prompted  `now.bowl
+    ==
+  =/  prompt=@t  (sheet-task-prompt:lib nt nm)
+  =^  c1  state  (drive [host %start-session s-id agent.defaults.u.sh cwd opts])
+  =^  c2  state  (handle-do [host %send-turn s-id prompt ~])
+  =.  tasks      (~(put by tasks) id.cur nt)
+  =.  task-meta  (~(put by task-meta) id.cur nm)
+  =.  out  :(weld out c1 c2 ~[(emit-task [%snapshot nt]) (emit-meta id.cur nm)])
+  $(sorted t.sorted, free (dec free), dirty %.y)
 --

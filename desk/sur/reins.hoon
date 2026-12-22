@@ -303,7 +303,11 @@
 ::  client/dojo → own ship, mark %reins-task-do
 +$  task-do
   $%  [%add project=@t item=@t =assignee cwd=@t]
+      [%add-card project=@t title=@t item=@t =assignee cwd=@t opts=@t ready=?]
+      [%edit id=task-id project=@t title=@t item=@t =assignee cwd=@t opts=@t]
       [%set-status id=task-id status=task-status]
+      [%set-ready id=task-id ready=?]
+      [%set-priority id=task-id priority=@ud]
       [%delete id=task-id]
       ::  prompt it now, as a tick would, without moving the tick (v0.2.8)
       [%prompt-now id=task-id]
@@ -583,5 +587,75 @@
       events=@ud
       git=(unit git-state)
       turns=(list cleared-turn)
+  ==
+::  unified kanban board & collaborative lattice sheets (protocol 23)
++$  sheet-id  @uv
++$  sheet-status  ?(%creating %active %error %archived)
++$  sheet-defaults
+  $:  project=(unit @t)
+      host=(unit ship)
+      agent=@ta
+      model=@t
+      mode=@t
+      account=(unit @t)
+  ==
++$  sheet
+  $:  id=sheet-id
+      name=@t
+      page=@t
+      status=sheet-status
+      concurrency=@ud
+      defaults=sheet-defaults
+      rev=@ud
+      created=@da
+      last-sync=(unit @da)
+      last-error=@t
+      archived=(unit @da)
+  ==
++$  task-source  ?(%manual %request %sheet)
++$  task-meta
+  $:  source=task-source
+      sheet=(unit sheet-id)
+      short-id=@t
+      title=@t
+      priority=@ud
+      row-order=@ud
+      draft=?
+      ready=?
+      started=?
+      frozen-spec=(unit @t)
+      sheet-spec=(unit @t)
+      spec-edited=?
+      spec-edit-acked=?
+      removed-from-sheet=?
+      hidden=?
+      opts=@t
+      queued-at=(unit @da)
+      note=@t
+  ==
++$  sheet-do
+  $%  [%create name=@t concurrency=@ud defaults=sheet-defaults]
+      [%update id=sheet-id name=@t concurrency=@ud defaults=sheet-defaults]
+      [%sync id=sheet-id]
+      [%archive id=sheet-id]
+      [%ack-spec-edit task=task-id spawn=?]
+  ==
++$  sheet-row
+  $:  row=@ud
+      id=@t
+      ready=@t
+      status=@t
+      project=@t
+      title=@t
+      spec=@t
+      priority=@t
+      notes=@t
+  ==
++$  sheet-bridge
+  $%  [%created id=sheet-id page=@t rev=@ud]
+      [%error id=sheet-id detail=@t]
+      [%rows id=sheet-id rev=@ud rows=(list sheet-row)]
+      [%patched id=sheet-id rev=@ud]
+      [%stale id=sheet-id rev=@ud rows=(list sheet-row)]
   ==
 --

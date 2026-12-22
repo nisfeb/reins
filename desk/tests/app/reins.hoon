@@ -35,6 +35,7 @@
 /=  seen-mark  /mar/reins/seen
 /=  copy-mark  /mar/reins/copy
 /=  watchdog-mark  /mar/reins/watchdog
+/=  sheet-mark  /mar/reins/sheet
 |%
 ::  state-2-replica: structural copy of app/reins.hoon's state-2 (its mold is
 ::  internal), built here and fed to +on-load via the soft-cast path.
@@ -843,8 +844,64 @@
       own=host-report:sur
       reports=(map ship host-report:sur)
   ==
++$  state-26-replica
+  $:  %26
+      sheets=(map sheet-id:sur sheet:sur)
+      task-meta=(map task-id:sur task-meta:sur)
+      sheet-timer=(unit @da)
+      sheet-dirty=(set sheet-id:sur)
+      sheet-patch-timer=(unit @da)
+      starred=(set sid:sur)
+      cleared=(list cleared-sess:sur)
+      watch-hosts=(map ship watch-host:sur)
+      watch-timer=(unit @da)
+      watch-grace=(unit @da)
+      seen=(map sid:sur @ud)
+      owners=(set ship)
+      peers=(map ship owner-view:sur)
+      accept=(unit [from=ship until=@da])
+      connections=(map @uv connection:sur)
+      cx=conn-side:sur
+      books=(map @uv sched-book:sur)
+      dev-states=(map ship device-state:sur)
+      labels=(map sid:sur @t)
+      titled=(set sid:sur)
+      stamps=(map sid:sur (map @ud @da))
+      skew=(map sid:sur @ud)
+      requests=(map @uv request:sur)
+      schedules=(map @uv schedule:sur)
+      sched-timer=(unit @da)
+      spend=(map sid:sur sess-spend:sur)
+      history=(map ship (list sample:sur))
+      results=(map task-id:sur task-result:sur)
+      queues=(map sid:sur (list queued:sur))
+      delivering=(map sid:sur [=queued:sur acked=? worked=? lost=?])
+      injecting=(map sid:sur (list queued:sur))
+      turns=(map sid:sur [mark=?(%working %idle %unknown) at=@da])
+      designated-by=(unit ship)
+      moves=(map task-id:sur task-move:sur)
+      task-notes=(list [at=@da id=(unit task-id:sur) note=@t])
+      outbox=(map ship (list @ta))
+      waiting=(unit [host=ship dos=(list task-do:sur)])
+      versions=(map ship version-info:sur)
+      health=(map ship health:sur)
+      meta=(map sid:sur sess-meta:sur)
+      allow=(set ship)
+      harness=?(%up %down)
+      inventory=(list agent-desc:sur)
+      hosted=(map sid:sur session:sur)
+      devices=(map ship device:sur)
+      mirrored=(map sid:sur session:sur)
+      pending=(map @uv [ship=ship sid=(unit sid:sur) deadline=@da])
+      task-host=(unit ship)
+      tick=(unit @dr)
+      tasks=(map task-id:sur task:sur)
+      tick-timer=(unit @da)
+      own=host-report:sur
+      reports=(map ship host-report:sur)
+  ==
 ::  the agent's current state
-+$  state-now  state-25-replica
++$  state-now  state-26-replica
 ::  state-3-replica: state-3 as it was stored, with the old project shape.
 +$  state-3-replica
   $:  %3
@@ -1824,7 +1881,7 @@
   ;<  ~  bind:m  (ex-equal !>(devices.st16) !>(devices.st))
   ;<  ~  bind:m  (ex-equal !>(`(unit session:sur)``ses) !>((~(get by hosted.st) s-sid)))
   ;<  ~  bind:m  (ex-equal !>(`(map sid:sur @ud)`(my ~[[s-sid 1]])) !>(skew.st))
-  ;<  ~  bind:m  (ex-equal !>(`*`+.st16) !>(`*`+>+>+>+>+>+>+>+>.st))
+  ;<  ~  bind:m  (ex-equal !>(`*`+.st16) !>(`*`+>+>+>+>+>+>+>+>+>+>+.st))
   ::  and /x/devices says so
   ;<  res=(unit (unit cage))  bind:m  (get-peek /x/devices)
   ?>  ?=([~ ~ %json *] res)
@@ -2063,7 +2120,7 @@
   ;<  *         bind:m  (do-poke %reins-do !>(`do:sur`[~zod %send-turn s2 'write the docs' ~]))
   ;<  sav=vase  bind:m  get-save
   ::  as a state-16 had it: no labels, no record of who was renamed
-  =/  st16=state-16-replica  [%16 +>+>+>+>+>+>+>+>:(saved sav)]
+  =/  st16=state-16-replica  [%16 +>+>+>+>+>+>+>+>+>+>+:(saved sav)]
   ;<  *         bind:m  (do-load reins-agent `!>(st16))
   ;<  sav=vase  bind:m  get-save
   =/  st  (saved sav)
@@ -3429,11 +3486,21 @@
     (expect-eq:test !>(*inventory-update:sur) !>($:vale))
     (expect-eq:test !>(%.n) !>(-:(mule |.((vale 42)))))
   ==
+++  test-sheet-mark-default-sample-validates
+  =/  vale  noun:~(grab sheet-mark *sheet-do:sur)
+  ;:  weld
+    (expect-eq:test !>(*sheet-do:sur) !>($:vale))
+    (expect-eq:test !>(%.n) !>(-:(mule |.((vale 42)))))
+  ==
 ++  test-task-do-mark-default-sample-validates
   =/  vale  noun:~(grab task-do-mark *task-do:sur)
   ;:  weld
     (expect-eq:test !>(*task-do:sur) !>($:vale))
     (expect-eq:test !>(%.n) !>(-:(mule |.((vale 42)))))
+    %+  expect-eq:test  !>(`task-do:sur`[%set-ready `@uv`0v1 %.y])
+    !>((vale [%set-ready `@uv`0v1 %.y]))
+    %+  expect-eq:test  !>(`task-do:sur`[%set-priority `@uv`0v1 10])
+    !>((vale [%set-priority `@uv`0v1 10]))
   ==
 ++  test-task-mark-default-sample-validates
   =/  vale  noun:~(grab task-mark *task-do:sur)
@@ -5786,7 +5853,9 @@
     (expect-eq:test !>(*request-do:sur) !>($:vale))
     (expect-eq:test !>(%.n) !>(-:(mule |.((vale 42)))))
   ==
-::  written, it is held: nothing runs, and /x/requests lists it
+::  written via legacy %reins-request %add, it lands on the unified board
+::  as a Parked draft (source=%request, never auto-starts), and /x/requests
+::  always returns [] for backward compatibility
 ++  test-request-add-is-held
   %-  eval-mare
   =/  m  (mare ,~)
@@ -5794,179 +5863,29 @@
   ;<  *                bind:m  (do-load reins-agent `!>((req-state %up)))
   ;<  caz=(list card)  bind:m  (add-req 'p' 'add dark mode')
   ;<  sav=vase         bind:m  get-save
-  =/  r  (req-by-text sav 'add dark mode')
-  ;<  ~  bind:m  (ex-equal !>(`request-status:sur`%held) !>(status.r))
+  =/  st  (saved sav)
   ;<  ~  bind:m  (ex-equal !>(|) !>((spits-act caz 'start')))
+  ;<  ~  bind:m  (ex-equal !>(0) !>(~(wyt by requests.st)))
+  ;<  ~  bind:m  (ex-equal !>(1) !>(~(wyt by tasks.st)))
+  =/  tid  id:(head ~(val by tasks.st))
+  =/  t    (~(got by tasks.st) tid)
+  =/  tm   (~(got by task-meta.st) tid)
+  ;<  ~  bind:m  (ex-equal !>(`task-status:sur`%parked) !>(status.t))
+  ;<  ~  bind:m  (ex-equal !>(`task-source:sur`%request) !>(source.tm))
+  ;<  ~  bind:m  (ex-equal !>(&) !>(draft.tm))
+  ;<  ~  bind:m  (ex-equal !>(|) !>(ready.tm))
   ;<  res=(unit (unit cage))  bind:m  (get-peek /x/requests)
   ?>  ?=([~ ~ *] res)
   =/  j  !<(json q.u.u.res)
-  ?>  ?=([%a *] j)
-  (ex-equal !>(1) !>((lent p.j)))
-::  only our own client keeps requests
+  (ex-equal !>(`json`[%a ~]) !>(j))
+::  only our own client may poke %reins-request, and retired arms fail cleanly
 ++  test-request-from-a-stranger-fails
   %-  eval-mare
   =/  m  (mare ,~)
   ;<  *  bind:m  (do-init %reins reins-agent)
   ;<  *  bind:m  (do-load reins-agent `!>((req-state %up)))
-  (ex-fail ((do-as ~nec) (add-req 'p' 'x')))
-::  started with its app free, it runs at once: a session, sent the request
-::  with the done contract
-++  test-request-start-runs-it
-  %-  eval-mare
-  =/  m  (mare ,~)
-  ;<  *                bind:m  (do-init %reins reins-agent)
-  ;<  *                bind:m  (do-load reins-agent `!>((req-state %up)))
-  ;<  *                bind:m  (add-req 'p' 'one')
-  ;<  sav=vase         bind:m  get-save
-  ;<  caz=(list card)  bind:m  (start-req id:(req-by-text sav 'one'))
-  ;<  sav2=vase        bind:m  get-save
-  =/  r  (req-by-text sav2 'one')
-  ;<  ~  bind:m  (ex-equal !>(`request-status:sur`%running) !>(status.r))
-  ;<  ~  bind:m  (ex-equal !>(&) !>((spits-act caz 'start')))
-  ;<  ~  bind:m  (ex-equal !>(&) !>((spits-act caz 'send')))
-  ?>  ?=(^ sid.r)
-  (ex-equal !>(&) !>((~(has by hosted:(saved sav2)) u.sid.r)))
-::  a second for the same app waits; one for another app runs beside it
-++  test-request-queues-per-app
-  %-  eval-mare
-  =/  m  (mare ,~)
-  ;<  *                bind:m  (do-init %reins reins-agent)
-  ;<  *                bind:m  (do-load reins-agent `!>((req-state %up)))
-  ;<  *                bind:m  (add-req 'p' 'one')
-  ;<  *                bind:m  (add-req 'p' 'two')
-  ;<  *                bind:m  (add-req 'q' 'other')
-  ;<  sav=vase         bind:m  get-save
-  ;<  *                bind:m  (start-req id:(req-by-text sav 'one'))
-  ;<  caz=(list card)  bind:m  (start-req id:(req-by-text sav 'two'))
-  ;<  ~                bind:m  (ex-equal !>(|) !>((spits-act caz 'start')))
-  ;<  c2=(list card)   bind:m  (start-req id:(req-by-text sav 'other'))
-  ;<  sav2=vase        bind:m  get-save
-  ;<  ~  bind:m  (ex-equal !>(`request-status:sur`%queued) !>(status:(req-by-text sav2 'two')))
-  ;<  ~  bind:m  (ex-equal !>(`request-status:sur`%running) !>(status:(req-by-text sav2 'other')))
-  (ex-equal !>(&) !>((spits-act c2 'start')))
-::  the running one prints the done token: it is done, its session is
-::  ended, and the next for the app starts
-++  test-request-done-token-moves-the-queue
-  %-  eval-mare
-  =/  m  (mare ,~)
-  ;<  *                bind:m  (do-init %reins reins-agent)
-  ;<  *                bind:m  (do-load reins-agent `!>((req-state %up)))
-  ;<  *                bind:m  (add-req 'p' 'one')
-  ;<  *                bind:m  (add-req 'p' 'two')
-  ;<  sav=vase         bind:m  get-save
-  ;<  *                bind:m  (start-req id:(req-by-text sav 'one'))
-  ;<  *                bind:m  (start-req id:(req-by-text sav 'two'))
-  ;<  sav2=vase        bind:m  get-save
-  =/  s1  (need sid:(req-by-text sav2 'one'))
-  =/  tok  (done-token-for:lib id:(req-by-text sav2 'one'))
-  =/  said  (en:json:html (pairs:enjs:format ~[['text' s+(crip "all set\0a{(trip tok)}")]]))
-  ;<  caz=(list card)  bind:m
-    (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s1 said)])
-  ;<  sav3=vase        bind:m  get-save
-  ;<  ~  bind:m  (ex-equal !>(`request-status:sur`%done) !>(status:(req-by-text sav3 'one')))
-  ;<  ~  bind:m  (ex-equal !>(`request-status:sur`%running) !>(status:(req-by-text sav3 'two')))
-  ;<  ~  bind:m  (ex-equal !>(&) !>((spits-kill caz)))
-  (ex-equal !>(&) !>((spits-act caz 'start')))
-::  its session failing stops it, and the queue still moves
-++  test-request-failed-session-stops-and-moves-on
-  %-  eval-mare
-  =/  m  (mare ,~)
-  ;<  *                bind:m  (do-init %reins reins-agent)
-  ;<  *                bind:m  (do-load reins-agent `!>((req-state %up)))
-  ;<  *                bind:m  (add-req 'p' 'one')
-  ;<  *                bind:m  (add-req 'p' 'two')
-  ;<  sav=vase         bind:m  get-save
-  ;<  *                bind:m  (start-req id:(req-by-text sav 'one'))
-  ;<  *                bind:m  (start-req id:(req-by-text sav 'two'))
-  ;<  sav2=vase        bind:m  get-save
-  =/  s1  (need sid:(req-by-text sav2 'one'))
-  ;<  caz=(list card)  bind:m
-    (do-arvo /lick [%lick %soak /'reins.sock' %reins (status-env s1 'failed' 'boom')])
-  ;<  sav3=vase        bind:m  get-save
-  =/  one  (req-by-text sav3 'one')
-  ;<  ~  bind:m  (ex-equal !>(`request-status:sur`%stopped) !>(status.one))
-  ;<  ~  bind:m  (ex-equal !>('its session failed: boom') !>(note.one))
-  (ex-equal !>(`request-status:sur`%running) !>(status:(req-by-text sav3 'two')))
-::  the token quoted in a user turn (its own prompt) is not done
-++  test-request-token-in-a-user-turn-is-not-done
-  %-  eval-mare
-  =/  m  (mare ,~)
-  ;<  *          bind:m  (do-init %reins reins-agent)
-  ;<  *          bind:m  (do-load reins-agent `!>((req-state %up)))
-  ;<  *          bind:m  (add-req 'p' 'one')
-  ;<  sav=vase   bind:m  get-save
-  ;<  *          bind:m  (start-req id:(req-by-text sav 'one'))
-  ;<  sav2=vase  bind:m  get-save
-  =/  s1  (need sid:(req-by-text sav2 'one'))
-  =/  quoted  (user-turn:lib (crip "say {(trip (done-token-for:lib id:(req-by-text sav2 'one')))} when done") 0)
-  ;<  *          bind:m
-    (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s1 quoted)])
-  ;<  sav3=vase  bind:m  get-save
-  (ex-equal !>(`request-status:sur`%running) !>(status:(req-by-text sav3 'one')))
-::  held and queued ones can be edited; a running one can't
-++  test-request-edit
-  %-  eval-mare
-  =/  m  (mare ,~)
-  ;<  *          bind:m  (do-init %reins reins-agent)
-  ;<  *          bind:m  (do-load reins-agent `!>((req-state %up)))
-  ;<  *          bind:m  (add-req 'p' 'one')
-  ;<  sav=vase   bind:m  get-save
-  =/  id  id:(req-by-text sav 'one')
-  ;<  *          bind:m  (do-poke %reins-request !>(`request-do:sur`[%edit id 'p' 'one, better']))
-  ;<  sav2=vase  bind:m  get-save
-  ;<  ~          bind:m  (ex-equal !>(`request-status:sur`%held) !>(status:(req-by-text sav2 'one, better')))
-  ;<  *          bind:m  (start-req id)
-  (ex-fail (do-poke %reins-request !>(`request-do:sur`[%edit id 'p' 'mid-run'])))
-::  moving one up its app's queue swaps it with the one before; unqueue
-::  puts one back to held
-++  test-request-move-and-unqueue
-  %-  eval-mare
-  =/  m  (mare ,~)
-  ;<  *          bind:m  (do-init %reins reins-agent)
-  ;<  *          bind:m  (do-load reins-agent `!>((req-state %up)))
-  ;<  *          bind:m  (add-req 'p' 'run')
-  ;<  *          bind:m  (add-req 'p' 'a')
-  ;<  *          bind:m  (add-req 'p' 'b')
-  ;<  sav=vase   bind:m  get-save
-  ;<  *          bind:m  (start-req id:(req-by-text sav 'run'))
-  ;<  *          bind:m  (start-req id:(req-by-text sav 'a'))
-  ;<  ~          bind:m  (wait ~s1)
-  ;<  *          bind:m  (start-req id:(req-by-text sav 'b'))
-  ;<  *          bind:m  (do-poke %reins-request !>(`request-do:sur`[%move id:(req-by-text sav 'b') &]))
-  ;<  sav2=vase  bind:m  get-save
-  =/  a  (req-by-text sav2 'a')
-  =/  b  (req-by-text sav2 'b')
-  ;<  ~          bind:m  (ex-equal !>(&) !>((lth (need queued.b) (need queued.a))))
-  ;<  *          bind:m  (do-poke %reins-request !>(`request-do:sur`[%unqueue id.a]))
-  ;<  sav3=vase  bind:m  get-save
-  =/  a2  (req-by-text sav3 'a')
-  ;<  ~          bind:m  (ex-equal !>(`request-status:sur`%held) !>(status.a2))
-  (ex-equal !>(`(unit @da)`~) !>(queued.a2))
-::  with our harness down a start stays queued, said so, and the poke lives
-++  test-request-harness-down-waits
-  %-  eval-mare
-  =/  m  (mare ,~)
-  ;<  *          bind:m  (do-init %reins reins-agent)
-  ;<  *          bind:m  (do-load reins-agent `!>((req-state %down)))
-  ;<  *          bind:m  (add-req 'p' 'one')
-  ;<  sav=vase   bind:m  get-save
-  ;<  *          bind:m  (start-req id:(req-by-text sav 'one'))
-  ;<  sav2=vase  bind:m  get-save
-  =/  r  (req-by-text sav2 'one')
-  ;<  ~          bind:m  (ex-equal !>(`request-status:sur`%queued) !>(status.r))
-  (ex-equal !>('waiting: the harness is down') !>(note.r))
-::  stop ends a running one's session
-++  test-request-stop-ends-its-session
-  %-  eval-mare
-  =/  m  (mare ,~)
-  ;<  *                bind:m  (do-init %reins reins-agent)
-  ;<  *                bind:m  (do-load reins-agent `!>((req-state %up)))
-  ;<  *                bind:m  (add-req 'p' 'one')
-  ;<  sav=vase         bind:m  get-save
-  =/  id  id:(req-by-text sav 'one')
-  ;<  *                bind:m  (start-req id)
-  ;<  caz=(list card)  bind:m  (do-poke %reins-request !>(`request-do:sur`[%stop id]))
-  (ex-equal !>(&) !>((spits-kill caz)))
+  ;<  ~  bind:m  (ex-fail ((do-as ~nec) (add-req 'p' 'x')))
+  (ex-fail (do-poke %reins-request !>(`request-do:sur`[%unqueue `@uv`0v1])))
 ::  review fixes (v0.2.53)
 ::
 ::  is a card the /inv/~nec watch of ~nec's /inventory?
@@ -6058,75 +5977,6 @@
   ;<  *  bind:m  (do-load reins-agent `!>((state-with-hosted %running ~zod)))
   ;<  caz=(list card)  bind:m  (do-poke %reins-task-do !>(`task-do:sur`[%delete `@uv`0v1]))
   (ex-equal !>(&) !>((spits-kill caz)))
-::  a running request whose session is forgotten stops, and the next for
-::  its app starts
-++  test-request-stops-when-its-session-is-forgotten
-  =/  far=request-run:sur  [~nec %claude-code '/w/p' '{"project":"p"}']
-  %-  eval-mare
-  =/  m  (mare ,~)
-  ;<  *  bind:m  (do-init %reins reins-agent)
-  ;<  *  bind:m  (do-load reins-agent `!>((req-state %up)))
-  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
-  ;<  *  bind:m  (add-req 'p' 'one')
-  ;<  *  bind:m  (add-req 'p' 'two')
-  ;<  sav=vase  bind:m  get-save
-  ;<  *  bind:m  (do-poke %reins-request !>(`request-do:sur`[%start id:(req-by-text sav 'one') far]))
-  ;<  *  bind:m  (start-req id:(req-by-text sav 'two'))
-  ;<  sav2=vase  bind:m  get-save
-  =/  s1  (need sid:(req-by-text sav2 'one'))
-  ;<  ~  bind:m  (ex-equal !>(&) !>((~(has by mirrored:(saved sav2)) s1)))
-  ;<  caz=(list card)  bind:m  (do-poke %reins-do !>(`do:sur`[~nec %forget-session s1]))
-  ;<  sav3=vase  bind:m  get-save
-  ;<  ~  bind:m  (ex-equal !>(`request-status:sur`%stopped) !>(status:(req-by-text sav3 'one')))
-  ;<  ~  bind:m  (ex-equal !>(`request-status:sur`%running) !>(status:(req-by-text sav3 'two')))
-  (ex-equal !>(&) !>((spits-act caz 'start')))
-::  stop on a running request whose session is gone stops it at once
-++  test-request-stop-with-its-session-gone
-  %-  eval-mare
-  =/  m  (mare ,~)
-  ;<  *  bind:m  (do-init %reins reins-agent)
-  ;<  *  bind:m  (do-load reins-agent `!>((req-state %up)))
-  ;<  *  bind:m  (add-req 'p' 'one')
-  ;<  sav=vase  bind:m  get-save
-  =/  id  id:(req-by-text sav 'one')
-  ;<  *  bind:m  (start-req id)
-  ;<  sav2=vase  bind:m  get-save
-  =/  st  (saved sav2)
-  ;<  *  bind:m  (do-load reins-agent `!>(st(hosted ~)))
-  ;<  caz=(list card)  bind:m  (do-poke %reins-request !>(`request-do:sur`[%stop id]))
-  ;<  ~  bind:m  (ex-equal !>(|) !>((spits-kill caz)))
-  ;<  sav3=vase  bind:m  get-save
-  (ex-equal !>(`request-status:sur`%stopped) !>(status:(req-by-text sav3 'one')))
-::  a request that waited for the harness starts when it says hello
-++  test-request-starts-on-harness-hello
-  %-  eval-mare
-  =/  m  (mare ,~)
-  ;<  *  bind:m  (do-init %reins reins-agent)
-  ;<  *  bind:m  (do-load reins-agent `!>((req-state %down)))
-  ;<  *  bind:m  (add-req 'p' 'one')
-  ;<  sav=vase  bind:m  get-save
-  ;<  *  bind:m  (start-req id:(req-by-text sav 'one'))
-  ;<  caz=(list card)  bind:m
-    (do-arvo /lick [%lick %soak /'reins.sock' %reins (hello-env ~)])
-  ;<  sav2=vase  bind:m  get-save
-  ;<  ~  bind:m  (ex-equal !>(`request-status:sur`%running) !>(status:(req-by-text sav2 'one')))
-  (ex-equal !>(&) !>((spits-act caz 'start')))
-::  a queued request moved to an idle app starts there
-++  test-request-edit-to-an-idle-app-starts-it
-  %-  eval-mare
-  =/  m  (mare ,~)
-  ;<  *  bind:m  (do-init %reins reins-agent)
-  ;<  *  bind:m  (do-load reins-agent `!>((req-state %up)))
-  ;<  *  bind:m  (add-req 'p' 'one')
-  ;<  *  bind:m  (add-req 'p' 'two')
-  ;<  sav=vase  bind:m  get-save
-  ;<  *  bind:m  (start-req id:(req-by-text sav 'one'))
-  ;<  *  bind:m  (start-req id:(req-by-text sav 'two'))
-  ;<  caz=(list card)  bind:m
-    (do-poke %reins-request !>(`request-do:sur`[%edit id:(req-by-text sav 'two') 'q' 'two']))
-  ;<  sav2=vase  bind:m  get-save
-  ;<  ~  bind:m  (ex-equal !>(`request-status:sur`%running) !>(status:(req-by-text sav2 'two')))
-  (ex-equal !>(&) !>((spits-act caz 'start')))
 ::  forgetting a session drops its spend too
 ++  test-forget-drops-spend
   %-  eval-mare
@@ -6869,14 +6719,17 @@
   |=  st=state-now
   ^-  *
   =/  t=z-tail-13  z-tail
-  ::  as a state-16: state-22's read marks, state-21's owners,
-  ::  state-20's connections and their events, state-19's books,
-  ::  state-18's machine states and state-17's labels and hand-renamed
-  ::  sessions, which no older frozen state has, are left off
-  [%16 +>+>+>+>+>+>+>+>:st(tick-timer tick-timer.t, sched-timer sched-timer.t)]
+  ::  strip state-26..state-17 fields; requests were migrated into tasks on
+  ::  state-26 load, so restore the original z-16 tasks map when comparing
+  =/  orig-tasks=(map task-id:sur task:sur)
+    %-  ~(gas by *(map task-id:sur task:sur))
+    %+  skip  ~(tap by tasks.st)
+    |=  [id=task-id:sur *]
+    =/  mt  (~(get by task-meta.st) id)
+    &(?=(^ mt) ?=(%request source.u.mt))
+  [%16 +>+>+>+>+>+>+>+>+>+>+:st(tick-timer tick-timer.t, sched-timer sched-timer.t, tasks orig-tasks)]
 ::  the frozen state-16, loaded, is kept whole; its devices are all
-::  active, and the one session whose title is not its first user turn
-::  counts as renamed by hand
+::  active, its requests migrate losslessly into tasks + task-meta
 ++  test-frozen-load-16-keeps-everything
   %-  eval-mare
   =/  m  (mare ,~)
@@ -6886,8 +6739,11 @@
   ;<  ~  bind:m  (ex-equal !>(*(map sid:sur @t)) !>(labels.st))
   ;<  ~  bind:m  (ex-equal !>(2) !>(~(wyt by hosted.st)))
   ;<  ~  bind:m  (ex-equal !>(2) !>(~(wyt by mirrored.st)))
-  ;<  ~  bind:m  (ex-equal !>(2) !>(~(wyt by tasks.st)))
-  ;<  ~  bind:m  (ex-equal !>(2) !>(~(wyt by requests.st)))
+  ::  2 original tasks + 2 migrated requests = 4 unified tasks; requests cleared
+  ;<  ~  bind:m  (ex-equal !>(4) !>(~(wyt by tasks.st)))
+  ;<  ~  bind:m  (ex-equal !>(0) !>(~(wyt by requests.st)))
+  ;<  ~  bind:m  (ex-equal !>(&) !>((~(has by tasks.st) `@uv`0v72)))
+  ;<  ~  bind:m  (ex-equal !>(`task-source:sur`%request) !>(source:(~(got by task-meta.st) `@uv`0v72)))
   ;<  ~  bind:m
     (ex-equal !>(`sess-status:sur`%unreachable) !>(status:(~(got by mirrored.st) z-m2)))
   ;<  ~  bind:m
@@ -6897,7 +6753,8 @@
   ;<  ~  bind:m  (ex-equal !>(~(wyt by devices.st)) !>(~(wyt by dev-states.st)))
   ;<  ~  bind:m
     (ex-equal !>(&) !>((levy ~(val by dev-states.st) |=(d=device-state:sur =(%active d)))))
-  (ex-equal !>(`*`z-16) !>((z-untimed st)))
+  =/  want  z-16
+  (ex-equal !>(`*`want(requests ~)) !>((z-untimed st)))
 ::  the frozen state-18, loaded, is kept whole: its machines' states,
 ::  labels and hand-renamed sessions too
 ++  test-frozen-load-18-keeps-everything
@@ -6907,9 +6764,16 @@
   =/  m  (mare ,~)
   ;<  sav=vase  bind:m  (z-load !>(old))
   =/  st  (saved sav)
+  =/  orig-tasks=(map task-id:sur task:sur)
+    %-  ~(gas by *(map task-id:sur task:sur))
+    %+  skip  ~(tap by tasks.st)
+    |=  [id=task-id:sur *]
+    =/  mt  (~(get by task-meta.st) id)
+    &(?=(^ mt) ?=(%request source.u.mt))
   ::  it gains no books: its schedules are not quiet and have no runs
   ;<  ~  bind:m  (ex-equal !>(0) !>(~(wyt by books.st)))
-  (ex-equal !>(`*`old) !>(`*`[%18 +>+>+>+>+>+>+:st(tick-timer tick-timer.t, sched-timer sched-timer.t)]))
+  ;<  ~  bind:m  (ex-equal !>(4) !>(~(wyt by tasks.st)))
+  (ex-equal !>(`*`old(requests ~)) !>(`*`[%18 +>+>+>+>+>+>+>+>+>:st(tick-timer tick-timer.t, sched-timer sched-timer.t, tasks orig-tasks)]))
 ::  the frozen state-15 gains no stamps, the rest kept whole
 ++  test-frozen-load-15-keeps-everything
   %-  eval-mare
@@ -6918,7 +6782,7 @@
   =/  st  (saved sav)
   ;<  ~  bind:m  (ex-equal !>(0) !>(~(wyt by stamps.st)))
   =/  want  z-16
-  (ex-equal !>(`*`want(stamps ~)) !>((z-untimed st)))
+  (ex-equal !>(`*`want(stamps ~, requests ~)) !>((z-untimed st)))
 ::  the frozen state-14 gains only the skew its mirrors' logs give
 ++  test-frozen-load-14-keeps-everything
   %-  eval-mare
@@ -6927,7 +6791,7 @@
   =/  st  (saved sav)
   ;<  ~  bind:m  (ex-equal !>(`(map sid:sur @ud)`(my ~[[z-m2 1]])) !>(skew.st))
   =/  want  z-16
-  (ex-equal !>(`*`want(stamps ~)) !>((z-untimed st)))
+  (ex-equal !>(`*`want(stamps ~, requests ~)) !>((z-untimed st)))
 ::  the frozen state-13 gains no requests and its mirrors' skew
 ++  test-frozen-load-13-keeps-everything
   %-  eval-mare
@@ -7892,23 +7756,6 @@
   (ex-equal !>(&) !>((waits-sched caz ~2026.10.18..13.00.00)))
 ::  a request started for a paused machine waits in its queue, and runs
 ::  when the machine is active again
-++  test-request-waits-for-a-paused-machine
-  %-  eval-mare
-  =/  m  (mare ,~)
-  ;<  *          bind:m  (do-init %reins reins-agent)
-  ;<  *          bind:m  (do-load reins-agent `!>((req-state %up)))
-  ;<  *          bind:m  (set-dev ~zod %paused)
-  ;<  *          bind:m  (add-req 'p' 'one')
-  ;<  sav=vase   bind:m  get-save
-  ;<  *          bind:m  (start-req id:(req-by-text sav 'one'))
-  ;<  sav2=vase  bind:m  get-save
-  =/  r  (req-by-text sav2 'one')
-  ;<  ~          bind:m  (ex-equal !>(`request-status:sur`%queued) !>(status.r))
-  ;<  ~          bind:m  (ex-equal !>('waiting: the machine is paused') !>(note.r))
-  ;<  caz=(list card)  bind:m  (set-dev ~zod %active)
-  ;<  ~          bind:m  (ex-equal !>(&) !>((spits-act caz 'start')))
-  ;<  sav3=vase  bind:m  get-save
-  (ex-equal !>(`request-status:sur`%running) !>(status:(req-by-text sav3 'one')))
 ::  what a retired, paused or unknown machine may still be asked
 ::
 ::  a poke, or a watch, sent to ~nec
@@ -8061,41 +7908,6 @@
   ;<  ~  bind:m  (ex-equal !>(|) !>((pokes-nec caz)))
   ;<  ~  bind:m  (ex-equal !>(0) !>(~(wyt by mirrored:(saved sav))))
   (ex-equal !>(&) !>((waits-sched caz ~2026.10.18..13.00.00)))
-::  a request is not started for a ship that is no device; one queued for
-::  a device disallowed since stops, saying so, and the next has its turn
-++  test-request-never-starts-on-a-ship-that-is-no-device
-  %-  eval-mare
-  =/  m  (mare ,~)
-  ;<  *  bind:m  (do-init %reins reins-agent)
-  ;<  *  bind:m  (do-load reins-agent `!>((req-state %up)))
-  ;<  *  bind:m  (add-req 'p' 'one')
-  ;<  *  bind:m  (add-req 'p' 'two')
-  ;<  *  bind:m  (add-req 'p' 'three')
-  ;<  sav=vase  bind:m  get-save
-  =/  one  id:(req-by-text sav 'one')
-  ;<  ~  bind:m
-    (ex-fail (do-poke %reins-request !>(`request-do:sur`[%start one nec-run])))
-  ;<  sav1=vase  bind:m  get-save
-  ;<  ~  bind:m
-    (ex-equal !>(`request-status:sur`%held) !>(status:(req-by-text sav1 'one')))
-  ::  queued for ~nec while it is a device, paused, with two behind it
-  ;<  *  bind:m  (do-poke %noun !>([%watch-device ~nec]))
-  ;<  *  bind:m  (set-dev ~nec %paused)
-  ;<  *  bind:m  (do-poke %reins-request !>(`request-do:sur`[%start one nec-run]))
-  ;<  *  bind:m  (wait ~s1)
-  ;<  *  bind:m  (start-req id:(req-by-text sav 'two'))
-  ;<  *  bind:m  (do-poke %noun !>([%disallow ~nec]))
-  ;<  *  bind:m  (wait ~s1)
-  ;<  caz=(list card)  bind:m  (start-req id:(req-by-text sav 'three'))
-  ;<  ~  bind:m  (ex-equal !>(|) !>((pokes-nec caz)))
-  ;<  ~  bind:m  (ex-equal !>(&) !>((spits-act caz 'start')))
-  ;<  sav2=vase  bind:m  get-save
-  =/  r1  (req-by-text sav2 'one')
-  ;<  ~  bind:m  (ex-equal !>(`request-status:sur`%stopped) !>(status.r1))
-  ;<  ~  bind:m  (ex-equal !>('the machine is not a device here') !>(note.r1))
-  ;<  ~  bind:m
-    (ex-equal !>(`request-status:sur`%running) !>(status:(req-by-text sav2 'two')))
-  (ex-equal !>(0) !>(~(wyt by mirrored:(saved sav2))))
 ::  ~zod, its own task host, with one open task for ~nec, no device of its
 ++  far-task-state
   ^-  state-now
@@ -8385,7 +8197,7 @@
   =.  labels.st  (my ~[[s-sid 'mine']])
   =.  designated-by.st  `~nec
   =.  harness.st  %up
-  =/  old  [%20 +>+>+>+>+>.st]
+  =/  old  [%20 +>+>+>+>+>+>+>+.st]
   %-  eval-mare
   =/  m  (mare ,~)
   ;<  *         bind:m  (do-init %reins reins-agent)
@@ -8396,7 +8208,7 @@
   ;<  ~  bind:m  (ex-equal !>(*(map ship owner-view:sur)) !>(peers.got))
   ;<  ~  bind:m  (ex-equal !>(*(unit [from=ship until=@da])) !>(accept.got))
   ;<  ~  bind:m  (ex-equal !>(allow.st) !>(allow.got))
-  ;<  ~  bind:m  (ex-equal !>(`*`old) !>(`*`[%20 +>+>+>+>+>:got(tick-timer tick-timer.old, sched-timer sched-timer.old)]))
+  ;<  ~  bind:m  (ex-equal !>(`*`old) !>(`*`[%20 +>+>+>+>+>+>+>+:got(tick-timer tick-timer.old, sched-timer sched-timer.old)]))
   ::  and the old rule holds: two allowed ships, nobody owns
   ;<  ~  bind:m  (login-refused ~nec)
   ;<  *  bind:m  (do-poke %noun !>([%disallow ~bud]))
@@ -9461,7 +9273,7 @@
   =/  st=state-now  (hosting ~[s-sid])
   =.  owners.st  (sy ~[~nec])
   =.  labels.st  (my ~[[s-sid 'mine']])
-  =/  old  [%21 +>+>+>+.st]
+  =/  old  [%21 +>+>+>+>+>+>.st]
   %-  eval-mare
   =/  m  (mare ,~)
   ;<  *         bind:m  (do-init %reins reins-agent)
@@ -9469,7 +9281,7 @@
   ;<  sav=vase  bind:m  get-save
   =/  got  (saved sav)
   ;<  ~  bind:m  (ex-equal !>(*(map sid:sur @ud)) !>(seen.got))
-  (ex-equal !>(`*`old) !>(`*`[%21 +>+>+>+:got(tick-timer tick-timer.old, sched-timer sched-timer.old)]))
+  (ex-equal !>(`*`old) !>(`*`[%21 +>+>+>+>+>+>:got(tick-timer tick-timer.old, sched-timer sched-timer.old)]))
 ::  a session read on one device is read on all: the ship keeps the
 ::  newest mark, and /x/sessions says it
 ++  test-seen-keeps-the-newest-mark
@@ -9686,7 +9498,7 @@
   =/  st=state-now  *state-now
   =.  devices.st  (my ~[[~nec [& %up]]])
   =.  health.st   (my ~[[~nec [100 10 500 1.000 50 60 'active' ~2026.12.16..12.00.00]]])
-  =/  old  [%22 +>+>+>.st]
+  =/  old  [%22 +>+>+>+>+>+.st]
   %-  eval-mare
   =/  m  (mare ,~)
   ;<  *         bind:m  (do-init %reins reins-agent)
@@ -9930,7 +9742,7 @@
 ++  test-load-23-to-24-keeps-watch-hosts
   =/  st=state-now  *state-now
   =.  watch-hosts.st  (my ~[[~nec default-watch-host:lib]])
-  =/  old  [%23 +>+.st]
+  =/  old  [%23 +>+>+>+>.st]
   %-  eval-mare
   =/  m  (mare ,~)
   ;<  *  bind:m  (do-init %reins reins-agent)
@@ -9977,7 +9789,7 @@
 ::  state-24 to state-25: cleared kept intact, starred starts empty
 ++  test-load-24-to-25-keeps-cleared
   =/  st=state-now  *state-now
-  =/  old  [%24 +>.st]
+  =/  old  [%24 +>+>+>+.st]
   %-  eval-mare
   =/  m  (mare ,~)
   ;<  *  bind:m  (do-init %reins reins-agent)
@@ -10016,4 +9828,507 @@
   ;<  sav2=vase  bind:m  get-save
   ;<  ~  bind:m  (ex-equal !>(|) !>((~(has by hosted:(saved sav2)) s1)))
   (ex-equal !>(|) !>((~(has in starred:(saved sav2)) s1)))
+::  unified kanban board & collaborative lattice sheets (protocol 23)
+::
+++  sheet-test-state
+  ^-  state-now
+  =/  st=state-now  *state-now
+  =/  projs=(list project-info:sur)
+    :~  ['proj-a' '/srv/proj-a' 'main' %.n 0 0 ~2026.12.20]
+        ['proj-b' '/srv/proj-b' 'main' %.n 0 0 ~2026.12.20]
+        ['proj-c' '/srv/proj-c' 'main' %.n 0 0 ~2026.12.20]
+    ==
+  =/  mr=machine-report:sur  [8 50 16.000 12.000 50.000 0 ~['work']]
+  %_  st
+    harness    %up
+    task-host  `~zod
+    tick       `~m5
+    own        [~ `mr projs ~ ~ ~2026.12.21]
+    dev-states  (my ~[[~zod %active]])
+  ==
+++  sheets-facts
+  |=  caz=(list card)
+  ^-  (list (map @t json))
+  %+  murn  caz
+  |=  c=card
+  ?.  ?=([%give %fact * %json *] c)  ~
+  ?.  |(?=(~ paths.p.c) =(~[/sheets] paths.p.c))  ~
+  =/  j  !<(json q.cage.p.c)
+  ?.  ?=([%o *] j)  ~
+  `p.j
+++  start-opts-list
+  |=  caz=(list card)
+  ^-  (list (map @t json))
+  %+  murn  caz
+  |=  c=card
+  ?.  ?=([%pass * %arvo %l %spit *] c)  ~
+  =/  n  ;;([%pass * %arvo %l %spit * * @t] c)
+  =/  env  (de-env:lib +>+>+>+.n)
+  ?~  env  ~
+  ?.  ?=([%o *] body.u.env)  ~
+  ?.  =(`s+'start' (~(get by p.body.u.env) 'action'))  ~
+  =/  op  (so-at:lib p.body.u.env 'opts')
+  ?~  op  ~
+  =/  oj  (de:json:html u.op)
+  ?.  ?=([~ %o *] oj)  ~
+  `p.u.oj
+++  bridge-poke
+  |=  jon=json
+  (do-poke %json !>(jon))
+++  mk-row-j
+  |=  [row=@ud id=@t rdy=@t st=@t proj=@t title=@t spec=@t prio=@t notes=@t]
+  ^-  json
+  %-  pairs:enjs:format
+  :~  ['row' (numb:enjs:format row)]
+      ['id' s+id]
+      ['ready' s+rdy]
+      ['status' s+st]
+      ['project' s+proj]
+      ['title' s+title]
+      ['spec' s+spec]
+      ['priority' s+prio]
+      ['notes' s+notes]
+  ==
+++  rows-bridge-j
+  |=  [kind=@t sid=sheet-id:sur rev=@ud rs=(list json)]
+  ^-  json
+  %-  pairs:enjs:format
+  :~  ['bridge' s+kind]
+      ['sheetId' s+(scot %uv sid)]
+      ['rev' (numb:enjs:format rev)]
+      ['rows' [%a rs]]
+  ==
+::  1. state-25 -> state-26 lossless migration: tasks + all 5 request statuses
+++  test-load-25-to-26-migrates-tasks-and-all-five-request-statuses
+  =/  t0=@da  ~2026.12.21..10.00.00
+  =/  st=state-now  *state-now
+  =/  t-open=task:sur
+    [`@uv`0v11 'p' 'open task' [~zod %claude-code 'sonnet'] '/srv/p' %open t0 ~zod `t0 `s-sid]
+  =/  t-park=task:sur
+    [`@uv`0v12 'p' 'parked task' [~zod %claude-code 'sonnet'] '/srv/p' %parked t0 ~zod ~ ~]
+  =/  rn=request-run:sur  [~zod %claude-code '/srv/p' '{"project":"p","model":"opus"}']
+  =/  r-held=request:sur     [`@uv`0v21 'p' 'held req' %held t0 ~ ~ ~ '']
+  =/  r-queued=request:sur   [`@uv`0v22 'p' 'queued req' %queued t0 `t0 `rn ~ '']
+  =/  r-running=request:sur  [`@uv`0v23 'p' 'running req' %running t0 `t0 `rn `s-sid '']
+  =/  r-done=request:sur     [`@uv`0v24 'p' 'done req' %done t0 `t0 `rn ~ 'finished']
+  =/  r-stopped=request:sur  [`@uv`0v25 'p' 'stopped req' %stopped t0 `t0 `rn ~ 'failed boom']
+  =.  task-host.st  `~zod
+  =.  tasks.st      (my ~[[`@uv`0v11 t-open] [`@uv`0v12 t-park]])
+  =.  requests.st
+    %-  my
+    :~  [`@uv`0v21 r-held]
+        [`@uv`0v22 r-queued]
+        [`@uv`0v23 r-running]
+        [`@uv`0v24 r-done]
+        [`@uv`0v25 r-stopped]
+    ==
+  =/  old  [%25 +>+>+>.st]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(old))
+  ;<  sav=vase  bind:m  get-save
+  =/  got  (saved sav)
+  ;<  ~  bind:m  (ex-equal !>(0) !>(~(wyt by requests.got)))
+  ;<  ~  bind:m  (ex-equal !>(7) !>(~(wyt by tasks.got)))
+  ;<  ~  bind:m  (ex-equal !>(7) !>(~(wyt by task-meta.got)))
+  ::  existing tasks got manual meta
+  =/  m11  (~(got by task-meta.got) `@uv`0v11)
+  =/  m12  (~(got by task-meta.got) `@uv`0v12)
+  ;<  ~  bind:m  (ex-equal !>(`task-source:sur`%manual) !>(source.m11))
+  ;<  ~  bind:m  (ex-equal !>(&) !>(started.m11))
+  ;<  ~  bind:m  (ex-equal !>(`(unit @t)``'open task') !>(frozen-spec.m11))
+  ;<  ~  bind:m  (ex-equal !>(&) !>(draft.m12))
+  ;<  ~  bind:m  (ex-equal !>(|) !>(ready.m12))
+  ::  all 5 request statuses migrated with source=%request
+  =/  m21  (~(got by task-meta.got) `@uv`0v21)
+  =/  m22  (~(got by task-meta.got) `@uv`0v22)
+  =/  m23  (~(got by task-meta.got) `@uv`0v23)
+  =/  m24  (~(got by task-meta.got) `@uv`0v24)
+  =/  m25  (~(got by task-meta.got) `@uv`0v25)
+  ;<  ~  bind:m  (ex-equal !>(`task-status:sur`%parked) !>(status:(~(got by tasks.got) `@uv`0v21)))
+  ;<  ~  bind:m  (ex-equal !>(`[task-source:sur ? ? ?]`[%request & | |]) !>([source.m21 draft.m21 ready.m21 started.m21]))
+  ;<  ~  bind:m  (ex-equal !>(`task-status:sur`%open) !>(status:(~(got by tasks.got) `@uv`0v22)))
+  ;<  ~  bind:m  (ex-equal !>(`[task-source:sur ? ? ?]`[%request | & |]) !>([source.m22 draft.m22 ready.m22 started.m22]))
+  ;<  ~  bind:m  (ex-equal !>(`task-status:sur`%open) !>(status:(~(got by tasks.got) `@uv`0v23)))
+  ;<  ~  bind:m  (ex-equal !>(`[task-source:sur ? ? ?]`[%request | & &]) !>([source.m23 draft.m23 ready.m23 started.m23]))
+  ;<  ~  bind:m  (ex-equal !>(`(unit sid:sur)``s-sid) !>(session:(~(got by tasks.got) `@uv`0v23)))
+  ;<  ~  bind:m  (ex-equal !>(`task-status:sur`%done) !>(status:(~(got by tasks.got) `@uv`0v24)))
+  ;<  ~  bind:m  (ex-equal !>(`(unit @t)``'done req') !>(frozen-spec.m24))
+  ;<  ~  bind:m  (ex-equal !>(`task-status:sur`%parked) !>(status:(~(got by tasks.got) `@uv`0v25)))
+  ;<  ~  bind:m  (ex-equal !>('failed boom') !>(note.m25))
+  ::  /x/requests returns [] and /x/tasks carries additive "meta"
+  ;<  rq=(unit (unit cage))  bind:m  (get-peek /x/requests)
+  ?>  ?=([~ ~ %json *] rq)
+  ;<  ~  bind:m  (ex-equal !>(`json`[%a ~]) !>(!<(json q.u.u.rq)))
+  ;<  tk=(unit (unit cage))  bind:m  (get-peek /x/tasks)
+  (ex-equal !>(&) !>((~(has by (first-task tk)) 'meta')))
+::  2. /sheets subscription owner-only + live latticeConnected in /x/sheets
+++  test-sheets-watch-owner-only-and-lattice-connected
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(sheet-test-state))
+  ::  stranger cannot watch /sheets
+  ;<  ~  bind:m  (ex-fail ((do-as ~nec) (do-watch /sheets)))
+  ::  disconnected before watch
+  ;<  r0=(unit (unit cage))  bind:m  (get-peek /x/sheets)
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``b+|) !>((~(get by (json-obj r0)) 'latticeConnected')))
+  ::  owner watch gets sheets-snapshot and flips latticeConnected true
+  ;<  wc=(list card)  bind:m  (do-watch /sheets)
+  =/  fs  (sheets-facts wc)
+  ;<  ~  bind:m  (ex-equal !>(1) !>((lent fs)))
+  ?>  ?=(^ fs)
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``s+'sheets-snapshot') !>((~(get by i.fs) 'type')))
+  ;<  r1=(unit (unit cage))  bind:m  (get-peek /x/sheets)
+  (ex-equal !>(`(unit json)``b+&) !>((~(get by (json-obj r1)) 'latticeConnected')))
+::  3. Explicit human Ready gating ONLY: drafts NEVER auto-start
+++  test-sheet-ready-gate-never-auto-starts-drafts
+  =/  defs=sheet-defaults:sur  [`'proj-a' ~ %claude-code 'sonnet' 'auto' ~]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(sheet-test-state))
+  ;<  c1=(list card)  bind:m  (do-poke %reins-sheet !>(`sheet-do:sur`[%create 'Sprint' 1 defs]))
+  ;<  sav1=vase  bind:m  get-save
+  =/  sid=sheet-id:sur  id:(head ~(val by sheets:(saved sav1)))
+  ;<  *  bind:m
+    (bridge-poke (pairs:enjs:format ~[['bridge' s+'created'] ['sheetId' s+(scot %uv sid)] ['page' s+'boards/sprint'] ['rev' (numb:enjs:format 0)]]))
+  ::  unready rows: blank, no, draft, maybe -> ALL stay Parked drafts, ZERO starts
+  =/  rs=(list json)
+    :~  (mk-row-j 2 '' '' '' 'proj-a' 'T1' 'Spec 1' '' '')
+        (mk-row-j 3 '' 'no' '' 'proj-a' 'T2' 'Spec 2' '' '')
+        (mk-row-j 4 '' 'draft' '' 'proj-a' 'T3' 'Spec 3' '' '')
+        (mk-row-j 5 '' 'maybe' '' 'proj-a' 'T4' 'Spec 4' '' '')
+    ==
+  ;<  c2=(list card)  bind:m  (bridge-poke (rows-bridge-j 'rows' sid 1 rs))
+  ;<  ~  bind:m  (ex-equal !>(|) !>((spits-act c2 'start')))
+  ;<  sav2=vase  bind:m  get-save
+  =/  st2  (saved sav2)
+  ;<  ~  bind:m  (ex-equal !>(4) !>(~(wyt by tasks.st2)))
+  ;<  ~  bind:m
+    %+  ex-equal  !>(&)
+    !>  %+  levy  ~(tap by tasks.st2)
+        |=  [tid=task-id:sur t=task:sur]
+        =/  mt  (~(got by task-meta.st2) tid)
+        &(?=(%parked status.t) draft.mt !ready.mt !started.mt)
+  ::  tick-wake NEVER starts draft rows
+  ;<  ct=(list card)  bind:m  (do-arvo /tick [%behn %wake ~])
+  ;<  ~  bind:m  (ex-equal !>(|) !>((spits-act ct 'start')))
+  ::  prompt-now refuses draft rows
+  =/  t1=task:sur  (head (skim ~(val by tasks.st2) |=(t=task:sur =(item.t 'Spec 1'))))
+  =/  k1=@t  short-id:(~(got by task-meta.st2) id.t1)
+  ;<  ~  bind:m  (ex-fail (do-poke %reins-task-do !>(`task-do:sur`[%prompt-now id.t1])))
+  ::  editing Spec while Ready stays blank NEVER implicitly marks ready
+  ;<  ce=(list card)  bind:m
+    (bridge-poke (rows-bridge-j 'rows' sid 2 ~[(mk-row-j 2 k1 '' '' 'proj-a' 'T1' 'Spec 1 edited' '' '')]))
+  ;<  ~  bind:m  (ex-equal !>(|) !>((spits-act ce 'start')))
+  ::  explicit human Ready = " YES " promotes and starts!
+  ;<  cr=(list card)  bind:m
+    (bridge-poke (rows-bridge-j 'rows' sid 3 ~[(mk-row-j 2 k1 '  YES ' '' 'proj-a' 'T1' 'Spec 1 edited' '' '')]))
+  ;<  ~  bind:m  (ex-equal !>(&) !>((spits-act cr 'start')))
+  ;<  sav3=vase  bind:m  get-save
+  =/  mt1  (~(got by task-meta:(saved sav3)) id.t1)
+  (ex-equal !>([| & &]) !>([draft.mt1 ready.mt1 started.mt1]))
+::  4. Strict workstream-wide concurrency=1 across multiple projects + Review slot hold + Done handoff
+++  test-sheet-conc-1-multi-project-review-handoff
+  =/  defs=sheet-defaults:sur  [~ ~ %claude-code 'sonnet' 'auto' ~]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(sheet-test-state))
+  ;<  *  bind:m  (do-poke %reins-sheet !>(`sheet-do:sur`[%create 'Multi' 1 defs]))
+  ;<  sav1=vase  bind:m  get-save
+  =/  sid=sheet-id:sur  id:(head ~(val by sheets:(saved sav1)))
+  ;<  *  bind:m
+    (bridge-poke (pairs:enjs:format ~[['bridge' s+'created'] ['sheetId' s+(scot %uv sid)] ['page' s+'boards/multi'] ['rev' (numb:enjs:format 0)]]))
+  ::  3 Ready cards across 3 DIFFERENT projects with priorities low(200), high(10), medium(50)
+  =/  rs=(list json)
+    :~  (mk-row-j 2 '' 'yes' '' 'proj-a' 'Low' 'Spec A' 'low' '')
+        (mk-row-j 3 '' 'ready' '' 'proj-b' 'High' 'Spec B' 'high' '')
+        (mk-row-j 4 '' 'x' '' 'proj-c' 'Med' 'Spec C' 'medium' '')
+    ==
+  ;<  c1=(list card)  bind:m  (bridge-poke (rows-bridge-j 'rows' sid 1 rs))
+  ::  STRICTLY ONE starts across all projects (highest priority: proj-b), no worktree on conc=1
+  =/  starts1  (start-opts-list c1)
+  ;<  ~  bind:m  (ex-equal !>(1) !>((lent starts1)))
+  ?>  ?=(^ starts1)
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``s+'proj-b') !>((~(get by i.starts1) 'project')))
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)`~) !>((~(get by i.starts1) 'worktree')))
+  ;<  sav2=vase  bind:m  get-save
+  =/  st2  (saved sav2)
+  =/  tb=task:sur  (head (skim ~(val by tasks.st2) |=(t=task:sur =(project.t 'proj-b'))))
+  =/  tc=task:sur  (head (skim ~(val by tasks.st2) |=(t=task:sur =(project.t 'proj-c'))))
+  =/  ta=task:sur  (head (skim ~(val by tasks.st2) |=(t=task:sur =(project.t 'proj-a'))))
+  ;<  ~  bind:m  (ex-equal !>(&) !>(started:(~(got by task-meta.st2) id.tb)))
+  ;<  ~  bind:m  (ex-equal !>(|) !>(started:(~(got by task-meta.st2) id.tc)))
+  ;<  ~  bind:m  (ex-equal !>(|) !>(started:(~(got by task-meta.st2) id.ta)))
+  ::  proj-b enters Review (turn idle): MUST STILL HOLD ITS SLOT! proj-c does NOT start!
+  =/  sb=sid:sur  (need session.tb)
+  ;<  ci=(list card)  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env sb '{"turn":"idle"}')])
+  ;<  ~  bind:m  (ex-equal !>(|) !>((spits-act ci 'start')))
+  ::  even tick-wake respects concurrency and Review slot hold
+  ;<  ct=(list card)  bind:m  (do-arvo /tick [%behn %wake ~])
+  ;<  ~  bind:m  (ex-equal !>(|) !>((spits-act ct 'start')))
+  ::  moving proj-b to Done IMMEDIATELY starts proj-c (next by priority)
+  ;<  cd=(list card)  bind:m  (do-poke %reins-task-do !>(`task-do:sur`[%set-status id.tb %done]))
+  =/  starts2  (start-opts-list cd)
+  ;<  ~  bind:m  (ex-equal !>(1) !>((lent starts2)))
+  ?>  ?=(^ starts2)
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``s+'proj-c') !>((~(get by i.starts2) 'project')))
+  ::  proj-c outputs its done token -> Done AND immediately starts proj-a!
+  ;<  sav3=vase  bind:m  get-save
+  =/  sc=sid:sur  (need session:(~(got by tasks:(saved sav3)) id.tc))
+  =/  tok=@t  (done-token-for:lib id.tc)
+  =/  said=@t  (en:json:html (pairs:enjs:format ~[['text' s+(crip "done\0a{(trip tok)}")]]))
+  ;<  ctok=(list card)  bind:m
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env sc said)])
+  =/  starts3  (start-opts-list ctok)
+  ;<  ~  bind:m  (ex-equal !>(1) !>((lent starts3)))
+  ?>  ?=(^ starts3)
+  (ex-equal !>(`(unit json)``s+'proj-a') !>((~(get by i.starts3) 'project')))
+::  5. Concurrency = 2 starts 2 tasks in parallel with "worktree": true
+++  test-sheet-concurrency-2-sets-worktree-true
+  =/  defs=sheet-defaults:sur  [`'proj-a' ~ %claude-code 'sonnet' 'auto' `'work']
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(sheet-test-state))
+  ;<  *  bind:m  (do-poke %reins-sheet !>(`sheet-do:sur`[%create 'Parallel' 2 defs]))
+  ;<  sav1=vase  bind:m  get-save
+  =/  sid=sheet-id:sur  id:(head ~(val by sheets:(saved sav1)))
+  ;<  *  bind:m
+    (bridge-poke (pairs:enjs:format ~[['bridge' s+'created'] ['sheetId' s+(scot %uv sid)] ['page' s+'boards/parallel'] ['rev' (numb:enjs:format 0)]]))
+  =/  rs=(list json)
+    :~  (mk-row-j 2 '' 'yes' '' '' 'Row 2 default proj' 'Spec 2' '' '')
+        (mk-row-j 3 '' '1' '' 'proj-b' 'Row 3 explicit proj' 'Spec 3' '' '')
+        (mk-row-j 4 '' 'true' '' 'proj-c' 'Row 4 queued' 'Spec 4' '' '')
+    ==
+  ;<  c1=(list card)  bind:m  (bridge-poke (rows-bridge-j 'rows' sid 1 rs))
+  =/  starts  (start-opts-list c1)
+  ;<  ~  bind:m  (ex-equal !>(2) !>((lent starts)))
+  ;<  ~  bind:m
+    %+  ex-equal  !>(&)
+    !>  %+  levy  starts
+        |=  o=(map @t json)
+        &(=(`b+& (~(get by o) 'worktree')) ?=(^ (~(get by o) 'task')))
+  ;<  sav2=vase  bind:m  get-save
+  =/  t4=task:sur  (head (skim ~(val by tasks:(saved sav2)) |=(t=task:sur =(project.t 'proj-c'))))
+  (ex-equal !>(|) !>(started:(~(got by task-meta:(saved sav2)) id.t4)))
+::  6. Frozen spec immutability + post-start spec edit flagging + %ack-spec-edit
+++  test-sheet-frozen-spec-immutability-and-ack-spec-edit
+  =/  defs=sheet-defaults:sur  [`'proj-a' ~ %claude-code 'sonnet' 'auto' ~]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(sheet-test-state))
+  ;<  *  bind:m  (do-poke %reins-sheet !>(`sheet-do:sur`[%create 'Freeze' 1 defs]))
+  ;<  sav1=vase  bind:m  get-save
+  =/  sid=sheet-id:sur  id:(head ~(val by sheets:(saved sav1)))
+  ;<  *  bind:m
+    (bridge-poke (pairs:enjs:format ~[['bridge' s+'created'] ['sheetId' s+(scot %uv sid)] ['page' s+'boards/freeze'] ['rev' (numb:enjs:format 0)]]))
+  ;<  *  bind:m
+    (bridge-poke (rows-bridge-j 'rows' sid 1 ~[(mk-row-j 2 '' 'yes' '' 'proj-a' 'Card' 'Original spec v1' '' '')]))
+  ;<  sav2=vase  bind:m  get-save
+  =/  t0=task:sur  (head ~(val by tasks:(saved sav2)))
+  =/  m0=task-meta:sur  (~(got by task-meta:(saved sav2)) id.t0)
+  ;<  ~  bind:m  (ex-equal !>(&) !>(started.m0))
+  ;<  ~  bind:m  (ex-equal !>(`(unit @t)``'Original spec v1') !>(frozen-spec.m0))
+  ::  collaborator edits Spec mid-run -> NEVER injects turn; freezes original; sets flag
+  ;<  ce=(list card)  bind:m
+    (bridge-poke (rows-bridge-j 'rows' sid 2 ~[(mk-row-j 2 short-id.m0 'yes' 'Working' 'proj-a' 'Card' 'Updated spec v2' '' '')]))
+  ;<  ~  bind:m  (ex-equal !>(|) !>((spits-act ce 'send')))
+  ;<  sav3=vase  bind:m  get-save
+  =/  t1=task:sur  (~(got by tasks:(saved sav3)) id.t0)
+  =/  m1=task-meta:sur  (~(got by task-meta:(saved sav3)) id.t0)
+  ;<  ~  bind:m  (ex-equal !>('Original spec v1') !>(item.t1))
+  ;<  ~  bind:m  (ex-equal !>(`(unit @t)``'Original spec v1') !>(frozen-spec.m1))
+  ;<  ~  bind:m  (ex-equal !>(`(unit @t)``'Updated spec v2') !>(sheet-spec.m1))
+  ;<  ~  bind:m  (ex-equal !>(&) !>(spec-edited.m1))
+  ::  ack-spec-edit with spawn=true creates Parked draft follow-up without starting it
+  ;<  ca=(list card)  bind:m  (do-poke %reins-sheet !>(`sheet-do:sur`[%ack-spec-edit id.t0 %.y]))
+  ;<  ~  bind:m  (ex-equal !>(|) !>((spits-act ca 'start')))
+  ;<  sav4=vase  bind:m  get-save
+  =/  st4  (saved sav4)
+  =/  m2=task-meta:sur  (~(got by task-meta.st4) id.t0)
+  ;<  ~  bind:m  (ex-equal !>([| &]) !>([spec-edited.m2 spec-edit-acked.m2]))
+  ;<  ~  bind:m  (ex-equal !>(2) !>(~(wyt by tasks.st4)))
+  =/  fu=task:sur  (head (skim ~(val by tasks.st4) |=(t=task:sur !=(id.t id.t0))))
+  =/  fm=task-meta:sur  (~(got by task-meta.st4) id.fu)
+  ;<  ~  bind:m  (ex-equal !>('Updated spec v2') !>(item.fu))
+  ;<  ~  bind:m  (ex-equal !>(`task-status:sur`%parked) !>(status.fu))
+  (ex-equal !>([& | |]) !>([draft.fm ready.fm started.fm]))
+::  7. Row deletions: unstarted -> cancelled+hidden; started -> preserved+removed-from-sheet
+++  test-sheet-row-deletions-unstarted-vs-started
+  =/  defs=sheet-defaults:sur  [`'proj-a' ~ %claude-code 'sonnet' 'auto' ~]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(sheet-test-state))
+  ;<  *  bind:m  (do-poke %reins-sheet !>(`sheet-do:sur`[%create 'Del' 1 defs]))
+  ;<  sav1=vase  bind:m  get-save
+  =/  sid=sheet-id:sur  id:(head ~(val by sheets:(saved sav1)))
+  ;<  *  bind:m
+    (bridge-poke (pairs:enjs:format ~[['bridge' s+'created'] ['sheetId' s+(scot %uv sid)] ['page' s+'boards/del'] ['rev' (numb:enjs:format 0)]]))
+  =/  rs=(list json)
+    :~  (mk-row-j 2 '' 'yes' '' 'proj-a' 'Started' 'Run me' '' '')
+        (mk-row-j 3 '' '' '' 'proj-a' 'Draft' 'Wait me' '' '')
+    ==
+  ;<  *  bind:m  (bridge-poke (rows-bridge-j 'rows' sid 1 rs))
+  ;<  sav2=vase  bind:m  get-save
+  =/  st2  (saved sav2)
+  =/  ts=task:sur  (head (skim ~(val by tasks.st2) |=(t=task:sur =(item.t 'Run me'))))
+  =/  td=task:sur  (head (skim ~(val by tasks.st2) |=(t=task:sur =(item.t 'Wait me'))))
+  ::  delete both rows in sheet
+  ;<  *  bind:m  (bridge-poke (rows-bridge-j 'rows' sid 2 ~))
+  ;<  sav3=vase  bind:m  get-save
+  =/  st3  (saved sav3)
+  =/  ts2=task:sur       (~(got by tasks.st3) id.ts)
+  =/  ms2=task-meta:sur  (~(got by task-meta.st3) id.ts)
+  =/  td2=task:sur       (~(got by tasks.st3) id.td)
+  =/  md2=task-meta:sur  (~(got by task-meta.st3) id.td)
+  ::  unstarted -> cancelled + hidden + removed-from-sheet
+  ;<  ~  bind:m  (ex-equal !>(`task-status:sur`%cancelled) !>(status.td2))
+  ;<  ~  bind:m  (ex-equal !>([& &]) !>([hidden.md2 removed-from-sheet.md2]))
+  ::  started -> preserved status/session/frozen-spec + removed-from-sheet, NOT hidden
+  ;<  ~  bind:m  (ex-equal !>(`task-status:sur`%open) !>(status.ts2))
+  ;<  ~  bind:m  (ex-equal !>(&) !>(?=(^ session.ts2)))
+  ;<  ~  bind:m  (ex-equal !>(`(unit @t)``'Run me') !>(frozen-spec.ms2))
+  (ex-equal !>([| &]) !>([hidden.ms2 removed-from-sheet.ms2]))
+::  8. Archiving stops sync (unwatch-sheet), hides all cards, does NOT kill running sessions
+++  test-sheet-archive-unwatches-and-hides-without-killing-session
+  =/  defs=sheet-defaults:sur  [`'proj-a' ~ %claude-code 'sonnet' 'auto' ~]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(sheet-test-state))
+  ;<  *  bind:m  (do-poke %reins-sheet !>(`sheet-do:sur`[%create 'Arc' 1 defs]))
+  ;<  sav1=vase  bind:m  get-save
+  =/  sid=sheet-id:sur  id:(head ~(val by sheets:(saved sav1)))
+  ;<  *  bind:m
+    (bridge-poke (pairs:enjs:format ~[['bridge' s+'created'] ['sheetId' s+(scot %uv sid)] ['page' s+'boards/arc'] ['rev' (numb:enjs:format 0)]]))
+  ;<  *  bind:m
+    (bridge-poke (rows-bridge-j 'rows' sid 1 ~[(mk-row-j 2 '' 'yes' '' 'proj-a' 'Active' 'Go' '' '') (mk-row-j 3 '' '' '' 'proj-a' 'Draft' 'Hold' '' '')]))
+  ;<  ca=(list card)  bind:m  (do-poke %reins-sheet !>(`sheet-do:sur`[%archive sid]))
+  ::  unwatch-sheet emitted, NO kill spit
+  ;<  ~  bind:m  (ex-equal !>(|) !>((spits-kill ca)))
+  =/  fs  (sheets-facts ca)
+  ;<  ~  bind:m  (ex-equal !>(1) !>((lent fs)))
+  ?>  ?=(^ fs)
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``s+'unwatch-sheet') !>((~(get by i.fs) 'type')))
+  ;<  sav2=vase  bind:m  get-save
+  =/  st2  (saved sav2)
+  =/  sh  (~(got by sheets.st2) sid)
+  ;<  ~  bind:m  (ex-equal !>(`sheet-status:sur`%archived) !>(status.sh))
+  ;<  ~  bind:m  (ex-equal !>(&) !>(?=(^ archived.sh)))
+  %+  ex-equal  !>(&)
+  !>  (levy ~(val by task-meta.st2) |=(mt=task-meta:sur hidden.mt))
+::  9. Debounced patch-sheet CAS + stale recovery + multi-sheet batch fact (#18)
+++  test-sheet-debounced-patch-cas-stale-and-multi-sheet-batch
+  =/  defs=sheet-defaults:sur  [`'proj-a' ~ %claude-code 'sonnet' 'auto' ~]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(sheet-test-state))
+  ;<  *  bind:m  (do-poke %reins-sheet !>(`sheet-do:sur`[%create 'One' 1 defs]))
+  ;<  *  bind:m  (do-poke %reins-sheet !>(`sheet-do:sur`[%create 'Two' 1 defs]))
+  ;<  sav1=vase  bind:m  get-save
+  =/  shs=(list sheet:sur)  ~(val by sheets:(saved sav1))
+  ?>  ?=([* * ~] shs)
+  =/  s1=sheet-id:sur  id.i.shs
+  =/  s2=sheet-id:sur  id.i.t.shs
+  ;<  *  bind:m
+    (bridge-poke (pairs:enjs:format ~[['bridge' s+'created'] ['sheetId' s+(scot %uv s1)] ['page' s+page.i.shs] ['rev' (numb:enjs:format 1)]]))
+  ;<  *  bind:m
+    (bridge-poke (pairs:enjs:format ~[['bridge' s+'created'] ['sheetId' s+(scot %uv s2)] ['page' s+page.i.t.shs] ['rev' (numb:enjs:format 1)]]))
+  ::  reconcile both sheets so both become dirty in the same debounce window
+  ;<  *  bind:m  (bridge-poke (rows-bridge-j 'rows' s1 1 ~[(mk-row-j 2 '' '' '' 'proj-a' 'A' 'Spec A' '' '')]))
+  ;<  *  bind:m  (bridge-poke (rows-bridge-j 'rows' s2 1 ~[(mk-row-j 2 '' '' '' 'proj-a' 'B' 'Spec B' '' '')]))
+  ::  patch wake emits ONE single "batch" fact wrapping both patch-sheets (#18)
+  ;<  cp=(list card)  bind:m  (do-arvo /sheet-patch [%behn %wake ~])
+  =/  pfs  (sheets-facts cp)
+  ;<  ~  bind:m  (ex-equal !>(1) !>((lent pfs)))
+  ?>  ?=(^ pfs)
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``s+'batch') !>((~(get by i.pfs) 'type')))
+  ::  sync wake with 2 active sheets ALSO emits ONE single "batch" fact
+  ;<  cs=(list card)  bind:m  (do-arvo /sheet-sync [%behn %wake ~])
+  =/  sfs  (sheets-facts cs)
+  ;<  ~  bind:m  (ex-equal !>(1) !>((lent sfs)))
+  ?>  ?=(^ sfs)
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``s+'batch') !>((~(get by i.sfs) 'type')))
+  ::  stale response on s1 with rev=2 and a new collaborator row preserves the new row
+  ::  and re-dirties s1 so the next patch-sheet carries baseRev=2
+  ;<  *  bind:m
+    (bridge-poke (rows-bridge-j 'stale' s1 2 ~[(mk-row-j 2 '' '' '' 'proj-a' 'A' 'Spec A' '' '') (mk-row-j 3 '' '' '' 'proj-a' 'New Collab' 'Spec New' '' '')]))
+  ;<  cp2=(list card)  bind:m  (do-arvo /sheet-patch [%behn %wake ~])
+  =/  pfs2  (sheets-facts cp2)
+  ;<  ~  bind:m  (ex-equal !>(1) !>((lent pfs2)))
+  ?>  ?=(^ pfs2)
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``s+'patch-sheet') !>((~(get by i.pfs2) 'type')))
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``(numb:enjs:format 2)) !>((~(get by i.pfs2) 'baseRev')))
+  ;<  sav2=vase  bind:m  get-save
+  (ex-equal !>(3) !>(~(wyt by tasks:(saved sav2))))
+::  10. Missing project note + paused pinned host recovery
+++  test-sheet-missing-project-and-paused-host-recovery
+  =/  defs=sheet-defaults:sur  [~ `~zod %claude-code 'sonnet' 'auto' ~]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(sheet-test-state))
+  ;<  *  bind:m  (set-dev ~zod %paused)
+  ;<  *  bind:m  (do-poke %reins-sheet !>(`sheet-do:sur`[%create 'Wait' 1 defs]))
+  ;<  sav1=vase  bind:m  get-save
+  =/  sid=sheet-id:sur  id:(head ~(val by sheets:(saved sav1)))
+  ;<  *  bind:m
+    (bridge-poke (pairs:enjs:format ~[['bridge' s+'created'] ['sheetId' s+(scot %uv sid)] ['page' s+'boards/wait'] ['rev' (numb:enjs:format 0)]]))
+  =/  rs=(list json)
+    :~  (mk-row-j 2 '' 'yes' '' '' 'NoProj' 'Missing proj spec' 'high' '')
+        (mk-row-j 3 '' 'yes' '' 'proj-a' 'HasProj' 'Wait for zod' 'low' '')
+    ==
+  ;<  c1=(list card)  bind:m  (bridge-poke (rows-bridge-j 'rows' sid 1 rs))
+  ;<  ~  bind:m  (ex-equal !>(|) !>((spits-act c1 'start')))
+  ;<  sav2=vase  bind:m  get-save
+  =/  st2  (saved sav2)
+  =/  tn=task:sur  (head (skim ~(val by tasks.st2) |=(t=task:sur =(item.t 'Missing proj spec'))))
+  =/  th=task:sur  (head (skim ~(val by tasks.st2) |=(t=task:sur =(item.t 'Wait for zod'))))
+  ;<  ~  bind:m  (ex-equal !>('missing project: set Project column or sheet default') !>(note:(~(got by task-meta.st2) id.tn)))
+  ;<  ~  bind:m  (ex-equal !>('waiting: machine unavailable') !>(note:(~(got by task-meta.st2) id.th)))
+  ::  resuming ~zod immediately starts the waiting card (missing-proj still skipped)
+  ;<  c2=(list card)  bind:m  (set-dev ~zod %active)
+  ;<  ~  bind:m  (ex-equal !>(&) !>((spits-act c2 'start')))
+  ;<  sav3=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(|) !>(started:(~(got by task-meta:(saved sav3)) id.tn)))
+  (ex-equal !>(&) !>(started:(~(got by task-meta:(saved sav3)) id.th)))
+::  11. Unified manual task-do actions: %add-card, %edit, %set-ready, %set-priority
+++  test-unified-manual-task-do-add-card-edit-ready-priority
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(sheet-test-state))
+  ::  add-card with ready=%.n creates Parked draft
+  ;<  *  bind:m
+    (do-poke %reins-task-do !>(`task-do:sur`[%add-card 'proj-a' 'Draft title' 'Draft body' [~zod %claude-code 'sonnet'] '/srv/proj-a' '{"permissionMode":"auto"}' %.n]))
+  ;<  sav1=vase  bind:m  get-save
+  =/  t1=task:sur       (head ~(val by tasks:(saved sav1)))
+  =/  m1=task-meta:sur  (~(got by task-meta:(saved sav1)) id.t1)
+  ;<  ~  bind:m  (ex-equal !>(`task-status:sur`%parked) !>(status.t1))
+  ;<  ~  bind:m  (ex-equal !>([& | |]) !>([draft.m1 ready.m1 started.m1]))
+  ::  edit updates text/title without changing ready/draft/status
+  ;<  *  bind:m
+    (do-poke %reins-task-do !>(`task-do:sur`[%edit id.t1 'proj-a' 'Edited title' 'Edited body' [~zod %claude-code 'sonnet'] '/srv/proj-a' '{"permissionMode":"auto"}']))
+  ;<  sav2=vase  bind:m  get-save
+  =/  t2=task:sur       (~(got by tasks:(saved sav2)) id.t1)
+  =/  m2=task-meta:sur  (~(got by task-meta:(saved sav2)) id.t1)
+  ;<  ~  bind:m  (ex-equal !>('Edited body') !>(item.t2))
+  ;<  ~  bind:m  (ex-equal !>('Edited title') !>(title.m2))
+  ;<  ~  bind:m  (ex-equal !>(`[task-status:sur ? ?]`[%parked & |]) !>([status.t2 draft.m2 ready.m2]))
+  ::  set-priority + set-ready true promotes to Open/Ready
+  ;<  *  bind:m  (do-poke %reins-task-do !>(`task-do:sur`[%set-priority id.t1 25]))
+  ;<  *  bind:m  (do-poke %reins-task-do !>(`task-do:sur`[%set-ready id.t1 %.y]))
+  ;<  sav3=vase  bind:m  get-save
+  =/  t3=task:sur       (~(got by tasks:(saved sav3)) id.t1)
+  =/  m3=task-meta:sur  (~(got by task-meta:(saved sav3)) id.t1)
+  ;<  ~  bind:m  (ex-equal !>(25) !>(priority.m3))
+  (ex-equal !>(`[task-status:sur ? ?]`[%open | &]) !>([status.t3 draft.m3 ready.m3]))
 --

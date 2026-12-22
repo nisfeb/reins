@@ -27,7 +27,7 @@ import time
 import urllib.error
 import urllib.request
 
-PROTOCOL = 22
+PROTOCOL = 23
 DEFAULT_CONFIG_PATH = os.path.expanduser("~/.config/reins/checks.json")
 DEFAULT_STATE_PATH = os.path.expanduser("~/.config/reins/probe-state.json")
 MAX_DETAIL_LEN = 180

@@ -2,7 +2,7 @@
 
 `desk/` is the self-contained Urbit desk for `%reins`, the symmetric Gall agent that coordinates AI agent sessions, task lists, schedules, feature requests, service connections, and fleet health across a cluster of Urbit ships.
 
-Current version: **state 25**, **protocol 22**.
+Current version: **state 26**, **protocol 23**.
 
 ## Architecture
 
@@ -17,10 +17,10 @@ One ship in the cluster may also be designated the **task host**, running a behn
 
 | Path | Role |
 | --- | --- |
-| `app/reins.hoon` | Gall agent core (`state-0` through `state-25`, `on-poke`, `on-watch`, `on-peek`, `on-agent`, `on-arvo`, `on-load`) |
-| `sur/reins.hoon` | Shared protocol types: sessions, commands, reports, tasks, schedules, feature requests, connections, owners, copy, watchdog, and cleared-session snapshots |
-| `lib/reins.hoon` | Protocol version (`++protocol`, currently `22`), JSON encoders and decoders, dispatch ranking, and helper functions |
-| `mar/reins/*.hoon` | 21 custom marks for client pokes, inter-ship commands, and subscription facts |
+| `app/reins.hoon` | Gall agent core (`state-0` through `state-26`, `on-poke`, `on-watch`, `on-peek`, `on-agent`, `on-arvo`, `on-load`) |
+| `sur/reins.hoon` | Shared protocol types: sessions, commands, reports, tasks, unified task metadata, collaborative Lattice sheets, schedules, feature requests, connections, owners, copy, watchdog, and cleared-session snapshots |
+| `lib/reins.hoon` | Protocol version (`++protocol`, currently `23`), JSON encoders and decoders, dispatch ranking, and helper functions |
+| `mar/reins/*.hoon` | 22 custom marks for client pokes, inter-ship commands, and subscription facts |
 | `tests/lib/reins.hoon` | Pure codec, ranking, and helper unit tests |
 | `tests/app/reins.hoon` | In-process Gall agent unit tests driven via `lib/test-agent.hoon` |
 | `desk.bill`, `sys.kelvin` | Desk manifest and kelvin version |
@@ -70,18 +70,19 @@ For upgrading a running ship safely with state backups and verification, see [`.
 | --- | --- | --- |
 | `reins-admin` (or `noun`) | Local ship | Allow/disallow, own/disown, watch device, set task host and tick, update harness, forget finished sessions (skipping starred), star/unstar sessions, pause/drain/retire devices, arm or send ship copies, restore state |
 | `reins-do` | Local ship | Controller command envelope `[host cmd]` (start, send, inject, interrupt, answer permission, set mode/model/title, end, forget, login, connection secret ops) |
-| `json` | Local ship | Owner-only JSON `do` poke decoded via `de-do:lib`, allowing other ship apps to drive sessions using the kernel's built-in `%json` mark |
+| `json` | Local ship | Owner-only JSON poke: routes `{"bridge": ...}` payloads from the same-ship Lattice sheet bridge (`created`, `error`, `rows`, `patched`, `stale`), and otherwise decodes `do` commands via `de-do:lib` |
 | `reins-command` | Controller -> host | Inter-ship forwarded command |
 | `reins-device-do` | Host -> controller | Device-initiated session operations from the `reins` CLI (`start` with optional parent sid, `send`, `interrupt`, `end`) |
 | `reins-queue` | Local ship | Send or queue messages while a session works, edit, delete, reorder, send now, or adopt queue on restart |
 | `reins-seen` | Local ship | Sync read progress (`[sid active]`) across clients |
 | `reins-owners` | Owner -> host | Remote owner changing a host's `owners` set |
 | `reins-copy` | Sender -> receiver | One-shot transfer of feature requests, schedules, and secret-free connection records |
-| `reins-task-do` | Client / peer | Add, update status (including `%parked`), prompt now, delete, or move tasks |
+| `reins-task-do` | Client / peer | Add, add-card, edit, update status (including `%parked`), set-ready, set-priority, prompt now, delete, or move tasks |
+| `reins-sheet` | Local ship | Create, update, sync, or archive collaborative Lattice workstream sheets, and acknowledge or spawn follow-up cards for post-start spec edits |
 | `reins-task` | Peer -> task host | Task-host routed task mutation |
 | `reins-designate` | Controller -> host | Designate or stand down a task host, or update its tick interval |
 | `reins-schedule` | Local ship | Add, edit, remove, toggle, run now, toggle quiet mode, or rotate webhook token for schedules |
-| `reins-request` | Local ship | Add, edit, remove, start (queue), unqueue, reorder, or stop feature requests |
+| `reins-request` | Local ship | Legacy compatibility mark (`%add` creates a Parked draft card on the unified board; retired queue arms return an error) |
 | `reins-connection` | Local ship | Put credentials, set per-project grants, confirmation scopes, recipient allowlists, rename, check, or remove service connections |
 | `reins-watchdog` | Local ship | Configure per-host watchdog thresholds/roles (`%host` or `%watcher`) and mute or unmute host or check alerts |
 | `handle-http-request` | Eyre | Unauthenticated `POST /apps/reins/hook/<token>` webhook trigger for event schedules (request body fenced as untrusted input) |
@@ -106,11 +107,12 @@ All JSON scries are read under `/gx/reins/.../json` (except `/x/export`, which r
 | `/x/cleared` | Bounded snapshots of recently cleared controlled sessions (up to 50 entries, 7-day TTL) for external readers |
 | `/x/cleared/<since>` | Cleared-session snapshots with `cleared >= since` (Unix seconds) |
 | `/x/queue` | Queued messages per session |
-| `/x/tasks` | Synced tasks and latest task results |
+| `/x/tasks` | Synced tasks, latest task results, and additive unified Kanban `meta` fields |
+| `/x/sheets` | Collaborative Lattice workstream sheets, live `latticeConnected` status, and per-sheet card counts |
 | `/x/task-host` | Current task host, tick schedule, next fire time, and recent task-host notes |
 | `/x/dispatch` | Fleet dispatch ranking data and per-project last start options |
 | `/x/schedules` | Saved schedules, cadences, quiet settings, and recent run outcomes |
-| `/x/requests` | Held, queued, running, done, and stopped feature requests |
+| `/x/requests` | Always returns `[]` for backward compatibility (requests migrated to unified `/x/tasks` on state-26 upgrade) |
 | `/x/connections` | Secret-free service connection records, statuses, grants, and allowlists |
 | `/x/connection-log/<id>` | Audit activity log for a connection, newest first |
 | `/x/logins` | Latest secret-free Claude setup-token verification results |
@@ -123,8 +125,9 @@ All JSON scries are read under `/gx/reins/.../json` (except `/x/export`, which r
 | `/inventory` | Allowed ships | Initial and updated `reins-inventory` |
 | `/session/<who>/<key>[/<from>]` | Session controller or `our` | Replayed and live `reins-update` events plus side-channel `%json` git state and attention |
 | `/sessions` | `our` | `%json` notifications when sessions are forgotten, read marks advance, or stars toggle |
+| `/sheets` | `our` | `%json` intent facts for the same-ship Lattice bridge (`sheets-snapshot`, `create-sheet`, `patch-sheet`, `sync-request`, `unwatch-sheet`, and `batch` for multi-sheet wakes) |
 | `/queue` | `our` | Initial and live `%json` queue state per session |
-| `/tasks` | Owner or designator | `reins-task-update` snapshots/removals and `%json` task results |
+| `/tasks` | Owner or designator | `reins-task-update` snapshots/removals, `%json` task results, and additive `%json` task metadata updates |
 | `/task-tick` | Allowed ships | `%json` task-host tick schedule updates |
 | `/report` | Allowed ships | `reins-report` host telemetry and project/usage updates |
 | `/health` | Allowed ships | `reins-health` machine metrics, `%json` owner views, and `%json` watchdog heartbeats |

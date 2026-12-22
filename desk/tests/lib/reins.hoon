@@ -558,9 +558,9 @@
       !>  ^-  (unit h-event:sur)  `[%do %start ~.echo '/w' '{}' ~]
     !>((mk ~[['parent' s+'x']]))
   ==
-::  protocol 22
-++  test-protocol-is-22
-  (expect-eq !>(22) !>(protocol:reins))
+::  protocol 23
+++  test-protocol-is-23
+  (expect-eq !>(23) !>(protocol:reins))
 ::  a restore carries the /x/export jam as @uw; anything else is refused
 ++  test-de-admin-restore-state
   =/  mk
@@ -2551,5 +2551,206 @@
     (expect-eq !>(|) !>((quiet-event:reins [%output '{"usage":{"inputTokens":1,"outputTokens":1}}'])))
     (expect-eq !>(|) !>((quiet-event:reins [%output '{"note":"resumed after harness restart; the last turn was interrupted; send a message to continue"}'])))
     (expect-eq !>(|) !>((quiet-event:reins [%output '{"note":"the conversation could not be resumed: started a new conversation"}'])))
+  ==
+::  unified kanban & collaborative lattice sheets (protocol 23)
+::
+++  test-parse-ready-strict-allowlist
+  ;:  weld
+    (expect-eq !>(&) !>((parse-ready:reins 'yes')))
+    (expect-eq !>(&) !>((parse-ready:reins '  YES \0a')))
+    (expect-eq !>(&) !>((parse-ready:reins 'y')))
+    (expect-eq !>(&) !>((parse-ready:reins 'Y')))
+    (expect-eq !>(&) !>((parse-ready:reins 'Ready')))
+    (expect-eq !>(&) !>((parse-ready:reins 'TRUE')))
+    (expect-eq !>(&) !>((parse-ready:reins '1')))
+    (expect-eq !>(&) !>((parse-ready:reins ' x ')))
+    ::  everything else MUST be false (draft)
+    (expect-eq !>(|) !>((parse-ready:reins '')))
+    (expect-eq !>(|) !>((parse-ready:reins '   ')))
+    (expect-eq !>(|) !>((parse-ready:reins 'no')))
+    (expect-eq !>(|) !>((parse-ready:reins 'false')))
+    (expect-eq !>(|) !>((parse-ready:reins '0')))
+    (expect-eq !>(|) !>((parse-ready:reins 'draft')))
+    (expect-eq !>(|) !>((parse-ready:reins 'ready?')))
+    (expect-eq !>(|) !>((parse-ready:reins 'yes please')))
+    (expect-eq !>(|) !>((parse-ready:reins '2')))
+  ==
+++  test-parse-priority
+  ;:  weld
+    (expect-eq !>(10) !>((parse-priority:reins 'high')))
+    (expect-eq !>(10) !>((parse-priority:reins ' HIGH ')))
+    (expect-eq !>(50) !>((parse-priority:reins 'Medium')))
+    (expect-eq !>(200) !>((parse-priority:reins 'low')))
+    (expect-eq !>(1) !>((parse-priority:reins '1')))
+    (expect-eq !>(42) !>((parse-priority:reins ' 42 ')))
+    (expect-eq !>(9.999) !>((parse-priority:reins '9999')))
+    (expect-eq !>(100) !>((parse-priority:reins '')))
+    (expect-eq !>(100) !>((parse-priority:reins '0')))
+    (expect-eq !>(100) !>((parse-priority:reins '10000')))
+    (expect-eq !>(100) !>((parse-priority:reins 'urgent')))
+  ==
+++  test-sheet-slug-and-page
+  =/  used=(set @t)  (sy ~['boards/mobile-redesign' 'boards/mobile-redesign-2'])
+  ;:  weld
+    (expect-eq !>('mobile-redesign') !>((sheet-slug:reins '  Mobile Redesign!! ')))
+    (expect-eq !>('sheet') !>((sheet-slug:reins '---!!!---')))
+    (expect-eq !>('boards/mobile-redesign') !>((sheet-page:reins 'Mobile Redesign' ~)))
+    (expect-eq !>('boards/mobile-redesign-3') !>((sheet-page:reins 'Mobile Redesign' used)))
+  ==
+++  test-short-card-id-widens-on-collision
+  =/  c4=@t  (short-card-id:reins `@uv`0v1 ~)
+  =/  c6=@t  (short-card-id:reins `@uv`0v1 (sy ~[c4]))
+  ;:  weld
+    (expect-eq !>(6) !>((met 3 c4)))
+    (expect-eq !>(8) !>((met 3 c6)))
+    (expect-eq !>(&) !>((starts-with:reins 'K-' c4)))
+    (expect-eq !>(&) !>((starts-with:reins 'K-' c6)))
+    (expect !>(!=(c4 c6)))
+  ==
+++  test-de-sheet-do-and-defaults
+  =/  def-j=json
+    %-  pairs:enjs:format
+    :~  ['project' ~]
+        ['host' s+'']
+        ['agent' s+'claude-code']
+        ['model' s+'sonnet']
+        ['mode' s+'auto']
+        ['account' s+'work']
+    ==
+  =/  create-j=json
+    %-  pairs:enjs:format
+    :~  ['action' s+'create']
+        ['name' s+'Sprint 1']
+        ['concurrency' (numb:enjs:format 2)]
+        ['defaults' def-j]
+    ==
+  =/  ack-j=json
+    %-  pairs:enjs:format
+    :~  ['action' s+'ack-spec-edit']
+        ['task' s+'0v5']
+        ['spawn' b+&]
+    ==
+  =/  bad-agent=json
+    %-  pairs:enjs:format
+    :~  ['action' s+'create']
+        ['name' s+'Bad']
+        ['concurrency' (numb:enjs:format 1)]
+        ['defaults' (pairs:enjs:format ~[['agent' s+'shell']])]
+    ==
+  =/  bad-conc=json
+    %-  pairs:enjs:format
+    :~  ['action' s+'create']
+        ['name' s+'Bad']
+        ['concurrency' (numb:enjs:format 0)]
+        ['defaults' def-j]
+    ==
+  ;:  weld
+    %+  expect-eq
+      !>  `(unit sheet-do:sur)``[%create 'Sprint 1' 2 [~ ~ %claude-code 'sonnet' 'auto' `'work']]
+      !>  (de-sheet-do:reins create-j)
+    %+  expect-eq
+      !>  `(unit sheet-do:sur)``[%ack-spec-edit `@uv`0v5 %.y]
+      !>  (de-sheet-do:reins ack-j)
+    (expect-eq !>(`(unit sheet-do:sur)`~) !>((de-sheet-do:reins bad-agent)))
+    (expect-eq !>(`(unit sheet-do:sur)`~) !>((de-sheet-do:reins bad-conc)))
+  ==
+++  test-de-sheet-bridge
+  =/  created-j=json
+    %-  pairs:enjs:format
+    :~  ['bridge' s+'created']
+        ['sheetId' s+'0v1']
+        ['page' s+'boards/sprint-1']
+        ['rev' (numb:enjs:format 0)]
+    ==
+  =/  row-j=json
+    %-  pairs:enjs:format
+    :~  ['row' (numb:enjs:format 2)]
+        ['id' s+'']
+        ['ready' s+'yes']
+        ['status' s+'']
+        ['project' s+'reins']
+        ['title' s+'Add sheets']
+        ['spec' s+'Implement collaborative sheets']
+        ['priority' s+'high']
+        ['notes' s+'']
+    ==
+  =/  stale-j=json
+    %-  pairs:enjs:format
+    :~  ['bridge' s+'stale']
+        ['sheetId' s+'0v1']
+        ['rev' (numb:enjs:format 4)]
+        ['rows' a+~[row-j]]
+    ==
+  ;:  weld
+    %+  expect-eq
+      !>  `(unit sheet-bridge:sur)``[%created `@uv`0v1 'boards/sprint-1' 0]
+      !>  (de-sheet-bridge:reins created-j)
+    %+  expect-eq
+      !>  `(unit sheet-bridge:sur)``[%stale `@uv`0v1 4 ~[[2 '' 'yes' '' 'reins' 'Add sheets' 'Implement collaborative sheets' 'high' '']]]
+      !>  (de-sheet-bridge:reins stale-j)
+  ==
+++  test-de-task-do-extended-arms
+  =/  asg=json
+    (pairs:enjs:format ~[['device' s+'~zod'] ['agent' s+'claude-code'] ['model' s+'sonnet']])
+  =/  add-card-j=json
+    %-  pairs:enjs:format
+    :~  ['action' s+'add-card']
+        ['project' s+'reins']
+        ['title' s+'Card title']
+        ['item' s+'Do the spec']
+        ['assignee' asg]
+        ['cwd' s+'/srv/reins']
+        ['opts' s+'{"permissionMode":"auto"}']
+        ['ready' b+|]
+    ==
+  =/  no-ready-j=json
+    %-  pairs:enjs:format
+    :~  ['action' s+'add-card']
+        ['project' s+'reins']
+        ['item' s+'Do the spec']
+        ['assignee' asg]
+        ['cwd' s+'/srv/reins']
+    ==
+  =/  set-ready-j=json
+    (pairs:enjs:format ~[['action' s+'set-ready'] ['id' s+'0v5'] ['ready' b+&]])
+  =/  set-prio-j=json
+    (pairs:enjs:format ~[['action' s+'set-priority'] ['id' s+'0v5'] ['priority' (numb:enjs:format 15)]])
+  ;:  weld
+    %+  expect-eq
+      !>  `(unit task-do:sur)``[%add-card 'reins' 'Card title' 'Do the spec' [~zod %claude-code 'sonnet'] '/srv/reins' '{"permissionMode":"auto"}' %.n]
+      !>  (de-task-do:reins add-card-j)
+    ::  ready boolean is required; omitting it fails (never defaults to true)
+    (expect-eq !>(`(unit task-do:sur)`~) !>((de-task-do:reins no-ready-j)))
+    %+  expect-eq
+      !>  `(unit task-do:sur)``[%set-ready `@uv`0v5 %.y]
+      !>  (de-task-do:reins set-ready-j)
+    %+  expect-eq
+      !>  `(unit task-do:sur)``[%set-priority `@uv`0v5 15]
+      !>  (de-task-do:reins set-prio-j)
+  ==
+++  test-sheet-task-opts-worktree
+  =/  d=sheet-defaults:sur  [`'reins' ~ %claude-code 'sonnet' 'auto' `'work']
+  =/  o1=(unit json)  (de:json:html (sheet-task-opts:reins d 'reins' `@uv`0v7 %.n))
+  =/  o2=(unit json)  (de:json:html (sheet-task-opts:reins d 'reins' `@uv`0v7 %.y))
+  ?>  ?=([~ %o *] o1)
+  ?>  ?=([~ %o *] o2)
+  ;:  weld
+    (expect-eq !>(`(unit json)`~) !>((~(get by p.u.o1) 'worktree')))
+    (expect-eq !>(`(unit json)``b+&) !>((~(get by p.u.o2) 'worktree')))
+    (expect-eq !>(`(unit json)``s+'0v7') !>((~(get by p.u.o2) 'task')))
+    (expect-eq !>(`(unit json)``s+'auto') !>((~(get by p.u.o2) 'permissionMode')))
+    (expect-eq !>(`(unit json)``s+'work') !>((~(get by p.u.o2) 'account')))
+  ==
+++  test-en-sheets-batch
+  =/  t0=@da  ~2026.12.21..12.00.00
+  =/  i1=json  (en-sync-request:reins `@uv`0v1 'boards/a' t0)
+  =/  i2=json  (en-sync-request:reins `@uv`0v2 'boards/b' t0)
+  =/  b=json   (en-sheets-batch:reins ~[i1 i2] t0)
+  ?>  ?=([%o *] b)
+  =/  its  (~(got by p.b) 'items')
+  ?>  ?=([%a *] its)
+  ;:  weld
+    (expect-eq !>(`(unit json)``s+'batch') !>((~(get by p.b) 'type')))
+    (expect-eq !>(2) !>((lent p.its)))
   ==
 --
