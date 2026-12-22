@@ -4555,10 +4555,12 @@
     ?:  =(%shell agent.assignee.act)  ~|('reins: a task may not use the shell' !!)
     ?.  (task-agent:lib agent.assignee.act)  ~|('reins: a task may not use that agent' !!)
     ?.  (task-ok from device.assignee.act)  ~|('reins: not your device to task' !!)
+    =/  rop=@t  (trim-ws:lib opts.act)
+    =/  op=@t   ?:(=('' rop) '{}' rop)
     ?.  ?&  (gth (met 3 item.act) 0)
             (lte (met 3 item.act) 32.768)
-            (lte (met 3 opts.act) 4.096)
-            ?=([~ %o *] (de:json:html opts.act))
+            (lte (met 3 op) 4.096)
+            ?=([~ %o *] (de:json:html op))
         ==
       ~|('reins: invalid card fields' !!)
     =/  id=task-id:reins
@@ -4592,7 +4594,7 @@
           %.n
           %.n
           %.n
-          opts.act
+          op
           ?:(ready.act `now.bowl ~)
           ''
       ==
@@ -4609,10 +4611,12 @@
     ?.  (task-agent:lib agent.assignee.act)  ~|('reins: a task may not use that agent' !!)
     ?.  (task-ok from device.assignee.u.cur)  ~|('reins: not your device to task' !!)
     ?.  (task-ok from device.assignee.act)  ~|('reins: not your device to task' !!)
+    =/  rop=@t  (trim-ws:lib opts.act)
+    =/  op=@t   ?:(=('' rop) '{}' rop)
     ?.  ?&  (gth (met 3 item.act) 0)
             (lte (met 3 item.act) 32.768)
-            (lte (met 3 opts.act) 4.096)
-            ?=([~ %o *] (de:json:html opts.act))
+            (lte (met 3 op) 4.096)
+            ?=([~ %o *] (de:json:html op))
         ==
       ~|('reins: invalid card fields' !!)
     =/  mt=task-meta:reins  (meta-of id.act u.cur)
@@ -4626,7 +4630,7 @@
         cwd       cwd.act
       ==
     =/  nmt=task-meta:reins
-      mt(title (cut-chars:lib title.act 200), opts opts.act)
+      mt(title (cut-chars:lib title.act 200), opts op)
     =.  tasks      (~(put by tasks) id.act new)
     =.  task-meta  (~(put by task-meta) id.act nmt)
     :_  state

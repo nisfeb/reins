@@ -10306,23 +10306,28 @@
   =/  m  (mare ,~)
   ;<  *  bind:m  (do-init %reins reins-agent)
   ;<  *  bind:m  (do-load reins-agent `!>(sheet-test-state))
-  ::  add-card with ready=%.n creates Parked draft
+  ::  add-card with ready=%.n and empty "" opts creates Parked draft with normalized "{}"
   ;<  *  bind:m
-    (do-poke %reins-task-do !>(`task-do:sur`[%add-card 'proj-a' 'Draft title' 'Draft body' [~zod %claude-code 'sonnet'] '/srv/proj-a' '{"permissionMode":"auto"}' %.n]))
+    (do-poke %reins-task-do !>(`task-do:sur`[%add-card 'proj-a' 'Draft title' 'Draft body' [~zod %claude-code 'sonnet'] '/srv/proj-a' '' %.n]))
   ;<  sav1=vase  bind:m  get-save
   =/  t1=task:sur       (head ~(val by tasks:(saved sav1)))
   =/  m1=task-meta:sur  (~(got by task-meta:(saved sav1)) id.t1)
   ;<  ~  bind:m  (ex-equal !>(`task-status:sur`%parked) !>(status.t1))
+  ;<  ~  bind:m  (ex-equal !>('{}') !>(opts.m1))
   ;<  ~  bind:m  (ex-equal !>([& | |]) !>([draft.m1 ready.m1 started.m1]))
-  ::  edit updates text/title without changing ready/draft/status
+  ::  edit with empty "" opts updates text/title without changing ready/draft/status
   ;<  *  bind:m
-    (do-poke %reins-task-do !>(`task-do:sur`[%edit id.t1 'proj-a' 'Edited title' 'Edited body' [~zod %claude-code 'sonnet'] '/srv/proj-a' '{"permissionMode":"auto"}']))
+    (do-poke %reins-task-do !>(`task-do:sur`[%edit id.t1 'proj-a' 'Edited title' 'Edited body' [~zod %claude-code 'sonnet'] '/srv/proj-a' '']))
   ;<  sav2=vase  bind:m  get-save
   =/  t2=task:sur       (~(got by tasks:(saved sav2)) id.t1)
   =/  m2=task-meta:sur  (~(got by task-meta:(saved sav2)) id.t1)
   ;<  ~  bind:m  (ex-equal !>('Edited body') !>(item.t2))
   ;<  ~  bind:m  (ex-equal !>('Edited title') !>(title.m2))
+  ;<  ~  bind:m  (ex-equal !>('{}') !>(opts.m2))
   ;<  ~  bind:m  (ex-equal !>(`[task-status:sur ? ?]`[%parked & |]) !>([status.t2 draft.m2 ready.m2]))
+  ::  non-empty invalid opts still rejected
+  ;<  ~  bind:m
+    (ex-fail (do-poke %reins-task-do !>(`task-do:sur`[%edit id.t1 'proj-a' 'Bad' 'Bad' [~zod %claude-code 'sonnet'] '/srv/proj-a' 'not-json'])))
   ::  set-priority + set-ready true promotes to Open/Ready
   ;<  *  bind:m  (do-poke %reins-task-do !>(`task-do:sur`[%set-priority id.t1 25]))
   ;<  *  bind:m  (do-poke %reins-task-do !>(`task-do:sur`[%set-ready id.t1 %.y]))

@@ -2711,6 +2711,38 @@
         ['assignee' asg]
         ['cwd' s+'/srv/reins']
     ==
+  =/  empty-opts-j=json
+    %-  pairs:enjs:format
+    :~  ['action' s+'add-card']
+        ['project' s+'reins']
+        ['title' s+'Empty opts']
+        ['item' s+'Do it']
+        ['assignee' asg]
+        ['cwd' s+'/srv/reins']
+        ['opts' s+'']
+        ['ready' b+|]
+    ==
+  =/  edit-empty-opts-j=json
+    %-  pairs:enjs:format
+    :~  ['action' s+'edit']
+        ['id' s+'0v5']
+        ['project' s+'reins']
+        ['title' s+'Edit empty']
+        ['item' s+'Do it']
+        ['assignee' asg]
+        ['cwd' s+'/srv/reins']
+        ['opts' s+'']
+    ==
+  =/  bad-opts-j=json
+    %-  pairs:enjs:format
+    :~  ['action' s+'add-card']
+        ['project' s+'reins']
+        ['item' s+'Do it']
+        ['assignee' asg]
+        ['cwd' s+'/srv/reins']
+        ['opts' s+'not-json']
+        ['ready' b+|]
+    ==
   =/  set-ready-j=json
     (pairs:enjs:format ~[['action' s+'set-ready'] ['id' s+'0v5'] ['ready' b+&]])
   =/  set-prio-j=json
@@ -2719,6 +2751,14 @@
     %+  expect-eq
       !>  `(unit task-do:sur)``[%add-card 'reins' 'Card title' 'Do the spec' [~zod %claude-code 'sonnet'] '/srv/reins' '{"permissionMode":"auto"}' %.n]
       !>  (de-task-do:reins add-card-j)
+    ::  empty "" opts normalizes to "{}" on both add-card and edit; bad JSON still rejected
+    %+  expect-eq
+      !>  `(unit task-do:sur)``[%add-card 'reins' 'Empty opts' 'Do it' [~zod %claude-code 'sonnet'] '/srv/reins' '{}' %.n]
+      !>  (de-task-do:reins empty-opts-j)
+    %+  expect-eq
+      !>  `(unit task-do:sur)``[%edit `@uv`0v5 'reins' 'Edit empty' 'Do it' [~zod %claude-code 'sonnet'] '/srv/reins' '{}']
+      !>  (de-task-do:reins edit-empty-opts-j)
+    (expect-eq !>(`(unit task-do:sur)`~) !>((de-task-do:reins bad-opts-j)))
     ::  ready boolean is required; omitting it fails (never defaults to true)
     (expect-eq !>(`(unit task-do:sur)`~) !>((de-task-do:reins no-ready-j)))
     %+  expect-eq

@@ -1223,7 +1223,8 @@
     =/  ti  (fall (so-at m 'title') '')
     =/  it  (so-at m 'item')
     =/  cw  (so-at m 'cwd')
-    =/  op  (fall (so-at m 'opts') '{}')
+    =/  rop=@t  (trim-ws (fall (so-at m 'opts') ''))
+    =/  op=@t   ?:(=('' rop) '{}' rop)
     =/  as  (de-assignee (fall (~(get by m) 'assignee') ~))
     =/  rd  (bo-at m 'ready')
     ?:  |(?=(~ pr) ?=(~ it) ?=(~ cw) ?=(~ as) ?=(~ rd))  ~
@@ -1243,7 +1244,8 @@
     =/  ti  (fall (so-at m 'title') '')
     =/  it  (so-at m 'item')
     =/  cw  (so-at m 'cwd')
-    =/  op  (fall (so-at m 'opts') '{}')
+    =/  rop=@t  (trim-ws (fall (so-at m 'opts') ''))
+    =/  op=@t   ?:(=('' rop) '{}' rop)
     =/  as  (de-assignee (fall (~(get by m) 'assignee') ~))
     ?:  |(?=(~ id) ?=(~ pr) ?=(~ it) ?=(~ cw) ?=(~ as))  ~
     ?.  ?&  (lte (met 3 u.pr) 200)
