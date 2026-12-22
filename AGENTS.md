@@ -14,13 +14,13 @@ Instructions and repository conventions for coding agents working in `nisfeb/rei
 
 ## Core invariants
 
-1. **Protocol lockstep (currently `22`).** Whenever you change the ship, harness, probe, or client wire protocol, bump all four protocol constants together in the same change and run `python3 scripts/check-desk-guard.py` to verify the desk, harness, and client numbers match:
+1. **Protocol lockstep (currently `23`).** Whenever you change the ship, harness, probe, or client wire protocol, bump all four protocol constants together in the same change and run `python3 scripts/check-desk-guard.py` to verify the desk, harness, and client numbers match:
    - `++protocol` in `desk/lib/reins.hoon`
    - `PROTOCOL` in `harness/src/version.ts`
    - `CLIENT_PROTOCOL` in `client/composeApp/src/commonMain/kotlin/io/nisfeb/reins/reins/Version.kt`
    - `PROTOCOL` in `probe/reins_probe.py`
 2. **Every desk mark needs a default-sample test.** Every `desk/mar/reins/*.hoon` (and any changed mark under `desk/mar/`) must have a test arm named `test-<mark>-mark-default-sample-validates` in `desk/tests/` that runs `grab:noun` on its bunt and verifies invalid input fails. Add any new mark to `FILES` in `hoon-test.conf` in the same change.
-3. **Desk state migrations (currently `state-25`).** Never break `on-load` upgrades from older `state-N` versions. Add a new `state-N` entry to `versioned-state`, handle migration in `on-load`, and add unit tests in `desk/tests/app/reins.hoon`.
+3. **Desk state migrations (currently `state-26`).** Never break `on-load` upgrades from older `state-N` versions. Add a new `state-N` entry to `versioned-state`, handle migration in `on-load`, and add unit tests in `desk/tests/app/reins.hoon`.
 4. **Client version lockstep.** Keep `reins.versionName` in `client/gradle.properties` equal to `CLIENT_VERSION` in `Version.kt`, and increment `reins.versionCode` on releases. `VersionTest` enforces equality.
 5. **Verify both sides of the wire.** When changing any JSON shape, mark, scry, or lick message, inspect both the producer and consumer implementations (desk, harness, probe, client) rather than assuming symmetry.
 

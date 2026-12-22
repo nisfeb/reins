@@ -443,5 +443,5 @@ A remote update counts agent sessions working or unknown as busy. Pseudo-agent s
 
 ## More
 
-- `%reins` Gall agent reference (currently **state 25**, **protocol 22**): [`../desk/README.md`](../desk/README.md)
+- `%reins` Gall agent reference (currently **state 26**, **protocol 23**): [`../desk/README.md`](../desk/README.md)
 - Original design spec (historical, state-2 era): [`../docs/superpowers/specs/2026-06-10-reins-design.md`](../docs/superpowers/specs/2026-06-10-reins-design.md)

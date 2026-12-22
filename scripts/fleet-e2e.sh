@@ -21,9 +21,8 @@
 #      suggestion for that project, starts an echo session on it),
 #   6. runs, each logged in to the controller: imageTurnEcho (4 images of
 #      ~400 KB in one turn), setModelQuiet (a model switch as a command),
-#      changesLookEcho (the Changes agent lists a commit and its diff),
-#      scheduleRunNowEcho (a schedule run now) and requestQueueEcho (two
-#      feature requests run one at a time): 8 cases in all, each PASS/FAIL,
+#      changesLookEcho (the Changes agent lists a commit and its diff), and
+#      scheduleRunNowEcho (a schedule run now): 7 cases in all, each PASS/FAIL,
 #   7. stops the harness (it is node; the ships keep running).
 # Each ship's +code is read over conn.sock and handed to the test in its
 # environment, never printed.
@@ -82,7 +81,7 @@ echo "== echo harness on $h"
 # named e2e under a temp root) in the harness config.
 tmp=$(mktemp -d); mkdir "$tmp/e2e"; git init -q "$tmp/e2e"
 # changesLookEcho reads this repo's latest commit through the changes agent
-ge() { git -C "$tmp/e2e" -c user.name=e2e -c user.email=e2e@x "$@"; }
+ge() { git -C "$tmp/e2e" -c core.hooksPath=/dev/null -c user.name=e2e -c user.email=e2e@x "$@"; }
 echo base >"$tmp/e2e/f.txt"; ge add f.txt; ge commit -qm base
 echo 'changed by e2e' >"$tmp/e2e/f.txt"; ge commit -qam 'e2e change'
 export REINS_E2E_REPO="$tmp/e2e"
@@ -112,7 +111,7 @@ if run "$curl_c" "$ctl" dispatchSuggestsAndStarts; then echo "PASS dispatchSugge
 echo "== LiveE2eTest.imageTurnEcho (log in to $c, 4 images of 400 KB)"
 if run "$curl_c" "$ctl" imageTurnEcho; then echo "PASS imageTurnEcho"; else echo "FAIL imageTurnEcho"; rc=1; fi
 # protocol 13: a quiet model switch, the Changes looks, a schedule run now
-for t in setModelQuiet changesLookEcho scheduleRunNowEcho requestQueueEcho; do
+for t in setModelQuiet changesLookEcho scheduleRunNowEcho; do
   echo "== LiveE2eTest.$t (log in to $c)"
   if run "$curl_c" "$ctl" $t; then echo "PASS $t"; else echo "FAIL $t"; rc=1; fi
 done

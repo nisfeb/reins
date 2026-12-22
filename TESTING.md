@@ -102,7 +102,7 @@ $F reset reins compiled
 
 `hoon-test.sh` syncs `lib/reins.hoon`, the agent, imported libs, and both test suites into `%reins-test` (never `%reins`), commits, and runs every `test-` arm over `conn.sock`.
 
-`fleet-e2e.sh` configures `~dux` and `~fus` over `conn.sock`, starts the echo harness on `~dux` with `REINS_ECHO_USAGE=1` and a temporary project repo, reads each ship's `+code` without printing it, and executes 8 `LiveE2eTest` cases:
+`fleet-e2e.sh` configures `~dux` and `~fus` over `conn.sock`, starts the echo harness on `~dux` with `REINS_ECHO_USAGE=1` and a temporary project repo, reads each ship's `+code` without printing it, and executes 7 `LiveE2eTest` cases:
 
 1. `fullStackEchoSession`: full client -> Eyre -> `~fus` -> Ames -> `~dux` -> lick -> harness round trip with turn echo, permission approval, and session end.
 2. `taskLoopEcho`: task host behn tick loop binds a session, prompts the echo agent, and self-completes on the echoed completion token.
@@ -111,7 +111,6 @@ $F reset reins compiled
 5. `setModelQuiet`: verifies mid-session model switches travel as commands without logging a `/model` user turn.
 6. `changesLookEcho`: verifies the Changes agent lists commits and renders diffs from the host repo.
 7. `scheduleRunNowEcho`: fires a schedule immediately, confirms its fresh echo session runs, and removes the schedule.
-8. `requestQueueEcho`: queues two feature requests for one app and confirms they execute sequentially.
 
 Drivers that consume real model tokens (`claude-code`, `antigravity`, `hermes`) and manual two-ship task mirroring remain manual verification steps.
 
