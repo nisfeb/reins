@@ -88,8 +88,11 @@ export async function checkToken(
   const base = opts.base ?? API;
   const timeout = opts.timeoutMs ?? CHECK_TIMEOUT_MS;
   const ask = async (path: string, init: RequestInit): Promise<Response | string> => {
-    try { return await f(base + path, { ...init, signal: AbortSignal.timeout(timeout) }); }
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(new Error('timeout')), timeout);
+    try { return await f(base + path, { ...init, signal: ac.signal }); }
     catch (e: any) { return redact(String(e?.message ?? e), token); }
+    finally { clearTimeout(timer); }
   };
   const auth = { Authorization: `Bearer ${token}`, 'anthropic-beta': OAUTH_BETA };
 

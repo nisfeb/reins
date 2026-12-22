@@ -241,6 +241,7 @@ class UnifiedBoardTest {
             meta = TaskMeta(
                 source = TaskSource.Sheet, sheetId = "0vs1", sheetName = "Mobile Redesign",
                 shortId = "K-1a2b", title = "Onboarding", draft = true, ready = false,
+                idConfirmed = false,
             ),
         )
         val specEditedCard = card(
@@ -305,8 +306,11 @@ class UnifiedBoardTest {
         onNodeWithText("Archived item").assertDoesNotExist()
         onNodeWithTag("filter-sheet-0vs2").assertDoesNotExist()
 
-        // Draft card in Parked shows Draft pill, hint, and explicit Mark Ready action
+        // Draft card in Parked shows Draft pill, Syncing ID pill when !idConfirmed, hint, and explicit Mark Ready action
         onNodeWithTag("draft-pill:0v1").assertIsDisplayed()
+        onNodeWithTag("syncing-id:0v1").assertIsDisplayed()
+        onNodeWithText("Syncing ID…").assertIsDisplayed()
+        onNodeWithTag("syncing-id:0v2").assertDoesNotExist()
         onNodeWithText("Waiting for Ready in sheet").assertIsDisplayed()
         onNode(hasText("Mark Ready") and hasAnyAncestor(hasTestTag("board-Parked"))).performClick()
         assertEquals(listOf("0v1" to true), readyCalls)

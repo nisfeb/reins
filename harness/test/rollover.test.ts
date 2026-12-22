@@ -67,6 +67,10 @@ function claudeLike(answer: string[] | null = ['<handoff>THE SUMMARY</handoff>']
   } as any;
   return { d, started };
 }
+const until = async (ok: () => boolean, ms = 5000) => {
+  const end = Date.now() + ms;
+  while (!ok()) { if (Date.now() > end) throw new Error('timed out'); await sleep(10); }
+};
 const A = { controller: '~zod', key: '0va' }, B = { controller: '~zod', key: '0vb' };
 async function up(d: Driver, extra: object = {}) {
   const ship = new FakeShip();
@@ -74,8 +78,8 @@ async function up(d: Driver, extra: object = {}) {
   const file = join(mkdtempSync(join(tmpdir(), 'reins-roll-')), 'sessions.json');
   const harness = new Harness(ship.sockPath, [d], { reconnectMs: 50, stateFile: file, ...extra } as any);
   await harness.start();
-  await sleep(150);
   const evs = () => ship.received.filter((m: any) => 'event' in m).map((m: any) => m.event);
+  await until(() => evs().some((e: any) => e.type === 'hello'));
   return { ship, harness, file, evs };
 }
 
@@ -84,10 +88,12 @@ test('a rollover ends the old session and starts the new one with its summary', 
   const h = await up(d);
   try {
     h.ship.sendReq('r1', { action: 'start', sid: A, agentId: 'claude-code', cwd: '/w/p', opts: JSON.stringify({ account: 'a', model: 'm' }) });
-    await sleep(80);
+    await until(() => h.evs().some((e: any) => e.type === 'output' && e.sid?.key === '0va' && e.content.includes('cs-1')));
     h.ship.sendReq('r2', { action: 'start', sid: B, agentId: 'claude-code', cwd: '/w/p',
       opts: JSON.stringify({ account: 'a', model: 'm', rolloverFrom: '~zod/0va' }) });
-    await sleep(150);
+    const notes = (key: string) => h.evs().filter((e: any) => e.type === 'output' && e.sid.key === key)
+      .map((e: any) => JSON.parse(e.content).note).filter(Boolean);
+    await until(() => started.length === 2 && notes('0vb').some((n: string) => /carrying on from an earlier session/.test(n)));
     assert.equal(started.length, 2);
     assert.equal(started[0].sent[0], SUMMARY_PROMPT);
     assert.equal(started[0].killed, true);
@@ -95,8 +101,6 @@ test('a rollover ends the old session and starts the new one with its summary', 
     assert.equal(started[1].opts.rolloverFrom, undefined);
     assert.equal(started[1].opts.model, 'm');
     assert.equal(started[1].cwd, '/w/p');
-    const notes = (key: string) => h.evs().filter((e: any) => e.type === 'output' && e.sid.key === key)
-      .map((e: any) => JSON.parse(e.content).note).filter(Boolean);
     assert.deepEqual(notes('0va'), ['writing a handoff summary for a fresh session', 'continued in a fresh session; this one is closed']);
     assert.ok(notes('0vb').some((n: string) => /carrying on from an earlier session/.test(n)));
     // only the new one is kept for a resume, and without the rollover key
@@ -112,14 +116,14 @@ test('a rollover that cannot be made fails the new session and leaves the old on
   const h = await up(d);
   try {
     h.ship.sendReq('r1', { action: 'start', sid: A, agentId: 'claude-code', cwd: '/w/p', opts: '{}' });
-    await sleep(80);
+    await until(() => h.evs().some((e: any) => e.type === 'output' && e.sid?.key === '0va' && e.content.includes('cs-1')));
     h.ship.sendReq('r2', { action: 'start', sid: B, agentId: 'claude-code', cwd: '/w/p', opts: JSON.stringify({ rolloverFrom: '~zod/0va' }) });
     h.ship.sendReq('r3', { action: 'start', sid: { controller: '~zod', key: '0vc' }, agentId: 'claude-code', cwd: '/w/p', opts: JSON.stringify({ rolloverFrom: '~zod/0vnone' }) });
     h.ship.sendReq('r4', { action: 'start', sid: { controller: '~nec', key: '0vd' }, agentId: 'claude-code', cwd: '/w/p', opts: JSON.stringify({ rolloverFrom: '~zod/0va' }) });
-    await sleep(150);
+    const failed = (key: string) => h.evs().filter((e: any) => e.type === 'status' && e.sid.key === key).at(-1);
+    await until(() => failed('0vb')?.status === 'failed' && failed('0vc')?.status === 'failed' && failed('0vd')?.status === 'failed');
     assert.equal(started.length, 1);
     assert.equal(started[0].killed, false);
-    const failed = (key: string) => h.evs().filter((e: any) => e.type === 'status' && e.sid.key === key).at(-1);
     assert.match(failed('0vb').detail, /wrote no summary/);
     assert.match(failed('0vc').detail, /no live session/);
     assert.match(failed('0vd').detail, /another controller/);
@@ -135,9 +139,9 @@ test('"/stop-task <id>" stops that task and opens no turn', async () => {
   const h = await up(d);
   try {
     h.ship.sendReq('r1', { action: 'start', sid: A, agentId: 'claude-code', cwd: '/w/p', opts: '{}' });
-    await sleep(80);
+    await until(() => started.length === 1);
     h.ship.sendReq('r2', { action: 'send', sid: A, text: '/stop-task task-9', images: [], inject: true });
-    await sleep(60);
+    await until(() => started[0].stopped.length === 1);
     assert.deepEqual(started[0].stopped, ['task-9']);
     assert.deepEqual(started[0].sent, []);
   } finally { await h.harness.stop(); await h.ship.close(); }
@@ -162,10 +166,10 @@ test('a rollover\'s summary is kept until the first message has carried it, and 
   } as any;
   const h = await up(d);
   h.ship.sendReq('r1', { action: 'start', sid: A, agentId: 'claude-code', cwd: '/w/p', opts: '{}' });
-  await sleep(80);
+  await until(() => h.evs().some((e: any) => e.type === 'output' && e.sid?.key === '0va' && e.content.includes('cs-old')));
   h.ship.sendReq('r2', { action: 'start', sid: B, agentId: 'claude-code', cwd: '/w/p', opts: JSON.stringify({ model: 'm', rolloverFrom: '~zod/0va' }) });
-  await sleep(150);
   const kept = () => JSON.parse(readFileSync(h.file, 'utf8')).sessions;
+  await until(() => started.length === 2 && kept().length === 1 && kept()[0].sid.key === '0vb' && typeof kept()[0].opts.carried === 'string');
   assert.deepEqual(kept().map((k: any) => k.sid.key), ['0vb']);
   assert.match(kept()[0].opts.carried, /THE SUMMARY/);
   assert.equal(kept()[0].claudeSession, undefined);
@@ -176,7 +180,7 @@ test('a rollover\'s summary is kept until the first message has carried it, and 
   const ship2 = new FakeShip(); await ship2.listen();
   const again = new Harness(ship2.sockPath, [d], { reconnectMs: 50, stateFile: h.file } as any);
   await again.start();
-  await sleep(250);
+  await until(() => started.length === 3);
   try {
     const back = started.at(-1);
     assert.equal(back.sid.key, '0vb');
@@ -187,10 +191,10 @@ test('a rollover\'s summary is kept until the first message has carried it, and 
     // its first message takes the summary along, but it stays kept until
     // the conversation that message went into is on record
     ship2.sendReq('r3', { action: 'send', sid: B, text: 'hello', images: [] });
-    await sleep(80);
+    await until(() => back.sent.length === 1);
     assert.match(kept()[0].opts.carried, /THE SUMMARY/);
     back.events.emit('output', { content: JSON.stringify({ claudeSession: 'cs-new' }) });
-    await sleep(80);
+    await until(() => kept()[0].claudeSession === 'cs-new');
     assert.equal(kept()[0].opts.carried, undefined);
     assert.equal(kept()[0].claudeSession, 'cs-new');
   } finally { await again.stop(); await ship2.close(); }

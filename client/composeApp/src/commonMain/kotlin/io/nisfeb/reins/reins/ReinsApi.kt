@@ -567,11 +567,6 @@ class ReinsApi(
         pokeAcked("reins", "reins-task-do", taskSetReady(id, ready))
     }
 
-    /** Poke `reins-task-do`: update a card's priority (protocol 23). */
-    override suspend fun setTaskPriority(id: String, priority: Long) {
-        pokeAcked("reins", "reins-task-do", taskSetPriority(id, priority))
-    }
-
     /** Poke `reins-task-do`: set a task's status (`open`/`parked`/`done`/`cancelled`). */
     override suspend fun setTaskStatus(id: String, status: String) {
         pokeAcked("reins", "reins-task-do", taskSetStatus(id, status))

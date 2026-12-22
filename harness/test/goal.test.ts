@@ -153,11 +153,11 @@ test('the harness runs /goal on a session with a judge', async () => {
   } as any);
   await harness.start();
   try {
-    await sleep(150);
+    await until(() => ship.received.some((m: any) => m.event?.type === 'hello'), 3000);
     const outs = (key: string) => ship.received.filter((m: any) => m.event?.type === 'output' && m.event.sid?.key === key).map((m: any) => m.event.content as string);
     const sid = { controller: '~zod', key: '0v1' };
     ship.sendReq('a', { action: 'start', sid, agentId: 'echo', cwd: '/tmp', opts: '{}' });
-    await sleep(80);
+    await until(() => ship.received.some((m: any) => m.event?.type === 'status' && m.event.sid?.key === '0v1' && m.event.status === 'running'), 3000);
     ship.sendReq('b', { action: 'send', sid, text: '/goal turns=3 say hi' });
     await until(() => outs('0v1').some(c => c.includes('goal done after 1 turn: echoed')), 3000);
     assert.ok(outs('0v1').some(c => c.includes('[reins goal] say hi')), outs('0v1').join('\n'));

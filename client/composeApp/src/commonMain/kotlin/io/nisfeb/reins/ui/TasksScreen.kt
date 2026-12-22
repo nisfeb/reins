@@ -91,6 +91,7 @@ import io.nisfeb.reins.reins.isDraft
 import io.nisfeb.reins.reins.isHidden
 import io.nisfeb.reins.reins.isLive
 import io.nisfeb.reins.reins.isRemovedFromSheet
+import io.nisfeb.reins.reins.isSyncingId
 import io.nisfeb.reins.reins.isTaskHiddenOrArchived
 import io.nisfeb.reins.reins.latticeSheetUrl
 import io.nisfeb.reins.reins.modeLabel
@@ -1064,6 +1065,7 @@ private fun TaskCard(
     val draft = task.isDraft()
     val specEdited = task.hasUnackedSpecEdit()
     val removedFromSheet = task.isRemovedFromSheet()
+    val syncingId = task.isSyncingId()
     val colors = MaterialTheme.colorScheme
     Column(
         modifier = Modifier.fillMaxWidth().clip(Radii.md)
@@ -1088,8 +1090,8 @@ private fun TaskCard(
             StatusDot(if (task.status == "cancelled") StatusTone.Done else columnTone(card.column))
         }
 
-        // Card badges: sheet workstream, Draft, Spec edited (clickable), Removed from sheet, Hidden
-        val hasBadges = !sheetLabel.isNullOrBlank() || draft || specEdited || removedFromSheet || task.isHidden()
+        // Card badges: sheet workstream, Draft, Syncing ID, Spec edited (clickable), Removed from sheet, Hidden
+        val hasBadges = !sheetLabel.isNullOrBlank() || draft || syncingId || specEdited || removedFromSheet || task.isHidden()
         if (hasBadges) {
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -1109,6 +1111,9 @@ private fun TaskCard(
                 }
                 if (draft && card.column == BoardColumn.Parked) {
                     TonePill("Draft", StatusTone.Quiet, modifier = Modifier.testTag("draft-pill:${task.id}"))
+                }
+                if (syncingId) {
+                    TonePill("Syncing ID…", StatusTone.Quiet, modifier = Modifier.testTag("syncing-id:${task.id}"))
                 }
                 if (specEdited) {
                     Text(

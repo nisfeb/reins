@@ -40,6 +40,8 @@ data class TaskMeta(
     val specEditAcked: Boolean = false,
     val removedFromSheet: Boolean = false,
     val hidden: Boolean = false,
+    val idConfirmed: Boolean = true,
+    val ownerParked: Boolean = false,
     val opts: String = "",
     val queuedAt: Long? = null,
     val note: String = "",
@@ -93,12 +95,37 @@ data class SheetsResponse(
     val sheets: List<WorkstreamSheet> = emptyList(),
 )
 
-/** Slug derived from a sheet [name] for `boards/<slug>` preview. */
+/**
+ * Slug derived from a sheet [name] for `boards/<slug>` preview. Matches
+ * `++sheet-slug` in `desk/lib/reins.hoon` byte-for-byte: ASCII `a-z0-9` kept
+ * (uppercase folded to lowercase), `' '`, `'-'`, `'_'`, `'.'`, `'/'` mapped to
+ * `'-'` with consecutive dashes collapsed, other characters dropped, leading and
+ * trailing `'-'` trimmed, truncated to 48 bytes with trailing `'-'` trimmed
+ * again, falling back to `"sheet"` if empty.
+ */
 fun sheetSlug(name: String): String {
-    val slug = name.trim().lowercase()
-        .replace(Regex("[^a-z0-9]+"), "-")
-        .trim('-')
-    return slug.ifEmpty { "sheet" }
+    val out = StringBuilder()
+    var dash = false
+    for (c in name) {
+        when {
+            c in 'a'..'z' || c in '0'..'9' -> {
+                out.append(c)
+                dash = false
+            }
+            c in 'A'..'Z' -> {
+                out.append(c + 32)
+                dash = false
+            }
+            c == ' ' || c == '-' || c == '_' || c == '.' || c == '/' -> {
+                if (!dash) {
+                    out.append('-')
+                    dash = true
+                }
+            }
+        }
+    }
+    val trimmed = out.toString().trim('-').take(48).trimEnd('-')
+    return trimmed.ifEmpty { "sheet" }
 }
 
 /** Live Lattice page path preview (`boards/<slug>`) for a sheet [name]. */
@@ -124,6 +151,10 @@ fun Task.isRemovedFromSheet(): Boolean = meta?.removedFromSheet == true
 
 /** Whether [task] is hidden by default (archived sheet or deleted unstarted row). */
 fun Task.isHidden(): Boolean = meta?.hidden == true
+
+/** Whether [task] is a newly ingested sheet card waiting for its ID write-back to confirm. */
+fun Task.isSyncingId(): Boolean =
+    meta?.source == TaskSource.Sheet && meta.idConfirmed == false
 
 /** Display headline for [task]: explicit title if set, otherwise its item/spec. */
 fun Task.displayHeadline(): String =
@@ -174,6 +205,8 @@ fun parseTaskMeta(el: JsonElement?): TaskMeta? {
         specEditAcked = o["specEditAcked"].asBool() == true,
         removedFromSheet = o["removedFromSheet"].asBool() == true,
         hidden = o["hidden"].asBool() == true,
+        idConfirmed = o["idConfirmed"].asBool() ?: true,
+        ownerParked = o["ownerParked"].asBool() == true,
         opts = o["opts"].asStr().orEmpty(),
         queuedAt = parseTimestamp(o["queuedAt"]),
         note = o["note"].asStr().orEmpty(),

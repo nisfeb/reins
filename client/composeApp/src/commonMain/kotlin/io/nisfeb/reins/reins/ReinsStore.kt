@@ -146,7 +146,6 @@ interface SessionFeed {
         opts: String = "",
     ) {}
     suspend fun setTaskReady(id: String, ready: Boolean) {}
-    suspend fun setTaskPriority(id: String, priority: Long) {}
     suspend fun setTaskStatus(id: String, status: String) {}
     suspend fun deleteTask(id: String) {}
     suspend fun promptNow(id: String) {}
@@ -2394,14 +2393,6 @@ class ReinsStore(
             feed.setTaskReady(id, ready)
             runCatching { feed.tasks() }.onSuccess { ts -> _tasks.value = ts.associateBy { it.id } }
             runCatching { feed.sheets() }.onSuccess { if (it != null) _sheets.value = it }
-        }
-    }
-
-    /** Change a card's ordering priority (protocol 23). */
-    fun setTaskPriority(id: String, priority: Long) {
-        launchPoke("task priority") {
-            feed.setTaskPriority(id, priority)
-            runCatching { feed.tasks() }.onSuccess { ts -> _tasks.value = ts.associateBy { it.id } }
         }
     }
 

@@ -139,6 +139,8 @@ class SheetsWireTest {
               "specEditAcked": false,
               "removedFromSheet": true,
               "hidden": false,
+              "idConfirmed": false,
+              "ownerParked": true,
               "opts": "{\"worktree\":true}",
               "queuedAt": 1790000100,
               "note": "Spec edited in sheet after work started"
@@ -178,9 +180,16 @@ class SheetsWireTest {
         assertFalse(meta.specEditAcked)
         assertTrue(meta.removedFromSheet)
         assertFalse(meta.hidden)
+        assertFalse(meta.idConfirmed)
+        assertTrue(meta.ownerParked)
         assertEquals("""{"worktree":true}""", meta.opts)
         assertEquals(1790000100L, meta.queuedAt)
         assertEquals("Spec edited in sheet after work started", meta.note)
+
+        // Omitted optional fields default to idConfirmed = true, ownerParked = false
+        val minimalMeta = assertNotNull(parseTaskMeta(Json.parseToJsonElement("""{"source":"sheet"}""")))
+        assertTrue(minimalMeta.idConfirmed)
+        assertFalse(minimalMeta.ownerParked)
 
         val fact = parseTaskUpdate(Json.parseToJsonElement("""{"type":"meta","id":"0v4.cr3v0","meta":$metaJson}"""))
         assertTrue(fact is TaskUpdate.Meta)
@@ -244,7 +253,18 @@ class SheetsWireTest {
     @Test
     fun slugPreviewAndLatticeUrls() {
         assertEquals("mobile-redesign", sheetSlug("  Mobile Redesign!! "))
+        assertEquals("ab", sheetSlug("a!b"))
+        assertEquals("a-b", sheetSlug("a ! b"))
+        assertEquals("a-b-c-d-e-f", sheetSlug("a_b.c/d-e f"))
+        assertEquals("a-b", sheetSlug("--a___b///--"))
+        assertEquals("hello-world-2026", sheetSlug("Hello, World! (2026?)"))
+        assertEquals("ab", sheetSlug("aé!@#b"))
+        assertEquals("sheet", sheetSlug("!!! ---"))
+        assertEquals("a".repeat(48), sheetSlug("a".repeat(60)))
+        assertEquals("a".repeat(47), sheetSlug("a".repeat(47) + "-bbb"))
+        assertEquals("a".repeat(48), sheetSlug("---" + "a".repeat(50)))
         assertEquals("boards/mobile-redesign", sheetPagePreview("Mobile Redesign"))
+        assertEquals("boards/ab", sheetPagePreview("a!b"))
         assertEquals("boards/sheet", sheetPagePreview("   "))
         assertEquals(
             "https://ship.example.com/apps/lattice/app?name=boards%2Fmobile-redesign",

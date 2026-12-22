@@ -673,7 +673,7 @@ test('opts.worktree === true fails closed on worktree failure for claude-code an
     const fail = events(h.ship).find(e => e.type === 'status' && e.status === 'failed');
     assert.match(fail.detail, /reins: failed to create isolated worktree for parallel task: .*in the way/);
     assert.equal(started.length, 0, `${agent} must never start in shared checkout on failure`);
-    assert.deepEqual(JSON.parse(readFileSync(h.stateFile, 'utf8')).sessions, []);
+    assert.equal(existsSync(h.stateFile), false, `${agent} must not persist a kept session when placement fails`);
     await h.down();
   }
 
@@ -748,13 +748,58 @@ test('opts.worktree omitted or false preserves soft-fallback for claude-code and
       opts: JSON.stringify({ task: TASK }) });
     h.ship.sendReq('r2', { action: 'start', sid: { controller: '~zod', key: '0vb' }, agentId: agent, cwd: r.main,
       opts: JSON.stringify({ task: TASK, worktree: false }) });
-    h.ship.sendReq('r3', { action: 'start', sid: { controller: '~zod', key: '0vc' }, agentId: agent, cwd: r.main,
-      opts: JSON.stringify({ worktree: true }) }); // no task id
-    await until(() => a.started.length === 3);
-    assert.deepEqual(a.started.map(s => s.cwd), [r.main, r.main, r.main]);
+    await until(() => a.started.length === 2);
+    assert.deepEqual(a.started.map(s => s.cwd), [r.main, r.main]);
     assert.equal(existsSync(r.tree), false);
     await h.down();
   }
+});
+
+test('opts.worktree === true fails closed when opts.task is missing or invalid', async () => {
+  for (const agent of ['claude-code', 'antigravity', 'hermes'] as const) {
+    for (const badTask of [undefined, '', 'not-a-task', '../escape']) {
+      const r = rig();
+      const { d, started } = agent === 'claude-code' ? claudeLike() : acpLike(agent);
+      const h = await up([d], r);
+      const opts = badTask === undefined ? { worktree: true } : { task: badTask, worktree: true };
+      h.ship.sendReq('r1', { action: 'start', sid, agentId: agent, cwd: r.main, opts: JSON.stringify(opts) });
+      await until(() => events(h.ship).some(e => e.type === 'status' && e.status === 'failed'));
+      const fail = events(h.ship).find(e => e.type === 'status' && e.status === 'failed');
+      assert.match(fail.detail, /reins: failed to create isolated worktree for parallel task: invalid or missing task id/);
+      assert.equal(started.length, 0, `${agent} (${String(badTask)}) must not start in main checkout`);
+      assert.equal(existsSync(h.stateFile), false, 'no kept session written before placement');
+      await h.down();
+    }
+  }
+});
+
+test('kept session does not record main-checkout cwd while async worktree placement is pending', async () => {
+  const r = rig();
+  let release: () => void = () => {};
+  const gate = new Promise<void>(res => { release = res; });
+  let blocked = false;
+  const gatedRun: Run = async (c, a, o) => {
+    if (!blocked && a.includes('rev-parse')) {
+      blocked = true;
+      await gate;
+    }
+    return runFile(c, a, o);
+  };
+  const { d, started } = claudeLike();
+  const h = await up([d], r, { taskTrees: { file: r.file, cwds: nobody, run: gatedRun } });
+  h.ship.sendReq('r1', { action: 'start', sid, agentId: 'claude-code', cwd: r.main,
+    opts: JSON.stringify({ task: TASK, worktree: true, resume: 'cs-prev' }) });
+  await until(() => blocked);
+  // While placement is still in flight, main checkout must not be recorded in kept sessions
+  assert.equal(existsSync(h.stateFile), false);
+  release();
+  await until(() => started.length === 1);
+  assert.equal(started[0].cwd, r.tree);
+  await until(() => existsSync(h.stateFile) && JSON.parse(readFileSync(h.stateFile, 'utf8')).sessions[0]?.cwd === r.tree);
+  const kept = JSON.parse(readFileSync(h.stateFile, 'utf8')).sessions[0];
+  assert.equal(kept.cwd, r.tree);
+  assert.equal(kept.claudeSession, 'cs-prev');
+  await h.down();
 });
 
 test('resumed ACP sessions return to their task worktree across restart and conversation resume', async () => {

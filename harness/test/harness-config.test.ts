@@ -79,6 +79,11 @@ test('shell: on needs a confirm and a canonical controller list in the same writ
   assert.equal(err({ action: 'set', shell: false }, ON), '');
 });
 
+const until = async (ok: () => boolean, ms = 5000) => {
+  const end = Date.now() + ms;
+  while (!ok()) { if (Date.now() > end) throw new Error('timed out'); await sleep(10); }
+};
+
 // a harness on a temp config, as the ship would drive it
 async function rig(opts: { cfg?: object; drivers?: any[]; caps?: CapTracker } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'reins-hcfg-'));
@@ -90,13 +95,19 @@ async function rig(opts: { cfg?: object; drivers?: any[]; caps?: CapTracker } = 
   const harness = new Harness(ship.sockPath, [new EchoDriver(), ...(opts.drivers ?? [])],
     { reconnectMs: 50, cfg: loadConfig(cfgPath, () => {}), cfgPath, stateFile, caps: opts.caps });
   await harness.start();
-  await sleep(150);
-  let n = 0;
   const evs = () => ship.received.filter((m: any) => 'event' in m).map((m: any) => m.event);
+  await until(() => evs().some((e: any) => e.type === 'hello'));
+  let n = 0;
   const run = async (o: object, owner = true) => {
     const sid = { controller: '~zod', key: `0v${++n}` };
     ship.sendReq(`r${n}`, { action: 'start', sid, agentId: HARNESS_CONFIG_AGENT, cwd: '', opts: JSON.stringify(o), ...(owner ? { owner: true } : {}) });
-    await sleep(120);
+    await until(() => {
+      const mine = evs().filter((e: any) => e.sid?.key === sid.key);
+      const st = mine.filter((e: any) => e.type === 'status').at(-1);
+      if (!st || (st.status !== 'done' && st.status !== 'failed')) return false;
+      if (st.status === 'failed') return true;
+      return mine.filter((e: any) => e.type === 'output').some((e: any) => JSON.parse(e.content).harnessConfig);
+    });
     const mine = evs().filter((e: any) => e.sid?.key === sid.key);
     const out = mine.filter((e: any) => e.type === 'output').map((e: any) => JSON.parse(e.content)).find((c: any) => c.harnessConfig);
     return { out, status: mine.filter((e: any) => e.type === 'status').at(-1) };
@@ -147,7 +158,7 @@ test('set writes the file, keeps other keys, and applies caps and backups live',
     assert.equal(f.hermes.openrouterKey, 'sk-or-SECRET');
     assert.deepEqual(f.backups, B);
     assert.deepEqual(caps.caps, { perDayUsd: 5, warnPct: 70 });
-    await sleep(50);
+    await until(() => r.evs().some((e: any) => e.type === 'inventory' && e.agents.some((a: any) => a.id === 'backups')));
     const inv = r.evs().filter((e: any) => e.type === 'inventory').at(-1);
     assert.ok(inv.agents.some((a: any) => a.id === 'backups'), 'backups offered at once');
     // removing them
@@ -195,7 +206,7 @@ test('shell on without a shell driver needs a restart; off applies live and refu
     assert.deepEqual(off.out.restart, []);
     const sid = { controller: '~zod', key: '0v99' };
     s.ship.sendReq('rs', { action: 'start', sid, agentId: 'shell', cwd: tmpdir(), opts: '{"shell":true}', protocol: 99 });
-    await sleep(100);
+    await until(() => s.evs().some((e: any) => e.type === 'status' && e.sid?.key === '0v99' && e.status === 'failed'));
     const st = s.evs().filter((e: any) => e.type === 'status' && e.sid.key === '0v99').at(-1);
     assert.equal(st.status, 'failed');
     assert.match(st.detail, /turned off/);
