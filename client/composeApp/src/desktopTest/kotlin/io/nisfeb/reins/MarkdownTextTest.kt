@@ -37,6 +37,19 @@ class MarkdownTextTest {
     }
 
     @Test
+    fun highlightCodeSurvivesLongQuotedRunsOnASmallStack() {
+        // Quotes far apart, or a string packed with escapes, used to recurse
+        // once per character in java.util.regex and throw StackOverflowError
+        // on the UI thread, which crashed the app while drawing the message.
+        val src = "it's" + " word".repeat(20_000) + " don't \"" + "\\n".repeat(20_000) + "\""
+        var out: String? = null
+        val t = Thread(null, { out = highlightCode(src, Color.Green, Color.Gray, Color.Cyan).text }, "small-stack", 512L * 1024)
+        t.start()
+        t.join()
+        assertEquals(src, out)
+    }
+
+    @Test
     fun headingsBulletsAndOrderedItemsKeepTheirNumbers() {
         val src = "## Title\n- a\n* b\n3. c\n7) d"
         assertEquals(
