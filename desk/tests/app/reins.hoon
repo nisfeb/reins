@@ -10879,4 +10879,246 @@
   ;<  sav6=vase  bind:m  get-save
   ;<  ~  bind:m  (ex-equal !>('/srv/proj-a') !>(cwd:(~(got by tasks:(saved sav6)) id.tr)))
   (ex-equal !>('no active machine has project no-such-proj') !>(note:(~(got by task-meta:(saved sav6)) id.tu)))
+::  23. N1: deleted card + row shift never overwrites neighbor's ID in patch-sheet
+++  test-n1-deleted-card-row-shift-never-overwrites-neighbor-id
+  =/  defs=sheet-defaults:sur  [`'proj-a' ~ %claude-code 'sonnet' 'auto' ~]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(sheet-test-state))
+  ;<  *  bind:m  (do-poke %reins-sheet !>(`sheet-do:sur`[%create 'ShiftN1' 2 defs]))
+  ;<  sav1=vase  bind:m  get-save
+  =/  sid=sheet-id:sur  id:(head ~(val by sheets:(saved sav1)))
+  ;<  *  bind:m  (bridge-poke (created-bridge-j sid 'boards/shiftn1' 0))
+  =/  rs1=(list json)
+    :~  (mk-row-j 2 '' '' '' 'proj-a' 'Victim' 'Delete me' '' '')
+        (mk-row-j 3 '' '' '' 'proj-a' 'Neighbor' 'Keep me' '' '')
+    ==
+  ;<  *  bind:m  (bridge-poke (rows-bridge-j 'rows' sid 1 rs1))
+  ;<  *  bind:m  (bridge-poke (patched-bridge-j sid 2))
+  ;<  sav2=vase  bind:m  get-save
+  =/  st2  (saved sav2)
+  =/  tv=task:sur  (head (skim ~(val by tasks.st2) |=(t=task:sur =(item.t 'Delete me'))))
+  =/  tn=task:sur  (head (skim ~(val by tasks.st2) |=(t=task:sur =(item.t 'Keep me'))))
+  =/  kv=@t  short-id:(~(got by task-meta.st2) id.tv)
+  =/  kn=@t  short-id:(~(got by task-meta.st2) id.tn)
+  ::  owner deletes Victim (was row 2)
+  ;<  *  bind:m  (do-poke %reins-task-do !>(`task-do:sur`[%delete id.tv]))
+  ::  collaborator reorders rows: Neighbor moves UP to row 2, deleted Victim moves to row 3
+  =/  rs2=(list json)
+    :~  (mk-row-j 2 kn '' '' 'proj-a' 'Neighbor' 'Keep me' '' '')
+        (mk-row-j 3 kv 'yes' '' 'proj-a' 'Victim' 'Delete me' '' '')
+    ==
+  ;<  *  bind:m  (bridge-poke (rows-bridge-j 'rows' sid 3 rs2))
+  ;<  sav3=vase  bind:m  get-save
+  ::  deleted card tracked its shifted row-order cleanly to 3
+  ;<  ~  bind:m  (ex-equal !>(3) !>(row-order:(~(got by task-meta:(saved sav3)) id.tv)))
+  ::  patch wake emits ONLY ONE patch row (row 2 with Neighbor's kn); hidden Victim is excluded!
+  ;<  cp=(list card)  bind:m  (do-arvo /sheet-patch [%behn %wake ~])
+  =/  pfs  (sheets-facts cp)
+  ;<  ~  bind:m  (ex-equal !>(1) !>((lent pfs)))
+  ?>  ?=(^ pfs)
+  =/  ps  (~(got by i.pfs) 'patches')
+  ?>  ?=([%a *] ps)
+  ;<  ~  bind:m  (ex-equal !>(1) !>((lent p.ps)))
+  ?>  ?=(^ p.ps)
+  ?>  ?=([%o *] i.p.ps)
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``(numb:enjs:format 2)) !>((~(get by p.i.p.ps) 'row')))
+  =/  cells  (~(got by p.i.p.ps) 'cells')
+  ?>  ?=([%o *] cells)
+  (ex-equal !>(`(unit json)``s+kn) !>((~(get by p.cells) 'ID')))
+::  24. M7 remainder: %set-task-host away parks unstarted open sheet cards and skips hidden cards in move-tasks
+++  test-m7-host-change-parks-unstarted-and-skips-hidden-moves
+  =/  defs=sheet-defaults:sur  [`'proj-a' ~ %claude-code 'sonnet' 'auto' ~]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(sheet-test-state))
+  ::  add one manual non-hidden card + one sheet with an unconfirmed Ready (%open) card
+  ;<  *  bind:m
+    (do-poke %reins-task-do !>(`task-do:sur`[%add-card 'proj-a' 'Manual' 'Keep moving' [~zod %claude-code 'sonnet'] '/srv/proj-a' '{}' %.n]))
+  ;<  *  bind:m  (do-poke %reins-sheet !>(`sheet-do:sur`[%create 'LeaveHost' 1 defs]))
+  ;<  sav1=vase  bind:m  get-save
+  =/  sid=sheet-id:sur  id:(head ~(val by sheets:(saved sav1)))
+  ;<  *  bind:m  (bridge-poke (created-bridge-j sid 'boards/leavehost' 0))
+  ::  blank-ID Ready=yes row -> unstarted %open sheet card (id-confirmed=%.n)
+  ;<  *  bind:m
+    (bridge-poke (rows-bridge-j 'rows' sid 1 ~[(mk-row-j 2 '' 'yes' '' 'proj-a' 'SheetOpen' 'Do not revive' '' '')]))
+  ;<  sav2=vase  bind:m  get-save
+  =/  st2  (saved sav2)
+  =/  tm-man=task:sur  (head (skim ~(val by tasks.st2) |=(t=task:sur =(item.t 'Keep moving'))))
+  =/  tm-sh=task:sur   (head (skim ~(val by tasks.st2) |=(t=task:sur =(item.t 'Do not revive'))))
+  ;<  ~  bind:m  (ex-equal !>(`task-status:sur`%open) !>(status.tm-sh))
+  ::  First test clearing task-host to ~: sheet archived, unstarted %open sheet card parked+draft+hidden!
+  ;<  *  bind:m  (do-poke %reins-admin !>(`admin:sur`[%set-task-host ~]))
+  ;<  sav3=vase  bind:m  get-save
+  =/  st3  (saved sav3)
+  =/  sh-t3  (~(got by tasks.st3) id.tm-sh)
+  =/  sh-m3  (~(got by task-meta.st3) id.tm-sh)
+  ;<  ~  bind:m  (ex-equal !>(`task-status:sur`%parked) !>(status.sh-t3))
+  ;<  ~  bind:m  (ex-equal !>([& | &]) !>([draft.sh-m3 ready.sh-m3 hidden.sh-m3]))
+  ::  Now move task-host to ~nec: hidden sheet card is skipped, ONLY manual card enters moves!
+  ;<  *  bind:m  (do-poke %reins-admin !>(`admin:sur`[%set-task-host `~nec]))
+  ;<  sav4=vase  bind:m  get-save
+  =/  st4  (saved sav4)
+  ;<  ~  bind:m  (ex-equal !>(1) !>(~(wyt by moves.st4)))
+  ;<  ~  bind:m  (ex-equal !>(&) !>((~(has by moves.st4) id.tm-man)))
+  (ex-equal !>(|) !>((~(has by moves.st4) id.tm-sh)))
+::  25. N2: deleting an unconfirmed sheet card sticks across syncs even before ID lands
+++  test-n2-delete-unconfirmed-card-absorbed-on-next-sync
+  =/  defs=sheet-defaults:sur  [`'proj-a' ~ %claude-code 'sonnet' 'auto' ~]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(sheet-test-state))
+  ;<  *  bind:m  (do-poke %reins-sheet !>(`sheet-do:sur`[%create 'DelUnconf' 2 defs]))
+  ;<  sav1=vase  bind:m  get-save
+  =/  sid=sheet-id:sur  id:(head ~(val by sheets:(saved sav1)))
+  ;<  *  bind:m  (bridge-poke (created-bridge-j sid 'boards/delunconf' 0))
+  ::  two blank-ID rows arrive; neither is confirmed yet
+  =/  rs1=(list json)
+    :~  (mk-row-j 2 '' 'yes' '' 'proj-a' 'DropMe' 'Never run' '' '')
+        (mk-row-j 3 '' '' '' 'proj-a' 'KeepMe' 'Stay draft' '' '')
+    ==
+  ;<  *  bind:m  (bridge-poke (rows-bridge-j 'rows' sid 1 rs1))
+  ;<  sav2=vase  bind:m  get-save
+  =/  st2  (saved sav2)
+  =/  td=task:sur  (head (skim ~(val by tasks.st2) |=(t=task:sur =(item.t 'Never run'))))
+  =/  tk=task:sur  (head (skim ~(val by tasks.st2) |=(t=task:sur =(item.t 'Stay draft'))))
+  =/  kd=@t  short-id:(~(got by task-meta.st2) id.td)
+  =/  kk=@t  short-id:(~(got by task-meta.st2) id.tk)
+  ;<  ~  bind:m  (ex-equal !>(|) !>(id-confirmed:(~(got by task-meta.st2) id.td)))
+  ::  owner deletes DropMe BEFORE %patched arrives
+  ;<  *  bind:m  (do-poke %reins-task-do !>(`task-do:sur`[%delete id.td]))
+  ::  %patched arrives for KeepMe -> confirms KeepMe, leaves hidden DropMe unconfirmed
+  ;<  cp=(list card)  bind:m  (bridge-poke (patched-bridge-j sid 2))
+  ;<  ~  bind:m  (ex-equal !>(|) !>((spits-act cp 'start')))
+  ;<  sav3=vase  bind:m  get-save
+  =/  st3  (saved sav3)
+  ;<  ~  bind:m  (ex-equal !>(&) !>(id-confirmed:(~(got by task-meta.st3) id.tk)))
+  ;<  ~  bind:m  (ex-equal !>(|) !>(id-confirmed:(~(got by task-meta.st3) id.td)))
+  ;<  ~  bind:m  (ex-equal !>(&) !>((~(has in deleted-ids:(~(got by sheets.st3) sid)) kd)))
+  ::  next sync still carries DropMe with BLANK ID and Ready=yes (shifted to row 3) -> absorbed!
+  =/  rs2=(list json)
+    :~  (mk-row-j 2 kk '' '' 'proj-a' 'KeepMe' 'Stay draft' '' '')
+        (mk-row-j 3 '' 'yes' '' 'proj-a' 'DropMe' 'Never run' '' '')
+    ==
+  ;<  cr=(list card)  bind:m  (bridge-poke (rows-bridge-j 'rows' sid 3 rs2))
+  ;<  ~  bind:m  (ex-equal !>(|) !>((spits-act cr 'start')))
+  ;<  sav4=vase  bind:m  get-save
+  =/  st4  (saved sav4)
+  ;<  ~  bind:m  (ex-equal !>(2) !>(~(wyt by tasks.st4)))
+  ;<  ~  bind:m  (ex-equal !>(`task-status:sur`%cancelled) !>(status:(~(got by tasks.st4) id.td)))
+  (ex-equal !>(&) !>(hidden:(~(got by task-meta.st4) id.td)))
+::  26. N3: renaming a failed-create sheet recomputes page, resets to %creating, and emits create-sheet
+++  test-n3-rename-failed-create-updates-page-and-retries
+  =/  defs=sheet-defaults:sur  [`'proj-a' ~ %claude-code 'sonnet' 'auto' ~]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(sheet-test-state))
+  ;<  *  bind:m  (do-poke %reins-sheet !>(`sheet-do:sur`[%create 'Collided' 1 defs]))
+  ;<  sav1=vase  bind:m  get-save
+  =/  sid=sheet-id:sur  id:(head ~(val by sheets:(saved sav1)))
+  ;<  *  bind:m  (bridge-poke (error-bridge-j sid 'page already exists'))
+  ::  rename sheet via %update -> recomputes page to boards/fresh-board, clears error, emits create-sheet
+  ;<  cu=(list card)  bind:m  (do-poke %reins-sheet !>(`sheet-do:sur`[%update sid 'Fresh Board' 2 defs]))
+  =/  fs  (sheets-facts cu)
+  ;<  ~  bind:m  (ex-equal !>(1) !>((lent fs)))
+  ?>  ?=(^ fs)
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``s+'create-sheet') !>((~(get by i.fs) 'type')))
+  ;<  ~  bind:m  (ex-equal !>(`(unit json)``s+'boards/fresh-board') !>((~(get by i.fs) 'page')))
+  ;<  sav2=vase  bind:m  get-save
+  =/  sh2  (~(got by sheets:(saved sav2)) sid)
+  ;<  ~  bind:m  (ex-equal !>(`sheet-status:sur`%creating) !>(status.sh2))
+  ;<  ~  bind:m  (ex-equal !>('boards/fresh-board') !>(page.sh2))
+  (ex-equal !>('') !>(last-error.sh2))
+::  27. Lattice R2 N5: blank ID on already-started/done card reattaches and writes back original ID
+++  test-lattice-n5-blank-id-on-started-done-card-reattaches
+  =/  defs=sheet-defaults:sur  [`'proj-a' ~ %claude-code 'sonnet' 'auto' ~]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(sheet-test-state))
+  ;<  *  bind:m  (do-poke %reins-sheet !>(`sheet-do:sur`[%create 'Reattach' 2 defs]))
+  ;<  sav1=vase  bind:m  get-save
+  =/  sid=sheet-id:sur  id:(head ~(val by sheets:(saved sav1)))
+  ;<  *  bind:m  (bridge-poke (created-bridge-j sid 'boards/reattach' 0))
+  ;<  *  bind:m
+    (bridge-poke (rows-bridge-j 'rows' sid 1 ~[(mk-row-j 2 '' 'yes' '' 'proj-a' 'Shipped' 'Build feature X' '' '')]))
+  ;<  *  bind:m  (bridge-poke (patched-bridge-j sid 2))
+  ;<  sav2=vase  bind:m  get-save
+  =/  t0=task:sur  (head ~(val by tasks:(saved sav2)))
+  =/  k0=@t        short-id:(~(got by task-meta:(saved sav2)) id.t0)
+  ::  mark card Done
+  ;<  *  bind:m  (do-poke %reins-task-do !>(`task-do:sur`[%set-status id.t0 %done]))
+  ;<  *  bind:m  (do-arvo /sheet-patch [%behn %wake ~])
+  ::  ID cell gets cleared while Ready=yes stays set -> MUST reattach, ZERO duplicate, ZERO start!
+  ;<  cr=(list card)  bind:m
+    (bridge-poke (rows-bridge-j 'rows' sid 3 ~[(mk-row-j 2 '' 'yes' 'Done' 'proj-a' 'Shipped' 'Build feature X' '' '')]))
+  ;<  ~  bind:m  (ex-equal !>(|) !>((spits-act cr 'start')))
+  ;<  sav3=vase  bind:m  get-save
+  =/  st3  (saved sav3)
+  ;<  ~  bind:m  (ex-equal !>(1) !>(~(wyt by tasks.st3)))
+  ;<  ~  bind:m  (ex-equal !>(`task-status:sur`%done) !>(status:(~(got by tasks.st3) id.t0)))
+  ;<  ~  bind:m  (ex-equal !>(&) !>((~(has in sheet-dirty.st3) sid)))
+  ::  patch wake writes original k0 back into row 2!
+  ;<  cp=(list card)  bind:m  (do-arvo /sheet-patch [%behn %wake ~])
+  =/  pfs  (sheets-facts cp)
+  ;<  ~  bind:m  (ex-equal !>(1) !>((lent pfs)))
+  ?>  ?=(^ pfs)
+  =/  ps  (~(got by i.pfs) 'patches')
+  ?>  ?=([%a *] ps)
+  ?>  ?=(^ p.ps)
+  ?>  ?=([%o *] i.p.ps)
+  =/  cells  (~(got by p.i.p.ps) 'cells')
+  ?>  ?=([%o *] cells)
+  (ex-equal !>(`(unit json)``s+k0) !>((~(get by p.cells) 'ID')))
+::  28. N6 + Nits: duplicate ID prefers frozen-spec over row-order; %created rev guard; %patched preserves C1 %error
+++  test-n6-dup-prefers-frozen-spec-and-bridge-nits
+  =/  defs=sheet-defaults:sur  [`'proj-a' ~ %claude-code 'sonnet' 'auto' ~]
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *  bind:m  (do-init %reins reins-agent)
+  ;<  *  bind:m  (do-load reins-agent `!>(sheet-test-state))
+  ;<  *  bind:m  (do-poke %reins-sheet !>(`sheet-do:sur`[%create 'SpecWin' 2 defs]))
+  ;<  sav1=vase  bind:m  get-save
+  =/  sid=sheet-id:sur  id:(head ~(val by sheets:(saved sav1)))
+  ;<  *  bind:m  (bridge-poke (created-bridge-j sid 'boards/specwin' 1))
+  ;<  *  bind:m
+    (bridge-poke (rows-bridge-j 'rows' sid 2 ~[(mk-row-j 3 '' 'yes' '' 'proj-a' 'Orig' 'Original spec' '' '')]))
+  ;<  *  bind:m  (bridge-poke (patched-bridge-j sid 3))
+  ;<  sav2=vase  bind:m  get-save
+  =/  orig=task:sur  (head ~(val by tasks:(saved sav2)))
+  =/  k0=@t          short-id:(~(got by task-meta:(saved sav2)) id.orig)
+  ;<  *  bind:m  (do-poke %reins-task-do !>(`task-do:sur`[%set-status id.orig %done]))
+  ::  N6: collaborator inserts a row above Orig (shifting Orig from row 3 -> 4)
+  ::  and pastes an EDITED copy into row 3 (which matches old row-order=3!).
+  ::  Started card MUST bind to row 4 (frozen-spec match), NOT row 3!
+  =/  dup-rs=(list json)
+    :~  (mk-row-j 3 k0 'yes' '' 'proj-a' 'Copy' 'Edited copy spec' '' '')
+        (mk-row-j 4 k0 'yes' 'Done' 'proj-a' 'Orig' 'Original spec' '' '')
+    ==
+  ;<  cdup=(list card)  bind:m  (bridge-poke (rows-bridge-j 'rows' sid 4 dup-rs))
+  ;<  ~  bind:m  (ex-equal !>(|) !>((spits-act cdup 'start')))
+  ;<  sav3=vase  bind:m  get-save
+  =/  st3  (saved sav3)
+  ;<  ~  bind:m  (ex-equal !>(2) !>(~(wyt by tasks.st3)))
+  =/  mo3  (~(got by task-meta.st3) id.orig)
+  ;<  ~  bind:m  (ex-equal !>([4 |]) !>([row-order.mo3 spec-edited.mo3]))
+  ::  Nit 1: stale replayed %created with rev=0 below current rev=4 is ignored!
+  ;<  *  bind:m  (bridge-poke (created-bridge-j sid 'boards/specwin' 0))
+  ;<  sav4=vase  bind:m  get-save
+  ;<  ~  bind:m  (ex-equal !>(4) !>(rev:(~(got by sheets:(saved sav4)) sid)))
+  ::  Nit 2: C1 empty payload sets %error; %patched does NOT clear %error back to %active!
+  ;<  *  bind:m  (bridge-poke (rows-bridge-j 'rows' sid 5 ~))
+  ;<  *  bind:m  (bridge-poke (patched-bridge-j sid 6))
+  ;<  sav5=vase  bind:m  get-save
+  =/  sh5  (~(got by sheets:(saved sav5)) sid)
+  ;<  ~  bind:m  (ex-equal !>(`sheet-status:sur`%error) !>(status.sh5))
+  ;<  ~  bind:m  (ex-equal !>('empty sheet payload; check header row') !>(last-error.sh5))
+  ::  valid non-empty %rows DOES recover %error back to %active
+  ;<  *  bind:m  (bridge-poke (rows-bridge-j 'rows' sid 7 ~[(mk-row-j 4 k0 'yes' 'Done' 'proj-a' 'Orig' 'Original spec' '' '')]))
+  ;<  sav6=vase  bind:m  get-save
+  (ex-equal !>(`sheet-status:sur`%active) !>(status:(~(got by sheets:(saved sav6)) sid)))
 --

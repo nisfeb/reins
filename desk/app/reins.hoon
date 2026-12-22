@@ -4994,11 +4994,13 @@
     ?.  rem  `state
     [gone state(tasks ~)]
   ?.  =(u.new our.bowl)
-    ::  to a remote: every held task, and every one still on its way
+    ::  to a remote: every non-hidden held task, and every one still on its way
+    ::  (M7: never move hidden archived/deleted sheet cards to a new task host)
     =/  more=(list [task-id:reins task-move:reins])
-      %+  turn  held
+      %+  murn  held
       |=  t=task:reins
-      [id.t [u.new from t(session ~) ~]]
+      ?:  hidden:(meta-of id.t t)  ~
+      `[id.t [u.new from t(session ~) ~]]
     =/  retry=(list [task-id:reins task-move:reins])
       %+  turn  all
       |=  [id=task-id:reins mv=task-move:reins]
@@ -6803,21 +6805,33 @@
     %-  ~(run by sheets)
     |=(s=sheet:reins ?:(?=(%archived status.s) s s(status %archived, archived `now.bowl)))
   =.  sheet-dirty  ~
-  =/  hidden-updates=(list [tid=task-id:reins nm=task-meta:reins])
+  =/  updates=(list [tid=task-id:reins nt=(unit task:reins) nm=task-meta:reins])
     %+  murn  ~(tap by tasks)
     |=  [tid=task-id:reins t=task:reins]
     =/  m  (meta-of tid t)
     ?.  &(?=(^ sheet.m) (~(has in live-ids) u.sheet.m))  ~
-    `[tid m(hidden %.y)]
-  =.  task-meta  (~(gas by task-meta) hidden-updates)
+    ::  M7: park unstarted open sheet cards as drafts so they can never revive
+    ?:  &(!started.m ?=(%open status.t))
+      `[tid `t(status %parked) m(hidden %.y, draft %.y, ready %.n, queued-at ~)]
+    `[tid ~ m(hidden %.y)]
+  =/  task-updates=(list [tid=task-id:reins nt=task:reins])
+    %+  murn  updates
+    |=  [tid=task-id:reins nt=(unit task:reins) *]
+    ?~(nt ~ `[tid u.nt])
+  =/  meta-updates=(list [tid=task-id:reins nm=task-meta:reins])
+    (turn updates |=([tid=task-id:reins * nm=task-meta:reins] [tid nm]))
+  =.  tasks      (~(gas by tasks) task-updates)
+  =.  task-meta  (~(gas by task-meta) meta-updates)
+  =/  tcards=(list card)
+    (turn task-updates |=([* nt=task:reins] (emit-task [%snapshot nt])))
   =/  mcards=(list card)
-    (turn hidden-updates |=([tid=task-id:reins nm=task-meta:reins] (emit-meta tid nm)))
+    (turn meta-updates |=([tid=task-id:reins nm=task-meta:reins] (emit-meta tid nm)))
   =/  unwatches=(list card)
     %-  emit-sheets-many
     (turn live |=(s=sheet:reins (en-unwatch-sheet:lib id.s page.s now.bowl)))
   =^  tc  state  arm-sheet-timer
   =^  pc  state  arm-sheet-patch
-  [:(weld unwatches mcards tc pc) state]
+  [:(weld unwatches tcards mcards tc pc) state]
 ::  +mark-sheet-dirty: queue [sid] for debounced ~s3 patch-sheet emission
 ::
 ++  mark-sheet-dirty
@@ -6881,6 +6895,7 @@
         |=  [tid=task-id:reins t=task:reins]
         =/  m  (meta-of tid t)
         ?.  ?&  =(sheet.m `sid)
+                !hidden.m
                 !removed-from-sheet.m
                 (gte row-order.m 2)
             ==
@@ -7043,8 +7058,28 @@
             |(!(known-host u.host.defaults.act) ?=(%watcher (role-of u.host.defaults.act)))
         ==
       ~|('reins: sheet host must be a known non-watcher machine' !!)
+    ::  N3: updating a sheet whose initial create failed recomputes page from
+    ::  the updated name, resets to %creating, and retries create-sheet
+    =/  retry-create=?
+      &(?=(%error status.u.cur) ?=(~ last-sync.u.cur) =(0 rev.u.cur))
+    =/  npage=@t
+      ?.  retry-create  page.u.cur
+      =/  used=(set @t)
+        %-  silt
+        %+  murn  ~(val by sheets)
+        |=(s=sheet:reins ?:(=(id.s id.act) ~ `page.s))
+      (sheet-page:lib nm used)
     =/  upd=sheet:reins
-      u.cur(name nm, concurrency concurrency.act, defaults defaults.act)
+      ?.  retry-create
+        u.cur(name nm, concurrency concurrency.act, defaults defaults.act)
+      %=  u.cur
+        name         nm
+        page         npage
+        status       %creating
+        last-error   ''
+        concurrency  concurrency.act
+        defaults     defaults.act
+      ==
     =.  sheets  (~(put by sheets) id.act upd)
     ::  Minor 4: propagate updated default project to unstarted sheet cards
     ::  whose raw sheet Project cell (row-project) is blank, before advancing
@@ -7065,6 +7100,10 @@
     =.  tasks  (~(gas by tasks) proj-updates)
     =/  pcards=(list card)
       (turn proj-updates |=([* nt=task:reins] (emit-task [%snapshot nt])))
+    ?:  retry-create
+      =^  tc  state  arm-sheet-timer
+      :_  state
+      :(weld ~[(emit-sheets (en-create-sheet:lib id.act npage nm now.bowl))] pcards tc)
     ?.  ?=(%active status.upd)  [pcards state]
     =^  ac  state  (advance-sheet id.act)
     [(weld pcards ac) state]
@@ -7186,6 +7225,8 @@
   ?:  ?=(%archived status.u.cur)  `state
   ?-    -.br
       %created
+    ::  monotonic rev: ignore stale replayed created reply below current rev
+    ?:  (lth rev.br rev.u.cur)  `state
     =/  upd=sheet:reins
       u.cur(page page.br, rev rev.br, status %active, last-sync `now.bowl, last-error '')
     =.  sheets  (~(put by sheets) id.br upd)
@@ -7199,15 +7240,18 @@
       %patched
     ::  ignore stale out-of-order patched replies below current rev
     ?:  (lth rev.br rev.u.cur)  `state
+    ::  do not let %patched clear a C1-guard %error; %error recovers via valid %rows
     =/  upd=sheet:reins
+      ?:  ?=(%error status.u.cur)
+        u.cur(rev rev.br, last-sync `now.bowl)
       u.cur(rev rev.br, status %active, last-sync `now.bowl, last-error '')
     =.  sheets  (~(put by sheets) id.br upd)
-    ::  Lattice C2: confirm newly minted blank-ID cards in this sheet and advance
+    ::  Lattice C2 / N2: confirm newly minted non-hidden blank-ID cards in this sheet and advance
     =/  confirmed=(list [tid=task-id:reins nm=task-meta:reins])
       %+  murn  ~(tap by tasks)
       |=  [tid=task-id:reins t=task:reins]
       =/  m  (meta-of tid t)
-      ?.  &(=(sheet.m `id.br) !id-confirmed.m)  ~
+      ?.  &(=(sheet.m `id.br) !id-confirmed.m !hidden.m)  ~
       `[tid m(id-confirmed %.y)]
     =.  task-meta  (~(gas by task-meta) confirmed)
     =/  mcards=(list card)
@@ -7266,9 +7310,11 @@
     ?:  &(removed-from-sheet.m !started.m !?=(%done status.t))  [bm us]
     [(~(put by bm) short-id.m tid) us]
   =.  used-shorts  (~(uni in used-shorts) deleted-ids.cur-sh)
-  ::  M6 Pass 1: group non-empty rows by trimmed non-empty ID (excluding deleted-ids)
+  ::  M6 / N6 Pass 1: group non-empty rows by trimmed non-empty ID (excluding deleted-ids)
   ::  in sheet order, choosing a single canonical winner row per known ID:
-  ::  (1) matching stored row-order, (2) matching frozen-spec, (3) first row.
+  ::  - started cards: prefer matching frozen-spec (tie-broken by row-order),
+  ::    then stored row-order, then first row
+  ::  - unstarted cards: prefer stored row-order, then frozen-spec, then first row
   ::  All non-winning rows sharing a known ID go into dup-rows.
   =/  id-groups=(map @t (list sheet-row:reins))
     %+  roll  (flop non-empty-rows)
@@ -7297,6 +7343,15 @@
       =/  ft=@t  (trim-ws:lib u.frozen-spec.m)
       (skim all-rws |=(r=sheet-row:reins =((trim-ws:lib spec.r) ft)))
     =/  win-row=@ud
+      ?:  started.m
+        =/  all-spec=(list sheet-row:reins)  by-spec
+        ?^  by-spec
+          =/  spec-ord=(list sheet-row:reins)
+            (skim all-spec |=(r=sheet-row:reins =(row.r row-order.m)))
+          ?^  spec-ord  row.i.spec-ord
+          row.i.by-spec
+        ?^  by-ord  row.i.by-ord
+        row.i.rws
       ?^  by-ord   row.i.by-ord
       ?^  by-spec  row.i.by-spec
       row.i.rws
@@ -7304,6 +7359,8 @@
       %+  murn  all-rws
       |=(r=sheet-row:reins ?:(=(row.r win-row) ~ `row.r))
     [(~(put by wm) win-row tid) (~(gas in ds) others)]
+  =/  winner-tids=(set task-id:reins)
+    (silt ~(val by winner-by-row))
   ::  helper: strip removed-from-sheet suffix on safe reappearance
   =/  clean-removed-note
     |=  n=@t
@@ -7316,36 +7373,53 @@
     ?:  &((gte lt ls) =(suf (slag (sub lt ls) t)))
       (crip (scag (sub lt ls) t))
     n
-  ::  helper: find existing unconfirmed card in this sheet by (row-order, title, item)
-  ::  or (title, item) so CAS stale races never mint duplicates (Lattice C2)
-  =/  match-unconfirmed
-    |=  $:  ts=_tasks
-            tm=_task-meta
+  ::  N5 / N2 / Lattice R2 N5: build O(n) [title trimmed-spec] indices once:
+  ::  - unconf-idx: unconfirmed sheet cards (!id-confirmed, !removed-from-sheet),
+  ::    including hidden deleted unconfirmed cards (N2) so reappearing blank-ID
+  ::    rows are absorbed instead of re-minted
+  ::  - started-idx: non-hidden started/done sheet cards not matched by ID in
+  ::    Pass 1 (including removed-from-sheet), so a cleared ID cell reattaches
+  ::    and writes back the original short-id instead of re-running finished work
+  =/  unconf-idx=(map [@t @t] (list [tid=task-id:reins ord=@ud]))
+    %+  roll  ~(tap by tasks)
+    |=  $:  [tid=task-id:reins t=task:reins]
+            ui=(map [@t @t] (list [tid=task-id:reins ord=@ud]))
+        ==
+    =/  m  (meta-of tid t)
+    ?.  &(=(sheet.m `sid) ?=(%sheet source.m) !id-confirmed.m !removed-from-sheet.m)
+      ui
+    =/  k=[@t @t]  [title.m (trim-ws:lib item.t)]
+    (~(put by ui) k [[tid row-order.m] (~(gut by ui) k ~)])
+  =/  started-idx=(map [@t @t] (list [tid=task-id:reins ord=@ud]))
+    %+  roll  ~(tap by tasks)
+    |=  $:  [tid=task-id:reins t=task:reins]
+            si=(map [@t @t] (list [tid=task-id:reins ord=@ud]))
+        ==
+    =/  m  (meta-of tid t)
+    ?.  ?&  =(sheet.m `sid)
+            ?=(%sheet source.m)
+            |(started.m ?=(%done status.t))
+            !hidden.m
+            !(~(has in winner-tids) tid)
+        ==
+      si
+    =/  k=[@t @t]  [title.m (trim-ws:lib (fall frozen-spec.m item.t))]
+    (~(put by si) k [[tid row-order.m] (~(gut by si) k ~)])
+  ::  helper: O(1) bucket lookup in [idx], skipping [seen] and preferring [rw-num]
+  =/  pick-cand
+    |=  $:  idx=(map [@t @t] (list [tid=task-id:reins ord=@ud]))
             seen=(set task-id:reins)
             rw-num=@ud
-            rtitle=@t
-            rspec=@t
+            key=[@t @t]
         ==
     ^-  (unit task-id:reins)
-    =/  cands=(list [tid=task-id:reins t=task:reins m=task-meta:reins])
-      %+  murn  ~(tap by ts)
-      |=  [tid=task-id:reins t=task:reins]
-      ?:  (~(has in seen) tid)  ~
-      =/  m  (~(gut by tm) tid (default-task-meta:lib t))
-      ?.  ?&  =(sheet.m `sid)
-              ?=(%sheet source.m)
-              !id-confirmed.m
-              !removed-from-sheet.m
-              !hidden.m
-              =(title.m rtitle)
-              =(item.t rspec)
-          ==
-        ~
-      `[tid t m]
-    =/  all-cands=(list [tid=task-id:reins t=task:reins m=task-meta:reins])  cands
+    =/  cands=(list [tid=task-id:reins ord=@ud])
+      %+  skip  (~(gut by idx) key ~)
+      |=([tid=task-id:reins *] (~(has in seen) tid))
+    =/  all-cands=(list [tid=task-id:reins ord=@ud])  cands
     ?~  cands  ~
-    =/  exact=(list [tid=task-id:reins t=task:reins m=task-meta:reins])
-      (skim all-cands |=([* * m=task-meta:reins] =(row-order.m rw-num)))
+    =/  exact=(list [tid=task-id:reins ord=@ud])
+      (skim all-cands |=([* ord=@ud] =(ord rw-num)))
     ?^  exact  `tid.i.exact
     `tid.i.cands
   ::  helper: cons changed task/meta facts onto reversed out list (O(n), M9)
@@ -7361,10 +7435,11 @@
     =?  out  !=(new-t old-t)  [(emit-task [%snapshot new-t]) out]
     =?  out  !=(new-m old-m)  [(emit-meta tid new-m) out]
     out
-  =/  ts=_tasks  tasks
-  =/  tm=_task-meta  task-meta
   ::  Pass 2: apply all non-empty rows in order
   =/  step1
+    =/  ts=_tasks  tasks
+    =/  tm=_task-meta  task-meta
+    =/  us=(set @t)  used-shorts
     =|  seen-tasks=(set task-id:reins)
     =|  bindings=(list [tid=task-id:reins rep=sheet-row:reins])
     =|  out=(list card)
@@ -7381,48 +7456,156 @@
         ==
     ?~  rem  [ts tm seen-tasks bindings out dirty]
     =/  rw=sheet-row:reins  i.rem
-    =/  is-ready=?  (parse-ready:lib ready.rw)
-    =/  prio=@ud    (parse-priority:lib priority.rw)
-    =/  rproj=@t    (trim-ws:lib project.rw)
-    =/  eff-proj=@t  ?:(!=('' rproj) rproj (fall project.defaults.cur-sh ''))
-    =/  rtitle=@t   (cut-chars:lib (trim-ws:lib title.rw) 200)
-    =/  cell-id=@t  (trim-ws:lib id.rw)
-    ::  M5: absorb rows carrying a short-id previously deleted by the owner
-    ?:  &(!=('' cell-id) (~(has in deleted-ids.cur-sh) cell-id))
-      =/  del-tid=(unit task-id:reins)  (~(get by by-short) cell-id)
-      %=  $
-        rem         t.rem
-        idx         +(idx)
-        seen-tasks  ?~(del-tid seen-tasks (~(put in seen-tasks) u.del-tid))
-      ==
-    ::  Known winner row matched in Pass 1
-    =/  win=(unit task-id:reins)  (~(get by winner-by-row) row.rw)
-    ?^  win
-      =/  tid=task-id:reins  u.win
-      =/  cur=task:reins     (~(got by ts) tid)
-      =/  m=task-meta:reins  (~(gut by tm) tid (default-task-meta:lib cur))
-      =/  reattached=?       removed-from-sheet.m
-      =/  base-m=task-meta:reins
-        ?.  reattached  m(id-confirmed %.y)
-        m(id-confirmed %.y, removed-from-sheet %.n, note (clean-removed-note note.m))
-      =/  [nt=task:reins nm=task-meta:reins]
-        ?.  started.base-m
-          ::  unstarted: update fields; respect owner-parked hold (Minor 3)
+    =/  next
+      ^-  $:  ts=_tasks
+              tm=_task-meta
+              us=(set @t)
+              seen=(set task-id:reins)
+              binds=(list [tid=task-id:reins rep=sheet-row:reins])
+              out=(list card)
+              dirty=?
+          ==
+      =/  is-ready=?  (parse-ready:lib ready.rw)
+      =/  prio=@ud    (parse-priority:lib priority.rw)
+      =/  rproj=@t    (trim-ws:lib project.rw)
+      =/  eff-proj=@t  ?:(!=('' rproj) rproj (fall project.defaults.cur-sh ''))
+      =/  rtitle=@t   (cut-chars:lib (trim-ws:lib title.rw) 200)
+      =/  cell-id=@t  (trim-ws:lib id.rw)
+      ::  M5 / N1: absorb rows carrying a short-id previously deleted by the owner
+      ?:  &(!=('' cell-id) (~(has in deleted-ids.cur-sh) cell-id))
+        =/  del-tid=(unit task-id:reins)  (~(get by by-short) cell-id)
+        =/  [ntm=_task-meta nout=(list card)]
+          ?~  del-tid  [tm out]
+          =/  cur=(unit task:reins)  (~(get by ts) u.del-tid)
+          ?~  cur  [tm out]
+          =/  dm=task-meta:reins  (~(gut by tm) u.del-tid (default-task-meta:lib u.cur))
+          ?:  =(row-order.dm row.rw)  [tm out]
+          =/  ndm=task-meta:reins  dm(row-order row.rw)
+          [(~(put by tm) u.del-tid ndm) [(emit-meta u.del-tid ndm) out]]
+        :*  ts
+            ntm
+            us
+            ?~(del-tid seen-tasks (~(put in seen-tasks) u.del-tid))
+            bindings
+            nout
+            dirty
+        ==
+      ::  Known winner row matched in Pass 1
+      =/  win=(unit task-id:reins)  (~(get by winner-by-row) row.rw)
+      ?^  win
+        =/  tid=task-id:reins  u.win
+        =/  cur=task:reins     (~(got by ts) tid)
+        =/  m=task-meta:reins  (~(gut by tm) tid (default-task-meta:lib cur))
+        =/  reattached=?       removed-from-sheet.m
+        =/  base-m=task-meta:reins
+          ?.  reattached  m(id-confirmed %.y)
+          m(id-confirmed %.y, removed-from-sheet %.n, note (clean-removed-note note.m))
+        =/  [nt=task:reins nm=task-meta:reins]
+          ?.  started.base-m
+            ::  unstarted: update fields; respect owner-parked hold (Minor 3)
+            =/  eff-ready=?
+              ?:  !is-ready  %.n
+              !owner-parked.base-m
+            =/  next-op=?
+              ?:  !is-ready  %.n
+              owner-parked.base-m
+            =/  tst=task-status:reins
+              ?:  &(eff-ready ?=(%parked status.cur))  %open
+              ?:  &(!eff-ready ?=(%open status.cur))   %parked
+              status.cur
+            =/  qat=(unit @da)
+              ?:  eff-ready  ?~(queued-at.base-m `now.bowl queued-at.base-m)
+              ~
+            :-  cur(project eff-proj, item spec.rw, status tst)
+            %=  base-m
+              title         rtitle
+              priority      prio
+              row-order     row.rw
+              ready         eff-ready
+              draft         !eff-ready
+              queued-at     qat
+              row-project   rproj
+              owner-parked  next-op
+            ==
+          ::  already started or completed: NEVER alter frozen-spec, item, status, ready, or draft
+          =/  fspec=@t  (fall frozen-spec.base-m item.cur)
+          =/  same=?    =((trim-ws:lib spec.rw) (trim-ws:lib fspec))
+          ?:  same
+            =/  nnote=@t
+              ?:  =(note.base-m 'Spec edited in sheet after work started; flagged for follow-up')
+                ''
+              note.base-m
+            :-  cur
+            base-m(row-order row.rw, title rtitle, sheet-spec ~, spec-edited %.n, note nnote)
+          ::  spec differs from frozen-spec: flag for follow-up, NEVER inject into session
+          =/  already-acked=?  &(spec-edit-acked.base-m =(`spec.rw sheet-spec.base-m))
+          ?:  already-acked
+            [cur base-m(row-order row.rw, title rtitle)]
+          :-  cur
+          %=  base-m
+            row-order        row.rw
+            title            rtitle
+            sheet-spec       `spec.rw
+            spec-edited      %.y
+            spec-edit-acked  %.n
+            note             'Spec edited in sheet after work started; flagged for follow-up'
+          ==
+        :*  (~(put by ts) tid nt)
+            (~(put by tm) tid nm)
+            us
+            (~(put in seen-tasks) tid)
+            [[tid rw] bindings]
+            (cons-changed out tid cur nt m nm)
+            dirty
+        ==
+      ::  Duplicate copy-pasted ID row (M6) or blank/unknown ID row (C2 / N2 / N5)
+      =/  is-dup=?  (~(has in dup-rows) row.rw)
+      =/  rkey=[@t @t]  [rtitle (trim-ws:lib spec.rw)]
+      ::  Before minting a new card, match an existing unconfirmed card in this sheet
+      ::  by (title, trimmed-spec), preferring row-order, to survive CAS stale races
+      ::  and absorb deleted unconfirmed cards (C2 / N2 / N5)
+      =/  unconf=(unit task-id:reins)
+        (pick-cand unconf-idx seen-tasks row.rw rkey)
+      ?^  unconf
+        =/  tid=task-id:reins  u.unconf
+        =/  cur=task:reins     (~(got by ts) tid)
+        =/  m=task-meta:reins  (~(gut by tm) tid (default-task-meta:lib cur))
+        ::  N2: hidden deleted unconfirmed card -> absorb without re-minting or running
+        ?:  hidden.m
+          =/  [ntm=_task-meta nout=(list card)]
+            ?:  =(row-order.m row.rw)  [tm out]
+            =/  nm=task-meta:reins  m(row-order row.rw)
+            [(~(put by tm) tid nm) [(emit-meta tid nm) out]]
+          [ts ntm us (~(put in seen-tasks) tid) bindings nout dirty]
+        =/  [nt=task:reins nm=task-meta:reins]
+          ?:  is-dup
+            :-  cur(project eff-proj, item spec.rw, status %parked)
+            %=  m
+              title         rtitle
+              priority      prio
+              row-order     row.rw
+              draft         %.y
+              ready         %.n
+              queued-at     ~
+              row-project   rproj
+              owner-parked  is-ready
+              note          'copied row: confirm and set Ready again'
+            ==
           =/  eff-ready=?
             ?:  !is-ready  %.n
-            !owner-parked.base-m
+            !owner-parked.m
           =/  next-op=?
             ?:  !is-ready  %.n
-            owner-parked.base-m
+            owner-parked.m
           =/  tst=task-status:reins
             ?:  &(eff-ready ?=(%parked status.cur))  %open
             ?:  &(!eff-ready ?=(%open status.cur))   %parked
             status.cur
           =/  qat=(unit @da)
-            ?:  eff-ready  ?~(queued-at.base-m `now.bowl queued-at.base-m)
+            ?:  eff-ready  ?~(queued-at.m `now.bowl queued-at.m)
             ~
           :-  cur(project eff-proj, item spec.rw, status tst)
-          %=  base-m
+          %=  m
             title         rtitle
             priority      prio
             row-order     row.rw
@@ -7432,148 +7615,106 @@
             row-project   rproj
             owner-parked  next-op
           ==
-        ::  already started or completed: NEVER alter frozen-spec, item, status, ready, or draft
-        =/  fspec=@t  (fall frozen-spec.base-m item.cur)
-        =/  same=?    =((trim-ws:lib spec.rw) (trim-ws:lib fspec))
-        ?:  same
-          =/  nnote=@t
-            ?:  =(note.base-m 'Spec edited in sheet after work started; flagged for follow-up')
-              ''
-            note.base-m
-          :-  cur
-          base-m(row-order row.rw, title rtitle, sheet-spec ~, spec-edited %.n, note nnote)
-        ::  spec differs from frozen-spec: flag for follow-up, NEVER inject into session
-        =/  already-acked=?  &(spec-edit-acked.base-m =(`spec.rw sheet-spec.base-m))
-        ?:  already-acked
-          [cur base-m(row-order row.rw, title rtitle)]
-        :-  cur
-        %=  base-m
-          row-order        row.rw
-          title            rtitle
-          sheet-spec       `spec.rw
-          spec-edited      %.y
-          spec-edit-acked  %.n
-          note             'Spec edited in sheet after work started; flagged for follow-up'
+        :*  (~(put by ts) tid nt)
+            (~(put by tm) tid nm)
+            us
+            (~(put in seen-tasks) tid)
+            [[tid rw] bindings]
+            (cons-changed out tid cur nt m nm)
+            %.y
         ==
-      %=  $
-        rem         t.rem
-        idx         +(idx)
-        ts          (~(put by ts) tid nt)
-        tm          (~(put by tm) tid nm)
-        seen-tasks  (~(put in seen-tasks) tid)
-        bindings    [[tid rw] bindings]
-        out         (cons-changed out tid cur nt m nm)
-      ==
-    ::  Duplicate copy-pasted ID row (M6) or blank/unknown ID row (C2)
-    =/  is-dup=?  (~(has in dup-rows) row.rw)
-    ::  Before minting a new card, match an existing unconfirmed card in this sheet
-    ::  by (row-order, title, item) or (title, item) to survive CAS stale races (C2)
-    =/  unconf=(unit task-id:reins)
-      (match-unconfirmed ts tm seen-tasks row.rw rtitle spec.rw)
-    ?^  unconf
-      =/  tid=task-id:reins  u.unconf
-      =/  cur=task:reins     (~(got by ts) tid)
-      =/  m=task-meta:reins  (~(gut by tm) tid (default-task-meta:lib cur))
-      =/  [nt=task:reins nm=task-meta:reins]
-        ?:  is-dup
-          :-  cur(project eff-proj, item spec.rw, status %parked)
-          %=  m
-            title         rtitle
-            priority      prio
-            row-order     row.rw
-            draft         %.y
-            ready         %.n
-            queued-at     ~
-            row-project   rproj
-            owner-parked  is-ready
-            note          'copied row: confirm and set Ready again'
+      ::  Lattice R2 N5: blank-ID row matching an unmatched started/done card by
+      ::  (title, frozen-spec) reattaches and writes back original short-id
+      =/  reattach=(unit task-id:reins)
+        ?.  &(!is-dup =('' cell-id))  ~
+        (pick-cand started-idx seen-tasks row.rw rkey)
+      ?^  reattach
+        =/  tid=task-id:reins  u.reattach
+        =/  cur=task:reins     (~(got by ts) tid)
+        =/  m=task-meta:reins  (~(gut by tm) tid (default-task-meta:lib cur))
+        =/  base-m=task-meta:reins
+          ?.  removed-from-sheet.m  m
+          m(removed-from-sheet %.n, note (clean-removed-note note.m))
+        =/  nnote=@t
+          ?:  =(note.base-m 'Spec edited in sheet after work started; flagged for follow-up')
+            ''
+          note.base-m
+        =/  nm=task-meta:reins
+          %=  base-m
+            row-order    row.rw
+            title        rtitle
+            sheet-spec   ~
+            spec-edited  %.n
+            note         nnote
           ==
-        =/  eff-ready=?
-          ?:  !is-ready  %.n
-          !owner-parked.m
-        =/  next-op=?
-          ?:  !is-ready  %.n
-          owner-parked.m
-        =/  tst=task-status:reins
-          ?:  &(eff-ready ?=(%parked status.cur))  %open
-          ?:  &(!eff-ready ?=(%open status.cur))   %parked
-          status.cur
-        =/  qat=(unit @da)
-          ?:  eff-ready  ?~(queued-at.m `now.bowl queued-at.m)
-          ~
-        :-  cur(project eff-proj, item spec.rw, status tst)
-        %=  m
-          title         rtitle
-          priority      prio
-          row-order     row.rw
-          ready         eff-ready
-          draft         !eff-ready
-          queued-at     qat
-          row-project   rproj
-          owner-parked  next-op
+        :*  (~(put by ts) tid cur)
+            (~(put by tm) tid nm)
+            us
+            (~(put in seen-tasks) tid)
+            [[tid rw] bindings]
+            (cons-changed out tid cur cur m nm)
+            %.y
         ==
-      %=  $
-        rem         t.rem
-        idx         +(idx)
-        ts          (~(put by ts) tid nt)
-        tm          (~(put by tm) tid nm)
-        seen-tasks  (~(put in seen-tasks) tid)
-        bindings    [[tid rw] bindings]
-        out         (cons-changed out tid cur nt m nm)
-        dirty       %.y
-      ==
-    ::  Mint fresh card: unconfirmed (id-confirmed=%.n) until Lattice confirms ID!
-    ::  M6: duplicate copies ALWAYS mint as %parked drafts regardless of Ready cell.
-    =/  tid=task-id:reins
-      (sham [eny.bowl now.bowl %sheet-row sid row.rw idx title.rw spec.rw])
-    =/  short=@t       (short-card-id:lib tid used-shorts)
-    =/  eff-ready=?    ?:(is-dup %.n is-ready)
-    =/  tst=task-status:reins  ?:(eff-ready %open %parked)
-    =/  nt=task:reins
-      :*  tid
-          eff-proj
-          spec.rw
-          [(fall host.defaults.cur-sh our.bowl) agent.defaults.cur-sh model.defaults.cur-sh]
-          ''
-          tst
-          now.bowl
-          our.bowl
-          ~
-          ~
-      ==
-    =/  nm=task-meta:reins
-      :*  %sheet
-          `sid
-          short
-          rtitle
-          prio
-          row.rw
-          !eff-ready
-          eff-ready
-          %.n
-          ~
-          ~
-          %.n
-          %.n
-          %.n
-          %.n
-          '{}'
-          ?:(eff-ready `now.bowl ~)
-          ?:(is-dup 'copied row: confirm and set Ready again' '')
-          %.n
-          rproj
-          ?:(is-dup is-ready %.n)
+      ::  Mint fresh card: unconfirmed (id-confirmed=%.n) until Lattice confirms ID!
+      ::  M6: duplicate copies ALWAYS mint as %parked drafts regardless of Ready cell.
+      =/  tid=task-id:reins
+        (sham [eny.bowl now.bowl %sheet-row sid row.rw idx title.rw spec.rw])
+      =/  short=@t       (short-card-id:lib tid us)
+      =/  eff-ready=?    ?:(is-dup %.n is-ready)
+      =/  tst=task-status:reins  ?:(eff-ready %open %parked)
+      =/  nt=task:reins
+        :*  tid
+            eff-proj
+            spec.rw
+            [(fall host.defaults.cur-sh our.bowl) agent.defaults.cur-sh model.defaults.cur-sh]
+            ''
+            tst
+            now.bowl
+            our.bowl
+            ~
+            ~
+        ==
+      =/  nm=task-meta:reins
+        :*  %sheet
+            `sid
+            short
+            rtitle
+            prio
+            row.rw
+            !eff-ready
+            eff-ready
+            %.n
+            ~
+            ~
+            %.n
+            %.n
+            %.n
+            %.n
+            '{}'
+            ?:(eff-ready `now.bowl ~)
+            ?:(is-dup 'copied row: confirm and set Ready again' '')
+            %.n
+            rproj
+            ?:(is-dup is-ready %.n)
+        ==
+      :*  (~(put by ts) tid nt)
+          (~(put by tm) tid nm)
+          (~(put in us) short)
+          (~(put in seen-tasks) tid)
+          [[tid rw] bindings]
+          [(emit-meta tid nm) (emit-task [%snapshot nt]) out]
+          %.y
       ==
     %=  $
-      rem          t.rem
-      idx          +(idx)
-      ts           (~(put by ts) tid nt)
-      tm           (~(put by tm) tid nm)
-      used-shorts  (~(put in used-shorts) short)
-      seen-tasks   (~(put in seen-tasks) tid)
-      bindings     [[tid rw] bindings]
-      out          [(emit-meta tid nm) (emit-task [%snapshot nt]) out]
-      dirty        %.y
+      rem         t.rem
+      idx         +(idx)
+      ts          ts.next
+      tm          tm.next
+      us          us.next
+      seen-tasks  seen.next
+      bindings    binds.next
+      out         out.next
+      dirty       dirty.next
     ==
   ::  row deletions: sheet-backed cards belonging to [sid] missing from seen.step1
   ::  (never touch %manual follow-up cards linked to the sheet, Minor 6)
