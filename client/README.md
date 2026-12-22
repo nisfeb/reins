@@ -12,12 +12,12 @@ The `composeApp` KMP module holds all shared code (`commonMain` for Urbit plumbi
 - **Desktop workspace:** open multiple sessions in panes and tabs, drag sessions between tabs, switch quickly with the session picker (`Ctrl+K`) and command palette (`Ctrl+Shift+P`), receive corner toasts when another session needs attention, copy highlighted text directly to Linux PRIMARY selection, and customize themes and text size.
 - **Cross-device read sync and bookmarks:** unread turn indicators, read marks, and starred/bookmarked sessions sync through the ship across devices. Starred sessions stay pinned near the top of the list and are skipped by End idle, Clear finished, and the 30-day forget sweep.
 - **Voice mode and dictation:** built-in offline STT and TTS (sherpa-onnx), optional remote OpenAI-compatible STT/TTS server (`Settings -> Voice`) with automatic offline fallback, push-to-talk hold gesture on the composer microphone (quick tap toggles dictation; press-and-hold records until release across pauses), hands-free voice loop, and optional Meta smart glasses integration (including taking photos on Android).
-- **Tasks, schedules, and feature requests:** dedicated screens for the synced task board, timer and event-driven schedules (with quiet-run switches and outcome history), and per-app feature request queues.
+- **Unified Kanban board, workstream sheets, and schedules:** a global 6-column Kanban board (**Board**) consolidating manual tasks, migrated feature requests, and collaborative Lattice `fods` workstream sheets with multi-facet filtering (workstream, project, source, and archived toggle), explicit human readiness gating, configurable workstream concurrency (with automatic per-task git worktrees when concurrency exceeds 1), frozen execution specs with post-start edit diffs, plus timer and event-driven schedules (with quiet-run switches and outcome history).
 - **Fleet dispatch, changes, and mobility:** New Session suggests the best machine and Claude account for a project. Inspect commits and diffs in the read-only Changes panel, rewind files to prior checkpoints, roll over long sessions, hand off transcripts, or move a session's work and transcript to another machine.
 - **Connections:** manage IMAP/SMTP mail accounts, Gmail OAuth sign-in directly from the desktop app, and plain environment secrets, with per-project scopes, confirmation prompts, recipient allowlists, and an activity log.
 - **Machines, owners, and watchdog:** view machine health, harness versions, watchdog checks, watcher-only badges, and alert mute controls. Run **Update harness** on one machine or **Update all** across session hosts (watcher-only appliances are excluded). Pause, drain, or retire machines, manage owners and members, and copy configuration between ships.
 - **Accounts and harness settings:** inspect Claude account logins and usage windows, paste setup tokens, configure cost caps, auto-allow timers, desk backups, and line-mode shell settings, free up disk space, and scaffold new projects.
-- **Protocol and release checks:** displays an update-needed banner when a ship's desk or harness speaks a protocol other than `CLIENT_PROTOCOL` (currently `22`), and checks [GitHub Releases](https://github.com/nisfeb/reins/releases) at most once a day for newer versions.
+- **Protocol and release checks:** displays an update-needed banner when a ship's desk or harness speaks a protocol other than `CLIENT_PROTOCOL` (currently `23`), and checks [GitHub Releases](https://github.com/nisfeb/reins/releases) at most once a day for newer versions.
 - **Log bounds:** each session keeps its newest 5,000 log events in the app and on the ship (200 for a shell session). Finished sessions idle for 30 days are forgotten automatically.
 
 ## Keyboard shortcuts
@@ -154,5 +154,5 @@ To verify cross-ship task mirroring by hand:
 
 ## More
 
-- `%reins` Gall agent reference (currently **state 25**, **protocol 22**): [`../desk/README.md`](../desk/README.md)
+- `%reins` Gall agent reference (currently **state 26**, **protocol 23**): [`../desk/README.md`](../desk/README.md)
 - Original design spec (historical, state-2 era): [`../docs/superpowers/specs/2026-06-10-reins-design.md`](../docs/superpowers/specs/2026-06-10-reins-design.md)

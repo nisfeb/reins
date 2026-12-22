@@ -14,7 +14,7 @@
 ::  ship <-> harness or ship <-> client protocol. a harness reports the one
 ::  it expects; the client compares both with its own.
 ::
-++  protocol  22
+++  protocol  23
 ::
 ++  en-env
   |=  [id=@t kind=@t body=json]
@@ -1199,7 +1199,8 @@
       ['agent' [%s `@t`agent.a]]
       ['model' [%s model.a]]
   ==
-::  +de-task-do: client poke body — add / set-status / delete
+::  +de-task-do: client poke body — add / add-card / edit / set-status /
+::  set-ready / set-priority / delete / prompt-now
 ::
 ++  de-task-do
   |=  jon=json
@@ -1217,6 +1218,46 @@
     ?:  |(?=(~ pr) ?=(~ it) ?=(~ cw) ?=(~ as))  ~
     `[%add u.pr u.it u.as u.cw]
   ::
+      %'add-card'
+    =/  pr  (so-at m 'project')
+    =/  ti  (fall (so-at m 'title') '')
+    =/  it  (so-at m 'item')
+    =/  cw  (so-at m 'cwd')
+    =/  rop=@t  (trim-ws (fall (so-at m 'opts') ''))
+    =/  op=@t   ?:(=('' rop) '{}' rop)
+    =/  as  (de-assignee (fall (~(get by m) 'assignee') ~))
+    =/  rd  (bo-at m 'ready')
+    ?:  |(?=(~ pr) ?=(~ it) ?=(~ cw) ?=(~ as) ?=(~ rd))  ~
+    ?.  ?&  (lte (met 3 u.pr) 200)
+            (lte (met 3 ti) 200)
+            (gth (met 3 u.it) 0)
+            (lte (met 3 u.it) 32.768)
+            (lte (met 3 op) 4.096)
+            ?=([~ %o *] (de:json:html op))
+        ==
+      ~
+    `[%add-card u.pr ti u.it u.as u.cw op u.rd]
+  ::
+      %'edit'
+    =/  id  (biff (so-at m 'id') (cury slaw %uv))
+    =/  pr  (so-at m 'project')
+    =/  ti  (fall (so-at m 'title') '')
+    =/  it  (so-at m 'item')
+    =/  cw  (so-at m 'cwd')
+    =/  rop=@t  (trim-ws (fall (so-at m 'opts') ''))
+    =/  op=@t   ?:(=('' rop) '{}' rop)
+    =/  as  (de-assignee (fall (~(get by m) 'assignee') ~))
+    ?:  |(?=(~ id) ?=(~ pr) ?=(~ it) ?=(~ cw) ?=(~ as))  ~
+    ?.  ?&  (lte (met 3 u.pr) 200)
+            (lte (met 3 ti) 200)
+            (gth (met 3 u.it) 0)
+            (lte (met 3 u.it) 32.768)
+            (lte (met 3 op) 4.096)
+            ?=([~ %o *] (de:json:html op))
+        ==
+      ~
+    `[%edit u.id u.pr ti u.it u.as u.cw op]
+  ::
       %'set-status'
     =/  id  (so-at m 'id')
     =/  st  (so-at m 'status')
@@ -1224,6 +1265,19 @@
     ?~  tid=(slaw %uv u.id)  ~
     ?~  tst=(de-task-status u.st)  ~
     `[%set-status u.tid u.tst]
+  ::
+      %'set-ready'
+    =/  id  (biff (so-at m 'id') (cury slaw %uv))
+    =/  rd  (bo-at m 'ready')
+    ?:  |(?=(~ id) ?=(~ rd))  ~
+    `[%set-ready u.id u.rd]
+  ::
+      %'set-priority'
+    =/  id  (biff (so-at m 'id') (cury slaw %uv))
+    =/  pr  (nu-at m 'priority')
+    ?:  |(?=(~ id) ?=(~ pr))  ~
+    ?.  &((gth u.pr 0) (lte u.pr 9.999))  ~
+    `[%set-priority u.id u.pr]
   ::
       %'delete'
     =/  id  (so-at m 'id')
@@ -3589,5 +3643,549 @@
           ['role' s+`@t`role.t]
           ['text' s+text.t]
       ==
+  ==
+::  unified kanban board & collaborative lattice sheets (protocol 23)
+::
+::  +is-ws: ASCII whitespace (space, tab, LF, CR)
+::
+++  is-ws
+  |=  c=@tD
+  ^-  ?
+  |(=(c ' ') =(c '\09') =(c '\0a') =(c '\0d'))
+::  +trim-ws: strip leading and trailing ASCII whitespace from a cord
+::
+++  trim-ws
+  |=  t=@t
+  ^-  @t
+  =/  s=tape  (trip t)
+  =.  s
+    |-  ^-  tape
+    ?~  s  ~
+    ?:((is-ws i.s) $(s t.s) s)
+  =/  r=tape  (flop s)
+  =.  r
+    |-  ^-  tape
+    ?~  r  ~
+    ?:((is-ws i.r) $(r t.r) r)
+  (crip (flop r))
+::  +cut-bytes: clamp cord to at most [n] UTF-8 bytes without splitting
+::  inside a multibyte codepoint
+::
+++  cut-bytes
+  |=  [t=@t n=@ud]
+  ^-  @t
+  ?:  (lte (met 3 t) n)  t
+  =/  k=@ud  n
+  |-  ^-  @t
+  ?:  =(0 k)  ''
+  =/  b  (cut 3 [(dec k) 1] t)
+  ?:  =(0x80 (dis b 0xc0))  $(k (dec k))
+  ?:  (lth b 0xc0)  (end [3 n] t)
+  =/  need=@ud  ?:((gte b 0xf0) 4 ?:((gte b 0xe0) 3 2))
+  ?:  (lte (add (dec k) need) n)  (end [3 n] t)
+  (end [3 (dec k)] t)
+::  +parse-ready: explicit human readiness gate. strictly allowlist
+::  yes, y, ready, true, 1, x (case-insensitive, trimmed). everything
+::  else (including blank) is %.n (draft).
+::
+++  parse-ready
+  |=  t=@t
+  ^-  ?
+  =/  s=tape  (cass (trip (trim-ws t)))
+  ?|  =(s "yes")
+      =(s "y")
+      =(s "ready")
+      =(s "true")
+      =(s "1")
+      =(s "x")
+  ==
+::  +parse-priority: ordering hint (lower runs first).
+::  high -> 10, medium -> 50, low -> 200, decimal 1..9999 -> value, else 100
+::
+++  parse-priority
+  |=  t=@t
+  ^-  @ud
+  =/  s=tape  (cass (trip (trim-ws t)))
+  ?:  =(s "high")    10
+  ?:  =(s "medium")  50
+  ?:  =(s "low")     200
+  =/  n=(unit @ud)  (rush (crip s) dem)
+  ?~  n  100
+  ?:  &((gth u.n 0) (lte u.n 9.999))  u.n
+  100
+::  +sheet-headers: canonical Row 1 column headers in worksheet Board
+::
+++  sheet-headers
+  ^-  (list @t)
+  ~['ID' 'Ready' 'Status' 'Project' 'Title' 'Spec' 'Priority' 'Notes']
+::  +clean-sheet-cell: normalize a Reins-owned sheet cell (Status/Notes):
+::  strip C0 control bytes (< 0x20 except \t and \n), trim whitespace, and
+::  cap at [max] UTF-8 bytes so write-back and read-back always converge
+::
+++  clean-sheet-cell
+  |=  [t=@t max=@ud]
+  ^-  @t
+  =/  cleaned=@t
+    %-  crip
+    %+  skim  (trip t)
+    |=(c=@tD |(=(9 c) =(10 c) (gte c 32)))
+  (trim-ws (cut-bytes (trim-ws cleaned) max))
+::  +sheet-slug: lowercase [a-z0-9-] slug from a sheet name, collapsing
+::  repeated dashes and trimming leading/trailing dashes (max 48 bytes)
+::
+++  sheet-slug
+  |=  name=@t
+  ^-  @t
+  =/  raw=tape  (trip name)
+  =|  out=tape
+  =|  dash=?
+  |-  ^-  @t
+  ?~  raw
+    =/  res=tape  (flop out)
+    =.  res
+      |-  ^-  tape
+      ?~  res  ~
+      ?:(=('-' i.res) $(res t.res) res)
+    =.  res  (scag 48 res)
+    =/  rev=tape  (flop res)
+    =.  rev
+      |-  ^-  tape
+      ?~  rev  ~
+      ?:(=('-' i.rev) $(rev t.rev) rev)
+    =/  fin=tape  (flop rev)
+    ?~  fin  'sheet'
+    (crip fin)
+  =/  c=@tD  i.raw
+  ?:  |(&((gte c 'a') (lte c 'z')) &((gte c '0') (lte c '9')))
+    $(raw t.raw, out [c out], dash |)
+  ?:  &((gte c 'A') (lte c 'Z'))
+    $(raw t.raw, out [(add c 32) out], dash |)
+  ?:  |(=(c ' ') =(c '-') =(c '_') =(c '.') =(c '/'))
+    ?:  dash  $(raw t.raw)
+    $(raw t.raw, out ['-' out], dash &)
+  $(raw t.raw)
+::  +sheet-page: unique Lattice page path boards/<slug> avoiding [used]
+::
+++  sheet-page
+  |=  [name=@t used=(set @t)]
+  ^-  @t
+  =/  base=@t  (cat 3 'boards/' (sheet-slug name))
+  ?.  (~(has in used) base)  base
+  =/  n=@ud  2
+  |-  ^-  @t
+  =/  cand=@t  (crip "{(trip base)}-{(a-co:co n)}")
+  ?.  (~(has in used) cand)  cand
+  $(n +(n))
+::  +short-card-id: mint stable K-<4hex> card tag, widening to 6hex/8hex
+::  on collision within [used]
+::
+++  short-card-id
+  |=  [id=task-id:reins used=(set @t)]
+  ^-  @t
+  =/  h=@uvI  (sham [%reins-card id])
+  =/  c4=@t  (crip "K-{((x-co:co 4) (end [3 2] h))}")
+  ?.  (~(has in used) c4)  c4
+  =/  c6=@t  (crip "K-{((x-co:co 6) (end [3 3] h))}")
+  ?.  (~(has in used) c6)  c6
+  =/  n=@ud  0
+  |-  ^-  @t
+  =/  hn=@uvI  (sham [%reins-card id n])
+  =/  cn=@t  (crip "K-{((x-co:co 6) (end [3 3] hn))}")
+  ?.  (~(has in used) cn)  cn
+  $(n +(n))
+::  +default-task-meta: task-meta synthesized for legacy tasks or fallback
+::
+++  default-task-meta
+  |=  t=task:reins
+  ^-  task-meta:reins
+  =/  st=?
+    ?|  ?=(^ session.t)
+        ?=(^ last-prompted.t)
+        ?=(?(%done %cancelled) status.t)
+    ==
+  :*  %manual                                   ::  source
+      ~                                         ::  sheet
+      ''                                        ::  short-id
+      ''                                        ::  title
+      100                                       ::  priority
+      0                                         ::  row-order
+      &(!st ?=(%parked status.t))               ::  draft (%.n for started)
+      ?=(%open status.t)                        ::  ready
+      st                                        ::  started
+      ?:(st `item.t ~)                          ::  frozen-spec
+      ~                                         ::  sheet-spec
+      %.n                                       ::  spec-edited
+      %.n                                       ::  spec-edit-acked
+      %.n                                       ::  removed-from-sheet
+      %.n                                       ::  hidden
+      '{}'                                      ::  opts
+      ?:(?=(%open status.t) `created.t ~)       ::  queued-at
+      ''                                        ::  note
+      %.y                                       ::  id-confirmed
+      ''                                        ::  row-project
+      %.n                                       ::  owner-parked
+  ==
+::  +opt-cord-at: optional nullable string field; omitted/null/'' -> `~;
+::  non-string non-null -> ~ (invalid)
+::
+++  opt-cord-at
+  |=  [m=(map @t json) key=@t]
+  ^-  (unit (unit @t))
+  =/  v  (~(get by m) key)
+  ?~  v  `~
+  ?~  u.v  `~
+  ?.  ?=([%s *] u.v)  ~
+  =/  tr=@t  (trim-ws p.u.v)
+  ?:  =('' tr)  `~
+  ``tr
+::  +de-sheet-defaults / +en-sheet-defaults
+::
+++  de-sheet-defaults
+  |=  jon=json
+  ^-  (unit sheet-defaults:reins)
+  ?.  ?=([%o *] jon)  ~
+  =/  m  p.jon
+  =/  pr  (opt-cord-at m 'project')
+  =/  ho  (opt-cord-at m 'host')
+  =/  ag  (so-at m 'agent')
+  =/  mo  (fall (so-at m 'model') '')
+  =/  md  (fall (so-at m 'mode') '')
+  =/  ac  (opt-cord-at m 'account')
+  ?:  |(?=(~ pr) ?=(~ ho) ?=(~ ag) ?=(~ ac))  ~
+  ?.  &(((sane %ta) u.ag) (task-agent `@ta`u.ag))  ~
+  ?.  |(=('' mo) (model-ok mo))  ~
+  ?.  |(=('' md) (~(has in modes) md))  ~
+  ?:  &(?=(^ u.pr) (gth (met 3 u.u.pr) 200))  ~
+  ?:  &(?=(^ u.ac) (gth (met 3 u.u.ac) 100))  ~
+  =/  hs=(unit (unit ship))
+    ?~  u.ho  `~
+    =/  p  (slaw %p u.u.ho)
+    ?~  p  ~
+    ``u.p
+  ?~  hs  ~
+  `[u.pr u.hs `@ta`u.ag mo md u.ac]
+::
+++  en-sheet-defaults
+  |=  d=sheet-defaults:reins
+  ^-  json
+  %-  pairs:enjs:format
+  :~  ['project' ?~(project.d ~ s+u.project.d)]
+      ['host' ?~(host.d ~ s+(scot %p u.host.d))]
+      ['agent' s+`@t`agent.d]
+      ['model' s+model.d]
+      ['mode' s+mode.d]
+      ['account' ?~(account.d ~ s+u.account.d)]
+  ==
+::  +de-sheet-do: %reins-sheet poke JSON
+::
+++  de-sheet-do
+  |=  jon=json
+  ^-  (unit sheet-do:reins)
+  ?.  ?=([%o *] jon)  ~
+  =/  m  p.jon
+  =/  act  (so-at m 'action')
+  ?~  act  ~
+  ?+    u.act  ~
+      %'create'
+    =/  nm  (so-at m 'name')
+    =/  cn  (fall (nu-at m 'concurrency') 1)
+    =/  df  (biff (~(get by m) 'defaults') de-sheet-defaults)
+    ?:  |(?=(~ nm) ?=(~ df))  ~
+    =/  tn=@t  (trim-ws u.nm)
+    ?.  &((gth (met 3 tn) 0) (lte (met 3 tn) 120) (gte cn 1) (lte cn 32))  ~
+    `[%create tn cn u.df]
+  ::
+      %'update'
+    =/  id  (biff (so-at m 'id') (cury slaw %uv))
+    =/  nm  (so-at m 'name')
+    =/  cn  (nu-at m 'concurrency')
+    =/  df  (biff (~(get by m) 'defaults') de-sheet-defaults)
+    ?:  |(?=(~ id) ?=(~ nm) ?=(~ cn) ?=(~ df))  ~
+    =/  tn=@t  (trim-ws u.nm)
+    ?.  &((gth (met 3 tn) 0) (lte (met 3 tn) 120) (gte u.cn 1) (lte u.cn 32))  ~
+    `[%update u.id tn u.cn u.df]
+  ::
+      %'sync'
+    (bind (biff (so-at m 'id') (cury slaw %uv)) |=(i=sheet-id:reins [%sync i]))
+  ::
+      %'archive'
+    (bind (biff (so-at m 'id') (cury slaw %uv)) |=(i=sheet-id:reins [%archive i]))
+  ::
+      %'ack-spec-edit'
+    =/  tk  (biff (so-at m 'task') (cury slaw %uv))
+    =/  sp  (bo-at m 'spawn')
+    ?:  |(?=(~ tk) ?=(~ sp))  ~
+    `[%ack-spec-edit u.tk u.sp]
+  ==
+::  +de-sheet-row: one row from Lattice bridge {"rows":[...]}
+::
+++  de-sheet-row
+  |=  jon=json
+  ^-  (unit sheet-row:reins)
+  ?.  ?=([%o *] jon)  ~
+  =/  m  p.jon
+  =/  rw  (nu-at m 'row')
+  ?:  |(?=(~ rw) (lth u.rw 2))  ~
+  :-  ~
+  :*  u.rw
+      (cut-bytes (fall (so-at m 'id') '') 64)
+      (cut-bytes (fall (so-at m 'ready') '') 64)
+      (cut-bytes (fall (so-at m 'status') '') 64)
+      (cut-bytes (fall (so-at m 'project') '') 200)
+      (cut-bytes (fall (so-at m 'title') '') 200)
+      (cut-bytes (fall (so-at m 'spec') '') 32.768)
+      (cut-bytes (fall (so-at m 'priority') '') 64)
+      (cut-bytes (fall (so-at m 'notes') '') 1.000)
+  ==
+::  +de-sheet-bridge: Lattice -> Reins owner %json bridge poke
+::
+++  de-sheet-bridge
+  |=  jon=json
+  ^-  (unit sheet-bridge:reins)
+  ?.  ?=([%o *] jon)  ~
+  =/  m  p.jon
+  =/  br  (so-at m 'bridge')
+  =/  id  (biff (so-at m 'sheetId') (cury slaw %uv))
+  ?:  |(?=(~ br) ?=(~ id))  ~
+  ?+    u.br  ~
+      %'created'
+    =/  pg  (so-at m 'page')
+    =/  rv  (nu-at m 'rev')
+    ?:  |(?=(~ pg) ?=(~ rv))  ~
+    `[%created u.id u.pg u.rv]
+  ::
+      %'error'
+    `[%error u.id (cut-chars (fall (so-at m 'detail') '') 300)]
+  ::
+      %'patched'
+    =/  rv  (nu-at m 'rev')
+    ?~  rv  ~
+    `[%patched u.id u.rv]
+  ::
+      ?(%'rows' %'stale')
+    =/  rv  (nu-at m 'rev')
+    =/  rs  (~(get by m) 'rows')
+    ?.  &(?=(^ rv) ?=([~ %a *] rs))  ~
+    ?:  (gth (lent p.u.rs) 2.000)  ~
+    =/  parsed=(list sheet-row:reins)  (murn p.u.rs de-sheet-row)
+    ?:  =(%'rows' u.br)  `[%rows u.id u.rv parsed]
+    `[%stale u.id u.rv parsed]
+  ==
+::  +en-task-meta: additive "meta" object for /x/tasks and /tasks facts
+::
+++  en-task-meta
+  |=  [m=task-meta:reins sheet-name=(unit @t)]
+  ^-  json
+  %-  pairs:enjs:format
+  :~  ['source' s+`@t`source.m]
+      ['sheetId' ?~(sheet.m ~ s+(scot %uv u.sheet.m))]
+      ['sheetName' ?~(sheet-name ~ s+u.sheet-name)]
+      ['shortId' s+short-id.m]
+      ['title' s+title.m]
+      ['priority' (numb:enjs:format priority.m)]
+      ['rowOrder' (numb:enjs:format row-order.m)]
+      ['draft' b+draft.m]
+      ['ready' b+ready.m]
+      ['started' b+started.m]
+      ['frozenSpec' ?~(frozen-spec.m ~ s+u.frozen-spec.m)]
+      ['sheetSpec' ?~(sheet-spec.m ~ s+u.sheet-spec.m)]
+      ['specEdited' b+spec-edited.m]
+      ['specEditAcked' b+spec-edit-acked.m]
+      ['removedFromSheet' b+removed-from-sheet.m]
+      ['hidden' b+hidden.m]
+      ['opts' s+opts.m]
+      ['queuedAt' ?~(queued-at.m ~ (numb:enjs:format (da-unix u.queued-at.m)))]
+      ['note' s+note.m]
+      ['idConfirmed' b+id-confirmed.m]
+      ['ownerParked' b+owner-parked.m]
+  ==
+::  +with-task-meta: attach additive "meta" field to a /x/tasks row
+::
+++  with-task-meta
+  |=  [row=json m=task-meta:reins sheet-name=(unit @t)]
+  ^-  json
+  ?.  ?=([%o *] row)  row
+  [%o (~(put by p.row) 'meta' (en-task-meta m sheet-name))]
+::  +en-meta-fact: /tasks %json fact carrying updated task-meta
+::
+++  en-meta-fact
+  |=  [id=task-id:reins m=task-meta:reins sheet-name=(unit @t)]
+  ^-  json
+  %-  pairs:enjs:format
+  :~  ['type' s+'meta']
+      ['id' s+(scot %uv id)]
+      ['meta' (en-task-meta m sheet-name)]
+  ==
+::  +en-sheets: /x/sheets JSON payload
+::
+++  en-sheets
+  |=  $:  connected=?
+          rows=(list [s=sheet:reins active=@ud queued=@ud drafts=@ud done=@ud])
+      ==
+  ^-  json
+  =/  sorted
+    %+  sort  rows
+    |=  [a=[s=sheet:reins *] b=[s=sheet:reins *]]
+    =/  aa=?  ?=(%archived status.s.a)
+    =/  ba=?  ?=(%archived status.s.b)
+    ?.  =(aa ba)  ba
+    ?.  =(created.s.a created.s.b)  (gth created.s.a created.s.b)
+    (lth id.s.a id.s.b)
+  %-  pairs:enjs:format
+  :~  ['latticeConnected' b+connected]
+      :-  'sheets'
+      :-  %a
+      %+  turn  sorted
+      |=  [s=sheet:reins active=@ud queued=@ud drafts=@ud done=@ud]
+      %-  pairs:enjs:format
+      :~  ['id' s+(scot %uv id.s)]
+          ['name' s+name.s]
+          ['page' s+page.s]
+          ['status' s+`@t`status.s]
+          ['concurrency' (numb:enjs:format concurrency.s)]
+          ['defaults' (en-sheet-defaults defaults.s)]
+          ['rev' (numb:enjs:format rev.s)]
+          ['created' (numb:enjs:format (da-unix created.s))]
+          ['lastSync' ?~(last-sync.s ~ (numb:enjs:format (da-unix u.last-sync.s)))]
+          ['lastError' s+last-error.s]
+          ['archived' ?~(archived.s ~ (numb:enjs:format (da-unix u.archived.s)))]
+          :-  'counts'
+          %-  pairs:enjs:format
+          :~  ['active' (numb:enjs:format active)]
+              ['queued' (numb:enjs:format queued)]
+              ['drafts' (numb:enjs:format drafts)]
+              ['done' (numb:enjs:format done)]
+          ==
+      ==
+  ==
+::  /sheets subscription intent facts (Reins -> Lattice)
+::
+++  en-sheets-snapshot
+  |=  [ss=(list sheet:reins) now=@da]
+  ^-  json
+  %-  pairs:enjs:format
+  :~  ['type' s+'sheets-snapshot']
+      ['at' (numb:enjs:format (da-unix-ms now))]
+      :-  'sheets'
+      :-  %a
+      %+  turn  ss
+      |=  s=sheet:reins
+      %-  pairs:enjs:format
+      :~  ['sheetId' s+(scot %uv id.s)]
+          ['page' s+page.s]
+          ['name' s+name.s]
+          ['rev' (numb:enjs:format rev.s)]
+          ['status' s+`@t`status.s]
+      ==
+  ==
+::
+++  en-create-sheet
+  |=  [id=sheet-id:reins page=@t name=@t now=@da]
+  ^-  json
+  %-  pairs:enjs:format
+  :~  ['type' s+'create-sheet']
+      ['at' (numb:enjs:format (da-unix-ms now))]
+      ['sheetId' s+(scot %uv id)]
+      ['page' s+page]
+      ['name' s+name]
+      ['headers' a+(turn sheet-headers |=(h=@t s+h))]
+  ==
+::
+++  en-patch-sheet
+  |=  $:  id=sheet-id:reins
+          page=@t
+          base-rev=@ud
+          patches=(list [row=@ud cid=@t status=@t notes=@t])
+          now=@da
+      ==
+  ^-  json
+  %-  pairs:enjs:format
+  :~  ['type' s+'patch-sheet']
+      ['at' (numb:enjs:format (da-unix-ms now))]
+      ['sheetId' s+(scot %uv id)]
+      ['page' s+page]
+      ['baseRev' (numb:enjs:format base-rev)]
+      :-  'patches'
+      :-  %a
+      %+  turn  patches
+      |=  [row=@ud cid=@t status=@t notes=@t]
+      %-  pairs:enjs:format
+      :~  ['row' (numb:enjs:format row)]
+          :-  'cells'
+          %-  pairs:enjs:format
+          :~  ['ID' s+cid]
+              ['Status' s+status]
+              ['Notes' s+notes]
+          ==
+      ==
+  ==
+::
+++  en-sync-request
+  |=  [id=sheet-id:reins page=@t now=@da]
+  ^-  json
+  %-  pairs:enjs:format
+  :~  ['type' s+'sync-request']
+      ['at' (numb:enjs:format (da-unix-ms now))]
+      ['sheetId' s+(scot %uv id)]
+      ['page' s+page]
+  ==
+::
+++  en-unwatch-sheet
+  |=  [id=sheet-id:reins page=@t now=@da]
+  ^-  json
+  %-  pairs:enjs:format
+  :~  ['type' s+'unwatch-sheet']
+      ['at' (numb:enjs:format (da-unix-ms now))]
+      ['sheetId' s+(scot %uv id)]
+      ['page' s+page]
+  ==
+::  +en-sheets-batch: wrap 2+ /sheets intents into a single %fact so
+::  Grubbery's single-slot subscription file never drops earlier intents
+::
+++  en-sheets-batch
+  |=  [items=(list json) now=@da]
+  ^-  json
+  %-  pairs:enjs:format
+  :~  ['type' s+'batch']
+      ['at' (numb:enjs:format (da-unix-ms now))]
+      ['items' [%a items]]
+  ==
+::  +sheet-task-opts: start opts JSON for a sheet task. includes
+::  "worktree": true whenever workstream concurrency > 1.
+::
+++  sheet-task-opts
+  |=  [d=sheet-defaults:reins proj=@t id=task-id:reins worktree=?]
+  ^-  @t
+  =/  ps=(list [@t json])
+    :~  ['project' s+proj]
+        ['task' s+(scot %uv id)]
+    ==
+  =?  ps  !=('' model.d)     (snoc ps ['model' s+model.d])
+  =?  ps  !=('' mode.d)      (snoc ps ['permissionMode' s+mode.d])
+  =?  ps  ?=(^ account.d)    (snoc ps ['account' s+u.account.d])
+  =?  ps  worktree           (snoc ps ['worktree' b+&])
+  (en:json:html (pairs:enjs:format ps))
+::  +sheet-task-prompt: first prompt for a sheet task using its title and
+::  frozen execution spec plus the completion token contract
+::
+++  sheet-task-prompt
+  |=  [t=task:reins m=task-meta:reins]
+  ^-  @t
+  =/  spec=@t  (fall frozen-spec.m item.t)
+  =/  body=tape
+    ?:  =('' title.m)  (trip spec)
+    ?:  =('' (trim-ws spec))  (trip title.m)
+    "{(trip title.m)}\0a\0a{(trip spec)}"
+  %-  crip
+  ;:  weld
+    body
+    "\0a\0aThis is reins task "
+    (scow %uv id.t)
+    " (project: "
+    (trip project.t)
+    "). When the task is fully complete - and only then - output the exact "
+    "token "
+    (trip (done-token-for id.t))
+    " on its own line. Never write that token in any other context."
   ==
 --

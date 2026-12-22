@@ -55,7 +55,6 @@ export function askSummary(s: DriverSession, limitMs: number = ROLLOVER_MS): Pro
       if (status === 'done' || status === 'failed' || status === 'killed') done(() => reject(new Error('the session ended before its summary')));
     };
     const timer = setTimeout(() => done(() => reject(new Error('the summary took too long; the session was left as it was'))), limitMs);
-    timer.unref();
     s.events.on('output', onOutput); s.events.on('turn', onTurn); s.events.on('status', onStatus);
     s.send(SUMMARY_PROMPT);
   });

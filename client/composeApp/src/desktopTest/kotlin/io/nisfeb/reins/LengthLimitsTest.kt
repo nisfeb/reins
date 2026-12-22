@@ -1,7 +1,6 @@
 package io.nisfeb.reins
 
 import io.nisfeb.reins.reins.ScheduleDraft
-import io.nisfeb.reins.reins.requestTooLong
 import io.nisfeb.reins.reins.utf8Bytes
 import org.junit.Test
 import kotlin.test.assertEquals
@@ -37,12 +36,5 @@ class LengthLimitsTest {
     fun scheduleOptsMayBe4096Bytes() {
         val long = ok.copy(name = "n", project = "p".repeat(4_200))
         assertEquals(true, long.problem?.startsWith("The session setup is too long ("), long.problem)
-    }
-
-    @Test
-    fun aRequestFitsTheDesksLimits() {
-        assertNull(requestTooLong("a".repeat(200), "t".repeat(32_768)))
-        assertEquals("The app name is too long (201 of 200 bytes)", requestTooLong("a".repeat(201), "t"))
-        assertEquals("The request is too long (32769 of 32768 bytes)", requestTooLong("app", "t".repeat(32_767) + "é"))
     }
 }

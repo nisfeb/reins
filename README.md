@@ -60,9 +60,8 @@ client -> Eyre -> %reins agent -> lick -> harness -> AI driver
 - **Voice mode**: built-in offline speech-to-text and text-to-speech (sherpa-onnx), optional remote OpenAI-compatible STT/TTS server with automatic offline fallback, push-to-talk hold gesture on the composer microphone, hands-free voice loop, and optional Meta smart glasses integration.
 - **Peer review and goal mode**: run automated multi-round peer reviews between Claude Code and Antigravity sessions (`/review`), or set a long-horizon goal (`/goal`) that keeps a Claude or Antigravity session working across turns until a judge marks it done or blocked.
 - **Work safety and mobility**: file checkpoints with dry-run preview and rewind, session rollover to a fresh context, transcript handoff, full session moves (commits, uncommitted changes, and transcript) between machines, isolated per-task git worktrees, read-only Changes diffs, safe disk reclaim ("Free up space"), and read-only drain checks.
-- **Task manager**: a synced action-item list whose designated task host prompts each open task's assignee on a global behn timer until the agent outputs its completion token. Tasks can be parked, nudged immediately, or reassigned.
+- **Unified Kanban board and collaborative Lattice sheets**: manage ad-hoc tasks, migrated feature requests, and collaborative workstreams backed by shared Lattice `fods` spreadsheets on one global 6-column Kanban board (`Parked`, `Queued`, `Working`, `Needs you`, `Review`, `Done`). Filter by sheet, project, or source, gate execution on explicit human `Ready` marks, enforce configurable workstream-wide concurrency (automatically isolating parallel runs in per-task git worktrees when concurrency exceeds `1`), freeze specs on start while flagging post-start collaborator edits for follow-up, and archive finished sheets to hide their cards automatically.
 - **Schedules**: run saved prompts in fresh sessions on a timer (hourly, daily, every N hours, weekly) or on events (new mail in a watched connection or an HTTP webhook POST). Supports quiet runs via a `[SILENT]` marker, failure streak tracking, and 20-run outcome history.
-- **Feature requests**: capture ideas as held requests and queue them per project to execute sequentially, each in a fresh session.
 - **Service connections**: grant projects scoped access to IMAP/SMTP mail, Gmail (desktop OAuth), or plain environment secrets, with per-scope confirmation cards, recipient allowlists, and an audit log. Credentials stay on the host harness and never live in ship state.
 - **Fleet dispatch, updates, and watchdog**: New Session ranks candidate machines and Claude accounts by resources, repo cleanliness, and remaining usage windows. Machines can be updated remotely (`Update all`), paused, drained, or retired. Watchdog probes monitor host heartbeats and local services (`http`, `docker`, `systemd`, `path`, `disk`, `freshness`, `command`) on both full hosts and non-dispatchable watcher-only appliances.
 - **Owners, members, and ship copy**: distinguish machine owners from session-only members, and copy projects, schedules, and secret-free connection records directly between ships.
@@ -185,7 +184,7 @@ Copies carry at most 500 items of each kind and skip connections whose host is n
 
 ## Documentation
 
-- **Agent (`%reins` desk):** [`desk/README.md`](desk/README.md) (currently **state 25**, **protocol 22**)
+- **Agent (`%reins` desk):** [`desk/README.md`](desk/README.md) (currently **state 26**, **protocol 23**)
 - **Harness daemon:** [`harness/README.md`](harness/README.md)
 - **Desktop and Android client:** [`client/README.md`](client/README.md)
 - **Fleet provisioning and watchdog:** [`docs/FLEET.md`](docs/FLEET.md)

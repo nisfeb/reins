@@ -1,12 +1,8 @@
 package io.nisfeb.reins.ui
 
-import io.nisfeb.reins.reins.StatusTone
-import io.nisfeb.reins.reins.modelLabel
-import io.nisfeb.reins.ui.theme.Radii
-import io.nisfeb.reins.ui.theme.tint
-import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,18 +22,21 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -46,35 +45,68 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import io.nisfeb.reins.reins.AgentDesc
 import io.nisfeb.reins.reins.Assignee
 import io.nisfeb.reins.reins.BoardCard
 import io.nisfeb.reins.reins.BoardColumn
+import io.nisfeb.reins.reins.BoardFilter
+import io.nisfeb.reins.reins.DEFAULT_PERMISSION_MODE
 import io.nisfeb.reins.reins.Device
 import io.nisfeb.reins.reins.Dispatch
 import io.nisfeb.reins.reins.MODELS
 import io.nisfeb.reins.reins.MachineState
-import io.nisfeb.reins.reins.heldMachineNotes
-import io.nisfeb.reins.reins.heldText
-import io.nisfeb.reins.reins.placeableMachines
+import io.nisfeb.reins.reins.PERMISSION_MODES
 import io.nisfeb.reins.reins.SessionSummary
+import io.nisfeb.reins.reins.SheetDefaults
+import io.nisfeb.reins.reins.SheetStatus
+import io.nisfeb.reins.reins.SheetsResponse
 import io.nisfeb.reins.reins.Sid
+import io.nisfeb.reins.reins.SourceFilter
+import io.nisfeb.reins.reins.StatusTone
 import io.nisfeb.reins.reins.Task
 import io.nisfeb.reins.reins.TaskHost
+import io.nisfeb.reins.reins.TaskSource
+import io.nisfeb.reins.reins.WorkstreamSheet
 import io.nisfeb.reins.reins.canShowChanges
+import io.nisfeb.reins.reins.displayHeadline
 import io.nisfeb.reins.reins.drSeconds
+import io.nisfeb.reins.reins.effectiveSpec
 import io.nisfeb.reins.reins.firstColumn
+import io.nisfeb.reins.reins.hasUnackedSpecEdit
+import io.nisfeb.reins.reins.heldMachineNotes
+import io.nisfeb.reins.reins.heldText
+import io.nisfeb.reins.reins.isDraft
+import io.nisfeb.reins.reins.isHidden
 import io.nisfeb.reins.reins.isLive
+import io.nisfeb.reins.reins.isRemovedFromSheet
+import io.nisfeb.reins.reins.isSyncingId
+import io.nisfeb.reins.reins.isTaskHiddenOrArchived
+import io.nisfeb.reins.reins.latticeSheetUrl
+import io.nisfeb.reins.reins.modeLabel
+import io.nisfeb.reins.reins.modelLabel
 import io.nisfeb.reins.reins.nextRunAt
 import io.nisfeb.reins.reins.nextTickAt
+import io.nisfeb.reins.reins.placeableMachines
+import io.nisfeb.reins.reins.sheetConcurrencyLabel
+import io.nisfeb.reins.reins.sheetPagePreview
 import io.nisfeb.reins.reins.shortShip
 import io.nisfeb.reins.reins.taskBoard
-import io.nisfeb.reins.reins.taskGroups
+import io.nisfeb.reins.reins.taskProjects
+import io.nisfeb.reins.reins.visibleSheets
+import io.nisfeb.reins.ui.theme.Radii
+import io.nisfeb.reins.ui.theme.tint
 
 /** A task's status as a terminal glyph: open ○, parked ‖, done ✓, cancelled ✗. */
 fun taskGlyph(status: String): String = when (status) {
@@ -119,25 +151,31 @@ fun columnAge(column: BoardColumn, now: Long, since: Long?): String =
     listOf(column.label.lowercase(), since?.let { relativeAge(now, minOf(it, now)) }.orEmpty())
         .filter { it.isNotEmpty() }.joinToString(" ")
 
-/** What the board shows beside itself: nothing, the new-task form, or the task host's settings. */
-private enum class BoardPanel { None, NewTask, Host }
+/** Compact workstream chip label: name with active/queued counts. */
+fun sheetChipLabel(sheet: WorkstreamSheet): String = buildString {
+    append(sheet.name)
+    append(" · ${sheet.counts.active} active")
+    if (sheet.counts.queued > 0) append(", ${sheet.counts.queued} queued")
+    if (sheet.status == SheetStatus.Archived) append(" (archived)")
+}
+
+/** What the board shows beside itself. */
+private sealed interface BoardPanel {
+    data object None : BoardPanel
+    data object NewTask : BoardPanel
+    data class EditTask(val task: Task) : BoardPanel
+    data object NewSheet : BoardPanel
+    data class EditSheet(val sheet: WorkstreamSheet) : BoardPanel
+    data object Host : BoardPanel
+}
 
 /**
- * The cluster task board, styled like the session screen's terminal (in the
- * brand's amber on navy): monospace, dense cards, machines by their short
- * names. Stateless like the other screens: it takes the task map plus the
- * device/inventory data the add-form pickers need, and a bag of callbacks
- * bound to the store actions.
- *
- * Each task is a card in the column [taskBoard] derives for it from its
- * bound session: Parked, Queued, Working, Needs you, Review, Done. Wide, the
- * columns sit side by side; narrow, one shows at a time, picked from a row
- * of chips. A card's actions follow its column, the rest under its "⋯".
- * "+ New task" opens the add form, which composes an [Assignee] from the
- * device/agent/model pickers and calls [onAdd]; the gear opens the
- * task-host control, which designates the host and dispatch tick.
+ * The unified global Kanban board ("Board"), styled like the session screen's
+ * terminal (amber on navy): monospace, dense cards, machines by short names.
+ * Consolidates manual tasks, migrated feature requests, and collaborative
+ * Lattice workstream sheets into one 6-column board with multi-facet filtering.
  */
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun TasksScreen(
     tasks: Map<String, Task>,
@@ -155,8 +193,6 @@ fun TasksScreen(
     onResume: (String) -> Unit = {},
     onSetTaskHost: (String?) -> Unit,
     onSetTick: (String?) -> Unit,
-    /** Opens the feature requests; null hides the action. */
-    onOpenRequests: (() -> Unit)? = null,
     onBack: () -> Unit,
     /** Projects and their checkouts per machine, for the project picker and the working directory. */
     dispatch: Dispatch? = null,
@@ -180,28 +216,145 @@ fun TasksScreen(
     onOpenChanges: ((Sid, String) -> Unit)? = null,
     /** This ship's own machine state (it can be paused); a device's is on its row. */
     selfState: MachineState = MachineState.Active,
+    /** Collaborative Lattice workstream sheets and connection status (`/x/sheets`, protocol 23). */
+    sheetsResponse: SheetsResponse? = null,
+    /** Base URL of our controller ship (for direct Lattice open/copy links). */
+    shipBaseUrl: String? = null,
+    /** Add a unified card with optional title, opts, and explicit Ready/Draft gate (protocol 23). */
+    onAddCard: ((project: String, title: String, item: String, assignee: Assignee, cwd: String, opts: String, ready: Boolean) -> Unit)? = null,
+    /** Edit an unstarted board card (protocol 23). */
+    onEditCard: ((id: String, project: String, title: String, item: String, assignee: Assignee, cwd: String, opts: String) -> Unit)? = null,
+    /** Explicitly mark a card Ready or back to Draft (protocol 23). */
+    onSetReady: ((id: String, ready: Boolean) -> Unit)? = null,
+    /** Create a new collaborative Lattice workstream sheet (protocol 23). */
+    onCreateSheet: ((name: String, concurrency: Int, defaults: SheetDefaults) -> Unit)? = null,
+    /** Edit an existing collaborative Lattice workstream sheet (protocol 23). */
+    onUpdateSheet: ((id: String, name: String, concurrency: Int, defaults: SheetDefaults) -> Unit)? = null,
+    /** Request an immediate sync of a workstream sheet (protocol 23). */
+    onSyncSheet: ((id: String) -> Unit)? = null,
+    /** Archive a workstream sheet (protocol 23). */
+    onArchiveSheet: ((id: String) -> Unit)? = null,
+    /** Acknowledge a post-start spec edit, optionally spawning a draft follow-up card (protocol 23). */
+    onAckSpecEdit: ((taskId: String, spawn: Boolean) -> Unit)? = null,
 ) {
     val deviceOptions = listOf(ourPatp) + devices.map { it.ship }
-    // a new task goes only to an active machine; the rest are named with why
     val placeable = placeableMachines(ourPatp, selfState, devices)
     val heldNotes = heldMachineNotes(ourPatp, selfState, devices)
-    // the clock the run times count from, moving on its own
     var now by remember { mutableStateOf(clock()) }
     LaunchedEffect(liveClock) {
         while (liveClock) { kotlinx.coroutines.delay(30_000); now = clock() }
     }
+
+    val uriHandler = LocalUriHandler.current
+    val clipboard = LocalClipboardManager.current
+    fun openLatticePage(page: String) {
+        val url = latticeSheetUrl(shipBaseUrl, page)
+        if (url != null) runCatching { uriHandler.openUri(url) }
+        else runCatching { uriHandler.openUri(LATTICE_PAGE + page) }
+    }
+    fun copyLatticeLink(page: String): String {
+        val link = latticeSheetUrl(shipBaseUrl, page) ?: page
+        clipboard.setText(AnnotatedString(link))
+        return link
+    }
+
+    val allSheets = sheetsResponse?.sheets.orEmpty()
+    val latticeConnected = sheetsResponse?.latticeConnected == true
+    val sheetsById = remember(allSheets) { allSheets.associateBy { it.id } }
+    val archivedSheetIds = remember(allSheets) {
+        allSheets.filter { it.status == SheetStatus.Archived }.mapTo(HashSet()) { it.id }
+    }
+
+    var showArchived by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var sheetPick by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    var projectPick by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    var sourcePickName by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(SourceFilter.All.name) }
+    val sourcePick = SourceFilter.entries.firstOrNull { it.name == sourcePickName } ?: SourceFilter.All
+
+    val shownSheets = remember(allSheets, showArchived) { visibleSheets(allSheets, showArchived) }
+    val selectedSheet = sheetPick?.let { id -> shownSheets.firstOrNull { it.id == id } }
+    val projects = remember(tasks, showArchived, archivedSheetIds) {
+        taskProjects(tasks.values, showArchived, archivedSheetIds)
+    }
+    val selectedProject = projectPick?.takeIf { it in projects }
+
+    val filter = BoardFilter(
+        sheetId = selectedSheet?.id,
+        project = selectedProject,
+        source = sourcePick,
+        showArchived = showArchived,
+    )
+    val board = taskBoard(
+        tasks = tasks.values,
+        sessions = sessions,
+        waiting = waiting,
+        preview = preview,
+        filter = filter,
+        archivedSheetIds = archivedSheetIds,
+    )
+    val visibleTasks = remember(tasks, showArchived, archivedSheetIds) {
+        tasks.values.filter { showArchived || !isTaskHiddenOrArchived(it, archivedSheetIds) }
+    }
+    val openCount = visibleTasks.count { it.status == "open" }
+
     val tickSecs = drSeconds(taskHost?.tick)
     val nextTick = nextTickAt(taskHost?.nextTick, tickSecs, now)
-    val open = tasks.values.count { it.status == "open" }
-    var panel by remember { mutableStateOf(BoardPanel.None) }
-    val toggle = { p: BoardPanel -> panel = if (panel == p) BoardPanel.None else p }
-    // the group of projects shown; null is all (as the session list's chips)
-    var groupPick by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
-    val groups = taskGroups(tasks.values)
-    val group = groupPick?.takeIf { it in groups }
-    val board = taskBoard(tasks.values, sessions, waiting, preview, group)
-    // narrow: the column shown, kept while the form takes the board's place
+    var panel by remember { mutableStateOf<BoardPanel>(BoardPanel.None) }
+    val togglePanel = { p: BoardPanel -> panel = if (panel == p) BoardPanel.None else p }
     var columnPick by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    var overflowOpen by remember { mutableStateOf(false) }
+    var archiveConfirm by remember { mutableStateOf<WorkstreamSheet?>(null) }
+    var specDiffTask by remember { mutableStateOf<Task?>(null) }
+    var createdBanner by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var copiedPage by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(copiedPage) {
+        if (copiedPage != null) {
+            kotlinx.coroutines.delay(2_500)
+            copiedPage = null
+        }
+    }
+
+    // Archive confirmation dialog
+    archiveConfirm?.let { sheet ->
+        AlertDialog(
+            onDismissRequest = { archiveConfirm = null },
+            title = { Text("Archive ${sheet.name}?") },
+            text = {
+                Text(
+                    "Syncing with Lattice will stop and this sheet's cards will hide from the active board automatically. " +
+                        "Any running sessions will continue cleanly, and the Lattice spreadsheet (${sheet.page}) will be kept.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    onArchiveSheet?.invoke(sheet.id)
+                    if (!showArchived && sheetPick == sheet.id) sheetPick = null
+                    archiveConfirm = null
+                }) { Text("Archive") }
+            },
+            dismissButton = {
+                TextButton(onClick = { archiveConfirm = null }) { Text("Cancel") }
+            },
+        )
+    }
+
+    // Spec-edited comparison dialog
+    specDiffTask?.let { task ->
+        SpecEditedDialog(
+            task = task,
+            onCreateFollowUp = {
+                onAckSpecEdit?.invoke(task.id, true)
+                specDiffTask = null
+            },
+            onDismissFlag = {
+                onAckSpecEdit?.invoke(task.id, false)
+                specDiffTask = null
+            },
+            onClose = { specDiffTask = null },
+        )
+    }
 
     Scaffold(
         containerColor = TermBg,
@@ -209,22 +362,55 @@ fun TasksScreen(
             ReinsTopBar(
                 title = {
                     Column {
-                        OneLine("Tasks", style = MaterialTheme.typography.titleMedium)
-                        OneLine("$open open · ${tasks.size} total", style = MaterialTheme.typography.labelSmall, color = TermDim)
+                        OneLine("Board", style = MaterialTheme.typography.titleMedium)
+                        OneLine("$openCount open · ${visibleTasks.size} total", style = MaterialTheme.typography.labelSmall, color = TermDim)
                     }
                 },
                 navigationIcon = { BackIcon(onClick = onBack) },
                 actions = {
-                    TextButton(onClick = { toggle(BoardPanel.NewTask) }) { Text("+ New task") }
-                    // the host and its tick: set once, so kept off the board
+                    TextButton(onClick = { togglePanel(BoardPanel.NewTask) }) { Text("+ New task") }
+                    TooltipBox(
+                        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+                        tooltip = {
+                            PlainTooltip {
+                                Text(
+                                    if (latticeConnected) "Create a collaborative Lattice workstream sheet"
+                                    else "Lattice not connected on controller",
+                                )
+                            }
+                        },
+                        state = rememberTooltipState(),
+                    ) {
+                        TextButton(
+                            onClick = { togglePanel(BoardPanel.NewSheet) },
+                            enabled = latticeConnected,
+                            modifier = Modifier.testTag("new-sheet-button"),
+                        ) { Text("+ New sheet") }
+                    }
                     IconTooltip("Task host") {
                         TextButton(
-                            onClick = { toggle(BoardPanel.Host) },
+                            onClick = { togglePanel(BoardPanel.Host) },
                             modifier = Modifier.semantics { contentDescription = "Task host settings" },
                         ) { Text("⚙") }
                     }
-                    // feature requests: written now, started later, queued per app
-                    onOpenRequests?.let { TextButton(onClick = it) { Text("Requests") } }
+                    Box {
+                        IconTooltip("Board options") {
+                            TextButton(
+                                onClick = { overflowOpen = true },
+                                modifier = Modifier.semantics { contentDescription = "Board options" },
+                            ) { Text("⋯") }
+                        }
+                        DropdownMenu(expanded = overflowOpen, onDismissRequest = { overflowOpen = false }) {
+                            DropdownMenuItem(
+                                text = { Text(if (showArchived) "✓ Show archived" else "Show archived") },
+                                onClick = {
+                                    showArchived = !showArchived
+                                    overflowOpen = false
+                                },
+                                modifier = Modifier.testTag("toggle-show-archived"),
+                            )
+                        }
+                    }
                 },
             )
         },
@@ -242,54 +428,143 @@ fun TasksScreen(
                 Box(Modifier.padding(start = 4.dp, top = 6.dp, bottom = 2.dp)) {
                     TaskHostLine(taskHost, nextTick?.let { if (it <= now + 30) "now" else relativeAge(it, now) })
                 }
-            }
-            if (groups.isNotEmpty()) {
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ChoiceChip(selected = group == null, onClick = { groupPick = null }, label = { Text("All") })
-                    groups.forEach { g ->
-                        ChoiceChip(selected = group == g, onClick = { groupPick = if (group == g) null else g },
-                            label = { Text(g) })
-                    }
+                createdBanner?.let { (name, page) ->
+                    val resolvedPage = allSheets.firstOrNull { it.name == name }?.page?.takeIf { it.isNotBlank() } ?: page
+                    SheetCreatedBanner(
+                        name = name,
+                        page = resolvedPage,
+                        copied = copiedPage == resolvedPage,
+                        onOpenLattice = { openLatticePage(resolvedPage) },
+                        onCopyLink = { copyLatticeLink(resolvedPage); copiedPage = resolvedPage },
+                        onDismiss = { createdBanner = null },
+                    )
                 }
             }
+
+            // Multi-facet filter bar: Workstreams/Sheets, Projects, Source, plus archived indicator
+            BoardFilterBar(
+                sheets = shownSheets,
+                selectedSheetId = selectedSheet?.id,
+                onSelectSheet = { sheetPick = it },
+                projects = projects,
+                selectedProject = selectedProject,
+                onSelectProject = { projectPick = if (selectedProject == it) null else it },
+                source = sourcePick,
+                onSelectSource = { sourcePickName = it.name },
+                showSourceBar = shownSheets.isNotEmpty() || tasks.values.any { it.meta?.source == TaskSource.Sheet },
+                showArchived = showArchived,
+                onClearArchived = { showArchived = false },
+            )
+
+            // Selected workstream context strip
+            selectedSheet?.let { sheet ->
+                WorkstreamContextStrip(
+                    sheet = sheet,
+                    now = now,
+                    copied = copiedPage == sheet.page,
+                    onOpenLattice = { openLatticePage(sheet.page) },
+                    onCopyLink = { copyLatticeLink(sheet.page); copiedPage = sheet.page },
+                    onSyncNow = { onSyncSheet?.invoke(sheet.id) },
+                    onEdit = { panel = BoardPanel.EditSheet(sheet) },
+                    onArchive = { archiveConfirm = sheet },
+                )
+            }
+
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val narrow = maxWidth < NARROW_SCREEN
                 val side: @Composable (Modifier) -> Unit = { m ->
                     Column(m.verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        val panelTitle = when (panel) {
+                            BoardPanel.NewTask -> "New task"
+                            is BoardPanel.EditTask -> "Edit task"
+                            BoardPanel.NewSheet -> "New sheet"
+                            is BoardPanel.EditSheet -> "Edit sheet"
+                            BoardPanel.Host -> "Task host"
+                            BoardPanel.None -> ""
+                        }
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(if (panel == BoardPanel.NewTask) "New task" else "Task host",
-                                style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                            Text(
+                                panelTitle,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f),
+                            )
                             Act("Close", TermDim) { panel = BoardPanel.None }
                         }
-                        if (panel == BoardPanel.NewTask) AddTaskForm(
-                            deviceOptions = placeable,
-                            heldNotes = heldNotes,
-                            inventoryByShip = inventoryByShip,
-                            dispatch = dispatch,
-                            lastUsed = lastUsed,
-                            // added: back to the board, where its card now stands
-                            onAdd = { p, i, a, c -> onAdd(p, i, a, c); panel = BoardPanel.None },
-                        ) else TaskHostControl(
-                            taskHost = taskHost,
-                            deviceOptions = deviceOptions,
-                            onSetTaskHost = onSetTaskHost,
-                            onSetTick = onSetTick,
-                        )
+                        when (val p = panel) {
+                            BoardPanel.NewTask -> AddTaskForm(
+                                deviceOptions = placeable,
+                                heldNotes = heldNotes,
+                                inventoryByShip = inventoryByShip,
+                                dispatch = dispatch,
+                                lastUsed = lastUsed,
+                                editing = null,
+                                onSubmit = { proj, title, item, assignee, cwd, ready ->
+                                    if (onAddCard != null) onAddCard(proj, title, item, assignee, cwd, "", ready)
+                                    else onAdd(proj, item, assignee, cwd)
+                                    panel = BoardPanel.None
+                                },
+                            )
+                            is BoardPanel.EditTask -> AddTaskForm(
+                                deviceOptions = placeable,
+                                heldNotes = heldNotes,
+                                inventoryByShip = inventoryByShip,
+                                dispatch = dispatch,
+                                lastUsed = lastUsed,
+                                editing = p.task,
+                                onSubmit = { proj, title, item, assignee, cwd, _ ->
+                                    onEditCard?.invoke(p.task.id, proj, title, item, assignee, cwd, p.task.meta?.opts.orEmpty())
+                                    panel = BoardPanel.None
+                                },
+                            )
+                            BoardPanel.NewSheet -> SheetForm(
+                                deviceOptions = placeable,
+                                inventoryByShip = inventoryByShip,
+                                dispatch = dispatch,
+                                lastUsed = lastUsed,
+                                editing = null,
+                                onSubmit = { name, concurrency, defaults ->
+                                    onCreateSheet?.invoke(name, concurrency, defaults)
+                                    createdBanner = name to sheetPagePreview(name)
+                                    panel = BoardPanel.None
+                                },
+                            )
+                            is BoardPanel.EditSheet -> SheetForm(
+                                deviceOptions = placeable,
+                                inventoryByShip = inventoryByShip,
+                                dispatch = dispatch,
+                                lastUsed = lastUsed,
+                                editing = p.sheet,
+                                onSubmit = { name, concurrency, defaults ->
+                                    onUpdateSheet?.invoke(p.sheet.id, name, concurrency, defaults)
+                                    panel = BoardPanel.None
+                                },
+                            )
+                            BoardPanel.Host -> TaskHostControl(
+                                taskHost = taskHost,
+                                deviceOptions = deviceOptions,
+                                onSetTaskHost = onSetTaskHost,
+                                onSetTick = onSetTick,
+                            )
+                            BoardPanel.None -> {}
+                        }
                     }
                 }
                 val card: @Composable (BoardCard) -> Unit = { c ->
                     val t = c.task
                     val host = c.session?.host ?: t.assignee.device
                     val nextRun = nextRunAt(t.lastRun, tickSecs, nextTick)
+                    val sheetLabel = t.meta?.sheetName
+                        ?: t.meta?.sheetId?.let { sheetsById[it]?.name }
+                    val canEdit = onEditCard != null && t.meta?.started != true && t.status in setOf("open", "parked")
                     TaskCard(
                         card = c,
                         age = columnAge(c.column, now, c.since),
                         times = taskTimes(now, t.lastRun, nextRun, t.status == "open"),
                         clockTimes = taskClockTimes(t.lastRun, nextRun, t.status == "open"),
                         resultWhen = t.result?.let { relativeTime(now, minOf(it.at, now)) },
+                        sheetLabel = sheetLabel,
                         onOpenSession = c.opens?.let { sid -> { onOpenSession(sid, host) } },
-                        // the session's commits and diffs, where its machine's harness can show them
                         onOpenChanges = onOpenChanges?.takeIf {
                             c.session != null && c.session.agentId == "claude-code" && c.session.cwd.isNotBlank() &&
                                 canShowChanges(inventoryByShip[c.session.host])
@@ -299,26 +574,38 @@ fun TasksScreen(
                         onCancel = { onCancel(t.id) },
                         onPark = { onPark(t.id) },
                         onResume = { onResume(t.id) },
+                        onMarkReady = onSetReady?.let { f -> { f(t.id, true) } },
+                        onEdit = if (canEdit) { { panel = BoardPanel.EditTask(t) } } else null,
+                        onOpenSpecDiff = if (t.hasUnackedSpecEdit()) { { specDiffTask = t } } else null,
                         onDelete = { onDelete(t.id) },
                     )
                 }
+                val boardEmpty = visibleTasks.isEmpty() && allSheets.isEmpty()
                 when {
-                    // a phone has no room for both: the panel takes the board's place
                     narrow && panel != BoardPanel.None -> side(Modifier.fillMaxSize())
-                    narrow -> NarrowBoard(board, tasks.isEmpty(), columnPick, { columnPick = it }, card)
+                    narrow -> NarrowBoard(board, boardEmpty, columnPick, { columnPick = it }, card)
                     else -> Row(Modifier.fillMaxSize()) {
                         if (panel != BoardPanel.None) {
-                            side(Modifier.width(360.dp).fillMaxHeight())
+                            side(Modifier.width(380.dp).fillMaxHeight())
                         }
-                        if (tasks.isEmpty()) Text("No tasks yet", color = TermDim, style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.padding(16.dp))
-                        else BoardColumn.entries.forEach { col ->
-                            val cards = board[col].orEmpty()
-                            // each column a rounded lane, one tonal step up from the page
-                            Column(Modifier.weight(1f).fillMaxHeight().padding(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 8.dp)
-                                .clip(Radii.lg).background(panelColor())) {
-                                ColumnHeader(col, cards.size)
-                                Box(Modifier.padding(horizontal = 6.dp)) { BoardList(col, cards, card) }
+                        if (boardEmpty) {
+                            Text(
+                                "No tasks yet",
+                                color = TermDim,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.padding(16.dp),
+                            )
+                        } else {
+                            BoardColumn.entries.forEach { col ->
+                                val cards = board[col].orEmpty()
+                                Column(
+                                    Modifier.weight(1f).fillMaxHeight()
+                                        .padding(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 8.dp)
+                                        .clip(Radii.lg).background(panelColor()),
+                                ) {
+                                    ColumnHeader(col, cards.size)
+                                    Box(Modifier.padding(horizontal = 6.dp)) { BoardList(col, cards, card) }
+                                }
                             }
                         }
                     }
@@ -328,12 +615,337 @@ fun TasksScreen(
     }
 }
 
+/** Multi-facet filter chips: workstream sheets, projects, source, and archived state. */
+@Composable
+private fun BoardFilterBar(
+    sheets: List<WorkstreamSheet>,
+    selectedSheetId: String?,
+    onSelectSheet: (String?) -> Unit,
+    projects: List<String>,
+    selectedProject: String?,
+    onSelectProject: (String) -> Unit,
+    source: SourceFilter,
+    onSelectSource: (SourceFilter) -> Unit,
+    showSourceBar: Boolean,
+    showArchived: Boolean,
+    onClearArchived: () -> Unit,
+) {
+    val hasSheetBar = sheets.isNotEmpty()
+    val hasProjectBar = projects.size >= 2 || selectedProject != null
+    if (!hasSheetBar && !hasProjectBar && !showSourceBar && !showArchived) return
+
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        if (hasSheetBar) {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ChoiceChip(
+                    selected = selectedSheetId == null,
+                    onClick = { onSelectSheet(null) },
+                    label = { Text("All") },
+                    modifier = Modifier.testTag("filter-sheet-all"),
+                )
+                sheets.forEach { s ->
+                    ChoiceChip(
+                        selected = selectedSheetId == s.id,
+                        onClick = { onSelectSheet(if (selectedSheetId == s.id) null else s.id) },
+                        label = { Text(sheetChipLabel(s)) },
+                        modifier = Modifier.testTag("filter-sheet-${s.id}"),
+                    )
+                }
+            }
+        }
+        if (hasProjectBar || showSourceBar || showArchived) {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (showSourceBar) {
+                    SourceFilter.entries.forEach { src ->
+                        ChoiceChip(
+                            selected = source == src,
+                            onClick = { onSelectSource(src) },
+                            label = { Text(src.label) },
+                            modifier = Modifier.testTag("filter-source-${src.name}"),
+                        )
+                    }
+                }
+                if (hasProjectBar) {
+                    if (!hasSheetBar && !showSourceBar) {
+                        ChoiceChip(
+                            selected = selectedProject == null,
+                            onClick = { selectedProject?.let(onSelectProject) },
+                            label = { Text("All") },
+                            modifier = Modifier.testTag("filter-project-all"),
+                        )
+                    }
+                    projects.forEach { p ->
+                        ChoiceChip(
+                            selected = selectedProject == p,
+                            onClick = { onSelectProject(p) },
+                            label = { Text(p) },
+                            modifier = Modifier.testTag("filter-project-$p"),
+                        )
+                    }
+                }
+                if (showArchived) {
+                    ChoiceChip(
+                        selected = true,
+                        onClick = onClearArchived,
+                        label = { Text("Showing archived ×") },
+                        modifier = Modifier.testTag("filter-archived-active"),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Compact workstream strip shown when a sheet chip is selected. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun WorkstreamContextStrip(
+    sheet: WorkstreamSheet,
+    now: Long,
+    copied: Boolean,
+    onOpenLattice: () -> Unit,
+    onCopyLink: () -> Unit,
+    onSyncNow: () -> Unit,
+    onEdit: () -> Unit,
+    onArchive: () -> Unit,
+) {
+    val archived = sheet.status == SheetStatus.Archived
+    val syncLabel = sheet.lastSync?.let { "Synced ${relativeTime(now, minOf(it, now))}" } ?: "Not synced yet"
+    val colors = MaterialTheme.colorScheme
+    Column(
+        modifier = Modifier.fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .clip(Radii.md)
+            .background(panelColor())
+            .border(1.dp, colors.outlineVariant.copy(alpha = 0.6f), Radii.md)
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .testTag("workstream-strip"),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(
+                sheet.name,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = TermBright,
+            )
+            if (sheet.page.isNotBlank()) {
+                Text(sheet.page, style = MaterialTheme.typography.labelSmall, color = TermDim)
+            }
+            Text(
+                sheetConcurrencyLabel(sheet),
+                style = MaterialTheme.typography.labelSmall,
+                color = if (sheet.concurrency > 1) TermAccent else TermFg,
+                modifier = Modifier.testTag("workstream-concurrency"),
+            )
+            Text(syncLabel, style = MaterialTheme.typography.labelSmall, color = TermDim)
+            if (sheet.status == SheetStatus.Creating) {
+                TonePill("Creating", StatusTone.Working)
+            } else if (sheet.status == SheetStatus.Error) {
+                TonePill("Sync error", StatusTone.Error)
+            } else if (archived) {
+                TonePill("Archived", StatusTone.Quiet)
+            }
+        }
+        if (sheet.lastError.isNotBlank()) {
+            Text(sheet.lastError, style = MaterialTheme.typography.bodySmall, color = TermRemove)
+        }
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Act("Open & share in Lattice", TermAccent, onOpenLattice)
+            Act(if (copied) "Copied link" else "Copy link", TermDim, onCopyLink)
+            if (!archived) {
+                Act("Sync now", TermFg, onSyncNow)
+                Act("Edit", TermFg, onEdit)
+                Act("Archive", TermRemove, onArchive)
+            }
+        }
+    }
+}
+
+/** Inline banner displayed after creating a new workstream sheet with direct open/share action. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun SheetCreatedBanner(
+    name: String,
+    page: String,
+    copied: Boolean,
+    onOpenLattice: () -> Unit,
+    onCopyLink: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    FlowRow(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+            .clip(Radii.md)
+            .background(tint(colors.primary, 0.12f))
+            .border(1.dp, colors.primary.copy(alpha = 0.45f), Radii.md)
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .testTag("sheet-created-banner"),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Text(
+            "Sheet ready: $name ($page)",
+            style = MaterialTheme.typography.bodySmall,
+            color = TermBright,
+        )
+        Act("Open & share in Lattice", TermAccent, onOpenLattice)
+        Act(if (copied) "Copied link" else "Copy link", TermFg, onCopyLink)
+        Act("Dismiss", TermDim, onDismiss)
+    }
+}
+
+/** Side-by-side comparison dialog for post-start sheet spec edits. */
+@Composable
+private fun SpecEditedDialog(
+    task: Task,
+    onCreateFollowUp: () -> Unit,
+    onDismissFlag: () -> Unit,
+    onClose: () -> Unit,
+) {
+    Dialog(
+        onDismissRequest = onClose,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(0.92f).heightIn(max = 680.dp),
+            shape = Radii.lg,
+            color = panelColor(),
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "Spec edited in sheet",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TermBright,
+                        )
+                        OneLine(
+                            listOfNotNull(task.meta?.shortId?.takeIf { it.isNotBlank() }, task.displayHeadline())
+                                .joinToString(" · "),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TermDim,
+                        )
+                    }
+                    Act("Close", TermDim, onClose)
+                }
+                Text(
+                    "Execution spec is frozen once work begins. Review the updated sheet spec and either spawn a draft follow-up task or dismiss this notice.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TermDim,
+                )
+                BoxWithConstraints(Modifier.weight(1f, fill = false).fillMaxWidth()) {
+                    val wide = maxWidth >= 600.dp
+                    val frozenBox: @Composable (Modifier) -> Unit = { m ->
+                        SpecPane(
+                            heading = "Original execution spec (frozen)",
+                            body = task.effectiveSpec(),
+                            modifier = m,
+                        )
+                    }
+                    val updatedBox: @Composable (Modifier) -> Unit = { m ->
+                        SpecPane(
+                            heading = "Updated sheet spec",
+                            body = task.meta?.sheetSpec.orEmpty().ifBlank { "(empty)" },
+                            highlight = true,
+                            modifier = m,
+                        )
+                    }
+                    if (wide) {
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 160.dp, max = 380.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            frozenBox(Modifier.weight(1f).fillMaxHeight())
+                            updatedBox(Modifier.weight(1f).fillMaxHeight())
+                        }
+                    } else {
+                        Column(
+                            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            frozenBox(Modifier.fillMaxWidth())
+                            updatedBox(Modifier.fillMaxWidth())
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(onClick = onDismissFlag) { Text("Dismiss") }
+                    Spacer(Modifier.width(8.dp))
+                    Button(onClick = onCreateFollowUp) { Text("Create follow-up task") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpecPane(
+    heading: String,
+    body: String,
+    highlight: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    Column(
+        modifier = modifier
+            .clip(Radii.md)
+            .background(cardColor())
+            .border(
+                1.dp,
+                if (highlight) colors.primary.copy(alpha = 0.55f) else colors.outlineVariant.copy(alpha = 0.5f),
+                Radii.md,
+            )
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            heading,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = if (highlight) TermAccent else TermDim,
+        )
+        Box(Modifier.verticalScroll(rememberScrollState())) {
+            Text(body, style = MaterialTheme.typography.bodySmall, color = TermFg)
+        }
+    }
+}
+
 /** A column's name in small caps and how many cards it holds, as a sidebar group's heading. */
 @Composable
 private fun ColumnHeader(col: BoardColumn, count: Int) {
-    SectionHeader(col.label, count,
+    SectionHeader(
+        col.label,
+        count,
         Modifier.semantics(mergeDescendants = true) { contentDescription = "${col.label}: $count" },
-        tone = columnTone(col).takeIf { col == BoardColumn.NeedsYou && count > 0 })
+        tone = columnTone(col).takeIf { col == BoardColumn.NeedsYou && count > 0 },
+    )
 }
 
 /** The status mark a column's cards carry: needs you asks, working spins, the rest are quiet. */
@@ -352,14 +964,27 @@ private fun BoardList(col: BoardColumn, cards: List<BoardCard>, card: @Composabl
         contentPadding = PaddingValues(bottom = 12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        if (cards.isEmpty()) item { Text("Nothing here", color = TermDim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) }
+        if (cards.isEmpty()) {
+            item {
+                Text(
+                    "Nothing here",
+                    color = TermDim,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+            }
+        }
         // cancelled ones sit last in Done, under their own muted heading
         val (cancelled, rest) = cards.partition { it.task.status == "cancelled" }
         items(rest, key = { it.task.id }) { card(it) }
         if (cancelled.isNotEmpty()) {
             item(key = "cancelled") {
-                Text("cancelled · ${cancelled.size}", color = TermDim, style = MaterialTheme.typography.labelSmall,
-                    modifier = Modifier.padding(start = 4.dp, top = 6.dp))
+                Text(
+                    "cancelled · ${cancelled.size}",
+                    color = TermDim,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(start = 4.dp, top = 6.dp),
+                )
             }
             items(cancelled, key = { it.task.id }) { card(it) }
         }
@@ -368,20 +993,32 @@ private fun BoardList(col: BoardColumn, cards: List<BoardCard>, card: @Composabl
 
 /** The board on a phone: a chip per column with its count, and the picked one's cards. */
 @Composable
-private fun NarrowBoard(board: Map<BoardColumn, List<BoardCard>>, empty: Boolean, pick: String?, onPick: (String) -> Unit,
-                        card: @Composable (BoardCard) -> Unit) {
-    // the column shown: the pick, else the first that wants a look
+private fun NarrowBoard(
+    board: Map<BoardColumn, List<BoardCard>>,
+    empty: Boolean,
+    pick: String?,
+    onPick: (String) -> Unit,
+    card: @Composable (BoardCard) -> Unit,
+) {
     val col = BoardColumn.entries.firstOrNull { it.name == pick } ?: firstColumn(board)
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             BoardColumn.entries.forEach { c ->
-                ChoiceChip(selected = c == col, onClick = { onPick(c.name) },
-                    label = { Text("${c.label} ${board[c].orEmpty().size}") })
+                ChoiceChip(
+                    selected = c == col,
+                    onClick = { onPick(c.name) },
+                    label = { Text("${c.label} ${board[c].orEmpty().size}") },
+                )
             }
         }
-        if (empty) Text("No tasks yet", color = TermDim, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(16.dp))
-        else Box(Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 6.dp)) { BoardList(col, board[col].orEmpty(), card) }
+        if (empty) {
+            Text("No tasks yet", color = TermDim, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(16.dp))
+        } else {
+            Box(Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 6.dp)) { BoardList(col, board[col].orEmpty(), card) }
+        }
     }
 }
 
@@ -396,9 +1033,9 @@ private fun Act(label: String, color: androidx.compose.ui.graphics.Color = TermA
 }
 
 /**
- * A task's card: its project and how long it has stood in its column, the
- * item, who runs it, its run times, what its agent last said (or how its
- * session ended), and the actions its column offers.
+ * A unified board card: project, headline/spec, badges (sheet tag, Draft,
+ * Spec edited, Removed from sheet), assignee, run times, last output/note,
+ * and contextual column actions.
  */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
@@ -406,11 +1043,9 @@ private fun TaskCard(
     card: BoardCard,
     age: String,
     times: String,
-    /** The run times as clock times: shown on a long press, or on hover on desktop; null shows none. */
     clockTimes: String?,
-    /** When its result came, as "12 min ago"; null without one. */
     resultWhen: String?,
-    /** Opens its session (the bound one, else its result's); null when it has neither. */
+    sheetLabel: String?,
     onOpenSession: (() -> Unit)?,
     onOpenChanges: (() -> Unit)?,
     onRunNow: () -> Unit,
@@ -418,73 +1053,185 @@ private fun TaskCard(
     onCancel: () -> Unit,
     onPark: () -> Unit,
     onResume: () -> Unit,
+    onMarkReady: (() -> Unit)?,
+    onEdit: (() -> Unit)?,
+    onOpenSpecDiff: (() -> Unit)?,
     onDelete: () -> Unit,
 ) {
     val task = card.task
     val a = task.assignee
     val live = task.status == "open"
     val asks = card.column == BoardColumn.NeedsYou
+    val draft = task.isDraft()
+    val specEdited = task.hasUnackedSpecEdit()
+    val removedFromSheet = task.isRemovedFromSheet()
+    val syncingId = task.isSyncingId()
     val colors = MaterialTheme.colorScheme
-    // a card that needs you is washed and edged in the accent, as its session's sidebar row is
     Column(
         modifier = Modifier.fillMaxWidth().clip(Radii.md)
             .background(if (asks) tint(colors.primary, 0.10f) else cardColor())
             .then(if (asks) Modifier.border(1.dp, colors.primary.copy(alpha = 0.5f), Radii.md) else Modifier)
             .padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(1.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             AgentCapsule(a.agent)
-            OneLine(task.project.ifBlank { "(no project)" }, color = if (live) colors.onSurface else TermDim,
-                fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f)
-                    .semantics { contentDescription = "${taskGlyph(task.status)} ${task.project}" })
+            OneLine(
+                task.project.ifBlank { "(no project)" },
+                color = if (live) colors.onSurface else TermDim,
+                fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.weight(1f)
+                    .semantics { contentDescription = "${taskGlyph(task.status)} ${task.project}" },
+            )
+            task.meta?.shortId?.takeIf { it.isNotBlank() }?.let { sid ->
+                Text(sid, style = MaterialTheme.typography.labelSmall, color = TermDim, maxLines = 1)
+            }
             StatusDot(if (task.status == "cancelled") StatusTone.Done else columnTone(card.column))
         }
+
+        // Card badges: sheet workstream, Draft, Syncing ID, Spec edited (clickable), Removed from sheet, Hidden
+        val hasBadges = !sheetLabel.isNullOrBlank() || draft || syncingId || specEdited || removedFromSheet || task.isHidden()
+        if (hasBadges) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.padding(vertical = 1.dp),
+            ) {
+                sheetLabel?.takeIf { it.isNotBlank() }?.let {
+                    Text(
+                        it,
+                        maxLines = 1,
+                        color = TermDim,
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier
+                            .background(colors.surfaceVariant.copy(alpha = 0.6f), Radii.pill)
+                            .padding(horizontal = 6.dp, vertical = 1.dp),
+                    )
+                }
+                if (draft && card.column == BoardColumn.Parked) {
+                    TonePill("Draft", StatusTone.Quiet, modifier = Modifier.testTag("draft-pill:${task.id}"))
+                }
+                if (syncingId) {
+                    TonePill("Syncing ID…", StatusTone.Quiet, modifier = Modifier.testTag("syncing-id:${task.id}"))
+                }
+                if (specEdited) {
+                    Text(
+                        "Spec edited",
+                        maxLines = 1,
+                        color = TermWarn,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(Radii.pill)
+                            .background(tint(TermWarn, 0.16f), Radii.pill)
+                            .border(1.dp, TermWarn.copy(alpha = 0.55f), Radii.pill)
+                            .clickable(enabled = onOpenSpecDiff != null) { onOpenSpecDiff?.invoke() }
+                            .padding(horizontal = 7.dp, vertical = 1.dp)
+                            .testTag("spec-edited:${task.id}"),
+                    )
+                }
+                if (removedFromSheet) {
+                    Text(
+                        "Removed from sheet",
+                        maxLines = 1,
+                        color = TermDim,
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier
+                            .background(colors.outlineVariant.copy(alpha = 0.35f), Radii.pill)
+                            .padding(horizontal = 6.dp, vertical = 1.dp)
+                            .testTag("removed-from-sheet:${task.id}"),
+                    )
+                }
+                if (task.isHidden()) {
+                    TonePill("Archived", StatusTone.Quiet)
+                }
+            }
+        }
+
+        val headline = task.displayHeadline()
         Text(
-            task.item,
+            headline,
             color = if (live) TermBright else TermDim,
-            style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium,
-            maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
         )
+        if (!task.meta?.title.isNullOrBlank() && task.effectiveSpec().isNotBlank() && task.effectiveSpec() != headline) {
+            Text(
+                task.effectiveSpec(),
+                color = TermDim,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (draft && card.column == BoardColumn.Parked) {
+            val hint = if (task.meta?.source == TaskSource.Sheet) "Waiting for Ready in sheet" else "Saved as draft"
+            OneLine(hint, style = MaterialTheme.typography.labelSmall, color = TermDim)
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            OneLine("${shortShip(a.device)} · ${modelLabel(a.model)}", style = MaterialTheme.typography.labelSmall, color = TermDim,
-                modifier = Modifier.weight(1f))
+            OneLine(
+                "${shortShip(a.device)} · ${modelLabel(a.model)}",
+                style = MaterialTheme.typography.labelSmall,
+                color = TermDim,
+                modifier = Modifier.weight(1f),
+            )
             Text(age, color = if (asks) TermAccent else TermDim, style = MaterialTheme.typography.labelSmall, maxLines = 1)
         }
-        // the clock times on a long press (touch) or hover (desktop), when there are any
         if (clockTimes == null) {
             OneLine(times, style = MaterialTheme.typography.labelSmall, color = TermDim)
-        } else androidx.compose.material3.TooltipBox(
-            positionProvider = androidx.compose.material3.TooltipDefaults.rememberPlainTooltipPositionProvider(),
+        } else TooltipBox(
+            positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
             tooltip = { PlainTooltip { Text(clockTimes) } },
-            state = androidx.compose.material3.rememberTooltipState(),
+            state = rememberTooltipState(),
         ) {
             OneLine(times, style = MaterialTheme.typography.labelSmall, color = TermDim)
         }
-        // how its session last ended, once none is live to say more
         task.result?.takeIf { card.session?.isLive() != true }?.let { r ->
-            OneLine("${if (r.status == "done") "✓" else "✗"} ${r.status} · ${resultWhen.orEmpty()}",
-                style = MaterialTheme.typography.labelSmall, color = if (r.status == "done") TermAdd else TermRemove)
+            OneLine(
+                "${if (r.status == "done") "✓" else "✗"} ${r.status} · ${resultWhen.orEmpty()}",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (r.status == "done") TermAdd else TermRemove,
+            )
         }
-        // its machine is paused or draining: the host will not start it there
         heldText(task.held)?.takeIf { live }?.let {
             OneLine(it, style = MaterialTheme.typography.labelSmall, color = TermWarn, modifier = Modifier.testTag("held:${task.id}"))
         }
         card.line?.let {
-            Text(it, color = if (asks) TermAccent else TermFg, style = MaterialTheme.typography.bodySmall,
-                maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = 2.dp))
+            Text(
+                it,
+                color = if (asks) TermAccent else TermFg,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 2.dp),
+            )
         }
         FlowRow(verticalArrangement = Arrangement.Center, modifier = Modifier.fillMaxWidth()) {
             val openIt: @Composable () -> Unit = { onOpenSession?.let { Act("Open session", onClick = it) } }
             when (card.column) {
-                BoardColumn.Parked -> { Act("Resume", onClick = onResume); Act("Delete", TermDim, onDelete) }
-                BoardColumn.Queued -> { Act("Run now", onClick = onRunNow); Act("Delete", TermDim, onDelete) }
+                BoardColumn.Parked -> {
+                    if (draft && onMarkReady != null) {
+                        Act("Mark Ready", onClick = onMarkReady)
+                    } else {
+                        Act("Resume", onClick = onResume)
+                    }
+                    onEdit?.let { Act("Edit", TermFg, it) }
+                    Act("Delete", TermDim, onDelete)
+                }
+                BoardColumn.Queued -> {
+                    Act("Run now", onClick = onRunNow)
+                    Act("Delete", TermDim, onDelete)
+                }
                 BoardColumn.Working -> openIt()
-                // the one thing to do here: go and answer it
                 BoardColumn.NeedsYou -> onOpenSession?.let {
-                    androidx.compose.material3.Button(onClick = it, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                        modifier = Modifier.padding(top = 4.dp).heightIn(min = 30.dp)) { Text("Open session", style = MaterialTheme.typography.labelMedium) }
+                    Button(
+                        onClick = it,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        modifier = Modifier.padding(top = 4.dp).heightIn(min = 30.dp),
+                    ) { Text("Open session", style = MaterialTheme.typography.labelMedium) }
                 }
                 BoardColumn.Review -> {
                     openIt()
@@ -492,17 +1239,25 @@ private fun TaskCard(
                     Act("Mark done", onClick = onMarkDone)
                     Act("Run again", onClick = onRunNow)
                 }
-                BoardColumn.Done -> Act("Delete", TermDim, onDelete)
+                BoardColumn.Done -> {
+                    if (removedFromSheet) {
+                        openIt()
+                        onOpenChanges?.let { Act("Open changes", onClick = it) }
+                    }
+                    Act("Delete", TermDim, onDelete)
+                }
             }
             Spacer(Modifier.weight(1f))
-            // whatever else the task allows that its column does not put up front
             TaskActions(
                 listOfNotNull(
+                    ("Edit" to onEdit).takeIf { onEdit != null && card.column != BoardColumn.Parked }?.let { it.first to it.second!! },
+                    ("Review spec edit" to onOpenSpecDiff).takeIf { onOpenSpecDiff != null }?.let { it.first to it.second!! },
                     ("Run now" to onRunNow).takeIf { live && card.column !in setOf(BoardColumn.Queued, BoardColumn.Review) },
                     ("Mark done" to onMarkDone).takeIf { live && card.column != BoardColumn.Review },
                     ("Park" to onPark).takeIf { live },
                     ("Cancel" to onCancel).takeIf { live || task.status == "parked" },
-                    onOpenSession?.takeIf { card.column in setOf(BoardColumn.Parked, BoardColumn.Queued, BoardColumn.Done) }?.let { "Open session" to it },
+                    onOpenSession?.takeIf { card.column in setOf(BoardColumn.Parked, BoardColumn.Queued) || (card.column == BoardColumn.Done && !removedFromSheet) }?.let { "Open session" to it },
+                    onOpenChanges?.takeIf { card.column == BoardColumn.Done && !removedFromSheet }?.let { "Open changes" to it },
                     ("Delete" to onDelete).takeIf { card.column !in setOf(BoardColumn.Parked, BoardColumn.Queued, BoardColumn.Done) },
                 ),
             )
@@ -543,38 +1298,41 @@ private fun TaskHostLine(taskHost: TaskHost?, nextTickIn: String?) {
         color = if (armed) TermAccent else TermDim,
         style = MaterialTheme.typography.bodySmall,
     )
-    // what the ship says went wrong designating the host or moving tasks
     (taskHost?.problems.orEmpty() + taskHost?.unmoved.orEmpty().map { "not moved: $it" }).forEach {
         Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
     }
 }
 
+/** Unified card creation / edit form with optional title, spec, target, and Ready vs Draft toggle. */
 @Composable
 private fun AddTaskForm(
     deviceOptions: List<String>,
-    /** The machines not offered, each with why ("~nec: paused"). */
     heldNotes: List<String> = emptyList(),
     inventoryByShip: Map<String, List<AgentDesc>>,
     dispatch: Dispatch?,
     lastUsed: Map<String, Long>,
-    onAdd: (project: String, item: String, assignee: Assignee, cwd: String) -> Unit,
+    editing: Task?,
+    onSubmit: (project: String, title: String, item: String, assignee: Assignee, cwd: String, ready: Boolean) -> Unit,
 ) {
-    var project by remember { mutableStateOf("") }
-    var item by remember { mutableStateOf("") }
-    var device by remember { mutableStateOf(deviceOptions.firstOrNull() ?: "") }
-    // the machine picked was paused meanwhile: the first one still offered
+    var title by remember(editing?.id) { mutableStateOf(editing?.meta?.title.orEmpty()) }
+    var project by remember(editing?.id) { mutableStateOf(editing?.project.orEmpty()) }
+    var item by remember(editing?.id) { mutableStateOf(editing?.item.orEmpty()) }
+    var device by remember(editing?.id) {
+        mutableStateOf(editing?.assignee?.device?.takeIf { it in deviceOptions } ?: deviceOptions.firstOrNull().orEmpty())
+    }
     LaunchedEffect(deviceOptions) { if (device !in deviceOptions) device = deviceOptions.firstOrNull() ?: "" }
-    var agent by remember { mutableStateOf("") }
-    var model by remember { mutableStateOf("default") }
-    var override by remember { mutableStateOf("") }
-    var advanced by remember { mutableStateOf(false) }
+    var agent by remember(editing?.id) { mutableStateOf(editing?.assignee?.agent.orEmpty()) }
+    var model by remember(editing?.id) { mutableStateOf(editing?.assignee?.model?.ifBlank { "default" } ?: "default") }
+    var override by remember(editing?.id) { mutableStateOf(editing?.cwd?.takeIf { it != "/tmp" }.orEmpty()) }
+    var advanced by remember(editing?.id) { mutableStateOf(false) }
+    var startInQueued by remember(editing?.id) { mutableStateOf(true) }
 
     val agentOptions = inventoryByShip[device]?.map { it.id } ?: emptyList()
-    // Claude Code once the machine's agents are known, unless one was picked
     LaunchedEffect(device, agentOptions) { if (agent !in agentOptions) agent = suggestAgent(agentOptions) }
     val known = projectCheckedOut(project, device, dispatch)
 
     Column(modifier = Modifier.fillMaxWidth()) {
+        Field(title, { title = it }, "title (optional)", Modifier.fillMaxWidth())
         SearchPicker(
             "project", project, { q -> projectOptions(dispatch, lastUsed, q) }, { project = it },
             Modifier.fillMaxWidth(),
@@ -583,7 +1341,15 @@ private fun AddTaskForm(
                 suggestDevice(p, dispatch, deviceOptions)?.let { device = it }
             },
         )
-        Field(item, { item = it }, "item", Modifier.fillMaxWidth())
+        OutlinedTextField(
+            value = item,
+            onValueChange = { item = it },
+            label = { Text("item") },
+            minLines = 2,
+            maxLines = 6,
+            textStyle = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+        )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
             Picker(
                 label = "machine",
@@ -601,27 +1367,201 @@ private fun AddTaskForm(
             )
         }
         if (heldNotes.isNotEmpty()) {
-            Text("not offered: ${heldNotes.joinToString(", ")}", color = TermDim, style = MaterialTheme.typography.labelSmall,
-                modifier = Modifier.testTag("heldMachines"))
+            Text(
+                "not offered: ${heldNotes.joinToString(", ")}",
+                color = TermDim,
+                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.testTag("heldMachines"),
+            )
         }
         SearchPicker("model", model, ::modelOptions, { model = it }, Modifier.fillMaxWidth(), maxShown = MODELS.size)
-        // the working directory comes from the project's checkout; a project
-        // dispatch does not know on this machine may set one here
         if (!known) {
             TextButton(onClick = { advanced = !advanced }, contentPadding = PaddingValues(horizontal = 0.dp)) {
                 Text(if (advanced) "Advanced ▾" else "Advanced ▸", color = TermDim, style = MaterialTheme.typography.labelMedium)
             }
             if (advanced) Field(override, { override = it }, "working directory (default /tmp)", Modifier.fillMaxWidth())
         }
+        if (editing == null) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+            ) {
+                ChoiceChip(
+                    selected = startInQueued,
+                    onClick = { startInQueued = true },
+                    label = { Text("Start in Queued") },
+                    modifier = Modifier.testTag("new-task-ready-queued"),
+                )
+                ChoiceChip(
+                    selected = !startInQueued,
+                    onClick = { startInQueued = false },
+                    label = { Text("Save as Draft in Parked") },
+                    modifier = Modifier.testTag("new-task-ready-draft"),
+                )
+            }
+        }
         OutlinedButton(
             onClick = {
-                onAdd(project.trim(), item.trim(), Assignee(device.trim(), agent.trim(), modelWire(model)),
-                    taskCwd(project.trim(), device, dispatch, override))
-                project = ""; item = ""; model = "default"; override = ""; advanced = false
+                onSubmit(
+                    project.trim(),
+                    title.trim(),
+                    item.trim(),
+                    Assignee(device.trim(), agent.trim(), modelWire(model)),
+                    taskCwd(project.trim(), device, dispatch, override),
+                    startInQueued,
+                )
+                title = ""; project = ""; item = ""; model = "default"; override = ""; advanced = false; startInQueued = true
             },
-            enabled = project.isNotBlank() && item.isNotBlank() && device.isNotBlank() && agent.isNotBlank(),
+            enabled = item.isNotBlank() && device.isNotBlank() && agent.isNotBlank(),
             modifier = Modifier.padding(top = 6.dp),
-        ) { Text("Add task") }
+        ) { Text(if (editing == null) "Add task" else "Save changes") }
+    }
+}
+
+/** Form for creating or editing a collaborative Lattice workstream sheet. */
+@Composable
+private fun SheetForm(
+    deviceOptions: List<String>,
+    inventoryByShip: Map<String, List<AgentDesc>>,
+    dispatch: Dispatch?,
+    lastUsed: Map<String, Long>,
+    editing: WorkstreamSheet?,
+    onSubmit: (name: String, concurrency: Int, defaults: SheetDefaults) -> Unit,
+) {
+    var name by remember(editing?.id) { mutableStateOf(editing?.name.orEmpty()) }
+    var defaultProject by remember(editing?.id) { mutableStateOf(editing?.defaults?.project.orEmpty()) }
+    var hostChoice by remember(editing?.id) { mutableStateOf(editing?.defaults?.host ?: "Auto-dispatch") }
+    var agent by remember(editing?.id) { mutableStateOf(editing?.defaults?.agent?.ifBlank { "claude-code" } ?: "claude-code") }
+    var model by remember(editing?.id) { mutableStateOf(editing?.defaults?.model?.ifBlank { "default" } ?: "default") }
+    var mode by remember(editing?.id) { mutableStateOf(editing?.defaults?.mode?.ifBlank { DEFAULT_PERMISSION_MODE } ?: DEFAULT_PERMISSION_MODE) }
+    var accountChoice by remember(editing?.id) { mutableStateOf(editing?.defaults?.account ?: "Auto") }
+    var concurrency by remember(editing?.id) { mutableStateOf((editing?.concurrency ?: 1).coerceAtLeast(1)) }
+
+    val machineChoices = listOf("Auto-dispatch") + deviceOptions
+    val pinnedHost = hostChoice.takeUnless { it == "Auto-dispatch" }
+    val discoveredAgents = remember(pinnedHost, inventoryByShip) {
+        val raw = if (pinnedHost != null) inventoryByShip[pinnedHost].orEmpty().map { it.id }
+        else inventoryByShip.values.flatten().map { it.id }.distinct()
+        val coding = raw.filter { it in setOf("claude-code", "antigravity", "hermes", "echo") }
+        (coding.ifEmpty { listOf("claude-code", "antigravity", "hermes") }).distinct()
+    }
+    val accountChoices = remember(dispatch) {
+        listOf("Auto") + dispatch?.accounts.orEmpty().map { it.account }.distinct()
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth().testTag("sheet-form"),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Field(name, { name = it }, "Sheet name", Modifier.fillMaxWidth())
+        val previewPage = editing?.page?.takeIf { it.isNotBlank() } ?: sheetPagePreview(name)
+        Text(
+            "Lattice page: $previewPage",
+            style = MaterialTheme.typography.labelSmall,
+            color = TermAccent,
+            modifier = Modifier.padding(start = 4.dp).testTag("sheet-slug-preview"),
+        )
+        SearchPicker(
+            label = "Default project (optional)",
+            value = defaultProject,
+            options = { q -> projectOptions(dispatch, lastUsed, q) },
+            onValue = { defaultProject = it },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Text(
+            "Leave blank for multi-project workstreams",
+            style = MaterialTheme.typography.labelSmall,
+            color = TermDim,
+            modifier = Modifier.padding(start = 4.dp),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
+            Picker(
+                label = "machine",
+                selected = hostChoice,
+                options = machineChoices,
+                modifier = Modifier.weight(1f),
+                onSelected = { hostChoice = it },
+            )
+            Picker(
+                label = "agent",
+                selected = agent,
+                options = discoveredAgents,
+                modifier = Modifier.weight(1f),
+                onSelected = { agent = it },
+            )
+        }
+        SearchPicker(
+            label = "model",
+            value = model,
+            options = ::modelOptions,
+            onValue = { model = it },
+            modifier = Modifier.fillMaxWidth(),
+            maxShown = MODELS.size,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
+            Picker(
+                label = "permission mode",
+                selected = mode,
+                options = PERMISSION_MODES.map { it.first },
+                labelOf = ::modeLabel,
+                modifier = Modifier.weight(1f),
+                onSelected = { mode = it },
+            )
+            Picker(
+                label = "account",
+                selected = accountChoice,
+                options = accountChoices,
+                modifier = Modifier.weight(1f),
+                onSelected = { accountChoice = it },
+            )
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+        ) {
+            Text("Concurrency", style = MaterialTheme.typography.labelMedium, color = TermFg, modifier = Modifier.weight(1f))
+            OutlinedButton(
+                onClick = { if (concurrency > 1) concurrency-- },
+                enabled = concurrency > 1,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                modifier = Modifier.heightIn(min = 32.dp).testTag("concurrency-dec"),
+            ) { Text("-") }
+            Text(
+                "$concurrency",
+                style = MaterialTheme.typography.titleSmall,
+                color = TermBright,
+                modifier = Modifier.testTag("concurrency-value"),
+            )
+            OutlinedButton(
+                onClick = { concurrency++ },
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                modifier = Modifier.heightIn(min = 32.dp).testTag("concurrency-inc"),
+            ) { Text("+") }
+        }
+        if (concurrency > 1) {
+            Text(
+                "Parallel tasks automatically run in isolated git worktrees",
+                style = MaterialTheme.typography.labelSmall,
+                color = TermAccent,
+                modifier = Modifier.testTag("worktree-note"),
+            )
+        }
+        Button(
+            onClick = {
+                val defaults = SheetDefaults(
+                    project = defaultProject.trim().ifBlank { null },
+                    host = pinnedHost,
+                    agent = agent.trim().ifBlank { "claude-code" },
+                    model = modelWire(model),
+                    mode = mode.trim().ifBlank { DEFAULT_PERMISSION_MODE },
+                    account = accountChoice.takeUnless { it == "Auto" },
+                )
+                onSubmit(name.trim(), concurrency.coerceAtLeast(1), defaults)
+            },
+            enabled = name.isNotBlank(),
+            modifier = Modifier.padding(top = 8.dp),
+        ) { Text(if (editing == null) "Create sheet" else "Save sheet") }
     }
 }
 
@@ -629,7 +1569,10 @@ private fun AddTaskForm(
 @Composable
 private fun Field(value: String, onChange: (String) -> Unit, label: String, modifier: Modifier) {
     OutlinedTextField(
-        value, onChange, label = { Text(label) }, singleLine = true,
+        value,
+        onChange,
+        label = { Text(label) },
+        singleLine = true,
         textStyle = MaterialTheme.typography.bodySmall,
         modifier = modifier.padding(top = 4.dp),
     )
@@ -642,15 +1585,9 @@ private fun TaskHostControl(
     onSetTaskHost: (String?) -> Unit,
     onSetTick: (String?) -> Unit,
 ) {
-    // The field shows the ship's tick until the user starts typing; the draft
-    // then wins until submitted. This both tracks late-arriving/re-seeded ship
-    // state (a keyless remember stayed blank on first load forever) and never
-    // wipes in-progress typing when a feed update lands mid-edit (a
-    // remember(taskHost?.tick) key reset the field on every seed).
     var draft by remember { mutableStateOf<String?>(null) }
     val tick = draft ?: (taskHost?.tick ?: "")
     val host = taskHost?.host
-    val armed = !taskHost?.tick.isNullOrBlank()
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -669,7 +1606,7 @@ private fun TaskHostControl(
             OutlinedButton(
                 onClick = {
                     onSetTick(tick.trim().ifBlank { null })
-                    draft = null // submitted: fall back to tracking the ship value
+                    draft = null
                 },
                 modifier = Modifier.padding(top = 10.dp),
             ) { Text("Set tick") }
@@ -684,6 +1621,7 @@ private fun Picker(
     selected: String,
     options: List<String>,
     modifier: Modifier = Modifier,
+    labelOf: (String) -> String = ::shortShip,
     onSelected: (String) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -694,14 +1632,14 @@ private fun Picker(
             enabled = options.isNotEmpty(),
             modifier = Modifier.fillMaxWidth(),
         ) {
-            OneLine(shortShip(selected).ifBlank { "—" }, modifier = Modifier.weight(1f))
+            OneLine(labelOf(selected).ifBlank { "—" }, modifier = Modifier.weight(1f))
             Text("▾")
         }
         Box {
             DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                 options.forEach { opt ->
                     DropdownMenuItem(
-                        text = { OneLine(shortShip(opt)) },
+                        text = { OneLine(labelOf(opt)) },
                         onClick = { expanded = false; onSelected(opt) },
                     )
                 }

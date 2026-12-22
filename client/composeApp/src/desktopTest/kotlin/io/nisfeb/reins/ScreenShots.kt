@@ -22,8 +22,6 @@ import io.nisfeb.reins.reins.FleetRow
 import io.nisfeb.reins.reins.HarnessVersion
 import io.nisfeb.reins.reins.MachineRank
 import io.nisfeb.reins.reins.ProjectChoice
-import io.nisfeb.reins.reins.Request
-import io.nisfeb.reins.reins.RequestStatus
 import io.nisfeb.reins.reins.Schedule
 import io.nisfeb.reins.reins.ScheduleLast
 import io.nisfeb.reins.reins.ScheduleTarget
@@ -50,7 +48,6 @@ import io.nisfeb.reins.ui.FleetScreen
 import io.nisfeb.reins.ui.KeymapSettingsScreen
 import io.nisfeb.reins.ui.Keymap
 import io.nisfeb.reins.ui.NewSessionScreen
-import io.nisfeb.reins.ui.RequestsScreen
 import io.nisfeb.reins.ui.SchedulesScreen
 import io.nisfeb.reins.ui.SettingsScreen
 import io.nisfeb.reins.ui.SettingsSection
@@ -226,17 +223,6 @@ class ScreenShots {
         assumeTrue(out != null)
         shot("new-session") { NewSessionScreen(dispatch, {}, { _, _, _, _ -> }, {}) }
         shot("new-session-phone", 412, 880) { NewSessionScreen(dispatch, {}, { _, _, _, _ -> }, {}) }
-    }
-
-    @Test
-    fun requests() {
-        assumeTrue(out != null)
-        shot("requests") {
-            RequestsScreen(listOf(
-                Request("r1", "personal/reins", "Swipe a session row to archive it", RequestStatus.Held, now - 3600, null, null, null, ""),
-                Request("r2", "personal/lattice", "Show comment counts on wiki pages", RequestStatus.Queued, now - 7200, now - 600, null, null, ""),
-            ), dispatch, { _, _ -> }, { _, _, _ -> }, { _, _ -> }, {}, { _, _ -> }, {}, {}, {}, {})
-        }
     }
 
     @Test
