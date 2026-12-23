@@ -450,13 +450,15 @@ fun SessionScreen(
     val thumbs = remember(state.log, sentTurns) { thumbsForLog(state.log, sentTurns) }
     val results = remember(state.log) { toolResults(state.log) }
     val called = remember(state.log) { toolIds(state.log) }
-    val finishedAgents = remember(state.log) { finishedSubagentSeqs(state.log) }
+    val finishedAgents = remember(state.log) { finishedSubagents(state.log) }
     val shownReviews = remember(state.log) { shownReviewSeqs(state.log) }
     val lines: List<Line> = remember(state.log, pending, ask, thumbs, called, finishedAgents, shownReviews) { buildList {
         var asked = false
         // a seq logged twice still gets a key of its own
         val seen = HashMap<Long, Int>()
-        state.log.forEach { (seq, e) ->
+        state.log.forEach { (seq, logged) ->
+            // a finished subagent as it ended, which its last block may not say
+            val e = finishedAgents[seq]?.let { SessionEvent.Output(it) } ?: logged
             val c = (e as? SessionEvent.Output)?.content
             // results fold into their call; usage sums into the status line
             if ((c as? OutputContent.ToolResult)?.id in called || c is OutputContent.Usage || c is OutputContent.Commands ||

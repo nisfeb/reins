@@ -49,6 +49,27 @@ class SubagentTest {
     }
 
     @Test
+    fun aHarnessRestartStopsTheSubagentsItLeftRunning() = runComposeUiTest {
+        mainClock.autoAdvance = false
+        val log = listOf(
+            0L to SessionEvent.Output(sa("old", "running", "Grep TODO")),
+            1L to SessionEvent.Status("orphaned", "harness disconnected"),
+            2L to SessionEvent.Status("running", "re-attached"),
+            3L to SessionEvent.Output(OutputContent.Note(
+                "resumed after harness restart; the last turn was interrupted; send a message to continue")),
+            4L to SessionEvent.Output(sa("new", "running", "Read it")),
+        )
+        // a dropped connection alone ends nothing
+        assertEquals(listOf("old"), runningSubagents(log.take(3)).map { it.id })
+        assertEquals(listOf("new"), runningSubagents(log).map { it.id })
+        setContent { SessionScreen("t", SessionUiState(log = log, status = "running"), {}, { _, _ -> }, {}, {}) }
+        mainClock.advanceTimeBy(500)
+        onNodeWithText("● agent Explore: Find the bug — stopped").assertIsDisplayed()
+        onNodeWithText("Read it", substring = true).assertIsDisplayed()
+        assertEquals(0, onAllNodesWithText("Grep TODO", substring = true).fetchSemanticsNodes().size)
+    }
+
+    @Test
     fun durationsAndLines() {
         assertEquals("12s", fmtDuration(12_400))
         assertEquals("1m12s", fmtDuration(72_000))
