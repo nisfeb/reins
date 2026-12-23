@@ -3,13 +3,24 @@ package io.nisfeb.reins.ui
 import io.nisfeb.reins.reins.OutputContent
 import io.nisfeb.reins.reins.SessionEvent
 
-private fun subagentBlocks(log: List<Pair<Long, SessionEvent>>): List<Pair<Long, OutputContent.Subagent>> =
-    log.mapNotNull { (seq, e) -> ((e as? SessionEvent.Output)?.content as? OutputContent.Subagent)?.let { seq to it } }
+/** How the harness's note on a resumed session begins (harness.ts RESUMED_NOTE); more may follow it. */
+private const val RESUMED_NOTE = "resumed after harness restart"
 
-/** Each subagent at its latest block, in the order they started. */
+/**
+ * Each subagent at its latest block, in the order they started. One still
+ * running when its harness restarted ended with it: a harness that was killed
+ * never said so, so the resume note stops it here.
+ */
 private fun latest(log: List<Pair<Long, SessionEvent>>): Map<String, Pair<Long, OutputContent.Subagent>> {
     val out = LinkedHashMap<String, Pair<Long, OutputContent.Subagent>>()
-    subagentBlocks(log).forEach { (seq, a) -> out[a.id] = seq to a }
+    log.forEach { (seq, e) ->
+        val c = (e as? SessionEvent.Output)?.content
+        if (c is OutputContent.Subagent) out[c.id] = seq to c
+        else if (c is OutputContent.Note && c.text.startsWith(RESUMED_NOTE)) out.entries.forEach { en ->
+            val (at, a) = en.value
+            if (a.status == "running") en.setValue(at to a.copy(status = "stopped"))
+        }
+    }
     return out
 }
 
@@ -17,9 +28,9 @@ private fun latest(log: List<Pair<Long, SessionEvent>>): Map<String, Pair<Long, 
 fun runningSubagents(log: List<Pair<Long, SessionEvent>>): List<OutputContent.Subagent> =
     latest(log).values.map { it.second }.filter { it.status == "running" }
 
-/** The seqs of finished subagents' last blocks: the only subagent blocks shown as transcript lines. */
-fun finishedSubagentSeqs(log: List<Pair<Long, SessionEvent>>): Set<Long> =
-    latest(log).values.filter { it.second.status != "running" }.map { it.first }.toSet()
+/** Finished subagents as they ended, by their last block's seq: the only subagent blocks shown as transcript lines. */
+fun finishedSubagents(log: List<Pair<Long, SessionEvent>>): Map<Long, OutputContent.Subagent> =
+    latest(log).values.filter { it.second.status != "running" }.toMap()
 
 /** `12s`, `1m12s`, `1h2m`. */
 fun fmtDuration(ms: Long): String {
