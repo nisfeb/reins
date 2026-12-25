@@ -65,7 +65,7 @@ class UpdateWhenIdleTest {
         assertEquals(listOf(
             "open ${sid.key}",
             "do ~nec " + """{"action":"start-session","sid":{"controller":"~zod","key":"${sid.key}"},""" +
-                """"agentId":"update-harness","cwd":"","opts":"{\"whenIdle\":true}"}""",
+                """"agentId":"update-harness","cwd":"","opts":"{\"whenIdle\":true,\"pause\":true}"}""",
         ), feed.calls.filter { sid.key in it })
         assertEquals(listOf("open ${forced.key}", "update ~nec ${forced.key} true"), feed.calls.filter { forced.key in it })
         store.dispose()

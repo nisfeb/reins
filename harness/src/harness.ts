@@ -67,6 +67,7 @@ const conversation = (k: Kept | undefined) => k?.claudeSession ?? k?.acpSession;
 // do not bump active; keep both in sync if the wording changes.
 const RESUMED_NOTE = 'resumed after harness restart';
 const INTERRUPTED_NOTE = '; the last turn was interrupted; send a message to continue';
+const HELD_NOTE = 'held: the harness is about to restart onto an update. This message goes to the session right after.';
 // resumes that may begin without the session reporting in before it is dropped
 const MAX_RESUMES = 3;
 
@@ -493,7 +494,10 @@ export class Harness {
       }
       if (!general) this.recordGitStart(key);
       this.attach(k.sid, key, session);
-      if (keptGoal && typeof keptGoal === 'object') void this.connected.then(() => this.goals.restore(key, keptGoal as GoalState));
+      void this.connected.then(() => {
+        if (keptGoal && typeof keptGoal === 'object') this.goals.restore(key, keptGoal as GoalState);
+        this.sendHeld(key);
+      });
     }
   }
 
@@ -635,6 +639,7 @@ export class Harness {
               running: this.version?.sha || undefined,
               ...this.update,
               restarting: on => { this.updateRestart = on; },
+              hold: on => this.holdTurns(key, on),
             });
             this.sessions.set(key, { sid: req.sid, session });
             this.attach(req.sid, key, session);
@@ -1231,12 +1236,47 @@ export class Harness {
   private sendTurn(key: string, text: string, images: Image[] = [], inject?: boolean): boolean {
     const live = this.sessions.get(key);
     if (!live) return false;
+    // an update waits for quiet: an idle session it can resume starts nothing
+    if (this.holds.size && live.turns?.mark === 'idle' && conversation(this.kept.get(key))) {
+      this.kept.update(key, k => { (k.held ??= []).push({ text, images, ...(inject ? { inject } : {}) }); });
+      this.client.sendEvent({ type: 'output', sid: live.sid, content: JSON.stringify({ note: HELD_NOTE }) });
+      return true;
+    }
     live.sent = true;
     this.kept.update(key, k => { k.inFlight = true; });
     this.settleCarried(key);
     const opened = inject ? live.session.send(text, images, { inject: true }) : live.session.send(text, images);
     if (opened !== false && live.turns && !live.turns.reports) { live.turns.open++; this.turnBusy(key, true); }
     return opened !== false;
+  }
+
+  // Updates that hold new turns until they restart the harness, each with
+  // the timer that ends its hold: one long turn must not stop the others.
+  private holds = new Map<string, NodeJS.Timeout>();
+  // tests shorten it
+  holdMs = 30 * 60_000;
+  private holdTurns(update: string, on: boolean): void {
+    if (on) {
+      if (this.holds.has(update)) return;
+      const t = setTimeout(() => { if (!this.updateRestart) this.freeTurns(update); }, this.holdMs);
+      t.unref();
+      this.holds.set(update, t);
+    } else this.freeTurns(update);
+  }
+
+  private freeTurns(update: string): void {
+    // on its way down, the held turns stay kept: the next harness sends them
+    if (this.stopping || !this.holds.has(update)) return;
+    clearTimeout(this.holds.get(update));
+    this.holds.delete(update);
+    if (!this.holds.size) for (const k of this.kept.all()) this.sendHeld(sidKey(k.sid));
+  }
+
+  private sendHeld(key: string): void {
+    const held = this.kept.get(key)?.held;
+    if (!held?.length || !this.sessions.has(key)) return;
+    this.kept.update(key, k => { delete k.held; });
+    for (const h of held) { this.goals.sent(key); this.sendTurn(key, h.text, h.images, h.inject); }
   }
 
   private reviewCommand(key: string, live: Live, cmd: NonNullable<ReturnType<typeof reviewCommand>>): void {

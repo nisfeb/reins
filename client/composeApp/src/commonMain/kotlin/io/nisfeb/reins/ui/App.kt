@@ -979,6 +979,7 @@ private fun LoggedIn(
         val current = io.nisfeb.reins.reins.fleetPlan(
             ourPatp, deviceInfo ?: io.nisfeb.reins.reins.DeviceInfo(devices), summaries, sessions.mapValues { it.value.status },
             sessions.mapValues { io.nisfeb.reins.reins.turnState(it.value.log) },
+            newest = appUpdate?.tag ?: CLIENT_VERSION,
         )
         FleetUpdateScreen(
             plan = fleetPlanned ?: current,

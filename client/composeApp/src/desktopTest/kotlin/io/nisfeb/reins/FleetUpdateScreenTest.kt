@@ -52,6 +52,15 @@ class FleetUpdateScreenTest {
     }
 
     @Test
+    fun aMachineWhoseOriginLacksTheReleaseSaysSo() = runComposeUiTest {
+        val behind = FleetPlan(listOf(plan.machines[1].copy(behind = "Behind release: running 0.2.8, newest 0.2.9")), "")
+        setContent { FleetUpdateScreen(behind, listOf("~fus" to StepState.UpToDate), onStart = {}, onBack = {}) }
+        onNodeWithText("Behind release: running 0.2.8, newest 0.2.9").assertExists()
+        onNodeWithText("behind the release: push", substring = true).assertExists()
+        onNodeWithText("already up to date").assertDoesNotExist()
+    }
+
+    @Test
     fun anEndedRunCanBeRunAgain() = runComposeUiTest {
         var started = 0
         var running by androidx.compose.runtime.mutableStateOf(false)

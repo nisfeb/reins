@@ -787,3 +787,21 @@ test('the harness takes no second update once one has earned its restart', async
     assert.equal(exited, 1);
   } finally { await harness.stop(); await ship.close(); }
 });
+
+test('a pausing update holds new turns once, from its wait to its restart or its end', async () => {
+  for (const [opts, kill, want] of [['{"whenIdle":true,"pause":true}', false, [true]],
+    ['{"whenIdle":true,"pause":true}', true, [true, false]], ['{"whenIdle":true}', false, []]] as const) {
+    const r = repos();
+    pushed(r);
+    let working = 2;
+    const held: boolean[] = [];
+    const s = new UpdateSession(opts, { checkout: r.checkout, harnessDir: r.harnessDir, busy: () => working,
+      hold: on => held.push(on), exit: () => {}, exitDelayMs: 10, pollMs: 10 });
+    await sleep(500);
+    working = 1;   // the wait is worded anew
+    await sleep(50);
+    if (kill) s.kill(); else working = 0;
+    await sleep(200);
+    assert.deepEqual(held, want);
+  }
+});

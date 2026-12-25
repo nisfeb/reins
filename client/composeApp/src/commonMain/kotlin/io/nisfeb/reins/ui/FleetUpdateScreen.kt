@@ -95,13 +95,18 @@ private fun MachineCard(m: MachinePlan, step: StepState?) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(if (m.running == 0) "no sessions running" else "${m.running} session${if (m.running == 1) "" else "s"} running",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            m.behind?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             step?.let {
                 val (text, bad) = when (it) {
                     StepState.Waiting -> "waiting" to false
                     is StepState.Updating -> "updating…" to false
                     is StepState.Restarting -> "restarting" + (it.target?.let { t -> " onto $t" } ?: "") + "…" to false
                     StepState.Done -> "updated" to false
-                    StepState.UpToDate -> "already up to date" to false
+                    StepState.UpToDate ->
+                        if (m.behind == null) "already up to date" to false
+                        else "nothing newer on its git origin, which is behind the release: push the release there, then update again" to true
                     is StepState.Pending -> "update pending: ${it.why.removePrefix("update ready; ").removePrefix("update merged; ")}" to false
                     is StepState.Failed -> "failed: ${it.why}" to true
                     is StepState.Skipped -> "skipped: ${it.why}" to false

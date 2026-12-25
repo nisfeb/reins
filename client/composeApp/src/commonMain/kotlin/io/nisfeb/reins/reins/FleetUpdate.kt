@@ -16,9 +16,13 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 enum class UpdateMode { Plain, WhenIdle, Force }
 
-/** The update pseudo-agent, and the opts that start it when idle. */
+/**
+ * The update pseudo-agent, and the opts that start it when idle. With
+ * pause, messages to idle sessions are held while it waits (30 minutes at
+ * most) and sent once the harness is back; an older harness ignores it.
+ */
 const val UPDATE_HARNESS_AGENT = "update-harness"
-const val WHEN_IDLE_OPTS = """{"whenIdle":true}"""
+const val WHEN_IDLE_OPTS = """{"whenIdle":true,"pause":true}"""
 
 /**
  * The harness's words for an update waiting on working sessions: ready
@@ -42,6 +46,8 @@ const val UPDATE_TIMEOUT_MS = 5 * 60_000L
 data class MachinePlan(
     val ship: String, val online: Boolean, val sha: String?, val version: String?, val protocol: Long?,
     val running: Int, val updatable: Boolean, val shaDiffers: Boolean,
+    /** "Behind release: running 0.2.50, newest 0.2.57", or null. */
+    val behind: String? = null,
 )
 
 /** What "Update all" will do: each host's harness in turn; our own ship's desk is left to a deploy. */
@@ -55,7 +61,7 @@ data class FleetPlan(val machines: List<MachinePlan>, val shipNote: String)
  * probe, not a harness, and its desk refuses an update-harness session.
  */
 fun fleetPlan(our: String, info: DeviceInfo, summaries: List<SessionSummary>, live: Map<Sid, String>,
-              liveTurns: Map<Sid, TurnState?> = emptyMap()): FleetPlan {
+              liveTurns: Map<Sid, TurnState?> = emptyMap(), newest: String = ""): FleetPlan {
     val hosts = info.devices.filterNot { it.isWatcher }
     val shas = hosts.mapNotNull { it.harnessVersion?.sha }
     val usual = shas.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
@@ -67,6 +73,7 @@ fun fleetPlan(our: String, info: DeviceInfo, summaries: List<SessionSummary>, li
             running = workingOn(d.ship, summaries, live, liveTurns),
             updatable = d.harnessVersion != null,
             shaDiffers = sha != null && usual != null && sha != usual,
+            behind = behindRelease(d.harnessVersion, newest),
         )
     }
     return FleetPlan(machines, "ship desk: deploy from foundation")
