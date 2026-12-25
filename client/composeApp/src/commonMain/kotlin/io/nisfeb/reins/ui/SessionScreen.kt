@@ -619,7 +619,14 @@ fun SessionScreen(
         following = false
         listState.scrollToItem(h.line)
     }
-    fun openSearch() { searching = true; following = false; pill = false }
+    fun openSearch() {
+        // the lines unfold: stay at the one on top, by the key its fold took from it
+        val top = lines.getOrNull(listState.firstVisibleItemIndex)?.key?.toString()?.removePrefix("tools:")
+        val offset = listState.firstVisibleItemScrollOffset
+        searching = true; following = false; pill = false
+        val at = flat.indexOfFirst { it.key.toString() == top }
+        if (at >= 0) scope.launch { androidx.compose.runtime.withFrameNanos {}; if (query.isBlank()) listState.scrollToItem(at, offset) }
+    }
     fun closeSearch() {
         searching = false; query = ""; hitIndex = -1
         following = true

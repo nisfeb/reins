@@ -16,6 +16,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.Modifier
 import io.nisfeb.reins.reins.CLIENT_PROTOCOL
 import io.nisfeb.reins.reins.CLIENT_VERSION
@@ -151,7 +152,6 @@ fun App(
     inForeground: StateFlow<Boolean> = MutableStateFlow(true),
     /** Raw images shared into the app (Android Share sheet); the app takes and clears them. */
     sharedImages: MutableStateFlow<List<ByteArray>> = MutableStateFlow(emptyList()),
-    /** Shows a system notification: its session (null for a machine's), title and body. */
     /** Shows a system notification: a session's (or a machine's), with Allow and Deny for a permission request. */
     notifier: (NoticeContent) -> Unit = {},
     /** A permission request answered or cleared in the app: its notification can go. */
@@ -1521,6 +1521,8 @@ private fun LoggedIn(
     val root = atRootPage(under)
     androidx.compose.runtime.CompositionLocalProvider(LocalRootPage provides root) {
     androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
+    // under a form the page is out of reach, for a screen reader too
+    androidx.compose.foundation.layout.Box(if (screen.isSheet()) Modifier.clearAndSetSemantics {} else Modifier) {
     if (isDesktopWorkspace) {
         // the page the sidebar opened, or with nothing open the sessions page
         val shown = if (behind == Screen.Workspace && workspace.tabs.isEmpty()) Screen.Overview else behind
@@ -1634,6 +1636,7 @@ private fun LoggedIn(
             }
             if (bar) BottomBar(navDest(under, phone = true), ::goTo, badges)
         }
+    }
     }
     if (screen.isSheet()) ScreenContent(screen)
     }

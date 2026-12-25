@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -80,7 +81,7 @@ fun rowAsk(s: SessionSummary, state: SessionUiState?, unread: Boolean, canShip: 
         val code = t.code ?: t.lines.joinToString("\n").ifBlank { null }
         // never a yes to something not seen whole
         val whole = t.diff == null && t.preview == null && listOfNotNull(t.title, t.note, code).none { txt -> txt.lines().any { it.endsWith("…") } } &&
-            (code == null || code.length <= ASK_CODE_CHARS && code.lines().size <= ASK_CODE_LINES)
+            listOfNotNull(t.title, t.note, code).all { it.length <= ASK_CODE_CHARS && it.lines().size <= ASK_CODE_LINES }
         return RowAsk(t.title, t.note, if (whole) code else code?.lines()?.take(ASK_TEXT_LINES)?.joinToString("\n")?.take(ASK_CODE_CHARS)?.plus("…"),
             reqId = p.reqId, allow = whole)
     }
@@ -114,9 +115,12 @@ private fun questionAsk(reqId: String, input: String): RowAsk {
 fun AskBlock(s: SessionSummary, ask: RowAsk, actions: AskActions, modifier: Modifier = Modifier, open: (() -> Unit)? = null) {
     val colors = MaterialTheme.colorScheme
     var ship by remember(s.sid) { mutableStateOf(false) }
+    // a reply goes once: this ask stands until the ship has it
+    var replied by remember(s.sid, ask) { mutableStateOf(false) }
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         if (ask.label.isNotEmpty()) Text(ask.label, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-        ask.text?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.onSurface, maxLines = 8, overflow = TextOverflow.Ellipsis) }
+        // what Allow says yes to is never cut short
+        ask.text?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.onSurface, maxLines = if (ask.allow) Int.MAX_VALUE else 8, overflow = TextOverflow.Ellipsis) }
         ask.code?.takeIf { it.isNotBlank() }?.let { MonoBox(it) }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (ask.allow && ask.reqId != null) {
@@ -124,7 +128,7 @@ fun AskBlock(s: SessionSummary, ask: RowAsk, actions: AskActions, modifier: Modi
                 AskButton("Deny") { actions.answer(s, ask.reqId, false) }
             }
             ask.replies.forEach { r ->
-                AskButton(r.label) { if (r.reqId != null) actions.answer(s, r.reqId, true) else actions.send(s, r.label) }
+                AskButton(r.label, enabled = !replied) { replied = true; if (r.reqId != null) actions.answer(s, r.reqId, true) else actions.send(s, r.label) }
             }
             if (ask.canShip) OutlinedButton({ ship = true }, askSize, shape = Radii.md, contentPadding = askPadding) {
                 Icon(SendGlyph, null, Modifier.padding(end = 6.dp).size(14.dp), tint = colors.onSurface)
@@ -141,9 +145,9 @@ private val askPadding = PaddingValues(horizontal = 12.dp)
 private val askSize: Modifier get() = Modifier.heightIn(min = if (isDesktopWorkspace) 30.dp else 44.dp)
 
 @Composable
-private fun AskButton(label: String, onClick: () -> Unit) =
-    OutlinedButton(onClick, askSize, shape = Radii.md, contentPadding = askPadding) {
-        Text(label, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis,
+private fun AskButton(label: String, enabled: Boolean = true, onClick: () -> Unit) =
+    OutlinedButton(onClick, askSize, enabled = enabled, shape = Radii.md, contentPadding = askPadding) {
+        Text(label, color = if (enabled) MaterialTheme.colorScheme.onSurface else LocalContentColor.current, maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.widthIn(max = 260.dp))
     }
 

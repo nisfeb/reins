@@ -70,6 +70,25 @@ class RowAskTest {
     }
 
     @Test
+    fun aLongNoteCannotBeAllowedFromTheList() {
+        fun fetch(lines: Int) = SessionEvent.PermissionRequest("r3", "WebFetch",
+            """{"url":"https://example.com","prompt":"${(1..lines).joinToString("\\n") { "line $it" }}"}""")
+        assertFalse(rowAsk(s(), SessionUiState(pendingPermission = fetch(31)), unread = false, canShip = false)!!.allow)
+        assertTrue(rowAsk(s(), SessionUiState(pendingPermission = fetch(10)), unread = false, canShip = false)!!.allow)
+    }
+
+    @Test
+    fun aQuickReplyGoesOnce() = androidx.compose.ui.test.runComposeUiTest {
+        var sent = 0
+        setContent {
+            io.nisfeb.reins.ui.AskBlock(s("asks"), io.nisfeb.reins.ui.RowAsk("Asks you", "Push it?", replies = listOf(io.nisfeb.reins.ui.AskReply("Yes"))),
+                io.nisfeb.reins.ui.AskActions(send = { _, _ -> sent++ }))
+        }
+        repeat(2) { onNodeWithText("Yes").performClick() }
+        assertEquals(1, sent)
+    }
+
+    @Test
     fun aQuestionInWordsIsAskedAndAnsweredInWords() {
         val a = rowAsk(s("asked a question"), said("All done.\n\nShould I push it?"), unread = false, canShip = false)!!
         assertEquals("Asks you", a.label)

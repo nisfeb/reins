@@ -226,6 +226,57 @@ class ReinsStoreTest {
     }
 
     @Test
+    fun retryingAFirstMessageSendsItsStartFirst() = runTest {
+        for (listed in listOf(false, true)) {
+            var refuse = true
+            var sid: Sid? = null
+            val feed = object : FakeFeed() {
+                override suspend fun do_(host: String, command: JsonObject) {
+                    super.do_(host, command)
+                    if (refuse) throw io.nisfeb.reins.reins.PokeRefused("no such agent")
+                }
+                override suspend fun sessions() =
+                    if (listed) listOf(SessionSummary(sid!!, "~bus", "a1", "/tmp", "running", 0)) else emptyList()
+            }
+            val store = newStore(feed)
+            sid = store.startSession("~bus", "a1", "/tmp", first = "Fix the flaky test")
+            advanceUntilIdle()
+            refuse = false
+            val id = store.turnSends.value[sid]!!.single().id
+            store.retryTurn(sid, "~bus", id)
+            store.retryTurn(sid, "~bus", id)   // a double tap starts it once
+            advanceUntilIdle()
+            // one that runs after all is not started again
+            assertEquals(listOf("start-session") + (if (listed) emptyList() else listOf("start-session")) + "send-turn",
+                feed.pokes.map { it["action"]!!.jsonPrimitive.content })
+            assertEquals(SendState.Acked, store.turnSends.value[sid]!!.single().state)
+            store.dispose()
+        }
+    }
+
+    @Test
+    fun anAnsweredRequestStaysAnsweredWhenTheTailArrivesLate() = runTest {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val s = sid
+        val feed = object : FakeFeed() {
+            override suspend fun sessions() = listOf(SessionSummary(s, "~bus", "claude-code", "/w", "running", 5))
+            override suspend fun sessionLog(sid: Sid, from: Long): List<LogEntry> { gate.await(); return listOf(LogEntry(4, output("hello"))) }
+        }
+        val store = newStore(feed)
+        store.refreshSessions()
+        runCurrent()
+        feed.feed.emit(SessionUpdate(s, 5, SessionEvent.PermissionRequest("perm-1", "Bash", "{}")))
+        runCurrent()
+        assertEquals("perm-1", store.sessions.value[s]?.pendingPermission?.reqId)
+        store.answerPermission(s, "perm-1", "~bus", true)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(1, store.sessions.value[s]?.tail?.size)
+        assertNull(store.sessions.value[s]?.pendingPermission)
+        store.dispose()
+    }
+
+    @Test
     fun refreshSessionsLoadsTheShipList() = runTest {
         val feed = object : FakeFeed() {
             override suspend fun sessions(): List<SessionSummary> =

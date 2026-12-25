@@ -45,7 +45,7 @@ class ShellTest {
         onNodeWithText("rows").assertIsDisplayed()
         onNodeWithText("~zod is connected").assertIsDisplayed()
         press("Sessions, 2 need you")
-        press("Board, 1 to review")
+        press("Board, 1 to look at")
         press("Toggle sidebar")
         // the icons say the same, without the list
         onNodeWithText("rows").assertDoesNotExist()

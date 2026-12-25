@@ -61,7 +61,7 @@ enum class NavDest(val label: String, val glyph: ImageVector) {
     More("More", MoreHorizGlyph),
 }
 
-/** What waits in each place: sessions asking, tasks to review, a machine to update. */
+/** What waits in each place: sessions asking, tasks to look at, a machine to update. */
 data class NavBadges(val needsYou: Int = 0, val review: Int = 0, val update: Boolean = false)
 
 /** On a page the sidebar or the bottom bar opened there is nowhere to go back to, so [BackIcon] hides. */
@@ -78,7 +78,7 @@ private fun NavBadges.count(d: NavDest): Int = when (d) {
 
 private fun NavBadges.spoken(d: NavDest): String = when {
     d == NavDest.Sessions && needsYou > 0 -> ", $needsYou need you"
-    d == NavDest.Board && review > 0 -> ", $review to review"
+    d == NavDest.Board && review > 0 -> ", $review to look at"
     d == NavDest.Machines && update -> ", update available"
     else -> ""
 }
