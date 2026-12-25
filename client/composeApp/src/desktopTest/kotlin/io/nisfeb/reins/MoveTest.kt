@@ -325,7 +325,7 @@ class MoveDialogTest {
         mainClock.autoAdvance = false   // DevicesScreen polls forever
         setContent {
             io.nisfeb.reins.ui.DevicesScreen("~zod", listOf(io.nisfeb.reins.reins.Device("~nec", true, "up"), io.nisfeb.reins.reins.Device("~bud", true, "up")), null, {},
-                onBack = {}, onAddDevice = {}, onSelectDevice = {}, onOpenTasks = {}, onNewSession = {}, embedded = true,
+                onAddDevice = {}, onSelectDevice = {}, 
                 moveAllOf = { ship -> if (ship == "~nec") ({ from = ship }) else null })
         }
         onNodeWithTag("moveAll:~bud").assertDoesNotExist()

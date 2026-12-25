@@ -69,12 +69,8 @@ class UiSmokeTest {
                 devices = listOf(device),
                 localAgents = null,
                 onRefresh = {},
-                onBack = {},
                 onAddDevice = {},
                 onSelectDevice = {},
-                onOpenTasks = {},
-                onNewSession = {},
-                onLogout = {},
             )
         }
         // Desktop: the machines panel is the whole screen, no tab to click.

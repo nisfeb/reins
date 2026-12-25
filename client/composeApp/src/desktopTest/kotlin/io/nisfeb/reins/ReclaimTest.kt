@@ -222,8 +222,8 @@ class ReclaimTest {
         var opened: String? = null
         mainClock.autoAdvance = false   // DevicesScreen polls forever
         setContent {
-            DevicesScreen("~zod", listOf(Device("~nec", true, "up"), Device("~bud", true, "up")), null, {}, onBack = {}, onAddDevice = {},
-                onSelectDevice = {}, onOpenTasks = {}, onNewSession = {}, embedded = true,
+            DevicesScreen("~zod", listOf(Device("~nec", true, "up"), Device("~bud", true, "up")), null, {}, onAddDevice = {},
+                onSelectDevice = {}, 
                 freeSpaceOf = { ship -> if (ship == "~nec") ({ opened = ship }) else null })
         }
         onNodeWithTag("freeSpace:~bud").assertDoesNotExist()

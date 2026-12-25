@@ -30,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -126,9 +127,9 @@ fun cardColor(): androidx.compose.ui.graphics.Color = with(MaterialTheme.colorSc
 }
 
 /**
- * A rounded panel, one tonal step up from the page. A panel that needs the
- * user ([tone] Attention or Error) is washed and edged in that tone, as a
- * sidebar row that needs you is. Clickable when [onClick] is given.
+ * A rounded card with a hairline outline. One that needs the user ([tone]
+ * Attention or Error) has a thick left edge in that tone. Clickable when
+ * [onClick] is given.
  */
 @Composable
 fun Panel(
@@ -138,14 +139,15 @@ fun Panel(
     padding: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
-    val loud = tone == StatusTone.Attention || tone == StatusTone.Error
-    val edge = if (loud) toneFill(tone!!) else null
+    val edge = if (tone == StatusTone.Attention || tone == StatusTone.Error) toneFill(tone) else null
     Column(
-        modifier.fillMaxWidth().clip(Radii.lg)
-            .background(if (edge != null) tint(edge, 0.08f) else panelColor())
-            .then(if (edge != null) Modifier.border(BorderStroke(1.dp, edge.copy(alpha = 0.45f)), Radii.lg) else Modifier)
+        modifier.fillMaxWidth().clip(Radii.lg).background(cardColor())
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .border(BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), Radii.lg)
+            .drawWithContent {
+                drawContent()
+                if (edge != null) drawRect(edge, size = androidx.compose.ui.geometry.Size(3.dp.toPx(), size.height))
+            }
             .then(if (padding) Modifier.padding(horizontal = 14.dp, vertical = 12.dp) else Modifier),
         content = content,
     )
@@ -167,17 +169,16 @@ fun PanelGroup(
     }
 }
 
-/** A group's small-caps heading, with its count when it has one. */
+/** A group's heading, with its count when it has one. */
 @Composable
 fun GroupHeader(title: String, count: Int? = null, tone: StatusTone? = null, trailing: @Composable () -> Unit = {}) {
     if (count != null) SectionHeader(title, count, Modifier.padding(start = 0.dp), tone, trailing)
     else Row(
-        Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 14.dp, bottom = 4.dp),
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 14.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            title.uppercase(), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold,
-            letterSpacing = 0.8.sp,
+            title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
             color = tone?.let { toneColor(it) } ?: MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.weight(1f),
         )
@@ -260,8 +261,7 @@ fun ReinsCard(
 /** A field's or a settings block's small-caps heading, flush with the content under it. */
 @Composable
 fun FieldHeader(title: String, modifier: Modifier = Modifier) {
-    Text(title.uppercase(), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold,
-        letterSpacing = 0.8.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    Text(title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = modifier.padding(start = 4.dp, top = 6.dp, bottom = 4.dp))
 }
 

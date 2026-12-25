@@ -265,15 +265,15 @@ fun commandPicks(keymap: Keymap, run: (KeyCommand) -> Unit, openOverlay: (Screen
         .map { c -> PickItem("cmd-" + c.name, c.label, hint = keymap.chordFor(c)?.label, onPick = { run(c) }) }
     val screens = listOf(
         "New project" to Screen.NewProject,
-        "Tasks" to Screen.Tasks,
+        "Board" to Screen.Tasks,
         "Schedules" to Screen.Schedules,
-        "Settings" to Screen.Settings,
-        "Devices" to Screen.Devices,
-        "Fleet" to Screen.Fleet,
-        "Theme" to Screen.Theme,
-        "Keyboard shortcuts" to Screen.Keymap,
-        "Backups" to Screen.Backups,
-        "About reins" to Screen.About,
+        "Machines" to Screen.Machines(),
+        "Accounts" to Screen.Machines(accounts = true),
+        "Settings" to Screen.Settings(),
+        "Look" to Screen.Settings(SettingsSection.Theme),
+        "Keyboard shortcuts" to Screen.Settings(SettingsSection.Keyboard),
+        "Backups" to Screen.Settings(SettingsSection.Backups),
+        "About reins" to Screen.Settings(SettingsSection.About),
     ).filter { (label, _) -> commands.none { it.title == label } }
         .map { (label, screen) -> PickItem("screen-$label", label, detail = "Open", onPick = { openOverlay(screen) }) }
     return commands + screens

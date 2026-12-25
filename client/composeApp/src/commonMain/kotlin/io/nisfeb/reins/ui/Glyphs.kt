@@ -123,3 +123,62 @@ val StarGlyph: ImageVector = glyph("Star",
 val StarOutlineGlyph: ImageVector = glyph("StarOutline",
     "M22,9.24l-7.19,-0.62L12,2 9.19,8.63 2,9.24l5.46,4.73L5.82,21 12,17.27 18.18,21l-1.63,-7.03L22,9.24z" +
         "M12,15.4l-3.76,2.27 1,-4.28 -3.32,-2.88 4.38,-0.38L12,6.1l1.71,4.04 4.38,0.38 -3.32,2.88 1,4.28L12,15.4z")
+
+/** A speech bubble: the sessions. */
+val ChatGlyph: ImageVector = glyph("Chat",
+    "M20,2H4C2.9,2 2,2.9 2,4v18l4,-4h14c1.1,0 2,-0.9 2,-2V4C22,2.9 21.1,2 20,2zM20,16H5.17L4,17.17V4h16V16z")
+
+/** Three columns: the board. */
+val BoardGlyph: ImageVector = glyph("Board",
+    "M4,4h4.5v16H4zM9.75,4h4.5v11h-4.5zM15.5,4H20v7h-4.5z")
+
+/** Two stacked servers: the machines. */
+val MachinesGlyph: ImageVector = glyph("Machines",
+    "M20,13H4c-0.55,0 -1,0.45 -1,1v6c0,0.55 0.45,1 1,1h16c0.55,0 1,-0.45 1,-1v-6C21,13.45 20.55,13 20,13zM19,19H5v-4h14V19z" +
+        "M20,3H4C3.45,3 3,3.45 3,4v6c0,0.55 0.45,1 1,1h16c0.55,0 1,-0.45 1,-1V4C21,3.45 20.55,3 20,3zM19,9H5V5h14V9z" +
+        "M6.5,6h2v2h-2zM6.5,16h2v2h-2z")
+
+/** Material's filter_list: three shortening lines. */
+val FilterGlyph: ImageVector = glyph("Filter", "M10,18h4v-2h-4V18zM3,6v2h18V6H3zM6,13h12v-2H6V13z")
+
+/** A window with its left part marked off: the sidebar. */
+val SidebarGlyph: ImageVector = glyph("Sidebar",
+    "M20,4H4C2.9,4 2,4.9 2,6v12c0,1.1 0.9,2 2,2h16c1.1,0 2,-0.9 2,-2V6C22,4.9 21.1,4 20,4zM8,18H4V6h4V18zM20,18H10V6h10V18z")
+
+/** Material's chevron_right. */
+val ChevronRightGlyph: ImageVector = glyph("ChevronRight", "M10,6L8.59,7.41 13.17,12l-4.58,4.59L10,18l6,-6z")
+
+/** Material's expand_more: a chevron down. */
+val ChevronDownGlyph: ImageVector = glyph("ChevronDown", "M16.59,8.59L12,13.17 7.41,8.59 6,10l6,6 6,-6z")
+
+/** Material's brightness_5: a sun, for the look. */
+val LookGlyph: ImageVector = glyph("Look",
+    "M12,7c-2.76,0 -5,2.24 -5,5s2.24,5 5,5 5,-2.24 5,-5 -2.24,-5 -5,-5zM12,15.2c-1.77,0 -3.2,-1.43 -3.2,-3.2s1.43,-3.2 3.2,-3.2 3.2,1.43 3.2,3.2 -1.43,3.2 -3.2,3.2z" +
+        "M11,1h2v3h-2zM11,20h2v3h-2zM1,11h3v2H1zM20,11h3v2h-3zM4.22,5.64l1.42,-1.42 2.12,2.12 -1.42,1.42zM16.24,17.66l1.42,-1.42 2.12,2.12 -1.42,1.42zM4.22,18.36l2.12,-2.12 1.42,1.42 -2.12,2.12zM16.24,6.34l2.12,-2.12 1.42,1.42 -2.12,2.12z")
+
+/** Material's title: a capital T, for the text size. */
+val TextGlyph: ImageVector = glyph("Text", "M5,5v2.5h5.75V19h2.5V7.5H19V5z")
+
+/** Material's keyboard. */
+val KeyboardGlyph: ImageVector = glyph("Keyboard",
+    "M20,5L4,5C2.9,5 2,5.9 2,7v10c0,1.1 0.9,2 2,2h16c1.1,0 2,-0.9 2,-2L22,7C22,5.9 21.1,5 20,5zM20,17H4V7h16V17z" +
+        "M5.5,9h2v2h-2zM8.7,9h2v2h-2zM11.9,9h2v2h-2zM15.1,9h3.4v2h-3.4zM8,13.5h8v2H8z")
+
+/** Material's notifications_none: a bell. */
+val BellGlyph: ImageVector = glyph("Bell",
+    "M12,22c1.1,0 2,-0.9 2,-2h-4c0,1.1 0.9,2 2,2zM18,16v-5c0,-3.07 -1.63,-5.64 -4.5,-6.32V4c0,-0.83 -0.67,-1.5 -1.5,-1.5s-1.5,0.67 -1.5,1.5v0.68C7.64,5.36 6,7.92 6,11v5l-2,2v1h16v-1L18,16zM16,17H8v-6c0,-2.48 1.51,-4.5 4,-4.5s4,2.02 4,4.5V17z")
+
+/** Material's link: two joined links. */
+val LinkGlyph: ImageVector = glyph("Link",
+    "M3.9,12c0,-1.71 1.39,-3.1 3.1,-3.1h4V7H7c-2.76,0 -5,2.24 -5,5s2.24,5 5,5h4v-1.9H7c-1.71,0 -3.1,-1.39 -3.1,-3.1zM8,13h8v-2H8v2zM17,7h-4v1.9h4c1.71,0 3.1,1.39 3.1,3.1s-1.39,3.1 -3.1,3.1h-4V17h4c2.76,0 5,-2.24 5,-5s-2.24,-5 -5,-5z")
+
+/** Material's outlined_flag. */
+val FlagGlyph: ImageVector = glyph("Flag", "M14,6l-1,-2H5v17h2v-7h5l1,2h7V6H14zM18,14h-4l-1,-2H7V6h5l1,2h5V14z")
+
+/** A box with a lid: the backups. */
+val ArchiveGlyph: ImageVector = glyph("Archive",
+    "M3,4v5h1v11h16V9h1V4H3zM5,6h14v1H5V6zM18,18H6V9h12V18zM9,11h6v2H9z")
+
+/** Material's info outline. */
+val InfoGlyph: ImageVector = glyph("Info",
+    "M11,7h2v2h-2zM11,11h2v6h-2zM12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM12,20c-4.41,0 -8,-3.59 -8,-8s3.59,-8 8,-8 8,3.59 8,8 -3.59,8 -8,8z")

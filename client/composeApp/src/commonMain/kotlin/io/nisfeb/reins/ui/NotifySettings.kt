@@ -1,41 +1,36 @@
 package io.nisfeb.reins.ui
 
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.nisfeb.reins.reins.NotifyPrefs
 
 /** A switch per notification trigger; each change applies at once. */
 @Composable
-fun NotifySettingsDialog(prefs: NotifyPrefs, onChange: (NotifyPrefs) -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Notifications") },
-        text = {
-            Column {
-                Toggle("Permission requests", prefs.permission) { onChange(prefs.copy(permission = it)) }
-                Toggle("Turn done (after 30 s)", prefs.turnDone) { onChange(prefs.copy(turnDone = it)) }
-                Toggle("Session ended", prefs.ended) { onChange(prefs.copy(ended = it)) }
-                Toggle("Needs attention", prefs.needsAttention) { onChange(prefs.copy(needsAttention = it)) }
-                Toggle("Machine health", prefs.health) { onChange(prefs.copy(health = it)) }
-                Toggle("Health alert", prefs.healthAlert) { onChange(prefs.copy(healthAlert = it)) }
-            }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
-    )
-}
-
-@Composable
-private fun Toggle(label: String, on: Boolean, onToggle: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f))
-        Switch(checked = on, onCheckedChange = onToggle)
+fun NotifySettingsContent(prefs: NotifyPrefs, onChange: (NotifyPrefs) -> Unit) {
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(if (isDesktopWorkspace) 0.dp else 16.dp)) {
+        Panel(padding = false) {
+            PanelRow("Permission requests", trailing = { Switch(prefs.permission, { onChange(prefs.copy(permission = it)) }) })
+            PanelDivider()
+            PanelRow("Turn done", subtitle = "When a turn took over 30 seconds", trailing = { Switch(prefs.turnDone, { onChange(prefs.copy(turnDone = it)) }) })
+            PanelDivider()
+            PanelRow("Session ended", trailing = { Switch(prefs.ended, { onChange(prefs.copy(ended = it)) }) })
+            PanelDivider()
+            PanelRow("Needs attention", subtitle = "A session raises its hand", trailing = { Switch(prefs.needsAttention, { onChange(prefs.copy(needsAttention = it)) }) })
+            PanelDivider()
+            PanelRow("Machine health", subtitle = "Offline, harness down or the disk nearly full", trailing = { Switch(prefs.health, { onChange(prefs.copy(health = it)) }) })
+            PanelDivider()
+            PanelRow("Health alert", subtitle = "Disk, memory or Claude usage near its limit", trailing = { Switch(prefs.healthAlert, { onChange(prefs.copy(healthAlert = it)) }) })
+        }
     }
 }
+
+/** What the phone's settings list says beside Notifications. */
+fun notifyLabel(p: NotifyPrefs): String =
+    listOf(p.permission, p.turnDone, p.ended, p.needsAttention, p.health, p.healthAlert).count { it }.let {
+        when (it) { 6 -> "All on"; 0 -> "Off"; else -> "$it of 6 on" }
+    }

@@ -69,32 +69,27 @@ fun connectionPip(
         if (host != null && hostHarness != null) " · harness on $host $hostHarness" else "")
 }
 
+/** A pip level's colour, from the theme. */
+@Composable
+fun pipColor(level: PipLevel): androidx.compose.ui.graphics.Color = when (level) {
+    PipLevel.Green -> MaterialTheme.colorScheme.tertiary
+    PipLevel.Amber -> terminalPalette(MaterialTheme.colorScheme).warn
+    PipLevel.Red -> MaterialTheme.colorScheme.error
+}
+
 /**
  * A small dot in the theme's tertiary, warning amber or error; a tap shows
  * what it means. [pip] is read every 2 s.
  */
 @Composable
 fun ConnectionPip(pip: () -> Pip, modifier: Modifier = Modifier) {
-    val read by rememberUpdatedState(pip)
-    var shown by remember { mutableStateOf(read()) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            shown = read()
-            delay(2_000)
-        }
-    }
+    val shown = rememberPip(pip)
     var open by remember { mutableStateOf(false) }
-    val scheme = MaterialTheme.colorScheme
-    val color = when (shown.level) {
-        PipLevel.Green -> scheme.tertiary
-        PipLevel.Amber -> terminalPalette(scheme).warn
-        PipLevel.Red -> scheme.error
-    }
     Box(
         modifier.size(32.dp).clickable { open = true }.semantics { contentDescription = "connection: ${shown.text}" },
         contentAlignment = Alignment.Center,
     ) {
-        Box(Modifier.size(10.dp).clip(CircleShape).background(color))
+        Box(Modifier.size(10.dp).clip(CircleShape).background(pipColor(shown.level)))
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             Text(shown.text, style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))

@@ -201,8 +201,8 @@ fun SessionsList(
     Box(Modifier.fillMaxSize()) {
       Column(Modifier.fillMaxSize()) {
         // one search box for everything: name filter and, on desktop, transcripts
-        CompactSearchField(query, { query = it }, searchFocus,
-            Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 6.dp))
+        CompactSearchField(query, { query = it }, "Find a session",
+            Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 6.dp), searchFocus)
         Row(Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 12.dp),
             horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically) {
@@ -607,7 +607,9 @@ internal fun Pill(label: String, selected: Boolean, onClick: () -> Unit) {
 
 /** A short filled search box with a glyph and a placeholder, in place of a tall outlined field. */
 @Composable
-internal fun CompactSearchField(value: String, onValue: (String) -> Unit, focus: FocusRequester?, modifier: Modifier = Modifier) {
+internal fun CompactSearchField(
+    value: String, onValue: (String) -> Unit, placeholder: String, modifier: Modifier = Modifier, focus: FocusRequester? = null,
+) {
     val colors = MaterialTheme.colorScheme
     androidx.compose.foundation.text.BasicTextField(
         value, onValue, singleLine = true,
@@ -616,13 +618,14 @@ internal fun CompactSearchField(value: String, onValue: (String) -> Unit, focus:
         modifier = modifier.then(if (focus != null) Modifier.focusRequester(focus) else Modifier)
             .semantics { contentDescription = "Search" },
         decorationBox = { inner ->
-            Row(Modifier.clip(Radii.md).background(colors.surfaceContainerHigh).height(34.dp).padding(horizontal = 10.dp),
+            Row(Modifier.clip(Radii.sm).background(colors.surface).border(1.dp, colors.outlineVariant, Radii.sm)
+                .height(if (isDesktopWorkspace) 32.dp else 40.dp).padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 androidx.compose.material3.Icon(SearchGlyph, contentDescription = null,
                     tint = colors.onSurfaceVariant, modifier = Modifier.width(15.dp).height(15.dp))
                 Spacer(Modifier.width(8.dp))
                 Box(Modifier.weight(1f)) {
-                    if (value.isEmpty()) Text("Search sessions", style = MaterialTheme.typography.bodyMedium,
+                    if (value.isEmpty()) Text(placeholder, style = MaterialTheme.typography.bodyMedium,
                         color = colors.onSurfaceVariant)
                     inner()
                 }

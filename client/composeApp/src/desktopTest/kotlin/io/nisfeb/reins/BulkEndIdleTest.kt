@@ -447,7 +447,7 @@ class BulkEndIdleTest {
     }
 
     @Test
-    fun devicesScreenTracksReactiveWaitingSessionState() = runDesktopComposeUiTest(width = 420, height = 800) {
+    fun theListTracksReactiveWaitingState() = runDesktopComposeUiTest(width = 420, height = 800) {
         val ended = mutableListOf<List<String>>()
         val rows = listOf(
             s("wait", active = now),
@@ -456,21 +456,7 @@ class BulkEndIdleTest {
         // Drive waiting from a Compose state delegate without changing `rows`
         var waitingKey by mutableStateOf<String?>(null)
         setContent {
-            DevicesScreen(
-                ourPatp = "~zod",
-                devices = emptyList(),
-                localAgents = null,
-                onRefresh = {},
-                onBack = {},
-                onAddDevice = {},
-                onSelectDevice = {},
-                onNewSession = {},
-                onOpenTasks = {},
-                sessions = rows,
-                waitingSession = { it.sid.key == waitingKey },
-                onEndIdle = { targets -> ended.add(targets.map { it.sid.key }) },
-                showSessionsTab = true,
-            )
+            SessionsList(rows, {}, waiting = { it.key == waitingKey }, onEndIdle = { targets -> ended.add(targets.map { it.sid.key }) })
         }
         // Initially neither is waiting -> both are endable idle
         onNodeWithText("End idle").performClick()

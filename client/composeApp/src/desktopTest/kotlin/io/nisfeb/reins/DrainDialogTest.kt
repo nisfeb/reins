@@ -253,8 +253,8 @@ class DrainDialogTest {
         setContent {
             DevicesScreen(
                 ourPatp = "~zod", devices = devices, localAgents = listOf(AgentDesc("echo", "echo", "Echo", "{}")),
-                onRefresh = {}, onBack = {}, onAddDevice = {}, onSelectDevice = {}, onOpenTasks = {}, onNewSession = {},
-                embedded = true, onMachineAction = { ship, a -> asked += ship to a },
+                onRefresh = {}, onAddDevice = {}, onSelectDevice = {}, 
+                onMachineAction = { ship, a -> asked += ship to a },
             )
         }
         // active machines carry no badge
@@ -301,7 +301,7 @@ class DrainDialogTest {
         setContent {
             DevicesScreen(
                 ourPatp = "~zod", devices = listOf(Device("~nec", true, "up", state = MachineState.Paused)), localAgents = null,
-                onRefresh = {}, onBack = {}, onAddDevice = {}, onSelectDevice = {}, onOpenTasks = {}, onNewSession = {}, embedded = true,
+                onRefresh = {}, onAddDevice = {}, onSelectDevice = {}, 
             )
         }
         onNodeWithTag("state:~nec", useUnmergedTree = true).assertExists()

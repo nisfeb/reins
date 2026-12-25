@@ -1,0 +1,132 @@
+package io.nisfeb.reins.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
+import io.nisfeb.reins.reins.StatusTone
+import io.nisfeb.reins.ui.theme.Radii
+import io.nisfeb.reins.ui.theme.selectedLook
+
+/** A root page's name: large on a phone, where nothing else says where you are. */
+@Composable
+fun PageTitle(text: String) = Text(
+    text, maxLines = 1, fontWeight = FontWeight.Bold,
+    style = if (isDesktopWorkspace) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
+)
+
+/** A note across a page's top: a shared image waiting, a refused action. */
+@Composable
+fun PageNote(text: String, tone: StatusTone? = null, modifier: Modifier = Modifier) =
+    Panel(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), tone = tone) {
+        Text(text, style = MaterialTheme.typography.bodyMedium)
+    }
+
+/** Two or three exclusive choices side by side, the chosen one outlined. */
+@Composable
+fun Segments(options: List<String>, chosen: Int, onChoose: (Int) -> Unit, modifier: Modifier = Modifier) {
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        options.forEachIndexed { i, label ->
+            Box(
+                Modifier.heightIn(min = if (isDesktopWorkspace) 32.dp else 40.dp).selectedLook(i == chosen).clip(Radii.sm)
+                    .clickable { onChoose(i) }.semantics(mergeDescendants = true) { selected = i == chosen }
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1,
+                    color = if (i == chosen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+/** The sessions page: the phone's home. */
+@Composable
+fun SessionsPage(
+    onNewSession: () -> Unit,
+    onRefresh: () -> Unit,
+    /** A note across the top, e.g. a shared image waiting for a session. */
+    banner: String? = null,
+    list: @Composable () -> Unit,
+) {
+    Scaffold(topBar = {
+        ReinsTopBar(title = { PageTitle("Sessions") }, modifier = Modifier.testTag("homeTopBar"), actions = {
+            BarIcon(RefreshGlyph, "Refresh", onRefresh)
+            BarIcon(PlusGlyph, "New session", onNewSession)
+        })
+    }) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding).imeAbove(padding)) {
+            banner?.let { PageNote(it) }
+            HandsFreeSessionPicker()
+            list()
+        }
+    }
+}
+
+/** Machines and the accounts on them: two tabs of one page. */
+@Composable
+fun MachinesPage(
+    accounts: Boolean,
+    onAccounts: (Boolean) -> Unit,
+    onBack: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    Scaffold(topBar = {
+        ReinsTopBar(title = { PageTitle("Machines") }, navigationIcon = { BackIcon(onBack) }, actions = {
+            Segments(listOf("Machines", "Accounts"), if (accounts) 1 else 0, { onAccounts(it == 1) }, Modifier.padding(end = 8.dp))
+        })
+    }) { padding -> Box(Modifier.fillMaxSize().padding(padding).imeAbove(padding)) { content() } }
+}
+
+/** What the phone's bottom bar has no room for. */
+@Composable
+fun MorePage(
+    onSettings: () -> Unit,
+    onAccounts: () -> Unit,
+    onNotifications: () -> Unit,
+    /** Null without an error log. */
+    onReports: (() -> Unit)?,
+    ship: String,
+    connection: () -> Pip,
+) {
+    Scaffold(topBar = { ReinsTopBar(title = { PageTitle("More") }) }) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            MoreRow("Settings", "Look, text size, connections, backups", onSettings)
+            MoreRow("Accounts", "Limits and logins", onAccounts)
+            MoreRow("Notifications", "What may buzz, and when", onNotifications)
+            onReports?.let { MoreRow("Problem reports", "Errors this device kept", it) }
+            ConnectionLine(ship, connection)
+        }
+    }
+}
+
+@Composable
+private fun MoreRow(title: String, subtitle: String, onClick: () -> Unit) = Panel(Modifier.fillMaxWidth(), onClick = onClick) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        androidx.compose.material3.Icon(ChevronRightGlyph, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}

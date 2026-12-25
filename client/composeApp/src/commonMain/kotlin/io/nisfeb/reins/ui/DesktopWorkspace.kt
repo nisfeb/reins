@@ -81,6 +81,7 @@ import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -103,7 +104,7 @@ import io.nisfeb.reins.reins.isLive
 private val PANE_NUMBER_KEYS = listOf(Key.One, Key.Two, Key.Three, Key.Four, Key.Five, Key.Six, Key.Seven, Key.Eight, Key.Nine)
 
 /** The side pane's default width, and the range a drag may pull it between. */
-const val SIDE_PANE_WIDTH_DEFAULT = 320f
+const val SIDE_PANE_WIDTH_DEFAULT = 284f
 const val SIDE_PANE_WIDTH_MIN = 220f
 const val SIDE_PANE_WIDTH_MAX = 560f
 
@@ -182,12 +183,9 @@ fun stepTab(workspace: WorkspaceState, step: Int): Int? {
 }
 
 /**
- * The desktop home: a toolbar rail, a toggleable session pane, and the
- * [WorkspaceState] workspace where open sessions tile into resizable panes.
- * Scaffold stage: the rail opens the existing screens as overlays, the left
- * pane reuses [SessionsList], and the workspace renders the split tree with
- * draggable dividers. Live previews, the collapsible finished group, and
- * per-pane split controls come in the polish stage.
+ * The desktop: the [Sidebar] with every place and the session list, and
+ * beside it the [WorkspaceState] workspace where open sessions tile into
+ * resizable panes, or the page ([main]) the sidebar opened.
  */
 @Composable
 fun DesktopShell(
@@ -241,6 +239,17 @@ fun DesktopShell(
     onFocusComposer: (Sid) -> Unit = {},
     /** A pane took focus from inside (its composer or a field in it), so the cursor is already there. */
     onPaneFocusInside: (Sid) -> Unit = {},
+    /** The place the sidebar marks, and a press on one. */
+    dest: NavDest = NavDest.Sessions,
+    onDest: (NavDest) -> Unit = {},
+    badges: NavBadges = NavBadges(),
+    /** Our ship and its connection, at the sidebar's foot. */
+    ship: String? = null,
+    connection: (() -> Pip)? = null,
+    /** A page shown beside the sidebar in place of the panes; null shows the panes. */
+    main: (@Composable () -> Unit)? = null,
+    /** Leave [main] for the panes. */
+    onShowPanes: () -> Unit = {},
     pane: @Composable (Sid) -> Unit,
 ) {
     // A gesture outlives the composition that set it up (pointerInput keeps
@@ -289,10 +298,12 @@ fun DesktopShell(
     fun openInto(sum: SessionSummary) {
         onOpenSession(sum)
         update { w -> w.openBy(sum.sid, "session-list", splitDir) }
+        onShowPanes()
     }
     fun openInNewTab(sum: SessionSummary) {
         onOpenSession(sum)
         update { w -> w.openInNewTabBy(sum.sid, "session-list") }
+        onShowPanes()
     }
     // Keyboard: the configurable [keymap] drives the global/navigation actions
     // (new session/project, new tab, close/next/prev pane, next/prev tab, jump
@@ -328,6 +339,17 @@ fun DesktopShell(
     }
     fun onShellKey(ev: KeyEvent): Boolean {
         if (ev.type != KeyEventType.KeyDown) return false
+        if (main != null) {
+            // the panes are out of sight: only what still makes sense, and
+            // what goes to a pane takes you back to them
+            val cmd = keymap.match(ev) ?: return false
+            when (cmd) {
+                KeyCommand.ClosePane, KeyCommand.NextPane, KeyCommand.PrevPane, KeyCommand.StopTurn, KeyCommand.FocusComposer -> return false
+                KeyCommand.NextTab, KeyCommand.PrevTab, KeyCommand.JumpWaiting, KeyCommand.NewTab -> { run(cmd); onShowPanes() }
+                else -> run(cmd)
+            }
+            return true
+        }
         // the fixed pane-number family, never rebindable
         val ctrlOnly = (ev.isCtrlPressed || ev.isMetaPressed) && !ev.isAltPressed && !ev.isShiftPressed
         if (ctrlOnly) {
@@ -343,36 +365,22 @@ fun DesktopShell(
     // otherwise the next shortcut would go nowhere.
     val shellFocus = remember { FocusRequester() }
     val noPane = workspace.focused == null
-    LaunchedEffect(workspace.activeTab, noPane) {
-        if (noPane) runCatching { shellFocus.requestFocus() }
+    val takesFocus = noPane || main != null
+    LaunchedEffect(workspace.activeTab, takesFocus, dest) {
+        if (takesFocus) runCatching { shellFocus.requestFocus() }
     }
     Box(
-        Modifier.fillMaxSize().onPreviewKeyEvent(::onShellKey)
-            .focusProperties { canFocus = noPane }.focusRequester(shellFocus).focusable(),
+        // a page's own fields read keys first (the shortcut editor captures chords)
+        Modifier.fillMaxSize().onPreviewKeyEvent { main == null && onShellKey(it) }.onKeyEvent { main != null && onShellKey(it) }
+            .focusProperties { canFocus = takesFocus }.focusRequester(shellFocus).focusable(),
     ) {
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxSize()) {
-            // Toolbar rail: the sessions toggle (layout chrome), then the feature
-            // buttons. Everything else (devices, fleet, theme, keyboard, providers,
-            // fleet update, log out) lives inside the Settings screen now.
-            Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
-                Column(
-                    Modifier.fillMaxHeight().width(56.dp).padding(top = 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+            val sidebar: @Composable () -> Unit = {
+                Sidebar(
+                    wide = paneOpen, onToggle = onTogglePane, dest = dest, onDest = onDest, badges = badges,
+                    onNewSession = onNewSession, ship = ship, connection = connection,
                 ) {
-                    RailButton(MenuGlyph, "Toggle sessions", onTogglePane)
-                    Spacer(Modifier.height(8.dp))
-                    RailButton(PlusGlyph, "New session") { onOpenOverlay(Screen.NewSession()) }
-                    RailButton(ChecklistGlyph, "Tasks") { onOpenOverlay(Screen.Tasks) }
-                    RailButton(ScheduleGlyph, "Schedules") { onOpenOverlay(Screen.Schedules) }
-                    RailButton(SettingsGlyph, "Settings") { onOpenOverlay(Screen.Settings) }
-                }
-            }
-            // The side pane leads with a transcript-search field: a blank query
-            // shows the session list, text replaces it with the full-text hits.
-            if (paneOpen) {
-                SidePane(width = sidePaneWidth, onWidth = onSidePaneWidth) {
                     SessionsList(
                         sessions = listSessions,
                         onOpen = ::openInto,
@@ -398,11 +406,18 @@ fun DesktopShell(
                     )
                 }
             }
+            if (paneOpen) SidePane(width = sidePaneWidth, onWidth = onSidePaneWidth, content = sidebar) else sidebar()
+            // a page keeps the panes out of the composition but the tabs in reach
+            // on the sessions page, where they are the way back
+            if (main != null && (dest != NavDest.Sessions || workspace.tabs.isEmpty())) {
+                Box(Modifier.weight(1f).fillMaxHeight().background(MaterialTheme.colorScheme.background)) { main() }
+                return@Row
+            }
             Column(Modifier.weight(1f).fillMaxHeight()) {
                 TabStrip(
-                    workspace = workspace, titleOf = titleOf, waiting = waiting, working = working,
+                    workspace = workspace, shown = main == null, titleOf = titleOf, waiting = waiting, working = working,
                     splitDir = splitDir, onToggleSplitDir = { splitDir = if (splitDir == SplitDir.Vertical) SplitDir.Horizontal else SplitDir.Vertical },
-                    onFocusTab = { update { w -> w.focusTab(it) } },
+                    onFocusTab = { update { w -> w.focusTab(it) }; onShowPanes() },
                     onCloseTab = { update { w -> w.closeTabBy(it, "tab-close") } },
                     onRenameTab = { i, name -> update { w -> w.renameTabBy(i, name) } },
                     dropTarget = paneDrag?.let { tabTarget(it.sid, it.at) },
@@ -413,6 +428,10 @@ fun DesktopShell(
                 // the workspace's own window origin, so the ghost can convert the
                 // drag's window coords into this Box's local offset
                 var boxOrigin by remember { mutableStateOf(Offset.Zero) }
+                if (main != null) {
+                    Box(Modifier.weight(1f).fillMaxWidth().background(MaterialTheme.colorScheme.background)) { main() }
+                    return@Column
+                }
                 Box(Modifier.weight(1f).fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLow).padding(horizontal = 3.dp, vertical = 1.dp).onGloballyPositioned { boxOrigin = it.positionInWindow() }) {
                     val tab = workspace.active
                     val root = tab?.root
@@ -496,7 +515,7 @@ fun DesktopShell(
     val asking = listSessions.filter { it.isLive() && (waiting(it.sid) || it.needsAttention != null) }.map { it.sid }.toSet()
     var askedBefore by remember { mutableStateOf<Set<Sid>?>(null) }
     androidx.compose.runtime.LaunchedEffect(asking) {
-        for (sid in newlyAsking(askedBefore, asking, workspace.focused)) {
+        for (sid in newlyAsking(askedBefore, asking, workspace.focused.takeIf { main == null })) {
             val s = listSessions.firstOrNull { it.sid == sid } ?: continue
             val st = io.nisfeb.reins.reins.rowStatus(s, waiting(sid))
             toasts.removeAll { it.id == "ask-$sid" }
@@ -566,6 +585,8 @@ private fun SidePane(width: Float, onWidth: (Float) -> Unit, content: @Composabl
 @Composable
 private fun TabStrip(
     workspace: WorkspaceState,
+    /** Whether the panes show; on the sessions page no tab is the active one. */
+    shown: Boolean,
     titleOf: (Sid) -> String,
     waiting: (Sid) -> Boolean,
     working: (Sid) -> Boolean,
@@ -598,7 +619,7 @@ private fun TabStrip(
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             workspace.tabs.forEachIndexed { i, tab ->
-                val active = i == workspace.activeTab
+                val active = shown && i == workspace.activeTab
                 val label = tab.name ?: tab.focus?.let(titleOf) ?: "New tab"
                 // the tab's badge: the most pressing state among its panes
                 val sids = tab.root?.sids().orEmpty()
@@ -742,28 +763,6 @@ private fun TabNameField(initial: String, onCommit: (String) -> Unit, onCancel: 
                 }
             },
     )
-}
-
-/** A rail button whose face is a text glyph, drawn at the shared rail size. */
-@Composable
-private fun RailButton(glyph: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
-    RailButton(label, onClick) {
-        androidx.compose.material3.Icon(glyph, contentDescription = null, modifier = Modifier.size(24.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-/**
- * A rail button carrying an arbitrary [icon] (a text glyph or a drawn vector),
- * named for screen readers by [label] and showing [label] in a hover tooltip.
- */
-@Composable
-private fun RailButton(label: String, onClick: () -> Unit, icon: @Composable () -> Unit) {
-    IconTooltip(label) {
-        androidx.compose.material3.IconButton(onClick = onClick, modifier = Modifier.semantics { contentDescription = label }.size(44.dp)) {
-            icon()
-        }
-    }
 }
 
 /**

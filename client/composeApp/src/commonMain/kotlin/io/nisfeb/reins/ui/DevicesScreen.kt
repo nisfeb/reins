@@ -73,60 +73,25 @@ import io.nisfeb.reins.reins.MachineState
 import io.nisfeb.reins.reins.drainConfirmText
 import io.nisfeb.reins.reins.machineActions
 import io.nisfeb.reins.reins.pauseConfirmText
-import io.nisfeb.reins.reins.SessionSummary
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
+import io.nisfeb.reins.reins.StatusTone
 import kotlinx.coroutines.delay
 
 /**
- * Home: a Sessions tab (every session the ship knows) and a Devices tab.
+ * The machines page's body.
  * Lists the cluster's devices (from the controller's `/x/devices`), plus a row
  * for our own local machine drawn from [localAgents]. Polls [onRefresh] every
  * 10s while shown and offers an "add device" affordance.
  */
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun DevicesScreen(
     ourPatp: String,
     devices: List<Device>,
     localAgents: List<AgentDesc>?,
     onRefresh: () -> Unit,
-    /** Leaves the Devices overlay back to the workspace; only wired on desktop. */
-    onBack: () -> Unit,
     onAddDevice: (String) -> Unit,
     onSelectDevice: (String) -> Unit,
-    onOpenTasks: () -> Unit,
-    onNewSession: () -> Unit,
-    /** Logs out from the phone's overflow menu; no item when null (the desktop Settings nav owns logout). */
-    onLogout: (() -> Unit)? = null,
-    /**
-     * Rendered inside the desktop Settings nav as the Machines section: drop the
-     * Scaffold + top bar and show only the machines panel. The nav owns the hub
-     * actions, so their callbacks are left null here.
-     */
-    embedded: Boolean = false,
     /** A note across the top, e.g. a shared image waiting for a session. */
     banner: String? = null,
-    /** The ship's session list (`/x/sessions`), shown on the Sessions tab. */
-    sessions: List<SessionSummary> = emptyList(),
-    onOpenSession: (SessionSummary) -> Unit = {},
-    /** A finished session cleared (after its undo window), all finished cleared, a finished one restarted. */
-    onClearSession: (SessionSummary) -> Unit = {},
-    onClearFinished: () -> Unit = {},
-    onRestartSession: (SessionSummary) -> Unit = {},
-    onEndSession: ((SessionSummary) -> Unit)? = null,
-    onEndIdle: ((List<SessionSummary>) -> Unit)? = null,
-    /** Whether an idle session has a result you have not seen. */
-    unread: (SessionSummary) -> Boolean = { false },
-    /** Whether a session is starred/bookmarked, and callback to toggle it. */
-    starred: (SessionSummary) -> Boolean = { it.starred },
-    onToggleStar: ((SessionSummary) -> Unit)? = null,
-    /** Whether a session waits on the user (a pending permission), for hands-free's briefing. */
-    waitingSession: (SessionSummary) -> Boolean = { false },
-    /** Opens the notification settings; no button when null. */
-    onOpenAlerts: (() -> Unit)? = null,
-    /** Refreshes the session list; only the Refresh button, not the 10 s poll. */
-    onRefreshSessions: () -> Unit = {},
     /** This ship's own machine health, for the "this machine" row. */
     selfHealth: Health? = null,
     /** Each machine's health history (about a day) by ship, for its sparklines. */
@@ -137,28 +102,8 @@ fun DevicesScreen(
     versionLine: String? = null,
     /** Version mismatches; a non-empty list shows the "update needed" banner. */
     versionWarnings: List<String> = emptyList(),
-    /** Opens the theme settings; no button when null. */
-    onOpenTheme: (() -> Unit)? = null,
-    /** Opens the fleet mission-control grid; no menu item when null. */
-    onOpenFleet: (() -> Unit)? = null,
-    /** Opens the local error reports; no menu item when null. */
-    onOpenReports: (() -> Unit)? = null,
-    /** Opens the About screen (app info, release version); no menu item when null. */
-    onOpenAbout: (() -> Unit)? = null,
     /** A newer client release, offered quietly at the top of Settings; null when none. */
     appUpdate: io.nisfeb.reins.reins.AppRelease? = null,
-    /** Opens Update all (the fleet's harnesses); no menu item when null. */
-    onOpenFleetUpdate: (() -> Unit)? = null,
-    /** Opens the ship's desk backups; no menu item when null (the local harness does not offer them). */
-    onOpenBackups: (() -> Unit)? = null,
-    /**
-     * Opens the full Settings screen (machines, accounts, fleet, theme, ...). When
-     * set, the phone's gear goes straight there instead of its own overflow menu,
-     * and a newer release shows as a card at the top instead.
-     */
-    onOpenSettings: (() -> Unit)? = null,
-    /** Shown beside the logo: the connection pip. */
-    statusPip: @Composable () -> Unit = {},
     /** A machine's Claude spend against its daily cost cap ("$1.23 of $5.00 today"); null without one. */
     capsOf: (String) -> String? = { null },
     /** A machine's P2 threshold crossings (disk/RAM/Claude usage), for its loud marker; empty when none. */
@@ -173,8 +118,6 @@ fun DevicesScreen(
     selfState: MachineState = MachineState.Active,
     /** Pauses, resumes or drains a machine, or opens its drain checklist; null offers none of it. */
     onMachineAction: ((String, MachineAction) -> Unit)? = null,
-    /** Opens the Schedules screen: the routines and their recent runs. */
-    onOpenSchedules: () -> Unit = {},
     /** Who owns each machine, and the pokes that change it or copy between ships (protocol 21); null offers none. */
     owners: OwnersUi? = null,
     /** Fleet watchdog status per ship (protocol 22); empty on older desks. */
@@ -183,11 +126,8 @@ fun DevicesScreen(
     onMuteWatchdog: ((ship: String, check: String?, minutes: Int?) -> Unit)? = null,
     /** Unmute a host or check. */
     onUnmuteWatchdog: ((ship: String, check: String?) -> Unit)? = null,
-    /** Whether to show the phone Sessions|Machines tabs (desktop defaults to machines only). */
-    showSessionsTab: Boolean = !isDesktopWorkspace,
 ) {
     var newShip by remember { mutableStateOf("") }
-    var tab by remember { mutableStateOf(0) }
 
     // Refresh on entry and poll every 10s while this screen is composed.
     androidx.compose.runtime.LaunchedEffect(Unit) {
@@ -197,210 +137,28 @@ fun DevicesScreen(
         }
     }
 
-    // Inside the desktop Settings nav: no top bar, just the machines panel.
-    if (embedded) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            banner?.let {
-                ReinsCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-                    Text(it, modifier = Modifier.padding(12.dp))
-                }
+    Column(Modifier.fillMaxSize()) {
+        banner?.let { PageNote(it) }
+        appUpdate?.let { rel ->
+            val uri = androidx.compose.ui.platform.LocalUriHandler.current
+            Panel(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), onClick = { runCatching { uri.openUri(rel.url) } }) {
+                Text("Update available: ${rel.tag}", color = MaterialTheme.colorScheme.primary)
             }
-            if (versionWarnings.isNotEmpty()) {
-                ReinsCard(
-                    colors = androidx.compose.material3.CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.errorContainer,
-                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                    ),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                ) {
-                    Column(Modifier.padding(12.dp)) {
-                        Text("Update needed", fontWeight = FontWeight.SemiBold)
-                        versionWarnings.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
-                    }
-                }
-            }
-            MachinesPanel(
-                ourPatp = ourPatp, devices = devices, localAgents = localAgents,
-                newShip = newShip, onNewShip = { newShip = it }, onAddDevice = { onAddDevice(it); newShip = "" },
-                onSelectDevice = onSelectDevice, selfHealth = selfHealth, history = history,
-                selfHarness = selfHarness, versionLine = versionLine, capsOf = capsOf, alertsOf = alertsOf, harnessNotesOf = harnessNotesOf,
-                freeSpaceOf = freeSpaceOf, moveAllOf = moveAllOf, selfState = selfState, onMachineAction = onMachineAction, owners = owners,
-                watchdog = watchdog, onMuteWatchdog = onMuteWatchdog, onUnmuteWatchdog = onUnmuteWatchdog,
-            )
         }
-        return
-    }
-
-    // held out here: the overflow menu closes as its item is tapped
-    val confirmLogout = rememberConfirmedLogout { onLogout?.invoke() }
-    Scaffold(
-        topBar = {
-            if (isDesktopWorkspace) {
-                // On the desktop workspace this screen is an overlay reached from the
-                // rail gear: a plain back header, with only the desktop-unique actions
-                // (Alerts/Backups/Reports and the update link) left in the overflow.
-                ReinsTopBar(
-                    title = { Text("Machines") },
-                    navigationIcon = { BackIcon(onBack) },
-                    modifier = Modifier.testTag("homeTopBar"),
-                    actions = {
-                        var menuOpen by remember { mutableStateOf(false) }
-                        Box {
-                            BarIcon(SettingsGlyph, "Settings") { menuOpen = true }
-                            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                                appUpdate?.let { rel ->
-                                    val uri = androidx.compose.ui.platform.LocalUriHandler.current
-                                    DropdownMenuItem(
-                                        text = { Text("Update available: ${rel.tag}", color = MaterialTheme.colorScheme.primary) },
-                                        onClick = { menuOpen = false; runCatching { uri.openUri(rel.url) } },
-                                    )
-                                    HorizontalDivider()
-                                }
-                                onOpenAlerts?.let { open ->
-                                    DropdownMenuItem(text = { Text("Alerts") }, onClick = { menuOpen = false; open() })
-                                }
-                                onOpenBackups?.let { open ->
-                                    DropdownMenuItem(text = { Text("Backups") }, onClick = { menuOpen = false; open() })
-                                }
-                                onOpenReports?.let { open ->
-                                    DropdownMenuItem(text = { Text("Reports") }, onClick = { menuOpen = false; open() })
-                                }
-                                onOpenAbout?.let { open ->
-                                    DropdownMenuItem(text = { Text("About") }, onClick = { menuOpen = false; open() })
-                                }
-                            }
-                        }
-                    },
-                )
-                return@Scaffold
+        if (versionWarnings.isNotEmpty()) {
+            Panel(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), tone = StatusTone.Attention) {
+                Text("Update needed", fontWeight = FontWeight.SemiBold)
+                versionWarnings.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
             }
-            ReinsTopBar(
-                title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        ReinsLogo(); statusPip()
-                    }
-                },
-                modifier = Modifier.testTag("homeTopBar"),
-                actions = {
-                    BarIcon(PlusGlyph, "New session", onNewSession)
-                    BarIcon(ChecklistGlyph, "Tasks", onOpenTasks)
-                    BarIcon(ScheduleGlyph, "Schedules", onOpenSchedules)
-                    BarIcon(RefreshGlyph, "Refresh") { onRefresh(); onRefreshSessions() }
-                    if (onOpenSettings != null) {
-                        BarIcon(SettingsGlyph, "Settings", onOpenSettings)
-                        return@ReinsTopBar
-                    }
-                    var menuOpen by remember { mutableStateOf(false) }
-                    Box {
-                        BarIcon(SettingsGlyph, "Settings") { menuOpen = true }
-                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                            appUpdate?.let { rel ->
-                                val uri = androidx.compose.ui.platform.LocalUriHandler.current
-                                DropdownMenuItem(
-                                    text = { Text("Update available: ${rel.tag}", color = MaterialTheme.colorScheme.primary) },
-                                    onClick = { menuOpen = false; runCatching { uri.openUri(rel.url) } },
-                                )
-                                HorizontalDivider()
-                            }
-                            onOpenTheme?.let { open ->
-                                DropdownMenuItem(text = { Text("Theme") }, onClick = { menuOpen = false; open() })
-                            }
-                            onOpenFleet?.let { open ->
-                                DropdownMenuItem(text = { Text("Fleet") }, onClick = { menuOpen = false; open() })
-                            }
-                            onOpenAlerts?.let { open ->
-                                DropdownMenuItem(text = { Text("Alerts") }, onClick = { menuOpen = false; open() })
-                            }
-                            onOpenFleetUpdate?.let { open ->
-                                DropdownMenuItem(text = { Text("Update all") }, onClick = { menuOpen = false; open() })
-                            }
-                            onOpenBackups?.let { open ->
-                                DropdownMenuItem(text = { Text("Backups") }, onClick = { menuOpen = false; open() })
-                            }
-                            onOpenReports?.let { open ->
-                                DropdownMenuItem(text = { Text("Reports") }, onClick = { menuOpen = false; open() })
-                            }
-                            onOpenAbout?.let { open ->
-                                DropdownMenuItem(text = { Text("About") }, onClick = { menuOpen = false; open() })
-                            }
-                            if (onLogout != null) {
-                                DropdownMenuItem(text = { Text("Log out") }, onClick = { menuOpen = false; confirmLogout() })
-                            }
-                        }
-                    }
-                },
-            )
-        },
-    ) { padding ->
-        Column(modifier = Modifier.fillMaxSize().padding(padding).imeAbove(padding)) {
-            banner?.let {
-                ReinsCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-                    Text(it, modifier = Modifier.padding(12.dp))
-                }
-            }
-            if (versionWarnings.isNotEmpty()) {
-                ReinsCard(
-                    colors = androidx.compose.material3.CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.errorContainer,
-                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                    ),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                ) {
-                    Column(Modifier.padding(12.dp)) {
-                        Text("Update needed", fontWeight = FontWeight.SemiBold)
-                        versionWarnings.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
-                    }
-                }
-            }
-            // the gear opens Settings, which has no overflow for the update link
-            if (onOpenSettings != null) appUpdate?.let { rel ->
-                val uri = androidx.compose.ui.platform.LocalUriHandler.current
-                ReinsCard(
-                    onClick = { runCatching { uri.openUri(rel.url) } },
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                ) {
-                    Text("Update available: ${rel.tag}", color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(12.dp))
-                }
-            }
-            // The desktop workspace shows the session list in its side pane, so this
-            // screen is purely the machines panel; the phone keeps its Sessions|Devices tabs.
-            if (!showSessionsTab) {
-                MachinesPanel(
-                    ourPatp = ourPatp, devices = devices, localAgents = localAgents,
-                    newShip = newShip, onNewShip = { newShip = it }, onAddDevice = { onAddDevice(it); newShip = "" },
-                    onSelectDevice = onSelectDevice, selfHealth = selfHealth, history = history,
-                    selfHarness = selfHarness, versionLine = versionLine, capsOf = capsOf, alertsOf = alertsOf, harnessNotesOf = harnessNotesOf,
-                    freeSpaceOf = freeSpaceOf, moveAllOf = moveAllOf, selfState = selfState, onMachineAction = onMachineAction, owners = owners,
-                )
-                return@Column
-            }
-            TabRow(selectedTabIndex = tab) {
-                Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Sessions (${sessions.size})") })
-                Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Machines (${devices.size})") })
-            }
-            if (tab == 0) {
-                HandsFreeSessionPicker()
-                // Computed directly (no remember) so reactive Compose state reads
-                // inside waitingSession are tracked on every recomposition.
-                val waitingSids = sessions.filter(waitingSession).map { it.sid }.toSet()
-                SessionsList(
-                    sessions, onOpenSession, onClearSession, onClearFinished, onRestartSession,
-                    onEndSession = onEndSession, onEndIdle = onEndIdle,
-                    waiting = { it in waitingSids },
-                    unread = unread, starred = starred, onToggleStar = onToggleStar,
-                )
-                return@Column
-            }
-            MachinesPanel(
-                ourPatp = ourPatp, devices = devices, localAgents = localAgents,
-                newShip = newShip, onNewShip = { newShip = it }, onAddDevice = { onAddDevice(it); newShip = "" },
-                onSelectDevice = onSelectDevice, selfHealth = selfHealth, history = history,
-                selfHarness = selfHarness, versionLine = versionLine, capsOf = capsOf, alertsOf = alertsOf, harnessNotesOf = harnessNotesOf,
-                freeSpaceOf = freeSpaceOf, moveAllOf = moveAllOf, selfState = selfState, onMachineAction = onMachineAction, owners = owners,
-                watchdog = watchdog, onMuteWatchdog = onMuteWatchdog, onUnmuteWatchdog = onUnmuteWatchdog,
-            )
         }
+        MachinesPanel(
+            ourPatp = ourPatp, devices = devices, localAgents = localAgents,
+            newShip = newShip, onNewShip = { newShip = it }, onAddDevice = { onAddDevice(it); newShip = "" },
+            onSelectDevice = onSelectDevice, selfHealth = selfHealth, history = history,
+            selfHarness = selfHarness, versionLine = versionLine, capsOf = capsOf, alertsOf = alertsOf, harnessNotesOf = harnessNotesOf,
+            freeSpaceOf = freeSpaceOf, moveAllOf = moveAllOf, selfState = selfState, onMachineAction = onMachineAction, owners = owners,
+            watchdog = watchdog, onMuteWatchdog = onMuteWatchdog, onUnmuteWatchdog = onUnmuteWatchdog,
+        )
     }
 }
 

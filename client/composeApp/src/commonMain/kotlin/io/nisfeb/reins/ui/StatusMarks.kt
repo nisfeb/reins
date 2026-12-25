@@ -97,12 +97,12 @@ fun SectionHeader(title: String, count: Int, modifier: Modifier = Modifier, tone
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text(
-                title.uppercase(), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold,
-                letterSpacing = 0.8.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
                 color = tone?.let { toneColor(it) } ?: MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f, fill = false),
             )
-            Text("$count", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("$count", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         trailing()
     }

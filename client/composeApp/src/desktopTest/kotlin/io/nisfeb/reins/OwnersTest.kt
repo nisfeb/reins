@@ -105,8 +105,7 @@ class OwnersTest {
     ) {
         mainClock.autoAdvance = false   // DevicesScreen polls forever
         setContent {
-            DevicesScreen(ours, devices, null, {}, onBack = {}, onAddDevice = {}, onSelectDevice = {}, onOpenTasks = {},
-                onNewSession = {}, onLogout = {},
+            DevicesScreen(ours, devices, null, {}, onAddDevice = {}, onSelectDevice = {}, 
                 owners = OwnersUi(selfOwners, { h, s, on -> set += Triple(h, s, on) }, { armed += it }, { sent += it }))
         }
     }

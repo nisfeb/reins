@@ -138,8 +138,7 @@ class AddMachineTest {
         setContent {
             DevicesScreen(
                 ourPatp = "~zod", devices = devices, localAgents = null,
-                onRefresh = {}, onBack = {}, onAddDevice = {}, onSelectDevice = {},
-                onOpenTasks = {}, onNewSession = {}, embedded = true,
+                onRefresh = {}, onAddDevice = {}, onSelectDevice = {},
             )
         }
         onNodeWithTag("addMachineDialog").assertDoesNotExist()

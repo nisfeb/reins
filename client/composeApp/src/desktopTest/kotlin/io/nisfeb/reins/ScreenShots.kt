@@ -54,6 +54,7 @@ import io.nisfeb.reins.ui.SettingsSection
 import io.nisfeb.reins.ui.TasksScreen
 import io.nisfeb.reins.ui.ThemeScreen
 import io.nisfeb.reins.ui.DevicesScreen
+import io.nisfeb.reins.ui.MachinesPage
 import io.nisfeb.reins.ui.theme.AccentSettings
 import io.nisfeb.reins.ui.theme.ReinsTheme
 import io.nisfeb.reins.ui.theme.ThemePreference
@@ -73,20 +74,7 @@ class ScreenShots {
     private val out: File? = System.getenv("REINS_SHOTS")?.takeIf { it.isNotBlank() }?.let(::File)
     private val now = 1_780_000_000L
 
-    private fun shot(name: String, w: Int = 1440, h: Int = 900, content: @Composable () -> Unit) {
-        val dir = out ?: return
-        dir.mkdirs()
-        for (dark in listOf(false, true)) runDesktopComposeUiTest(w, h) {
-            setContent {
-                ReinsTheme(darkTheme = dark) {
-                    Surface(Modifier.size(w.dp, h.dp).testTag("shot")) { content() }
-                }
-            }
-            waitForIdle()
-            val img = onNodeWithTag("shot").captureToImage().toAwtImage()
-            ImageIO.write(img, "png", File(dir, "$name-${if (dark) "dark" else "light"}.png"))
-        }
-    }
+    private fun shot(name: String, w: Int = 1440, h: Int = 900, content: @Composable () -> Unit) = takeShots(name, w, h, content)
 
     private fun sid(k: String) = Sid("~zod", k)
 
@@ -102,14 +90,17 @@ class ScreenShots {
         hermes = emptyList(),
     )
 
-    private val sections = listOf(
-        SettingsSection.Machines, SettingsSection.Accounts, SettingsSection.Fleet,
-        SettingsSection.Theme, SettingsSection.Text, SettingsSection.Keyboard, SettingsSection.Voice, SettingsSection.About,
-    )
-
     @Composable
     private fun settings(selected: SettingsSection, body: @Composable () -> Unit) =
-        SettingsScreen(sections, selected, {}, {}, {}, {}) { body() }
+        SettingsScreen(SettingsSection.entries, selected, {}, {}, {}) { body() }
+
+    @Test
+    fun settingsList() {
+        assumeTrue(out != null)
+        shot("settings-list-phone", 412, 880) {
+            SettingsScreen(SettingsSection.entries, null, {}, {}, {}, value = { if (it == SettingsSection.Theme) "Light" else null }) {}
+        }
+    }
 
     @Test
     fun settingsTheme() {
@@ -150,9 +141,9 @@ class ScreenShots {
     fun settingsMachines() {
         assumeTrue(out != null)
         shot("settings-machines") {
-            settings(SettingsSection.Machines) {
+            MachinesPage(false, {}, {}) {
                 DevicesScreen("~zod", devices, listOf(AgentDesc("claude-code", "cli", "Claude Code", "{}")),
-                    {}, {}, {}, {}, {}, {}, embedded = true)
+                    {}, {}, {})
             }
         }
     }
@@ -229,7 +220,7 @@ class ScreenShots {
     fun settingsAccounts() {
         assumeTrue(out != null)
         shot("settings-accounts") {
-            settings(SettingsSection.Accounts) {
+            MachinesPage(true, {}, {}) {
                 AccountsScreen(listOf(
                     AccountEntry("work@example.com", listOf(UsageWindow("five_hour", 42, now + 3600, "allowed"),
                         UsageWindow("seven_day", 81, now + 86400 * 3, "allowed")), AccountState.OK,

@@ -1,6 +1,10 @@
 package io.nisfeb.reins.ui
 
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -31,6 +35,7 @@ import io.nisfeb.reins.reins.canUpdateHarness
 import io.nisfeb.reins.reins.runningOn
 import io.nisfeb.reins.reins.cleanupOpts
 import io.nisfeb.reins.reins.displayTitle
+import io.nisfeb.reins.reins.isLive
 import io.nisfeb.reins.reins.newProjectOpts
 import io.nisfeb.reins.reins.noticeText
 import io.nisfeb.reins.reins.runningCount
@@ -76,24 +81,23 @@ import okhttp3.OkHttpClient
 
 /** Navigation targets. A simple back stack of these lives in [App]. */
 sealed interface Screen {
-    /** The desktop home: the session workspace (rail, pane, tiled panes). */
+    /** The desktop home: the open sessions, tiled. */
     data object Workspace : Screen
+    /** The desktop's sessions page: every session at a glance. */
+    data object Overview : Screen
+    /** The phone's home: its sessions page. */
     data object Devices : Screen
+    data class Machines(val accounts: Boolean = false) : Screen
+    /** The phone's last place: settings and the rest. */
+    data object More : Screen
     data object Tasks : Screen
     data object Schedules : Screen
-    /** The desktop settings hub: the sections (Machines, Fleet, ...) in one screen. */
-    data object Settings : Screen
+    /** The settings, open at [section]; null shows the first (desktop) or the list (phone). */
+    data class Settings(val section: SettingsSection? = null) : Screen
     /** [project]/[ship] preselect a project, e.g. one new-project just made. */
     data class NewSession(val project: String? = null, val ship: String? = null) : Screen
     data object NewProject : Screen
-    data object Theme : Screen
-    /** Desktop keyboard shortcuts: rebind the global/navigation keymap. */
-    data object Keymap : Screen
-    data object Fleet : Screen
-    data object Reports : Screen
     data object FleetUpdate : Screen
-    data object Backups : Screen
-    data object About : Screen
     data class HarnessSettings(val ship: String) : Screen
     /** A session's commits and diffs, read only (the host's changes agent). */
     data class Changes(val sid: Sid, val host: String, val title: String) : Screen
@@ -105,6 +109,22 @@ sealed interface Screen {
         /** Just started from this client (New session, /clear, Resume, ...): the composer takes focus. */
         val fresh: Boolean = false,
     ) : Screen
+}
+
+/** The pages the sidebar or the bottom bar opens: they have no way back but another place. */
+private fun Screen.isPlace() = this is Screen.Workspace || this is Screen.Overview || this is Screen.Devices ||
+    this is Screen.Tasks || this is Screen.Schedules || this is Screen.Machines || this is Screen.Settings || this is Screen.More
+
+/** Whether [stack]'s top is a place reached from the bar, not a page opened from another. */
+fun atRootPage(stack: List<Screen>): Boolean = stack.size == 1 || (stack.size == 2 && stack.last().isPlace())
+
+/** The place [stack] is in, for the bar to mark: that of its first page past home. */
+fun navDest(stack: List<Screen>, phone: Boolean): NavDest = when (stack.getOrNull(1) ?: stack.first()) {
+    is Screen.Tasks -> NavDest.Board
+    is Screen.Schedules -> NavDest.Schedules
+    is Screen.Machines, is Screen.Agents, is Screen.HarnessSettings, is Screen.FleetUpdate -> NavDest.Machines
+    is Screen.Settings, is Screen.More -> if (phone) NavDest.More else NavDest.Settings
+    else -> NavDest.Sessions
 }
 
 /**
@@ -442,6 +462,21 @@ private fun LoggedIn(
         val s = backStack.removeAt(backStack.size - 1)
         io.nisfeb.reins.reins.Actions.record("screen.close", "screen" to s::class.simpleName, "sid" to (s as? Screen.Session)?.sid, "by" to by)
     }
+    fun popToHome() { while (backStack.size > 1) backStack.removeAt(backStack.size - 1) }
+    // a press on a place: from home straight to it, whatever was open
+    fun goTo(d: NavDest) {
+        val from = backStack.last()
+        popToHome()
+        when (d) {
+            // on the desktop the sessions page, and a second press the open sessions again
+            NavDest.Sessions -> if (isDesktopWorkspace && from != Screen.Overview) push(Screen.Overview)
+            NavDest.Board -> push(Screen.Tasks)
+            NavDest.Schedules -> push(Screen.Schedules)
+            NavDest.Machines -> push(Screen.Machines())
+            NavDest.Settings -> push(Screen.Settings())
+            NavDest.More -> push(Screen.More)
+        }
+    }
     // Open or spawn a session. Desktop tiles it into the workspace and drops any
     // overlay; the phone pushes it onto the back stack. One path so Restart,
     // /clear, handoff and the task/agent screens all land the same way.
@@ -705,7 +740,7 @@ private fun LoggedIn(
             override val summaries get() = store.summaries
             override fun open(sid: Sid) {
                 store.openExisting(sid, store.summaries.value.firstOrNull { it.sid == sid }?.events ?: 0)
-                if (isDesktopWorkspace) { workspace = workspace.openBy(sid, "voice"); return }
+                if (isDesktopWorkspace) { popToHome(); workspace = workspace.openBy(sid, "voice"); return }
                 if ((backStack.last() as? Screen.Session)?.sid == sid) return
                 // one session in place of another, so Back still leads to the list
                 if (backStack.last() is Screen.Session) pop("voice")
@@ -736,7 +771,6 @@ private fun LoggedIn(
     // Hands-free keeps the app awake behind a dark screen, so it counts as here.
     androidx.compose.runtime.LaunchedEffect(api, handsFreeOn) { inForeground.collect { api.setForeground(it || handsFreeOn) } }
     var notifyPrefs by remember { mutableStateOf(NotifyPrefs.load(prefs)) }
-    var showAlerts by remember { mutableStateOf(false) }
     androidx.compose.runtime.LaunchedEffect(Unit) {
         store.notices.collect { n ->
             val log = n.sid?.let { store.sessions.value[it]?.log }.orEmpty()
@@ -777,30 +811,22 @@ private fun LoggedIn(
         openRequest.value = null
         store.openExisting(sid, store.summaries.value.firstOrNull { it.sid == sid }?.events ?: 0)
         if (isDesktopWorkspace) {
-            while (backStack.size > 1) backStack.removeAt(backStack.size - 1)   // leave any overlay
+            popToHome()
             workspace = workspace.openBy(sid, "open-request")
         } else {
             if ((backStack.last() as? Screen.Session)?.sid == sid) return@LaunchedEffect
             push(Screen.Session(sid, hostOf(sid), titleOf(sid)))
         }
     }
-    if (showAlerts) {
-        NotifySettingsDialog(
-            prefs = notifyPrefs,
-            onChange = { notifyPrefs = it; it.save(prefs) },
-            onDismiss = { showAlerts = false },
-        )
-    }
-
-    // The desktop Settings nav's selected section, kept across opens of the screen.
-    var settingsSection by remember { mutableStateOf(SettingsSection.Machines) }
+    // The settings' section, kept across opens on the desktop.
+    var settingsSection by remember { mutableStateOf(SettingsSection.Theme) }
 
     // Each settings section's render, with the exact wiring (and refresh effects)
     // the standalone Screen.X branches use. Factored here so both the standalone
     // branch and the Settings content lambda call one source of truth; [embedded]
     // drops each screen's own Scaffold/top bar when it sits inside the Settings nav.
     @Composable
-    fun MachinesContent(embedded: Boolean) {
+    fun MachinesContent() {
         // each machine's inventory, for its Claude cost caps
         androidx.compose.runtime.LaunchedEffect(devices) { devices.forEach { store.refreshInventoryIfStale(it.ship) } }
         // health history on opening, then at most every 5 minutes while open
@@ -920,55 +946,10 @@ private fun LoggedIn(
             versionLine = "client $CLIENT_VERSION · protocol $CLIENT_PROTOCOL · ship protocol ${deviceInfo?.protocol ?: "?"}",
             versionWarnings = deviceInfo?.let { versionWarnings(ourPatp, it) }.orEmpty(),
             onRefresh = { store.refreshDevices() },
-            onBack = { pop() },
-            onRefreshSessions = { store.refreshSessions() },
             onAddDevice = { store.addDevice(it) },
             onSelectDevice = { push(Screen.Agents(it)) },
-            onOpenTasks = { push(Screen.Tasks) },
-            onOpenSchedules = { push(Screen.Schedules) },
-            onNewSession = { push(Screen.NewSession()) },
-            // Inside Settings the nav owns logout and the hub actions; standalone
-            // (the phone home) keeps them.
-            onLogout = if (embedded) null else onLogout,
-            embedded = embedded,
-            banner = when {
-                heldShare.isNotEmpty() -> "Pick a session for this image"
-                else -> shareNote ?: problem
-            },
-            // what this client saw live is newer than the ship's list
-            sessions = io.nisfeb.reins.reins.withLiveTurns(summaries, sessions),
-            waitingSession = { s -> sessions[s.sid]?.pendingPermission != null },
-            onOpenAlerts = if (embedded) null else { { showAlerts = true } },
-            onOpenTheme = if (embedded) null else { { push(Screen.Theme) } },
-            onOpenFleet = if (embedded) null else { { push(Screen.Fleet) } },
-            onOpenReports = if (embedded) null else errorLog?.let { { push(Screen.Reports) } },
-            onOpenAbout = if (embedded) null else { { push(Screen.About) } },
+            banner = problem,
             appUpdate = appUpdate,
-            onOpenFleetUpdate = if (embedded) null else { { push(Screen.FleetUpdate) } },
-            // only where this machine's harness offers the backups agent (foundation)
-            onOpenBackups = if (!embedded && inventoryByShip[ourPatp].orEmpty().any { it.id == BACKUPS_AGENT }) {
-                { push(Screen.Backups) }
-            } else null,
-            // the phone's gear opens the full Settings (machines, accounts, ...);
-            // the desktop reaches it from the rail
-            onOpenSettings = if (embedded || isDesktopWorkspace) null else { { push(Screen.Settings) } },
-            statusPip = { ConnectionPip({ pipFor(null, null) }) },
-            onOpenSession = {
-                readMarks.see(it)
-                store.openExisting(it.sid, it.events)
-                navigateToSession(it.sid, it.host, it.displayTitle())
-            },
-            onClearSession = { store.forget(it.sid, it.host) },
-            onClearFinished = { store.forgetFinished() },
-            onRestartSession = { sum ->
-                val i = sum.toStartInfo()
-                restart(sum.sid, sum.agentId, sum.host, sum.cwd, i.account, i.project, i.model, i.mode, sum.opts)
-            },
-            onEndSession = { store.endSession(it.sid, it.host) },
-            onEndIdle = { targets -> store.endSessions(targets.map { it.sid to it.host }) },
-            unread = readMarks::unread,
-            starred = starredSessions::isStarred,
-            onToggleStar = { starredSessions.toggle(it.sid, it) },
         )
     }
     @Composable
@@ -1032,27 +1013,38 @@ private fun LoggedIn(
             )
         }
     }
+    // the session list, on the phone's home and the desktop's sessions page
     @Composable
-    fun FleetContent(embedded: Boolean) {
-        androidx.compose.runtime.LaunchedEffect(Unit) { store.refreshSessions() }
-        // what this client saw live is newer than the ship's list (as Devices/Workspace do)
-        val live = io.nisfeb.reins.reins.withLiveTurns(summaries, sessions)
-        val groups = io.nisfeb.reins.reins.fleetRows(
-            summaries = live,
-            activity = { sid -> sessions[sid]?.log?.let { activityLabel(it) } },
-            waiting = { sid -> sessions[sid]?.pendingPermission != null },
-            starred = starredSessions::isStarred,
-            unread = readMarks::unread,
-        )
-        FleetScreen(
-            groups = groups,
-            onOpen = { sid, host -> navigateToSession(sid, host, titleOf(sid)) },
-            onStop = { sid, host -> store.interrupt(sid, host) },
-            onBack = { pop() },
-            onRefresh = { store.refreshSessions() },
-            onEndIdle = { rows -> store.endSessions(rows.map { it.sid to it.host }) },
-            embedded = embedded,
-        )
+    fun SessionsContent() {
+        SessionsPage(
+            onNewSession = { push(Screen.NewSession()) },
+            onRefresh = { store.refreshDevices(); store.refreshSessions() },
+            banner = if (heldShare.isNotEmpty()) "Pick a session for this image" else shareNote ?: problem.takeIf { !isDesktopWorkspace },
+        ) {
+            SessionsList(
+                // what this client saw live is newer than the ship's list
+                sessions = io.nisfeb.reins.reins.withLiveTurns(summaries, sessions),
+                onOpen = {
+                    readMarks.see(it)
+                    store.openExisting(it.sid, it.events)
+                    navigateToSession(it.sid, it.host, it.displayTitle())
+                },
+                onClear = { store.forget(it.sid, it.host) },
+                onClearFinished = { store.forgetFinished() },
+                onRestart = { sum ->
+                    val i = sum.toStartInfo()
+                    restart(sum.sid, sum.agentId, sum.host, sum.cwd, i.account, i.project, i.model, i.mode, sum.opts)
+                },
+                onEndSession = { store.endSession(it.sid, it.host) },
+                onEndIdle = { targets -> store.endSessions(targets.map { it.sid to it.host }) },
+                preview = { sid -> sessions[sid]?.log?.let { lastOutputLines(it) } },
+                activity = { sid -> sessions[sid]?.log?.let { activityLabel(it) } },
+                waiting = { sid -> sessions[sid]?.pendingPermission != null },
+                unread = readMarks::unread,
+                starred = starredSessions::isStarred,
+                onToggleStar = { starredSessions.toggle(it.sid, it) },
+            )
+        }
     }
     @Composable
     fun ThemeContent(embedded: Boolean) {
@@ -1254,149 +1246,69 @@ private fun LoggedIn(
     ) {
     // the list with the turns seen live: the sidebar, panes and tabs all read it
     val liveSummaries = remember(summaries, sessions) { io.nisfeb.reins.reins.withLiveTurns(summaries, sessions) }
-    when (val s = screen) {
-        is Screen.Workspace -> DesktopShell(
-            workspace = workspace,
-            onWorkspace = { workspace = it },
-            onPaneFocusInside = { focusedFromInside = it },
-            paneOpen = paneOpen,
-            onTogglePane = { paneOpen = !paneOpen; prefs.put(PANE_OPEN_PREF, paneOpen.toString()) },
-            sidePaneWidth = sidePaneWidth,
-            onSidePaneWidth = { sidePaneWidth = clampSidePaneWidth(it) },
-            // what this client saw live is newer than the ship's list (as Devices does)
-            listSessions = liveSummaries,
-            // the shell tiles it into the workspace (its split-direction / new-tab choice)
-            onOpenSession = { sum ->
-                readMarks.see(sum)
-                store.openExisting(sum.sid, sum.events)
-            },
-            onClearSession = { store.forget(it.sid, it.host) },
-            onClearFinished = { store.forgetFinished() },
-            onRestartSession = { sum ->
-                val i = sum.toStartInfo()
-                restart(sum.sid, sum.agentId, sum.host, sum.cwd, i.account, i.project, i.model, i.mode, sum.opts)
-            },
-            onEndSession = { store.endSession(it.sid, it.host) },
-            onEndIdle = { targets -> store.endSessions(targets.map { it.sid to it.host }) },
-            // generated short titles for panes and tabs; project shown prominent separately
-            titleOf = { sid -> summaries.firstOrNull { it.sid == sid }?.sessionSummaryTitle() ?: titleOf(sid) },
-            projectOf = { sid ->
-                summaries.firstOrNull { it.sid == sid }?.let {
-                    it.project.ifBlank { if (io.nisfeb.reins.reins.isGeneralOpts(it.opts)) "General" else null }
-                } ?: startInfo[sid]?.let { it.project ?: if (it.general) "General" else null }
-            },
-            waiting = { sid -> sessions[sid]?.pendingPermission != null },
-            unread = readMarks::unread,
-            starred = starredSessions::isStarred,
-            onToggleStar = { starredSessions.toggle(it.sid, it) },
-            working = { sid -> liveSummaries.firstOrNull { it.sid == sid }?.isWorking() == true },
-            preview = { sid -> sessions[sid]?.log?.let { lastOutputLines(it) } },
-            activity = { sid -> sessions[sid]?.log?.let { activityLabel(it) } },
-            problem = problem,
-            onClearProblem = { store.clearProblem() },
-            // full-text search over each session's transcript text; first matching line is the snippet
-            search = { q ->
-                val query = q.trim()
-                sessions.entries.mapNotNull { (sid, st) ->
-                    st.log.firstNotNullOfOrNull { (_, e) ->
-                        val content = (e as? io.nisfeb.reins.reins.SessionEvent.Output)?.content
-                        val text = when (content) {
-                            is io.nisfeb.reins.reins.OutputContent.Text -> content.text
-                            is io.nisfeb.reins.reins.OutputContent.User -> content.text
-                            else -> null
-                        } ?: return@firstNotNullOfOrNull null
-                        text.lineSequence().firstOrNull { it.contains(query, ignoreCase = true) }
-                    }?.let { SessionSearchHit(sid, titleOf(sid), it.trim().take(140)) }
-                }.take(50)
-            },
-            onOpenResult = { sid -> navigateToSession(sid, hostOf(sid), titleOf(sid)) },
-            onOpenOverlay = { push(it) },
-            onLogout = onLogout,
-            // the global keyboard shortcuts and the actions they drive
-            keymap = keymap,
-            onNewSession = { push(Screen.NewSession()) },
-            onNewProject = { push(Screen.NewProject) },
-            onStopSession = { sid -> store.interrupt(sid, hostOf(sid)) },
-            onFocusComposer = { sid -> focusComposer = sid to ((focusComposer?.second ?: 0) + 1) },
-            pane = { sid ->
-                SessionPane(
-                    s = Screen.Session(sid, hostOf(sid), titleOf(sid), fresh = sid == freshSid),
-                    store = store, ourPatp = ourPatp,
-                    sessions = sessions, summaries = summaries, startInfo = startInfo,
-                    inventoryByShip = inventoryByShip, devices = devices, usage = usage,
-                    sentTurns = sentTurns, turnSends = turnSends, queues = queues,
-                    heldShare = heldShare, textScale = textScale,
-                    onStepText = { stepText(it) },
-                    onHeldShareConsumed = { heldShare = emptyList(); shareNote = null },
-                    pipFor = ::pipFor,
-                    onSeen = readMarks::see,
-                    starred = starredSessions.isStarred(sid, summaries.firstOrNull { it.sid == sid }),
-                    onToggleStar = { starredSessions.toggle(sid, summaries.firstOrNull { it.sid == sid }) },
-                    restart = ::restart, rollover = ::rollover,
-                    onHandoff = { handoffFor = it },
-            onMove = { store.clearMove(); moveStays = false; moveFor = it }, moveMachines = moveInto,
-                    // the focused pane's composer takes the cursor when the signal
-                    // names it (focus moved here, or Ctrl+L); a pane merely appearing
-                    // (a tab switch shows them all) must not grab it
-                    focusComposer = focusComposer?.takeIf { it.first == sid }?.second,
-                    focusOnOpen = false,
-                    inPane = true,
-                    focusedPane = workspace.focused == sid,
-                    // clear/cleanup spawn a new session into the workspace; other
-                    // navigations (New session from a scaffold) stay full-window overlays
-                    onSpawn = { s, h, t -> navigateToSession(s, h, t, fresh = true) },
-                    onNavigate = { push(it) },
-                    onPop = { by -> workspace = workspace.closeBy(sid, by) },
-                )
-            },
+    @Composable
+    fun ScreenContent(s: Screen) = when (s) {
+        is Screen.Workspace -> Unit   // the shell's own
+        is Screen.Overview, is Screen.Devices -> SessionsContent()
+        is Screen.Machines -> {
+            var accounts by remember(s) { mutableStateOf(s.accounts) }
+            MachinesPage(accounts, { accounts = it }, onBack = { pop() }) {
+                if (accounts) AccountsContent(embedded = true) else MachinesContent()
+            }
+        }
+        is Screen.More -> MorePage(
+            onSettings = { push(Screen.Settings()) },
+            onAccounts = { popToHome(); push(Screen.Machines(accounts = true)) },
+            onNotifications = { push(Screen.Settings(SettingsSection.Notifications)) },
+            onReports = errorLog?.let { { push(Screen.Settings(SettingsSection.Reports)) } },
+            ship = ourPatp, connection = { pipFor(null, null) },
         )
         is Screen.Settings -> {
-            // sections always offered, plus Reports when there is an error log and
-            // Backups where this machine's harness advertises the backups agent
-            val sections = buildList {
-                add(SettingsSection.Machines)
-                add(SettingsSection.Accounts)
-                add(SettingsSection.Connections)
-                add(SettingsSection.Fleet)
-                add(SettingsSection.FleetUpdate)
-                add(SettingsSection.Theme)
-                add(SettingsSection.Text)
-                if (isDesktopWorkspace) add(SettingsSection.Keyboard)   // shortcuts are desktop-only
-                if (LocalVoiceSettings.current != null) add(SettingsSection.Voice)
-                if (errorLog != null) add(SettingsSection.Reports)
-                if (inventoryByShip[ourPatp].orEmpty().any { it.id == BACKUPS_AGENT }) add(SettingsSection.Backups)
-                add(SettingsSection.About)
+            val sections = SettingsSection.entries.filter {
+                when (it) {
+                    SettingsSection.Keyboard -> isDesktopWorkspace   // shortcuts are desktop-only
+                    SettingsSection.Voice -> LocalVoiceSettings.current != null
+                    SettingsSection.Reports -> errorLog != null
+                    // where this machine's harness offers the backups agent
+                    SettingsSection.Backups -> inventoryByShip[ourPatp].orEmpty().any { a -> a.id == BACKUPS_AGENT }
+                    else -> true
+                }
             }
-            // a section that stops applying (e.g. Backups agent gone) falls back to Machines
-            val selected = settingsSection.takeIf { it in sections } ?: SettingsSection.Machines
+            androidx.compose.runtime.LaunchedEffect(s) { s.section?.let { settingsSection = it } }
+            val mode by themePreference.mode.collectAsState()
             SettingsScreen(
                 sections = sections,
-                selected = selected,
-                onSelect = { settingsSection = it },
-                onAlerts = { showAlerts = true },
+                // a page that stops applying (the backups agent gone) falls back to the first
+                selected = if (isDesktopWorkspace) settingsSection.takeIf { it in sections } ?: SettingsSection.Theme else s.section,
+                onSelect = { if (isDesktopWorkspace) settingsSection = it else push(Screen.Settings(it)) },
                 onLogout = onLogout,
                 onBack = { pop() },
-                onCopyDiagnostics = ::copyDiagnostics,
+                value = { section ->
+                    when (section) {
+                        SettingsSection.Theme -> mode.name
+                        SettingsSection.Text -> "${(textScale * 100).toInt()}%"
+                        SettingsSection.Notifications -> notifyLabel(notifyPrefs)
+                        SettingsSection.Reports -> errorLog?.reports?.value?.size?.let { if (it == 0) "None" else "$it" }
+                        SettingsSection.About -> CLIENT_VERSION
+                        else -> null
+                    }
+                },
             ) { section ->
                 when (section) {
-                    SettingsSection.Machines -> MachinesContent(embedded = true)
-                    SettingsSection.Accounts -> AccountsContent(embedded = true)
-                    SettingsSection.Connections -> ConnectionsContent(embedded = true)
-                    SettingsSection.Fleet -> FleetContent(embedded = true)
-                    SettingsSection.FleetUpdate -> FleetUpdateContent(embedded = true)
                     SettingsSection.Theme -> ThemeContent(embedded = true)
                     SettingsSection.Text -> TextSizeSettings(textSizes)
                     SettingsSection.Keyboard -> KeyboardContent(embedded = true)
                     SettingsSection.Voice -> LocalVoiceSettings.current?.let {
                         VoiceSettingsContent(it, LocalDictation.current, LocalSpeech.current)
                     }
+                    SettingsSection.Notifications -> NotifySettingsContent(notifyPrefs) { notifyPrefs = it; it.save(prefs) }
+                    SettingsSection.Connections -> ConnectionsContent(embedded = true)
                     SettingsSection.Reports -> ReportsContent(embedded = true)
                     SettingsSection.Backups -> BackupsContent(embedded = true)
                     SettingsSection.About -> AboutContent(embedded = true)
                 }
             }
         }
-        is Screen.Devices -> MachinesContent(embedded = false)
         is Screen.NewSession -> run {
             val connections by store.connections.collectAsState()
             androidx.compose.runtime.LaunchedEffect(Unit) { store.refreshDevices(); store.refreshConnections() }   // our desk's protocol
@@ -1440,13 +1352,7 @@ private fun LoggedIn(
             connections = connections.orEmpty(),
         ) }
         is Screen.FleetUpdate -> FleetUpdateContent(embedded = false)
-        is Screen.Backups -> BackupsContent(embedded = false)
-        is Screen.Reports -> ReportsContent(embedded = false)
-        is Screen.Fleet -> FleetContent(embedded = false)
-        is Screen.Theme -> ThemeContent(embedded = false)
-        is Screen.About -> AboutContent(embedded = false)
         is Screen.Changes -> ChangesContent(s)
-        is Screen.Keymap -> KeyboardContent(embedded = false)
         is Screen.NewProject -> NewProjectScreen(
             dispatch = dispatch,
             onRefresh = { store.refreshDispatch(); store.refreshInventory(null); devices.forEach { store.refreshInventory(it.ship) } },
@@ -1459,7 +1365,7 @@ private fun LoggedIn(
                 // open the scaffold session on top of the root, dropping the
                 // New Session and New Project screens, so one Back from the
                 // session lands on the session list (now showing the project)
-                while (backStack.size > 1) backStack.removeAt(backStack.size - 1)
+                popToHome()
                 push(Screen.Session(sid, ship, "new project $name @ ${shortShip(ship)}", scaffold = name, fresh = true))
             },
             onBack = { pop() },
@@ -1599,6 +1505,136 @@ private fun LoggedIn(
             onNavigate = { push(it) },
             onPop = { by -> pop(by) },
         ) }
+    }
+    // sessions that wait for you, tasks to look at, a machine to update
+    val badges = NavBadges(
+        needsYou = liveSummaries.count { it.isLive() && (sessions[it.sid]?.pendingPermission != null || it.needsAttention != null) },
+        review = tasks.values.count { t ->
+            io.nisfeb.reins.reins.taskColumn(t, liveSummaries.firstOrNull { it.sid == t.session },
+                t.session?.let { sessions[it]?.pendingPermission } != null) == io.nisfeb.reins.reins.BoardColumn.Review
+        },
+        update = appUpdate != null || deviceInfo?.let { versionWarnings(ourPatp, it) }.orEmpty().isNotEmpty(),
+    )
+    val root = atRootPage(backStack)
+    androidx.compose.runtime.CompositionLocalProvider(LocalRootPage provides root) {
+    if (isDesktopWorkspace) {
+        // the page the sidebar opened, or with nothing open the sessions page
+        val shown = if (screen == Screen.Workspace && workspace.tabs.isEmpty()) Screen.Overview else screen
+        val page: (@Composable () -> Unit)? = if (shown == Screen.Workspace) null else { { ScreenContent(shown) } }
+        DesktopShell(
+            workspace = workspace,
+            onWorkspace = { workspace = it },
+            onPaneFocusInside = { focusedFromInside = it },
+            paneOpen = paneOpen,
+            onTogglePane = { paneOpen = !paneOpen; prefs.put(PANE_OPEN_PREF, paneOpen.toString()) },
+            sidePaneWidth = sidePaneWidth,
+            onSidePaneWidth = { sidePaneWidth = clampSidePaneWidth(it) },
+            // what this client saw live is newer than the ship's list (as Devices does)
+            listSessions = liveSummaries,
+            // the shell tiles it into the workspace (its split-direction / new-tab choice)
+            onOpenSession = { sum ->
+                readMarks.see(sum)
+                store.openExisting(sum.sid, sum.events)
+            },
+            onClearSession = { store.forget(it.sid, it.host) },
+            onClearFinished = { store.forgetFinished() },
+            onRestartSession = { sum ->
+                val i = sum.toStartInfo()
+                restart(sum.sid, sum.agentId, sum.host, sum.cwd, i.account, i.project, i.model, i.mode, sum.opts)
+            },
+            onEndSession = { store.endSession(it.sid, it.host) },
+            onEndIdle = { targets -> store.endSessions(targets.map { it.sid to it.host }) },
+            // generated short titles for panes and tabs; project shown prominent separately
+            titleOf = { sid -> summaries.firstOrNull { it.sid == sid }?.sessionSummaryTitle() ?: titleOf(sid) },
+            projectOf = { sid ->
+                summaries.firstOrNull { it.sid == sid }?.let {
+                    it.project.ifBlank { if (io.nisfeb.reins.reins.isGeneralOpts(it.opts)) "General" else null }
+                } ?: startInfo[sid]?.let { it.project ?: if (it.general) "General" else null }
+            },
+            waiting = { sid -> sessions[sid]?.pendingPermission != null },
+            unread = readMarks::unread,
+            starred = starredSessions::isStarred,
+            onToggleStar = { starredSessions.toggle(it.sid, it) },
+            working = { sid -> liveSummaries.firstOrNull { it.sid == sid }?.isWorking() == true },
+            preview = { sid -> sessions[sid]?.log?.let { lastOutputLines(it) } },
+            activity = { sid -> sessions[sid]?.log?.let { activityLabel(it) } },
+            problem = problem,
+            onClearProblem = { store.clearProblem() },
+            // full-text search over each session's transcript text; first matching line is the snippet
+            search = { q ->
+                val query = q.trim()
+                sessions.entries.mapNotNull { (sid, st) ->
+                    st.log.firstNotNullOfOrNull { (_, e) ->
+                        val content = (e as? io.nisfeb.reins.reins.SessionEvent.Output)?.content
+                        val text = when (content) {
+                            is io.nisfeb.reins.reins.OutputContent.Text -> content.text
+                            is io.nisfeb.reins.reins.OutputContent.User -> content.text
+                            else -> null
+                        } ?: return@firstNotNullOfOrNull null
+                        text.lineSequence().firstOrNull { it.contains(query, ignoreCase = true) }
+                    }?.let { SessionSearchHit(sid, titleOf(sid), it.trim().take(140)) }
+                }.take(50)
+            },
+            onOpenResult = { sid -> navigateToSession(sid, hostOf(sid), titleOf(sid)) },
+            onOpenOverlay = { if (it.isPlace()) popToHome(); push(it) },
+            dest = navDest(backStack, phone = false),
+            onDest = ::goTo,
+            badges = badges,
+            ship = ourPatp,
+            connection = { pipFor(null, null) },
+            onShowPanes = ::popToHome,
+            main = page,
+            onLogout = onLogout,
+            // the global keyboard shortcuts and the actions they drive
+            keymap = keymap,
+            onNewSession = { if (screen !is Screen.NewSession) push(Screen.NewSession()) },
+            onNewProject = { if (screen != Screen.NewProject) push(Screen.NewProject) },
+            onStopSession = { sid -> store.interrupt(sid, hostOf(sid)) },
+            onFocusComposer = { sid -> focusComposer = sid to ((focusComposer?.second ?: 0) + 1) },
+            pane = { sid ->
+                SessionPane(
+                    s = Screen.Session(sid, hostOf(sid), titleOf(sid), fresh = sid == freshSid),
+                    store = store, ourPatp = ourPatp,
+                    sessions = sessions, summaries = summaries, startInfo = startInfo,
+                    inventoryByShip = inventoryByShip, devices = devices, usage = usage,
+                    sentTurns = sentTurns, turnSends = turnSends, queues = queues,
+                    heldShare = heldShare, textScale = textScale,
+                    onStepText = { stepText(it) },
+                    onHeldShareConsumed = { heldShare = emptyList(); shareNote = null },
+                    pipFor = ::pipFor,
+                    onSeen = readMarks::see,
+                    starred = starredSessions.isStarred(sid, summaries.firstOrNull { it.sid == sid }),
+                    onToggleStar = { starredSessions.toggle(sid, summaries.firstOrNull { it.sid == sid }) },
+                    restart = ::restart, rollover = ::rollover,
+                    onHandoff = { handoffFor = it },
+            onMove = { store.clearMove(); moveStays = false; moveFor = it }, moveMachines = moveInto,
+                    // the focused pane's composer takes the cursor when the signal
+                    // names it (focus moved here, or Ctrl+L); a pane merely appearing
+                    // (a tab switch shows them all) must not grab it
+                    focusComposer = focusComposer?.takeIf { it.first == sid }?.second,
+                    focusOnOpen = false,
+                    inPane = true,
+                    focusedPane = workspace.focused == sid,
+                    // clear/cleanup spawn a new session into the workspace; other
+                    // navigations (New session from a scaffold) stay full-window overlays
+                    onSpawn = { s, h, t -> navigateToSession(s, h, t, fresh = true) },
+                    onNavigate = { push(it) },
+                    onPop = { by -> workspace = workspace.closeBy(sid, by) },
+                )
+            },
+        )
+    } else {
+        // the keyboard covers the bar's place: no bar over it
+        val typing = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
+        val bar = !typing && screen !is Screen.Session && screen !is Screen.NewSession && screen !is Screen.NewProject && screen !is Screen.Changes
+        androidx.compose.foundation.layout.Column(Modifier.fillMaxSize()) {
+            androidx.compose.foundation.layout.Box(Modifier.weight(1f).then(
+                if (bar) Modifier.consumeWindowInsets(WindowInsets.navigationBars) else Modifier)) {
+                ScreenContent(screen)
+            }
+            if (bar) BottomBar(navDest(backStack, phone = true), ::goTo, badges)
+        }
+    }
     }
     }
 }

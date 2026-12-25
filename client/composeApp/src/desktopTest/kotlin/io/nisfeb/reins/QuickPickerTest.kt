@@ -70,7 +70,7 @@ class QuickPickerTest {
         tab.onPick(false)
         assertEquals(KeyCommand.NewTab, ran)
         picks.first { it.title == "Settings" }.onPick(false)
-        assertEquals(Screen.Settings, opened)
+        assertEquals(Screen.Settings(), opened)
         // "New project" is a command already; it is not listed twice
         assertEquals(1, picks.count { it.title == "New project" })
     }

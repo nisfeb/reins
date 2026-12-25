@@ -72,7 +72,7 @@ class DesktopShellTest {
         onNodeWithText("PANE 0v1.aaaaa").assertIsDisplayed()
 
         // the rail's collapse button toggles the pane
-        onNodeWithContentDescription("Toggle sessions").performClick()
+        onNodeWithContentDescription("Toggle sidebar").performClick()
         assertEquals(true, toggled)
     }
 

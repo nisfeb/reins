@@ -84,7 +84,7 @@ fun ThemeScreen(
                 .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            FieldHeader("Appearance")
+            FieldHeader("Theme")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ThemePreference.Mode.entries.forEach { m ->
                     ChoiceChip(
@@ -94,21 +94,19 @@ fun ThemeScreen(
                     )
                 }
             }
-            Spacer(Modifier.height(4.dp))
-            FieldHeader("Motion")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                io.nisfeb.reins.ui.theme.Motion.entries.forEach { m ->
-                    ChoiceChip(selected = design.motion == m, onClick = { onDesign(design.copy(motion = m)) }, label = { Text(m.label) })
-                }
+            Panel(Modifier.padding(top = 8.dp), padding = false) {
+                PanelRow("Motion", trailing = {
+                    io.nisfeb.reins.ui.theme.Motion.entries.forEach { m ->
+                        ChoiceChip(selected = design.motion == m, onClick = { onDesign(design.copy(motion = m)) }, label = { Text(m.label) })
+                    }
+                })
+                PanelDivider()
+                PanelRow("Spacing", trailing = {
+                    io.nisfeb.reins.ui.theme.RowDensity.entries.forEach { d ->
+                        ChoiceChip(selected = design.density == d, onClick = { onDesign(design.copy(density = d)) }, label = { Text(d.label) })
+                    }
+                })
             }
-            Spacer(Modifier.height(4.dp))
-            FieldHeader("Density")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                io.nisfeb.reins.ui.theme.RowDensity.entries.forEach { d ->
-                    ChoiceChip(selected = design.density == d, onClick = { onDesign(design.copy(density = d)) }, label = { Text(d.label) })
-                }
-            }
-            Spacer(Modifier.height(8.dp))
 
             // ── Custom themes ───────────────────────────────────────
             var themeDraft by remember { mutableStateOf<CustomTheme?>(null) }

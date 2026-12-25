@@ -27,6 +27,13 @@ import io.nisfeb.reins.reins.SessionUiState
 import io.nisfeb.reins.ui.SessionScreen
 import io.nisfeb.reins.ui.SessionsList
 import io.nisfeb.reins.ui.DesktopShell
+import io.nisfeb.reins.ui.NavBadges
+import io.nisfeb.reins.ui.NavDest
+import io.nisfeb.reins.ui.Pip
+import io.nisfeb.reins.ui.PipLevel
+import io.nisfeb.reins.ui.BottomBar
+import io.nisfeb.reins.ui.SessionsPage
+import io.nisfeb.reins.ui.SIDE_PANE_WIDTH_DEFAULT
 import io.nisfeb.reins.ui.Keymap
 import io.nisfeb.reins.ui.QuickPicker
 import io.nisfeb.reins.ui.Toast
@@ -81,20 +88,7 @@ class DesignShots {
         .open(sid("a1"))
         .open(sid("a2"), SplitDir.Vertical)
 
-    private fun shot(name: String, w: Int = 1440, h: Int = 900, content: @Composable () -> Unit) {
-        val dir = out ?: return
-        dir.mkdirs()
-        for (dark in listOf(false, true)) runDesktopComposeUiTest(w, h) {
-            setContent {
-                ReinsTheme(darkTheme = dark) {
-                    Surface(Modifier.size(w.dp, h.dp).testTag("shot")) { content() }
-                }
-            }
-            waitForIdle()
-            val img = onNodeWithTag("shot").captureToImage().toAwtImage()
-            ImageIO.write(img, "png", File(dir, "$name-${if (dark) "dark" else "light"}.png"))
-        }
-    }
+    private fun shot(name: String, w: Int = 1440, h: Int = 900, content: @Composable () -> Unit) = takeShots(name, w, h, content)
 
     @Composable
     private fun fakePane(s: Sid) {
@@ -106,11 +100,11 @@ class DesignShots {
     }
 
     @Composable
-    private fun shellContent() {
+    private fun shellContent(dest: NavDest = NavDest.Sessions, main: (@Composable () -> Unit)? = null) {
         DesktopShell(
             workspace = workspace, onWorkspace = {},
             paneOpen = true, onTogglePane = {},
-            sidePaneWidth = 300f, onSidePaneWidth = {},
+            sidePaneWidth = SIDE_PANE_WIDTH_DEFAULT, onSidePaneWidth = {},
             listSessions = sessions,
             onOpenSession = {}, onClearSession = {}, onClearFinished = {}, onRestartSession = {},
             titleOf = { byKey[it]?.title ?: it.key },
@@ -122,6 +116,9 @@ class DesignShots {
             problem = null, onClearProblem = {},
             search = { emptyList() }, onOpenResult = {},
             onOpenOverlay = {}, onLogout = {},
+            badges = NavBadges(needsYou = 2, review = 1, update = true), ship = "~zod",
+            connection = { Pip(PipLevel.Green, "connected to ~zod") },
+            dest = dest, main = main,
             pane = { fakePane(it) },
         )
     }
@@ -187,7 +184,7 @@ class DesignShots {
             DesktopShell(
                 workspace = workspace, onWorkspace = {},
                 paneOpen = true, onTogglePane = {},
-                sidePaneWidth = 300f, onSidePaneWidth = {},
+                sidePaneWidth = SIDE_PANE_WIDTH_DEFAULT, onSidePaneWidth = {},
                 listSessions = sessions,
                 onOpenSession = {}, onClearSession = {}, onClearFinished = {}, onRestartSession = {},
                 titleOf = { byKey[it]?.title ?: it.key },
@@ -212,7 +209,12 @@ class DesignShots {
     @Test
     fun phoneList() {
         assumeTrue(out != null)
-        shot("phone-list", 412, 880) { SessionsList(sessions, {}) }
+        shot("phone-list", 412, 880) {
+            Column {
+                Box(Modifier.weight(1f)) { SessionsPage({}, {}) { SessionsList(sessions, {}) } }
+                BottomBar(NavDest.Sessions, {}, NavBadges(needsYou = 2, update = true))
+            }
+        }
     }
 
     @Test
