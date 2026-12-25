@@ -488,6 +488,9 @@ export class Harness {
       // resumed with no prompt: idle
       const general = k.opts.general === true;
       this.sessions.set(key, { sid: k.sid, session, turns: this.newTurns(session), cwd: k.cwd || undefined, general, agent: driver.type });
+      if (typeof opts.title === 'string' && opts.title) {
+        this.feeds.set(key, { sid: k.sid, agent: driver.type, cwd: k.cwd, blocks: [], title: opts.title, asked: 0 });
+      }
       if (!general) this.recordGitStart(key);
       this.attach(k.sid, key, session);
       if (keptGoal && typeof keptGoal === 'object') void this.connected.then(() => this.goals.restore(key, keptGoal as GoalState));
@@ -1422,7 +1425,10 @@ export class Harness {
     const at = Date.now();
     if (typeof o?.text === 'string' && o.text) f.blocks.push({ at, kind: 'text', text: o.text });
     else if (typeof o?.note === 'string' && o.note) f.blocks.push({ at, kind: 'note', text: o.note });
-    else if (typeof o?.sessionTitle === 'string' && o.sessionTitle) f.title = o.sessionTitle;
+    else if (typeof o?.sessionTitle === 'string' && o.sessionTitle) {
+      const title = f.title = o.sessionTitle as string;
+      this.kept.update(key, k => { k.opts.title = title; });   // a resume keeps it
+    }
     if (f.blocks.length > FEED_MAX) f.blocks.splice(0, f.blocks.length - FEED_MAX);
   }
 

@@ -519,3 +519,18 @@ test('a resumed session can still be reviewed', async () => {
   assert.ok(notes.some((n: string) => /no review is running/.test(n)), notes.join(' | '));
   await harness.stop(); await ship.close();
 });
+
+test('a resumed session keeps its title', async () => {
+  const { d, started } = claudeLike();
+  const file = join(stateDir(), 'sessions.json');
+  const a = await harnessWith(d, file);
+  a.ship.sendReq('r1', { action: 'start', sid, agentId: 'claude-code', cwd: '/w/p', opts: '{}' });
+  await sleep(80);
+  started[0].ev.emit('output', { content: JSON.stringify({ sessionTitle: 'csv export bug' }) });
+  await sleep(30);
+  await crash(a, file);
+  const b = await harnessWith(d, file);
+  assert.equal(started[1].opts.title, 'csv export bug');
+  assert.equal((b.harness as any).row(`${sid.controller}/${sid.key}`)?.title, 'csv export bug');
+  await b.harness.stop(); await b.ship.close();
+});
