@@ -278,6 +278,10 @@ The app offers "Rewind files to before this" in the menu of each of the user's t
 
 The turn `/goal [turns=N] TEXT` on a Claude Code or Antigravity session sets a goal (up to 16,000 characters). The session keeps working on it across turns until a judge says it is done, it needs you, or its turn budget runs out (20 turns by default, 100 at most). `/goal` says how it stands, `/goal resume` asks the judge again after a pause, and `/goal stop` drops it. The app sets, resumes and drops goals from the session menu and shows the goal in the header.
 
+`/ship [NOTES]` is a ready-made goal: it takes the session's work through its pull request, a last review, CI, the merge, and the release and rollout if the project documents them, on that one approval. It does not cover a force-push, skipping a check, or writing to a production server, unless the notes name it. The app has it as Ship it in the session menu.
+
+A goal that needs you, or that runs out of turns, raises the session's hand, which notifies you. Claude sessions are also told to end a blocked turn with `[needs-attention: ...]`, which does the same.
+
 TEXT goes to the session as its first turn. When every turn of the session is over, the judge (Sonnet, running with no tools as the session's Claude account, or as the harness's first Claude account for an Antigravity session) reads the goal and the end of the session's last reply and answers `DONE`, `CONTINUE` with the next instruction, or `BLOCKED` with a question for you. A `CONTINUE` goes to the session as its next turn. A `BLOCKED`, an interrupt, a judge that does not answer, or a harness restart pauses the goal. Your next turn carries it on once that turn ends. Each verdict goes into the log as a note. A goal is kept across a harness restart and comes back paused.
 
 ### Tool-free inference mode

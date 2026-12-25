@@ -392,6 +392,8 @@ fun SessionScreen(
     details: List<DetailRow>? = null,
     /** Opens the session's Changes panel (its commits and diffs); null hides the action. */
     onOpenChanges: (() -> Unit)? = null,
+    /** The harness takes "/ship": the work out to its release on one approval. */
+    canShip: Boolean = false,
     /** The session's summary, for the "Export report" action (P3); null hides that action. */
     summary: io.nisfeb.reins.reins.SessionSummary? = null,
     /** When this client saw a logged event (by seq) arrive live, ms; for the working row. */
@@ -768,6 +770,8 @@ fun SessionScreen(
                         .background(MaterialTheme.colorScheme.secondaryContainer, CornerSoft)
                         .padding(horizontal = 6.dp, vertical = 2.dp).testTag("goalChip"),
                         color = MaterialTheme.colorScheme.onSecondaryContainer, style = MaterialTheme.typography.labelSmall)
+                    var showShip by remember { mutableStateOf(false) }
+                    if (showShip) ShipDialog(onShip = { send(it, emptyList()) }, onDismiss = { showShip = false })
                     var showGoal by remember { mutableStateOf(false) }
                     if (showGoal) GoalDialog(onSet = { send(it, emptyList()) }, onDismiss = { showGoal = false })
                     var showDetails by remember { mutableStateOf(false) }
@@ -785,7 +789,10 @@ fun SessionScreen(
                             }
                             // goal mode: Claude and agy sessions, which the harness can judge
                             if ((summary?.agentId == "claude-code" || summary?.agentId == "antigravity") && !shell) when {
-                                goal == null -> add("Set goal…" to { showDetails = false; showGoal = true })
+                                goal == null -> {
+                                    if (canShip && summary?.isGeneral() != true) add("Ship it…" to { showDetails = false; showShip = true })
+                                    add("Set goal…" to { showDetails = false; showGoal = true })
+                                }
                                 goal.paused -> {
                                     add("Resume goal" to { showDetails = false; send("/goal resume", emptyList()) })
                                     add("Drop goal" to { showDetails = false; send("/goal stop", emptyList()) })

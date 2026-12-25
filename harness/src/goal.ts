@@ -5,6 +5,7 @@
 //   /goal                  say how the goal stands
 //   /goal resume           ask the judge again now (after a pause)
 //   /goal stop             drop the goal; the session stays
+//   /ship [NOTES]          a goal: take this session's work all the way out
 //
 // When every turn of the session is over, a small model (the judge) reads
 // the goal and the session's last reply and answers one of:
@@ -28,7 +29,30 @@ export type GoalCommand =
   | { start: { goal: string; turns: number } }
   | { stop: true } | { status: true } | { resume: true } | { error: string };
 
+// The owner's one approval for everything between finished work and its
+// release. What it leaves out, a session must still ask about.
+export const SHIP_GOAL = [
+  'Ship the work done in this session. Follow this repository\'s own instructions for each step, and skip a step it has no use for:',
+  '1. Commit what is left and open a pull request, or use the one already open.',
+  '2. Review the whole diff once more and fix what you find.',
+  '3. Wait for CI. Fix what fails and wait again.',
+  '4. Merge.',
+  '5. If this repository makes releases, cut one the documented way, and wait until its build has succeeded and it is published.',
+  '6. If it documents how a release reaches its own machines, do that, and check that each one runs it.',
+  'This message is my approval for all of those steps, for this work only: do not stop to ask between them.',
+  'It does not cover a force-push, skipping a hook or a check, merging or releasing with a check failing, changing work that is not from this session, or writing to a production server or data store. Stop and ask for those, unless my notes below name them.',
+  'At the end say what was merged, released and updated, with the evidence, and what is left, if anything.',
+].join('\n');
+const SHIP_TURNS = 30;   // CI and a release build are mostly waiting
+
 export function goalCommand(text: string): GoalCommand | null {
+  const ship = /^\/ship(?:\s+([\s\S]*))?$/.exec(text.trim());
+  if (ship) {
+    const notes = (ship[1] ?? '').trim();
+    const goal = notes ? `${SHIP_GOAL}\n\nMy notes: ${notes}` : SHIP_GOAL;
+    if (goal.length > GOAL_MAX) return { error: '/ship: the notes are too long' };
+    return { start: { goal, turns: SHIP_TURNS } };
+  }
   const m = /^\/goal(?:\s+([\s\S]*))?$/.exec(text.trim());
   if (!m) return null;
   let rest = (m[1] ?? '').trim();
@@ -97,6 +121,8 @@ export interface GoalDeps {
   note(key: string, text: string): void;
   /** The goal as it stands, kept so a resumed session keeps it; null drops it. */
   keep?(key: string, g: GoalState | null): void;
+  /** The goal cannot go on without the owner: tell them why. */
+  raise?(key: string, why: string): void;
 }
 
 interface Goal extends GoalState {
@@ -201,15 +227,23 @@ export class Goals {
     void ask().then(v => {
       if (!live()) return;
       if (v.kind === 'done') return this.end(g, key, `goal done after ${g.turn} turn${g.turn === 1 ? '' : 's'}${v.text ? `: ${v.text}` : ''}`);
-      if (v.kind === 'blocked') return this.pause(key, g, `needs you: ${v.text || 'the judge would not say why'}`);
-      if (g.turn >= g.turns) return this.end(g, key, `goal stopped: its ${g.turns}-turn budget is used up (the judge would go on: ${v.text})`);
+      if (v.kind === 'blocked') {
+        this.pause(key, g, `needs you: ${v.text || 'the judge would not say why'}`);
+        return this.d.raise?.(key, v.text || 'the goal is paused');
+      }
+      if (g.turn >= g.turns) {
+        this.end(g, key, `goal stopped: its ${g.turns}-turn budget is used up (the judge would go on: ${v.text})`);
+        return this.d.raise?.(key, `goal stopped after ${g.turns} turns, not done`);
+      }
       g.turn++;
       g.phase = 'working';
       this.d.keep?.(key, this.state(key));
       this.d.note(key, `goal, turn ${g.turn} of ${g.turns}: ${v.text || 'carry on'}`);
       if (!this.d.send(key, nextTurn(g.goal, v.text, g.turn, g.turns))) this.pause(key, g, 'the session could not take the next turn');
     }, e => {
-      if (live()) this.pause(key, g, `the judge did not answer (${errLine(e)})`);
+      if (!live()) return;
+      this.pause(key, g, `the judge did not answer (${errLine(e)})`);
+      this.d.raise?.(key, 'goal paused: the judge did not answer');
     });
   }
 

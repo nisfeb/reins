@@ -220,7 +220,7 @@ test('a session under a host gets the note, the tools and the guard; one elsewhe
   a.s.kill();
   const b = session({}, async () => 'never asked', [H], mkdtempSync(join(tmpdir(), 'reins-hosts-')));
   await tick();
-  assert.equal(b.seen[0].systemPrompt.append, undefined);
+  assert.doesNotMatch(b.seen[0].systemPrompt.append, /mount of/);
   assert.equal(b.seen[0].mcpServers, undefined);
   assert.ok(!Object.values(b.seen[0].env).includes('safe.directory'));
   assert.equal(b.seen[0].hooks, undefined);
