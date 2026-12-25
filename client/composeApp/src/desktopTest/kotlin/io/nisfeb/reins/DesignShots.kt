@@ -26,6 +26,13 @@ import io.nisfeb.reins.reins.SessionSummary
 import io.nisfeb.reins.ui.DetailRow
 import io.nisfeb.reins.reins.Sid
 import io.nisfeb.reins.reins.TurnState
+import io.nisfeb.reins.reins.Task
+import io.nisfeb.reins.reins.TaskHost
+import io.nisfeb.reins.reins.TaskMeta
+import io.nisfeb.reins.reins.TaskResult
+import io.nisfeb.reins.reins.Assignee
+import io.nisfeb.reins.reins.AgentDesc
+import io.nisfeb.reins.ui.TasksScreen
 import io.nisfeb.reins.reins.SessionEvent
 import io.nisfeb.reins.reins.OutputContent
 import io.nisfeb.reins.reins.SessionUiState
@@ -275,5 +282,54 @@ class DesignShots {
                 pendingPermission = SessionEvent.PermissionRequest("r1", "Bash", """{"command":"git push origin master"}""")),
                 {}, { _, _ -> }, {}, {}, showBack = true)
         }
+    }
+
+    private fun task(n: Int, title: String, place: String, status: String = "open", bound: Boolean = false, ran: Long? = null, result: TaskResult? = null, meta: TaskMeta? = null) =
+        Task("0v$n", place.substringBefore(" on "), title, Assignee("~" + place.substringAfter(" on "), "claude-code", "opus"), "/home/user/x", status,
+            "~2026.12.24", "~zod", null, sid("t$n").takeIf { bound }, result = result, lastRun = ran, meta = meta)
+
+    @Composable
+    private fun Board() = androidx.compose.runtime.CompositionLocalProvider(io.nisfeb.reins.ui.LocalRootPage provides true) {
+        val now = 1_790_000_000L
+        fun run(n: Int, cwd: String, turn: TurnState, ago: Long, asks: String? = null) = SessionSummary(sid("t$n"), "~nec", "claude-code", "/home/user/$cwd", "running", 10,
+            turn = turn, active = now - ago, needsAttention = asks)
+        TasksScreen(
+            tasks = listOf(
+                task(1, "Fix the push that lost the token", "personal/reins on nec", bound = true, ran = now - 900),
+                task(2, "Try the new relay with two ships", "personal/trunk on bus", ran = now - 7_300, result = TaskResult("failed", "no such file: relay.toml", now - 7_200, null)),
+                task(3, "Write the release notes", "personal/reins on nec"),
+                task(4, "Tidy the calendar tests", "personal/calendar on bus"),
+                task(5, "Show the reminder in the owner's own time zone", "personal/calendar on nec", bound = true, ran = now - 540),
+                task(6, "Check links on the site", "nisfeb/site on bus", bound = true, ran = now - 30),
+                task(7, "Make the search ignore accents", "personal/lattice on nec", bound = true, ran = now - 3_600),
+                task(8, "Weekly digest page", "personal/orrery on bus", bound = true, ran = now - 9_000,
+                    meta = TaskMeta(started = true, specEdited = true, frozenSpec = "a", sheetSpec = "b")),
+                task(9, "Try the other font", "personal/reins on nec", "parked"),
+                task(10, "Old chore", "personal/reins on nec", "done"), task(11, "Dropped", "personal/reins on nec", "cancelled"),
+            ).associateBy { it.id },
+            devices = emptyList(), inventoryByShip = mapOf("~nec" to listOf(AgentDesc("changes", "changes", "Changes", "{}"))),
+            taskHost = TaskHost("~zod", "~m30"), tasksError = null, ourPatp = "~zod",
+            onAdd = { _, _, _, _ -> }, onMarkDone = {}, onCancel = {}, onDelete = {}, onSetTaskHost = {}, onSetTick = {}, onBack = {},
+            sessions = listOf(run(1, "reins", TurnState.Idle, 240, "May I push?"), run(5, "calendar", TurnState.Working, 5), run(6, "site", TurnState.Working, 5),
+                run(7, "lattice", TurnState.Idle, 1_200), run(8, "orrery", TurnState.Idle, 5_000)).associateBy { it.sid },
+            clock = { now }, preview = { when (it) { sid("t7") -> "Tests pass. +120 -14, ready to look at"; sid("t8") -> "The page is up. Have a look."; else -> null } },
+            onAddCard = { _, _, _, _, _, _, _ -> }, onOpenChanges = { _, _ -> }, onOpenSession = { _, _ -> },
+        )
+    }
+
+    @Test
+    fun board() {
+        assumeTrue(out != null)
+        fun shell(): @Composable () -> Unit = { shellContent(NavDest.Board) { Board() } }
+        shot("board") { shell()() }
+        takeShots("board-window", 1440, 900, { onNodeWithTag("task:0v7").performClick() }) { shell()() }
+        takeShots("board-new", 1440, 900, { onNodeWithText("New task").performClick() }) { shell()() }
+        shot("phone-board", 412, 880) {
+            Column {
+                Box(Modifier.weight(1f)) { Board() }
+                BottomBar(NavDest.Board, {}, NavBadges(needsYou = 2, update = true))
+            }
+        }
+        takeShots("phone-board-window", 412, 880, { onNodeWithTag("task:0v1").performClick() }) { Board() }
     }
 }

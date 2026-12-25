@@ -7,6 +7,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.performClick
@@ -132,12 +133,10 @@ class UiSmokeTest {
                 onBack = {},
             )
         }
-        // its card stands in Queued: the project, the item text, and the
-        // assignee string all show.
-        onNodeWithText("reins").assertIsDisplayed()
+        // its card stands in Queued: what it is and where, with an agent
+        // other than Claude Code named
         onNodeWithText("ship the screen").assertIsDisplayed()
-        onNodeWithText("~tyr · ${io.nisfeb.reins.reins.modelLabel("opus")}").assertIsDisplayed()
-        onNodeWithContentDescription("echo").assertIsDisplayed()
+        onNodeWithText("reins on ~tyr, echo").assertIsDisplayed()
     }
 
     @Test
@@ -163,10 +162,10 @@ class UiSmokeTest {
         }
         // Type an item and submit: the device defaults to ourPatp = ~zod and
         // the agent to its only one, echo.
-        onNodeWithText("+ New task").performClick()
-        onNodeWithText("project").performTextInput("p/x")
-        onNodeWithText("item").performTextInput("do the thing")
-        onNodeWithText("Add task").performClick()
+        onNodeWithText("New task").performClick()
+        onNodeWithText("Project").performTextInput("p/x")
+        onNodeWithText("What should it do?").performTextInput("do the thing")
+        onNodeWithText("Add to queue").performClick()
 
         assertEquals("do the thing", addedItem)
         assertEquals(Assignee("~zod", "echo", ""), added)
@@ -193,32 +192,24 @@ class UiSmokeTest {
             )
         }
         assertNull(doneId)
-        onAllNodesWithContentDescription("Task actions")[0].performClick()
+        onNodeWithTag("task:0v1").performClick()
         onNodeWithText("Mark done").performClick()
         assertEquals("0v1", doneId)
     }
 
     @Test
-    fun tasksScreenShowsStatusGlyphsAndShortShips() = runComposeUiTest {
+    fun tasksScreenShortensAComet() = runComposeUiTest {
         val comet = "~lodnyd-bonrev-ramhex-simsup--mintuc-malrev-nomfer-daplyd"
-        val open = seededTask("0v1").copy(assignee = Assignee(comet, "echo", "opus"))
-        val done = seededTask("0v2", "done").copy(item = "shipped it")
-        val cancelled = seededTask("0v3", "cancelled").copy(item = "dropped it")
         setContent {
             TasksScreen(
-                tasks = mapOf("0v1" to open, "0v2" to done, "0v3" to cancelled),
+                tasks = mapOf("0v1" to seededTask("0v1").copy(assignee = Assignee(comet, "echo", "opus"))),
                 devices = emptyList(), inventoryByShip = emptyMap(), taskHost = TaskHost(comet, "~m30"),
                 tasksError = null, ourPatp = "~zod",
                 onAdd = { _, _, _, _ -> }, onMarkDone = {}, onCancel = {}, onDelete = {},
                 onSetTaskHost = {}, onSetTick = {}, onBack = {},
             )
         }
-        onNodeWithText("host ~lodnyd--daplyd · armed · tick ~m30").assertExists()
-        // the status glyph is in each card's label; the agent is its capsule
-        for (glyph in listOf("○", "✓", "✗")) onAllNodesWithContentDescription(glyph, substring = true).onFirst().assertExists()
-        onAllNodesWithContentDescription("echo").onFirst().assertExists()
-        onNodeWithText("~lodnyd--daplyd · ${io.nisfeb.reins.reins.modelLabel("opus")}").assertExists()
-        // which actions each offers: see TaskStatusTest (up front, or in the card's menu)
+        onNodeWithText("reins on ~lodnyd--daplyd, echo").assertExists()
     }
 
     @Test

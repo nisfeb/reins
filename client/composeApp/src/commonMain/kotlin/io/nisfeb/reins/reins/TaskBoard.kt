@@ -40,12 +40,14 @@ data class BoardFilter(
  *  - a live session starting, or with a turn in flight or of unknown
  *    state: Working
  *  - a live session whose turn is over, or a finished one: Review
+ *  - one whose last run failed: Needs you
  *  - no session: Review when it left a result since the last prompt (it
  *    stopped, and nothing has started since), else Queued
  */
 fun taskColumn(task: Task, session: SessionSummary?, waiting: Boolean = false): BoardColumn {
     if (task.status == "parked") return BoardColumn.Parked
     if (task.status != "open") return BoardColumn.Done
+    if (taskFailed(task, session)) return BoardColumn.NeedsYou
     if (session == null) {
         val r = task.result ?: return BoardColumn.Queued
         return if (task.lastRun == null || r.at >= task.lastRun) BoardColumn.Review else BoardColumn.Queued
@@ -55,6 +57,13 @@ fun taskColumn(task: Task, session: SessionSummary?, waiting: Boolean = false): 
     if (session.status !in RUNNING_STATUSES) return BoardColumn.NeedsYou
     // idle only when the ship says so: an unknown turn is still busy
     return if (session.status == "running" && session.turn == TurnState.Idle) BoardColumn.Review else BoardColumn.Working
+}
+
+/** Whether an open [task]'s last run failed, and nothing has started since. */
+fun taskFailed(task: Task, session: SessionSummary?): Boolean = when {
+    task.status != "open" || session?.isLive() == true -> false
+    session != null -> session.status == "failed"
+    else -> task.result?.let { it.status == "failed" && (task.lastRun == null || it.at >= task.lastRun) } == true
 }
 
 /**
@@ -86,7 +95,7 @@ fun columnSince(task: Task, column: BoardColumn, session: SessionSummary?): Long
         BoardColumn.Parked -> moved ?: task.lastRun ?: daToUnix(task.created)
         BoardColumn.Queued -> task.meta?.queuedAt ?: daToUnix(task.created)
         BoardColumn.Working -> task.lastRun ?: session?.created?.takeIf { it > 0 }
-        BoardColumn.NeedsYou -> moved
+        BoardColumn.NeedsYou -> moved ?: task.result?.at
         BoardColumn.Review -> moved ?: task.result?.at
         BoardColumn.Done -> task.result?.at ?: task.lastRun
     }

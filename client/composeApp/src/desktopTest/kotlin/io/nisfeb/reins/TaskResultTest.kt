@@ -5,6 +5,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
@@ -67,7 +68,7 @@ class TaskResultTest {
         result = result)
 
     @Test
-    fun theCardShowsItAndOpensItsSession() = runComposeUiTest {
+    fun theCardShowsItAndOpensItsSession() = androidx.compose.ui.test.runDesktopComposeUiTest(width = 1400, height = 900) {
         var opened: Pair<Sid, String>? = null
         setContent {
             TasksScreen(
@@ -79,16 +80,16 @@ class TaskResultTest {
                 onOpenSession = { s, h -> opened = s to h },
             )
         }
+        onNodeWithContentDescription("Show Done: 1").performClick()
+        onNodeWithTag("task:0v1").performClick()
         onNodeWithText("Could not reach the API.").assertIsDisplayed()
-        onNodeWithText("failed", substring = true).assertIsDisplayed()
-        // a finished task keeps its result's session a menu away
-        onNodeWithContentDescription("Task actions").performClick()
+        // a finished task keeps its result's session
         onNodeWithText("Open session").performClick()
         assertEquals(sid to "~tyr", opened)
     }
 
     @Test
-    fun aCardWithoutOneShowsNone() = runComposeUiTest {
+    fun aCardWithoutOneShowsNone() = androidx.compose.ui.test.runDesktopComposeUiTest(width = 1400, height = 900) {
         setContent {
             TasksScreen(
                 tasks = mapOf("0v1" to task(null)), devices = emptyList(), inventoryByShip = emptyMap(),
@@ -97,7 +98,9 @@ class TaskResultTest {
                 onSetTaskHost = {}, onSetTick = {}, onBack = {},
             )
         }
+        onNodeWithContentDescription("Show Done: 1").performClick()
+        onNodeWithTag("task:0v1").performClick()
+        onNodeWithText("Never").assertIsDisplayed()
         onNodeWithText("Open session").assertDoesNotExist()
-        onNodeWithContentDescription("Task actions").assertDoesNotExist()
     }
 }

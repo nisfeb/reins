@@ -8,6 +8,8 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -362,16 +364,15 @@ class DrainDialogTest {
                 selfState = MachineState.Paused,
             )
         }
-        onNodeWithTag("held:t1").assertExists()
-        onNodeWithText("held: machine paused").assertExists()
-        onNodeWithTag("held:t2").assertDoesNotExist()
-        onNodeWithText("+ New task").performClick()
-        onNodeWithText("not offered: ~zod: paused, ~nec: paused").assertExists()
+        onNodeWithText("Waits: ~nec is paused").assertExists()
+        onAllNodesWithText("Waits: ", substring = true).assertCountEquals(1)
+        onNodeWithText("New task").performClick()
+        onNodeWithText("Not offered: ~zod: paused, ~nec: paused").assertExists()
         // the one active machine is the one picked
         assertNull(added)
-        onNodeWithText("project").performTextInput("scratch")
-        onNodeWithText("item").performTextInput("try it")
-        onNodeWithText("Add task").performClick()
+        onNodeWithText("Project").performTextInput("scratch")
+        onNodeWithText("What should it do?").performTextInput("try it")
+        onNodeWithText("Add to queue").performClick()
         assertEquals(Assignee("~bus", "claude-code", ""), added)
     }
 }

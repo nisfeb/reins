@@ -1458,6 +1458,7 @@ private fun LoggedIn(
                     navigateToSession(sid, host, summaries.firstOrNull { it.sid == sid }?.displayTitle() ?: "task session")
                 },
                 onRunNow = { store.runNow(it) },
+                onShip = { s, text -> askActions.send(s, text) },
                 liveClock = true,
                 onSetTaskHost = { store.setTaskHost(it) },
                 onSetTick = { store.setTick(it) },
@@ -1521,8 +1522,10 @@ private fun LoggedIn(
     val badges = NavBadges(
         needsYou = liveSummaries.count { it.isLive() && (sessions[it.sid]?.pendingPermission != null || it.needsAttention != null) },
         review = tasks.values.count { t ->
-            io.nisfeb.reins.reins.taskColumn(t, liveSummaries.firstOrNull { it.sid == t.session },
-                t.session?.let { sessions[it]?.pendingPermission } != null) == io.nisfeb.reins.reins.BoardColumn.Review
+            val bound = liveSummaries.firstOrNull { it.sid == t.session }
+            // a failed one is in Needs you, with no live session to count it above
+            io.nisfeb.reins.reins.taskFailed(t, bound) ||
+                io.nisfeb.reins.reins.taskColumn(t, bound, t.session?.let { sessions[it]?.pendingPermission } != null) == io.nisfeb.reins.reins.BoardColumn.Review
         },
         update = appUpdate != null || deviceInfo?.let { versionWarnings(ourPatp, it) }.orEmpty().isNotEmpty(),
     )

@@ -184,6 +184,7 @@ class UnifiedBoardTest {
         }
         onNodeWithText("Board").assertIsDisplayed()
         onNodeWithText("Requests").assertDoesNotExist()
+        onNodeWithContentDescription("Board options").performClick()
         onNodeWithTag("new-sheet-button").assertIsNotEnabled()
     }
 
@@ -211,6 +212,7 @@ class UnifiedBoardTest {
                 onCreateSheet = { n, c, d -> created = Triple(n, c, d) },
             )
         }
+        onNodeWithContentDescription("Board options").performClick()
         onNodeWithTag("new-sheet-button").assertIsEnabled().performClick()
         onNodeWithText("Sheet name").performTextInput("Mobile Redesign")
         onNodeWithText("Lattice page: boards/mobile-redesign").assertIsDisplayed()
@@ -304,24 +306,26 @@ class UnifiedBoardTest {
 
         // Hidden archived card is excluded by default
         onNodeWithText("Archived item").assertDoesNotExist()
-        onNodeWithTag("filter-sheet-0vs2").assertDoesNotExist()
 
-        // Draft card in Parked shows Draft pill, Syncing ID pill when !idConfirmed, hint, and explicit Mark Ready action
-        onNodeWithTag("draft-pill:0v1").assertIsDisplayed()
-        onNodeWithTag("syncing-id:0v1").assertIsDisplayed()
-        onNodeWithText("Syncing ID…").assertIsDisplayed()
-        onNodeWithTag("syncing-id:0v2").assertDoesNotExist()
-        onNodeWithText("Waiting for Ready in sheet").assertIsDisplayed()
-        onNode(hasText("Mark Ready") and hasAnyAncestor(hasTestTag("board-Parked"))).performClick()
+        // A draft in Parked says what it waits for; its window has its syncing ID and Mark Ready
+        onNodeWithContentDescription("Show Parked: 1").performClick()
+        onNodeWithText("Draft, waits for Ready in its sheet").assertIsDisplayed()
+        onNodeWithTag("task:0v1").performClick()
+        onNodeWithText("syncing its ID", substring = true).assertIsDisplayed()
+        onNodeWithText("Mark Ready").performClick()
         assertEquals(listOf("0v1" to true), readyCalls)
 
-        // Removed from sheet card shows pill and preserves Open session access
-        onNodeWithTag("removed-from-sheet:0v3").assertIsDisplayed()
-        onNode(hasText("Open session") and hasAnyAncestor(hasTestTag("board-Done"))).performClick()
+        // One removed from its sheet says so and keeps its session
+        onNodeWithContentDescription("Show Done: 1").performClick()
+        onNodeWithTag("task:0v3").performClick()
+        onNodeWithText("removed from the sheet", substring = true).assertIsDisplayed()
+        onNodeWithText("Open session").performClick()
         assertEquals(listOf(sid(3)), openedSessions)
 
         // Spec edited badge opens side-by-side comparison with Create follow-up task and Dismiss
-        onNodeWithTag("spec-edited:0v2").assertIsDisplayed().performClick()
+        onNodeWithTag("spec-edited:0v2", useUnmergedTree = true).assertIsDisplayed()
+        onNodeWithTag("task:0v2").performClick()
+        onNodeWithText("Review spec edit").performClick()
         onNodeWithText("Original execution spec (frozen)").assertIsDisplayed()
         onNodeWithText("Updated sheet spec").assertIsDisplayed()
         onNodeWithText("Updated sheet spec with extra detail").assertIsDisplayed()
@@ -329,9 +333,12 @@ class UnifiedBoardTest {
         assertEquals(listOf("0v2" to true), ackCalls)
 
         // Selecting active sheet shows workstream context strip
+        onNodeWithContentDescription("Board options").performClick()
+        onNodeWithText("Sheets…").performClick()
+        onNodeWithTag("filter-sheet-0vs2").assertDoesNotExist()
         onNodeWithTag("filter-sheet-0vs1").performClick()
         onNodeWithTag("workstream-strip").assertIsDisplayed()
-        onNodeWithText("1/2 active · worktrees on").assertIsDisplayed()
+        onNodeWithText("1/2 active · worktrees on", substring = true).assertIsDisplayed()
         onNodeWithText("Open & share in Lattice").assertIsDisplayed()
         onNodeWithText("Sync now").performClick()
         assertEquals(listOf("0vs1"), synced)
@@ -347,7 +354,6 @@ class UnifiedBoardTest {
         // Show archived overflow toggle reveals archived sheet + hidden card
         onNodeWithContentDescription("Board options").performClick()
         onNodeWithTag("toggle-show-archived").performClick()
-        onNodeWithTag("filter-sheet-0vs2").assertIsDisplayed()
         onNodeWithText("Archived item").assertIsDisplayed()
     }
 
@@ -367,11 +373,10 @@ class UnifiedBoardTest {
                 onMarkDone = {}, onCancel = {}, onDelete = {}, onSetTaskHost = {}, onSetTick = {}, onBack = {},
             )
         }
-        onNodeWithText("+ New task").performClick()
-        onNodeWithText("title (optional)").performTextInput("Draft title")
-        onNodeWithText("item").performTextInput("Draft specification body")
-        onNodeWithTag("new-task-ready-draft").performClick()
-        onNodeWithText("Add task").performClick()
+        onNodeWithText("New task").performClick()
+        onNodeWithText("Title (optional)").performTextInput("Draft title")
+        onNodeWithText("What should it do?").performTextInput("Draft specification body")
+        onNodeWithText("Save as draft").performClick()
 
         assertEquals(Triple("Draft title", "Draft specification body", false), addedCard)
     }

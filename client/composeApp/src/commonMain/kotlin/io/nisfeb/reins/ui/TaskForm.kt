@@ -1,6 +1,7 @@
 package io.nisfeb.reins.ui
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
@@ -80,7 +81,7 @@ fun SearchPicker(
         OutlinedTextField(
             value, { onValue(it); open = true }, label = { Text(label) }, singleLine = true,
             textStyle = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.padding(top = 4.dp).onFocusChanged { open = it.isFocused },
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp).onFocusChanged { open = it.isFocused },
         )
         val shown = if (open) options(value).take(maxShown) else emptyList()
         DropdownMenu(

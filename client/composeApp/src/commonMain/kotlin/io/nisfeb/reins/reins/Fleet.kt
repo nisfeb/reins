@@ -84,12 +84,6 @@ fun heldMachines(pc: ProjectChoice, stateOf: (String) -> MachineState = { Machin
 /** A held machine in a line: "~nec: paused". */
 fun heldMachineLine(h: HeldMachine): String = "${shortShip(h.machine.ship)}: ${h.state.label}"
 
-/** What a task's card says when its machine's state keeps it from starting: "held: machine paused"; null when it is not held. */
-fun heldText(held: MachineState?): String? = when (held) {
-    null, MachineState.Active -> null
-    else -> "held: machine ${held.label}"
-}
-
 // -- the confirms ------------------------------------------------------------
 
 fun pauseConfirmText(ship: String): String =

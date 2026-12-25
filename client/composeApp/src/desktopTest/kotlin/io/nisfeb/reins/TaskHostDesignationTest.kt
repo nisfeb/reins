@@ -44,6 +44,6 @@ class TaskHostDesignationTest {
             )
         }
         onNodeWithText("~dux refused to be the task host", substring = true).assertIsDisplayed()
-        onNodeWithText("not moved: ship it → ~dux: the new host refused to host", substring = true).assertIsDisplayed()
+        onNodeWithText("Not moved: ship it → ~dux: the new host refused to host", substring = true).assertIsDisplayed()
     }
 }
