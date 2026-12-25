@@ -54,7 +54,7 @@ class BackupsTest {
         setContent {
             BackupsScreen(backupsView(SessionUiState(status = "done", log = listOf(0L to raw(
                 """{"backups":[""" + seven.joinToString(",") { """{"name":"${it.name}","date":"${it.date}","sizeMb":${it.sizeMb}}""" } + "]}")))),
-                onRefresh = {}, onPrune = { pruned++ }, onBack = {})
+                onRefresh = {}, onPrune = { pruned++ })
         }
         onNodeWithText("2026-01-07 12:00", substring = true).assertExists()
         onNodeWithText("70 MB", substring = true).assertExists()

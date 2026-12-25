@@ -139,7 +139,7 @@ class EventsAndSecretsTest {
     @Test
     fun addingASecretThroughTheForm() = runDesktopComposeUiTest(width = 1000, height = 900) {
         var saved: SecretDraft? = null
-        setContent { ConnectionsScreen(emptyList(), listOf("~zod"), emptyList(), actions(putSecret = { saved = it }), {}, embedded = true) }
+        setContent { ConnectionsScreen(emptyList(), listOf("~zod"), emptyList(), actions(putSecret = { saved = it })) }
         onNodeWithText("Add secret").performClick()
         onNodeWithText("Name").performTextInput("Deploy")
         onNodeWithText("Variable name").performTextInput("deploy_token")
@@ -154,7 +154,7 @@ class EventsAndSecretsTest {
     @Test
     fun aSecretOffersOnlyUseAndWarnsItCanBeRead() = runDesktopComposeUiTest(width = 1000, height = 900) {
         val grants = mutableListOf<Set<ConnScope>>()
-        setContent { ConnectionsScreen(listOf(token), listOf("~zod"), listOf("p"), actions(grants = grants), {}, embedded = true) }
+        setContent { ConnectionsScreen(listOf(token), listOf("~zod"), listOf("p"), actions(grants = grants)) }
         onNodeWithText("Stored as \$DEPLOY_TOKEN").assertIsDisplayed()
         onNodeWithText("Access").performClick()
         onNodeWithText("can read the value", substring = true).assertIsDisplayed()
@@ -167,7 +167,7 @@ class EventsAndSecretsTest {
     @Test
     fun theActivityViewListsCalls() = runDesktopComposeUiTest(width = 1000, height = 900) {
         val log = listOf(ConnEvent(1764800000, Sid("~zod", "0v5"), "schedule: feeds", "send", ConnOutcome.Denied, "to a@b.com"))
-        setContent { ConnectionsScreen(listOf(fastmail), listOf("~zod"), emptyList(), actions(log = log), {}, embedded = true) }
+        setContent { ConnectionsScreen(listOf(fastmail), listOf("~zod"), emptyList(), actions(log = log)) }
         onNodeWithText("Activity").performClick()
         waitUntil { onAllNodesWithText("to a@b.com").fetchSemanticsNodes().isNotEmpty() }
         onNodeWithText("you said no").assertIsDisplayed()
@@ -176,7 +176,7 @@ class EventsAndSecretsTest {
 
     @Test
     fun anOlderDeskKeepsNoActivity() = runDesktopComposeUiTest(width = 1000, height = 900) {
-        setContent { ConnectionsScreen(listOf(fastmail), listOf("~zod"), emptyList(), actions(log = null), {}, embedded = true) }
+        setContent { ConnectionsScreen(listOf(fastmail), listOf("~zod"), emptyList(), actions(log = null)) }
         onNodeWithText("Activity").performClick()
         waitUntil { onAllNodesWithText("keeps no activity", substring = true).fetchSemanticsNodes().isNotEmpty() }
     }

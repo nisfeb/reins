@@ -53,7 +53,7 @@ After provisioning a session host, log Claude in by opening **Machines -> machin
 `probe/reins_probe.py` is a zero-dependency Python 3 health probe that runs in two modes:
 
 - **`--once` (on session hosts):** when `~/.config/reins/checks.json` exists on a session host, the Node harness automatically runs `probe/reins_probe.py --once` on its reporting cadence and forwards the `watchdog` report (`role: "host"`) to the controller ship.
-- **`--daemon` (on watcher-only appliances):** connects directly to the local comet's lick socket (`<pier>/.urb/dev/reins/reins.sock`) via `probe/systemd/reins-watcher.service` and sends machine health and check heartbeats every `intervalS` seconds (`role: "watcher"`). Watcher-only hosts never receive interactive coding sessions and are excluded from **Update all**.
+- **`--daemon` (on watcher-only appliances):** connects directly to the local comet's lick socket (`<pier>/.urb/dev/reins/reins.sock`) via `probe/systemd/reins-watcher.service` and sends machine health and check heartbeats every `intervalS` seconds (`role: "watcher"`). Watcher-only hosts never receive interactive coding sessions and are excluded from fleet updates (**Update when quiet**).
 
 Supported check types in `~/.config/reins/checks.json` (see [`../probe/checks.example.json`](../probe/checks.example.json)):
 

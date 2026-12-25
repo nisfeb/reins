@@ -50,7 +50,7 @@ data class MachinePlan(
     val behind: String? = null,
 )
 
-/** What "Update all" will do: each host's harness in turn; our own ship's desk is left to a deploy. */
+/** What updating every machine will do: each host's harness in turn; our own ship's desk is left to a deploy. */
 data class FleetPlan(val machines: List<MachinePlan>, val shipNote: String)
 
 /**

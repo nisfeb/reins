@@ -87,7 +87,7 @@ fun heldMachineLine(h: HeldMachine): String = "${shortShip(h.machine.ship)}: ${h
 // -- the confirms ------------------------------------------------------------
 
 fun pauseConfirmText(ship: String): String =
-    "Pause ${shortShip(ship)}? No new sessions or tasks start there. What runs there carries on, and Update all still includes it."
+    "Pause ${shortShip(ship)}? No new sessions or tasks start there. What runs there carries on, and updates still reach it."
 
 fun drainConfirmText(ship: String): String =
     "Start draining ${shortShip(ship)}? It is paused, and you get a checklist of what is left on it before you retire it."

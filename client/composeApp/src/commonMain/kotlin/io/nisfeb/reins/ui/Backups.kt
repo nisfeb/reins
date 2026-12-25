@@ -8,12 +8,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -74,51 +71,37 @@ fun prunePlan(backups: List<BackupEntry>, keep: Int = BACKUPS_KEEP): List<String
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun BackupsScreen(
-    view: BackupsView, onRefresh: () -> Unit, onPrune: () -> Unit, onBack: () -> Unit,
-    /** Rendered inside the Settings nav: drop the Scaffold + top bar, show just the body. */
-    embedded: Boolean = false,
+    view: BackupsView, onRefresh: () -> Unit, onPrune: () -> Unit,
 ) {
     var confirm by remember { mutableStateOf(false) }
     val doomed = prunePlan(view.backups)
-    val body: @Composable (PaddingValues) -> Unit = { padding ->
-        LazyColumn(
-            Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            when {
-                view.loading -> item { Text("Reading the backups…", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                view.error != null -> item { Text(view.error, color = MaterialTheme.colorScheme.error) }
-            }
-            if (view.pruned.isNotEmpty()) item {
-                Text("Pruned ${view.pruned.size}: ${view.pruned.joinToString(", ")}",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            items(view.backups, key = { it.name }) { b ->
-                ReinsCard(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(12.dp)) {
-                        Text(b.date.ifBlank { b.name }, style = MaterialTheme.typography.bodyMedium)
-                        Text("${b.name} · ${b.sizeMb} MB", style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        item { TextButton(onClick = onRefresh, enabled = !view.loading) { Text("Refresh") } }
+        when {
+            view.loading -> item { Text("Reading the backups…", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            view.error != null -> item { Text(view.error, color = MaterialTheme.colorScheme.error) }
+        }
+        if (view.pruned.isNotEmpty()) item {
+            Text("Pruned ${view.pruned.size}: ${view.pruned.joinToString(", ")}",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        items(view.backups, key = { it.name }) { b ->
+            ReinsCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp)) {
+                    Text(b.date.ifBlank { b.name }, style = MaterialTheme.typography.bodyMedium)
+                    Text("${b.name} · ${b.sizeMb} MB", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            if (!view.loading && doomed.isNotEmpty()) item {
-                Button(onClick = { confirm = true }) { Text("Prune to newest $BACKUPS_KEEP") }
-            }
+        }
+        if (!view.loading && doomed.isNotEmpty()) item {
+            Button(onClick = { confirm = true }) { Text("Prune to newest $BACKUPS_KEEP") }
         }
     }
-    if (embedded) {
-        body(PaddingValues(0.dp))
-    } else Scaffold(
-        topBar = {
-            ReinsTopBar(
-                title = { Text("Backups") },
-                navigationIcon = { BackIcon(onClick = onBack) },
-                actions = { TextButton(onClick = onRefresh, enabled = !view.loading) { Text("Refresh") } },
-            )
-        },
-    ) { padding -> body(padding) }
     if (confirm) {
         AlertDialog(
             onDismissRequest = { confirm = false },

@@ -1,5 +1,6 @@
 package io.nisfeb.reins.ui
 
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -7,7 +8,6 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import io.nisfeb.reins.reins.SessionSummary
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -17,41 +17,40 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import io.nisfeb.reins.reins.GEMINI_SESSION_MODELS
-import io.nisfeb.reins.reins.ReinsApi
+import io.nisfeb.reins.reins.CLIENT_PROTOCOL
+import io.nisfeb.reins.reins.CLIENT_VERSION
+import io.nisfeb.reins.reins.DEFAULT_PERMISSION_MODE
 import io.nisfeb.reins.reins.ErrorLog
 import io.nisfeb.reins.reins.ErrorReport
+import io.nisfeb.reins.reins.GEMINI_SESSION_MODELS
+import io.nisfeb.reins.reins.NotifyPrefs
 import io.nisfeb.reins.reins.REPORTS_PROJECT
-import io.nisfeb.reins.reins.reportAssignee
-import io.nisfeb.reins.reins.reportFrom
-import io.nisfeb.reins.reins.reportsTaskItem
-import io.nisfeb.reins.reins.DEFAULT_PERMISSION_MODE
+import io.nisfeb.reins.reins.ReinsApi
+import io.nisfeb.reins.reins.SessionSummary
 import io.nisfeb.reins.reins.SessionUiState
 import io.nisfeb.reins.reins.Sid
-import io.nisfeb.reins.reins.NotifyPrefs
-import io.nisfeb.reins.reins.CLIENT_PROTOCOL
-import io.nisfeb.reins.reins.ownerReasonFor
-import io.nisfeb.reins.reins.CLIENT_VERSION
-import io.nisfeb.reins.reins.versionWarnings
 import io.nisfeb.reins.reins.canUpdateHarness
-import io.nisfeb.reins.reins.runningOn
 import io.nisfeb.reins.reins.cleanupOpts
 import io.nisfeb.reins.reins.displayTitle
 import io.nisfeb.reins.reins.isLive
-import io.nisfeb.reins.reins.newProjectOpts
-import io.nisfeb.reins.reins.noticeText
-import io.nisfeb.reins.reins.runningCount
-import io.nisfeb.reins.reins.resumeOffer
-import io.nisfeb.reins.reins.toStartInfo
+import io.nisfeb.reins.reins.isWorking
 import io.nisfeb.reins.reins.loggedSessionId
-import io.nisfeb.reins.reins.resumeKey
-import io.nisfeb.reins.reins.withResume
+import io.nisfeb.reins.reins.newProjectOpts
+import io.nisfeb.reins.reins.ownerReasonFor
+import io.nisfeb.reins.reins.reportAssignee
+import io.nisfeb.reins.reins.reportFrom
+import io.nisfeb.reins.reins.reportsTaskItem
 import io.nisfeb.reins.reins.restartLabel
+import io.nisfeb.reins.reins.resumeInfo
+import io.nisfeb.reins.reins.resumeKey
+import io.nisfeb.reins.reins.resumeOffer
+import io.nisfeb.reins.reins.runningCount
 import io.nisfeb.reins.reins.sessionSummaryTitle
 import io.nisfeb.reins.reins.shortShip
-import io.nisfeb.reins.reins.resumeInfo
 import io.nisfeb.reins.reins.startOpts
-import io.nisfeb.reins.reins.isWorking
+import io.nisfeb.reins.reins.toStartInfo
+import io.nisfeb.reins.reins.versionWarnings
+import io.nisfeb.reins.reins.withResume
 import io.nisfeb.reins.ui.theme.PrefsThemePreference
 import io.nisfeb.reins.ui.theme.ReinsTheme
 import io.nisfeb.reins.ui.theme.ThemePreference
@@ -59,21 +58,20 @@ import io.nisfeb.reins.ui.theme.accentOverride
 import io.nisfeb.reins.ui.theme.parseHexColor
 import io.nisfeb.reins.ui.theme.resolveDark
 import io.nisfeb.reins.urbit.MemoryPrefs
-import io.nisfeb.reins.urbit.TalonSettingsSync
-import io.nisfeb.reins.urbit.TalonUiPrefs
-import androidx.compose.foundation.isSystemInDarkTheme
-import kotlinx.coroutines.launch
 import io.nisfeb.reins.urbit.Prefs
 import io.nisfeb.reins.urbit.SessionStore
+import io.nisfeb.reins.urbit.TalonSettingsSync
+import io.nisfeb.reins.urbit.TalonUiPrefs
 import io.nisfeb.reins.urbit.UrbitSession
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -340,7 +338,7 @@ private fun LoggedIn(
     androidx.compose.runtime.LaunchedEffect(Unit) {
         appUpdate = io.nisfeb.reins.reins.UpdateCheck(prefs) { io.nisfeb.reins.reins.fetchLatestRelease(session.http) }.newer()
     }
-    // Update all: one host's harness after another, through update-harness sessions
+    // Update when quiet: one host's harness after another, through update-harness sessions
     val fleetUpdater = remember {
         io.nisfeb.reins.reins.FleetUpdater(
             start = { ship, mode -> store.updateHarness(ship, mode).also { store.refreshSessions() } },
@@ -823,10 +821,7 @@ private fun LoggedIn(
     // The settings' section, kept across opens on the desktop.
     var settingsSection by remember { mutableStateOf(SettingsSection.Theme) }
 
-    // Each settings section's render, with the exact wiring (and refresh effects)
-    // the standalone Screen.X branches use. Factored here so both the standalone
-    // branch and the Settings content lambda call one source of truth; [embedded]
-    // drops each screen's own Scaffold/top bar when it sits inside the Settings nav.
+    // Each page's render, with its wiring and refresh effects.
     @Composable
     fun MachinesContent() {
         // each machine's inventory, for its Claude cost caps
@@ -974,7 +969,7 @@ private fun LoggedIn(
         )
     }
     @Composable
-    fun BackupsContent(embedded: Boolean) {
+    fun BackupsContent() {
         // each look (and a prune) is a short session with the backups agent here
         var backupsSid by remember { mutableStateOf<Sid?>(null) }
         fun backups(action: String) {
@@ -985,12 +980,10 @@ private fun LoggedIn(
             view = backupsView(backupsSid?.let { sessions[it] }),
             onRefresh = { backups("list") },
             onPrune = { backups("prune") },
-            onBack = { pop() },
-            embedded = embedded,
         )
     }
     @Composable
-    fun ReportsContent(embedded: Boolean) {
+    fun ReportsContent() {
         val log = errorLog
         if (log != null) {
             val reports by log.reports.collectAsState()
@@ -1007,8 +1000,6 @@ private fun LoggedIn(
                 },
                 onClear = { log.clear() },
                 onCopyDiagnostics = ::copyDiagnostics,
-                onBack = { pop() },
-                embedded = embedded,
             )
         }
     }
@@ -1105,7 +1096,7 @@ private fun LoggedIn(
         }
     }
     @Composable
-    fun ThemeContent(embedded: Boolean) {
+    fun ThemeContent() {
         val mode by themePreference.mode.collectAsState()
         val themes by uiPrefs.themes.collectAsState()
         val accent by uiPrefs.accent.collectAsState()
@@ -1121,30 +1112,24 @@ private fun LoggedIn(
             onAccent = { a -> scope.launch { runCatching { settingsSync.setAccent(a) } } },
             multiShip = multiShip,
             profileAccentPreview = profileColor?.let(::parseHexColor),
-            onBack = { pop() },
             themesKnown = settingsSync.themesKnown.collectAsState().value,
             accentKnown = settingsSync.accentKnown.collectAsState().value,
-            embedded = embedded,
         )
     }
     @Composable
-    fun KeyboardContent(embedded: Boolean) {
+    fun KeyboardContent() {
         KeymapSettingsScreen(
             keymap = keymap,
             onChange = { keymap = it; prefs.put(KEYMAP_PREF, it.serialize()) },
-            onBack = { pop() },
-            embedded = embedded,
         )
     }
     @Composable
-    fun AboutContent(embedded: Boolean) {
+    fun AboutContent() {
         AboutScreen(
             platform = platform,
             ourPatp = ourPatp,
             shipProtocol = deviceInfo?.protocol,
             selfHarness = deviceInfo?.selfHarness,
-            onBack = { pop() },
-            embedded = embedded,
         )
     }
     // A session's changes: each look (the list, a commit, the working tree) is
@@ -1222,7 +1207,7 @@ private fun LoggedIn(
         )
     }
     @Composable
-    fun ConnectionsContent(embedded: Boolean) {
+    fun ConnectionsContent() {
         val connections by store.connections.collectAsState()
         androidx.compose.runtime.LaunchedEffect(Unit) { store.refreshConnections(); store.refreshDispatch(); store.refreshDevices() }
         ConnectionsScreen(
@@ -1245,8 +1230,6 @@ private fun LoggedIn(
                 putSecret = { d -> store.connectionDo(d.toPut(), if (d.id == null) "adding ${d.name.trim()}" else "saving the new value") },
                 log = { c -> store.connectionLog(c.id) },
             ),
-            onBack = { pop() },
-            embedded = embedded,
             signIn = remember { io.nisfeb.reins.reins.googleSignIn() },
         )
     }
@@ -1332,17 +1315,17 @@ private fun LoggedIn(
                 },
             ) { section ->
                 when (section) {
-                    SettingsSection.Theme -> ThemeContent(embedded = true)
+                    SettingsSection.Theme -> ThemeContent()
                     SettingsSection.Text -> TextSizeSettings(textSizes)
-                    SettingsSection.Keyboard -> KeyboardContent(embedded = true)
+                    SettingsSection.Keyboard -> KeyboardContent()
                     SettingsSection.Voice -> LocalVoiceSettings.current?.let {
                         VoiceSettingsContent(it, LocalDictation.current, LocalSpeech.current)
                     }
                     SettingsSection.Notifications -> NotifySettingsContent(notifyPrefs) { notifyPrefs = it; it.save(prefs) }
-                    SettingsSection.Connections -> ConnectionsContent(embedded = true)
-                    SettingsSection.Reports -> ReportsContent(embedded = true)
-                    SettingsSection.Backups -> BackupsContent(embedded = true)
-                    SettingsSection.About -> AboutContent(embedded = true)
+                    SettingsSection.Connections -> ConnectionsContent()
+                    SettingsSection.Reports -> ReportsContent()
+                    SettingsSection.Backups -> BackupsContent()
+                    SettingsSection.About -> AboutContent()
                 }
             }
         }

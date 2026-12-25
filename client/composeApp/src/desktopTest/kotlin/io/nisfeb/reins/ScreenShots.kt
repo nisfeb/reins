@@ -1,7 +1,11 @@
 package io.nisfeb.reins
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
 import io.nisfeb.reins.reins.AccountEntry
 import io.nisfeb.reins.reins.AccountMachine
@@ -33,6 +37,7 @@ import io.nisfeb.reins.reins.TurnState
 import io.nisfeb.reins.reins.UsageWindow
 import io.nisfeb.reins.ui.AboutScreen
 import io.nisfeb.reins.ui.AccountsScreen
+import io.nisfeb.reins.ui.BackupsScreen
 import io.nisfeb.reins.ui.DevicesScreen
 import io.nisfeb.reins.ui.FleetUi
 import io.nisfeb.reins.ui.Keymap
@@ -102,8 +107,7 @@ class ScreenShots {
         shot("settings-theme") {
             settings(SettingsSection.Theme) {
                 ThemeScreen(ThemePreference.Mode.System, {}, themes = ThemeSettings(), onThemes = {},
-                    accent = AccentSettings(), onAccent = {}, multiShip = true, profileAccentPreview = null,
-                    onBack = {}, embedded = true)
+                    accent = AccentSettings(), onAccent = {}, multiShip = true, profileAccentPreview = null)
             }
         }
     }
@@ -112,7 +116,7 @@ class ScreenShots {
     fun settingsKeyboard() {
         assumeTrue(out != null)
         shot("settings-keyboard") {
-            settings(SettingsSection.Keyboard) { KeymapSettingsScreen(Keymap.defaults(), {}, {}, embedded = true) }
+            settings(SettingsSection.Keyboard) { KeymapSettingsScreen(Keymap.defaults(), {}) }
         }
     }
 
@@ -121,7 +125,7 @@ class ScreenShots {
         assumeTrue(out != null)
         shot("settings-about") {
             settings(SettingsSection.About) {
-                AboutScreen("desktop", "~zod", 17, HarnessVersion("0.2.75", "3142e75", 17), {}, embedded = true)
+                AboutScreen("desktop", "~zod", 17, HarnessVersion("0.2.75", "3142e75", 17))
             }
         }
     }
@@ -231,12 +235,35 @@ class ScreenShots {
         shot("settings-text") { settings(SettingsSection.Text) { TextSizeSettings(TextSizes(MemoryPrefs())) } }
     }
 
+    @Composable
+    private fun reportsPage() = ReportsScreen(
+        listOf(ErrorReport(now * 1000, "0.2.75", "desktop", "send", "poke ~fus", "the ship did not answer", "java.lang.Exception\n  at x")), {}, {}, {})
+
+    @Composable
+    private fun backupsPage() = BackupsScreen(io.nisfeb.reins.ui.BackupsView(loading = false, backups = (1..7).map {
+        io.nisfeb.reins.ui.BackupEntry("reins-bak-2026010$it-1200-t$it", "2026-01-0$it 12:00", 70L)
+    }), {}, {})
+
+    @Composable
+    private fun connectionsPage() = io.nisfeb.reins.ui.ConnectionsScreen(emptyList(), listOf("~zod"), emptyList(),
+        io.nisfeb.reins.ui.ConnectionActions(put = {}, grant = { _, _, _ -> }, confirm = { _, _ -> }, allow = { _, _ -> }, rename = { _, _ -> },
+            check = {}, remove = {}, putSecret = {}, log = { emptyList() }))
+
+    /** The pages whose actions sit on the page itself, in a phone's width too. */
+    @Test
+    fun settingsPages() {
+        assumeTrue(out != null)
+        shot("settings-backups") { settings(SettingsSection.Backups) { backupsPage() } }
+        shot("settings-connections") { settings(SettingsSection.Connections) { connectionsPage() } }
+        listOf<Pair<String, @Composable () -> Unit>>("reports" to { reportsPage() }, "backups" to { backupsPage() }, "connections" to { connectionsPage() })
+            .forEach { (n, page) -> shot("phone-settings-$n", 412, 500) { Scaffold { pad -> Box(Modifier.padding(pad)) { page() } } } }
+    }
+
     @Test
     fun reports() {
         assumeTrue(out != null)
         shot("reports") {
-            ReportsScreen(listOf(ErrorReport(now * 1000, "0.2.75", "desktop", "send", "poke ~fus", "the ship did not answer", "java.lang.Exception\n  at x")),
-                {}, {}, {})
+            settings(SettingsSection.Reports) { reportsPage() }
         }
     }
 

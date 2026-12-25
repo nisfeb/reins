@@ -55,7 +55,6 @@ class ThemeUiTest {
                             themes = themes, onThemes = { themes = it },
                             accent = AccentSettings(), onAccent = {},
                             multiShip = false, profileAccentPreview = null,
-                            onBack = {},
                         )
                     }
                     Box(Modifier.weight(1f).testTag("tasks")) {
@@ -101,7 +100,6 @@ class ThemeUiTest {
                     themes = themes, onThemes = { themes = it },
                     accent = accent, onAccent = { accent = it },
                     multiShip = false, profileAccentPreview = null,
-                    onBack = {},
                     themesKnown = false, accentKnown = false,
                 )
             }

@@ -11,13 +11,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,56 +71,44 @@ fun AboutScreen(
     ourPatp: String,
     shipProtocol: Long?,
     selfHarness: HarnessVersion?,
-    onBack: () -> Unit,
-    /** Rendered inside the Settings nav: drop the Scaffold + top bar, show just the body. */
-    embedded: Boolean = false,
 ) {
-    val body: @Composable (PaddingValues) -> Unit = { pad ->
-        val uri = androidx.compose.ui.platform.LocalUriHandler.current
-        Column(
-            Modifier.fillMaxSize().padding(pad).verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            ReinsLogo(size = 72.dp)
-            Spacer(Modifier.height(8.dp))
-            Text("reins", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(4.dp))
-            // The release version, prominent.
-            Text(
-                CLIENT_VERSION,
-                style = MaterialTheme.typography.displaySmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            Spacer(Modifier.height(20.dp))
+    val uri = androidx.compose.ui.platform.LocalUriHandler.current
+    Column(
+        Modifier.fillMaxSize().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        ReinsLogo(size = 72.dp)
+        Spacer(Modifier.height(8.dp))
+        Text("reins", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(4.dp))
+        // The release version, prominent.
+        Text(
+            CLIENT_VERSION,
+            style = MaterialTheme.typography.displaySmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        Spacer(Modifier.height(20.dp))
+        ReinsCard(Modifier.fillMaxWidth().widthIn(max = 480.dp), ) {
+            Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                aboutInfo(CLIENT_VERSION, CLIENT_PROTOCOL, platform, ourPatp, shipProtocol, selfHarness)
+                    .forEach { (label, value) -> InfoRow(label, value) }
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        TextButton(onClick = { runCatching { uri.openUri(REINS_REPO_URL) } }) {
+            Text("Source and releases", color = MaterialTheme.colorScheme.primary)
+        }
+        if (bundledCredits.isNotEmpty()) {
+            Spacer(Modifier.height(16.dp))
             ReinsCard(Modifier.fillMaxWidth().widthIn(max = 480.dp), ) {
                 Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                    aboutInfo(CLIENT_VERSION, CLIENT_PROTOCOL, platform, ourPatp, shipProtocol, selfHarness)
-                        .forEach { (label, value) -> InfoRow(label, value) }
-                }
-            }
-            Spacer(Modifier.height(16.dp))
-            TextButton(onClick = { runCatching { uri.openUri(REINS_REPO_URL) } }) {
-                Text("Source and releases", color = MaterialTheme.colorScheme.primary)
-            }
-            if (bundledCredits.isNotEmpty()) {
-                Spacer(Modifier.height(16.dp))
-                ReinsCard(Modifier.fillMaxWidth().widthIn(max = 480.dp), ) {
-                    Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                        FieldHeader("Credits")
-                        bundledCredits.forEach { c -> CreditRow(c) { runCatching { uri.openUri(c.url) } } }
-                    }
+                    FieldHeader("Credits")
+                    bundledCredits.forEach { c -> CreditRow(c) { runCatching { uri.openUri(c.url) } } }
                 }
             }
         }
     }
-    if (embedded) { body(PaddingValues(0.dp)); return }
-    Scaffold(topBar = {
-        ReinsTopBar(
-            title = { Text("About") },
-            navigationIcon = { BackIcon(onBack) },
-        )
-    }) { pad -> body(pad) }
 }
 
 @Composable

@@ -223,7 +223,7 @@ class OwnersTest {
             ConnectionsScreen(emptyList(), emptyList(), emptyList(), io.nisfeb.reins.ui.ConnectionActions(
                 put = {}, grant = { _, _, _ -> }, confirm = { _, _ -> }, allow = { _, _ -> }, rename = { _, _ -> },
                 check = {}, remove = {}, putSecret = {}, log = { emptyList() },
-            ), {}, embedded = true, lockedReason = OWNER_ONLY_REASON)
+            ), lockedReason = OWNER_ONLY_REASON)
         }
         onNodeWithTag("ownerOnly").assertExists()
         onNodeWithText("Add mail account").assertIsNotEnabled()

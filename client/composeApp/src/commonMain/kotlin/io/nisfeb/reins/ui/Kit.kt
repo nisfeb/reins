@@ -254,7 +254,7 @@ fun ReinsCard(
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val c = colors ?: androidx.compose.material3.CardDefaults.cardColors(containerColor = panelColor())
+    val c = colors ?: androidx.compose.material3.CardDefaults.cardColors(containerColor = panelColor(), contentColor = MaterialTheme.colorScheme.onSurface)
     if (onClick != null) androidx.compose.material3.Card(onClick = onClick, modifier = modifier, shape = shape, colors = c, content = content)
     else androidx.compose.material3.Card(modifier = modifier, shape = shape, colors = c, content = content)
 }

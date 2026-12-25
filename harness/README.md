@@ -325,7 +325,7 @@ The harness removes a task worktree when all of these hold: no live session work
 
 ## Free up space
 
-The `reclaim` pseudo-agent (listed in the inventory as "Free up space") reports what the machine could delete and lose nothing, and deletes it on request. The app's Machines screen shows a "Free up space" button on a machine whose harness lists it. Opts are `{"action":"scan"}` or `{"action":"clean","ids":[...]}`. A scan sends one `{"reclaim":{"items":[{id,kind,path,bytes,why}],"totalBytes":N}}` output and removes nothing. A clean scans again, removes only the ids that the new scan still lists, and sends one `{"reclaimed":{"items":[...],"kept":[{path,why}],"bytes":N}}` output. Anything else named is kept, with the reason. One clean runs at a time. Like a plain update, any controller the desk lets start a session here may run it.
+The `reclaim` pseudo-agent (listed in the inventory as "Free up space") reports what the machine could delete and lose nothing, and deletes it on request. The app shows "Free up space" in the menu of a machine whose harness lists it. Opts are `{"action":"scan"}` or `{"action":"clean","ids":[...]}`. A scan sends one `{"reclaim":{"items":[{id,kind,path,bytes,why}],"totalBytes":N}}` output and removes nothing. A clean scans again, removes only the ids that the new scan still lists, and sends one `{"reclaimed":{"items":[...],"kept":[{path,why}],"bytes":N}}` output. Anything else named is kept, with the reason. One clean runs at a time. Like a plain update, any controller the desk lets start a session here may run it.
 
 Four kinds are offered, and anything in doubt is kept:
 
@@ -409,7 +409,7 @@ Logs: `journalctl --user -u reins-harness -f`
 
 ## Remote update
 
-In the client, Machines → machine → **Update harness** updates one machine, and **Update all** in the Machines menu updates every host in turn. Each starts an `update-harness` session on the machine. It is not an advertised agent. The harness runs git and npm with no shell, a timeout, and git set never to prompt. It never touches vere or the comet.
+In the client, Machines → machine → **Update harness** updates one machine, and **Update when quiet** on the Machines update card updates every host that is behind, in turn. Each starts an `update-harness` session on the machine. It is not an advertised agent. The harness runs git and npm with no shell, a timeout, and git set never to prompt. It never touches vere or the comet.
 
 Prerequisites on each machine:
 
@@ -426,7 +426,7 @@ The checkout can already be current while the process still runs older code. Tha
 
 Started with `{"whenIdle":true}` in its opts, the update does all of the above up to the merge. While sessions work, it says "update ready; waiting for N working sessions" and asks again every 5 s. It merges and restarts once none works. HEAD and the tree stay put while it waits. Giving up after 2 hours ends the session failed, and a kill ends it killed. Either leaves the checkout as a refused update does, with only `origin/master` moved. An older harness ignores `whenIdle` and refuses as before.
 
-With `"pause":true` as well, a message to an idle session is held while the update waits, so the harness gets its quiet moment. Sessions already at work still take messages. Held messages are kept with the session and sent after the restart, or at once if the update is called off. A hold lasts 30 minutes at most, so one long turn does not stop the others. The app's When idle and Update all both ask for it.
+With `"pause":true` as well, a message to an idle session is held while the update waits, so the harness gets its quiet moment. Sessions already at work still take messages. Held messages are kept with the session and sent after the restart, or at once if the update is called off. A hold lasts 30 minutes at most, so one long turn does not stop the others. The app's When idle and Update when quiet both ask for it.
 
 Unless forced, a turn that starts during the fetch, merge or `npm ci` holds the restart. The update says "update merged; waiting for N working sessions to restart" and waits with no limit, since the tree is already merged. A kill before the merge merges nothing. A kill after it leaves the merge in place and never restarts. If `npm ci` fails after the merge, the update fails saying node_modules is likely wiped and the harness was not restarted.
 
