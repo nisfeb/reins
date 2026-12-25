@@ -1,6 +1,7 @@
 package io.nisfeb.reins
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
@@ -35,7 +36,9 @@ class HomeTopBarTest {
         setContent {
             ReinsTheme(darkTheme = false) {
                 Box(Modifier.size(360.dp, 720.dp)) {
-                    SessionsPage({ hits += "new" }, { hits += "refresh" }, banner = "Pick a session for this image") { Text("rows") }
+                    SessionsPage({ hits += "new" }, banner = "Pick a session for this image") { header ->
+                        Column { header({ m -> Text("field", m) }, { Text("filter") }); Text("rows") }
+                    }
                 }
             }
         }
@@ -43,8 +46,11 @@ class HomeTopBarTest {
         onNodeWithText("Pick a session for this image").assertIsDisplayed()
         onNodeWithText("rows").assertIsDisplayed()
         onNodeWithContentDescription("New session").performClick()
-        onNodeWithContentDescription("Refresh").performClick()
-        assertEquals(listOf("new", "refresh"), hits)
+        assertEquals(listOf("new"), hits)
+        // the search field opens from its button
+        onNodeWithText("field").assertDoesNotExist()
+        onNodeWithContentDescription("Find a session").performClick()
+        onNodeWithText("field").assertIsDisplayed()
         val bar = onNodeWithTag("homeTopBar").getBoundsInRoot()
         assertTrue(bar.bottom - bar.top <= 64.dp, "bar is ${bar.bottom - bar.top} tall")
     }

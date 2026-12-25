@@ -94,13 +94,14 @@ class UiSmokeTest {
         setContent {
             SessionsList(rows, onOpen = { opened = it.sid.key })
         }
-        onNodeWithText("reins · fix the build").assertIsDisplayed()
-        onNodeWithText("old work").assertIsDisplayed()
+        onNodeWithText("fix the build").assertIsDisplayed()
+        // what ended is folded away until asked for, or searched for
+        onNodeWithText("old work").assertDoesNotExist()
         onAllNodesWithText("Idle", ignoreCase = true).onFirst().assertIsDisplayed()
         onNodeWithText("Finished", ignoreCase = true).assertIsDisplayed()
         onNode(hasSetTextAction()).performTextInput("old")
         mainClock.advanceTimeBy(100)
-        onNodeWithText("reins · fix the build").assertDoesNotExist()
+        onNodeWithText("fix the build").assertDoesNotExist()
         onNodeWithText("old work").performClick()
         assertEquals("0v1.aaaaa", opened)
     }

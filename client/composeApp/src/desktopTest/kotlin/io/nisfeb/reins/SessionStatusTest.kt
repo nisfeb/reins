@@ -94,11 +94,11 @@ class SessionStatusTest {
     }
 
     @Test
-    fun anUnreadIdleSessionLeadsTheIdleOnes() {
+    fun anUnreadIdleSessionIsANewResult() {
         val unread = { x: SessionSummary -> rowStatus(x, waiting = false, unread = x.sid.key == "idle-old") }
         assertEquals(true, unread(s("idle-old")).unread)
         assertEquals(
-            listOf("Needs you" to listOf("need"), "Working" to listOf("work"), "Idle" to listOf("idle-old", "idle-new")),
+            listOf("Needs you" to listOf("need"), "New results" to listOf("idle-old"), "Working" to listOf("work"), "Idle" to listOf("idle-new")),
             keys(sidebarSections(sessions, SidebarGrouping.Status, unread)),
         )
         // by project, an unread idle session ranks above idle and below working

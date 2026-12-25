@@ -297,9 +297,10 @@ class ReinsStoreTest {
         val store = newStore(feed)
         store.refreshSessions()
         advanceUntilIdle()
-        // the running one only, subscribed from its current end, no log backfill
+        // the running one only, subscribed from its current end; just its last entries are read, for the list
         assertEquals(listOf("openSessionFrom(7)"), feed.calls.filter { it.startsWith("open") })
-        assertTrue(feed.calls.none { it.startsWith("sessionLog") })
+        assertEquals(listOf("sessionLog(0)"), feed.calls.filter { it.startsWith("sessionLog") })
+        assertTrue(store.sessions.value[sid]!!.log.isEmpty())
         store.refreshSessions() // already followed: not again
         advanceUntilIdle()
         assertEquals(1, feed.calls.count { it.startsWith("open") })
@@ -1812,6 +1813,7 @@ class ReinsStoreTest {
         val store = newStore(feed)
         store.refreshSessions()
         runCurrent()
+        attempts = 0   // the list's own look at the last entries
         store.openExisting(sid)
         runCurrent()
         assertEquals(1, attempts)
@@ -1890,6 +1892,7 @@ class ReinsStoreTest {
         val store = newStore(feed)
         store.refreshSessions()
         runCurrent()
+        attempts = 0   // the list's own look at the last entries
         store.openExisting(sid)
         runCurrent()
         assertTrue(store.sessions.value[sid]!!.reconnecting)

@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import io.nisfeb.reins.reins.SessionSummary
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -440,6 +442,8 @@ private fun LoggedIn(
     // the desktop keyboard shortcuts, persisted as a prefs string; rebinds write at once
     var keymap by remember { mutableStateOf(Keymap.parse(prefs.get(KEYMAP_PREF))) }
     // which pane's composer a Ctrl+L focus request targets, bumped to re-fire
+    // whether the desktop's "Go to anything" is open
+    val goToOpen = remember { mutableStateOf(false) }
     var focusComposer by remember { mutableStateOf<Pair<Sid, Int>?>(null) }
     // desktop: the cursor follows the workspace's focus. Whatever moves it (a
     // pane or tab key, a click, opening a session) puts the cursor in that
@@ -1013,22 +1017,81 @@ private fun LoggedIn(
             )
         }
     }
-    // the session list, on the phone's home and the desktop's sessions page
+    /** One entry per Claude account: its account-global limits once, each machine's login state. */
+    fun accountEntries(): List<io.nisfeb.reins.reins.AccountEntry> {
+        // every machine the client knows: our own plus the reported devices.
+        val hosts = (listOf(ourPatp) + devices.map { it.ship }).distinct()
+        return io.nisfeb.reins.reins.accountEntries(
+            hosts = hosts,
+            accountsOf = { claudeAccounts(inventoryByShip[it]).orEmpty() },
+            usage = usage,
+            // out when a session on it last failed logged-out, or when the
+            // machine checked its logins and this one isn't among them
+            loggedOutOn = { h, a ->
+                io.nisfeb.reins.reins.accountLoggedOut(a, h, summaries, sessions) ||
+                    claudeLogins(inventoryByShip[h])?.let { a !in it } == true
+            },
+            // grouped by the real login where the machine reports it, so an id
+            // mapped to different logins on two machines can't mix their limits
+            loginOf = { h, a -> claudeLogins(inventoryByShip[h])?.get(a)?.ifBlank { null } },
+        ) + listOfNotNull(io.nisfeb.reins.reins.antigravityEntry(hosts, { h ->
+            // a machine runs Antigravity when its inventory lists the agent
+            inventoryByShip[h]?.firstOrNull { it.id == "antigravity" }?.meta
+        }))
+    }
+    // answering from the list: what each session wants, and what its buttons do
+    fun askOf(s: SessionSummary): RowAsk? =
+        rowAsk(s, sessions[s.sid], readMarks.unread(s), "ship" in io.nisfeb.reins.reins.harnessFeatures(inventoryByShip[s.host]))
+    val askActions = AskActions(
+        answer = { s, reqId, allow -> store.answerPermission(s.sid, reqId, s.host, allow) },
+        send = { s, text -> readMarks.see(s); store.sendTurn(s.sid, s.host, text) },
+        reply = { s ->
+            readMarks.see(s)
+            store.openExisting(s.sid, s.events)
+            navigateToSession(s.sid, s.host, s.sessionSummaryTitle())
+            focusComposer = s.sid to ((focusComposer?.second ?: 0) + 1)
+        },
+    )
+    fun openFromList(s: SessionSummary) {
+        readMarks.see(s)
+        store.openExisting(s.sid, s.events)
+        navigateToSession(s.sid, s.host, s.displayTitle())
+    }
+    // the desktop's sessions page, beside the sidebar's list
+    @Composable
+    fun OverviewContent(live: List<SessionSummary>) {
+        androidx.compose.runtime.LaunchedEffect(Unit) { store.refreshUsage() }
+        SessionsOverview(
+            sessions = live,
+            statusOf = { s ->
+                val log = sessions[s.sid]?.recent()
+                io.nisfeb.reins.reins.rowStatus(s, sessions[s.sid]?.pendingPermission != null, log?.let { activityLabel(it) },
+                    log?.let { lastOutputLines(it) }, readMarks.unread(s))
+            },
+            ask = ::askOf, askActions = askActions,
+            onOpen = ::openFromList,
+            accounts = accountEntries(),
+            onAccounts = { push(Screen.Machines(accounts = true)) },
+            onGoToAnything = { goToOpen.value = true },
+            banner = if (heldShare.isNotEmpty()) "Pick a session for this image" else shareNote,
+        )
+    }
+    // the phone's home
     @Composable
     fun SessionsContent() {
         SessionsPage(
             onNewSession = { push(Screen.NewSession()) },
-            onRefresh = { store.refreshDevices(); store.refreshSessions() },
-            banner = if (heldShare.isNotEmpty()) "Pick a session for this image" else shareNote ?: problem.takeIf { !isDesktopWorkspace },
-        ) {
+            banner = if (heldShare.isNotEmpty()) "Pick a session for this image" else shareNote ?: problem,
+        ) { header ->
             SessionsList(
+                header = header,
+                menuExtra = { close ->
+                    androidx.compose.material3.DropdownMenuItem({ Text("Refresh") }, { close(); store.refreshDevices(); store.refreshSessions() })
+                },
+                ask = ::askOf, askActions = askActions,
                 // what this client saw live is newer than the ship's list
                 sessions = io.nisfeb.reins.reins.withLiveTurns(summaries, sessions),
-                onOpen = {
-                    readMarks.see(it)
-                    store.openExisting(it.sid, it.events)
-                    navigateToSession(it.sid, it.host, it.displayTitle())
-                },
+                onOpen = ::openFromList,
                 onClear = { store.forget(it.sid, it.host) },
                 onClearFinished = { store.forgetFinished() },
                 onRestart = { sum ->
@@ -1037,8 +1100,8 @@ private fun LoggedIn(
                 },
                 onEndSession = { store.endSession(it.sid, it.host) },
                 onEndIdle = { targets -> store.endSessions(targets.map { it.sid to it.host }) },
-                preview = { sid -> sessions[sid]?.log?.let { lastOutputLines(it) } },
-                activity = { sid -> sessions[sid]?.log?.let { activityLabel(it) } },
+                preview = { sid -> sessions[sid]?.recent()?.let { lastOutputLines(it) } },
+                activity = { sid -> sessions[sid]?.recent()?.let { activityLabel(it) } },
                 waiting = { sid -> sessions[sid]?.pendingPermission != null },
                 unread = readMarks::unread,
                 starred = starredSessions::isStarred,
@@ -1196,28 +1259,8 @@ private fun LoggedIn(
     @Composable
     fun AccountsContent(embedded: Boolean) {
         androidx.compose.runtime.LaunchedEffect(Unit) { store.refreshUsage(); store.refreshSessions(); store.refreshLogins() }
-        // every machine the client knows: our own plus the reported devices.
-        val hosts = (listOf(ourPatp) + devices.map { it.ship }).distinct()
-        // one entry per Claude account: its account-global limits once, each machine's login state.
-        val entries = io.nisfeb.reins.reins.accountEntries(
-            hosts = hosts,
-            accountsOf = { claudeAccounts(inventoryByShip[it]).orEmpty() },
-            usage = usage,
-            // out when a session on it last failed logged-out, or when the
-            // machine checked its logins and this one isn't among them
-            loggedOutOn = { h, a ->
-                io.nisfeb.reins.reins.accountLoggedOut(a, h, summaries, sessions) ||
-                    claudeLogins(inventoryByShip[h])?.let { a !in it } == true
-            },
-            // grouped by the real login where the machine reports it, so an id
-            // mapped to different logins on two machines can't mix their limits
-            loginOf = { h, a -> claudeLogins(inventoryByShip[h])?.get(a)?.ifBlank { null } },
-        ) + listOfNotNull(io.nisfeb.reins.reins.antigravityEntry(hosts, { h ->
-            // a machine runs Antigravity when its inventory lists the agent
-            inventoryByShip[h]?.firstOrNull { it.id == "antigravity" }?.meta
-        }))
         AccountsScreen(
-            accounts = entries,
+            accounts = accountEntries(),
             nowSec = System.currentTimeMillis() / 1000,
             embedded = embedded,
             onLogin = { host, account, token -> store.login(host, account, token) },
@@ -1249,7 +1292,7 @@ private fun LoggedIn(
     @Composable
     fun ScreenContent(s: Screen) = when (s) {
         is Screen.Workspace -> Unit   // the shell's own
-        is Screen.Overview, is Screen.Devices -> SessionsContent()
+        is Screen.Overview, is Screen.Devices -> if (isDesktopWorkspace) OverviewContent(liveSummaries) else SessionsContent()
         is Screen.Machines -> {
             var accounts by remember(s) { mutableStateOf(s.accounts) }
             MachinesPage(accounts, { accounts = it }, onBack = { pop() }) {
@@ -1415,7 +1458,7 @@ private fun LoggedIn(
                     sum.sid to (sessions[sum.sid]?.log?.let { io.nisfeb.reins.reins.turnState(it) }?.let { sum.copy(turn = it) } ?: sum)
                 },
                 waiting = { sid -> sessions[sid]?.pendingPermission != null },
-                preview = { sid -> sessions[sid]?.log?.let { lastOutputLines(it) } },
+                preview = { sid -> sessions[sid]?.recent()?.let { lastOutputLines(it) } },
                 onOpenChanges = { sid, host ->
                     push(Screen.Changes(sid, host, summaries.firstOrNull { it.sid == sid }?.displayTitle() ?: "task session"))
                 },
@@ -1556,15 +1599,16 @@ private fun LoggedIn(
             starred = starredSessions::isStarred,
             onToggleStar = { starredSessions.toggle(it.sid, it) },
             working = { sid -> liveSummaries.firstOrNull { it.sid == sid }?.isWorking() == true },
-            preview = { sid -> sessions[sid]?.log?.let { lastOutputLines(it) } },
-            activity = { sid -> sessions[sid]?.log?.let { activityLabel(it) } },
+            preview = { sid -> sessions[sid]?.recent()?.let { lastOutputLines(it) } },
+            activity = { sid -> sessions[sid]?.recent()?.let { activityLabel(it) } },
+            ask = ::askOf, askActions = askActions, goToOpen = goToOpen,
             problem = problem,
             onClearProblem = { store.clearProblem() },
             // full-text search over each session's transcript text; first matching line is the snippet
             search = { q ->
                 val query = q.trim()
                 sessions.entries.mapNotNull { (sid, st) ->
-                    st.log.firstNotNullOfOrNull { (_, e) ->
+                    st.recent().firstNotNullOfOrNull { (_, e) ->
                         val content = (e as? io.nisfeb.reins.reins.SessionEvent.Output)?.content
                         val text = when (content) {
                             is io.nisfeb.reins.reins.OutputContent.Text -> content.text

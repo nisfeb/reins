@@ -18,6 +18,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -231,7 +232,16 @@ data class SessionUiState(
     val stamps: Map<Long, Long> = emptyMap(),
     /** A change to a queued message that could not be made, and why; null when none. */
     val notice: QueueNotice? = null,
-)
+    /**
+     * The last few entries logged before a live-only follow began, so the
+     * session list can say what the session asks or last said. [log] does not
+     * hold them (it stays without gaps); empty once the history is loaded.
+     */
+    val tail: List<Pair<Long, SessionEvent>> = emptyList(),
+) {
+    /** The latest entries known, for the session list. */
+    fun recent(): List<Pair<Long, SessionEvent>> = if (tail.isEmpty()) log else tail + log
+}
 
 /**
  * Why a change to a queued message was not made, to show: [resend] is
@@ -581,6 +591,32 @@ class ReinsStore(
         collectJobs[sid] = scope.launch {
             follow(sid, runCatching { openFrom(sid, nextExpected[sid] ?: 0L) }.getOrNull())
         }
+        if (s.events > 0L) scope.launch { peekTail(sid, s.events) }
+    }
+
+    // one at a time: a start follows every running session at once
+    private val peeking = kotlinx.coroutines.sync.Mutex()
+
+    /**
+     * Read the last [TAIL_PEEK] entries before [upTo], for the session list:
+     * the request it waits on, or its last words. Best effort: without them
+     * the row offers to open the session instead.
+     */
+    private suspend fun peekTail(sid: Sid, upTo: Long) = peeking.withLock {
+        if (sid !in head) return@withLock
+        val entries = try {
+            feed.sessionLog(sid, maxOf(0L, upTo - TAIL_PEEK))
+        } catch (c: CancellationException) {
+            throw c
+        } catch (_: Throwable) {
+            return@withLock
+        }.filter { it.seq < upTo }.sortedBy { it.seq }.map { it.seq to it.event }
+        if (sid !in head) return@withLock   // opened meanwhile: the history is loaded or loading
+        update(sid) { st ->
+            val open = (entries + st.log).fold(SessionUiState()) { acc, (_, ev) -> applyEventState(acc, ev) }.pendingPermission
+            // an answer already given here leaves nothing to ask
+            st.copy(tail = entries, pendingPermission = st.pendingPermission ?: open)
+        }
     }
 
     // Sessions whose base path the ship refused, and when: [refreshSessions]
@@ -662,6 +698,7 @@ class ReinsStore(
                             mode = st.mode ?: hist.mode,
                             pendingPermission = prompt,
                             reconnecting = stillReconnecting,
+                            tail = emptyList(),
                         )
                     }
                     fetchStamps(sid, whole = fetchAllStamps)
@@ -1532,11 +1569,11 @@ class ReinsStore(
         // while, shows nothing past the prompt.
         val before = _sessions.value[sid]
         val prompt = before?.pendingPermission?.takeIf { it.reqId == reqId }
-        val lastSeq = before?.log?.lastOrNull()?.first
+        val lastSeq = before?.recent()?.lastOrNull()?.first
         Actions.record("permission.answer", "sid" to sid, "verdict" to if (allow) "allow" else "deny", "from" to "screen")
         update(sid) { it.copy(pendingPermission = null) }
         launchPoke("answer", sid, undo = { st ->
-            if (prompt != null && st.pendingPermission == null && st.log.lastOrNull()?.first == lastSeq)
+            if (prompt != null && st.pendingPermission == null && st.recent().lastOrNull()?.first == lastSeq)
                 st.copy(pendingPermission = prompt) else st
         }) {
             try {
@@ -2733,6 +2770,10 @@ class ReinsStore(
 
     private companion object {
         const val MAX_BACKFILL_ATTEMPTS = 5
+
+        // ponytail: a request older than this many entries stays unknown to
+        // the list (its row offers Open); raise it if that happens in use
+        const val TAIL_PEEK = 40L
 
         // Longest wait between reconnect attempts after a feed drop.
         const val MAX_BACKOFF_MS = 30_000L

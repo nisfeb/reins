@@ -54,6 +54,13 @@ fun usageWindowLabel(window: String): String = when (window.replace('_', '-')) {
     else -> window
 }
 
+/** [usageWindowLabel] where there is little room. */
+fun shortWindowLabel(window: String): String = when (window.replace('_', '-')) {
+    "five-hour" -> "5 hours"
+    "seven-day" -> "Week"
+    else -> usageWindowLabel(window)
+}
+
 /** "$1.23 of $5.00 today" from cents; just "$1.23 today" when uncapped. */
 fun spendLine(s: SpendInfo): String {
     fun d(c: Long) = "$" + (c / 100) + "." + (c % 100).toString().padStart(2, '0')

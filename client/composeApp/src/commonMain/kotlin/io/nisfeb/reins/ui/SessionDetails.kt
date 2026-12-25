@@ -202,7 +202,7 @@ fun SessionDetailsSheet(
             }
             if (actions.isNotEmpty()) {
                 androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    actions.forEach { (label, act) -> androidx.compose.material3.OutlinedButton(onClick = act) { Text(label) } }
+                    actions.forEach { (label, act) -> OutlinedButton(onClick = act) { Text(label) } }
                 }
             }
         }

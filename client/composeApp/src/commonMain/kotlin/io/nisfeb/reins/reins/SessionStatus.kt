@@ -86,6 +86,9 @@ fun rowStatus(s: SessionSummary, waiting: Boolean, activity: String? = null, pre
 private fun looksLikeFailure(reason: String): Boolean =
     reason.lowercase().let { r -> listOf("fail", "error", "undelivered", "crash").any { it in r } }
 
+/** The section of idle sessions whose last result you have not seen. */
+const val NEW_RESULTS = "New results"
+
 /** How the sidebar's live sessions are grouped. */
 enum class SidebarGrouping(val label: String) { Status("Status"), Project("Project"), Machine("Machine") }
 
@@ -95,7 +98,7 @@ enum class SidebarGrouping(val label: String) { Status("Status"), Project("Proje
  * sit in a pinned "Starred" section right after Needs you so bookmarks
  * never sink to the bottom or hide inside Finished.
  *
- * By status: Needs you, Starred, Working, Idle (unread idle leads Idle).
+ * By status: Needs you, [NEW_RESULTS] (unread idle), Starred, Working, Idle.
  * By project or machine: Needs you (if any starred needs you, it leads
  * its group), Starred pinned at the top, then project/machine sections.
  */
@@ -118,9 +121,11 @@ fun sidebarSections(
         val by = restLive.groupBy { statusOf(it).group }
         return buildList {
             by[StatusGroup.NeedsYou]?.let { add(StatusGroup.NeedsYou.label to it) }
+            val (fresh, idle) = by[StatusGroup.Idle].orEmpty().partition { statusOf(it).unread }
+            if (fresh.isNotEmpty()) add(NEW_RESULTS to fresh)
             if (pinnedStarred.isNotEmpty()) add("Starred" to pinnedStarred)
             by[StatusGroup.Working]?.let { add(StatusGroup.Working.label to it) }
-            by[StatusGroup.Idle]?.let { ss -> add(StatusGroup.Idle.label to ss.sortedByDescending { statusOf(it).unread }) }
+            if (idle.isNotEmpty()) add(StatusGroup.Idle.label to idle)
         }
     }
     val key: (SessionSummary) -> String = when (grouping) {
@@ -135,6 +140,13 @@ fun sidebarSections(
         if (pinnedStarred.isNotEmpty()) add("Starred" to pinnedStarred)
         addAll(grouped)
     }
+}
+
+/** Where a session runs, in words: "inkwell on zod", and the agent when it is not Claude Code. */
+fun placeOf(s: SessionSummary): String {
+    val project = s.project.substringAfterLast('/').ifBlank { if (s.isGeneral()) "General" else "" }
+    val place = if (project.isEmpty()) shortShip(s.host) else "$project on ${shortShip(s.host)}"
+    return if (s.agentId.startsWith("claude")) place else "$place, ${s.agentId}"
 }
 
 /** A short mark for an agent, shown in its capsule. */

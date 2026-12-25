@@ -172,7 +172,7 @@ fun PanelGroup(
 /** A group's heading, with its count when it has one. */
 @Composable
 fun GroupHeader(title: String, count: Int? = null, tone: StatusTone? = null, trailing: @Composable () -> Unit = {}) {
-    if (count != null) SectionHeader(title, count, Modifier.padding(start = 0.dp), tone, trailing)
+    if (count != null) SectionHeader(title, count, Modifier, tone, trailing = trailing)
     else Row(
         Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 14.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -290,6 +290,20 @@ fun Button(
     contentPadding: androidx.compose.foundation.layout.PaddingValues = ButtonDefaults.ContentPadding,
     content: @Composable RowScope.() -> Unit,
 ) = androidx.compose.material3.Button(onClick, modifier, enabled, shape, colors, contentPadding = contentPadding, content = content)
+
+/** A lesser action: outlined, its words in the text colour, with an edge that shows on a card in every theme. */
+@Composable
+fun OutlinedButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    shape: androidx.compose.ui.graphics.Shape = Radii.md,
+    colors: androidx.compose.material3.ButtonColors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+    border: androidx.compose.foundation.BorderStroke? = androidx.compose.foundation.BorderStroke(1.dp,
+        with(MaterialTheme.colorScheme) { if (enabled) outline else outlineVariant }),
+    contentPadding: androidx.compose.foundation.layout.PaddingValues = ButtonDefaults.ContentPadding,
+    content: @Composable RowScope.() -> Unit,
+) = androidx.compose.material3.OutlinedButton(onClick, modifier, enabled, shape, colors, border = border, contentPadding = contentPadding, content = content)
 
 /** A switch whose track is the accent when on. */
 @Composable

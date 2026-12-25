@@ -47,7 +47,7 @@ class ThemeGuardTest {
         val files = ui.listFiles { f -> f.extension == "kt" }!!
         val literals = files.filter { "Color(0x" in it.readText() }.map { it.name }
         assertEquals(emptyList(), literals, "colours belong in ui/theme, derived from the theme")
-        val material = Regex("""import androidx\.compose\.material3\.(Button|Switch|DropdownMenu|AlertDialog)\n""")
+        val material = Regex("""import androidx\.compose\.material3\.(Button|OutlinedButton|Switch|DropdownMenu|AlertDialog)\n""")
         assertEquals(emptyList(), files.filter { material.containsMatchIn(it.readText()) }.map { it.name },
             "use Kit.kt's, which follow the theme")
     }

@@ -33,7 +33,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** The quick picker: fuzzy ranking, the session picker (Ctrl+K) and the command palette (Ctrl+Shift+P). */
+/** The quick picker: fuzzy ranking, and "Go to anything" under both its chords (Ctrl+K, Ctrl+Shift+P). */
 @OptIn(ExperimentalTestApi::class)
 class QuickPickerTest {
 
@@ -102,7 +102,7 @@ class QuickPickerTest {
         onNode(hasSetTextAction()).performClick()
         onNode(hasSetTextAction()).performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.K) } }
         waitForIdle()
-        val field = onNodeWithContentDescription("Switch to a session")
+        val field = onNodeWithContentDescription("Go to anything")
         field.assertIsDisplayed()
         field.performTextInput("docs")
         waitForIdle()
@@ -110,7 +110,7 @@ class QuickPickerTest {
         waitForIdle()
         assertEquals(Leaf(sid("0v2")), ws.active?.root)
         // picking closed it
-        onNodeWithContentDescription("Switch to a session").assertDoesNotExist()
+        onNodeWithContentDescription("Go to anything").assertDoesNotExist()
         onNodeWithText("PANE 0v2").assertIsDisplayed()
     }
 
@@ -133,10 +133,10 @@ class QuickPickerTest {
         onNode(hasSetTextAction()).performClick()
         onNode(hasSetTextAction()).performKeyInput { withKeyDown(Key.CtrlLeft) { withKeyDown(Key.ShiftLeft) { pressKey(Key.P) } } }
         waitForIdle()
-        val field = onNodeWithContentDescription("Run a command")
+        val field = onNodeWithContentDescription("Go to anything")
         field.assertIsDisplayed()
         field.performKeyInput { pressKey(Key.Escape) }
         waitForIdle()
-        onNodeWithContentDescription("Run a command").assertDoesNotExist()
+        onNodeWithContentDescription("Go to anything").assertDoesNotExist()
     }
 }

@@ -219,6 +219,11 @@ fun DesktopShell(
     preview: (Sid) -> String?,
     /** What a working session's turn is doing right now (P1); null when idle/unknown. */
     activity: (Sid) -> String? = { null },
+    /** What a session wants from you, and what answering it from the list does. */
+    ask: (SessionSummary) -> RowAsk? = { null },
+    askActions: AskActions = AskActions(),
+    /** Whether "Go to anything" is open, for a page's own button to open it. */
+    goToOpen: androidx.compose.runtime.MutableState<Boolean> = remember { mutableStateOf(false) },
     /** A refused or failed action to show, dismissable; null shows nothing. */
     problem: String?,
     onClearProblem: () -> Unit,
@@ -311,8 +316,7 @@ fun DesktopShell(
     // Ctrl/Cmd + 1..9 stays a fixed family that focuses the Nth pane. Moving
     // focus to a pane also puts the cursor in its composer (the caller follows
     // [WorkspaceState.focused]). Plain keys fall through to that composer.
-    // which quick picker is open over the shell, or null
-    var picker by remember { mutableStateOf<KeyCommand?>(null) }
+    var goingTo by goToOpen
     fun run(cmd: KeyCommand) {
         when (cmd) {
             KeyCommand.NewSession -> onNewSession()
@@ -333,8 +337,8 @@ fun DesktopShell(
             KeyCommand.OpenSearch -> runCatching { searchFocus.requestFocus() }
             KeyCommand.StopTurn -> workspace.focused?.let(onStopSession)
             KeyCommand.ToggleSessions -> onTogglePane()
-            // the same chord again closes it
-            KeyCommand.SessionPicker, KeyCommand.CommandPalette -> picker = if (picker == cmd) null else cmd
+            // one place to go from, under both its old chords; the same chord again closes it
+            KeyCommand.SessionPicker, KeyCommand.CommandPalette -> goingTo = !goingTo
         }
     }
     fun onShellKey(ev: KeyEvent): Boolean {
@@ -395,8 +399,9 @@ fun DesktopShell(
                         unread = unread,
                         starred = starred,
                         onToggleStar = onToggleStar,
-                        collapsibleFinished = true,
-                        prominentProject = true,
+                        ask = ask, askActions = askActions,
+                        // the page beside it has the same requests with their buttons
+                        quietAsks = main != null && dest == NavDest.Sessions,
                         search = search,
                         onOpenResult = onOpenResult,
                         searchFocus = searchFocus,
@@ -526,22 +531,16 @@ fun DesktopShell(
     val shownToasts = listOfNotNull(problem?.let { Toast("problem", StatusTone.Error, it, ttlMs = null) }) + toasts
     ToastHost(shownToasts, onDismiss = { id -> if (id == "problem") onClearProblem() else toasts.removeAll { it.id == id } },
         modifier = Modifier.align(Alignment.BottomEnd))
-    when (picker) {
-        KeyCommand.SessionPicker -> QuickPicker(
-            placeholder = "Switch to a session",
-            items = remember(listSessions, workspace) { sessionPicks(listSessions, waiting, activity, preview, workspace.openSids(),
-                onOpen = { s, newTab -> if (newTab) openInNewTab(s) else openInto(s) }) },
-            onDismiss = { picker = null },
-            empty = "No session matches",
-        )
-        KeyCommand.CommandPalette -> QuickPicker(
-            placeholder = "Run a command",
-            items = remember(keymap) { commandPicks(keymap, ::run, onOpenOverlay) },
-            onDismiss = { picker = null },
-            empty = "No command matches",
-        )
-        else -> {}
-    }
+    if (goingTo) QuickPicker(
+        placeholder = "Go to anything",
+        items = remember(listSessions, workspace, keymap) {
+            sessionPicks(listSessions, waiting, activity, preview, workspace.openSids(),
+                onOpen = { s, newTab -> if (newTab) openInNewTab(s) else openInto(s) }) +
+                commandPicks(keymap, ::run, onOpenOverlay)
+        },
+        onDismiss = { goingTo = false },
+        empty = "Nothing matches",
+    )
     }
 }
 

@@ -24,6 +24,14 @@ import io.nisfeb.reins.reins.TurnState
 import io.nisfeb.reins.reins.SessionEvent
 import io.nisfeb.reins.reins.OutputContent
 import io.nisfeb.reins.reins.SessionUiState
+import io.nisfeb.reins.reins.AccountEntry
+import io.nisfeb.reins.reins.AccountState
+import io.nisfeb.reins.reins.UsageWindow
+import io.nisfeb.reins.reins.rowStatus
+import io.nisfeb.reins.ui.AskActions
+import io.nisfeb.reins.ui.AskReply
+import io.nisfeb.reins.ui.RowAsk
+import io.nisfeb.reins.ui.SessionsOverview
 import io.nisfeb.reins.ui.SessionScreen
 import io.nisfeb.reins.ui.SessionsList
 import io.nisfeb.reins.ui.DesktopShell
@@ -72,9 +80,9 @@ class DesignShots {
         SessionSummary(sid("a3"), "~fus", "hermes", "/w/orrery", "running", 80, title = "Weekly orrery digest",
             project = "personal/orrery", account = "", turn = TurnState.Working),
         SessionSummary(sid("a4"), "~zod", "claude-code", "/tmp", "running", 12, title = "quantum computing",
-            project = "", account = "personal", turn = TurnState.Idle),
+            project = "", account = "personal", turn = TurnState.Idle, active = System.currentTimeMillis() / 1000 - 400),
         SessionSummary(sid("a5"), "~dux", "claude-code", "/w/grubbery", "running", 610, title = "Split grub files",
-            project = "gwbtc/grubbery", account = "work", turn = TurnState.Idle, needsAttention = "turn failed"),
+            project = "gwbtc/grubbery", account = "work", turn = TurnState.Idle, needsAttention = "asked a question"),
         SessionSummary(sid("a6"), "~fus", "shell", "/w/reins", "running", 4, title = "shell",
             project = "personal/reins", account = "", turn = TurnState.Unknown),
         SessionSummary(sid("a7"), "~zod", "claude-code", "/w/talon", "done", 900, title = "Talon login screen polish",
@@ -100,7 +108,7 @@ class DesignShots {
     }
 
     @Composable
-    private fun shellContent(dest: NavDest = NavDest.Sessions, main: (@Composable () -> Unit)? = null) {
+    private fun shellContent(dest: NavDest = NavDest.Sessions, asks: (SessionSummary) -> RowAsk? = { null }, main: (@Composable () -> Unit)? = null) {
         DesktopShell(
             workspace = workspace, onWorkspace = {},
             paneOpen = true, onTogglePane = {},
@@ -118,7 +126,7 @@ class DesignShots {
             onOpenOverlay = {}, onLogout = {},
             badges = NavBadges(needsYou = 2, review = 1, update = true), ship = "~zod",
             connection = { Pip(PipLevel.Green, "connected to ~zod") },
-            dest = dest, main = main,
+            ask = asks, dest = dest, main = main,
             pane = { fakePane(it) },
         )
     }
@@ -138,19 +146,31 @@ class DesignShots {
         shot("picker") {
             Box(Modifier.fillMaxSize()) {
                 shellContent()
-                QuickPicker("Switch to a session",
-                    sessionPicks(sessions, waiting, activity, { null }, workspace.openSids()) { _, _ -> }, onDismiss = {})
+                QuickPicker("Go to anything",
+                    sessionPicks(sessions, waiting, activity, { null }, workspace.openSids()) { _, _ -> } +
+                        commandPicks(Keymap.defaults(), {}, {}), onDismiss = {})
             }
         }
     }
 
+    private val asks = { s: SessionSummary -> when (s.sid) {
+        sid("a1") -> RowAsk("Run a command", code = "git push origin feat/transient-focus", reqId = "r1", allow = true)
+        sid("a5") -> RowAsk("Asks you", "The digest can go out at 7 or at 9. Which one?", replies = listOf(AskReply("At 7"), AskReply("At 9")), canReply = true)
+        sid("a4") -> RowAsk("", canShip = true)
+        else -> null
+    } }
+    private val accounts = listOf(
+        AccountEntry("main", listOf(UsageWindow("five-hour", 82, 0, "allowed"), UsageWindow("seven-day", 41, 0, "allowed")), AccountState.OK, emptyList()),
+        AccountEntry("work", listOf(UsageWindow("five-hour", 12, 0, "allowed"), UsageWindow("seven-day", 93, 0, "allowed")), AccountState.OK, emptyList()),
+    )
+
     @Test
-    fun palette() {
+    fun sessionsPage() {
         assumeTrue(out != null)
-        shot("palette") {
-            Box(Modifier.fillMaxSize()) {
-                shellContent()
-                QuickPicker("Run a command", commandPicks(Keymap.defaults(), {}, {}), onDismiss = {})
+        shot("sessions-page") {
+            shellContent(asks = asks) {
+                SessionsOverview(sessions, { rowStatus(it, waiting(it.sid), activity(it.sid), unread = it.sid == sid("a4")) }, asks, AskActions(),
+                    {}, accounts, {}, {})
             }
         }
     }
@@ -205,13 +225,13 @@ class DesignShots {
         }
     }
 
-    /** The phone list, called as DevicesScreen calls it: no waiting, activity or preview. */
+    /** The phone list, answering from its rows. */
     @Test
     fun phoneList() {
         assumeTrue(out != null)
         shot("phone-list", 412, 880) {
             Column {
-                Box(Modifier.weight(1f)) { SessionsPage({}, {}) { SessionsList(sessions, {}) } }
+                Box(Modifier.weight(1f)) { SessionsPage({}) { header -> SessionsList(sessions, {}, header = header, ask = asks, waiting = waiting, unread = { it.sid == sid("a4") }) } }
                 BottomBar(NavDest.Sessions, {}, NavBadges(needsYou = 2, update = true))
             }
         }

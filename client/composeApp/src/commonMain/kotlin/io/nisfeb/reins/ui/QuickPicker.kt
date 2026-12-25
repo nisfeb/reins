@@ -50,9 +50,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import io.nisfeb.reins.reins.displayTitle
-import io.nisfeb.reins.reins.isGeneral
-import io.nisfeb.reins.reins.shortShip
+import io.nisfeb.reins.reins.placeOf
+import io.nisfeb.reins.reins.sessionSummaryTitle
 import io.nisfeb.reins.ui.theme.Radii
 
 /**
@@ -223,7 +222,7 @@ private fun PickRow(item: PickItem, selected: Boolean, onHover: () -> Unit, onCl
 }
 
 /**
- * The session picker's choices: live sessions most pressing first (needs you,
+ * The sessions in "Go to anything": live sessions most pressing first (needs you,
  * working, idle), then finished ones newest first. Each says what it is doing.
  */
 fun sessionPicks(
@@ -239,29 +238,25 @@ fun sessionPicks(
         .sortedWith(compareBy<io.nisfeb.reins.reins.SessionSummary> { status.getValue(it.sid).group.ordinal }.thenByDescending { it.active })
         .map { s ->
             val st = status.getValue(s.sid)
-            val where = listOf(s.project.ifBlank { if (s.isGeneral()) "General" else "" }, shortShip(s.host)).filter { it.isNotBlank() }.joinToString(" · ")
             PickItem(
                 key = s.sid.toString(),
-                title = s.displayTitle(),
-                detail = listOfNotNull(where, st.message).filter { it.isNotBlank() }.joinToString("  ·  "),
+                title = s.sessionSummaryTitle(),
+                detail = listOfNotNull(placeOf(s), st.message).filter { it.isNotBlank() }.joinToString("  ·  "),
                 hint = if (s.sid in open) "open" else null,
-                keywords = s.agentId,
-                leading = { Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(Modifier.width(14.dp), contentAlignment = Alignment.Center) { StatusDot(st.tone) }
-                    AgentCapsule(s.agentId)
-                } },
+                keywords = s.agentId + " " + s.project,
+                leading = { SessionMark(st) },
                 onPick = { newTab -> onOpen(s, newTab) },
             )
         }
 }
 
 /**
- * The command palette's choices: every keyboard command with its chord, then
- * the screens the rail and Settings reach.
+ * The commands and pages in "Go to anything": every keyboard command with its
+ * chord, then the pages the sidebar and Settings reach.
  */
 fun commandPicks(keymap: Keymap, run: (KeyCommand) -> Unit, openOverlay: (Screen) -> Unit): List<PickItem> {
     val commands = KeyCommand.entries
-        .filter { it != KeyCommand.CommandPalette }
+        .filter { it != KeyCommand.CommandPalette && it != KeyCommand.SessionPicker }
         .map { c -> PickItem("cmd-" + c.name, c.label, hint = keymap.chordFor(c)?.label, onPick = { run(c) }) }
     val screens = listOf(
         "New project" to Screen.NewProject,

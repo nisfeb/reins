@@ -83,11 +83,12 @@ fun StatusDot(tone: StatusTone, modifier: Modifier = Modifier, size: Dp = 8.dp) 
     }
 }
 
-/** A sidebar section's heading: its name in small caps and how many it holds. */
+/** A section's heading: its name and how many it holds, with a chevron when it folds ([open]). */
 @Composable
-fun SectionHeader(title: String, count: Int, modifier: Modifier = Modifier, tone: StatusTone? = null, trailing: @Composable () -> Unit = {}) {
+fun SectionHeader(title: String, count: Int, modifier: Modifier = Modifier, tone: StatusTone? = null, open: Boolean? = null,
+                  trailing: @Composable () -> Unit = {}) {
     Row(
-        modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 14.dp, bottom = 4.dp),
+        modifier.fillMaxWidth().padding(start = if (open == null) 16.dp else 12.dp, end = 8.dp, top = 14.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -96,6 +97,8 @@ fun SectionHeader(title: String, count: Int, modifier: Modifier = Modifier, tone
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            if (open != null) androidx.compose.material3.Icon(if (open) ChevronDownGlyph else ChevronRightGlyph, null,
+                Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(
                 title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,

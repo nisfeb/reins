@@ -2,7 +2,6 @@ package io.nisfeb.reins.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material3.OutlinedButton
 import io.nisfeb.reins.ui.theme.toneColor
 import io.nisfeb.reins.ui.theme.tint
 import io.nisfeb.reins.ui.theme.Radii

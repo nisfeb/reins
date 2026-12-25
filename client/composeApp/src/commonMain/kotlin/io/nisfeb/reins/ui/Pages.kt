@@ -12,6 +12,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScaffoldDefaults
+import androidx.compose.foundation.layout.only
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -59,25 +63,32 @@ fun Segments(options: List<String>, chosen: Int, onChoose: (Int) -> Unit, modifi
     }
 }
 
-/** The sessions page: the phone's home. */
+/**
+ * The phone's home: every session, with search, filter and New session in the
+ * top bar. [list] draws the session list under the header it is given.
+ */
 @Composable
 fun SessionsPage(
     onNewSession: () -> Unit,
-    onRefresh: () -> Unit,
     /** A note across the top, e.g. a shared image waiting for a session. */
     banner: String? = null,
-    list: @Composable () -> Unit,
+    list: @Composable (header: @Composable (field: @Composable (Modifier) -> Unit, filter: @Composable () -> Unit) -> Unit) -> Unit,
 ) {
-    Scaffold(topBar = {
-        ReinsTopBar(title = { PageTitle("Sessions") }, modifier = Modifier.testTag("homeTopBar"), actions = {
-            BarIcon(RefreshGlyph, "Refresh", onRefresh)
-            BarIcon(PlusGlyph, "New session", onNewSession)
-        })
-    }) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).imeAbove(padding)) {
-            banner?.let { PageNote(it) }
-            HandsFreeSessionPicker()
-            list()
+    var searching by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+    // the bar is part of the list, so the insets above are its own to add
+    val sides = androidx.compose.foundation.layout.WindowInsetsSides.Horizontal + androidx.compose.foundation.layout.WindowInsetsSides.Bottom
+    Scaffold(contentWindowInsets = ScaffoldDefaults.contentWindowInsets.only(sides)) { padding ->
+        Box(Modifier.fillMaxSize().padding(padding).imeAbove(padding)) {
+            list { field, filter ->
+                ReinsTopBar(title = { PageTitle("Sessions") }, modifier = Modifier.testTag("homeTopBar"), actions = {
+                    BarIcon(SearchGlyph, "Find a session") { searching = !searching }
+                    filter()
+                    BarIcon(PlusGlyph, "New session", onNewSession)
+                })
+                if (searching) field(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp))
+                banner?.let { PageNote(it, modifier = Modifier.padding(top = 6.dp)) }
+                HandsFreeSessionPicker()
+            }
         }
     }
 }
