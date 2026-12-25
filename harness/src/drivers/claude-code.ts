@@ -690,12 +690,16 @@ class ClaudeCodeSession implements DriverSession {
     if (this.inTurn === eff) return;
     // F3: a turn starting clears a standing needs-attention reason — the next
     // turn is the session's answer to its own hand-raise; tell the ship to drop
-    if (eff && this.needsAttention !== null) {
-      this.needsAttention = null;
-      this.events.emit('status', { status: 'running', detail: 'needs-attention', attention: '' });
-    }
+    if (eff) this.lowerHand();
     this.inTurn = eff;
     this.events.emit('turn', { working: eff });
+  }
+  // also on every prompt handed over: one sent while the session is working
+  // already (into its turn, or beside a background task) starts no turn above
+  private lowerHand(): void {
+    if (this.needsAttention === null) return;
+    this.needsAttention = null;
+    this.events.emit('status', { status: 'running', detail: 'needs-attention', attention: '' });
   }
   private waiting: SDKUserMessage[] = [];
   // the CLI sends session_state_changed (CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS):
@@ -739,6 +743,7 @@ class ClaudeCodeSession implements DriverSession {
       this.ownTurn = 0;
       this.input.push(this.told(next));
       this.pushed++;
+      this.lowerHand();
       this.setTurn(true);
     }
   }
@@ -769,6 +774,7 @@ class ClaudeCodeSession implements DriverSession {
     if (o.inject && this.turning && this.stateEvents) {
       this.input.push(this.told(msg));
       this.injectedTurn++;
+      this.lowerHand();
       return;
     }
     this.waiting.push(msg);

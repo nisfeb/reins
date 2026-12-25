@@ -228,3 +228,29 @@ test('a new turn after a result (an inject run on its own) keeps working past th
   assert.deepEqual(seen, [true, false]);
   s.kill();
 });
+
+// a reply is the user's answer to a raised hand, also where the session was
+// working already, so no turn mark moves: into the running turn, and after a
+// turn that left a background task running
+const raise = { type: 'assistant', message: { content: [{ type: 'text', text: '[needs-attention: pick one]' }] } };
+for (const [when, script] of [
+  ['into the running turn', [raise]],
+  ['while a background task runs on', [
+    { type: 'system', subtype: 'task_started', task_id: 'b1', description: 'npm test', task_type: 'local_bash' },
+    raise, result, state('idle')]],
+] as const) test(`a reply sent now clears needs-attention ${when}`, async () => {
+  const got: string[] = []; const steps: Array<() => void> = [];
+  const s = new ClaudeCodeDriver([{ id: 'a', configDir: '/c' }], scripted(got, steps, [[...script]]) as any)
+    .start(sid, 'claude-code', '/tmp', '{}');
+  const seen: string[] = []; const turns: boolean[] = [];
+  s.events.on('status', ({ attention }: any) => { if (attention !== undefined) seen.push(attention); });
+  s.events.on('turn', ({ working }: any) => turns.push(working));
+  s.send('one'); await sleep(20);
+  steps.shift()!(); await sleep(20);
+  assert.deepEqual(seen, ['pick one']);
+  s.send('the first', [], { inject: true }); await sleep(20);
+  assert.deepEqual(got, ['one', 'the first']);
+  assert.deepEqual(turns, [true]);
+  assert.deepEqual(seen, ['pick one', '']);
+  s.kill();
+});
