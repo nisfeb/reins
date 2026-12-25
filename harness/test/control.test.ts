@@ -35,7 +35,7 @@ test('the control socket answers each op, and refuses what it cannot do', async 
   const ctl = new Control({
     list: () => rows, capture: () => [{ at: 1, kind: 'text', text: 'hi' }],
     wait: async k => rows.find(r => r.key === k)!, send: async (k, t) => { sent.push(`${k}:${t}`); },
-    interrupt: async () => {}, stop: async () => {}, start: async () => rows[0],
+    interrupt: async () => {}, stop: async () => {}, ships: async (k: string, r: boolean) => `${k} ${r}`, start: async () => rows[0],
   }, join(dir, 'ctl.sock'));
   await ctl.listen();
   try {
@@ -48,6 +48,8 @@ test('the control socket answers each op, and refuses what it cannot do', async 
     assert.match((await call(ctl.path, 'capture', { session: 'nope' })).error, /no session nope/);
     assert.match((await call(ctl.path, 'send', { session: '0v1a.bcd', text: ' ' })).error, /no text/);
     assert.match((await call(ctl.path, 'new', { prompt: 'x' })).error, /no cwd/);
+    assert.equal((await call(ctl.path, 'ships', { session: '0v1a.bcd' })).result, '0v1a.bcd false');
+    assert.equal((await call(ctl.path, 'ships', { session: '0v1a.bcd', release: true })).result, '0v1a.bcd true');
     assert.match((await call(ctl.path, 'frob')).error, /no op frob/);
     const bad = await new Promise<any>(res => {
       const s = createConnection(ctl.path); let b = '';
@@ -137,7 +139,7 @@ test('the harness: ls, send, capture and wait through its controller; new mints 
 });
 
 test('a Claude session knows its own key, whatever the ship said', async () => {
-  const { withReinsSid } = await import('../src/drivers/claude-code.js');
+  const { withReinsSid } = await import('../src/driver.js');
   assert.deepEqual(JSON.parse(withReinsSid('{"model":"opus","reinsSid":"0vfake"}', '0v9')), { model: 'opus', reinsSid: '0v9' });
   assert.deepEqual(JSON.parse(withReinsSid('', '0v9')), { reinsSid: '0v9' });
   assert.equal(withReinsSid('not json', '0v9'), 'not json');
@@ -149,7 +151,7 @@ test('the socket is 600, a second harness does not take it, and a caller that le
   let aborted = false;
   const api = {
     list: () => [{ key: '0v1', sid: '~zod/0v1', agent: 'echo', cwd: '/tmp', state: 'working' as const }],
-    capture: () => [], send: async () => {}, interrupt: async () => {}, stop: async () => {}, start: async () => { throw new Error('x'); },
+    capture: () => [], send: async () => {}, interrupt: async () => {}, stop: async () => {}, ships: async (k: string, r: boolean) => `${k} ${r}`, start: async () => { throw new Error('x'); },
     wait: (_k: string, _u: string, _ms: number, signal?: AbortSignal) => new Promise<any>((_r, rej) =>
       signal?.addEventListener('abort', () => { aborted = true; rej(new Error('left')); })),
   };

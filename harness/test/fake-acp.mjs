@@ -60,6 +60,7 @@ rl.on('line', async line => {
     const text = first.type === 'text' ? first.text : `first=${first.type}`;
     const chunk = t => out({ jsonrpc: '2.0', method: 'session/update',
       params: { sessionId: 's1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: t } } } });
+    if (text.startsWith('env ')) chunk(`${text.split(/\s/)[1]}=${process.env[text.split(/\s/)[1]] ?? ''}`);
     const imgs = m.params.prompt.filter(b => b.type === 'image')
       .map(b => ` [image ${b.mimeType} ${b.data}]`).join('');
     const update = u => out({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 's1', update: u } });

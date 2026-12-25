@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { FakeShip } from './fake-ship.js';
 import { stub } from './fleet-stub.js';
+import { Control } from '../src/control.js';
 import { Harness } from '../src/harness.js';
 import { loadConfig } from '../src/config.js';
 import type { Driver } from '../src/driver.js';
@@ -164,6 +165,7 @@ test('a resumed fleet session keeps its claim: no stale release, no claim again,
     await sleep(30);
     const who = started[0].opts.env.FLEET_WHO;
     assert.ok(who);
+    assert.equal((await new Control((one.harness as any).controlApi()).answer(JSON.stringify({ op: 'ships', args: { session: sid.key } }))).ok, true);
     await one.harness.stop(); await one.ship.close();
     assert.equal(readFileSync(join(s.home, 'claims', 'reins'), 'utf8').trim(), who);   // not released on a graceful stop
     const before = s.log().length;
@@ -193,6 +195,7 @@ test('a resumed fleet session whose start throws releases its claim', async () =
     await sleep(300);
     const who = started[0].opts.env.FLEET_WHO;
     assert.ok(who);
+    assert.equal((await new Control((one.harness as any).controlApi()).answer(JSON.stringify({ op: 'ships', args: { session: sid.key } }))).ok, true);
     await one.harness.stop(); await one.ship.close();
     assert.equal(readFileSync(join(s.home, 'claims', 'reins'), 'utf8').trim(), who);
     // second life: the driver cannot start it

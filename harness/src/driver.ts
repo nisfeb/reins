@@ -170,4 +170,13 @@ export function allowedEnv(raw: unknown): Record<string, string> {
   return env;
 }
 
+// the session's own key, for the reins CLI's "self": set here, by the
+// harness, over anything the ship's opts say
+export function withReinsSid(opts: string, key: string): string {
+  let o: any;
+  try { o = JSON.parse(opts || '{}'); } catch { return opts; }
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return opts;
+  return JSON.stringify({ ...o, reinsSid: key });
+}
+
 export function sidKey(sid: Sid): string { return `${sid.controller}/${sid.key}`; }

@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { REVIEW_SYSTEM_PROMPT } from '../review.js';
 import { query, type McpServerConfig, type SDKUserMessage, type PermissionResult, type RewindFilesResult } from '@anthropic-ai/claude-agent-sdk';
-import { ALWAYS_OFFER, ANSWERS_OFFER, CONFIRM_OFFER, allowedEnv, decodeAnswers, isModel, splitAlways, splitAnswers, turnHash, type Driver, type DriverSession } from '../driver.js';
+import { ALWAYS_OFFER, ANSWERS_OFFER, CONFIRM_OFFER, allowedEnv, decodeAnswers, isModel, splitAlways, splitAnswers, turnHash, type Driver, type DriverSession, withReinsSid } from '../driver.js';
 import { isEffort, isMode, type AgentDescriptor, type Image, type Sid } from '../envelope.js';
 import type { Account } from '../config.js';
 import { tokenFor } from '../tokens.js';
@@ -113,6 +113,7 @@ class ClaudeCodeSession implements DriverSession {
   // set when the CLI answered a turn with authentication_failed: the reason
   private authFailed: string | null = null;
   private preamble = '';
+  private postamble = '';   // said once, after the first message: what comes first names the session
   private firstSent = false;
   private query: { setPermissionMode?: (m: any) => Promise<void>; setModel?: (m?: string) => Promise<void>; interrupt?: () => Promise<void>; stopTask?: (id: string) => Promise<void>;
     rewindFiles?: (id: string, o?: { dryRun?: boolean }) => Promise<RewindFilesResult> } | null = null;
@@ -176,6 +177,7 @@ class ClaudeCodeSession implements DriverSession {
     this.spend = caps ? caps.session() : null;
     if (this.spend && parsed.overrideCap === true) this.spend.overridden = true;
     this.preamble = typeof parsed.preamble === 'string' ? parsed.preamble : '';
+    this.postamble = typeof parsed.postamble === 'string' ? parsed.postamble : '';
     // what a resumed session carries over: its checkpoint count, where its
     // checkpointed files are, and a rewind the model has not been told of
     this.cwd = cwd;
@@ -742,7 +744,12 @@ class ClaudeCodeSession implements DriverSession {
   // its own ("send now"). with no turn running, or without the CLI's
   // state events to end the turn by, it waits as a plain send.
   send(text: string, images: Image[] = [], o: { inject?: boolean } = {}): void {
-    const body = !this.firstSent && this.preamble ? `${this.preamble}\n\n${text}` : text;
+    let body = !this.firstSent && this.preamble ? `${this.preamble}\n\n${text}` : text;
+    // not after a slash command, which would take it as its arguments
+    if (this.postamble && !text.trimStart().startsWith('/')) {
+      body = body ? `${body}\n\n${this.postamble}` : this.postamble;
+      this.postamble = '';
+    }
     this.firstSent = true;
     this.labeler?.heard(text);
     // a turn may be images only: no empty text block then
@@ -1221,15 +1228,6 @@ export function grantedEnv(grants: Grant[], held: Map<string, ConnSecret | undef
     audit({ id: g.id, tool: 'env', outcome: 'ok', note: `set as $${h.env}` });
   }
   return env;
-}
-
-// the session's own key, for the reins CLI's "self": set here, by the
-// harness, over anything the ship's opts say
-export function withReinsSid(opts: string, key: string): string {
-  let o: any;
-  try { o = JSON.parse(opts || '{}'); } catch { return opts; }
-  if (!o || typeof o !== 'object' || Array.isArray(o)) return opts;
-  return JSON.stringify({ ...o, reinsSid: key });
 }
 
 // The init message's slash_commands: names, deduped, in the SDK's order.

@@ -100,6 +100,7 @@ export class AcpSession implements DriverSession {
   private setSession!: (p: Promise<string>) => void;
   private chunk = '';
   private preamble = '';
+  private postamble = '';   // said once, after the first message: what comes first names the session
   private firstSent = false;
   // the running turn: a prompt sent during it waits for its end, as some
   // agents refuse a second session/prompt while one runs (agy refuses only
@@ -129,6 +130,7 @@ export class AcpSession implements DriverSession {
     this.sessionId = new Promise<string>(res => { this.setSession = p => res(p); });
     this.sessionId.catch(() => {});
     this.preamble = typeof given.preamble === 'string' ? given.preamble : '';
+    this.postamble = typeof given.postamble === 'string' ? given.postamble : '';
     queueMicrotask(() => {
       if (this.dead) return;
       const refusal = o.spend?.check() ?? null;
@@ -139,7 +141,9 @@ export class AcpSession implements DriverSession {
       this.dir = dir || process.cwd();
       if (!dir) { this.dead = true; return this.finish('failed', 'no directory to work in'); }
       // ship-controlled: only the harness's own keys pass (see allowedEnv)
-      const env = { ...process.env, ...allowedEnv(given.env) };
+      // REINS_SID: what the reins CLI's "self" names
+      const env = { ...process.env, ...allowedEnv(given.env),
+        ...(typeof given.reinsSid === 'string' && given.reinsSid ? { REINS_SID: given.reinsSid } : {}) };
       const child = spawn(o.bin, o.args, { cwd: dir, env, stdio: ['pipe', 'pipe', 'inherit'] });
       this.child = child;
       child.on('error', e => { this.finish('failed', String(e)); this.failPending(e); });
@@ -395,7 +399,12 @@ export class AcpSession implements DriverSession {
   send(text: string, images: Image[] = []): void {
     if (this.dead) return;
     const imageBlocks = images.map(i => ({ type: 'image', mimeType: i.mime, data: i.data }));
-    const body = !this.firstSent && this.preamble ? `${this.preamble}\n\n${text}` : text;
+    let body = !this.firstSent && this.preamble ? `${this.preamble}\n\n${text}` : text;
+    // not after a slash command, which would take it as its arguments
+    if (this.postamble && !text.trimStart().startsWith('/')) {
+      body = body ? `${body}\n\n${this.postamble}` : this.postamble;
+      this.postamble = '';
+    }
     this.firstSent = true;
     // a turn waiting on a permission answer only ends once it is answered, so
     // a message sent meanwhile would queue behind it for good. Sending is the

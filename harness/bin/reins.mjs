@@ -8,6 +8,7 @@
 //   reins wait SESSION [--until ended] [--timeout SECONDS]
 //   reins capture SESSION [-n N]               its last output blocks
 //   reins interrupt SESSION | reins stop SESSION
+//   reins ships [--release] [SESSION]          claim this project's test ships
 //   reins api                                  every op, as JSON
 //
 // SESSION is a session's key, a unique prefix of it, or "self" (the
@@ -25,13 +26,13 @@ const flags = {};
 const pos = [];
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
-  if (a === '--json' || a === '--wait') flags[a.slice(2)] = true;
+  if (a === '--json' || a === '--wait' || a === '--release') flags[a.slice(2)] = true;
   else if (a === '-n') flags.n = argv[++i];
   else if (a.startsWith('--') && a.includes('=')) { const [k, ...v] = a.slice(2).split('='); flags[k] = v.join('='); }
   else if (a.startsWith('--')) flags[a.slice(2)] = argv[++i];
   else pos.push(a);
 }
-const usage = (msg) => { if (msg) console.error(`reins: ${msg}`); console.error(readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(3, 13).map(l => l.replace(/^\/\/ ?/, '')).join('\n')); process.exit(2); };
+const usage = (msg) => { if (msg) console.error(`reins: ${msg}`); console.error(readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(3, 14).map(l => l.replace(/^\/\/ ?/, '')).join('\n')); process.exit(2); };
 const op = pos.shift();
 if (!op || op === 'help' || flags.help) usage();
 const session = (s) => {
@@ -63,6 +64,7 @@ switch (op) {
   case 'capture': args.session = session(pos[0]); if (flags.n) args.last = Number(flags.n); break;
   case 'wait': args.session = session(pos[0]); if (flags.until) args.until = flags.until; if (flags.timeout) args.timeout = Number(flags.timeout); break;
   case 'interrupt': case 'stop': args.session = session(pos[0]); break;
+  case 'ships': args.session = session(pos[0] ?? 'self'); if (flags.release) args.release = true; break;
   case 'send': {
     args.session = session(pos.shift());
     args.text = pos.length === 1 && pos[0] === '-' ? readFileSync(0, 'utf8') : pos.join(' ');
@@ -94,6 +96,7 @@ switch (op) {
   case 'ls': console.log(r.length ? r.map(row).join('\n') : '(no sessions)'); break;
   case 'capture': for (const b of r) console.log(b.kind === 'text' ? b.text : `[${b.kind}] ${b.text}`); break;
   case 'new': case 'wait': console.log(row(r)); break;
+  case 'ships': console.log(r); break;
   case 'api': for (const [k, v] of Object.entries(r)) console.log(`${k.padEnd(10)} ${v}`); break;
   default: break;
 }

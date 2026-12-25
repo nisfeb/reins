@@ -25,6 +25,7 @@ export const OPS: Record<string, string> = {
   send: '{session, text}: a turn to the session, logged as yours',
   interrupt: '{session}: stop its current turn',
   stop: '{session}: end the session',
+  ships: '{session, release?}: claim and reset the test ships of the session\'s project, or give them back',
   new: '{agent?="claude-code", cwd, prompt, title?, model?, parent?, wait?}: start a session on this machine with prompt as its first turn',
 };
 
@@ -42,6 +43,8 @@ export interface ControlApi {
   send(key: string, text: string): Promise<void>;
   interrupt(key: string): Promise<void>;
   stop(key: string): Promise<void>;
+  /** Claims (or gives back) the session's test ships; what to tell it. */
+  ships(key: string, release: boolean): Promise<string>;
   // parent: the session the CLI ran in (its REINS_SID), so the start goes
   // to that session's controller (protocol 21)
   start(o: { agent: string; cwd: string; prompt: string; title?: string; model?: string; parent?: string }): Promise<SessionRow>;
@@ -140,6 +143,7 @@ export class Control {
       }
       case 'interrupt': await this.api.interrupt(this.key(a)); return { interrupted: true };
       case 'stop': await this.api.stop(this.key(a)); return { stopped: true };
+      case 'ships': return this.api.ships(this.key(a), a.release === true);
       case 'new': {
         const prompt = String(a.prompt ?? '');
         const cwd = String(a.cwd ?? '');

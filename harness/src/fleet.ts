@@ -68,12 +68,26 @@ export class Fleet {
     try {
       try { await this.fleet(['--as', who, 'reset', set, 'compiled']); }
       catch { await this.fleet(['--as', who, 'reset', set]); }
-      const d = this.describe(set);
-      return { ok: true, note: `fleet set ${set}: ${d.ships.map(s => `${s.ship} http://localhost:${s.port}`).join(', ')}` };
+      return { ok: true, note: this.ready(set) };
     } catch (e: any) {
       await this.release(set, who);   // the claim succeeded, so do not leak it
       return { ok: false, note: `fleet reset ${set} failed: ${String(e.stderr ?? e).trim()}` };
     }
+  }
+
+  ready(set: string): string {
+    return `fleet set ${set}: ${this.describe(set).ships.map(s => `${s.ship} http://localhost:${s.port}`).join(', ')}`;
+  }
+
+  holds(set: string, who: string): boolean { return this.holder(set) === who; }
+
+  // what a new session is told after its first message
+  offer(set: string): string {
+    let ships = '';
+    try { ships = ` (${this.describe(set).ships.map(s => s.ship).join(', ')})`; } catch { /* the claim will say */ }
+    return `[reins] This project has test ships, fleet set ${set}${ships}, not claimed for this session. `
+      + 'Only if the work needs them, run `reins ships` before using them: it claims them and resets them to a clean state, '
+      + 'which can take minutes, or says who has them. `reins ships --release` gives them back when you are done.';
   }
 
   private holder(set: string): string | null {

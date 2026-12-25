@@ -147,7 +147,7 @@ One ship is designated the **task host** and owns the canonical task list, which
 
 ### Fleet dispatch
 
-Pick a project in **New Session** and reins suggests where to run it. The controller merges reports sent by each host's harness covering CPU cores, load, memory, disk space, repository state, and Claude account usage windows. Machines holding the project rank by free resources, preferring clean and up-to-date checkouts. Accounts rank by remaining usage, sorting rate-limited or stale accounts last. Hermes (OpenRouter) asks for confirmation and enforces a daily spend cap. Projects mapped to a `hoon-development` fleet set automatically claim and reset their set for the session and release it on end.
+Pick a project in **New Session** and reins suggests where to run it. The controller merges reports sent by each host's harness covering CPU cores, load, memory, disk space, repository state, and Claude account usage windows. Machines holding the project rank by free resources, preferring clean and up-to-date checkouts. Accounts rank by remaining usage, sorting rate-limited or stale accounts last. Hermes (OpenRouter) asks for confirmation and enforces a daily spend cap. Projects mapped to a `hoon-development` fleet set claim and reset their set when the session runs `reins ships`, and release it on end.
 
 ### Pausing and retiring machines
 

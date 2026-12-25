@@ -466,3 +466,18 @@ test('in auto MCP calls, safe commands and agy\'s own escalations run unasked; r
     await waitFor(() => m.ev.some(([k]) => k === 'permission-request'), 10_000, 'default mode asks');
   } finally { a.s.kill(); m.s.kill(); }
 });
+
+test('the note on test ships follows the first message, waiting out a slash command; the session knows its key', async () => {
+  const { s, ev } = start({ postamble: 'SHIPS' }) as any;
+  const bodies: string[] = [];
+  const real = s.prompt.bind(s);
+  s.prompt = (b: string, ...rest: unknown[]) => { bodies.push(b); return real(b, ...rest); };
+  try {
+    s.send('/plan');
+    s.send('env REINS_SID');
+    s.send('next');
+    await waitFor(() => bodies.length === 3, 10_000, 'three prompts');
+    assert.deepEqual(bodies, ['/plan', 'env REINS_SID\n\nSHIPS', 'next']);
+    await waitFor(() => outs(ev).some(x => x.text?.includes('REINS_SID=0v2')), 10_000, 'its key');
+  } finally { s.kill(); }
+});
