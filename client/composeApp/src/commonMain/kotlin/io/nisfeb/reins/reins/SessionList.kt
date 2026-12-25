@@ -186,7 +186,7 @@ fun sessionSubtitle(agentId: String?, host: String, account: String?, model: Str
         .joinToString(" · ")
 
 /** A session this long (events the ship has logged) is nudged to carry on in a fresh one: its transcript makes every resume slow. */
-const val LONG_SESSION_EVENTS = 6000L
+const val LONG_SESSION_EVENTS = 3000L
 fun isLongSession(events: Long?): Boolean = (events ?: 0L) >= LONG_SESSION_EVENTS
 
 /** Start opts for a session that carries on from [old]: the host has [old] write a handoff summary, ends it, and starts this one with the summary. */

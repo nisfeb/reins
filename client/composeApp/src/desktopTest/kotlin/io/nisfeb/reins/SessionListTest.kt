@@ -87,8 +87,8 @@ class SessionListTest {
         assertEquals("\"m\"", o["model"].toString())
         // opts that do not parse still carry the key
         assertTrue(io.nisfeb.reins.reins.rolloverOpts("", Sid("~zod", "0va")).contains("rolloverFrom"))
-        assertTrue(io.nisfeb.reins.reins.isLongSession(6000))
-        assertTrue(!io.nisfeb.reins.reins.isLongSession(5999) && !io.nisfeb.reins.reins.isLongSession(null))
+        assertTrue(io.nisfeb.reins.reins.isLongSession(3000))
+        assertTrue(!io.nisfeb.reins.reins.isLongSession(2999) && !io.nisfeb.reins.reins.isLongSession(null))
         assertEquals("/stop-task t-1", io.nisfeb.reins.reins.stopTaskText("t-1"))
         assertTrue(io.nisfeb.reins.reins.isStopTask(" /stop-task t-1 "))
         assertTrue(!io.nisfeb.reins.reins.isStopTask("please /stop-task t-1") && !io.nisfeb.reins.reins.isStopTask("/stop-task a b"))
