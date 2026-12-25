@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { FakeShip } from './fake-ship.js';
 import { stub } from './fleet-stub.js';
+import { waitFor } from './wait.js';
 import { Control } from '../src/control.js';
 import { Harness } from '../src/harness.js';
 import { loadConfig } from '../src/config.js';
@@ -266,7 +267,7 @@ test('a resumed session knows its cwd and its HEAD at the resume', async () => {
   ] }));
   const { d } = claudeLike();
   const { ship, harness } = await harnessWith(d, file);
-  await sleep(100);
+  await waitFor(() => harness.gitStartOf(sid), 5_000, 'the start HEAD');
   assert.equal(harness.gitStartOf(sid), g('rev-parse', 'HEAD'));
   await harness.stop(); await ship.close();
 });
@@ -281,8 +282,10 @@ test('a resumed session counts from its first start, not from the restart', asyn
   const { d } = claudeLike();
   const h = await harnessWith(d, file, { worktrees: { run: async () => ({ stdout: `worktree ${repo}\nHEAD ${first}\nbranch refs/heads/main\n\n` }) } });
   h.ship.sendReq('r1', { action: 'start', sid, agentId: 'claude-code', cwd: repo, opts: '{}' });
-  await sleep(150);
-  const kept = JSON.parse(readFileSync(file, 'utf8')).sessions[0];
+  // git runs beside the start: slow on a loaded machine
+  const read = () => existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')).sessions[0] : undefined;
+  await waitFor(() => read()?.gitStart && read()?.worktreesAtStart, 5_000, 'the start snapshots');
+  const kept = read();
   assert.equal(kept.gitStart, first);
   assert.deepEqual(kept.worktreesAtStart, [repo]);
   // the session commits, then the harness restarts
@@ -542,13 +545,14 @@ async function paused(file: string) {
   const h = await harnessWith(d, file);
   const other = { controller: '~zod', key: '0v8' };
   for (const s of [sid, other]) h.ship.sendReq(`s${s.key}`, { action: 'start', sid: s, agentId: 'claude-code', cwd: '/w/p', opts: '{}' });
-  await sleep(80);
+  await waitFor(() => started.length === 2, 5_000, 'both starts');
   h.ship.sendReq('w', { action: 'send', sid: other, text: 'long job', images: [] });
-  await sleep(30);
+  await waitFor(() => started.some(r => r.sent.includes('long job')), 5_000, 'the long job');
   (h.harness as any).holdTurns('u', true);
   h.ship.sendReq('q', { action: 'send', sid, text: 'next thing', images: [] });
   h.ship.sendReq('w2', { action: 'send', sid: other, text: 'steer', images: [] });
-  await sleep(30);
+  await waitFor(() => started.some(r => r.sent.includes('steer'))
+    && events(h.ship).some(e => String(e.content).includes('held: the harness')), 5_000, 'the held note');
   const idle = started.find(r => r.sid.key === sid.key)!;
   assert.deepEqual(idle.sent, []);
   assert.deepEqual(started.find(r => r.sid.key === other.key)!.sent, ['long job', 'steer']);
