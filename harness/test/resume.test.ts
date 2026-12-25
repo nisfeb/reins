@@ -534,3 +534,52 @@ test('a resumed session keeps its title', async () => {
   assert.equal((b.harness as any).row(`${sid.controller}/${sid.key}`)?.title, 'csv export bug');
   await b.harness.stop(); await b.ship.close();
 });
+
+// a session at work holds a pausing update; what is sent to an idle one
+// meanwhile waits
+async function paused(file: string) {
+  const { d, started } = claudeLike();
+  const h = await harnessWith(d, file);
+  const other = { controller: '~zod', key: '0v8' };
+  for (const s of [sid, other]) h.ship.sendReq(`s${s.key}`, { action: 'start', sid: s, agentId: 'claude-code', cwd: '/w/p', opts: '{}' });
+  await sleep(80);
+  h.ship.sendReq('w', { action: 'send', sid: other, text: 'long job', images: [] });
+  await sleep(30);
+  (h.harness as any).holdTurns('u', true);
+  h.ship.sendReq('q', { action: 'send', sid, text: 'next thing', images: [] });
+  h.ship.sendReq('w2', { action: 'send', sid: other, text: 'steer', images: [] });
+  await sleep(30);
+  const idle = started.find(r => r.sid.key === sid.key)!;
+  assert.deepEqual(idle.sent, []);
+  assert.deepEqual(started.find(r => r.sid.key === other.key)!.sent, ['long job', 'steer']);
+  assert.ok(events(h.ship).some(e => e.sid?.key === sid.key && String(e.content).includes('held: the harness')));
+  return { ...h, started, idle };
+}
+
+test('a turn held for a restart goes to the resumed session', async () => {
+  const file = join(stateDir(), 'sessions.json');
+  const a = await paused(file);
+  await a.harness.stop(); await a.ship.close();
+  assert.deepEqual(a.idle.sent, []);
+  const { d, started } = claudeLike();
+  const b = await harnessWith(d, file);
+  assert.deepEqual(started.find(r => r.sid.key === sid.key)!.sent, ['next thing']);
+  assert.ok(!readFileSync(file, 'utf8').includes('next thing'));
+  await b.harness.stop(); await b.ship.close();
+});
+
+test('a held turn is sent when the update is called off, or the hold runs out', async () => {
+  const a = await paused(join(stateDir(), 'sessions.json'));
+  (a.harness as any).holdTurns('u', false);
+  assert.deepEqual(a.idle.sent, ['next thing']);
+  // turn over: idle again, and held by a second update whose hold expires
+  a.harness.holdMs = 40;
+  (a.harness as any).sessions.get('~zod/0v9').turns.mark = 'idle';
+  (a.harness as any).holdTurns('u2', true);
+  a.ship.sendReq('q2', { action: 'send', sid, text: 'third', images: [] });
+  await sleep(20);
+  assert.deepEqual(a.idle.sent, ['next thing']);
+  await sleep(60);
+  assert.deepEqual(a.idle.sent, ['next thing', 'third']);
+  await a.harness.stop(); await a.ship.close();
+});

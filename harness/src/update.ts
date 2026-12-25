@@ -351,6 +351,9 @@ export interface UpdateSessionDeps {
   exit: () => void;          // after a successful update: hand over to systemd
   // the restart is decided (true), or was called off by a kill (false)
   restarting?: (on: boolean) => void;
+  // {"pause":true}: idle sessions take no new turn from the first wait
+  // (true) until the restart, or until there will be none (false)
+  hold?: (on: boolean) => void;
   exitDelayMs?: number;      // lets the final status reach the ship first
   running?: string;          // the sha this process started from
   run?: Run;
@@ -360,7 +363,8 @@ export interface UpdateSessionDeps {
 
 // Not an agent: send/permission are ignored. Kill cancels a when-idle
 // wait (ending the session killed) or stops a pending exit. Opts
-// {"force":true} or {"whenIdle":true}; an older harness ignores whenIdle
+// {"force":true} or {"whenIdle":true}, the latter with {"pause":true} to
+// hold new turns while it waits; an older harness ignores whenIdle
 // and refuses while sessions work, as plain does.
 export class UpdateSession implements DriverSession {
   readonly events = new EventEmitter();
@@ -369,16 +373,18 @@ export class UpdateSession implements DriverSession {
 
   constructor(opts: string, private d: UpdateSessionDeps) {
     let mode: UpdateMode = 'plain';
+    let pause = false;
     try {
       const o = JSON.parse(opts);
+      pause = o?.pause === true;
       mode = o?.force === true ? 'force' : o?.whenIdle === true ? 'idle' : 'plain';
     } catch { /* plain */ }
-    queueMicrotask(() => void this.go(mode));
+    queueMicrotask(() => void this.go(mode, pause));
   }
 
   private out(text: string) { this.events.emit('output', { content: JSON.stringify({ text }) }); }
 
-  private async go(mode: UpdateMode) {
+  private async go(mode: UpdateMode, pause: boolean) {
     this.events.emit('status', { status: 'running', detail: 'updating harness' });
     const run = this.d.run ?? runFile;
     const harnessDir = this.d.harnessDir ?? HARNESS_DIR;
@@ -394,7 +400,10 @@ export class UpdateSession implements DriverSession {
     }
     const res = await updateHarness(mode, {
       checkout, harnessDir, busy: this.d.busy, blockers: this.d.blockers, run: this.d.run, say: l => this.out(l),
-      onWait: w => { this.out(w); this.events.emit('status', { status: 'running', detail: w }); },
+      onWait: w => {
+        // once: a hold that ran out is not taken again
+        if (pause) { pause = false; this.d.hold?.(true); }
+        this.out(w); this.events.emit('status', { status: 'running', detail: w }); },
       pollMs: this.d.pollMs, giveUpMs: this.d.giveUpMs, signal: this.abort.signal, running: this.d.running,
     });
     this.out(res.detail);
@@ -404,13 +413,13 @@ export class UpdateSession implements DriverSession {
     if (res.restart && !killed) {
       this.d.restarting?.(true);
       this.exitTimer = setTimeout(() => this.d.exit(), this.d.exitDelayMs ?? 1_000);
-    }
+    } else this.d.hold?.(false);
   }
 
   send(): void {}
   answerPermission(): void {}
   kill(): void {
     this.abort.abort();
-    if (this.exitTimer) { clearTimeout(this.exitTimer); this.exitTimer = null; this.d.restarting?.(false); }
+    if (this.exitTimer) { clearTimeout(this.exitTimer); this.exitTimer = null; this.d.restarting?.(false); this.d.hold?.(false); }
   }
 }

@@ -129,7 +129,8 @@ fun AgentsScreen(
                     if (runningOnDevice > 0) {
                         "$runningOnDevice session${if (runningOnDevice == 1) " is" else "s are"} working on $ship. " +
                             "When idle gets the update ready and restarts its harness once none works " +
-                            "(it gives up after 2 hours). Force restarts it now and ends them."
+                            "(it gives up after 2 hours). Messages to idle sessions are held until then, " +
+                            "for 30 minutes at most. Force restarts it now and ends them."
                     } else {
                         "Pulls origin master (fast-forward only) and restarts the harness on $ship."
                     } + (if (runningOnDevice > 0 && forceBlockedReason != null) "\n\nForce: $forceBlockedReason" else ""),

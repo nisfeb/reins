@@ -2,7 +2,7 @@
 // restarts: kept in a small private file beside the config, rewritten
 // whole (temp + rename) on every change, so a crash leaves it current.
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import type { Sid } from './envelope.js';
+import type { Image, Sid } from './envelope.js';
 import { sidKey } from './driver.js';
 
 export interface Kept {
@@ -17,6 +17,7 @@ export interface Kept {
   attempts?: number;                 // resumes begun since it last reported in
   gitStart?: string;                 // the cwd HEAD when the session began
   worktreesAtStart?: string[];       // the cwd repo's worktrees then
+  held?: { text: string; images: Image[]; inject?: boolean }[];   // turns held for a restart (harness.ts, holdTurns)
 }
 
 export class KeptSessions {
