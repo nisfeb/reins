@@ -10,6 +10,7 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.runComposeUiTest
 import io.nisfeb.reins.reins.Device
@@ -22,7 +23,8 @@ import io.nisfeb.reins.reins.addMachinePortError
 import io.nisfeb.reins.reins.addMachineTargetError
 import io.nisfeb.reins.reins.newMachinesSince
 import io.nisfeb.reins.reins.shellQuote
-import io.nisfeb.reins.ui.DevicesScreen
+import io.nisfeb.reins.ui.AddMachineDialog
+import io.nisfeb.reins.ui.MachinesPage
 import org.junit.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -134,12 +136,12 @@ class AddMachineTest {
 
     @Test
     fun theDialogFillsTheCommandAndListsNewMachines() = runComposeUiTest {
+        val added = mutableListOf<String>()
         var devices by mutableStateOf(listOf(Device("~nec", online = true, harness = "up")))
         setContent {
-            DevicesScreen(
-                ourPatp = "~zod", devices = devices, localAgents = null,
-                onRefresh = {}, onAddDevice = {}, onSelectDevice = {},
-            )
+            var adding by androidx.compose.runtime.remember { mutableStateOf(false) }
+            MachinesPage(false, {}, {}, onAdd = { adding = true }) {}
+            if (adding) AddMachineDialog(devices, onAddShip = { added += it }) { adding = false }
         }
         onNodeWithTag("addMachineDialog").assertDoesNotExist()
         onNodeWithTag("addMachine").performClick()
@@ -152,6 +154,11 @@ class AddMachineTest {
         onNodeWithTag("addMachineCopy").assertIsEnabled()
         onNodeWithTag("addMachinePort").performTextInput("0")
         onNodeWithTag("addMachineCopy").assertIsNotEnabled()
+        // a ship that runs reins already is added by its name
+        onNodeWithTag("addShipConfirm").assertIsNotEnabled()
+        onNodeWithTag("addShip").performTextInput("~bus")
+        onNodeWithTag("addShipConfirm").performScrollTo().performClick()
+        assertEquals(listOf("~bus"), added)
         // the machine appears, then its harness reports
         devices = devices + Device("~wes", online = true, harness = "unknown")
         waitForIdle()

@@ -6,6 +6,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -245,6 +246,7 @@ class DrainDialogTest {
 
     @Test
     fun aCardShowsItsStateAndOffersWhatItAllows() = runComposeUiTest {
+        mainClock.autoAdvance = false   // DevicesScreen polls forever
         val asked = mutableListOf<Pair<String, MachineAction>>()
         val devices = listOf(
             Device("~bus", true, "up"), Device("~nec", true, "up", state = MachineState.Paused),
@@ -253,7 +255,7 @@ class DrainDialogTest {
         setContent {
             DevicesScreen(
                 ourPatp = "~zod", devices = devices, localAgents = listOf(AgentDesc("echo", "echo", "Echo", "{}")),
-                onRefresh = {}, onAddDevice = {}, onSelectDevice = {}, 
+                onRefresh = {}, onHarnessSettings = {},
                 onMachineAction = { ship, a -> asked += ship to a },
             )
         }
@@ -262,34 +264,39 @@ class DrainDialogTest {
         onNodeWithTag("state:~zod", useUnmergedTree = true).assertDoesNotExist()
         onNodeWithTag("state:~nec", useUnmergedTree = true).assertExists()
         onNodeWithTag("state:~wes", useUnmergedTree = true).assertExists()
+        fun menu(ship: String) { onNodeWithContentDescription("More for $ship").performClick(); mainClock.advanceTimeBy(500) }
+        fun press(tag: String) { onNodeWithTag(tag).performClick(); mainClock.advanceTimeBy(500) }
         // this machine: pause only
-        onNodeWithTag("pause:~zod").assertExists()
+        menu("~zod")
         onNodeWithTag("drain:~zod").assertDoesNotExist()
-        onNodeWithTag("pause:~bus").assertExists()
-        onNodeWithTag("drain:~bus").assertExists()
-        onNodeWithTag("resume:~nec").assertExists()
-        onNodeWithTag("drain:~nec").assertExists()
-        onNodeWithTag("pause:~nec").assertDoesNotExist()
-        onNodeWithTag("resume:~wes").assertExists()
-        onNodeWithTag("checklist:~wes").assertExists()
-        onNodeWithTag("drain:~wes").assertDoesNotExist()
+        press("pause:~zod")
+        onNodeWithText("Cancel").performClick()
+        mainClock.advanceTimeBy(500)
 
         // Pause asks first
-        onNodeWithTag("pause:~bus").performClick()
+        menu("~bus")
+        onNodeWithTag("drain:~bus").assertExists()
+        press("pause:~bus")
         assertEquals(emptyList(), asked)
         onNodeWithText("Pause ~bus? No new sessions or tasks start there.", substring = true).assertExists()
         onNodeWithText("Cancel").performClick()
+        mainClock.advanceTimeBy(500)
         assertEquals(emptyList(), asked)
-        onNodeWithTag("pause:~bus").performClick()
-        onNodeWithTag("confirm:pause").performClick()
+        menu("~bus"); press("pause:~bus"); press("confirm:pause")
         assertEquals(listOf("~bus" to MachineAction.Pause), asked)
         // and so does Start draining
-        onNodeWithTag("drain:~nec").performClick()
+        menu("~nec")
+        onNodeWithTag("pause:~nec").assertDoesNotExist()
+        onNodeWithTag("resume:~nec").assertExists()
+        press("drain:~nec")
         onNodeWithText("Start draining ~nec?", substring = true).assertExists()
-        onNodeWithTag("confirm:drain").performClick()
+        press("confirm:drain")
         // Resume and the checklist go straight through
-        onNodeWithTag("resume:~nec").performClick()
-        onNodeWithTag("checklist:~wes").performClick()
+        menu("~nec"); press("resume:~nec")
+        menu("~wes")
+        onNodeWithTag("resume:~wes").assertExists()
+        onNodeWithTag("drain:~wes").assertDoesNotExist()
+        press("checklist:~wes")
         assertEquals(
             listOf("~bus" to MachineAction.Pause, "~nec" to MachineAction.Drain, "~nec" to MachineAction.Resume, "~wes" to MachineAction.Checklist),
             asked,
@@ -301,12 +308,13 @@ class DrainDialogTest {
         setContent {
             DevicesScreen(
                 ourPatp = "~zod", devices = listOf(Device("~nec", true, "up", state = MachineState.Paused)), localAgents = null,
-                onRefresh = {}, onAddDevice = {}, onSelectDevice = {}, 
+                onRefresh = {}, onHarnessSettings = {},
             )
         }
         onNodeWithTag("state:~nec", useUnmergedTree = true).assertExists()
+        onNodeWithContentDescription("More for ~nec").performClick()
+        onNodeWithTag("harnessSettings:~nec").assertExists()
         onNodeWithTag("resume:~nec").assertDoesNotExist()
-        onNodeWithTag("pause:~zod").assertDoesNotExist()
     }
 
     // -- where new work goes ------------------------------------------------

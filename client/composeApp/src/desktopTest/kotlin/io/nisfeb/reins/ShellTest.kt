@@ -71,7 +71,7 @@ class ShellTest {
         assertTrue(atRootPage(listOf(Screen.Devices, Screen.Tasks)))
         assertFalse(atRootPage(listOf(Screen.Devices, Screen.NewSession())))
         assertFalse(atRootPage(listOf(Screen.Devices, Screen.More, Screen.Settings(SettingsSection.About))))
-        assertEquals(NavDest.Machines, navDest(listOf(Screen.Workspace, Screen.Machines(), Screen.Agents("~zod")), phone = false))
+        assertEquals(NavDest.Machines, navDest(listOf(Screen.Workspace, Screen.Machines(), Screen.HarnessSettings("~zod")), phone = false))
         assertEquals(NavDest.Sessions, navDest(listOf(Screen.Workspace), phone = false))
         assertEquals(NavDest.More, navDest(listOf(Screen.Devices, Screen.More, Screen.Settings()), phone = true))
     }

@@ -17,7 +17,6 @@ import io.nisfeb.reins.reins.SessionSummary
 import io.nisfeb.reins.reins.Sid
 import io.nisfeb.reins.reins.StartInfo
 import io.nisfeb.reins.reins.displayTitle
-import io.nisfeb.reins.reins.fleetRows
 import io.nisfeb.reins.reins.generalMachines
 import io.nisfeb.reins.reins.groupSessions
 import io.nisfeb.reins.reins.handoffRefusal
@@ -207,8 +206,6 @@ class GeneralSessionTest {
         assertEquals("General · ~fus · work · Auto", sessionDetails(untitled))
         // search by "general" finds it
         assertEquals(listOf("0vg1"), groupSessions(listOf(untitled), "general").first.map { it.sid.key })
-        // fleet grid labels it as general
-        assertEquals("general", fleetRows(listOf(untitled)).single().rows.single().project)
         // details sheet shows Project: None (general)
         val rows = sessionDetails(untitled.sid, untitled, StartInfo("~fus", "/tmp", "work", null, general = true), null, emptyList(), "~zod", 200)
         assertEquals("None (general)", rows.firstOrNull { it.label == "Project" }?.value)

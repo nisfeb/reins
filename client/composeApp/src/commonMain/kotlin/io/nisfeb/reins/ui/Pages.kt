@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
@@ -93,17 +94,27 @@ fun SessionsPage(
     }
 }
 
-/** Machines and the accounts on them: two tabs of one page. */
+/** Machines and the accounts on them: two tabs of one page. [onAdd] sets up another machine. */
 @Composable
 fun MachinesPage(
     accounts: Boolean,
     onAccounts: (Boolean) -> Unit,
     onBack: () -> Unit,
+    onAdd: () -> Unit = {},
     content: @Composable () -> Unit,
 ) {
     Scaffold(topBar = {
-        ReinsTopBar(title = { PageTitle("Machines") }, navigationIcon = { BackIcon(onBack) }, actions = {
-            Segments(listOf("Machines", "Accounts"), if (accounts) 1 else 0, { onAccounts(it == 1) }, Modifier.padding(end = 8.dp))
+        ReinsTopBar(title = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (isDesktopWorkspace) 14.dp else 6.dp)) {
+                PageTitle("Machines")
+                Segments(listOf("Machines", "Accounts"), if (accounts) 1 else 0, { onAccounts(it == 1) })
+            }
+        }, navigationIcon = { BackIcon(onBack) }, actions = {
+            if (accounts) Unit
+            else if (isDesktopWorkspace) OutlinedButton(onAdd, Modifier.padding(end = 8.dp).testTag("addMachine")) {
+                androidx.compose.material3.Icon(PlusGlyph, null, Modifier.padding(end = 6.dp).size(15.dp))
+                Text("Add machine")
+            } else BarIcon(PlusGlyph, "Add machine", onAdd)
         })
     }) { padding -> Box(Modifier.fillMaxSize().padding(padding).imeAbove(padding)) { content() } }
 }

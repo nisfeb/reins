@@ -99,11 +99,9 @@ sealed interface Screen {
     /** [project]/[ship] preselect a project, e.g. one new-project just made. */
     data class NewSession(val project: String? = null, val ship: String? = null) : Screen
     data object NewProject : Screen
-    data object FleetUpdate : Screen
     data class HarnessSettings(val ship: String) : Screen
     /** A session's commits and diffs, read only (the host's changes agent). */
     data class Changes(val sid: Sid, val host: String, val title: String) : Screen
-    data class Agents(val ship: String) : Screen
     /** [scaffold]: the project a new-project session is making, or with [cleanup], undoing. */
     data class Session(
         val sid: Sid, val host: String, val title: String,
@@ -124,7 +122,7 @@ fun atRootPage(stack: List<Screen>): Boolean = stack.size == 1 || (stack.size ==
 fun navDest(stack: List<Screen>, phone: Boolean): NavDest = when (stack.getOrNull(1) ?: stack.first()) {
     is Screen.Tasks -> NavDest.Board
     is Screen.Schedules -> NavDest.Schedules
-    is Screen.Machines, is Screen.Agents, is Screen.HarnessSettings, is Screen.FleetUpdate -> NavDest.Machines
+    is Screen.Machines, is Screen.HarnessSettings -> NavDest.Machines
     is Screen.Settings, is Screen.More -> if (phone) NavDest.More else NavDest.Settings
     else -> NavDest.Sessions
 }
@@ -360,7 +358,6 @@ private fun LoggedIn(
     }
     val fleetSteps by fleetUpdater.steps.collectAsState()
     val fleetRunning by fleetUpdater.running.collectAsState()
-    var fleetPlanned by remember { mutableStateOf<io.nisfeb.reins.reins.FleetPlan?>(null) }
     val inventoryByShip by store.inventoryByShip.collectAsState()
     // a machine's harness notes: its checkout ahead of the code it runs, or
     // its release behind the newest known (a newer one found, else ours).
@@ -891,6 +888,11 @@ private fun LoggedIn(
                 } else null,
             )
         }
+        val plan = io.nisfeb.reins.reins.fleetPlan(
+            ourPatp, deviceInfo ?: io.nisfeb.reins.reins.DeviceInfo(devices), summaries, sessions.mapValues { it.value.status },
+            sessions.mapValues { io.nisfeb.reins.reins.turnState(it.value.log) },
+            newest = appUpdate?.tag ?: CLIENT_VERSION,
+        )
         DevicesScreen(
             ourPatp = ourPatp,
             owners = OwnersUi(
@@ -950,32 +952,24 @@ private fun LoggedIn(
             versionLine = "client $CLIENT_VERSION · protocol $CLIENT_PROTOCOL · ship protocol ${deviceInfo?.protocol ?: "?"}",
             versionWarnings = deviceInfo?.let { versionWarnings(ourPatp, it) }.orEmpty(),
             onRefresh = { store.refreshDevices() },
-            onAddDevice = { store.addDevice(it) },
-            onSelectDevice = { push(Screen.Agents(it)) },
+            onHarnessSettings = { push(Screen.HarnessSettings(it)) },
+            fleet = FleetUi(plan, fleetSteps, fleetRunning) { fleetUpdater.begin(scope, plan) },
+            // only a harness that reports its version can update itself
+            updateOf = { ship ->
+                if (!canUpdateHarness(ship, ourPatp, deviceInfo)) null
+                else UpdateOffer(
+                    working = io.nisfeb.reins.reins.workingOn(ship, summaries, sessions.mapValues { it.value.status },
+                        sessions.mapValues { io.nisfeb.reins.reins.turnState(it.value.log) }),
+                    forceBlocked = deviceInfo.ownerReasonFor(ourPatp, ship),
+                ) { mode ->
+                    val sid = store.updateHarness(ship, mode)
+                    store.refreshSessions()
+                    navigateToSession(sid, ship, "update harness @ ${shortShip(ship)}")
+                }
+            },
+            sessionsOn = { ship -> summaries.count { it.host == ship && it.isLive() } },
             banner = problem,
             appUpdate = appUpdate,
-        )
-    }
-    @Composable
-    fun FleetUpdateContent(embedded: Boolean) {
-        androidx.compose.runtime.LaunchedEffect(Unit) { store.refreshDevices(); store.refreshSessions() }
-        // the plan as it stands now, for a fresh run; the screen shows the last
-        // run's plan beside its steps until another starts
-        val current = io.nisfeb.reins.reins.fleetPlan(
-            ourPatp, deviceInfo ?: io.nisfeb.reins.reins.DeviceInfo(devices), summaries, sessions.mapValues { it.value.status },
-            sessions.mapValues { io.nisfeb.reins.reins.turnState(it.value.log) },
-            newest = appUpdate?.tag ?: CLIENT_VERSION,
-        )
-        FleetUpdateScreen(
-            plan = fleetPlanned ?: current,
-            steps = fleetSteps,
-            running = fleetRunning,
-            // each run, a first or another after one ended, starts from the fleet as it is now
-            onStart = {
-                if (fleetUpdater.begin(scope, current)) fleetPlanned = current
-            },
-            onBack = { pop() },
-            embedded = embedded,
         )
     }
     @Composable
@@ -1257,14 +1251,12 @@ private fun LoggedIn(
         )
     }
     @Composable
-    fun AccountsContent(embedded: Boolean) {
+    fun AccountsContent() {
         androidx.compose.runtime.LaunchedEffect(Unit) { store.refreshUsage(); store.refreshSessions(); store.refreshLogins() }
         AccountsScreen(
             accounts = accountEntries(),
             nowSec = System.currentTimeMillis() / 1000,
-            embedded = embedded,
             onLogin = { host, account, token -> store.login(host, account, token) },
-            onBack = { pop() },
             ownerReasonOf = { host -> deviceInfo.ownerReasonFor(ourPatp, host) },
         )
     }
@@ -1295,8 +1287,10 @@ private fun LoggedIn(
         is Screen.Overview, is Screen.Devices -> if (isDesktopWorkspace) OverviewContent(liveSummaries) else SessionsContent()
         is Screen.Machines -> {
             var accounts by remember(s) { mutableStateOf(s.accounts) }
-            MachinesPage(accounts, { accounts = it }, onBack = { pop() }) {
-                if (accounts) AccountsContent(embedded = true) else MachinesContent()
+            var adding by remember { mutableStateOf(false) }
+            if (adding) AddMachineDialog(devices, onAddShip = { store.addDevice(it) }) { adding = false }
+            MachinesPage(accounts, { accounts = it }, onBack = { pop() }, onAdd = { adding = true }) {
+                if (accounts) AccountsContent() else MachinesContent()
             }
         }
         is Screen.More -> MorePage(
@@ -1394,7 +1388,6 @@ private fun LoggedIn(
             preselectShip = s.ship,
             connections = connections.orEmpty(),
         ) }
-        is Screen.FleetUpdate -> FleetUpdateContent(embedded = false)
         is Screen.Changes -> ChangesContent(s)
         is Screen.NewProject -> NewProjectScreen(
             dispatch = dispatch,
@@ -1482,29 +1475,6 @@ private fun LoggedIn(
                 onAckSpecEdit = { id, spawn -> store.ackSpecEdit(id, spawn) },
             )
         }
-        is Screen.Agents -> AgentsScreen(
-            deviceShip = s.ship,
-            agents = inventoryByShip[s.ship],
-            onRefresh = { store.refreshInventory(if (s.ship == ourPatp) null else s.ship) },
-            onStartSession = { agentId, cwd ->
-                val sid = store.startSession(s.ship, agentId, cwd)
-                navigateToSession(sid, s.ship, "$agentId @ ${shortShip(s.ship)}", fresh = true)
-            },
-            onBack = { pop() },
-            // only a v0.2.0 harness (one that reports its version) can update itself
-            onUpdateHarness = if (canUpdateHarness(s.ship, ourPatp, deviceInfo)) {
-                { mode ->
-                    val sid = store.updateHarness(s.ship, mode)
-                    store.refreshSessions()
-                    navigateToSession(sid, s.ship, "update harness @ ${shortShip(s.ship)}")
-                }
-            } else null,
-            forceBlockedReason = deviceInfo.ownerReasonFor(ourPatp, s.ship),
-            runningOnDevice = io.nisfeb.reins.reins.workingOn(s.ship, summaries, sessions.mapValues { it.value.status },
-                sessions.mapValues { io.nisfeb.reins.reins.turnState(it.value.log) }),
-            onOpenSettings = { push(Screen.HarnessSettings(s.ship)) },
-            notes = harnessNotesFor(s.ship),
-        )
         is Screen.HarnessSettings -> {
             // each look and each save is a short harness-config session on the machine
             val available = io.nisfeb.reins.reins.settingsAvailability(inventoryByShip[s.ship])

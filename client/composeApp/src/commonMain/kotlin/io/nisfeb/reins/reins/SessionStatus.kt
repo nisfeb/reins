@@ -159,3 +159,6 @@ fun agentMark(agentId: String): String = when {
     isSystemSession(agentId) && agentId != "new-project" -> "··"
     else -> agentId.take(2).replaceFirstChar { it.uppercase() }
 }
+
+/** The model a session started with, from its stored opts; "" when none (the SDK default). */
+fun SessionSummary.sessionModel(): String = toStartInfo().model.orEmpty()

@@ -81,9 +81,8 @@ class LoginTest {
                     listOf(AccountMachine("~nec", loggedOut = true, account = "work")),
                 )),
                 nowSec = 0,
-                embedded = true,
+
                 onLogin = { h, a, t -> seen = Triple(h, a, t) },
-                onBack = {},
             )
         }
         // the machine's login line shows it is out, and a Log in action opens the dialog
@@ -104,11 +103,10 @@ class LoginTest {
                     "work", emptyList(), AccountState.OK,
                     listOf(AccountMachine("~nec", loggedOut = false, account = "work")),
                 )),
-                nowSec = 0, embedded = true, onBack = {},
+                nowSec = 0,
             )
         }
-        // the global chip is OK, the machine line shows logged in, nothing says logged out
-        onNodeWithText("OK").assertExists()
+        // the machine line shows logged in, nothing says logged out
         onNodeWithText("Logged in ✓").assertExists()
         onNodeWithText("Logged out").assertDoesNotExist()
     }
@@ -121,7 +119,7 @@ class LoginTest {
                     "work", emptyList(), AccountState.OK,
                     listOf(AccountMachine("~nec", loggedOut = false, account = "work"), AccountMachine("~bus", loggedOut = true, account = "work")),
                 )),
-                nowSec = 0, embedded = true, onBack = {},
+                nowSec = 0,
             )
         }
         // the account appears once; each machine gets its own login line
@@ -140,9 +138,8 @@ class LoginTest {
                     listOf(AccountMachine("~bus", loggedOut = false, account = "claude1"),
                            AccountMachine("~nec", loggedOut = true, account = "claude2")),
                 )),
-                nowSec = 0, embedded = true,
+                nowSec = 0,
                 onLogin = { h, a, t -> seen = Triple(h, a, t) },
-                onBack = {},
             )
         }
         // titled by the login; each machine line names the id it uses there
@@ -164,9 +161,8 @@ class LoginTest {
                     "work", emptyList(), AccountState.OK,
                     listOf(AccountMachine("~nec", loggedOut = false, account = "work")),
                 )),
-                nowSec = 0, embedded = true,
+                nowSec = 0,
                 onLogin = { h, a, t -> seen = Triple(h, a, t) },
-                onBack = {},
             )
         }
         // the app may be wrong about "logged in" (an expired login): the action is there anyway

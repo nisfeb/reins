@@ -26,11 +26,9 @@ import io.nisfeb.reins.reins.Sid
 import io.nisfeb.reins.reins.TurnState
 import io.nisfeb.reins.reins.endIdleConfirmText
 import io.nisfeb.reins.reins.endableIdleSessions
-import io.nisfeb.reins.reins.fleetRows
 import io.nisfeb.reins.reins.isEndableIdle
 import io.nisfeb.reins.reins.isSystemSession
 import io.nisfeb.reins.ui.DevicesScreen
-import io.nisfeb.reins.ui.FleetScreen
 import io.nisfeb.reins.ui.SessionsList
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -476,108 +474,5 @@ class BulkEndIdleTest {
         onNodeWithText("End 1 idle session?", substring = true).assertIsDisplayed()
         onNodeWithText("End").performClick()
         assertEquals(listOf(listOf("idle")), ended)
-    }
-
-    @Test
-    fun fleetRowsAndFleetScreenEndIdlePerMachineAndGlobally() = runDesktopComposeUiTest(width = 700, height = 800) {
-        val summaries = listOf(
-            s("f1", host = "~fus", active = now),
-            s("f2", host = "~fus", turn = TurnState.Working, active = now - 5),
-            s("f3", host = "~fus", starred = true, active = now - 10),
-            s("d1", host = "~dux", active = now - 15),
-        )
-        val groups = fleetRows(
-            summaries = summaries,
-            unread = { it.sid.key == "f1" },
-        )
-        val fusRows = groups.first { it.host == "~fus" }.rows
-        assertTrue(fusRows.first { it.sid.key == "f1" }.endableIdle)
-        assertTrue(fusRows.first { it.sid.key == "f1" }.unread)
-        assertFalse(fusRows.first { it.sid.key == "f2" }.endableIdle)
-        assertFalse(fusRows.first { it.sid.key == "f3" }.endableIdle)
-
-        val ended = mutableListOf<List<String>>()
-        setContent {
-            FleetScreen(
-                groups = groups,
-                onOpen = { _, _ -> },
-                onStop = { _, _ -> },
-                onBack = {},
-                onEndIdle = { rows -> ended.add(rows.map { it.sid.key }) },
-            )
-        }
-        // Global top-bar End all idle (2)
-        onNodeWithText("End all idle (2)").performClick()
-        onNodeWithText("End 2 idle sessions? 1 has an unread reply.", substring = true).assertIsDisplayed()
-        onNodeWithText("End all").performClick()
-        assertEquals(listOf("f1", "d1"), ended.single())
-
-        // Per-machine End idle on ~dux
-        onNodeWithContentDescription("End idle on ~dux").performClick()
-        onNodeWithText("End 1 idle session on ~dux?", substring = true).assertIsDisplayed()
-        onNodeWithText("End").performClick()
-        assertEquals(listOf("d1"), ended.last())
-
-        // Per-machine End idle on ~fus notes unread reply
-        onNodeWithContentDescription("End idle on ~fus").performClick()
-        onNodeWithText("End 1 idle session on ~fus? 1 has an unread reply.", substring = true).assertIsDisplayed()
-        onNodeWithText("End").performClick()
-        assertEquals(listOf("f1"), ended.last())
-    }
-
-    @Test
-    fun fleetScreenRechecksIdleStateWhileConfirmDialogIsOpen() = runDesktopComposeUiTest(width = 700, height = 800) {
-        val ended = mutableListOf<String>()
-        var summaries by mutableStateOf(
-            listOf(
-                s("f1", host = "~fus", active = now),
-                s("d1", host = "~dux", active = now - 10),
-            )
-        )
-        setContent {
-            FleetScreen(
-                groups = fleetRows(summaries),
-                onOpen = { _, _ -> },
-                onStop = { _, _ -> },
-                onBack = {},
-                onEndIdle = { rows -> ended.addAll(rows.map { it.sid.key }) },
-            )
-        }
-        onNodeWithText("End all idle (2)").performClick()
-        onNodeWithText("End 2 idle sessions?", substring = true).assertIsDisplayed()
-        // f1 becomes working before the user confirms
-        summaries = listOf(
-            s("f1", host = "~fus", turn = TurnState.Working, active = now),
-            s("d1", host = "~dux", active = now - 10),
-        )
-        waitForIdle()
-        onNodeWithText("End 1 idle session?", substring = true).assertIsDisplayed()
-        onNodeWithText("End").performClick()
-        assertEquals(listOf("d1"), ended)
-    }
-
-    @Test
-    fun embeddedFleetScreenShowsEndAllIdleAcrossMultipleMachines() = runDesktopComposeUiTest(width = 700, height = 800) {
-        val groups = fleetRows(
-            listOf(
-                s("f1", host = "~fus", active = now),
-                s("d1", host = "~dux", active = now - 10),
-            )
-        )
-        val ended = mutableListOf<String>()
-        setContent {
-            FleetScreen(
-                groups = groups,
-                onOpen = { _, _ -> },
-                onStop = { _, _ -> },
-                onBack = {},
-                onEndIdle = { rows -> ended.addAll(rows.map { it.sid.key }) },
-                embedded = true,
-            )
-        }
-        onNodeWithText("End all idle (2)").performClick()
-        onNodeWithText("End 2 idle sessions?", substring = true).assertIsDisplayed()
-        onNodeWithText("End all").performClick()
-        assertEquals(listOf("f1", "d1"), ended)
     }
 }

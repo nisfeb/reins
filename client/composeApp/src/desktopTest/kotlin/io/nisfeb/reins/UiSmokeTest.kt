@@ -69,14 +69,13 @@ class UiSmokeTest {
                 devices = listOf(device),
                 localAgents = null,
                 onRefresh = {},
-                onAddDevice = {},
-                onSelectDevice = {},
+                onHarnessSettings = {},
             )
         }
         // Desktop: the machines panel is the whole screen, no tab to click.
-        // The device's patp row and its harness badge are both shown.
+        // The device's name and how it is are both shown.
         onNodeWithText("~tyr").assertIsDisplayed()
-        onNodeWithText("harness up").assertIsDisplayed()
+        onNodeWithText("Running, no health report yet").assertIsDisplayed()
     }
 
     // The Sessions list is phone-only inside DevicesScreen (the desktop workspace

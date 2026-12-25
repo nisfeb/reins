@@ -6,6 +6,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -325,11 +326,16 @@ class MoveDialogTest {
         mainClock.autoAdvance = false   // DevicesScreen polls forever
         setContent {
             io.nisfeb.reins.ui.DevicesScreen("~zod", listOf(io.nisfeb.reins.reins.Device("~nec", true, "up"), io.nisfeb.reins.reins.Device("~bud", true, "up")), null, {},
-                onAddDevice = {}, onSelectDevice = {}, 
+                onHarnessSettings = {},
                 moveAllOf = { ship -> if (ship == "~nec") ({ from = ship }) else null })
         }
+        onNodeWithContentDescription("More for ~bud").performClick()
+        mainClock.advanceTimeBy(500)
         onNodeWithTag("moveAll:~bud").assertDoesNotExist()
-        onNodeWithTag("moveAll:~zod").assertDoesNotExist()
+        onNodeWithTag("harnessSettings:~bud").performClick()
+        mainClock.advanceTimeBy(500)
+        onNodeWithContentDescription("More for ~nec").performClick()
+        mainClock.advanceTimeBy(500)
         onNodeWithTag("moveAll:~nec").performClick()
         mainClock.advanceTimeBy(200)
         assertEquals("~nec", from)

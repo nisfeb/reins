@@ -3,6 +3,8 @@ package io.nisfeb.reins
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import io.nisfeb.reins.ui.LocalRootPage
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toAwtImage
 import androidx.compose.ui.platform.testTag
@@ -17,8 +19,13 @@ import io.nisfeb.reins.reins.Assignee
 import io.nisfeb.reins.reins.Cadence
 import io.nisfeb.reins.reins.Device
 import io.nisfeb.reins.reins.Dispatch
-import io.nisfeb.reins.reins.FleetGroup
-import io.nisfeb.reins.reins.FleetRow
+import io.nisfeb.reins.reins.FleetPlan
+import io.nisfeb.reins.reins.Health
+import io.nisfeb.reins.reins.MachinePlan
+import io.nisfeb.reins.reins.MachineState
+import io.nisfeb.reins.reins.Sample
+import io.nisfeb.reins.ui.FleetUi
+import io.nisfeb.reins.ui.UpdateOffer
 import io.nisfeb.reins.reins.HarnessVersion
 import io.nisfeb.reins.reins.MachineRank
 import io.nisfeb.reins.reins.ProjectChoice
@@ -32,7 +39,6 @@ import io.nisfeb.reins.reins.TaskHost
 import io.nisfeb.reins.reins.TurnState
 import io.nisfeb.reins.ui.AboutScreen
 import io.nisfeb.reins.ui.AccountsScreen
-import io.nisfeb.reins.ui.AgentsScreen
 import io.nisfeb.reins.ui.NewProjectScreen
 import io.nisfeb.reins.ui.ReportsScreen
 import io.nisfeb.reins.ui.TextSizeSettings
@@ -44,7 +50,6 @@ import io.nisfeb.reins.reins.AccountState
 import io.nisfeb.reins.reins.ErrorReport
 import io.nisfeb.reins.reins.ScaffoldHost
 import io.nisfeb.reins.reins.UsageWindow
-import io.nisfeb.reins.ui.FleetScreen
 import io.nisfeb.reins.ui.KeymapSettingsScreen
 import io.nisfeb.reins.ui.Keymap
 import io.nisfeb.reins.ui.NewSessionScreen
@@ -138,13 +143,27 @@ class ScreenShots {
     )
 
     @Test
-    fun settingsMachines() {
+    fun machines() {
         assumeTrue(out != null)
-        shot("settings-machines") {
-            MachinesPage(false, {}, {}) {
-                DevicesScreen("~zod", devices, listOf(AgentDesc("claude-code", "cli", "Claude Code", "{}")),
-                    {}, {}, {})
-            }
+        val at = System.currentTimeMillis() / 1000
+        fun health(disk: Long) = Health(disk, 120, 18_000, 32_000, 2_400, 500_000, "active", at)
+        val old = HarnessVersion("0.2.75", "3142e75", 17)
+        val list = listOf(
+            Device("~fus", true, "up", health = health(8_000), harnessVersion = old, protocol = 17),
+            Device("~dux", false, "down", state = MachineState.Paused),
+        )
+        fun plan(ship: String, behind: Boolean) = MachinePlan(ship, true, "3142e75", if (behind) "0.2.75" else "0.2.76", 17, 0, true, false,
+            if (behind) "Behind release: running 0.2.75, newest 0.2.76" else null)
+        val history = (0L until 48).map { Sample(at - (48 - it) * 1800, 20_000 - it * 250, 18_000, 20 + it) }
+        for ((name, w, h) in listOf(Triple("machines", 1440, 900), Triple("machines-phone", 360, 880))) shot(name, w, h) {
+            CompositionLocalProvider(LocalRootPage provides true) { MachinesPage(false, {}, {}) {
+                DevicesScreen("~zod", list, null, {}, {},
+                    fleet = FleetUi(FleetPlan(listOf(plan("~zod", false), plan("~fus", true)), ""), emptyList(), false) {},
+                    updateOf = { if (it == "~fus") UpdateOffer(0, null) {} else null },
+                    sessionsOn = { mapOf("~zod" to 5, "~fus" to 2)[it] ?: 0 }, history = mapOf("~fus" to history),
+                    harnessNotesOf = { if (it == "~fus") listOf("Behind release: running 0.2.75, newest 0.2.76") else emptyList() },
+                    selfHealth = health(212_000), selfHarness = old.copy(version = "0.2.76"))
+            } }
         }
     }
 
@@ -160,20 +179,6 @@ class ScreenShots {
                     Schedule("s2", "Nightly dependency check", false, t, Cadence.Daily(2, 30), -240, now + 7200, null),
                 ), dispatch, {}, { _, _ -> }, {}, {}, {}, now)
             }
-        }
-    }
-
-    @Test
-    fun fleet() {
-        assumeTrue(out != null)
-        fun row(k: String, host: String, title: String, working: Boolean, attn: String? = null) =
-            FleetRow(sid(k), host, title, "personal/reins", "work", "opus", 120, "running", working, 0, needsAttention = attn)
-        shot("fleet") {
-            FleetScreen(listOf(
-                FleetGroup("~fus", listOf(row("a", "~fus", "Pause media while reins listens", false, "permission: Bash"),
-                    row("b", "~fus", "Weekly orrery digest", true))),
-                FleetGroup("~dux", listOf(row("c", "~dux", "Split grub files", false))),
-            ), { _, _ -> }, { _, _ -> }, {})
         }
     }
 
@@ -217,16 +222,16 @@ class ScreenShots {
     }
 
     @Test
-    fun settingsAccounts() {
+    fun accounts() {
         assumeTrue(out != null)
-        shot("settings-accounts") {
+        for ((name, w, h) in listOf(Triple("accounts", 1440, 900), Triple("accounts-phone", 412, 880))) shot(name, w, h) {
             MachinesPage(true, {}, {}) {
                 AccountsScreen(listOf(
                     AccountEntry("work@example.com", listOf(UsageWindow("five_hour", 42, now + 3600, "allowed"),
                         UsageWindow("seven_day", 81, now + 86400 * 3, "allowed")), AccountState.OK,
                         listOf(AccountMachine("~fus", false, "work"), AccountMachine("~dux", true, "work")), now - 300),
-                    AccountEntry("personal", emptyList(), AccountState.OK, listOf(AccountMachine("~fus", false, "personal"))),
-                ), now, embedded = true, onBack = {})
+                    AccountEntry("personal", listOf(UsageWindow("five_hour", 94, now + 1800, "allowed-warning")), AccountState.OK, listOf(AccountMachine("~fus", false, "personal"))),
+                ), now)
             }
         }
     }
@@ -235,15 +240,6 @@ class ScreenShots {
     fun settingsText() {
         assumeTrue(out != null)
         shot("settings-text") { settings(SettingsSection.Text) { TextSizeSettings(TextSizes(MemoryPrefs())) } }
-    }
-
-    @Test
-    fun agents() {
-        assumeTrue(out != null)
-        shot("agents") {
-            AgentsScreen("~fus", listOf(AgentDesc("claude-code", "cli", "Claude Code", "{}"), AgentDesc("shell", "cli", "Shell", "{}")),
-                {}, { _, _ -> }, {}, onUpdateHarness = {}, onOpenSettings = {}, notes = listOf("A restart is pending."))
-        }
     }
 
     @Test

@@ -2,6 +2,7 @@ package io.nisfeb.reins
 
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
@@ -67,10 +68,11 @@ class CostCapsTest {
     fun aDeviceCardShowsItsSpend() = runComposeUiTest {
         mainClock.autoAdvance = false   // DevicesScreen polls forever
         setContent {
-            DevicesScreen("~zod", listOf(Device("~nec", true, "up")), null, {}, onAddDevice = {},
-                onSelectDevice = {}, 
+            DevicesScreen("~zod", listOf(Device("~nec", true, "up")), null, {}, onHarnessSettings = {},
                 capsOf = { if (it == "~nec") "$1.23 of $5.00 today" else null })
         }
+        onNodeWithTag("details:~nec").performClick()
+        mainClock.advanceTimeBy(500)
         onNodeWithText("$1.23 of $5.00 today").assertExists()   // desktop: machines panel is the whole screen
     }
 }

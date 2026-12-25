@@ -5,6 +5,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -222,12 +223,16 @@ class ReclaimTest {
         var opened: String? = null
         mainClock.autoAdvance = false   // DevicesScreen polls forever
         setContent {
-            DevicesScreen("~zod", listOf(Device("~nec", true, "up"), Device("~bud", true, "up")), null, {}, onAddDevice = {},
-                onSelectDevice = {}, 
+            DevicesScreen("~zod", listOf(Device("~nec", true, "up"), Device("~bud", true, "up")), null, {}, onHarnessSettings = {},
                 freeSpaceOf = { ship -> if (ship == "~nec") ({ opened = ship }) else null })
         }
+        fun menu(ship: String) { onNodeWithContentDescription("More for $ship").performClick(); mainClock.advanceTimeBy(500) }
+        menu("~bud")
+        onNodeWithTag("harnessSettings:~bud").assertExists()
         onNodeWithTag("freeSpace:~bud").assertDoesNotExist()
-        onNodeWithTag("freeSpace:~zod").assertDoesNotExist()
+        onNodeWithTag("harnessSettings:~bud").performClick()
+        mainClock.advanceTimeBy(500)
+        menu("~nec")
         onNodeWithTag("freeSpace:~nec").performClick()
         mainClock.advanceTimeBy(200)
         assertEquals("~nec", opened)

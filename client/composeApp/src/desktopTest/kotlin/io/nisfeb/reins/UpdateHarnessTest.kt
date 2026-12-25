@@ -4,6 +4,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
 import io.nisfeb.reins.reins.Device
@@ -13,7 +16,9 @@ import io.nisfeb.reins.reins.SessionFeed
 import io.nisfeb.reins.reins.SessionUpdate
 import io.nisfeb.reins.reins.Sid
 import io.nisfeb.reins.reins.adminUpdateHarness
-import io.nisfeb.reins.ui.AgentsScreen
+import io.nisfeb.reins.ui.DevicesScreen
+import io.nisfeb.reins.ui.UpdateOffer
+import io.nisfeb.reins.reins.UpdateMode
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -66,31 +71,57 @@ class UpdateHarnessTest {
         store.dispose()
     }
 
-    @Test
-    fun updateAsksToConfirmAndForcesOnlyWithRunningSessions() = runComposeUiTest {
-        var asked: io.nisfeb.reins.reins.UpdateMode? = null
-        var running by androidx.compose.runtime.mutableStateOf(0)
-        setContent {
-            AgentsScreen("~nec", emptyList(), {}, { _, _ -> }, {},
-                onUpdateHarness = { asked = it }, runningOnDevice = running)
-        }
-        onNodeWithText("Update harness").performClick()
-        onNodeWithText("Update", substring = false).performClick()
-        assertEquals(io.nisfeb.reins.reins.UpdateMode.Plain, asked)
-        asked = null
-        running = 2
-        onNodeWithText("Update harness").performClick()
-        onNodeWithText("2 sessions are working", substring = true).assertExists()
-        onNodeWithText("Cancel").performClick()
-        assertNull(asked)
-        onNodeWithText("Update harness").performClick()
-        onNodeWithText("Force").performClick()
-        assertEquals(io.nisfeb.reins.reins.UpdateMode.Force, asked)
+    private fun androidx.compose.ui.test.ComposeUiTest.machine(offer: () -> UpdateOffer?) {
+        mainClock.autoAdvance = false   // DevicesScreen polls forever
+        setContent { DevicesScreen("~zod", listOf(Device("~nec", true, "up")), null, {}, {}, updateOf = { if (it == "~nec") offer() else null }) }
+    }
+
+    private fun androidx.compose.ui.test.ComposeUiTest.press(tag: String) { onNodeWithTag(tag).performClick(); mainClock.advanceTimeBy(500) }
+
+    private fun androidx.compose.ui.test.ComposeUiTest.menu() {
+        onNodeWithContentDescription("More for ~nec").performClick()
+        mainClock.advanceTimeBy(500)
     }
 
     @Test
-    fun noUpdateButtonWithoutSupport() = runComposeUiTest {
-        setContent { AgentsScreen("~nec", emptyList(), {}, { _, _ -> }, {}) }
-        onNodeWithText("Update harness").assertDoesNotExist()
+    fun updateAsksToConfirmAndForcesOnlyWithRunningSessions() = runComposeUiTest {
+        var asked: UpdateMode? = null
+        var running by androidx.compose.runtime.mutableStateOf(0)
+        machine { UpdateOffer(running, null) { asked = it } }
+        menu(); press("updateHarness:~nec")
+        onNodeWithTag("forceUpdate").assertDoesNotExist()
+        press("confirmUpdate")
+        assertEquals(UpdateMode.Plain, asked)
+        asked = null
+        running = 2
+        mainClock.advanceTimeBy(500)
+        menu(); press("updateHarness:~nec")
+        onNodeWithText("2 sessions are working", substring = true).assertExists()
+        onNodeWithText("Cancel").performClick()
+        mainClock.advanceTimeBy(500)
+        assertNull(asked)
+        // with sessions at work, when idle is the default and Force the second
+        menu(); press("updateHarness:~nec")
+        press("confirmUpdate")
+        assertEquals(UpdateMode.WhenIdle, asked)
+        menu(); press("updateHarness:~nec")
+        press("forceUpdate")
+        assertEquals(UpdateMode.Force, asked)
+    }
+
+    @Test
+    fun onlyAnOwnerForces() = runComposeUiTest {
+        machine { UpdateOffer(1, "only an owner may") {} }
+        menu(); press("updateHarness:~nec")
+        onNodeWithTag("forceUpdate").assertIsNotEnabled()
+        onNodeWithText("Force: only an owner may", substring = true).assertExists()
+    }
+
+    @Test
+    fun noUpdateWithoutSupport() = runComposeUiTest {
+        machine { null }
+        menu()
+        onNodeWithTag("harnessSettings:~nec").assertExists()
+        onNodeWithTag("updateHarness:~nec").assertDoesNotExist()
     }
 }
