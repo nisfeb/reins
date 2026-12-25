@@ -47,3 +47,28 @@ fun rowTime(
 /** The day [nowMs] (unix ms) falls on in [zone]. */
 fun dayOf(nowMs: Long, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): java.time.LocalDate =
     java.time.Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
+
+private fun daysAhead(now: Long, t: Long, zone: java.time.ZoneId): Long {
+    fun day(u: Long) = java.time.Instant.ofEpochSecond(u).atZone(zone).toLocalDate()
+    return java.time.temporal.ChronoUnit.DAYS.between(day(now), day(t))
+}
+private fun local(t: Long, zone: java.time.ZoneId, pattern: String) =
+    java.time.Instant.ofEpochSecond(t).atZone(zone).format(java.time.format.DateTimeFormatter.ofPattern(pattern))
+
+/** The day of [t] in a sentence: "today", "yesterday", "Monday" within the week, then "3 weeks ago" or "17 Oct". */
+fun dayWord(now: Long, t: Long, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): String =
+    when (val d = daysAhead(now, t, zone)) {
+        0L -> "today"
+        1L -> "tomorrow"
+        -1L -> "yesterday"
+        in -6..6 -> local(t, zone, "EEEE")
+        in -60..-14 -> "${-d / 7} weeks ago"
+        in -13..-7 -> "last week"
+        else -> local(t, zone, "d MMM")
+    }
+
+/** [t] by its day and clock: "Today, 07:00", "Monday, 09:00", "17 Oct, 09:00". */
+fun dayTime(now: Long, t: Long, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): String {
+    val day = if (daysAhead(now, t, zone) in -6..6) dayWord(now, t, zone).replaceFirstChar { it.uppercase() } else local(t, zone, "d MMM")
+    return "$day, ${local(t, zone, "HH:mm")}"
+}

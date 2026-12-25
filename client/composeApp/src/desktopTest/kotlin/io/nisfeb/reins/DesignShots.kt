@@ -5,70 +5,72 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.toAwtImage
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.unit.dp
+import io.nisfeb.reins.reins.AccountEntry
+import io.nisfeb.reins.reins.AccountState
+import io.nisfeb.reins.reins.AgentDesc
+import io.nisfeb.reins.reins.Assignee
+import io.nisfeb.reins.reins.Cadence
+import io.nisfeb.reins.reins.Dispatch
+import io.nisfeb.reins.reins.OutputContent
 import io.nisfeb.reins.reins.QueuedMsg
+import io.nisfeb.reins.reins.RunOutcome
+import io.nisfeb.reins.reins.Schedule
+import io.nisfeb.reins.reins.ScheduleRun
+import io.nisfeb.reins.reins.ScheduleTarget
+import io.nisfeb.reins.reins.SessionEvent
 import io.nisfeb.reins.reins.SessionSummary
-import io.nisfeb.reins.ui.DetailRow
+import io.nisfeb.reins.reins.SessionUiState
 import io.nisfeb.reins.reins.Sid
-import io.nisfeb.reins.reins.TurnState
+import io.nisfeb.reins.reins.StatusTone
 import io.nisfeb.reins.reins.Task
 import io.nisfeb.reins.reins.TaskHost
 import io.nisfeb.reins.reins.TaskMeta
 import io.nisfeb.reins.reins.TaskResult
-import io.nisfeb.reins.reins.Assignee
-import io.nisfeb.reins.reins.AgentDesc
-import io.nisfeb.reins.ui.TasksScreen
-import io.nisfeb.reins.reins.SessionEvent
-import io.nisfeb.reins.reins.OutputContent
-import io.nisfeb.reins.reins.SessionUiState
-import io.nisfeb.reins.reins.AccountEntry
-import io.nisfeb.reins.reins.AccountState
+import io.nisfeb.reins.reins.TurnState
 import io.nisfeb.reins.reins.UsageWindow
+import io.nisfeb.reins.reins.localOffsetMinutes
 import io.nisfeb.reins.reins.rowStatus
 import io.nisfeb.reins.ui.AskActions
 import io.nisfeb.reins.ui.AskReply
-import io.nisfeb.reins.ui.RowAsk
-import io.nisfeb.reins.ui.SessionsOverview
-import io.nisfeb.reins.ui.SessionScreen
-import io.nisfeb.reins.ui.SessionsList
+import io.nisfeb.reins.ui.BottomBar
 import io.nisfeb.reins.ui.DesktopShell
+import io.nisfeb.reins.ui.DetailRow
+import io.nisfeb.reins.ui.Keymap
+import io.nisfeb.reins.ui.LocalRootPage
 import io.nisfeb.reins.ui.NavBadges
 import io.nisfeb.reins.ui.NavDest
 import io.nisfeb.reins.ui.Pip
 import io.nisfeb.reins.ui.PipLevel
-import io.nisfeb.reins.ui.BottomBar
-import io.nisfeb.reins.ui.SessionsPage
-import io.nisfeb.reins.ui.SIDE_PANE_WIDTH_DEFAULT
-import io.nisfeb.reins.ui.Keymap
 import io.nisfeb.reins.ui.QuickPicker
+import io.nisfeb.reins.ui.RowAsk
+import io.nisfeb.reins.ui.SIDE_PANE_WIDTH_DEFAULT
+import io.nisfeb.reins.ui.SchedulesScreen
+import io.nisfeb.reins.ui.SessionScreen
+import io.nisfeb.reins.ui.SessionsList
+import io.nisfeb.reins.ui.SessionsOverview
+import io.nisfeb.reins.ui.SessionsPage
+import io.nisfeb.reins.ui.SplitDir
+import io.nisfeb.reins.ui.TasksScreen
 import io.nisfeb.reins.ui.Toast
 import io.nisfeb.reins.ui.ToastHost
-import io.nisfeb.reins.reins.StatusTone
-import androidx.compose.ui.Alignment
+import io.nisfeb.reins.ui.WorkspaceState
 import io.nisfeb.reins.ui.commandPicks
 import io.nisfeb.reins.ui.sessionPicks
-import io.nisfeb.reins.ui.SplitDir
-import io.nisfeb.reins.ui.WorkspaceState
-import io.nisfeb.reins.ui.theme.ReinsTheme
+import java.io.File
 import org.junit.Assume.assumeTrue
 import org.junit.Test
-import java.io.File
-import javax.imageio.ImageIO
 
 /**
  * Headless screenshots of the shell for design work, not assertions. Runs only
@@ -315,6 +317,35 @@ class DesignShots {
             clock = { now }, preview = { when (it) { sid("t7") -> "Tests pass. +120 -14, ready to look at"; sid("t8") -> "The page is up. Have a look."; else -> null } },
             onAddCard = { _, _, _, _, _, _, _ -> }, onOpenChanges = { _, _ -> }, onOpenSession = { _, _ -> },
         )
+    }
+
+    @Composable
+    private fun Schedules() = CompositionLocalProvider(LocalRootPage provides true) {
+        val now = 1_792_000_000L
+        val day = 86_400L
+        fun run(at: Long, o: RunOutcome, text: String = "") = ScheduleRun(at, sid("r$at"), o, text)
+        fun at(host: String, prompt: String) = ScheduleTarget(host, "claude-code", "/w/p", """{"project":"inkwell"}""", prompt)
+        val tz = localOffsetMinutes()
+        SchedulesScreen(listOf(
+            Schedule("s1", "Morning digest", true, at("~zod", "Summarise what changed since yesterday in one paragraph."), Cadence.Daily(7, 0), tz, now + day, null,
+                quiet = true, runs = listOf(run(now - 3600, RunOutcome.Quiet, "[SILENT]"), run(now - day, RunOutcome.Reported, "Two pull requests merged."), run(now - 2 * day, RunOutcome.Failed, "no network"))),
+            Schedule("s2", "Dependency check", true, at("~nec", "Check"), Cadence.Weekly(1, 9, 0), tz, now + 4 * day, null,
+                runs = listOf(run(now - 3 * day, RunOutcome.Failed, "no network")), streak = 1),
+            Schedule("s3", "Broken links", false, at("~zod", "Check"), Cadence.Hook, tz, 0, null, runs = listOf(run(now - 21 * day, RunOutcome.Reported)), hook = "0vab"),
+        ), Dispatch(emptyList(), emptyList(), emptyList()), {}, { _, _ -> }, {}, {}, {}, now, onOpenRun = { _, _ -> }, hookBase = "https://s.example")
+    }
+
+    @Test
+    fun schedules() {
+        assumeTrue(out != null)
+        takeShots("schedules-page", 1440, 900, { onNodeWithText("Morning digest").performClick() }) { shellContent(NavDest.Schedules) { Schedules() } }
+        takeShots("schedules-menu", 1440, 900, { onNodeWithContentDescription("Options for Broken links").performClick() }) { shellContent(NavDest.Schedules) { Schedules() } }
+        takeShots("phone-schedules", 412, 880, { onNodeWithText("Morning digest").performClick() }) {
+            Column {
+                Box(Modifier.weight(1f)) { Schedules() }
+                BottomBar(NavDest.Schedules, {}, NavBadges(needsYou = 2, update = true))
+            }
+        }
     }
 
     @Test

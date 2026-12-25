@@ -80,7 +80,7 @@ class EventsAndSecretsTest {
         assertEquals("hook", cadenceJson(Cadence.Hook)["kind"]!!.jsonPrimitive.content)
         assertEquals("When mail arrives in Fastmail", cadenceLabel(Cadence.Mail("0v1a")) { if (it == "0v1a") "Fastmail" else null })
         assertEquals("When mail arrives in a removed connection", cadenceLabel(Cadence.Mail("0v1a")))
-        assertEquals("When its webhook is called", cadenceLabel(Cadence.Hook))
+        assertEquals("When its web address is called", cadenceLabel(Cadence.Hook))
         assertEquals("https://s.example/apps/reins/hook/0vab", hookUrl("https://s.example/", "0vab"))
         assertNull(hookUrl(null, "0vab"))
         assertNull(hookUrl("https://s.example", null))
@@ -190,10 +190,10 @@ class EventsAndSecretsTest {
     fun aMailScheduleThroughTheForm() = runDesktopComposeUiTest(width = 1000, height = 1000) {
         var saved: ScheduleDraft? = null
         setContent {
-            SchedulesScreen(emptyList(), dispatch, { saved = it }, { _, _ -> }, {}, {}, {}, now = 0, embedded = true,
+            SchedulesScreen(emptyList(), dispatch, { saved = it }, { _, _ -> }, {}, {}, {}, now = 0,
                 connections = listOf(token, fastmail))
         }
-        onNodeWithText("Add schedule").performClick()
+        onNodeWithText("New schedule").performClick()
         onNodeWithContentDescription("Project").performClick()
         onNodeWithText("personal/feeds").performClick()
         onNodeWithText("Prompt").performTextInput("triage it")
@@ -212,12 +212,14 @@ class EventsAndSecretsTest {
         """.trimIndent()))
         var rotated = 0
         setContent {
-            SchedulesScreen(s, dispatch, {}, { _, _ -> }, {}, {}, {}, now = 0, embedded = true,
+            SchedulesScreen(s, dispatch, {}, { _, _ -> }, {}, {}, {}, now = 0,
                 hookBase = "https://s.example", onRotateHook = { rotated++ })
         }
+        onNodeWithText("When its web address is called", substring = true).performClick()
         onNodeWithText("https://s.example/apps/reins/hook/0vab").assertIsDisplayed()
-        onNodeWithText("Runs when its webhook is called").assertIsDisplayed()
-        onNodeWithText("New URL").performClick()
+        onNodeWithText("Anyone with the address can run it.", substring = true).assertIsDisplayed()
+        onNodeWithContentDescription("Options for", substring = true).performClick()
+        onNodeWithText("New web address…").performClick()
         assertEquals(0, rotated)                  // asks first
         onNodeWithText("Make a new one").performClick()
         assertEquals(1, rotated)

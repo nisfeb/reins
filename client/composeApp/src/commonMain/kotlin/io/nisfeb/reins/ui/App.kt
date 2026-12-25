@@ -1194,7 +1194,7 @@ private fun LoggedIn(
         )
     }
     @Composable
-    fun SchedulesContent(embedded: Boolean) {
+    fun SchedulesContent() {
         val schedules by store.schedules.collectAsState()
         val connections by store.connections.collectAsState()
         // the form's pickers: projects, their machines, accounts (as New session's)
@@ -1208,7 +1208,6 @@ private fun LoggedIn(
             onRemove = { s -> store.scheduleDo(io.nisfeb.reins.reins.scheduleRemove(s.id), "deleting the schedule") },
             onBack = { pop() },
             now = System.currentTimeMillis() / 1000,
-            embedded = embedded,
             onQuiet = { s, on -> store.scheduleDo(io.nisfeb.reins.reins.scheduleQuiet(s.id, on), if (on) "making the schedule quiet" else "making the schedule report every run") },
             onOpenRun = { s, r ->
                 store.openExisting(r.sid)
@@ -1216,7 +1215,7 @@ private fun LoggedIn(
             },
             connections = connections.orEmpty(),
             hookBase = session.baseUrl?.toString(),
-            onRotateHook = { s -> store.scheduleDo(io.nisfeb.reins.reins.scheduleRotateHook(s.id), "making a new webhook URL") },
+            onRotateHook = { s -> store.scheduleDo(io.nisfeb.reins.reins.scheduleRotateHook(s.id), "making a new web address") },
         )
     }
     @Composable
@@ -1404,7 +1403,7 @@ private fun LoggedIn(
             },
             onBack = { pop() },
         )
-        is Screen.Schedules -> SchedulesContent(embedded = false)
+        is Screen.Schedules -> SchedulesContent()
         is Screen.Tasks -> {
             val sheets by store.sheets.collectAsState()
             // The agent picker needs each device's inventory; pull them on entry.

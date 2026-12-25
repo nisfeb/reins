@@ -1,12 +1,16 @@
 package io.nisfeb.reins.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -14,20 +18,18 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScaffoldDefaults
-import androidx.compose.foundation.layout.only
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.clickable
-import androidx.compose.ui.draw.clip
 import io.nisfeb.reins.reins.StatusTone
 import io.nisfeb.reins.ui.theme.Radii
 import io.nisfeb.reins.ui.theme.selectedLook
@@ -38,6 +40,15 @@ fun PageTitle(text: String) = Text(
     text, maxLines = 1, fontWeight = FontWeight.Bold,
     style = if (isDesktopWorkspace) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
 )
+
+/** A page's main action in its header: a filled button, or the plus alone on a phone. */
+@Composable
+fun NewButton(label: String, onClick: () -> Unit) {
+    if (isDesktopWorkspace) Button(onClick, Modifier.padding(start = 4.dp, end = 8.dp).height(34.dp), contentPadding = PaddingValues(horizontal = 14.dp)) {
+        androidx.compose.material3.Icon(PlusGlyph, null, Modifier.padding(end = 6.dp).size(16.dp))
+        Text(label)
+    } else BarIcon(PlusGlyph, label, onClick)
+}
 
 /** A note across a page's top: a shared image waiting, a refused action. */
 @Composable

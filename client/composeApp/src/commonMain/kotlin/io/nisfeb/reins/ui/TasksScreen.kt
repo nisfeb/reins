@@ -377,11 +377,7 @@ fun TasksScreen(
                         source = sourcePick.takeIf { shownSheets.isNotEmpty() || tasks.values.any { it.meta?.source == TaskSource.Sheet } },
                         onOpen = { window = it }, onShowArchived = { showArchived = !showArchived }, onSource = { sourcePickName = it.name },
                     )
-                    if (isDesktopWorkspace) Button({ window = BoardWindow.NewTask() }, Modifier.padding(start = 4.dp, end = 8.dp).height(34.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp)) {
-                        Icon(PlusGlyph, null, Modifier.padding(end = 6.dp).size(16.dp))
-                        Text("New task")
-                    } else BarIcon(PlusGlyph, "New task") { window = BoardWindow.NewTask() }
+                    NewButton("New task") { window = BoardWindow.NewTask() }
                 },
             )
         },
@@ -447,7 +443,7 @@ private fun ProjectPick(projects: List<String>, chosen: String?, onPick: (String
 
 /** A menu row that is one of a set, ticked when it is the one. */
 @Composable
-private fun PickRow(label: String, on: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) = DropdownMenuItem(
+internal fun PickRow(label: String, on: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) = DropdownMenuItem(
     text = { OneLine(label) }, onClick = onClick, modifier = modifier.semantics { selected = on },
     trailingIcon = if (on) ({ Icon(CheckGlyph, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary) }) else null,
 )

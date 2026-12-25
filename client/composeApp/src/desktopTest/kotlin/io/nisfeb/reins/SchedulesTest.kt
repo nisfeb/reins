@@ -3,6 +3,7 @@ package io.nisfeb.reins
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -14,31 +15,32 @@ import io.nisfeb.reins.reins.Cadence
 import io.nisfeb.reins.reins.Dispatch
 import io.nisfeb.reins.reins.MachineRank
 import io.nisfeb.reins.reins.ProjectChoice
-import io.nisfeb.reins.reins.Schedule
+import io.nisfeb.reins.reins.RunOutcome
 import io.nisfeb.reins.reins.ScheduleDraft
 import io.nisfeb.reins.reins.ScheduleLast
-import io.nisfeb.reins.reins.RunOutcome
 import io.nisfeb.reins.reins.ScheduleRun
-import io.nisfeb.reins.reins.ScheduleTarget
-import io.nisfeb.reins.reins.scheduleQuiet
 import io.nisfeb.reins.reins.Sid
 import io.nisfeb.reins.reins.cadenceJson
 import io.nisfeb.reins.reins.cadenceLabel
 import io.nisfeb.reins.reins.cadenceOk
 import io.nisfeb.reins.reins.draftOf
+import io.nisfeb.reins.reins.localOffsetMinutes
 import io.nisfeb.reins.reins.offsetLabel
 import io.nisfeb.reins.reins.parseSchedules
+import io.nisfeb.reins.reins.scheduleQuiet
 import io.nisfeb.reins.reins.scheduleToggle
 import io.nisfeb.reins.ui.SchedulesScreen
-import io.nisfeb.reins.ui.relativeAhead
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import org.junit.Test
+import io.nisfeb.reins.ui.dayTime
+import io.nisfeb.reins.ui.dayWord
+import io.nisfeb.reins.ui.lastWords
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.Test
 
 /** Scheduled runs on the client: the wire, the labels, the form's state, and the screen. */
 @OptIn(ExperimentalTestApi::class)
@@ -66,22 +68,19 @@ class SchedulesTest {
     fun aWeeklyRowWithADayOffTheWeekIsDropped() {
         val bad = wire.replace("\"day\":1", "\"day\":9")
         assertEquals(0, parseSchedules(Json.parseToJsonElement(bad)).size)
-        assertEquals("Day 9 at 09:30", cadenceLabel(Cadence.Weekly(9, 9, 30)))
+        assertEquals("Every day 9 at 09:30", cadenceLabel(Cadence.Weekly(9, 9, 30)))
     }
 
     @Test
     fun labels() {
-        assertEquals("Daily at 09:05", cadenceLabel(Cadence.Daily(9, 5)))
+        assertEquals("Every day at 09:05", cadenceLabel(Cadence.Daily(9, 5)))
         assertEquals("Every hour at :30", cadenceLabel(Cadence.Hourly(30)))
         assertEquals("Every 6 hours", cadenceLabel(Cadence.Every(6)))
         assertEquals("Every hour", cadenceLabel(Cadence.Every(1)))
-        assertEquals("Mondays at 09:30", cadenceLabel(Cadence.Weekly(1, 9, 30)))
+        assertEquals("Every Monday at 09:30", cadenceLabel(Cadence.Weekly(1, 9, 30)))
         assertEquals("UTC-4", offsetLabel(-240))
         assertEquals("UTC+5:30", offsetLabel(330))
         assertEquals("UTC", offsetLabel(0))
-        assertEquals("in 3h", relativeAhead(0, 3 * 3600 + 5))
-        assertEquals("in 2d", relativeAhead(0, 2 * 86_400 + 1))
-        assertEquals("now", relativeAhead(10, 5))
     }
 
     @Test
@@ -133,7 +132,7 @@ class SchedulesTest {
 
     @Test
     fun aDeskWithoutSchedulesSaysToUpdate() = runDesktopComposeUiTest(width = 900, height = 700) {
-        setContent { SchedulesScreen(null, dispatch, {}, { _, _ -> }, {}, {}, {}, now = 0, embedded = true) }
+        setContent { SchedulesScreen(null, dispatch, {}, { _, _ -> }, {}, {}, {}, now = 0) }
         onNodeWithText("Update it", substring = true).assertIsDisplayed()
     }
 
@@ -141,11 +140,12 @@ class SchedulesTest {
     fun theListShowsEachAndTheirControlsWork() = runDesktopComposeUiTest(width = 900, height = 700) {
         val s = parseSchedules(Json.parseToJsonElement(wire)).single()
         val toggled = mutableListOf<Boolean>(); var ran = 0
-        setContent { SchedulesScreen(listOf(s), dispatch, {}, { _, on -> toggled += on }, { ran++ }, {}, {}, now = s.next - 7200, embedded = true) }
-        onNodeWithText("Mondays at 09:30 (UTC-4)").assertIsDisplayed()
-        onNodeWithText("in 2h", substring = true).assertIsDisplayed()
-        onNodeWithText("Last:", substring = true).assertIsDisplayed()
+        setContent { SchedulesScreen(listOf(s), dispatch, {}, { _, on -> toggled += on }, { ran++ }, {}, {}, now = s.next - 7200) }
+        val zone = if (localOffsetMinutes() == -240) "" else " (UTC-4)"
+        onNodeWithText("Every Monday at 09:30$zone on ~nec").assertIsDisplayed()
+        onNodeWithText("Next: ${dayTime(s.next - 7200, s.next)}. ${lastWords(s, s.next - 7200).first}").assertIsDisplayed()
         onNodeWithContentDescription("Turn off feeds").performClick()
+        onNodeWithContentDescription("Options for feeds").performClick()
         onNodeWithText("Run now").performClick()
         assertEquals(listOf(false), toggled)
         assertEquals(1, ran)
@@ -154,9 +154,9 @@ class SchedulesTest {
     @Test
     fun addingOneThroughTheForm() = runDesktopComposeUiTest(width = 900, height = 900) {
         var saved: ScheduleDraft? = null
-        setContent { SchedulesScreen(emptyList(), dispatch, { saved = it }, { _, _ -> }, {}, {}, {}, now = 0, embedded = true) }
+        setContent { SchedulesScreen(emptyList(), dispatch, { saved = it }, { _, _ -> }, {}, {}, {}, now = 0) }
         onNodeWithText("No schedules yet.").assertIsDisplayed()
-        onNodeWithText("Add schedule").performClick()
+        onNodeWithText("New schedule").performClick()
         onNodeWithText("Save").assertIsNotEnabled()
         onNodeWithContentDescription("Project").performClick()
         onNodeWithText("personal/feeds").performClick()
@@ -172,8 +172,8 @@ class SchedulesTest {
     @Test
     fun aClearedNumberHoldsSaveUntilRefilled() = runDesktopComposeUiTest(width = 900, height = 1100) {
         var saved: ScheduleDraft? = null
-        setContent { SchedulesScreen(emptyList(), dispatch, { saved = it }, { _, _ -> }, {}, {}, {}, now = 0, embedded = true) }
-        onNodeWithText("Add schedule").performClick()
+        setContent { SchedulesScreen(emptyList(), dispatch, { saved = it }, { _, _ -> }, {}, {}, {}, now = 0) }
+        onNodeWithText("New schedule").performClick()
         onNodeWithContentDescription("Project").performClick()
         onNodeWithText("personal/feeds").performClick()
         onNodeWithText("Prompt").performTextInput("check the feeds")
@@ -189,8 +189,8 @@ class SchedulesTest {
     @Test
     fun theSameCadenceAgainKeepsABlankNumberHoldingSave() = runDesktopComposeUiTest(width = 900, height = 1100) {
         var saved: ScheduleDraft? = null
-        setContent { SchedulesScreen(emptyList(), dispatch, { saved = it }, { _, _ -> }, {}, {}, {}, now = 0, embedded = true) }
-        onNodeWithText("Add schedule").performClick()
+        setContent { SchedulesScreen(emptyList(), dispatch, { saved = it }, { _, _ -> }, {}, {}, {}, now = 0) }
+        onNodeWithText("New schedule").performClick()
         onNodeWithContentDescription("Project").performClick()
         onNodeWithText("personal/feeds").performClick()
         onNodeWithText("Prompt").performTextInput("check the feeds")
@@ -205,8 +205,9 @@ class SchedulesTest {
     fun anUnnamedScheduleIsCalledByItsProject() = runDesktopComposeUiTest(width = 900, height = 700) {
         val s = parseSchedules(Json.parseToJsonElement(wire)).single().copy(name = "")
         val project = draftOf(s).project
-        setContent { SchedulesScreen(listOf(s), dispatch, {}, { _, _ -> }, {}, {}, {}, now = s.next - 7200, embedded = true) }
-        onNodeWithText("Delete").performClick()
+        setContent { SchedulesScreen(listOf(s), dispatch, {}, { _, _ -> }, {}, {}, {}, now = s.next - 7200) }
+        onNodeWithContentDescription("Options for $project").performClick()
+        onNodeWithText("Delete…").performClick()
         onNodeWithText("Delete \"$project\"?").assertIsDisplayed()
     }
 
@@ -253,20 +254,46 @@ class SchedulesTest {
     }
 
     @Test
-    fun aCardShowsItsLastRunHistoryAndQuietSwitch() = runDesktopComposeUiTest(width = 900, height = 900) {
+    fun aRowOpensToItsPromptAndRunsAndItsMenuAsksForQuiet() = runDesktopComposeUiTest(width = 900, height = 900) {
         val s = parseSchedules(Json.parseToJsonElement(withRuns)).single()
         val quiet = mutableListOf<Boolean>(); val opened = mutableListOf<Sid>()
         setContent {
-            SchedulesScreen(listOf(s), dispatch, {}, { _, _ -> }, {}, {}, {}, now = s.next - 7200, embedded = true,
+            SchedulesScreen(listOf(s), dispatch, {}, { _, _ -> }, {}, {}, {}, now = s.next - 7200,
                 onQuiet = { _, on -> quiet += on }, onOpenRun = { _, r -> opened += r.sid })
         }
-        onNodeWithText("Reported").assertIsDisplayed()
-        onNodeWithText("failed 3 in a row").assertIsDisplayed()
+        onNodeWithText("check the feeds").assertDoesNotExist()
+        onNodeWithText("feeds").performClick()
+        onNodeWithText("check the feeds").assertIsDisplayed()
         onNodeWithText("Three new posts.").assertIsDisplayed()
-        onNodeWithContentDescription("Report every run of feeds").performClick()
+        onNodeWithText("Nothing to report").assertIsDisplayed()
+        onNodeWithText("[SILENT]", substring = true).assertDoesNotExist()
+        onNodeWithContentDescription("Options for feeds").performClick()
+        onNodeWithText("Tell me only if there is news").performClick()
         assertEquals(listOf(false), quiet)
-        onNodeWithText("History (2)").performClick()
-        onNodeWithText("Nothing to report", substring = true).performClick()
+        onAllNodesWithText("Open session")[1].performClick()
         assertEquals(listOf(Sid("~zod", "0v1")), opened)
+    }
+
+    @Test
+    fun aFailedRunSaysSoAndSoDoesARunOfThem() {
+        val s = parseSchedules(Json.parseToJsonElement(withRuns)).single()
+        val now = 1792000000L
+        val bad = s.copy(streak = 1, runs = listOf(ScheduleRun(now, Sid("~zod", "0v2"), RunOutcome.Failed, "no network\nstack")))
+        assertEquals("Failed today: no network" to true, lastWords(bad, now))
+        assertEquals("Failed 3 times in a row: no network" to true, lastWords(bad.copy(streak = 3), now))
+        assertEquals("Running now" to false, lastWords(bad.copy(running = true), now))
+        assertEquals("Ran today, nothing to report" to false, lastWords(s.copy(runs = listOf(ScheduleRun(now, Sid("~zod", "0v2"), RunOutcome.Quiet, "[SILENT]"))), now))
+        assertEquals("Has not run yet" to false, lastWords(s.copy(runs = emptyList(), last = null), now))
+    }
+
+    @Test
+    fun daysAreSaidAsPeopleSayThem() {
+        val utc = java.time.ZoneOffset.UTC
+        val now = java.time.Instant.parse("2026-10-14T12:00:00Z").epochSecond // a Wednesday
+        fun at(days: Int) = now + days * 86_400L
+        assertEquals(listOf("today", "tomorrow", "yesterday", "Monday", "last week", "3 weeks ago", "14 Nov"),
+            listOf(0, 1, -1, -2, -7, -21, 31).map { dayWord(now, at(it), utc) })
+        assertEquals("Tomorrow, 12:00", dayTime(now, at(1), utc))
+        assertEquals("23 Sep, 12:00", dayTime(now, at(-21), utc))
     }
 }

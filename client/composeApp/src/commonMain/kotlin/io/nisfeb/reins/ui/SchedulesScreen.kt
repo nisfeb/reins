@@ -1,6 +1,9 @@
 package io.nisfeb.reins.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -9,35 +12,42 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Card
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import io.nisfeb.reins.reins.Cadence
-import io.nisfeb.reins.reins.event
 import io.nisfeb.reins.reins.Dispatch
 import io.nisfeb.reins.reins.MODELS
 import io.nisfeb.reins.reins.PERMISSION_MODES
@@ -46,14 +56,18 @@ import io.nisfeb.reins.reins.Schedule
 import io.nisfeb.reins.reins.ScheduleDraft
 import io.nisfeb.reins.reins.ScheduleRun
 import io.nisfeb.reins.reins.StatusTone
-import io.nisfeb.reins.reins.runLabel
 import io.nisfeb.reins.reins.cadenceLabel
 import io.nisfeb.reins.reins.draftOf
-import io.nisfeb.reins.reins.localTime
+import io.nisfeb.reins.reins.event
+import io.nisfeb.reins.reins.hookUrl
+import io.nisfeb.reins.reins.localOffsetMinutes
 import io.nisfeb.reins.reins.modeLabel
 import io.nisfeb.reins.reins.modelLabel
 import io.nisfeb.reins.reins.offsetLabel
+import io.nisfeb.reins.reins.runLabel
 import io.nisfeb.reins.reins.shortShip
+import io.nisfeb.reins.ui.theme.toneColor
+import io.nisfeb.reins.ui.theme.toneFill
 
 /**
  * The Schedules screen (rail and home bar): our scheduled runs, each a saved prompt fired into a
@@ -71,9 +85,8 @@ fun SchedulesScreen(
     onRunNow: (Schedule) -> Unit,
     onRemove: (Schedule) -> Unit,
     onBack: () -> Unit,
-    /** Unix seconds now, for "in 3h" beside a next run. */
+    /** Unix seconds now, for "Today, 07:00". */
     now: Long,
-    embedded: Boolean = false,
     /** Ask for quiet runs, or not (protocol 18). */
     onQuiet: (Schedule, Boolean) -> Unit = { _, _ -> },
     /** Open the session a run left; null where there is none to open. */
@@ -87,38 +100,38 @@ fun SchedulesScreen(
 ) {
     var editing by remember { mutableStateOf<ScheduleDraft?>(null) }
     var removing by remember { mutableStateOf<Schedule?>(null) }
-    val labelOf = LocalAccountLabel.current
-    val body = @Composable { mod: Modifier ->
-        Column(mod.fillMaxSize()) {
-            when {
-                schedules == null -> Text(
-                    "This ship's desk has no schedules yet. Update it (protocol 13) to use them.",
-                    Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                else -> {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("Each run starts a fresh session on its machine.", Modifier.weight(1f),
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Button(onClick = { editing = ScheduleDraft() }, enabled = dispatch != null) { Text("Add schedule") }
-                    }
-                    if (schedules.isEmpty()) Text("No schedules yet.", Modifier.padding(16.dp))
-                    LazyColumn(Modifier.fillMaxSize()) {
-                        items(schedules, key = { it.id }) { s ->
-                            ScheduleCard(s, now, labelOf,
-                                onToggle = { onToggle(s, it) }, onRunNow = { onRunNow(s) },
-                                onEdit = { editing = draftOf(s) }, onRemove = { removing = s },
-                                onQuiet = { onQuiet(s, it) }, onOpenRun = onOpenRun?.let { f -> { r: ScheduleRun -> f(s, r) } },
-                                connName = { id -> connections.firstOrNull { it.id == id }?.name },
-                                hookUrl = io.nisfeb.reins.reins.hookUrl(hookBase, s.hook), onRotateHook = { onRotateHook(s) })
-                        }
+    // the one row showing its prompt and its runs
+    var opened by rememberSaveable { mutableStateOf<String?>(null) }
+    Scaffold(topBar = {
+        ReinsTopBar(title = { PageTitle("Schedules") }, navigationIcon = { BackIcon(onBack) }, actions = {
+            if (schedules != null && dispatch != null) NewButton("New schedule") { editing = ScheduleDraft() }
+        })
+    }) { pad ->
+        Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(16.dp).wrapContentWidth(Alignment.Start).widthIn(max = 860.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (schedules == null) return@Column Panel {
+                Text("This ship's desk has no schedules yet. Update it (protocol 13) to use them.")
+            }
+            Panel(padding = false) {
+                if (schedules.isEmpty()) Text("No schedules yet.", Modifier.padding(14.dp))
+                schedules.forEachIndexed { i, s ->
+                    key(s.id) {
+                        if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        ScheduleRow(
+                            s, now, open = opened == s.id, onOpen = { opened = if (opened == s.id) null else s.id },
+                            onToggle = { onToggle(s, it) }, onRunNow = { onRunNow(s) },
+                            onEdit = { editing = draftOf(s) }, onRemove = { removing = s },
+                            onQuiet = { onQuiet(s, it) }, onOpenRun = onOpenRun?.let { f -> { r: ScheduleRun -> f(s, r) } },
+                            connName = { id -> connections.firstOrNull { it.id == id }?.name },
+                            hookUrl = hookUrl(hookBase, s.hook), onRotateHook = { onRotateHook(s) },
+                        )
                     }
                 }
             }
+            Text("Each run starts a fresh session. Times are your own time zone.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
-    if (embedded) body(Modifier) else Scaffold(topBar = {
-        ReinsTopBar(title = { Text("Schedules") }, navigationIcon = { BackIcon(onBack) })
-    }) { pad -> body(Modifier.padding(pad)) }
 
     editing?.let { d ->
         ScheduleForm(d, dispatch, connections, onCancel = { editing = null }, onSave = { onSave(it); editing = null })
@@ -127,8 +140,8 @@ fun SchedulesScreen(
         AlertDialog(
             onDismissRequest = { removing = null },
             title = { Text("Delete \"${scheduleTitle(s)}\"?") },
-            text = { Text("It stops firing. Sessions it already started stay.") },
-            confirmButton = { TextButton(onClick = { onRemove(s); removing = null }) { Text("Delete") } },
+            text = { Text("It stops running. Sessions it already started stay.") },
+            confirmButton = { TextButton(onClick = { onRemove(s); removing = null }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } },
         )
     }
@@ -137,157 +150,152 @@ fun SchedulesScreen(
 /** What a schedule is called: its name, or its project when it has none. */
 private fun scheduleTitle(s: Schedule): String = s.name.ifBlank { draftOf(s).project }
 
+/**
+ * One schedule: when and where it runs, how the last run went, and its
+ * switch and menu. Pressed, it opens to what it asks and its last runs.
+ */
 @Composable
-private fun ScheduleCard(
-    s: Schedule, now: Long, labelOf: (String, String) -> String,
+private fun ScheduleRow(
+    s: Schedule, now: Long, open: Boolean, onOpen: () -> Unit,
     onToggle: (Boolean) -> Unit, onRunNow: () -> Unit, onEdit: () -> Unit, onRemove: () -> Unit,
-    onQuiet: (Boolean) -> Unit = {}, onOpenRun: ((ScheduleRun) -> Unit)? = null,
-    connName: (String) -> String? = { null }, hookUrl: String? = null, onRotateHook: () -> Unit = {},
+    onQuiet: (Boolean) -> Unit, onOpenRun: ((ScheduleRun) -> Unit)?,
+    connName: (String) -> String?, hookUrl: String?, onRotateHook: () -> Unit,
 ) {
-    val opts = draftOf(s)
-    var history by remember(s.id) { mutableStateOf(false) }
-    var rotating by remember(s.id) { mutableStateOf(false) }
-    ReinsCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-        Column(Modifier.padding(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(scheduleTitle(s), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(if (s.cadence.event) cadenceLabel(s.cadence, connName)
-                        else "${cadenceLabel(s.cadence)} (${offsetLabel(s.offsetMinutes)})", style = MaterialTheme.typography.bodySmall)
-                }
-                Switch(checked = s.enabled, onCheckedChange = onToggle,
-                    modifier = Modifier.semantics { contentDescription = if (s.enabled) "Turn off ${scheduleTitle(s)}" else "Turn on ${scheduleTitle(s)}" })
-            }
-            val where = listOfNotNull(
-                opts.project.ifBlank { null }, shortShip(s.target.host),
-                opts.account?.let { labelOf(s.target.host, it) }, modelLabel(opts.model),
-            ).joinToString(" · ")
-            Text(where, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(s.target.prompt, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
+    val title = scheduleTitle(s)
+    val colors = MaterialTheme.colorScheme
+    val hook = s.cadence == Cadence.Hook
+    var rotating by remember { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth().clickable(onClickLabel = if (open) "Close" else "Open", onClick = onOpen)
+            .semantics { stateDescription = if (open) "Open" else "Closed" }
+            .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val zone = if (s.cadence.event || s.offsetMinutes == localOffsetMinutes()) "" else " (${offsetLabel(s.offsetMinutes)})"
+            Text("${cadenceLabel(s.cadence, connName)}$zone on ${shortShip(s.target.host)}",
+                style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            val (last, failed) = lastWords(s, now)
             Text(
-                when {
-                    !s.enabled -> "Off"
-                    s.cadence is io.nisfeb.reins.reins.Cadence.Mail -> "Runs when new mail arrives"
-                    s.cadence == io.nisfeb.reins.reins.Cadence.Hook -> "Runs when its webhook is called"
-                    else -> "Next: ${localTime(s.next)} (${relativeAhead(now, s.next)})"
+                buildAnnotatedString {
+                    append(when {
+                        !s.enabled -> "Off. "
+                        s.cadence.event -> ""
+                        else -> "Next: ${dayTime(now, s.next)}. "
+                    })
+                    if (failed) withStyle(SpanStyle(color = toneColor(StatusTone.Error))) { append(last) } else append(last)
                 },
-                style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 4.dp),
+                style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
-            if (s.cadence == io.nisfeb.reins.reins.Cadence.Hook) HookRow(hookUrl, onRotate = { rotating = true })
-            val latest = s.runs.firstOrNull()
-            // a desk before protocol 18 sends no runs: its last fire's word, as before
-            if (latest == null) s.last?.let { l ->
-                Text("Last: ${localTime(l.at)} · ${l.result}", style = MaterialTheme.typography.labelSmall,
-                    color = if (l.result == "started") MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
+        }
+        Switch(checked = s.enabled, onCheckedChange = onToggle,
+            modifier = Modifier.padding(start = 10.dp).semantics { contentDescription = if (s.enabled) "Turn off $title" else "Turn on $title" })
+        ScheduleMenu(s, hookUrl, onRunNow, onEdit, onRemove, onQuiet, onRotate = { rotating = true })
+    }
+    if (open) Column(
+        Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Heading("What it asks")
+        Text(s.target.prompt, maxLines = 12, overflow = TextOverflow.Ellipsis)
+        val opts = draftOf(s)
+        Text(listOfNotNull(opts.project.ifBlank { null }, opts.account?.let { LocalAccountLabel.current(s.target.host, it) }, modelLabel(opts.model)).joinToString(", "),
+            style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+        if (hook) {
+            Heading("Web address")
+            if (hookUrl == null) Text("It appears once the ship has made it.", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            else {
+                Text(hookUrl, style = MaterialTheme.typography.bodySmall)
+                Text("POST to it to run the schedule. Its body reaches the session as untrusted input. Anyone with the address can run it.",
+                    style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
             }
-            if (latest != null || s.running || s.streak >= FAILING_STREAK) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.padding(top = 6.dp)) {
-                    if (s.running) TonePill("running", StatusTone.Working)
-                    latest?.let { TonePill(runLabel(it.outcome), outcomeTone(it.outcome)) }
-                    if (s.streak >= FAILING_STREAK) TonePill("failed ${s.streak} in a row", StatusTone.Error)
-                    latest?.let {
-                        Text("Last: ${localTime(it.at)}", style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.align(Alignment.CenterVertically))
-                    }
-                }
-                latest?.takeIf { it.outcome == RunOutcome.Reported || it.outcome == RunOutcome.Failed }?.text?.ifBlank { null }?.let {
-                    Text(it, maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(top = 4.dp))
-                }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
-                Column(Modifier.weight(1f)) {
-                    Text("Quiet when there's nothing to report", style = MaterialTheme.typography.bodySmall)
-                    Text("Asks for [SILENT] and clears those runs without telling you",
-                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Switch(checked = s.quiet, onCheckedChange = onQuiet,
-                    modifier = Modifier.semantics { contentDescription = if (s.quiet) "Report every run of ${scheduleTitle(s)}" else "Quiet runs for ${scheduleTitle(s)}" })
-            }
-            if (history) RunHistory(s.runs, onOpenRun)
-            Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
-                if (s.runs.isNotEmpty()) TextButton(onClick = { history = !history }) {
-                    Text(if (history) "Hide history" else "History (${s.runs.size})")
-                }
-                TextButton(onClick = onRunNow) { Text("Run now") }
-                TextButton(onClick = onEdit) { Text("Edit") }
-                TextButton(onClick = onRemove) { Text("Delete") }
-            }
+        }
+        if (s.runs.isNotEmpty()) {
+            Heading("Last runs")
+            s.runs.forEach { r -> RunRow(r, now, onOpenRun?.takeIf { r.outcome != RunOutcome.Skipped }) }
+        }
+        Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedButton(onRunNow, enabled = !s.running) { Text(if (s.running) "Running" else "Run now") }
+            TextButton(onEdit) { Text("Edit") }
         }
     }
     if (rotating) AlertDialog(
         onDismissRequest = { rotating = false },
-        title = { Text("New webhook URL?") },
-        text = { Text("The old URL stops working at once. Anything that calls it needs the new one.") },
+        title = { Text("New web address?") },
+        text = { Text("The old address stops working at once. Anything that calls it needs the new one.") },
         confirmButton = { TextButton(onClick = { onRotateHook(); rotating = false }) { Text("Make a new one") } },
         dismissButton = { TextButton(onClick = { rotating = false }) { Text("Cancel") } },
     )
 }
 
-/**
- * A webhook schedule's URL, to copy into whatever calls it, and a way to
- * make a new one. Anyone with the URL can run the schedule, so it is
- * shown only here.
- */
 @Composable
-private fun HookRow(url: String?, onRotate: () -> Unit) {
-    val clip = androidx.compose.ui.platform.LocalClipboardManager.current
-    Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
-        if (url == null) Text("Its URL appears once the ship has made it.", style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-        else {
-            Text(url, style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.semantics { contentDescription = "Webhook URL" })
-            Text("POST to it to run the schedule. Its body reaches the session as untrusted input. Anyone with the URL can run it.",
-                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
-            if (url != null) TextButton(onClick = { clip.setText(androidx.compose.ui.text.AnnotatedString(url)) }) { Text("Copy URL") }
-            TextButton(onClick = onRotate) { Text("New URL") }
-        }
-    }
-}
+private fun Heading(text: String) = Text(text, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelMedium,
+    fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
-/** A schedule's failures in a row that the card calls out, as the ship's alert does. */
-private const val FAILING_STREAK = 3
-
-/** A run's outcome in the tone the sidebar uses: a report needs you, a failure is an error. */
-private fun outcomeTone(o: RunOutcome): StatusTone = when (o) {
-    RunOutcome.Reported -> StatusTone.Attention
-    RunOutcome.Failed -> StatusTone.Error
-    RunOutcome.Quiet, RunOutcome.Skipped -> StatusTone.Quiet
-}
-
-/** A schedule's runs, newest first: when, how it went, and what it said. A run whose session is still there opens it. */
 @Composable
-private fun RunHistory(runs: List<ScheduleRun>, onOpenRun: ((ScheduleRun) -> Unit)?) {
-    Column(Modifier.fillMaxWidth().padding(top = 6.dp)) {
-        FieldHeader("History")
-        Panel(padding = false) {
-            runs.forEachIndexed { i, r ->
-                if (i > 0) PanelDivider()
-                val opens = onOpenRun != null && r.outcome != RunOutcome.Skipped
-                PanelRow(
-                    title = "${localTime(r.at)} · ${runLabel(r.outcome)}",
-                    subtitle = r.text.ifBlank { null },
-                    onClick = if (opens) ({ onOpenRun!!(r) }) else null,
-                    leading = { StatusDot(outcomeTone(r.outcome)) },
-                )
+private fun ScheduleMenu(
+    s: Schedule, hookUrl: String?, onRunNow: () -> Unit, onEdit: () -> Unit, onRemove: () -> Unit,
+    onQuiet: (Boolean) -> Unit, onRotate: () -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    val clip = LocalClipboardManager.current
+    fun pick(act: () -> Unit) { open = false; act() }
+    Box {
+        BarIcon(MoreHorizGlyph, "Options for ${scheduleTitle(s)}") { open = true }
+        DropdownMenu(open, { open = false }) {
+            MenuRow("Run now") { pick(onRunNow) }
+            MenuRow("Edit") { pick(onEdit) }
+            PickRow("Tell me only if there is news", s.quiet) { pick { onQuiet(!s.quiet) } }
+            if (s.cadence == Cadence.Hook) {
+                if (hookUrl != null) MenuRow("Copy web address") { pick { clip.setText(AnnotatedString(hookUrl)) } }
+                MenuRow("New web address…") { pick(onRotate) }
             }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            MenuRow("Delete…", error = true) { pick(onRemove) }
         }
     }
 }
 
-/** "in 3h", "in 12m", "in 2d"; "now" once due. */
-fun relativeAhead(now: Long, at: Long): String {
-    val d = at - now
+/** One past run: when, what it said, and the session it left. */
+@Composable
+private fun RunRow(r: ScheduleRun, now: Long, onOpen: ((ScheduleRun) -> Unit)?) {
+    val word = when (r.outcome) {
+        RunOutcome.Reported -> r.text
+        RunOutcome.Quiet -> runLabel(r.outcome)
+        else -> listOf(runLabel(r.outcome), r.text).filter { it.isNotBlank() }.joinToString(": ")
+    }
+    val tone = when (r.outcome) {
+        RunOutcome.Failed -> StatusTone.Error
+        RunOutcome.Skipped -> StatusTone.Quiet
+        else -> StatusTone.Working
+    }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(Modifier.size(8.dp).background(toneFill(tone), CircleShape))
+        Column(Modifier.weight(1f)) {
+            Text(dayTime(now, r.at), style = MaterialTheme.typography.bodyMedium)
+            if (word.isNotBlank()) Text(word, maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
+                color = if (r.outcome == RunOutcome.Failed) toneColor(StatusTone.Error) else MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (onOpen != null) TextButton({ onOpen(r) }, Modifier.semantics { contentDescription = "Open session of ${dayTime(now, r.at)}" }) { Text("Open session") }
+    }
+}
+
+/** How the last run went, and whether that is a failure: "Ran today, nothing to report", "Failed Monday: no network". */
+internal fun lastWords(s: Schedule, now: Long): Pair<String, Boolean> {
+    val r = s.runs.firstOrNull()
+    // a desk before protocol 18 sends no runs, only its last start and how that went
+    val at = r?.at ?: s.last?.at
+    val failed = if (r != null) r.outcome == RunOutcome.Failed else s.last != null && s.last.result != "started"
+    val said = (r?.text ?: s.last?.result).orEmpty().trim().lineSequence().first()
     return when {
-        d <= 0 -> "now"
-        d < 3600 -> "in ${d / 60}m"
-        d < 86_400 -> "in ${d / 3600}h"
-        else -> "in ${d / 86_400}d"
+        s.running -> "Running now" to false
+        at == null -> "Has not run yet" to false
+        failed -> ((if (s.streak > 1) "Failed ${s.streak} times in a row" else "Failed ${dayWord(now, at)}") + if (said.isBlank()) "" else ": $said") to true
+        r?.outcome == RunOutcome.Skipped -> "Skipped ${dayWord(now, at)}" to false
+        !s.enabled -> "Last ran ${dayWord(now, at)}" to false
+        r == null -> "Ran ${dayWord(now, at)}" to false
+        r.outcome == RunOutcome.Quiet -> "Ran ${dayWord(now, at)}, nothing to report" to false
+        else -> "Ran ${dayWord(now, at)}, reported" to false
     }
 }
 

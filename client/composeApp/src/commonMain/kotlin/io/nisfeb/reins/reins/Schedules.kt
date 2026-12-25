@@ -81,21 +81,21 @@ fun cadenceOk(c: Cadence): Boolean = when (c) {
     Cadence.Hook -> true
 }
 
-private val DAYS = listOf("Sundays", "Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays")
+private val DAYS = listOf("Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday")
 private fun hm(h: Int, m: Int) = "${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}"
 
 /**
- * "Daily at 09:00", "Every hour at :30", "Every 6 hours", "Mondays at
- * 09:00", "When mail arrives in Fastmail", "When its webhook is called".
+ * "Every day at 09:00", "Every hour at :30", "Every 6 hours", "Every Monday at
+ * 09:00", "When mail arrives in Fastmail", "When its web address is called".
  * [connName] names a mail cadence's connection.
  */
 fun cadenceLabel(c: Cadence, connName: (String) -> String? = { null }): String = when (c) {
     is Cadence.Mail -> "When mail arrives in ${connName(c.id) ?: "a removed connection"}"
-    Cadence.Hook -> "When its webhook is called"
+    Cadence.Hook -> "When its web address is called"
     is Cadence.Hourly -> "Every hour at :${c.minute.toString().padStart(2, '0')}"
-    is Cadence.Daily -> "Daily at ${hm(c.hour, c.minute)}"
+    is Cadence.Daily -> "Every day at ${hm(c.hour, c.minute)}"
     is Cadence.Every -> if (c.hours == 1) "Every hour" else "Every ${c.hours} hours"
-    is Cadence.Weekly -> "${DAYS.getOrNull(c.day) ?: "Day ${c.day}"} at ${hm(c.hour, c.minute)}"
+    is Cadence.Weekly -> "Every ${DAYS.getOrNull(c.day) ?: "day ${c.day}"} at ${hm(c.hour, c.minute)}"
 }
 
 /** "UTC", "UTC-4", "UTC+5:30". */
