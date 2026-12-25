@@ -4,12 +4,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.assertCountEquals
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -37,11 +37,11 @@ import io.nisfeb.reins.ui.DevicesScreen
 import io.nisfeb.reins.ui.DrainDialog
 import io.nisfeb.reins.ui.NewSessionScreen
 import io.nisfeb.reins.ui.TasksScreen
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.Timeout
-import kotlin.test.assertEquals
-import kotlin.test.assertNull
 
 @OptIn(ExperimentalTestApi::class)
 class DrainDialogTest {
@@ -332,15 +332,17 @@ class DrainDialogTest {
         var started: String? = null
         setContent {
             NewSessionScreen(
-                dispatch, {}, { host, _, _, _ -> started = host }, {},
+                dispatch, {}, { host, _, _, _, _ -> started = host }, {},
                 // ~bus was drained since dispatch was read; it was the project's last machine
                 stateOf = { if (it == "~bus") MachineState.Draining else MachineState.Active },
                 preselectProject = "reins", preselectShip = "~bus",
             )
         }
-        onNodeWithTag("label:~tyr: clean", useUnmergedTree = true).assertExists()
-        onNodeWithTag("label:~bus: clean", useUnmergedTree = true).assertDoesNotExist()
-        onNodeWithTag("label:~nec: clean", useUnmergedTree = true).assertDoesNotExist()
+        onNodeWithText("Change").performClick()
+        onNodeWithContentDescription("Machine").performClick()
+        onNodeWithText("~bus: clean").assertDoesNotExist()
+        onNodeWithText("~nec: clean").assertDoesNotExist()
+        onNodeWithText("~tyr: clean").performClick()
         onNodeWithText("~nec: paused").assertExists()
         onNodeWithText("~bus: draining").assertExists()
         // the held preselection fell back to the first offered

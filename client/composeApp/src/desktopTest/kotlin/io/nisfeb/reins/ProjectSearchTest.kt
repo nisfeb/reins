@@ -3,6 +3,7 @@ package io.nisfeb.reins
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.runComposeUiTest
 import io.nisfeb.reins.reins.Dispatch
@@ -12,9 +13,9 @@ import io.nisfeb.reins.ui.NewSessionScreen
 import io.nisfeb.reins.ui.fuzzyFilter
 import io.nisfeb.reins.ui.relativeAge
 import io.nisfeb.reins.ui.sortProjects
+import kotlin.test.assertEquals
 import kotlinx.serialization.json.Json
 import org.junit.Test
-import kotlin.test.assertEquals
 
 @OptIn(ExperimentalTestApi::class)
 class ProjectSearchTest {
@@ -64,7 +65,8 @@ class ProjectSearchTest {
     @Test
     fun typingInSearchNarrowsTheList() = runComposeUiTest {
         val d = Dispatch(listOf(p("personal/reins", 2), p("personal/talon", 1)), emptyList(), emptyList())
-        setContent { NewSessionScreen(d, {}, { _, _, _, _ -> }, {}) }
+        setContent { NewSessionScreen(d, {}, { _, _, _, _, _ -> }, {}) }
+        onNodeWithText("Other…").performClick()
         onNodeWithText("personal/talon").assertExists()
         onNode(hasSetTextAction()).performTextInput("rei")
         onNodeWithText("personal/talon").assertDoesNotExist()

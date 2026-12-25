@@ -9,36 +9,36 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
-import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 /**
  * The slice of [ReinsApi] that [ReinsStore] depends on. Defining it as an
@@ -828,8 +828,12 @@ class ReinsStore(
      * suspends until the subscribe is registered.
      */
     fun startSession(host: String, agentId: String, cwd: String, opts: String = "",
-                     sid: Sid = Sid(controller, UvKey.random())): Sid {
+                     sid: Sid = Sid(controller, UvKey.random()),
+                     /** The first message, sent once the ship has the start; blank for none. */
+                     first: String = ""): Sid {
         val command = startSession(sid, agentId, cwd, opts)
+        // shown at once, as any send is, and kept with a Retry if the start fails
+        if (first.isNotBlank()) firstSends[sid] = newSend(sid, host, first)
         // Confine the cross-session map and flow writes to the single store
         // thread (threading contract); the sid is returned synchronously.
         scope.launch {
@@ -856,6 +860,22 @@ class ReinsStore(
     // Each session started here: its host and start command, for a retry.
     private val startCommands = java.util.concurrent.ConcurrentHashMap<Sid, Pair<String, JsonObject>>()
 
+    // Each session's first message, until its start is known to have landed.
+    private val firstSends = java.util.concurrent.ConcurrentHashMap<Sid, TurnSend>()
+
+    /** [sid]'s start landed, or did not ([ok]): its first message goes, or says it has not (its Retry, or the start's, sends it). */
+    private suspend fun started(sid: Sid, host: String, ok: Boolean) {
+        val send = firstSends[sid] ?: return
+        val now = _turnSends.value[sid]?.firstOrNull { it.id == send.id }
+        if (!ok) { if (now?.state == SendState.Pending) setSend(sid, now.copy(state = SendState.Failed)); return }
+        firstSends.remove(sid)
+        when (now?.state) {
+            SendState.Pending -> deliver(sid, host, now)
+            SendState.Failed -> retryTurn(sid, host, now.id)
+            else -> {}
+        }
+    }
+
     /**
      * Poke a start. Never resent by itself: a second start resets the
      * ship's mirror and gets the live session reaped. Unacked, the ship's
@@ -865,6 +885,7 @@ class ReinsStore(
     private suspend fun pokeStart(sid: Sid, host: String, command: JsonObject) {
         try {
             feed.do_(host, command)
+            started(sid, host, true)
         } catch (c: CancellationException) {
             throw c
         } catch (e: java.io.IOException) {
@@ -872,12 +893,15 @@ class ReinsStore(
                 val msg = describe("start", e)
                 showProblem(msg, e)
                 update(sid) { it.copy(error = msg) }
+                started(sid, host, false)
                 return
             }
             // out of reach, it may still have landed (a PUT that timed out)
             scope.launch {
                 val listed = confirm { feed.sessions().any { it.sid == sid } }
-                if (!listed && _sessions.value[sid]?.log.isNullOrEmpty()) {
+                val landed = listed || !_sessions.value[sid]?.log.isNullOrEmpty()
+                started(sid, host, landed)
+                if (!landed) {
                     update(sid) {
                         it.copy(startUnconfirmed = true,
                             error = "start unconfirmed: the ship did not answer and does not list the session")
@@ -888,6 +912,7 @@ class ReinsStore(
             val msg = describe("start", e)
             showProblem(msg, e)
             update(sid) { it.copy(error = msg) }
+            started(sid, host, false)
         }
     }
 
@@ -1131,17 +1156,23 @@ class ReinsStore(
         if (images.isNotEmpty()) {
             _sentTurns.update { it + (sid to (it[sid].orEmpty() + SentTurn(text, images)).takeLast(MAX_SENT_TURNS)) }
         }
+        val send = newSend(sid, host, text, images, now)
+        if (send.state == SendState.Offline) kickOutbox() else scope.launch { deliver(sid, host, send, now) }
+    }
+
+    /** A turn on the session's list of sends, pending, or offline behind another that waits. */
+    private fun newSend(sid: Sid, host: String, text: String, images: List<PendingImage> = emptyList(), now: Boolean = false): TurnSend {
         val n = nextSendId.getAndIncrement()
-        val send = TurnSend(n, text, images, clock(), SendState.Pending, cid = "$cidBase.$n", host = host)
-        var behind = false
+        val fresh = TurnSend(n, text, images, clock(), SendState.Pending, cid = "$cidBase.$n", host = host)
+        var send = fresh
         _turnSends.update { m ->
             val cur = m[sid].orEmpty()
-            behind = cur.any { it.state == SendState.Offline }
-            m + (sid to boundSends(cur + if (behind) send.copy(state = SendState.Offline, waited = true) else send))
+            send = if (cur.any { it.state == SendState.Offline }) fresh.copy(state = SendState.Offline, waited = true) else fresh
+            m + (sid to boundSends(cur + send))
         }
-        Actions.record("send.new", "sid" to sid, "id" to n, "state" to if (behind) "offline" else "pending",
+        Actions.record("send.new", "sid" to sid, "id" to n, "state" to send.state.name.lowercase(),
             "images" to images.size.takeIf { it > 0 }, "now" to now.takeIf { it })
-        if (behind) kickOutbox() else scope.launch { deliver(sid, host, send, now) }
+        return send
     }
 
     // -- the outbox: sends waiting for a connection ---------------------------

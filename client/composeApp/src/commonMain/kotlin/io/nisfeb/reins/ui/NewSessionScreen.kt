@@ -1,30 +1,29 @@
 package io.nisfeb.reins.ui
 
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.draw.clip
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.*
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
-import io.nisfeb.reins.reins.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import io.nisfeb.reins.reins.*
+import io.nisfeb.reins.ui.theme.Radii
 
 private fun dollars(c: Long) = "$" + (c / 100) + "." + (c % 100).toString().padStart(2, '0')
 
@@ -98,17 +97,37 @@ fun hermesPrompt(s: HermesSpend): Pair<String, Boolean> {
     return "OpenRouter today: ${dollars(today)} of ${dollars(cap)} cap. Start?" to true
 }
 
+/** An agent New session offers: its id, its [name] in a line, and in the menu, with what is worth knowing first. */
+private data class AgentPick(val id: String, val name: String, val menu: String = name)
+
+private const val CLAUDE = "claude-code"
+private const val HERMES = "hermes"
+private const val SHELL = "shell"
+
+/** What a machine offers beside the four New session knows: its other agents, without the harness's own jobs. */
+fun otherAgents(agents: List<AgentDesc>?): List<AgentDesc> =
+    agents.orEmpty().filter { it.id !in setOf(CLAUDE, ANTIGRAVITY, HERMES, SHELL) && !isSystemSession(it.id) }
+
+/** A project's chip: the last part of its name, or all of it when another of [shown] ends the same. */
+private fun chipName(name: String, shown: List<ProjectChoice>): String {
+    val short = name.substringAfterLast('/')
+    return if (shown.count { it.name.substringAfterLast('/') == short } > 1) name else short
+}
+
 /**
- * Project first: pick a project, then the client preselects the ship's top
- * machine and account from `/x/dispatch`. Either can be changed. Hermes asks
- * for confirmation and is refused over the cap.
+ * One form over the page it was opened from: the project (the last used
+ * ones a tap away), what the session should do (sent once it is up, and
+ * may be left empty), and the rest as the project was last started, in a
+ * line that opens to change it. Hermes asks for confirmation and is
+ * refused over the cap.
  */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NewSessionScreen(
     dispatch: Dispatch?,
     onRefresh: () -> Unit,
-    onStart: (host: String, agentId: String, cwd: String, opts: String) -> Unit,
+    /** [first]: the session's first message, or blank for none. */
+    onStart: (host: String, agentId: String, cwd: String, opts: String, first: String) -> Unit,
     onBack: () -> Unit,
     /** The permission mode to preselect: the last one the user picked. */
     initialMode: String = DEFAULT_PERMISSION_MODE,
@@ -134,289 +153,240 @@ fun NewSessionScreen(
     shellMachines: Set<String> = emptySet(),
     /** Machines whose harness offers Google Antigravity. */
     antigravityMachines: Set<String> = emptySet(),
+    /** The agents a machine's harness lists, for the ones only it has ([otherAgents]). */
+    agentsOf: (String) -> List<AgentDesc>? = { null },
     /** Each machine's state; one that is not active is not offered, and is listed with why instead. */
     stateOf: (String) -> MachineState = { MachineState.Active },
     /** Our connections, to say which mail this session gets (protocol 20). */
-    connections: List<io.nisfeb.reins.reins.Connection> = emptyList(),
+    connections: List<Connection> = emptyList(),
 ) {
-    var query by remember { mutableStateOf("") }
-    val searchFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { onRefresh() }
-    var mode by remember { mutableStateOf(initialMode) }
-    var model by remember { mutableStateOf("default") }
-    var modelOpen by remember { mutableStateOf(false) }
-    var effort by remember { mutableStateOf("default") }
-    var effortOpen by remember { mutableStateOf(false) }
-    var project by remember { mutableStateOf<ProjectChoice?>(null) }
-    var general by remember { mutableStateOf(false) }
-    var machine by remember { mutableStateOf<MachineRank?>(null) }
+    // the project's name, "" for none; null until there is one to pick
+    var project by remember { mutableStateOf<String?>(null) }
+    var ship by remember { mutableStateOf<String?>(null) }
+    var agent by remember { mutableStateOf(CLAUDE) }
     var account by remember { mutableStateOf<String?>(null) }
-    var hermes by remember { mutableStateOf(false) }
-    var shell by remember { mutableStateOf(false) }
-    var gemini by remember { mutableStateOf(false) }
+    var model by remember { mutableStateOf("default") }
     var geminiModel by remember { mutableStateOf(GEMINI_DEFAULT) }
+    var mode by remember { mutableStateOf(initialMode) }
+    var effort by remember { mutableStateOf("default") }
+    var text by rememberSaveable { mutableStateOf("") }
+    var finding by remember { mutableStateOf(false) }
+    var details by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<HermesSpend?>(null) }
-    var preselected by remember { mutableStateOf(false) }
-    val picked = project != null || general
-    // back from a picked project or general session returns to the picker, as the Back button does
-    PlatformBackHandler(enabled = picked) { project = null; general = false }
-    LaunchedEffect(dispatch) {
-        if (preselected || preselectProject == null || dispatch == null) return@LaunchedEffect
-        val pc = dispatch.projects.firstOrNull { it.name.substringAfterLast('/') == preselectProject }
-            ?: return@LaunchedEffect
-        preselected = true
-        project = pc
-        general = false
-        val pick = preselect(pc, dispatch, mode, stateOf)
-        // a preselected machine that is held falls back to the first offered
-        machine = offeredMachines(pc, stateOf).firstOrNull { it.ship == preselectShip } ?: pick.machine
+    var discarding by remember { mutableStateOf(false) }
+
+    // a project (or "" for none), with the rest as it was last started
+    fun choose(name: String, d: Dispatch, on: String? = null) {
+        val pc = if (name.isEmpty()) ProjectChoice("", generalMachines(d)) else d.projects.firstOrNull { it.name == name } ?: return
+        val pick = preselect(pc, d, mode, stateOf)
+        project = name
+        // a machine asked for that is held falls back to the first offered
+        ship = (offeredMachines(pc, stateOf).firstOrNull { it.ship == on } ?: pick.machine)?.ship
         account = pick.account; model = pick.model; mode = pick.mode
         geminiModel = pick.geminiModel ?: GEMINI_DEFAULT
-        effort = effortFor(pc.name) ?: "default"
-        hermes = false
+        agent = if (pick.hermes && on == null) HERMES else CLAUDE
+        effort = effortFor(name) ?: "default"
+        finding = false
+    }
+    LaunchedEffect(dispatch) {
+        if (project != null || dispatch == null) return@LaunchedEffect
+        // one just made may not be listed yet: it is waited for, not swapped for another
+        val name = if (preselectProject != null) {
+            dispatch.projects.firstOrNull { it.name.substringAfterLast('/') == preselectProject }?.name ?: return@LaunchedEffect
+        } else sortProjects(dispatch.projects, lastUsed).firstOrNull()?.name.orEmpty()
+        choose(name, dispatch, preselectShip)
     }
 
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-    val narrow = maxWidth < NARROW_SCREEN
-    Scaffold(topBar = {
-        ReinsTopBar(title = { OneLine(when { general -> "General (no project)"; project != null -> project!!.name; else -> "New session" }) },
-            navigationIcon = { BackIcon(onClick = { if (picked) { project = null; general = false } else onBack() }) },
-            actions = {
-                onNewProject?.let { BarAction(PlusGlyph, "New project", narrow, it) }
-                BarAction(RefreshGlyph, "Refresh", narrow, onRefresh)
-            })
-    }) { pad ->
-        // a readable column, centred, rather than rows stretched across a wide window
-        Box(Modifier.padding(pad).imeAbove(pad).fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.TopCenter) {
-        Column(Modifier.widthIn(max = 760.dp).padding(16.dp).fillMaxSize()) {
-            if (dispatch == null) { Text("Loading…"); return@Column }
-            if (!picked) {
-                OutlinedTextField(
-                    query, { query = it },
-                    placeholder = { Text("Search projects") },
-                    singleLine = true,
-                    shape = io.nisfeb.reins.ui.theme.Radii.md,
-                    modifier = Modifier.fillMaxWidth().focusRequester(searchFocus),
-                )
-                Spacer(Modifier.height(8.dp))
-                LaunchedEffect(Unit) { runCatching { searchFocus.requestFocus() } }
-                val now = System.currentTimeMillis() / 1000
-                val shown = fuzzyFilter(sortProjects(dispatch.projects, lastUsed), query)
-                val showGeneral = query.isBlank() ||
-                    fuzzyFilterBy(listOf(Unit), query) { listOf("General (no project)", "no project", "general", "scratch", "tmp") }.isNotEmpty()
-                LazyColumn(Modifier.clip(io.nisfeb.reins.ui.theme.Radii.lg).background(panelColor())) {
-                    if (showGeneral) {
-                        item(key = "__general__") {
-                            Column(Modifier.fillMaxWidth().clickable {
-                                val ms = generalMachines(dispatch)
-                                val pick = preselectGeneral(ms, dispatch, mode, stateOf)
-                                general = true; project = null; machine = pick.machine
-                                account = pick.account; model = pick.model; mode = pick.mode; hermes = pick.hermes
-                                geminiModel = pick.geminiModel ?: GEMINI_DEFAULT
-                                gemini = false; shell = false
-                                effort = effortFor("") ?: "default"
-                            }.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                                Text("General (no project)", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium)
-                                Text(
-                                    "A light session in /tmp, with no project context or dev tools",
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    style = MaterialTheme.typography.bodySmall,
-                                )
-                            }
-                            if (shown.isNotEmpty()) PanelDivider()
-                        }
-                    }
-                    items(shown) { pc ->
-                        Row(Modifier.fillMaxWidth().clickable {
-                            // the project's last start, so starting again is one tap
-                            val pick = preselect(pc, dispatch, mode, stateOf)
-                            project = pc; general = false; machine = pick.machine
-                            account = pick.account; model = pick.model; mode = pick.mode; hermes = pick.hermes
-                            geminiModel = pick.geminiModel ?: GEMINI_DEFAULT
-                            gemini = false; shell = false
-                            effort = effortFor(pc.name) ?: "default"
-                        }.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                            Text(pc.name, Modifier.weight(1f), fontWeight = FontWeight.Medium)
-                            Text(relativeAge(now, activity(pc, lastUsed)),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.labelSmall)
-                        }
-                    }
-                }
-                return@Column
-            }
-            val p = project
-            // a general session may go to any machine; held ones are not offered either way
-            val choice = if (general || p == null) ProjectChoice("", generalMachines(dispatch)) else p
-            // the choices scroll; Start stays pinned below them, so a short
-            // window (or large text, or the keyboard up) can always finish
-            val useShell = shell && machine?.ship in shellMachines
-            val spend = dispatch.hermes.firstOrNull { it.ship == machine?.ship }
-            val useHermes = hermes && spend != null && !useShell
-            val useGemini = gemini && machine?.ship in antigravityMachines && !useShell && !useHermes
-            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-            FieldHeader("Machine")
-            val offered = offeredMachines(choice, stateOf)
-            if (offered.isEmpty()) {
-                Text(if (general) "No machines available" else "No machine takes new sessions for this project now.",
-                    color = if (general) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
-            }
-            offered.forEach { m ->
-                val label = if (m.reasons.isNotEmpty()) "${shortShip(m.ship)}: ${m.reasons.joinToString(", ")}" else shortShip(m.ship)
-                ChoiceRow(machine == m, label) { machine = m }
-            }
-            // paused or draining: named with why, not offered
-            heldMachines(choice, stateOf).forEach {
-                Text(heldMachineLine(it), color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("held:${it.machine.ship}"))
-            }
-            if (!general) offered.filter { it != machine && (it.dirty || it.ahead > 0 || it.behind > 0) }.forEach {
-                val what = listOfNotNull(
-                    "dirty".takeIf { _ -> it.dirty },
-                    "${it.ahead} unpushed".takeIf { _ -> it.ahead > 0 },
-                    "${it.behind} behind".takeIf { _ -> it.behind > 0 },
-                )
-                Text("Warning: ${shortShip(it.ship)} copy is ${what.joinToString(", ")}", color = MaterialTheme.colorScheme.error)
-            }
-            (if (general) io.nisfeb.reins.reins.GENERAL_GRANT else p?.name)?.let { ConnectionsNote(connections, it, machine?.ship.orEmpty()) }
-            Spacer(Modifier.height(12.dp))
-            FieldHeader("Agent")
-            ChoiceRow(!useHermes && !useShell && !useGemini, "Claude Code") { hermes = false; shell = false; gemini = false }
-            if (machine?.ship in antigravityMachines) ChoiceRow(useGemini, "Antigravity (Gemini)") { gemini = true; hermes = false; shell = false }
-            if (spend != null) {
-                val label = spend.todayCents?.let { "Hermes (OpenRouter, ${dollars(it)} today)" } ?: "Hermes (OpenRouter, costs money)"
-                ChoiceRow(useHermes, label) { hermes = true; shell = false; gemini = false }
-            }
-            if (machine?.ship in shellMachines) ChoiceRow(useShell, "Shell (runs commands as you)") { shell = true; hermes = false; gemini = false }
-            if (useGemini) {
-                Spacer(Modifier.height(12.dp))
-                FieldHeader("Model")
-                Box {
-                    OutlinedButton(
-                        onClick = { modelOpen = true },
-                        modifier = Modifier.semantics { contentDescription = "Model" },
-                    ) { Text(GEMINI_MODELS.firstOrNull { it.first == geminiModel }?.second ?: geminiModel) }
-                    DropdownMenu(expanded = modelOpen, onDismissRequest = { modelOpen = false }) {
-                        GEMINI_MODELS.forEach { (value, label) ->
-                            DropdownMenuItem(text = { Text(label) }, onClick = { geminiModel = value; modelOpen = false })
-                        }
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                FieldHeader("Permission mode")
-                FlowRow {
-                    PERMISSION_MODES.filter { it.first in GEMINI_MODES }.forEach { (value, label) ->
-                        ChoiceRow(mode == value, label, fill = false) { mode = value; onModeChosen(value) }
-                    }
-                }
-            }
-            if (!useHermes && !useShell && !useGemini) {
-                Spacer(Modifier.height(12.dp))
-                FieldHeader("Account")
-                val labelOf = LocalAccountLabel.current
-                dispatch.accounts.forEach { a ->
-                    // named by its login on the chosen machine, where that machine says
-                    val name = machine?.ship?.let { labelOf(it, a.account) } ?: a.account.ifBlank { "default" }
-                    ChoiceRow(account == a.account, "$name: ${a.reasons.joinToString(", ")}") { account = a.account }
-                }
-                Spacer(Modifier.height(12.dp))
-                FieldHeader("Model")
-                Box {
-                    OutlinedButton(
-                        onClick = { modelOpen = true },
-                        modifier = Modifier.semantics { contentDescription = "Model" },
-                    ) { Text(modelLabel(model)) }
-                    DropdownMenu(expanded = modelOpen, onDismissRequest = { modelOpen = false }) {
-                        MODELS.forEach { (value, label) ->
-                            DropdownMenuItem(text = { Text(label) }, onClick = { model = value; modelOpen = false })
-                        }
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                // reasoning effort, start-only: the SDK can't change it mid-session
-                FieldHeader("Effort")
-                Box {
-                    OutlinedButton(
-                        onClick = { effortOpen = true },
-                        modifier = Modifier.semantics { contentDescription = "Effort" },
-                    ) { Text(effortLabel(effort)) }
-                    DropdownMenu(expanded = effortOpen, onDismissRequest = { effortOpen = false }) {
-                        EFFORT_LEVELS.forEach { (value, label) ->
-                            DropdownMenuItem(text = { Text(label) }, onClick = { effort = value; effortOpen = false })
-                        }
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                FieldHeader("Permission mode")
-                // wraps rather than running off a narrow screen or large text
-                FlowRow {
-                    PERMISSION_MODES.forEach { (value, label) ->
-                        ChoiceRow(mode == value, label, fill = false) { mode = value; onModeChosen(value) }
-                    }
-                }
-            }
-            }
-            Spacer(Modifier.height(16.dp))
-            // a machine paused since it was picked is no longer one to start on
-            val m = machine?.takeIf { pick -> offeredMachines(choice, stateOf).any { it.ship == pick.ship } }
-            Button(enabled = m != null, onClick = {
-                if (m == null) return@Button
-                val cwd = m.path.ifBlank { "/tmp" }
-                val projName = p?.name
-                if (useHermes) confirm = spend
-                else if (useGemini) {
-                    projName?.let(onProjectUsed)
-                    val m2 = mode.takeIf { it in GEMINI_MODES } ?: DEFAULT_PERMISSION_MODE
-                    onStart(m.ship, ANTIGRAVITY, cwd, startOpts(null, projName, geminiModel.takeIf { it != "default" }, null, m2, general = general))
-                }
-                else if (useShell) {
-                    projName?.let(onProjectUsed)
-                    onStart(m.ship, "shell", cwd, startOpts(null, projName, null, null, shell = true, general = general))
-                }
-                else {
-                    projName?.let(onProjectUsed)
-                    onEffortUsed(projName ?: "", effort)
-                    onStart(m.ship, "claude-code", cwd, startOpts(account, projName, model.takeIf { it != "default" }, null, mode, effort.takeIf { it != "default" }, general = general))
-                }
-            }, modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)) { Text("Start") }
+    val close = { if (text.isNotBlank()) discarding = true else onBack() }
+
+    if (finding && dispatch != null) {
+        FindProject(dispatch, lastUsed, { choose(it, dispatch) }, { finding = false }, onNewProject)
+        return
+    }
+
+    val general = project == ""
+    val choice = when {
+        dispatch == null || project == null -> null
+        general -> ProjectChoice("", generalMachines(dispatch))
+        else -> dispatch.projects.firstOrNull { it.name == project }
+    }
+    val offered = choice?.let { offeredMachines(it, stateOf) }.orEmpty()
+    // a machine paused since it was picked is no longer one to start on
+    val machine = offered.firstOrNull { it.ship == ship }
+    val spend = dispatch?.hermes?.firstOrNull { it.ship == ship }
+    val agents = buildList {
+        add(AgentPick(CLAUDE, "Claude Code"))
+        if (ship in antigravityMachines) add(AgentPick(ANTIGRAVITY, "Antigravity", "Antigravity (Gemini)"))
+        if (spend != null) add(AgentPick(HERMES, "Hermes",
+            spend.todayCents?.let { "Hermes (OpenRouter, ${dollars(it)} today)" } ?: "Hermes (OpenRouter, costs money)"))
+        if (ship in shellMachines) add(AgentPick(SHELL, "Shell", "Shell (runs commands as you)"))
+        ship?.let(agentsOf)?.let { all -> otherAgents(all).forEach { add(AgentPick(it.id, it.name.ifBlank { it.id })) } }
+    }
+    // one this machine does not have falls back to Claude Code
+    val using = agents.firstOrNull { it.id == agent } ?: agents.first()
+    val claude = using.id == CLAUDE
+    val gemini = using.id == ANTIGRAVITY
+    val modes = PERMISSION_MODES.filter { claude || it.first in GEMINI_MODES }
+    val usingMode = mode.takeIf { m -> modes.any { it.first == m } } ?: DEFAULT_PERMISSION_MODE
+    val labelOf = LocalAccountLabel.current
+    // named by its login on the chosen machine, where that machine says
+    fun accountName(a: String) = ship?.let { labelOf(it, a) } ?: a.ifBlank { "default" }
+
+    fun launch(m: MachineRank) {
+        val proj = project?.ifEmpty { null }
+        val opts = when (using.id) {
+            CLAUDE -> startOpts(account, proj, model.takeIf { it != "default" }, null, mode, effort.takeIf { it != "default" }, general = general)
+            ANTIGRAVITY -> startOpts(null, proj, geminiModel.takeIf { it != "default" }, null, usingMode, general = general)
+            else -> startOpts(null, proj, null, null, shell = using.id == SHELL, general = general)
         }
+        proj?.let(onProjectUsed)
+        if (claude) onEffortUsed(proj.orEmpty(), effort)
+        onStart(m.ship, using.id, m.path.ifBlank { "/tmp" }, opts, text.trim())
+    }
+
+    SheetPage("New session", close, footer = {
+        TextButton(onClick = close) { Text("Cancel") }
+        Button(enabled = machine != null, onClick = {
+            if (machine != null) { if (using.id == HERMES) confirm = spend else launch(machine) }
+        }) { Text("Start") }
+    }) {
+        if (dispatch == null) { Text("Loading…", color = MaterialTheme.colorScheme.onSurfaceVariant); return@SheetPage }
+        val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+        val small = MaterialTheme.typography.bodySmall
+
+        FieldHeader("Project")
+        val recent = remember(dispatch, lastUsed) { sortProjects(dispatch.projects, lastUsed).take(3) }
+        // one picked under Other has a chip too
+        val chips = if (choice == null || general || recent.any { it.name == project }) recent else listOf(choice) + recent.take(2)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+            chips.forEach { pc -> ChoiceChip(pc.name == project, { choose(pc.name, dispatch) }, { OneLine(chipName(pc.name, chips)) }) }
+            ChoiceChip(general, { choose("", dispatch) }, { Text("No project") })
+            TextButton(onClick = { finding = true }) { Text("Other…") }
+        }
+        if (general) Text("A light session in /tmp, with no project context or dev tools", style = small, color = quiet, modifier = Modifier.padding(start = 4.dp))
+
+        val ask = if (using.id == SHELL) "What should it run?" else "What should it do?"
+        val focus = remember { FocusRequester() }
+        // on a phone the keyboard would cover the choices before they are read
+        LaunchedEffect(Unit) { if (isDesktopWorkspace) runCatching { focus.requestFocus() } }
+        FieldHeader(ask, Modifier.padding(top = 8.dp))
+        OutlinedTextField(
+            text, { text = it }, minLines = 3, maxLines = 8, shape = Radii.md,
+            placeholder = { Text("You can leave this empty and type later") },
+            modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = ask },
+        )
+
+        if (choice == null) return@SheetPage
+        Row(
+            Modifier.fillMaxWidth().padding(top = 8.dp).clip(Radii.md).clickable { details = !details }.heightIn(min = 44.dp).padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(ChevronDownGlyph, null, Modifier.size(16.dp).rotate(if (details) 0f else -90f), tint = quiet)
+            Text(
+                if (machine == null) "No machine picked" else listOfNotNull(
+                    "${using.name} on ${shortShip(machine.ship)}",
+                    if (claude) (if (model == "default") "default model" else modelLabel(model)) else null,
+                    if (gemini) GEMINI_MODELS.firstOrNull { it.first == geminiModel }?.second ?: geminiModel else null,
+                    modeLabel(usingMode).takeIf { claude || gemini },
+                    account?.takeIf { claude }?.let { "${accountName(it)} account" },
+                    effort.takeIf { claude && it != "default" }?.let { "${effortLabel(it).lowercase()} effort" },
+                    "runs commands as you".takeIf { using.id == SHELL },
+                ).joinToString(", "),
+                Modifier.weight(1f).testTag("startsAs"),
+            )
+            Text(if (details) "Hide" else "Change", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.labelLarge)
+        }
+        if (offered.isEmpty()) Text(
+            if (general) "No machines available" else "No machine takes new sessions for this project now.",
+            color = MaterialTheme.colorScheme.error, style = small)
+        else if (machine == null) Text(
+            ship?.let { "${shortShip(it)} takes no new sessions now. Pick another machine." } ?: "Pick a machine.",
+            color = MaterialTheme.colorScheme.error, style = small)
+        // the copies on the other machines, when they hold work this one lacks
+        if (!general) offered.filter { it != machine && (it.dirty || it.ahead > 0 || it.behind > 0) }.forEach {
+            val what = listOfNotNull(
+                "dirty".takeIf { _ -> it.dirty },
+                "${it.ahead} unpushed".takeIf { _ -> it.ahead > 0 },
+                "${it.behind} behind".takeIf { _ -> it.behind > 0 },
+            )
+            Text("Warning: ${shortShip(it.ship)} copy is ${what.joinToString(", ")}", color = MaterialTheme.colorScheme.error, style = small)
+        }
+        ConnectionsNote(connections, if (general) GENERAL_GRANT else choice.name, machine?.ship.orEmpty())
+        val held = heldMachines(choice, stateOf)
+        // paused or draining: named with why, not offered
+        if (details || machine == null) held.forEach {
+            Text(heldMachineLine(it), color = quiet, style = small, modifier = Modifier.testTag("held:${it.machine.ship}"))
+        }
+        if (details) {
+            val fields = buildList<@Composable (Modifier) -> Unit> {
+                add { Picker("Machine", ship.orEmpty(), offered.map { it.ship }, it, menuLabelOf = { s ->
+                    val why = offered.firstOrNull { m -> m.ship == s }?.reasons.orEmpty()
+                    if (why.isEmpty()) shortShip(s) else "${shortShip(s)}: ${why.joinToString(", ")}"
+                }) { s -> ship = s } }
+                add { Picker("Agent", using.id, agents.map { a -> a.id }, it, { id -> agents.firstOrNull { a -> a.id == id }?.name ?: id },
+                    { id -> agents.firstOrNull { a -> a.id == id }?.menu ?: id }) { id -> agent = id } }
+                if (claude) add { Picker("Model", model, MODELS.map { m -> m.first }, it, ::modelLabel) { m -> model = m } }
+                if (gemini) add { Picker("Model", geminiModel, GEMINI_MODELS.map { m -> m.first }, it,
+                    { id -> GEMINI_MODELS.firstOrNull { g -> g.first == id }?.second ?: id }) { m -> geminiModel = m } }
+                if (claude || gemini) add { Picker("Permissions", usingMode, modes.map { m -> m.first }, it, ::modeLabel) { m -> mode = m; onModeChosen(m) } }
+                if (claude) {
+                    add { Picker("Account", account.orEmpty(), dispatch.accounts.map { a -> a.account }, it, ::accountName, { id ->
+                        val why = dispatch.accounts.firstOrNull { a -> a.account == id }?.reasons.orEmpty()
+                        if (why.isEmpty()) accountName(id) else "${accountName(id)}: ${why.joinToString(", ")}"
+                    }) { a -> account = a } }
+                    // start-only: the SDK can't change it mid-session
+                    add { Picker("Effort", effort, EFFORT_LEVELS.map { e -> e.first }, it, ::effortLabel) { e -> effort = e } }
+                }
+            }
+            fields.chunked(2).forEach { pair ->
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    pair.forEach { it(Modifier.weight(1f)) }
+                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
         }
     }
-    }
+    if (discarding) DiscardDialog({ discarding = false }, onBack)
     confirm?.let { s ->
         val (msg, ok) = hermesPrompt(s)
         AlertDialog(onDismissRequest = { confirm = null }, text = { Text(msg) },
-            confirmButton = { TextButton(enabled = ok, onClick = {
-                confirm = null
-                machine?.let {
-                    project?.let { pr -> onProjectUsed(pr.name) }
-                    onStart(it.ship, "hermes", it.path.ifBlank { "/tmp" }, startOpts(null, project?.name, null, null, general = general))
-                }
-            }) { Text("Start Hermes") } },
+            confirmButton = { TextButton(enabled = ok && machine != null, onClick = { confirm = null; machine?.let(::launch) }) { Text("Start Hermes") } },
             dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel") } })
     }
 }
 
-/** A field's heading in small caps, as the sidebar's group headings. */
-
-/**
- * One choice: its pip and its label, centred on each other at any text
- * size, the label on one line (ellipsized), the whole row the tap target.
- * The chosen one is washed in the accent, as a selected sidebar row is.
- */
+/** New session's "Other…": every project, newest first, found by typing; or a new one. */
 @Composable
-private fun ChoiceRow(selected: Boolean, label: String, fill: Boolean = true, onClick: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    Row(
-        (if (fill) Modifier.fillMaxWidth() else Modifier.padding(end = 8.dp))
-            .padding(vertical = 1.dp).clip(io.nisfeb.reins.ui.theme.Radii.md)
-            .background(if (selected) io.nisfeb.reins.ui.theme.tint(colors.primaryFixed, 0.12f) else androidx.compose.ui.graphics.Color.Transparent)
-            .heightIn(min = 44.dp).clickable(onClick = onClick).padding(end = 12.dp),
-        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-    ) {
-        RadioButton(selected = selected, onClick = onClick,
-            modifier = Modifier.testTag("pip:$label"))
-        OneLine(label, Modifier.testTag("label:$label").let { if (fill) it.weight(1f, fill = false) else it },
-            color = if (selected) colors.onSurface else colors.onSurfaceVariant)
+private fun FindProject(
+    dispatch: Dispatch, lastUsed: Map<String, Long>,
+    onPick: (String) -> Unit, onBack: () -> Unit, onNewProject: (() -> Unit)?,
+) {
+    var query by remember { mutableStateOf("") }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    val now = System.currentTimeMillis() / 1000
+    val shown = remember(dispatch, lastUsed, query) { fuzzyFilter(sortProjects(dispatch.projects, lastUsed), query) }
+    SheetPage("Choose a project", onBack, scrolls = false, footer = {
+        TextButton(onClick = onBack) { Text("Back") }
+        onNewProject?.let { OutlinedButton(onClick = it) { Text("New project") } }
+    }) {
+        OutlinedTextField(
+            query, { query = it }, placeholder = { Text("Search projects") }, singleLine = true, shape = Radii.md,
+            modifier = Modifier.fillMaxWidth().focusRequester(focus),
+        )
+        // the same height whatever matches, so the sheet does not jump while typing
+        LazyColumn(Modifier.padding(top = 8.dp).weight(1f, fill = false).height(420.dp)) {
+            if (shown.isEmpty()) item { Text("No project matches", Modifier.padding(12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            items(shown, key = { it.name }) { pc ->
+                Row(Modifier.fillMaxWidth().clip(Radii.md).clickable { onPick(pc.name) }.heightIn(min = 44.dp).padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    OneLine(pc.name, Modifier.weight(1f))
+                    Text(relativeAge(now, activity(pc, lastUsed)), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
     }
 }

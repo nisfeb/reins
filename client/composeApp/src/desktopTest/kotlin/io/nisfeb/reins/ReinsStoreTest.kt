@@ -3,23 +3,32 @@ package io.nisfeb.reins
 import io.nisfeb.reins.reins.Assignee
 import io.nisfeb.reins.reins.Device
 import io.nisfeb.reins.reins.Dispatch
-import io.nisfeb.reins.reins.ProjectChoice
+import io.nisfeb.reins.reins.HandoffProgress
+import io.nisfeb.reins.reins.HandoffRequest
 import io.nisfeb.reins.reins.LogEntry
+import io.nisfeb.reins.reins.Notice
 import io.nisfeb.reins.reins.OutputContent
+import io.nisfeb.reins.reins.PokeUnconfirmed
+import io.nisfeb.reins.reins.ProjectChoice
 import io.nisfeb.reins.reins.ReinsStore
+import io.nisfeb.reins.reins.SendState
 import io.nisfeb.reins.reins.SessionEvent
 import io.nisfeb.reins.reins.SessionFeed
-import io.nisfeb.reins.reins.SessionUpdate
 import io.nisfeb.reins.reins.SessionSummary
-import io.nisfeb.reins.reins.Notice
-import io.nisfeb.reins.reins.SubscribeRefused
-import io.nisfeb.reins.reins.StartInfo
-import io.nisfeb.reins.reins.resumeOffer
-import io.nisfeb.reins.reins.startOpts
+import io.nisfeb.reins.reins.SessionUpdate
 import io.nisfeb.reins.reins.Sid
+import io.nisfeb.reins.reins.StartInfo
+import io.nisfeb.reins.reins.SubscribeRefused
 import io.nisfeb.reins.reins.Task
 import io.nisfeb.reins.reins.TaskHost
 import io.nisfeb.reins.reins.TaskUpdate
+import io.nisfeb.reins.reins.forgetSession
+import io.nisfeb.reins.reins.resumeOffer
+import io.nisfeb.reins.reins.startOpts
+import kotlin.coroutines.ContinuationInterceptor
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
@@ -29,21 +38,14 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Test
-import kotlinx.coroutines.test.advanceTimeBy
-import kotlinx.serialization.json.Json
-import io.nisfeb.reins.reins.HandoffProgress
-import io.nisfeb.reins.reins.HandoffRequest
-import io.nisfeb.reins.reins.forgetSession
-import kotlin.coroutines.ContinuationInterceptor
-import kotlin.test.assertEquals
-import kotlin.test.assertNull
-import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ReinsStoreTest {
@@ -169,6 +171,40 @@ class ReinsStoreTest {
         val bare = store.startSession("~bus", "a1", "/tmp")
         advanceUntilIdle()
         assertEquals(StartInfo("~bus", "/tmp", null, null, agent = "a1"), store.startInfo.value[bare])
+        store.dispose()
+    }
+
+    @Test
+    fun aFirstMessageGoesOnceTheStartIsAcked() = runTest {
+        val feed = FakeFeed()
+        val store = newStore(feed)
+        val sid = store.startSession("~bus", "a1", "/tmp", first = "Fix the flaky test")
+        // on screen at once, before anything went
+        assertEquals(listOf("Fix the flaky test" to SendState.Pending), store.turnSends.value[sid]?.map { it.text to it.state })
+        advanceUntilIdle()
+        assertEquals(listOf("start-session", "send-turn"), feed.pokes.map { it["action"]!!.jsonPrimitive.content })
+        store.dispose()
+    }
+
+    @Test
+    fun aFirstMessageWhoseStartFailedIsKeptAndGoesWithItsRetry() = runTest {
+        var answers = false
+        val feed = object : FakeFeed() {
+            override suspend fun do_(host: String, command: JsonObject) {
+                super.do_(host, command)
+                if (!answers) throw PokeUnconfirmed("no ack")
+            }
+        }
+        val store = newStore(feed)
+        val sid = store.startSession("~bus", "a1", "/tmp", first = "Fix the flaky test")
+        advanceUntilIdle()
+        assertTrue(store.sessions.value[sid]!!.startUnconfirmed)
+        assertEquals(listOf("start-session"), feed.pokes.map { it["action"]!!.jsonPrimitive.content })
+        assertEquals(listOf(SendState.Failed), store.turnSends.value[sid]?.map { it.state })
+        answers = true
+        store.retryStart(sid)
+        advanceUntilIdle()
+        assertEquals(listOf("start-session", "start-session", "send-turn"), feed.pokes.map { it["action"]!!.jsonPrimitive.content })
         store.dispose()
     }
 

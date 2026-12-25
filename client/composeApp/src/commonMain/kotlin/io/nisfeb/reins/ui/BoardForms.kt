@@ -26,6 +26,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import io.nisfeb.reins.reins.AgentDesc
@@ -340,12 +342,14 @@ internal fun everyWords(tick: String): String {
 
 /** A minimal labelled dropdown picker over [options]; mirrors the form idiom. */
 @Composable
-private fun Picker(
+internal fun Picker(
     label: String,
     selected: String,
     options: List<String>,
     modifier: Modifier = Modifier,
     labelOf: (String) -> String = ::shortShip,
+    /** An option's words in the menu, where there is room for more. */
+    menuLabelOf: (String) -> String = labelOf,
     onSelected: (String) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -354,7 +358,7 @@ private fun Picker(
         OutlinedButton(
             onClick = { expanded = true },
             enabled = options.isNotEmpty(),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().semantics { contentDescription = label },
             contentPadding = PaddingValues(horizontal = 12.dp),
         ) {
             OneLine(labelOf(selected).ifBlank { "None" }, modifier = Modifier.weight(1f))
@@ -364,7 +368,7 @@ private fun Picker(
             DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                 options.forEach { opt ->
                     DropdownMenuItem(
-                        text = { OneLine(labelOf(opt)) },
+                        text = { OneLine(menuLabelOf(opt)) },
                         onClick = { expanded = false; onSelected(opt) },
                     )
                 }

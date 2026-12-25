@@ -113,6 +113,9 @@ sealed interface Screen {
 private fun Screen.isPlace() = this is Screen.Workspace || this is Screen.Overview || this is Screen.Devices ||
     this is Screen.Tasks || this is Screen.Schedules || this is Screen.Machines || this is Screen.Settings || this is Screen.More
 
+/** A form drawn over the page it was opened from, not a page of its own. */
+fun Screen.isSheet() = this is Screen.NewSession || this is Screen.NewProject
+
 /** Whether [stack]'s top is a place reached from the bar, not a page opened from another. */
 fun atRootPage(stack: List<Screen>): Boolean = stack.size == 1 || (stack.size == 2 && stack.last().isPlace())
 
@@ -1357,13 +1360,14 @@ private fun LoggedIn(
             // the shell is offered where a machine's harness advertises it
             shellMachines = shellMachines(inventoryByShip, deviceInfo?.protocol),
             antigravityMachines = antigravityMachines(inventoryByShip),
+            agentsOf = { inventoryByShip[it] },
             // a paused or draining machine is not offered, whatever an older dispatch read says
             stateOf = { ship ->
                 io.nisfeb.reins.reins.machineStateOf(ship, ourPatp, deviceInfo?.selfState ?: io.nisfeb.reins.reins.MachineState.Active, devices)
             },
             onRefresh = { store.refreshDispatch(); store.refreshDevices() },
-            onStart = { host, agentId, cwd, opts ->
-                val sid = store.startSession(host, agentId, cwd, opts)
+            onStart = { host, agentId, cwd, opts, first ->
+                val sid = store.startSession(host, agentId, cwd, opts, first = first)
                 val label = if (io.nisfeb.reins.reins.isGeneralOpts(opts)) "General @ ${shortShip(host)}" else "$agentId @ ${shortShip(host)}"
                 pop("started"); navigateToSession(sid, host, label, fresh = true)
             },
@@ -1528,11 +1532,15 @@ private fun LoggedIn(
         },
         update = appUpdate != null || deviceInfo?.let { versionWarnings(ourPatp, it) }.orEmpty().isNotEmpty(),
     )
-    val root = atRootPage(backStack)
+    // a form shows over the page it was opened from
+    val under = backStack.dropLastWhile { it.isSheet() }
+    val behind = under.last()
+    val root = atRootPage(under)
     androidx.compose.runtime.CompositionLocalProvider(LocalRootPage provides root) {
+    androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
     if (isDesktopWorkspace) {
         // the page the sidebar opened, or with nothing open the sessions page
-        val shown = if (screen == Screen.Workspace && workspace.tabs.isEmpty()) Screen.Overview else screen
+        val shown = if (behind == Screen.Workspace && workspace.tabs.isEmpty()) Screen.Overview else behind
         val page: (@Composable () -> Unit)? = if (shown == Screen.Workspace) null else { { ScreenContent(shown) } }
         DesktopShell(
             workspace = workspace,
@@ -1586,7 +1594,7 @@ private fun LoggedIn(
             },
             onOpenResult = { sid -> navigateToSession(sid, hostOf(sid), titleOf(sid)) },
             onOpenOverlay = { if (it.isPlace()) popToHome(); push(it) },
-            dest = navDest(backStack, phone = false),
+            dest = navDest(under, phone = false),
             onDest = ::goTo,
             badges = badges,
             ship = ourPatp,
@@ -1635,14 +1643,16 @@ private fun LoggedIn(
     } else {
         // the keyboard covers the bar's place: no bar over it
         val typing = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
-        val bar = !typing && screen !is Screen.Session && screen !is Screen.NewSession && screen !is Screen.NewProject && screen !is Screen.Changes
+        val bar = !typing && behind !is Screen.Session && behind !is Screen.Changes
         androidx.compose.foundation.layout.Column(Modifier.fillMaxSize()) {
             androidx.compose.foundation.layout.Box(Modifier.weight(1f).then(
                 if (bar) Modifier.consumeWindowInsets(WindowInsets.navigationBars) else Modifier)) {
-                ScreenContent(screen)
+                ScreenContent(behind)
             }
-            if (bar) BottomBar(navDest(backStack, phone = true), ::goTo, badges)
+            if (bar) BottomBar(navDest(under, phone = true), ::goTo, badges)
         }
+    }
+    if (screen.isSheet()) ScreenContent(screen)
     }
     }
     }

@@ -14,12 +14,12 @@ import io.nisfeb.reins.reins.parseDispatch
 import io.nisfeb.reins.ui.NewSessionScreen
 import io.nisfeb.reins.ui.Preselection
 import io.nisfeb.reins.ui.preselect
+import kotlin.test.assertEquals
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.Timeout
-import kotlin.test.assertEquals
 
 @OptIn(ExperimentalTestApi::class)
 class ProjectDefaultsTest {
@@ -91,8 +91,8 @@ class ProjectDefaultsTest {
     fun pickingTheProjectStartsWithItsDefaultsInOneTap() = runComposeUiTest {
         var started: Pair<String, String>? = null
         val d = dispatch(mapOf("personal/p" to ProjectDefaults("~nec", "claude-code", "home", "opus", "auto")))
-        setContent { NewSessionScreen(d, {}, { host, _, _, opts -> started = host to opts }, {}) }
-        onNodeWithText("personal/p").performClick()
+        setContent { NewSessionScreen(d, {}, { host, _, _, opts, _ -> started = host to opts }, {}) }
+        onNodeWithText("p").performClick()
         onNodeWithText("Start").performClick()
         val (host, opts) = started!!
         assertEquals("~nec", host)

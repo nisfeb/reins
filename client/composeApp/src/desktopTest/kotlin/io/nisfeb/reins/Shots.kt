@@ -9,7 +9,10 @@ import androidx.compose.ui.graphics.toAwtImage
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.unit.dp
 import io.nisfeb.reins.ui.theme.CustomTheme
@@ -53,4 +56,12 @@ fun takeShots(name: String, w: Int, h: Int, act: (androidx.compose.ui.test.Compo
         }
     }
     if (w < 600) asPhone(::all) else all()
+}
+
+/** Pick [option] in the form's [field], a dropdown named for a screen reader. */
+@OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
+fun androidx.compose.ui.test.ComposeUiTest.pickIn(field: String, option: String) {
+    onNodeWithContentDescription(field).performClick()
+    // the last one: the field itself may already say it
+    onAllNodesWithText(option).let { it[it.fetchSemanticsNodes().size - 1] }.performClick()
 }

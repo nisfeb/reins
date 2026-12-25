@@ -1,46 +1,44 @@
 package io.nisfeb.reins
 
-import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.hasScrollAction
-import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.runComposeUiTest
+import io.nisfeb.reins.reins.AccountRank
 import io.nisfeb.reins.reins.AgentDesc
 import io.nisfeb.reins.reins.Assignee
-import io.nisfeb.reins.reins.AccountRank
 import io.nisfeb.reins.reins.Device
 import io.nisfeb.reins.reins.Dispatch
 import io.nisfeb.reins.reins.HermesSpend
 import io.nisfeb.reins.reins.MachineRank
-import io.nisfeb.reins.reins.ProjectChoice
 import io.nisfeb.reins.reins.OutputContent
+import io.nisfeb.reins.reins.ProjectChoice
 import io.nisfeb.reins.reins.SessionEvent
+import io.nisfeb.reins.reins.SessionSummary
 import io.nisfeb.reins.reins.SessionUiState
+import io.nisfeb.reins.reins.Sid
 import io.nisfeb.reins.reins.Task
 import io.nisfeb.reins.reins.TaskHost
 import io.nisfeb.reins.ui.DevicesScreen
-import io.nisfeb.reins.ui.SessionsList
-import io.nisfeb.reins.reins.SessionSummary
-import io.nisfeb.reins.reins.Sid
-import androidx.compose.ui.test.hasSetTextAction
 import io.nisfeb.reins.ui.NewSessionScreen
-import io.nisfeb.reins.ui.hermesPrompt
 import io.nisfeb.reins.ui.SessionScreen
+import io.nisfeb.reins.ui.SessionsList
 import io.nisfeb.reins.ui.TasksScreen
+import io.nisfeb.reins.ui.hermesPrompt
+import io.nisfeb.reins.ui.otherAgents
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.Timeout
-import kotlin.test.assertEquals
-import kotlin.test.assertNull
 
 /**
  * UI smoke tests for the two data-driven screens. Both [DevicesScreen] and
@@ -279,18 +277,18 @@ class UiSmokeTest {
 
     @Test fun newSessionPreselectsTopMachineAndAccount() = runComposeUiTest {
         var started: List<String>? = null
-        setContent { NewSessionScreen(sample, {}, { h, a, c, o -> started = listOf(h, a, c, o) }, {}) }
-        onNodeWithText("personal/reins").performClick()
-        onNodeWithText("~dux: dirty, 2 unpushed").assertExists()
+        setContent { NewSessionScreen(sample, {}, { h, a, c, o, _ -> started = listOf(h, a, c, o) }, {}) }
+        onNodeWithText("Change").performClick()
+        onNodeWithTag("startsAs", useUnmergedTree = true).assertTextEquals("Claude Code on ~fus, default model, Auto, work account")
         onNodeWithText("Start").performClick()
         assertEquals(listOf("~fus", "claude-code", "/a/reins", """{"account":"work","project":"personal/reins","permissionMode":"auto"}"""), started)
     }
 
     @Test fun newSessionHermesAsksBeforeStarting() = runComposeUiTest {
         var started: List<String>? = null
-        setContent { NewSessionScreen(sample, {}, { h, a, c, o -> started = listOf(h, a, c, o) }, {}) }
-        onNodeWithText("personal/reins").performClick()
-        onNodeWithText("Hermes (OpenRouter, \$1.20 today)").performClick()
+        setContent { NewSessionScreen(sample, {}, { h, a, c, o, _ -> started = listOf(h, a, c, o) }, {}) }
+        onNodeWithText("Change").performClick()
+        pickIn("Agent", "Hermes (OpenRouter, \$1.20 today)")
         onNodeWithText("Start").performClick()
         onNodeWithText("OpenRouter today: \$1.20 of \$5.00 cap. Start?").assertExists()
         assertNull(started)
@@ -300,21 +298,50 @@ class UiSmokeTest {
 
     @Test fun staleHermesSelectionFallsBackToClaudeOnMachineWithoutHermes() = runComposeUiTest {
         var started: List<String>? = null
-        setContent { NewSessionScreen(sample, {}, { h, a, c, o -> started = listOf(h, a, c, o) }, {}) }
-        onNodeWithText("personal/reins").performClick()
-        onNodeWithText("Hermes (OpenRouter, \$1.20 today)").performClick()
-        onNodeWithText("~dux: dirty, 2 unpushed").performClick()
+        setContent { NewSessionScreen(sample, {}, { h, a, c, o, _ -> started = listOf(h, a, c, o) }, {}) }
+        onNodeWithText("Change").performClick()
+        pickIn("Agent", "Hermes (OpenRouter, \$1.20 today)")
+        pickIn("Machine", "~dux: dirty, 2 unpushed")
         onNodeWithText("Account", ignoreCase = true).assertExists()
         onNodeWithText("Start").performClick()
         assertEquals(listOf("~dux", "claude-code", "/b/reins", """{"account":"work","project":"personal/reins","permissionMode":"auto"}"""), started)
     }
 
     @Test fun warningUsesStructuredFieldsAndFollowsSelection() = runComposeUiTest {
-        setContent { NewSessionScreen(sample, {}, { _, _, _, _ -> }, {}) }
-        onNodeWithText("personal/reins").performClick()
+        setContent { NewSessionScreen(sample, {}, { _, _, _, _, _ -> }, {}) }
+        onNodeWithText("Change").performClick()
         onNodeWithText("Warning: ~dux copy is dirty, 2 unpushed").assertExists()
-        onNodeWithText("~dux: dirty, 2 unpushed").performClick()
+        pickIn("Machine", "~dux: dirty, 2 unpushed")
         onNodeWithText("Warning: ~dux copy is dirty, 2 unpushed").assertDoesNotExist()
+    }
+
+    @Test fun newSessionSendsWhatYouTypedAndAsksBeforeDroppingIt() = runComposeUiTest {
+        var first: String? = null
+        var left = 0
+        setContent { NewSessionScreen(sample, {}, { _, _, _, _, f -> first = f }, { left++ }) }
+        onNodeWithText("Cancel").performClick()
+        assertEquals(1, left)
+        onNodeWithContentDescription("What should it do?").performTextInput("Fix the flaky test\n")
+        onNodeWithText("Start").performClick()
+        assertEquals("Fix the flaky test", first)
+        onNodeWithText("Cancel").performClick()
+        onNodeWithText("Keep editing").performClick()
+        assertEquals(1, left)
+        onNodeWithText("Cancel").performClick()
+        onNodeWithText("Discard").performClick()
+        assertEquals(2, left)
+    }
+
+    @Test fun newSessionOffersAMachinesOtherAgentsButNotItsOwnJobs() = runComposeUiTest {
+        var started: List<String>? = null
+        val has = listOf("claude-code", "echo", "harness-config", "reclaim", "drain-scan", "update-harness", "changes", "backups", "new-project", "shell")
+            .map { io.nisfeb.reins.reins.AgentDesc(it, it, if (it == "echo") "Echo Agent" else it, "{}") }
+        assertEquals(listOf("echo"), otherAgents(has).map { it.id })
+        setContent { NewSessionScreen(sample, {}, { h, a, c, o, _ -> started = listOf(h, a, c, o) }, {}, agentsOf = { if (it == "~fus") has else null }) }
+        onNodeWithText("Change").performClick()
+        pickIn("Agent", "Echo Agent")
+        onNodeWithText("Start").performClick()
+        assertEquals(listOf("~fus", "echo", "/a/reins", """{"project":"personal/reins"}"""), started)
     }
 
     @Test fun hermesPromptShowsSpendAndBlocksOverCap() {

@@ -17,28 +17,28 @@ import androidx.compose.ui.test.runComposeUiTest
 import io.nisfeb.reins.reins.AccountRank
 import io.nisfeb.reins.reins.Dispatch
 import io.nisfeb.reins.reins.MachineRank
+import io.nisfeb.reins.reins.OutputContent
 import io.nisfeb.reins.reins.ProjectChoice
 import io.nisfeb.reins.reins.ScaffoldHost
+import io.nisfeb.reins.reins.SessionEvent
 import io.nisfeb.reins.reins.cleanupOpts
 import io.nisfeb.reins.reins.newProjectOpts
 import io.nisfeb.reins.reins.parseDispatch
+import io.nisfeb.reins.reins.parseEvent
 import io.nisfeb.reins.ui.NewProjectScreen
 import io.nisfeb.reins.ui.NewSessionScreen
 import io.nisfeb.reins.ui.ScaffoldActions
 import io.nisfeb.reins.ui.cleanupEligible
-import io.nisfeb.reins.reins.OutputContent
-import io.nisfeb.reins.reins.SessionEvent
-import io.nisfeb.reins.reins.parseEvent
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 import io.nisfeb.reins.ui.pickScaffoldHost
 import io.nisfeb.reins.ui.projectNameError
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.Timeout
-import kotlin.test.assertEquals
-import kotlin.test.assertNull
 
 /** The New project flow (v0.1.6 brief part B), client side. */
 @OptIn(ExperimentalTestApi::class)
@@ -85,7 +85,8 @@ class NewProjectTest {
     @Test
     fun newSessionOffersNewProject() = runComposeUiTest {
         var opened = false
-        setContent { NewSessionScreen(dispatch, {}, { _, _, _, _ -> }, {}, onNewProject = { opened = true }) }
+        setContent { NewSessionScreen(dispatch, {}, { _, _, _, _, _ -> }, {}, onNewProject = { opened = true }) }
+        onNodeWithText("Other…").performClick()
         onNodeWithText("New project").performClick()
         assertEquals(true, opened)
     }
@@ -201,7 +202,7 @@ class NewProjectTest {
             MachineRank("~fus", "/f/demo-3", "master", false, 0, 0, emptyList()),
             MachineRank("~dux", "/d/demo-3", "master", false, 0, 0, emptyList()))))
         setContent {
-            NewSessionScreen(d, {}, { h, a, c, o -> started = listOf(h, a, c) }, {},
+            NewSessionScreen(d, {}, { h, a, c, _, _ -> started = listOf(h, a, c) }, {},
                 preselectProject = "demo-3", preselectShip = "~dux")
         }
         waitForIdle()

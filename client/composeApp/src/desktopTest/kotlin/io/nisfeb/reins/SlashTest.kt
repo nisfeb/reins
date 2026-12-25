@@ -2,6 +2,7 @@ package io.nisfeb.reins
 
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -13,6 +14,7 @@ import io.nisfeb.reins.reins.Dispatch
 import io.nisfeb.reins.reins.MachineRank
 import io.nisfeb.reins.reins.OutputContent
 import io.nisfeb.reins.reins.ProjectChoice
+import io.nisfeb.reins.reins.SessionCommand
 import io.nisfeb.reins.reins.SessionEvent
 import io.nisfeb.reins.reins.SessionSummary
 import io.nisfeb.reins.reins.SessionUiState
@@ -24,12 +26,12 @@ import io.nisfeb.reins.ui.SessionScreen
 import io.nisfeb.reins.ui.Slash
 import io.nisfeb.reins.ui.SlashAction
 import io.nisfeb.reins.ui.parseSlash
-import io.nisfeb.reins.ui.slashCommands
-import io.nisfeb.reins.ui.slashMenu
-import io.nisfeb.reins.ui.slashItems
 import io.nisfeb.reins.ui.sessionCommands
-import io.nisfeb.reins.reins.SessionCommand
-import androidx.compose.ui.test.assertTextEquals
+import io.nisfeb.reins.ui.slashCommands
+import io.nisfeb.reins.ui.slashItems
+import io.nisfeb.reins.ui.slashMenu
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -37,8 +39,6 @@ import kotlinx.serialization.json.put
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.Timeout
-import kotlin.test.assertEquals
-import kotlin.test.assertNull
 
 @OptIn(ExperimentalTestApi::class)
 class SlashTest {
@@ -176,12 +176,12 @@ class SlashTest {
         val dispatch = Dispatch(
             projects = listOf(ProjectChoice("p", listOf(MachineRank("~fus", "/a", "master", false, 0, 0, emptyList())))),
             accounts = listOf(AccountRank("work", 10, false, emptyList())), hermes = emptyList())
-        setContent { NewSessionScreen(dispatch, {}, { _, _, _, o -> opts = o }, {}) }
+        setContent { NewSessionScreen(dispatch, {}, { _, _, _, o, _ -> opts = o }, {}) }
         onNodeWithText("p").performClick()
         onNodeWithText("Start").performClick()
         assertNull((Json.parseToJsonElement(opts!!) as JsonObject)["model"])
-        onNodeWithContentDescription("Model").performClick()
-        onNodeWithText("Haiku 5.5").performClick()
+        onNodeWithText("Change").performClick()
+        pickIn("Model", "Haiku 5.5")
         onNodeWithText("Start").performClick()
         assertEquals("\"claude-haiku-5-5\"", (Json.parseToJsonElement(opts!!) as JsonObject)["model"].toString())
     }

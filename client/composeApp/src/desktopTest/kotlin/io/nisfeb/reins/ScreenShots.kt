@@ -1,34 +1,27 @@
 package io.nisfeb.reins
 
-import androidx.compose.foundation.layout.size
-import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import io.nisfeb.reins.ui.LocalRootPage
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.toAwtImage
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.runDesktopComposeUiTest
-import androidx.compose.ui.unit.dp
+import io.nisfeb.reins.reins.AccountEntry
+import io.nisfeb.reins.reins.AccountMachine
 import io.nisfeb.reins.reins.AccountRank
+import io.nisfeb.reins.reins.AccountState
 import io.nisfeb.reins.reins.AgentDesc
 import io.nisfeb.reins.reins.Assignee
 import io.nisfeb.reins.reins.Cadence
 import io.nisfeb.reins.reins.Device
 import io.nisfeb.reins.reins.Dispatch
+import io.nisfeb.reins.reins.ErrorReport
 import io.nisfeb.reins.reins.FleetPlan
+import io.nisfeb.reins.reins.HarnessVersion
 import io.nisfeb.reins.reins.Health
 import io.nisfeb.reins.reins.MachinePlan
-import io.nisfeb.reins.reins.MachineState
-import io.nisfeb.reins.reins.Sample
-import io.nisfeb.reins.ui.FleetUi
-import io.nisfeb.reins.ui.UpdateOffer
-import io.nisfeb.reins.reins.HarnessVersion
 import io.nisfeb.reins.reins.MachineRank
+import io.nisfeb.reins.reins.MachineState
 import io.nisfeb.reins.reins.ProjectChoice
+import io.nisfeb.reins.reins.Sample
+import io.nisfeb.reins.reins.ScaffoldHost
 import io.nisfeb.reins.reins.Schedule
 import io.nisfeb.reins.reins.ScheduleLast
 import io.nisfeb.reins.reins.ScheduleTarget
@@ -37,37 +30,33 @@ import io.nisfeb.reins.reins.Sid
 import io.nisfeb.reins.reins.Task
 import io.nisfeb.reins.reins.TaskHost
 import io.nisfeb.reins.reins.TurnState
+import io.nisfeb.reins.reins.UsageWindow
 import io.nisfeb.reins.ui.AboutScreen
 import io.nisfeb.reins.ui.AccountsScreen
-import io.nisfeb.reins.ui.NewProjectScreen
-import io.nisfeb.reins.ui.ReportsScreen
-import io.nisfeb.reins.ui.TextSizeSettings
-import io.nisfeb.reins.ui.TextSizes
-import io.nisfeb.reins.urbit.MemoryPrefs
-import io.nisfeb.reins.reins.AccountEntry
-import io.nisfeb.reins.reins.AccountMachine
-import io.nisfeb.reins.reins.AccountState
-import io.nisfeb.reins.reins.ErrorReport
-import io.nisfeb.reins.reins.ScaffoldHost
-import io.nisfeb.reins.reins.UsageWindow
-import io.nisfeb.reins.ui.KeymapSettingsScreen
+import io.nisfeb.reins.ui.DevicesScreen
+import io.nisfeb.reins.ui.FleetUi
 import io.nisfeb.reins.ui.Keymap
+import io.nisfeb.reins.ui.KeymapSettingsScreen
+import io.nisfeb.reins.ui.LocalRootPage
+import io.nisfeb.reins.ui.MachinesPage
+import io.nisfeb.reins.ui.NewProjectScreen
 import io.nisfeb.reins.ui.NewSessionScreen
+import io.nisfeb.reins.ui.ReportsScreen
 import io.nisfeb.reins.ui.SchedulesScreen
 import io.nisfeb.reins.ui.SettingsScreen
 import io.nisfeb.reins.ui.SettingsSection
 import io.nisfeb.reins.ui.TasksScreen
+import io.nisfeb.reins.ui.TextSizeSettings
+import io.nisfeb.reins.ui.TextSizes
 import io.nisfeb.reins.ui.ThemeScreen
-import io.nisfeb.reins.ui.DevicesScreen
-import io.nisfeb.reins.ui.MachinesPage
+import io.nisfeb.reins.ui.UpdateOffer
 import io.nisfeb.reins.ui.theme.AccentSettings
-import io.nisfeb.reins.ui.theme.ReinsTheme
 import io.nisfeb.reins.ui.theme.ThemePreference
 import io.nisfeb.reins.ui.theme.ThemeSettings
+import io.nisfeb.reins.urbit.MemoryPrefs
+import java.io.File
 import org.junit.Assume.assumeTrue
 import org.junit.Test
-import java.io.File
-import javax.imageio.ImageIO
 
 /**
  * Headless screenshots of the screens outside the session shell (Settings,
@@ -217,8 +206,8 @@ class ScreenShots {
     @Test
     fun newSession() {
         assumeTrue(out != null)
-        shot("new-session") { NewSessionScreen(dispatch, {}, { _, _, _, _ -> }, {}) }
-        shot("new-session-phone", 412, 880) { NewSessionScreen(dispatch, {}, { _, _, _, _ -> }, {}) }
+        shot("new-session") { NewSessionScreen(dispatch, {}, { _, _, _, _, _ -> }, {}) }
+        shot("new-session-phone", 412, 880) { NewSessionScreen(dispatch, {}, { _, _, _, _, _ -> }, {}) }
     }
 
     @Test

@@ -18,14 +18,18 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import io.nisfeb.reins.reins.AccountEntry
+import io.nisfeb.reins.reins.AccountRank
 import io.nisfeb.reins.reins.AccountState
 import io.nisfeb.reins.reins.AgentDesc
 import io.nisfeb.reins.reins.Assignee
 import io.nisfeb.reins.reins.Cadence
 import io.nisfeb.reins.reins.Dispatch
+import io.nisfeb.reins.reins.MachineRank
 import io.nisfeb.reins.reins.OutputContent
+import io.nisfeb.reins.reins.ProjectChoice
 import io.nisfeb.reins.reins.QueuedMsg
 import io.nisfeb.reins.reins.RunOutcome
+import io.nisfeb.reins.reins.ScaffoldHost
 import io.nisfeb.reins.reins.Schedule
 import io.nisfeb.reins.reins.ScheduleRun
 import io.nisfeb.reins.reins.ScheduleTarget
@@ -51,6 +55,8 @@ import io.nisfeb.reins.ui.Keymap
 import io.nisfeb.reins.ui.LocalRootPage
 import io.nisfeb.reins.ui.NavBadges
 import io.nisfeb.reins.ui.NavDest
+import io.nisfeb.reins.ui.NewProjectScreen
+import io.nisfeb.reins.ui.NewSessionScreen
 import io.nisfeb.reins.ui.Pip
 import io.nisfeb.reins.ui.PipLevel
 import io.nisfeb.reins.ui.QuickPicker
@@ -333,6 +339,40 @@ class DesignShots {
                 runs = listOf(run(now - 3 * day, RunOutcome.Failed, "no network")), streak = 1),
             Schedule("s3", "Broken links", false, at("~zod", "Check"), Cadence.Hook, tz, 0, null, runs = listOf(run(now - 21 * day, RunOutcome.Reported)), hook = "0vab"),
         ), Dispatch(emptyList(), emptyList(), emptyList()), {}, { _, _ -> }, {}, {}, {}, now, onOpenRun = { _, _ -> }, hookBase = "https://s.example")
+    }
+
+    /** The New session form over the page it opened from. */
+    @Test
+    fun newSession() {
+        assumeTrue(out != null)
+        fun rank(ship: String, vararg why: String) = MachineRank(ship, "/w/reins", "master", false, 0, 0, why.toList())
+        val d = Dispatch(
+            listOf("personal/reins" to 30L, "personal/lattice" to 20L, "work/atlas" to 10L, "work/inkwell" to 5L)
+                .map { (n, at) -> ProjectChoice(n, listOf(rank("~zod", "clean"), rank("~nec", "busy")), at) },
+            listOf(AccountRank("main", 40, false, listOf("40% used")), AccountRank("work", 70, false, listOf("70% used"))), emptyList(),
+        )
+        val form: @Composable () -> Unit = { NewSessionScreen(d, {}, { _, _, _, _, _ -> }, {}, onNewProject = {}, shellMachines = setOf("~zod")) }
+        val shell: @Composable () -> Unit = { shellContent(NavDest.Board) { Board() }; form() }
+        val phone: @Composable () -> Unit = {
+            Column {
+                Box(Modifier.weight(1f)) { Board() }
+                BottomBar(NavDest.Board, {}, NavBadges(needsYou = 2, update = true))
+            }
+            form()
+        }
+        val change: androidx.compose.ui.test.ComposeUiTest.() -> Unit = { onNodeWithText("Change").performClick() }
+        val other: androidx.compose.ui.test.ComposeUiTest.() -> Unit = { onNodeWithText("Other…").performClick() }
+        shot("new-session-form") { shell() }
+        takeShots("new-session-change", 1440, 900, change) { shell() }
+        takeShots("new-session-other", 1440, 900, other) { shell() }
+        shot("phone-new-session", 412, 880) { phone() }
+        takeShots("phone-new-session-change", 412, 880, change) { phone() }
+        takeShots("phone-new-session-other", 412, 880, other) { phone() }
+        val project: @Composable () -> Unit = {
+            NewProjectScreen(d.copy(scaffold = listOf(ScaffoldHost("~zod", 8000), ScaffoldHost("~nec", 2000))), {}, { _, _, _, _, _ -> }, {})
+        }
+        shot("new-project-form") { shellContent(NavDest.Board) { Board() }; project() }
+        shot("phone-new-project", 412, 880) { Board(); project() }
     }
 
     @Test

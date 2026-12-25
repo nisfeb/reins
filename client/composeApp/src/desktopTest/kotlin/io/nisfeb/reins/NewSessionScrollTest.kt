@@ -2,6 +2,7 @@ package io.nisfeb.reins
 
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -29,12 +30,12 @@ class NewSessionScrollTest {
     @Test
     fun aShortWindowKeepsStartInViewAndScrollsTheRest() = runDesktopComposeUiTest(width = 360, height = 320) {
         var started = false
-        setContent { NewSessionScreen(dispatch, {}, { _, _, _, _ -> started = true }, {}) }
-        onNodeWithText("personal/reins").performClick()
+        setContent { NewSessionScreen(dispatch, {}, { _, _, _, _, _ -> started = true }, {}) }
+        onNodeWithText("Change").performScrollTo().performClick()
         // Start is pinned below the choices, on screen without any scrolling
         onNodeWithText("Start").assertIsDisplayed()
         // the last choice is off the bottom of a 320px window, but scrolls into view
-        onNodeWithText("Permission mode", ignoreCase = true).performScrollTo().assertIsDisplayed()
+        onNodeWithContentDescription("Effort").performScrollTo().assertIsDisplayed()
         onNodeWithText("Start").assertIsDisplayed().performClick()
         assertTrue(started)
     }
