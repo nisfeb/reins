@@ -168,11 +168,12 @@ class ClaudeCodeSession implements DriverSession {
               private connLookup: (id: string) => ConnSecret | undefined = () => undefined,
               // the activity log: each mail call and each secret given
               private audit: (e: AuditEntry) => void = () => {}) {
-    if (labels) {
-      this.labeler = new Labeler(sdkLabelAsk(queryFn as any, () => this.agentEnv), label => this.giveLabel(label));
-    }
     let parsed: Record<string, unknown> = {};
     try { parsed = JSON.parse(opts); } catch { /* opts optional */ }
+    if (labels) {
+      this.labeler = new Labeler(sdkLabelAsk(queryFn as any, () => this.agentEnv), label => this.giveLabel(label),
+        typeof parsed.title === 'string' ? parsed.title : '');
+    }
     // counted even with no cap set, so a cap set later from the app applies at once
     this.spend = caps ? caps.session() : null;
     if (this.spend && parsed.overrideCap === true) this.spend.overridden = true;

@@ -5,6 +5,7 @@
 // session's title unless the user named the session by hand. The project
 // is not part of the label: the app shows it beside the label.
 import { tmpdir } from 'node:os';
+import { errLine } from './reports.js';
 
 export const LABEL_MODEL = 'haiku';
 export const LABEL_TIMEOUT_MS = 45_000;
@@ -66,7 +67,7 @@ export class Labeler {
   private busy = false;
   private dirty = false;
   private stopped = false;
-  constructor(private ask: LabelAsk, private emit: (label: string) => void) {}
+  constructor(private ask: LabelAsk, private emit: (label: string) => void, current = '') { this.current = current; }
 
   said(text: string): void { if (text.trim()) this.reply = text; }
 
@@ -89,9 +90,10 @@ export class Labeler {
           const label = cleanLabel(await this.ask(labelPrompt(this.asks, this.current, this.reply)));
           if (this.stopped) return;
           if (label && label !== this.current) { this.current = label; this.emit(label); }
-        } catch {
-          // ponytail: a label that could not be made is not worth a word to
-          // the user; a message that came meanwhile, or the next, asks again
+        } catch (e) {
+          // not worth a word to the user: a message that came meanwhile, or
+          // the next, asks again
+          console.error(`[labels] no label: ${errLine(e)}`);
         }
       } while (this.dirty && !this.stopped);
     } finally {
