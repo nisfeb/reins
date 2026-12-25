@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -38,8 +39,10 @@ import io.nisfeb.reins.reins.StatusTone
 import io.nisfeb.reins.ui.theme.Radii
 import io.nisfeb.reins.ui.theme.RowDensity
 import io.nisfeb.reins.ui.theme.LocalDesign
+import io.nisfeb.reins.ui.theme.selectedLook
 import io.nisfeb.reins.ui.theme.tint
 import io.nisfeb.reins.ui.theme.toneColor
+import io.nisfeb.reins.ui.theme.toneFill
 
 // The shared pieces every screen is built from, in the redesign's look: a
 // slim screen bar, amber choice chips, rounded panels under small-caps
@@ -98,7 +101,7 @@ fun ChoiceChip(
         colors = FilterChipDefaults.filterChipColors(
             containerColor = colors.surface,
             labelColor = colors.onSurfaceVariant,
-            selectedContainerColor = tint(colors.primary, 0.16f),
+            selectedContainerColor = tint(colors.primaryFixed, 0.16f),
             selectedLabelColor = colors.primary,
             selectedLeadingIconColor = colors.primary,
             selectedTrailingIconColor = colors.primary,
@@ -106,7 +109,7 @@ fun ChoiceChip(
         border = FilterChipDefaults.filterChipBorder(
             enabled = enabled, selected = selected,
             borderColor = colors.outlineVariant,
-            selectedBorderColor = colors.primary.copy(alpha = 0.45f),
+            selectedBorderColor = colors.primaryFixed.copy(alpha = 0.45f),
             selectedBorderWidth = 1.dp,
         ),
     )
@@ -137,7 +140,7 @@ fun Panel(
 ) {
     val colors = MaterialTheme.colorScheme
     val loud = tone == StatusTone.Attention || tone == StatusTone.Error
-    val edge = if (loud) toneColor(tone!!) else null
+    val edge = if (loud) toneFill(tone!!) else null
     Column(
         modifier.fillMaxWidth().clip(Radii.lg)
             .background(if (edge != null) tint(edge, 0.08f) else panelColor())
@@ -200,7 +203,7 @@ fun PanelRow(
     val colors = MaterialTheme.colorScheme
     Row(
         modifier.fillMaxWidth().heightIn(min = 44.dp)
-            .background(if (selected) tint(colors.primary, 0.12f) else androidx.compose.ui.graphics.Color.Transparent)
+            .selectedLook(selected)
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -232,7 +235,7 @@ fun TonePill(text: String, tone: StatusTone, modifier: Modifier = Modifier) {
     val c = toneColor(tone)
     Text(
         text, maxLines = 1, color = c, style = MaterialTheme.typography.labelSmall,
-        modifier = modifier.background(tint(c, 0.14f), Radii.pill).padding(horizontal = 8.dp, vertical = 2.dp),
+        modifier = modifier.background(tint(toneFill(tone), 0.14f), Radii.pill).padding(horizontal = 8.dp, vertical = 2.dp),
     )
 }
 
@@ -269,3 +272,57 @@ fun FieldHeader(title: String, modifier: Modifier = Modifier) {
  */
 fun Modifier.readable(max: androidx.compose.ui.unit.Dp = 880.dp): Modifier =
     wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = max).fillMaxWidth()
+
+// Material's own button, switch, menu and dialog, in the app's look. They
+// carry Material's names so a screen in this package gets them without an
+// import; ThemeGuardTest refuses an import of Material's.
+
+/** The main action: solid in the accent as the user picked it. Everything else is a text or outlined button. */
+@Composable
+fun Button(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    shape: androidx.compose.ui.graphics.Shape = Radii.md,
+    colors: androidx.compose.material3.ButtonColors = with(MaterialTheme.colorScheme) {
+        ButtonDefaults.buttonColors(containerColor = primaryFixed, contentColor = onPrimaryFixed)
+    },
+    contentPadding: androidx.compose.foundation.layout.PaddingValues = ButtonDefaults.ContentPadding,
+    content: @Composable RowScope.() -> Unit,
+) = androidx.compose.material3.Button(onClick, modifier, enabled, shape, colors, contentPadding = contentPadding, content = content)
+
+/** A switch whose track is the accent when on. */
+@Composable
+fun Switch(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, modifier: Modifier = Modifier, enabled: Boolean = true) =
+    androidx.compose.material3.Switch(checked, onCheckedChange, modifier, enabled = enabled, colors = with(MaterialTheme.colorScheme) {
+        androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = primaryFixed, checkedThumbColor = onPrimaryFixed)
+    })
+
+/** A menu on the surface colour, edged, with the panels' corner. */
+@Composable
+fun DropdownMenu(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    modifier: Modifier = Modifier,
+    properties: androidx.compose.ui.window.PopupProperties = androidx.compose.ui.window.PopupProperties(focusable = true),
+    content: @Composable ColumnScope.() -> Unit,
+) = androidx.compose.material3.DropdownMenu(
+    expanded, onDismissRequest, modifier, properties = properties, shape = Radii.md,
+    containerColor = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    content = content,
+)
+
+/** A dialog on the surface colour. Cancel sits left of the action. */
+@Composable
+fun AlertDialog(
+    onDismissRequest: () -> Unit,
+    confirmButton: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    dismissButton: (@Composable () -> Unit)? = null,
+    title: (@Composable () -> Unit)? = null,
+    text: (@Composable () -> Unit)? = null,
+    properties: androidx.compose.ui.window.DialogProperties = androidx.compose.ui.window.DialogProperties(),
+) = androidx.compose.material3.AlertDialog(
+    onDismissRequest, confirmButton, modifier, dismissButton, title = title, text = text, shape = Radii.lg,
+    containerColor = MaterialTheme.colorScheme.surface, properties = properties,
+)

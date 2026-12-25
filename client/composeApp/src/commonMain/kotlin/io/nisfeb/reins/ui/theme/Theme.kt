@@ -7,6 +7,8 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.remember
+import androidx.compose.material3.ColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -111,6 +113,12 @@ internal fun talonColors(darkTheme: Boolean) = if (darkTheme) DarkColors else Li
 /** A user-made theme brings its own light or dark mode; otherwise [darkTheme] decides. */
 fun effectiveDark(customTheme: CustomTheme?, darkTheme: Boolean): Boolean = customTheme?.dark ?: darkTheme
 
+/** [base] with the user's chosen accent, and text on it to match; unchanged without one. */
+internal fun withAccent(base: ColorScheme, accent: Color?): ColorScheme = if (accent == null) base else base.copy(
+    primary = accent,
+    onPrimary = if (accent.luminance() > 0.5f) Color(0xFF1C1917) else Color(0xFFFFFFFF),
+)
+
 @Composable
 fun ReinsTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
@@ -133,13 +141,9 @@ fun ReinsTheme(
     val dark = effectiveDark(customTheme, darkTheme)
     val base = customTheme?.let(::customScheme) ?: talonColors(dark)
     SystemBarsAppearance(dark, base.background)
-    val effective = if (accentOverride == null) base else base.copy(
-        primary = accentOverride,
-        onPrimary = if (accentOverride.luminance() > 0.5f) Color(0xFF1C1917)
-        else Color(0xFFFFFFFF),
-    )
+    val scheme = remember(dark, customTheme, accentOverride) { readableScheme(withAccent(base, accentOverride)) }
     MaterialTheme(
-        colorScheme = effective,
+        colorScheme = scheme,
         typography = TalonTypography.scaled(textScale),
         // near-square corners on every Material surface (cards, dialogs,
         // text fields, chips), so the app reads less like a chat app

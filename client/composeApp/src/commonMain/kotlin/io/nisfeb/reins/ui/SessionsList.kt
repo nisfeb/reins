@@ -42,8 +42,6 @@ import io.nisfeb.reins.reins.Sid
 import io.nisfeb.reins.reins.canRemove
 import io.nisfeb.reins.reins.restartLabel
 import androidx.compose.foundation.layout.Box
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Surface
@@ -523,7 +521,7 @@ private fun SessionRow(s: SessionSummary, now: Long, onOpen: (SessionSummary) ->
         focused -> colors.surfaceContainerHighest
         open -> colors.surfaceContainerHigh
         hovered -> colors.surfaceContainer
-        status.group == StatusGroup.NeedsYou -> tint(colors.primary, 0.07f)
+        status.group == StatusGroup.NeedsYou -> tint(colors.primaryFixed, 0.07f)
         else -> Color.Transparent
     }
     val bg by animateColorAsState(target, LocalDesign.current.motion.spec(), label = "row")
@@ -538,7 +536,7 @@ private fun SessionRow(s: SessionSummary, now: Long, onOpen: (SessionSummary) ->
     val unread = status.unread
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 1.dp).clip(Radii.md).background(bg)
-            .then(if (unread) Modifier.border(1.dp, colors.primary.copy(alpha = 0.55f), Radii.md) else Modifier)
+            .then(if (unread) Modifier.border(1.dp, colors.primaryFixed.copy(alpha = 0.55f), Radii.md) else Modifier)
             .hoverable(interaction)
             .onPressShift { shift = it }
             .clickable(interactionSource = interaction, indication = androidx.compose.foundation.LocalIndication.current) {
@@ -560,7 +558,7 @@ private fun SessionRow(s: SessionSummary, now: Long, onOpen: (SessionSummary) ->
                 Text(m, style = MaterialTheme.typography.bodySmall,
                     color = when (status.tone) {
                         StatusTone.Attention, StatusTone.Error, StatusTone.Working -> toneColor(status.tone)
-                        else -> colors.onSurfaceVariant.copy(alpha = 0.75f)
+                        else -> colors.onSurfaceVariant
                     },
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
             }
@@ -573,7 +571,7 @@ private fun SessionRow(s: SessionSummary, now: Long, onOpen: (SessionSummary) ->
                     androidx.compose.material3.Icon(
                         if (starred) StarGlyph else StarOutlineGlyph,
                         contentDescription = label,
-                        tint = if (starred) colors.primary else colors.onSurfaceVariant.copy(alpha = 0.7f),
+                        tint = if (starred) colors.primary else colors.onSurfaceVariant,
                         modifier = Modifier
                             .padding(end = 4.dp)
                             .size(14.dp)
@@ -581,12 +579,12 @@ private fun SessionRow(s: SessionSummary, now: Long, onOpen: (SessionSummary) ->
                             .then(if (onToggleStar != null) Modifier.clickable(onClick = onToggleStar) else Modifier),
                     )
                 }
-                if (unread) Box(Modifier.size(8.dp).background(colors.primary, CircleShape).semantics { contentDescription = "Unread" })
+                if (unread) Box(Modifier.size(8.dp).background(colors.primaryFixed, CircleShape).semantics { contentDescription = "Unread" })
                 else StatusDot(status.tone)
             }
             Spacer(Modifier.height(6.dp))
             Text(if (finished) io.nisfeb.reins.reins.sessionStatusLabel(s) else relativeAge(now, s.active),
-                style = MaterialTheme.typography.labelSmall, color = colors.outline)
+                style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
         }
         actions()
     }
@@ -625,7 +623,7 @@ internal fun CompactSearchField(value: String, onValue: (String) -> Unit, focus:
                 Spacer(Modifier.width(8.dp))
                 Box(Modifier.weight(1f)) {
                     if (value.isEmpty()) Text("Search sessions", style = MaterialTheme.typography.bodyMedium,
-                        color = colors.onSurfaceVariant.copy(alpha = 0.7f))
+                        color = colors.onSurfaceVariant)
                     inner()
                 }
             }

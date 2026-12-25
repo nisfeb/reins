@@ -110,7 +110,7 @@ class TextScaleTest {
         setContent {
             ReinsTheme(customTheme = theme, textScale = sizes.ui) {
                 val t = MaterialTheme.typography.bodyMedium.fontSize.value / TalonTypography.bodyMedium.fontSize.value
-                seen = t to MaterialTheme.colorScheme.primary
+                seen = t to MaterialTheme.colorScheme.primaryFixed
                 TextSizeSettings(sizes)
             }
         }

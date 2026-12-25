@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -197,7 +196,7 @@ private fun FleetRowView(row: FleetRow, onOpen: () -> Unit, onStop: () -> Unit) 
     }
     Row(
         Modifier.fillMaxWidth().clip(Radii.md)
-            .background(if (row.needsAttention != null) tint(colors.primary, 0.10f) else panelColor())
+            .background(if (row.needsAttention != null) tint(colors.primaryFixed, 0.10f) else panelColor())
             .clickable { onOpen() }.padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),

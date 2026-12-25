@@ -173,7 +173,7 @@ fun QuickPicker(
                         },
                     decorationBox = { inner ->
                         Box {
-                            if (query.isEmpty()) Text(placeholder, style = MaterialTheme.typography.titleMedium, color = colors.outline)
+                            if (query.isEmpty()) Text(placeholder, style = MaterialTheme.typography.titleMedium, color = colors.onSurfaceVariant)
                             inner()
                         }
                     },
@@ -199,7 +199,7 @@ private fun PickRow(item: PickItem, selected: Boolean, onHover: () -> Unit, onCl
     LaunchedEffect(hovered) { if (hovered) onHover() }
     Row(
         Modifier.fillMaxWidth().clip(Radii.md)
-            .background(if (selected) colors.primary.copy(alpha = 0.14f).compositeOver(colors.surfaceContainerHigh) else colors.surfaceContainerHigh)
+            .background(if (selected) colors.primaryFixed.copy(alpha = 0.14f).compositeOver(colors.surfaceContainerHigh) else colors.surfaceContainerHigh)
             .hoverable(hover).clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -217,7 +217,7 @@ private fun PickRow(item: PickItem, selected: Boolean, onHover: () -> Unit, onCl
         }
         item.hint?.let {
             Spacer(Modifier.width(4.dp))
-            Text(it, style = MaterialTheme.typography.labelSmall, color = colors.outline, maxLines = 1)
+            Text(it, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant, maxLines = 1)
         }
     }
 }

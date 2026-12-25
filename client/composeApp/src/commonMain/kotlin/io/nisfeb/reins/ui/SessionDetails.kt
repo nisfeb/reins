@@ -171,7 +171,7 @@ fun SessionDetailsSheet(
                 var pick by remember { mutableStateOf(false) }
                 Box {
                     TextButton(onClick = { pick = true }) { Text("Switch account…") }
-                    androidx.compose.material3.DropdownMenu(expanded = pick, onDismissRequest = { pick = false }) {
+                    DropdownMenu(expanded = pick, onDismissRequest = { pick = false }) {
                         switchAccounts.forEach { acc ->
                             androidx.compose.material3.DropdownMenuItem(
                                 text = { Text(accountName(acc)) },
@@ -217,7 +217,7 @@ fun SessionDetailsSheet(
 @Composable
 private fun RenameSessionDialog(initial: String, onConfirm: (String) -> Unit, onCancel: () -> Unit) {
     var text by remember { mutableStateOf(initial) }
-    androidx.compose.material3.AlertDialog(
+    AlertDialog(
         onDismissRequest = onCancel,
         title = { Text("Rename session") },
         text = {

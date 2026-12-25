@@ -2,6 +2,7 @@ package io.nisfeb.reins.ui.theme
 
 import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
@@ -123,4 +124,43 @@ fun contrast(a: Color, b: Color): Float {
     val l1 = a.luminance() + 0.05f
     val l2 = b.luminance() + 0.05f
     return maxOf(l1, l2) / minOf(l1, l2)
+}
+
+/**
+ * [c] moved toward black (or toward white when [dark]) until it reads at
+ * 4.5:1 on every one of [on], keeping its hue as far as it can.
+ */
+fun readableOn(c: Color, on: List<Color>, dark: Boolean): Color {
+    val toward = if (dark) Color.White else Color.Black
+    var t = 0f
+    var out = c
+    while (t < 1f && on.any { contrast(out, it) < 4.5f }) { t += 0.02f; out = lerp(c, toward, t.coerceAtMost(1f)) }
+    return out
+}
+
+/**
+ * [s] as the app draws with it. Every role used for words (`primary`,
+ * `secondary` for links, `error`, `tertiary` and the two surface texts) reads at 4.5:1 on the page,
+ * on panels and on its own wash, whatever theme or accent the user picked.
+ * The accent as picked is kept in `primaryFixed`, for fills: the main button,
+ * dots, badges and washes.
+ */
+fun readableScheme(s: ColorScheme): ColorScheme {
+    val dark = s.background.luminance() < 0.5f
+    val pages = listOf(s.background, s.surface, s.surfaceContainer, s.surfaceContainerHigh)
+    fun word(c: Color) = readableOn(c, pages + c.copy(alpha = 0.16f).compositeOver(s.surface), dark)
+    fun onFill(want: Color, fill: Color) =
+        if (contrast(want, fill) >= 4.5f) want else listOf(Color.Black, Color.White).maxBy { contrast(it, fill) }
+    val primary = word(s.primary)
+    val error = word(s.error)
+    val tertiary = word(s.tertiary)
+    return s.copy(
+        primary = primary, onPrimary = onFill(s.onPrimary, primary),
+        primaryFixed = s.primary, onPrimaryFixed = onFill(s.onPrimary, s.primary),
+        secondary = word(s.secondary),
+        error = error, onError = onFill(s.onError, error),
+        tertiary = tertiary, onTertiary = onFill(s.onTertiary, tertiary),
+        onSurface = readableOn(s.onSurface, pages, dark),
+        onSurfaceVariant = readableOn(s.onSurfaceVariant, pages, dark),
+    )
 }

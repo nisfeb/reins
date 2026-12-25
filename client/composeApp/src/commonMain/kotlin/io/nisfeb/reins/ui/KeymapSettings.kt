@@ -164,7 +164,7 @@ private fun KeymapRow(
     ) {
         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
         val chipColor = when {
-            capturing -> tint(MaterialTheme.colorScheme.primary, 0.16f)
+            capturing -> tint(MaterialTheme.colorScheme.primaryFixed, 0.16f)
             conflicted -> tint(MaterialTheme.colorScheme.error, 0.16f)
             else -> cardColor()
         }

@@ -13,13 +13,13 @@ import androidx.compose.ui.unit.dp
 val CornerSoft = RoundedCornerShape(8.dp)
 
 /** A tighter corner, for small chips and swatches. */
-val CornerSoftSmall = RoundedCornerShape(5.dp)
+val CornerSoftSmall = RoundedCornerShape(6.dp)
 
 /** The Material components' corners (buttons, cards, menus, dialogs, text fields). */
 val ReinsShapes = Shapes(
     extraSmall = CornerSoftSmall,
     small = CornerSoft,
     medium = RoundedCornerShape(10.dp),
-    large = RoundedCornerShape(14.dp),
-    extraLarge = RoundedCornerShape(18.dp),
+    large = RoundedCornerShape(12.dp),
+    extraLarge = RoundedCornerShape(12.dp),
 )

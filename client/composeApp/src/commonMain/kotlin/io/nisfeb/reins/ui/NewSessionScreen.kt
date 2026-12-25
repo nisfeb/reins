@@ -410,7 +410,7 @@ private fun ChoiceRow(selected: Boolean, label: String, fill: Boolean = true, on
     Row(
         (if (fill) Modifier.fillMaxWidth() else Modifier.padding(end = 8.dp))
             .padding(vertical = 1.dp).clip(io.nisfeb.reins.ui.theme.Radii.md)
-            .background(if (selected) io.nisfeb.reins.ui.theme.tint(colors.primary, 0.12f) else androidx.compose.ui.graphics.Color.Transparent)
+            .background(if (selected) io.nisfeb.reins.ui.theme.tint(colors.primaryFixed, 0.12f) else androidx.compose.ui.graphics.Color.Transparent)
             .heightIn(min = 44.dp).clickable(onClick = onClick).padding(end = 12.dp),
         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
     ) {

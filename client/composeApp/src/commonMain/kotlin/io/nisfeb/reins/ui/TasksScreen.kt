@@ -22,9 +22,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -795,8 +792,8 @@ private fun SheetCreatedBanner(
     FlowRow(
         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
             .clip(Radii.md)
-            .background(tint(colors.primary, 0.12f))
-            .border(1.dp, colors.primary.copy(alpha = 0.45f), Radii.md)
+            .background(tint(colors.primaryFixed, 0.12f))
+            .border(1.dp, colors.primaryFixed.copy(alpha = 0.45f), Radii.md)
             .padding(horizontal = 10.dp, vertical = 6.dp)
             .testTag("sheet-created-banner"),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -919,7 +916,7 @@ private fun SpecPane(
             .background(cardColor())
             .border(
                 1.dp,
-                if (highlight) colors.primary.copy(alpha = 0.55f) else colors.outlineVariant.copy(alpha = 0.5f),
+                if (highlight) colors.primaryFixed.copy(alpha = 0.55f) else colors.outlineVariant.copy(alpha = 0.5f),
                 Radii.md,
             )
             .padding(10.dp),
@@ -1069,8 +1066,8 @@ private fun TaskCard(
     val colors = MaterialTheme.colorScheme
     Column(
         modifier = Modifier.fillMaxWidth().clip(Radii.md)
-            .background(if (asks) tint(colors.primary, 0.10f) else cardColor())
-            .then(if (asks) Modifier.border(1.dp, colors.primary.copy(alpha = 0.5f), Radii.md) else Modifier)
+            .background(if (asks) tint(colors.primaryFixed, 0.10f) else cardColor())
+            .then(if (asks) Modifier.border(1.dp, colors.primaryFixed.copy(alpha = 0.5f), Radii.md) else Modifier)
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {

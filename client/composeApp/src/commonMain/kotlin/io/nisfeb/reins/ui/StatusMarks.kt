@@ -37,6 +37,7 @@ import io.nisfeb.reins.ui.theme.Motion
 import io.nisfeb.reins.ui.theme.Radii
 import io.nisfeb.reins.ui.theme.tint
 import io.nisfeb.reins.ui.theme.toneColor
+import io.nisfeb.reins.ui.theme.toneFill
 
 /** A small rounded mark naming a session's agent: CC for Claude Code, He for Hermes, >_ for a shell. */
 @Composable
@@ -65,7 +66,7 @@ fun AgentCapsule(agentId: String, modifier: Modifier = Modifier, height: Dp = 20
  */
 @Composable
 fun StatusDot(tone: StatusTone, modifier: Modifier = Modifier, size: Dp = 8.dp) {
-    val color = toneColor(tone)
+    val color = toneFill(tone)
     when (tone) {
         StatusTone.Working -> CircularProgressIndicator(
             modifier = modifier.size(size + 4.dp), color = color, strokeWidth = 2.dp,
@@ -101,7 +102,7 @@ fun SectionHeader(title: String, count: Int, modifier: Modifier = Modifier, tone
                 color = tone?.let { toneColor(it) } ?: MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f, fill = false),
             )
-            Text("$count", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+            Text("$count", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         trailing()
     }

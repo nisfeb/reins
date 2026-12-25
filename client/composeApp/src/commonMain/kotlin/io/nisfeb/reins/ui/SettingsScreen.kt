@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -168,7 +167,7 @@ private fun NavItem(label: String, selected: Boolean, quiet: Boolean = false, on
             else -> colors.onSurface
         },
         modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp).clip(Radii.md)
-            .background(if (selected) tint(colors.primary, 0.14f) else androidx.compose.ui.graphics.Color.Transparent)
+            .background(if (selected) tint(colors.primaryFixed, 0.14f) else androidx.compose.ui.graphics.Color.Transparent)
             .selectable(selected = selected, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 9.dp),
     )

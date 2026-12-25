@@ -46,7 +46,6 @@ import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.text.selection.TextSelectionColors
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -93,7 +92,6 @@ import io.nisfeb.reins.ui.theme.tint
 import io.nisfeb.reins.ui.theme.toneColor
 import io.nisfeb.reins.ui.theme.Radii
 import androidx.compose.foundation.border
-import androidx.compose.material3.Button
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
@@ -924,7 +922,7 @@ fun SessionScreen(
                             if (onLogin != null) TextButton(onClick = { loggingIn = true }) { Text("Log in…") }
                             if (canSwitch) Box {
                                 TextButton(onClick = { pick = true }) { Text("Switch account") }
-                                androidx.compose.material3.DropdownMenu(expanded = pick, onDismissRequest = { pick = false }) {
+                                DropdownMenu(expanded = pick, onDismissRequest = { pick = false }) {
                                     switchAccounts.forEach { acc ->
                                         androidx.compose.material3.DropdownMenuItem(
                                             text = { Text(accountName(acc)) },
@@ -966,7 +964,7 @@ fun SessionScreen(
                 // through a translucent code chip or tinted on top of one.
                 val selColors = TextSelectionColors(
                     handleColor = MaterialTheme.colorScheme.primary,
-                    backgroundColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
+                    backgroundColor = MaterialTheme.colorScheme.primaryFixed.copy(alpha = 0.4f),
                 )
                 CompositionLocalProvider(LocalTextSelectionColors provides selColors) {
                 SelectionContainer {
@@ -2620,7 +2618,7 @@ private fun MessageRow(
             .hoverable(interactionSource)
             .background(
                 when {
-                    menuOpen -> MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                    menuOpen -> MaterialTheme.colorScheme.primaryFixed.copy(alpha = 0.12f)
                     hovered -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f)
                     else -> Color.Transparent
                 },

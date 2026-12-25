@@ -4,12 +4,16 @@ import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.unit.dp
 import io.nisfeb.reins.reins.StatusTone
@@ -18,7 +22,7 @@ import io.nisfeb.reins.reins.StatusTone
 object Radii {
     val sm = RoundedCornerShape(6.dp)
     val md = RoundedCornerShape(10.dp)
-    val lg = RoundedCornerShape(14.dp)
+    val lg = RoundedCornerShape(12.dp)
     val pill = RoundedCornerShape(50)
 }
 
@@ -48,7 +52,7 @@ data class Design(val motion: Motion = Motion.Snappy, val density: RowDensity = 
 
 val LocalDesign = staticCompositionLocalOf { Design() }
 
-/** The colour of a status [tone]: attention is the accent, error is error, quiet and done are muted. */
+/** The colour a status [tone]'s words take: attention is the accent's ink, error is error, quiet and done are muted. */
 @Composable
 @ReadOnlyComposable
 fun toneColor(tone: StatusTone): Color = with(MaterialTheme.colorScheme) {
@@ -57,9 +61,22 @@ fun toneColor(tone: StatusTone): Color = with(MaterialTheme.colorScheme) {
         StatusTone.Error -> error
         StatusTone.Working -> tertiary
         StatusTone.Quiet -> onSurfaceVariant
-        StatusTone.Done -> outline
+        StatusTone.Done -> onSurfaceVariant
     }
 }
+
+/** The colour a status [tone]'s dot, wash or edge takes: the accent itself for attention, else [toneColor]. */
+@Composable
+@ReadOnlyComposable
+fun toneFill(tone: StatusTone): Color =
+    if (tone == StatusTone.Attention) MaterialTheme.colorScheme.primaryFixed else toneColor(tone)
+
+/** How a selected row, chip or card looks everywhere: a light wash of the accent with an outline of it. */
+@Composable
+fun Modifier.selectedLook(selected: Boolean, shape: Shape = Radii.sm): Modifier =
+    if (!selected) this else with(MaterialTheme.colorScheme) {
+        background(tint(primaryFixed, 0.14f), shape).border(1.dp, primaryFixed.copy(alpha = 0.5f), shape)
+    }
 
 /** [color] laid thinly over the surface, for a tinted row or chip. */
 @Composable

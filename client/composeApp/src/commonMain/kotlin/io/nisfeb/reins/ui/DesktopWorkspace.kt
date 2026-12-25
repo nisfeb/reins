@@ -43,7 +43,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -479,7 +478,7 @@ fun DesktopShell(
                                 shadowElevation = 6.dp,
                                 modifier = Modifier
                                     .offset { with(density) { IntOffset((local.x + 8.dp.toPx()).toInt(), (local.y + 8.dp.toPx()).toInt()) } }
-                                    .border(1.dp, MaterialTheme.colorScheme.primary, Radii.md),
+                                    .border(1.dp, MaterialTheme.colorScheme.primaryFixed, Radii.md),
                             ) {
                                 Text(drag.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                     color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelMedium,
@@ -613,7 +612,7 @@ private fun TabStrip(
                 val hovered by hover.collectIsHoveredAsState()
                 val dropHere = dropTarget == TabDrop.Into(i)
                 val bg by animateColorAsState(when {
-                    dropHere -> tint(colors.primary, 0.16f)
+                    dropHere -> tint(colors.primaryFixed, 0.16f)
                     active -> colors.surface
                     hovered -> colors.surfaceContainerHigh
                     else -> colors.surfaceContainerLow
@@ -624,7 +623,7 @@ private fun TabStrip(
                         // included) opens the context menu below
                         Modifier.height(30.dp).clip(Radii.md).background(bg)
                             .then(when {
-                                dropHere -> Modifier.border(1.dp, colors.primary, Radii.md)
+                                dropHere -> Modifier.border(1.dp, colors.primaryFixed, Radii.md)
                                 active -> Modifier.border(1.dp, colors.outlineVariant, Radii.md)
                                 else -> Modifier
                             })
@@ -672,7 +671,7 @@ private fun TabStrip(
                         }
                         // more than one pane asking: say how many
                         if (asking > 1) Text("$asking", style = MaterialTheme.typography.labelSmall,
-                            color = colors.onPrimary, modifier = Modifier.background(colors.primary, Radii.pill).padding(horizontal = 5.dp))
+                            color = colors.onPrimaryFixed, modifier = Modifier.background(colors.primaryFixed, Radii.pill).padding(horizontal = 5.dp))
                         Box(Modifier.alpha(if (active || hovered) 1f else 0f)) { PaneControl(CloseGlyph, "Close tab") { onCloseTab(i) } }
                     }
                     DropdownMenu(expanded = menuTab == i, onDismissRequest = { menuTab = null }) {
@@ -686,7 +685,7 @@ private fun TabStrip(
             if (dragging) {
                 val newHere = dropTarget == TabDrop.New
                 Box(Modifier.height(30.dp).clip(Radii.md)
-                    .background(if (newHere) tint(colors.primary, 0.16f) else colors.surfaceContainerLow)
+                    .background(if (newHere) tint(colors.primaryFixed, 0.16f) else colors.surfaceContainerLow)
                     .border(1.dp, if (newHere) colors.primary else colors.outlineVariant, Radii.md)
                     .padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
                     Text("+ New tab", maxLines = 1, style = MaterialTheme.typography.labelMedium,
@@ -1021,7 +1020,7 @@ private fun PaneFrame(
         Row(
             Modifier.fillMaxWidth().height(if (LocalDesign.current.density == io.nisfeb.reins.ui.theme.RowDensity.Compact) 32.dp else 38.dp)
                 .background(when {
-                    state == PaneSignal.Waiting -> tint(colors.primary, 0.08f)
+                    state == PaneSignal.Waiting -> tint(colors.primaryFixed, 0.08f)
                     focused -> colors.surfaceContainer
                     else -> colors.surfaceContainerLow
                 })
