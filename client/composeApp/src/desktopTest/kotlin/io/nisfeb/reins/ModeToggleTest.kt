@@ -26,6 +26,9 @@ import io.nisfeb.reins.reins.setMode
 import io.nisfeb.reins.reins.startOpts
 import io.nisfeb.reins.ui.NewSessionScreen
 import io.nisfeb.reins.ui.SessionScreen
+import kotlin.coroutines.ContinuationInterceptor
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -38,9 +41,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.Test
-import kotlin.coroutines.ContinuationInterceptor
-import kotlin.test.assertEquals
-import kotlin.test.assertNull
 
 @OptIn(ExperimentalCoroutinesApi::class, ExperimentalTestApi::class)
 class ModeToggleTest {
@@ -143,7 +143,7 @@ class ModeToggleTest {
             mode = "default",
         )
         waitForIdle()
-        onNodeWithText("· mode: Manual").assertExists()
+        onNodeWithText("Mode: Manual").assertExists()
         onNodeWithContentDescription("Permission mode").performClick()
         onNodeWithText("Accept edits").performClick()
         assertEquals(listOf("acceptEdits"), chosen)
@@ -187,13 +187,14 @@ class ModeToggleTest {
         var opts: String? = null
         val remembered = mutableListOf<String>()
         setContent {
-            NewSessionScreen(dispatch, {}, { _, _, _, o -> opts = o }, {},
+            NewSessionScreen(dispatch, {}, { _, _, _, o, _ -> opts = o }, {},
                 initialMode = "auto", onModeChosen = { remembered.add(it) })
         }
         onNodeWithText("p").performClick()
         onNodeWithText("Start").performClick()
         assertEquals("auto", (Json.parseToJsonElement(opts!!) as JsonObject)["permissionMode"]?.let { it.toString().trim('"') })
-        onNodeWithText("Plan").performClick()
+        onNodeWithText("Change").performClick()
+        pickIn("Permissions", "Plan")
         assertEquals(listOf("plan"), remembered)
         onNodeWithText("Start").performClick()
         assertEquals("plan", (Json.parseToJsonElement(opts!!) as JsonObject)["permissionMode"]?.let { it.toString().trim('"') })

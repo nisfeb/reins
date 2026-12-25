@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -44,7 +43,8 @@ import io.nisfeb.reins.reins.newMachinesSince
  * screen refreshes every 10 s; the app itself runs nothing.
  */
 @Composable
-fun AddMachineDialog(devices: List<Device>, onDismiss: () -> Unit) {
+fun AddMachineDialog(devices: List<Device>, onAddShip: (String) -> Unit = {}, onDismiss: () -> Unit) {
+    var ship by remember { mutableStateOf("") }
     // the machines there were when the dialog opened; anything else is new
     val before = remember { devices.map { it.ship }.toSet() }
     var target by remember { mutableStateOf("") }
@@ -121,6 +121,14 @@ fun AddMachineDialog(devices: List<Device>, onDismiss: () -> Unit) {
                         "(from `claude setup-token`). A machine with no login cannot run Claude sessions.",
                     style = small, color = muted,
                 )
+                Text("Already running reins?", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 12.dp))
+                Text("A ship with the %reins desk and its harness, which allows this ship, is added by its name.", style = small, color = muted)
+                Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(ship, { ship = it }, label = { Text("~ship") }, singleLine = true,
+                        modifier = Modifier.weight(1f).testTag("addShip"))
+                    TextButton(onClick = { onAddShip(ship.trim()); ship = "" }, enabled = ship.trim().let { it.startsWith("~") && it.length > 1 },
+                        modifier = Modifier.testTag("addShipConfirm")) { Text("Add") }
+                }
                 Text("New machines", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 12.dp))
                 val fresh = newMachinesSince(before, devices, System.currentTimeMillis() / 1000)
                 if (fresh.isEmpty()) {

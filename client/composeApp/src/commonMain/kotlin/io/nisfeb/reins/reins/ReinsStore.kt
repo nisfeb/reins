@@ -9,35 +9,36 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 /**
  * The slice of [ReinsApi] that [ReinsStore] depends on. Defining it as an
@@ -231,7 +232,16 @@ data class SessionUiState(
     val stamps: Map<Long, Long> = emptyMap(),
     /** A change to a queued message that could not be made, and why; null when none. */
     val notice: QueueNotice? = null,
-)
+    /**
+     * The last few entries logged before a live-only follow began, so the
+     * session list can say what the session asks or last said. [log] does not
+     * hold them (it stays without gaps); empty once the history is loaded.
+     */
+    val tail: List<Pair<Long, SessionEvent>> = emptyList(),
+) {
+    /** The latest entries known, for the session list. */
+    fun recent(): List<Pair<Long, SessionEvent>> = if (tail.isEmpty()) log else tail + log
+}
 
 /**
  * Why a change to a queued message was not made, to show: [resend] is
@@ -581,6 +591,35 @@ class ReinsStore(
         collectJobs[sid] = scope.launch {
             follow(sid, runCatching { openFrom(sid, nextExpected[sid] ?: 0L) }.getOrNull())
         }
+        if (s.events > 0L) scope.launch { peekTail(sid) }
+    }
+
+    // one at a time: a start follows every running session at once
+    private val peeking = kotlinx.coroutines.sync.Mutex()
+
+    /**
+     * Read the last [TAIL_PEEK] entries before the first one held, for the
+     * session list: the request it waits on, or its last words. Once per
+     * session. Best effort: without them the row offers to open the session
+     * instead.
+     */
+    private suspend fun peekTail(sid: Sid) = peeking.withLock {
+        val upTo = head[sid] ?: return@withLock
+        if (_sessions.value[sid]?.tail?.isNotEmpty() == true) return@withLock
+        val entries = try {
+            feed.sessionLog(sid, maxOf(0L, upTo - TAIL_PEEK))
+        } catch (c: CancellationException) {
+            throw c
+        } catch (_: Throwable) {
+            return@withLock
+        }.filter { it.seq < upTo }.sortedBy { it.seq }.map { it.seq to it.event }
+        if (sid !in head) return@withLock   // opened meanwhile: the history is loaded or loading
+        update(sid) { st ->
+            // one that came live is newer, and is gone here once answered
+            val prompt = if (st.log.any { it.second is SessionEvent.PermissionRequest }) st.pendingPermission
+                else (entries + st.log).fold(SessionUiState()) { acc, (_, ev) -> applyEventState(acc, ev) }.pendingPermission
+            st.copy(tail = entries, pendingPermission = prompt)
+        }
     }
 
     // Sessions whose base path the ship refused, and when: [refreshSessions]
@@ -662,6 +701,7 @@ class ReinsStore(
                             mode = st.mode ?: hist.mode,
                             pendingPermission = prompt,
                             reconnecting = stillReconnecting,
+                            tail = emptyList(),
                         )
                     }
                     fetchStamps(sid, whole = fetchAllStamps)
@@ -791,8 +831,12 @@ class ReinsStore(
      * suspends until the subscribe is registered.
      */
     fun startSession(host: String, agentId: String, cwd: String, opts: String = "",
-                     sid: Sid = Sid(controller, UvKey.random())): Sid {
+                     sid: Sid = Sid(controller, UvKey.random()),
+                     /** The first message, sent once the ship has the start; blank for none. */
+                     first: String = ""): Sid {
         val command = startSession(sid, agentId, cwd, opts)
+        // shown at once, as any send is, and kept with a Retry if the start fails
+        if (first.isNotBlank()) firstSends[sid] = newSend(sid, host, first)
         // Confine the cross-session map and flow writes to the single store
         // thread (threading contract); the sid is returned synchronously.
         scope.launch {
@@ -819,6 +863,22 @@ class ReinsStore(
     // Each session started here: its host and start command, for a retry.
     private val startCommands = java.util.concurrent.ConcurrentHashMap<Sid, Pair<String, JsonObject>>()
 
+    // Each session's first message, until its start is known to have landed.
+    private val firstSends = java.util.concurrent.ConcurrentHashMap<Sid, TurnSend>()
+
+    /** [sid]'s start landed, or did not ([ok]): its first message goes, or says it has not (its Retry, or the start's, sends it). */
+    private suspend fun started(sid: Sid, host: String, ok: Boolean) {
+        val send = firstSends[sid] ?: return
+        val now = _turnSends.value[sid]?.firstOrNull { it.id == send.id }
+        if (!ok) { if (now?.state == SendState.Pending) setSend(sid, now.copy(state = SendState.Failed)); return }
+        firstSends.remove(sid)
+        when (now?.state) {
+            SendState.Pending -> deliver(sid, host, now)
+            SendState.Failed -> retryTurn(sid, host, now.id)
+            else -> {}
+        }
+    }
+
     /**
      * Poke a start. Never resent by itself: a second start resets the
      * ship's mirror and gets the live session reaped. Unacked, the ship's
@@ -828,6 +888,7 @@ class ReinsStore(
     private suspend fun pokeStart(sid: Sid, host: String, command: JsonObject) {
         try {
             feed.do_(host, command)
+            started(sid, host, true)
         } catch (c: CancellationException) {
             throw c
         } catch (e: java.io.IOException) {
@@ -835,12 +896,15 @@ class ReinsStore(
                 val msg = describe("start", e)
                 showProblem(msg, e)
                 update(sid) { it.copy(error = msg) }
+                started(sid, host, false)
                 return
             }
             // out of reach, it may still have landed (a PUT that timed out)
             scope.launch {
                 val listed = confirm { feed.sessions().any { it.sid == sid } }
-                if (!listed && _sessions.value[sid]?.log.isNullOrEmpty()) {
+                val landed = listed || !_sessions.value[sid]?.log.isNullOrEmpty()
+                started(sid, host, landed)
+                if (!landed) {
                     update(sid) {
                         it.copy(startUnconfirmed = true,
                             error = "start unconfirmed: the ship did not answer and does not list the session")
@@ -851,6 +915,7 @@ class ReinsStore(
             val msg = describe("start", e)
             showProblem(msg, e)
             update(sid) { it.copy(error = msg) }
+            started(sid, host, false)
         }
     }
 
@@ -873,7 +938,38 @@ class ReinsStore(
             took = st?.startUnconfirmed == true
             if (st == null || !took) cur else cur + (sid to st.copy(startUnconfirmed = false, error = null))
         }
-        if (took) scope.launch { pokeStart(sid, host, command) }
+        if (!took) return
+        // its first message is on its way with it: no Retry of its own meanwhile
+        firstSends[sid]?.let { f ->
+            _turnSends.value[sid]?.firstOrNull { it.id == f.id && it.state == SendState.Failed }?.let { setSend(sid, it.copy(state = SendState.Pending)) }
+        }
+        scope.launch { pokeStart(sid, host, command) }
+    }
+
+    /**
+     * Send [send], a first message whose start failed, again: the start goes
+     * first, unless the session runs after all (a second start would reset it).
+     */
+    private fun retryFirst(sid: Sid, send: TurnSend) {
+        val (host, command) = startCommands[sid] ?: return
+        setSend(sid, send.copy(startedAt = clock(), state = SendState.Pending))
+        Actions.record("send.retry", "sid" to sid, "id" to send.id, "was" to "unstarted")
+        update(sid) { it.copy(startUnconfirmed = false, error = null) }
+        scope.launch {
+            val up = try {
+                feed.sessions().any { it.sid == sid && it.isLive() }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (e: Exception) {
+                // not known: not started twice on a guess
+                val msg = describe("start", e)
+                showProblem(msg, e)
+                update(sid) { it.copy(startUnconfirmed = true, error = msg) }
+                started(sid, host, false)
+                return@launch
+            }
+            if (up) started(sid, host, true) else pokeStart(sid, host, command)
+        }
     }
 
     /** Look for something on the ship after each of [confirmDelaysMs]; true once found. */
@@ -1094,17 +1190,23 @@ class ReinsStore(
         if (images.isNotEmpty()) {
             _sentTurns.update { it + (sid to (it[sid].orEmpty() + SentTurn(text, images)).takeLast(MAX_SENT_TURNS)) }
         }
+        val send = newSend(sid, host, text, images, now)
+        if (send.state == SendState.Offline) kickOutbox() else scope.launch { deliver(sid, host, send, now) }
+    }
+
+    /** A turn on the session's list of sends, pending, or offline behind another that waits. */
+    private fun newSend(sid: Sid, host: String, text: String, images: List<PendingImage> = emptyList(), now: Boolean = false): TurnSend {
         val n = nextSendId.getAndIncrement()
-        val send = TurnSend(n, text, images, clock(), SendState.Pending, cid = "$cidBase.$n", host = host)
-        var behind = false
+        val fresh = TurnSend(n, text, images, clock(), SendState.Pending, cid = "$cidBase.$n", host = host)
+        var send = fresh
         _turnSends.update { m ->
             val cur = m[sid].orEmpty()
-            behind = cur.any { it.state == SendState.Offline }
-            m + (sid to boundSends(cur + if (behind) send.copy(state = SendState.Offline, waited = true) else send))
+            send = if (cur.any { it.state == SendState.Offline }) fresh.copy(state = SendState.Offline, waited = true) else fresh
+            m + (sid to boundSends(cur + send))
         }
-        Actions.record("send.new", "sid" to sid, "id" to n, "state" to if (behind) "offline" else "pending",
+        Actions.record("send.new", "sid" to sid, "id" to n, "state" to send.state.name.lowercase(),
             "images" to images.size.takeIf { it > 0 }, "now" to now.takeIf { it })
-        if (behind) kickOutbox() else scope.launch { deliver(sid, host, send, now) }
+        return send
     }
 
     // -- the outbox: sends waiting for a connection ---------------------------
@@ -1436,6 +1538,7 @@ class ReinsStore(
         val send = _turnSends.value[sid]?.firstOrNull {
             it.id == id && (it.state == SendState.Failed || it.state == SendState.Unconfirmed)
         } ?: return
+        if (firstSends[sid]?.id == id) return retryFirst(sid, send)
         val again = send.copy(startedAt = clock(), state = SendState.Pending, host = host)
         setSend(sid, again)
         Actions.record("send.retry", "sid" to sid, "id" to id, "was" to send.state.name.lowercase())
@@ -1532,11 +1635,11 @@ class ReinsStore(
         // while, shows nothing past the prompt.
         val before = _sessions.value[sid]
         val prompt = before?.pendingPermission?.takeIf { it.reqId == reqId }
-        val lastSeq = before?.log?.lastOrNull()?.first
+        val lastSeq = before?.recent()?.lastOrNull()?.first
         Actions.record("permission.answer", "sid" to sid, "verdict" to if (allow) "allow" else "deny", "from" to "screen")
         update(sid) { it.copy(pendingPermission = null) }
         launchPoke("answer", sid, undo = { st ->
-            if (prompt != null && st.pendingPermission == null && st.log.lastOrNull()?.first == lastSeq)
+            if (prompt != null && st.pendingPermission == null && st.recent().lastOrNull()?.first == lastSeq)
                 st.copy(pendingPermission = prompt) else st
         }) {
             try {
@@ -2009,6 +2112,7 @@ class ReinsStore(
                 turnStart.remove(sid)
                 gaveUpBackfill.remove(sid)
                 startCommands.remove(sid)
+                firstSends.remove(sid)
                 liveTimes.remove(sid)
                 stampedTo.remove(sid)
                 stampsOpened.remove(sid)
@@ -2733,6 +2837,10 @@ class ReinsStore(
 
     private companion object {
         const val MAX_BACKFILL_ATTEMPTS = 5
+
+        // ponytail: a request older than this many entries stays unknown to
+        // the list (its row offers Open); raise it if that happens in use
+        const val TAIL_PEEK = 40L
 
         // Longest wait between reconnect attempts after a feed drop.
         const val MAX_BACKOFF_MS = 30_000L

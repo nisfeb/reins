@@ -42,8 +42,6 @@ import io.nisfeb.reins.reins.Sid
 import io.nisfeb.reins.reins.canRemove
 import io.nisfeb.reins.reins.restartLabel
 import androidx.compose.foundation.layout.Box
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Surface
@@ -57,7 +55,12 @@ import androidx.compose.runtime.rememberUpdatedState
 import io.nisfeb.reins.reins.CLEARABLE_STATUSES
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.draw.alpha
+import io.nisfeb.reins.reins.placeOf
+import io.nisfeb.reins.ui.theme.toneFill
 import kotlinx.coroutines.delay
 import io.nisfeb.reins.reins.displayTitle
 import io.nisfeb.reins.reins.groupSessions
@@ -69,6 +72,7 @@ import io.nisfeb.reins.reins.shortShip
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.ui.draw.clip
@@ -120,10 +124,11 @@ fun SessionsList(
     starred: (SessionSummary) -> Boolean = { it.starred },
     /** Toggle a session's star/bookmark; null hides star actions (for tests/read-only callers). */
     onToggleStar: ((SessionSummary) -> Unit)? = null,
-    /** Desktop: the Finished group is a header that collapses, default collapsed. */
-    collapsibleFinished: Boolean = false,
-    /** Desktop: lead each row with the project (prominent), the generated title under it. */
-    prominentProject: Boolean = false,
+    /** What a session wants from you, answered from its row ([askActions]); null shows its status line. */
+    ask: (SessionSummary) -> RowAsk? = { null },
+    askActions: AskActions = AskActions(),
+    /** Whether rows only say what is asked, because the buttons are next to the list (the desktop's sessions page). */
+    quietAsks: Boolean = false,
     /**
      * Desktop: full-text search across session transcripts. When non-null a
      * non-blank query also matches transcript content, with those extra hits
@@ -142,9 +147,21 @@ fun SessionsList(
     isOpen: (Sid) -> Boolean = { false },
     /** Desktop: the focused pane's session, whose row is marked most strongly. */
     focused: Sid? = null,
+    /** More items for the filter menu (the phone's Refresh); call the given lambda to close it. */
+    menuExtra: @Composable (close: () -> Unit) -> Unit = {},
+    /**
+     * What stands over the list, given the search field and the filter
+     * button: side by side here, in the page's top bar on a phone.
+     */
+    header: @Composable (field: @Composable (Modifier) -> Unit, filter: @Composable () -> Unit) -> Unit = { field, filter ->
+        Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            field(Modifier.weight(1f))
+            filter()
+        }
+    },
 ) {
-    // desktop keeps the finished group collapsed until asked
-    var showFinished by remember { mutableStateOf(!collapsibleFinished) }
+    // the sections folded away; what ended stays folded until asked for
+    var folded by androidx.compose.runtime.saveable.rememberSaveable(saver = foldedSaver) { mutableStateOf(setOf(StatusGroup.Finished.label)) }
     var query by remember { mutableStateOf("") }
     // the group of projects shown; null is all. Kept across a rotation or a tab switch
     var groupPick by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
@@ -197,58 +214,36 @@ fun SessionsList(
         group != null -> "in $group"
         else -> null
     }
-    val sectionsWithEndable = if (onEndIdle != null && grouping != SidebarGrouping.Status) {
-        sections.count { (t, ss) -> t != "Starred" && endableIdleSessions(ss, waiting = waiting, starred = starred).isNotEmpty() }
-    } else 0
+    // a search looks inside the folded ones too
+    fun shows(title: String) = trimmedQuery.isNotEmpty() || title !in folded
+    @Composable
+    fun Heading(title: String, count: Int, tone: StatusTone? = null, trailing: @Composable () -> Unit = {}) =
+        SectionHeader(title, count, Modifier.clickable(onClickLabel = if (shows(title)) "Fold" else "Unfold") {
+            folded = if (title in folded) folded - title else folded + title
+        }, tone, open = shows(title), trailing = trailing)
     Box(Modifier.fillMaxSize()) {
       Column(Modifier.fillMaxSize()) {
         // one search box for everything: name filter and, on desktop, transcripts
-        CompactSearchField(query, { query = it }, searchFocus,
-            Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 6.dp))
-        Row(Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 12.dp),
-            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            // how the live sessions are grouped
-            SidebarGrouping.entries.forEach { g ->
-                Pill(g.label, selected = grouping == g, onClick = { grouping = g })
-            }
-            // work and personal apart: a pill per group of projects, when there are two or more
-            if (groups.isNotEmpty()) {
-                Box(Modifier.padding(horizontal = 4.dp).width(1.dp).height(14.dp)
-                    .background(MaterialTheme.colorScheme.outlineVariant))
-                groups.forEach { g ->
-                    Pill(g, selected = group == g, onClick = { groupPick = if (group == g) null else g })
-                }
-            }
-        }
+        header(
+            { m -> CompactSearchField(query, { query = it }, "Find a session", m, searchFocus) },
+            {
+                FilterButton(
+                    grouping, { grouping = it }, groups, group, { groupPick = it },
+                    endIdle = endableIdle.size, onEndIdle = { confirmEndIdle = endableIdle.map { it.sid }.toSet() to listScope },
+                    clearable = finished.count { it.status in CLEARABLE_STATUSES }, onClearFinished = { confirm = true },
+                    extra = menuExtra,
+                )
+            },
+        )
         LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 12.dp)) {
             if (sessions.isEmpty()) {
                 item { Text("No sessions yet", Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
-            if (grouping != SidebarGrouping.Status && sectionsWithEndable >= 2 && endableIdle.isNotEmpty()) {
-                item(key = "hend-all-idle") {
-                    Row(
-                        Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Spacer(Modifier.weight(1f))
-                        Text(
-                            "End all idle (${endableIdle.size})",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.clip(Radii.sm)
-                                .clickable(role = Role.Button) { confirmEndIdle = endableIdle.map { it.sid }.toSet() to listScope }
-                                .padding(horizontal = 8.dp, vertical = 4.dp),
-                        )
-                    }
-                }
-            }
             sections.forEach { (title, ss) ->
-                val tone = if (grouping == SidebarGrouping.Status && title == StatusGroup.NeedsYou.label) StatusTone.Attention else null
                 val sectionEndable = when {
-                    onEndIdle == null || title == "Starred" -> emptyList()
-                    grouping == SidebarGrouping.Status && title != StatusGroup.Idle.label -> emptyList()
+                    // by status, the filter menu's "End idle" covers it
+                    onEndIdle == null || title == "Starred" || grouping == SidebarGrouping.Status -> emptyList()
                     else -> endableIdleSessions(ss, waiting = waiting, starred = starred)
                 }
                 val sectionScope = when (grouping) {
@@ -257,7 +252,7 @@ fun SessionsList(
                     SidebarGrouping.Machine -> if (trimmedQuery.isNotEmpty()) "on $title matching \"$trimmedQuery\"" else "on $title"
                 }
                 item(key = "h$title") {
-                    SectionHeader(title, ss.size, tone = tone) {
+                    Heading(title, ss.size) {
                         if (sectionEndable.isNotEmpty()) {
                             val cd = sectionScope?.let { "End idle $it" } ?: "End idle"
                             Text(
@@ -272,7 +267,7 @@ fun SessionsList(
                         }
                     }
                 }
-                items(ss, key = { "l" + it.sid.key }) { s ->
+                if (shows(title)) items(ss, key = { "l" + it.sid.key }) { s ->
                     val isStar = starred(s)
                     val isFin = statusOf(s).group == StatusGroup.Finished
                     val clearable = isFin && s.status in CLEARABLE_STATUSES
@@ -281,12 +276,11 @@ fun SessionsList(
                     val hasMenu = canRestart || clearable || (!isFin && s.canRemove()) || canEnd || onToggleStar != null
                     SessionRow(
                         s, now, onOpen, statusOf(s), open = isOpen(s.sid), focused = focused == s.sid,
-                        prominentProject = prominentProject, onOpenInNewTab = onOpenInNewTab,
-                        starred = isStar,
-                        onToggleStar = onToggleStar?.let { fn -> { fn(s) } },
-                        actions = {
-                            if (hasMenu) {
+                        onOpenInNewTab = onOpenInNewTab,
+                        starred = isStar, ask = ask(s), askActions = askActions, quietAsk = quietAsks || focused == s.sid,
+                        actions = if (!hasMenu) null else { open, close ->
                                 RowActions(
+                                    open, close,
                                     s,
                                     onRestart = { onRestart(s) },
                                     onClear = if (clearable) ({ clear(s) }) else null,
@@ -298,31 +292,20 @@ fun SessionsList(
                                     starred = isStar,
                                     onToggleStar = onToggleStar?.let { fn -> { fn(s) } },
                                 )
-                            }
                         },
                     )
                 }
             }
-            if (finished.isNotEmpty()) item(key = "hfinished") {
-                SectionHeader(
-                    (if (collapsibleFinished) (if (showFinished) "▾ " else "▸ ") else "") + StatusGroup.Finished.label,
-                    finished.size,
-                    modifier = if (collapsibleFinished) Modifier.clickable { showFinished = !showFinished } else Modifier,
-                ) {
-                    Text("Clear finished", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.clip(Radii.sm).clickable { confirm = true }.padding(horizontal = 8.dp, vertical = 4.dp))
-                }
-            }
-            if (showFinished) items(finished, key = { "f" + it.sid.key }) { s ->
+            if (finished.isNotEmpty()) item(key = "hfinished") { Heading(StatusGroup.Finished.label, finished.size) }
+            if (shows(StatusGroup.Finished.label)) items(finished, key = { "f" + it.sid.key }) { s ->
                 val clearable = s.status in CLEARABLE_STATUSES
                 Swipeable(enabled = isTapToOpenMenuSupported && clearable, onSwiped = { clear(s) }) {
                     SessionRow(
                         s, now, onOpen, statusOf(s), open = isOpen(s.sid), focused = focused == s.sid,
-                        prominentProject = prominentProject, onOpenInNewTab = onOpenInNewTab,
-                        starred = false,
-                        onToggleStar = onToggleStar?.let { fn -> { fn(s) } },
-                        actions = {
+                        onOpenInNewTab = onOpenInNewTab,
+                        actions = { open, close ->
                             RowActions(
+                                open, close,
                                 s,
                                 onRestart = { onRestart(s) },
                                 onClear = if (clearable) ({ clear(s) }) else null,
@@ -445,9 +428,11 @@ fun transcriptOnlyHits(hits: List<SessionSearchHit>, shownSids: Set<Sid>): List<
 /** The undo window before a cleared session is forgotten on the ship. */
 private const val UNDO_MS = 5_000L
 
-/** A row's "⋯": Star/Unstar, End (running), Restart (or Start again), Clear, and Remove (unreachable). */
+/** A row's menu: Star/Unstar, End (running), Restart (or Start again), Clear, and Remove (unreachable). */
 @Composable
 private fun RowActions(
+    open: Boolean,
+    onClose: () -> Unit,
     s: SessionSummary,
     onRestart: () -> Unit,
     onClear: (() -> Unit)?,
@@ -456,26 +441,59 @@ private fun RowActions(
     starred: Boolean = false,
     onToggleStar: (() -> Unit)? = null,
 ) {
+    @Composable
+    fun Item(label: String, act: () -> Unit) = DropdownMenuItem(text = { Text(label) }, onClick = { onClose(); act() })
+    DropdownMenu(expanded = open, onDismissRequest = onClose) {
+        onToggleStar?.let { Item(if (starred) "Unstar" else "Star", it) }
+        onEnd?.let { Item("End", it) }
+        restartLabel(s.agentId, s.status)?.let { Item(it, onRestart) }
+        onClear?.let { Item("Clear", it) }
+        onRemove?.let { Item("Remove", it) }
+    }
+}
+
+private val foldedSaver = androidx.compose.runtime.saveable.Saver<androidx.compose.runtime.MutableState<Set<String>>, ArrayList<String>>(
+    save = { ArrayList(it.value) }, restore = { mutableStateOf(it.toSet()) })
+
+/** How the list is grouped and what it shows, and the clean-ups that cover all of it. */
+@Composable
+private fun FilterButton(
+    grouping: SidebarGrouping, onGrouping: (SidebarGrouping) -> Unit,
+    groups: List<String>, group: String?, onGroup: (String?) -> Unit,
+    endIdle: Int, onEndIdle: () -> Unit,
+    clearable: Int, onClearFinished: () -> Unit,
+    extra: @Composable (close: () -> Unit) -> Unit,
+) {
     var open by remember { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    @Composable
+    fun Choice(label: String, chosen: Boolean, pick: () -> Unit) = DropdownMenuItem(
+        text = { Text(label, color = if (chosen) colors.primary else colors.onSurface, fontWeight = if (chosen) FontWeight.SemiBold else null) },
+        modifier = Modifier.semantics { selected = chosen }, onClick = { open = false; pick() })
+    @Composable
+    fun Heading(text: String) = Text(text, Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+        style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
     Box {
-        IconTooltip("Session actions") {
-            TextButton(onClick = { open = true }, modifier = Modifier.semantics { contentDescription = "Session actions" }) {
-                androidx.compose.material3.Icon(MoreHorizGlyph, contentDescription = null, modifier = Modifier.size(20.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        IconTooltip("Filter and tidy") {
+            androidx.compose.material3.IconButton({ open = true }, Modifier.semantics { contentDescription = "Filter and tidy" }) {
+                androidx.compose.material3.Icon(FilterGlyph, null, Modifier.size(20.dp),
+                    // a filter that hides sessions says so
+                    tint = if (group != null) colors.primary else colors.onSurfaceVariant)
             }
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            onToggleStar?.let { toggle ->
-                DropdownMenuItem(text = { Text(if (starred) "Unstar" else "Star") }, onClick = { open = false; toggle() })
+        DropdownMenu(open, { open = false }) {
+            Heading("Group by")
+            SidebarGrouping.entries.forEach { g -> Choice(g.label, grouping == g) { onGrouping(g) } }
+            if (groups.isNotEmpty()) {
+                androidx.compose.material3.HorizontalDivider(color = colors.outlineVariant)
+                Heading("Show")
+                Choice("All projects", group == null) { onGroup(null) }
+                groups.forEach { g -> Choice(g, group == g) { onGroup(g) } }
             }
-            onEnd?.let { e ->
-                DropdownMenuItem(text = { Text("End") }, onClick = { open = false; e() })
-            }
-            restartLabel(s.agentId, s.status)?.let { label ->
-                DropdownMenuItem(text = { Text(label) }, onClick = { open = false; onRestart() })
-            }
-            onClear?.let { c -> DropdownMenuItem(text = { Text("Clear") }, onClick = { open = false; c() }) }
-            onRemove?.let { r -> DropdownMenuItem(text = { Text("Remove") }, onClick = { open = false; r() }) }
+            if (endIdle > 0 || clearable > 0) androidx.compose.material3.HorizontalDivider(color = colors.outlineVariant)
+            if (endIdle > 0) DropdownMenuItem(text = { Text("End idle ($endIdle)") }, onClick = { open = false; onEndIdle() })
+            if (clearable > 0) DropdownMenuItem(text = { Text("Clear finished ($clearable)") }, onClick = { open = false; onClearFinished() })
+            extra { open = false }
         }
     }
 }
@@ -505,16 +523,29 @@ fun sessionDetails(s: SessionSummary, labelOf: (host: String, account: String) -
         .filter { it.isNotEmpty() }
         .joinToString(" · ")
 
+/** A session's mark: its status, or a solid dot for a result you have not read. */
+@Composable
+internal fun SessionMark(status: RowStatus, modifier: Modifier = Modifier) =
+    Box(modifier.size(14.dp), contentAlignment = Alignment.Center) {
+        if (status.unread) Box(Modifier.size(8.dp).background(toneFill(StatusTone.Working), CircleShape).semantics { contentDescription = "Unread" })
+        else StatusDot(status.tone)
+    }
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun SessionRow(s: SessionSummary, now: Long, onOpen: (SessionSummary) -> Unit, status: RowStatus,
                        open: Boolean = false, focused: Boolean = false,
-                       prominentProject: Boolean = false,
                        onOpenInNewTab: ((SessionSummary) -> Unit)? = null,
                        starred: Boolean = false,
-                       onToggleStar: (() -> Unit)? = null,
-                       actions: @Composable () -> Unit = {}) {
+                       ask: RowAsk? = null, askActions: AskActions = AskActions(),
+                       /** Say what is asked in a line, without the buttons. */
+                       quietAsk: Boolean = false,
+                       /** The row's menu, given whether it is open and how to close it; null without one. */
+                       actions: (@Composable (open: Boolean, close: () -> Unit) -> Unit)? = null) {
     // whether Shift was held as this click's press began (desktop)
     var shift by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    fun press() = if (shift && onOpenInNewTab != null) onOpenInNewTab(s) else onOpen(s)
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
     val colors = MaterialTheme.colorScheme
@@ -523,93 +554,68 @@ private fun SessionRow(s: SessionSummary, now: Long, onOpen: (SessionSummary) ->
         focused -> colors.surfaceContainerHighest
         open -> colors.surfaceContainerHigh
         hovered -> colors.surfaceContainer
-        status.group == StatusGroup.NeedsYou -> tint(colors.primary, 0.07f)
         else -> Color.Transparent
     }
     val bg by animateColorAsState(target, LocalDesign.current.motion.spec(), label = "row")
     val finished = status.group == StatusGroup.Finished
-    // project (or General) leads on desktop, where titles are generated; the title leads elsewhere
-    val primary = if (prominentProject) s.project.ifBlank { if (s.isGeneral()) "General" else s.displayTitle() } else s.displayTitle()
-    val secondary = listOf(
-        if (prominentProject) s.sessionSummaryTitle() else s.project.ifBlank { if (s.isGeneral()) "General" else "" },
-        shortShip(s.host),
-    ).filter { it.isNotBlank() }.joinToString(" · ")
-    // a result you have not read: an accent outline, and the dot in the accent
-    val unread = status.unread
+    val small = MaterialTheme.typography.bodySmall
+    // a phone has no hover: a long press opens the menu, and what ended shows the button
+    val menuShown = menu || (if (isDesktopWorkspace) hovered else finished)
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 1.dp).clip(Radii.md).background(bg)
-            .then(if (unread) Modifier.border(1.dp, colors.primary.copy(alpha = 0.55f), Radii.md) else Modifier)
             .hoverable(interaction)
             .onPressShift { shift = it }
-            .clickable(interactionSource = interaction, indication = androidx.compose.foundation.LocalIndication.current) {
-                if (shift && onOpenInNewTab != null) onOpenInNewTab(s) else onOpen(s)
-            }
-            .padding(start = 10.dp, end = 4.dp, top = if (compact) 6.dp else 9.dp, bottom = if (compact) 6.dp else 9.dp),
+            // a click also takes the keyboard, which combinedClickable does not do
+            .then(if (actions == null || isDesktopWorkspace) Modifier.clickable(interaction, LocalIndication.current) { press() }
+                else Modifier.combinedClickable(interaction, LocalIndication.current, onLongClickLabel = "Session actions",
+                    onLongClick = { menu = true }) { press() })
+            .padding(start = 8.dp, end = 10.dp, top = if (compact) 5.dp else 8.dp, bottom = if (compact) 5.dp else 8.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        AgentCapsule(s.agentId, Modifier.padding(top = 1.dp))
-        Spacer(Modifier.width(10.dp))
+        SessionMark(status, Modifier.padding(top = 3.dp))
+        Spacer(Modifier.width(6.dp))
         Column(Modifier.weight(1f)) {
-            Text(primary, style = MaterialTheme.typography.bodyMedium, fontWeight = if (unread) FontWeight.Bold else FontWeight.SemiBold,
-                color = if (finished) colors.onSurfaceVariant else colors.onSurface,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (secondary.isNotBlank()) Text(secondary, style = MaterialTheme.typography.bodySmall,
-                color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            // one line saying why: what it needs, what it is doing, or its last output
-            status.message?.takeIf { !finished && (!compact || status.group != StatusGroup.Idle) }?.let { m ->
-                Text(m, style = MaterialTheme.typography.bodySmall,
-                    color = when (status.tone) {
-                        StatusTone.Attention, StatusTone.Error, StatusTone.Working -> toneColor(status.tone)
-                        else -> colors.onSurfaceVariant.copy(alpha = 0.75f)
-                    },
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
-            }
-        }
-        Spacer(Modifier.width(8.dp))
-        Column(horizontalAlignment = Alignment.End, modifier = Modifier.padding(top = 3.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (starred || (hovered && onToggleStar != null)) {
-                    val label = if (starred) "Unstar session" else "Star session"
-                    androidx.compose.material3.Icon(
-                        if (starred) StarGlyph else StarOutlineGlyph,
-                        contentDescription = label,
-                        tint = if (starred) colors.primary else colors.onSurfaceVariant.copy(alpha = 0.7f),
-                        modifier = Modifier
-                            .padding(end = 4.dp)
-                            .size(14.dp)
-                            .clip(CircleShape)
-                            .then(if (onToggleStar != null) Modifier.clickable(onClick = onToggleStar) else Modifier),
-                    )
+                Text(s.sessionSummaryTitle(), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
+                    color = if (finished) colors.onSurfaceVariant else colors.onSurface,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                if (starred) androidx.compose.material3.Icon(StarGlyph, contentDescription = "Starred", tint = colors.primary,
+                    modifier = Modifier.padding(start = 6.dp).size(13.dp))
+                Spacer(Modifier.width(8.dp))
+                // the age makes room for the menu's button
+                Box(contentAlignment = Alignment.CenterEnd) {
+                    Text(if (finished) io.nisfeb.reins.reins.sessionStatusLabel(s) else relativeAge(now, s.active),
+                        style = small, color = colors.onSurfaceVariant,
+                        modifier = Modifier.padding(end = if (!isDesktopWorkspace && menuShown && actions != null) 44.dp else 0.dp)
+                            .alpha(if (isDesktopWorkspace && menuShown && actions != null) 0f else 1f))
+                    if (actions != null && (isDesktopWorkspace || menuShown)) {
+                        Box(Modifier.size(if (isDesktopWorkspace) 22.dp else 40.dp).alpha(if (menuShown) 1f else 0f).clip(Radii.sm)
+                            .clickable(role = Role.Button) { menu = true }.semantics { contentDescription = "Session actions" },
+                            contentAlignment = Alignment.Center) {
+                            androidx.compose.material3.Icon(MoreHorizGlyph, null, Modifier.size(18.dp), tint = colors.onSurfaceVariant)
+                        }
+                    }
+                    actions?.invoke(menu) { menu = false }
                 }
-                if (unread) Box(Modifier.size(8.dp).background(colors.primary, CircleShape).semantics { contentDescription = "Unread" })
-                else StatusDot(status.tone)
             }
-            Spacer(Modifier.height(6.dp))
-            Text(if (finished) io.nisfeb.reins.reins.sessionStatusLabel(s) else relativeAge(now, s.active),
-                style = MaterialTheme.typography.labelSmall, color = colors.outline)
+            Text(placeOf(s), style = small, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // why it is here: what it asks, what it is doing, or its last words
+            val message = if (ask != null && status.group == StatusGroup.NeedsYou) ask.code ?: ask.text ?: status.message else status.message
+            val asks = ask != null && status.group == StatusGroup.NeedsYou && !quietAsk
+            if (!asks) message?.takeIf { !finished && (!compact || status.group != StatusGroup.Idle || status.unread) }?.let { m ->
+                Text(m, style = small, color = if (status.tone == StatusTone.Error) toneColor(status.tone) else colors.onSurfaceVariant,
+                    maxLines = if (status.unread) 2 else 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 1.dp))
+            }
+            if (ask != null && !quietAsk) AskBlock(s, ask, askActions, Modifier.padding(top = 5.dp, bottom = 3.dp))
         }
-        actions()
     }
-}
-
-/** A small rounded toggle, for the sidebar's grouping and project filters. */
-@Composable
-internal fun Pill(label: String, selected: Boolean, onClick: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    Text(
-        label, style = MaterialTheme.typography.labelMedium,
-        color = if (selected) colors.onSurface else colors.onSurfaceVariant,
-        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-        modifier = Modifier.clip(Radii.pill)
-            .background(if (selected) colors.surfaceContainerHighest else Color.Transparent)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 4.dp),
-    )
 }
 
 /** A short filled search box with a glyph and a placeholder, in place of a tall outlined field. */
 @Composable
-internal fun CompactSearchField(value: String, onValue: (String) -> Unit, focus: FocusRequester?, modifier: Modifier = Modifier) {
+internal fun CompactSearchField(
+    value: String, onValue: (String) -> Unit, placeholder: String, modifier: Modifier = Modifier, focus: FocusRequester? = null,
+) {
     val colors = MaterialTheme.colorScheme
     androidx.compose.foundation.text.BasicTextField(
         value, onValue, singleLine = true,
@@ -618,14 +624,15 @@ internal fun CompactSearchField(value: String, onValue: (String) -> Unit, focus:
         modifier = modifier.then(if (focus != null) Modifier.focusRequester(focus) else Modifier)
             .semantics { contentDescription = "Search" },
         decorationBox = { inner ->
-            Row(Modifier.clip(Radii.md).background(colors.surfaceContainerHigh).height(34.dp).padding(horizontal = 10.dp),
+            Row(Modifier.clip(Radii.sm).background(colors.surface).border(1.dp, colors.outlineVariant, Radii.sm)
+                .height(if (isDesktopWorkspace) 32.dp else 40.dp).padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 androidx.compose.material3.Icon(SearchGlyph, contentDescription = null,
                     tint = colors.onSurfaceVariant, modifier = Modifier.width(15.dp).height(15.dp))
                 Spacer(Modifier.width(8.dp))
                 Box(Modifier.weight(1f)) {
-                    if (value.isEmpty()) Text("Search sessions", style = MaterialTheme.typography.bodyMedium,
-                        color = colors.onSurfaceVariant.copy(alpha = 0.7f))
+                    if (value.isEmpty()) Text(placeholder, style = MaterialTheme.typography.bodyMedium,
+                        color = colors.onSurfaceVariant)
                     inner()
                 }
             }

@@ -115,7 +115,7 @@ private fun loadText(load: Double): String {
 }
 
 /** MB as GB with one decimal, rounded down. */
-private fun gb(mb: Long): String {
+fun gb(mb: Long): String {
     val tenths = mb.coerceAtLeast(0) * 10 / 1024
     return "${tenths / 10}.${tenths % 10}G"
 }

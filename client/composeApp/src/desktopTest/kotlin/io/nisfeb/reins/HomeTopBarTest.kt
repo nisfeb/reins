@@ -1,7 +1,9 @@
 package io.nisfeb.reins
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -13,7 +15,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
-import io.nisfeb.reins.ui.DevicesScreen
+import io.nisfeb.reins.ui.SessionsPage
 import io.nisfeb.reins.ui.logoColor
 import io.nisfeb.reins.ui.theme.ReinsTheme
 import io.nisfeb.reins.ui.theme.talonColors
@@ -29,49 +31,28 @@ class HomeTopBarTest {
     val timeout: Timeout = Timeout.seconds(60)
 
     @Test
-    fun theDesktopOverlayHasABackHeaderAndTrimmedMenu() = runComposeUiTest {
-        mainClock.autoAdvance = false
+    fun thePhonesSessionsPageLeadsWithItsNameAndStartsASession() = runComposeUiTest {
         val hits = mutableListOf<String>()
         setContent {
             ReinsTheme(darkTheme = false) {
                 Box(Modifier.size(360.dp, 720.dp)) {
-                    DevicesScreen(
-                        ourPatp = "~zod", devices = emptyList(), localAgents = null,
-                        onRefresh = { hits += "refresh" }, onBack = { hits += "back" },
-                        onAddDevice = {}, onSelectDevice = {},
-                        onOpenTasks = { hits += "tasks" }, onNewSession = { hits += "new" },
-                        onLogout = { hits += "logout" },
-                        onOpenAlerts = { hits += "alerts" }, onOpenTheme = { hits += "theme" },
-                        onRefreshSessions = { hits += "sessions" },
-                    )
+                    SessionsPage({ hits += "new" }, banner = "Pick a session for this image") { header ->
+                        Column { header({ m -> Text("field", m) }, { Text("filter") }); Text("rows") }
+                    }
                 }
             }
         }
-        fun settle() = repeat(60) { mainClock.advanceTimeByFrame() }
-        // Desktop overlay (isDesktopWorkspace=true here): a Back arrow leaves to the
-        // workspace, the title reads "Machines", and the rail-duplicate actions are gone.
-        onNodeWithText("Machines").assertIsDisplayed()
-        onNodeWithContentDescription("Back").assertIsDisplayed()
-        onNodeWithContentDescription("Settings").assertIsDisplayed()
-        onNodeWithContentDescription("reins").assertDoesNotExist()
-        for (d in listOf("New session", "Tasks", "Refresh")) {
-            onNodeWithContentDescription(d).assertDoesNotExist()
-        }
+        onNodeWithText("Sessions").assertIsDisplayed()
+        onNodeWithText("Pick a session for this image").assertIsDisplayed()
+        onNodeWithText("rows").assertIsDisplayed()
+        onNodeWithContentDescription("New session").performClick()
+        assertEquals(listOf("new"), hits)
+        // the search field opens from its button
+        onNodeWithText("field").assertDoesNotExist()
+        onNodeWithContentDescription("Find a session").performClick()
+        onNodeWithText("field").assertIsDisplayed()
         val bar = onNodeWithTag("homeTopBar").getBoundsInRoot()
         assertTrue(bar.bottom - bar.top <= 64.dp, "bar is ${bar.bottom - bar.top} tall")
-
-        hits.clear()   // the 10 s refresh poll fires once on composition
-        onNodeWithContentDescription("Back").performClick()
-        assertEquals(listOf("back"), hits)
-        hits.clear()
-        // The overflow keeps only the desktop-unique Alerts; Theme/Logout are rail buttons.
-        onNodeWithContentDescription("Settings").performClick()
-        settle()
-        onNodeWithText("Alerts").assertIsDisplayed()
-        for (t in listOf("Theme", "Log out")) onNodeWithText(t).assertDoesNotExist()
-        onNodeWithText("Alerts").performClick()
-        settle()
-        assertTrue("alerts" in hits, "alerts: $hits")
     }
 
     @Test

@@ -74,7 +74,7 @@ class AntigravityAccountTest {
     @Test
     fun theCardShowsQuotaAndHowToSignIn() = runComposeUiTest {
         val e = antigravityEntry(listOf("~beast"), { meta(at = 1, util = 40, signedIn = false) }, nowSec = 0)!!
-        setContent { AccountsScreen(accounts = listOf(e), nowSec = 0, embedded = true, onBack = {}) }
+        setContent { AccountsScreen(accounts = listOf(e), nowSec = 0) }
         onNodeWithText(ANTIGRAVITY_ACCOUNT).assertExists()
         onNodeWithText("Gemini · Session (5h)").assertExists()
         onNodeWithText("40%").assertExists()

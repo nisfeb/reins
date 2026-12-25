@@ -3,6 +3,7 @@ package io.nisfeb.reins
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -25,11 +26,9 @@ import io.nisfeb.reins.reins.Sid
 import io.nisfeb.reins.reins.TurnState
 import io.nisfeb.reins.reins.endIdleConfirmText
 import io.nisfeb.reins.reins.endableIdleSessions
-import io.nisfeb.reins.reins.fleetRows
 import io.nisfeb.reins.reins.isEndableIdle
 import io.nisfeb.reins.reins.isSystemSession
 import io.nisfeb.reins.ui.DevicesScreen
-import io.nisfeb.reins.ui.FleetScreen
 import io.nisfeb.reins.ui.SessionsList
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -83,6 +82,12 @@ class BulkEndIdleTest {
         needsAttention = needsAttention,
         starred = starred,
     )
+
+    /** Pick [item] from the list's filter menu. */
+    private fun ComposeUiTest.tidy(item: String, substring: Boolean = false) {
+        onNodeWithContentDescription("Filter and tidy").performClick()
+        onNodeWithText(item, substring = substring).performClick()
+    }
 
     @Test
     fun endableIdleFiltersWorkingUnknownNullStarredNeedsYouOutOfReachStartingAndSystemAgents() {
@@ -324,13 +329,13 @@ class BulkEndIdleTest {
                 clock = { now },
             )
         }
-        onNodeWithText("End idle").performClick()
+        tidy("End idle", substring = true)
         assertEquals(emptyList(), ended)
         onNodeWithText("End 2 idle sessions? 1 has an unread reply.", substring = true).assertIsDisplayed()
         onNodeWithText("Cancel").performClick()
         assertEquals(emptyList(), ended)
 
-        onNodeWithText("End idle").performClick()
+        tidy("End idle", substring = true)
         onNodeWithText("End all").performClick()
         assertEquals(listOf("idle1", "idle2"), ended)
     }
@@ -347,7 +352,8 @@ class BulkEndIdleTest {
         setContent {
             SessionsList(sessions = rows, onOpen = {}, onEndIdle = {}, clock = { now })
         }
-        assertEquals(0, onAllNodesWithText("End idle").fetchSemanticsNodes().size)
+        onNodeWithContentDescription("Filter and tidy").performClick()
+        assertEquals(0, onAllNodesWithText("End idle", substring = true).fetchSemanticsNodes().size)
     }
 
     @Test
@@ -366,9 +372,8 @@ class BulkEndIdleTest {
                 clock = { now },
             )
         }
-        // Project grouping: End all idle (3) at top + per-project End idle
-        onNodeWithText("Project").performClick()
-        onNodeWithText("End all idle (3)").assertIsDisplayed()
+        // by project: End idle per project, and over all of them in the menu
+        tidy("Project")
         assertEquals(2, onAllNodesWithText("End idle").fetchSemanticsNodes().size)
 
         // End idle on first project (personal/reins)
@@ -377,9 +382,8 @@ class BulkEndIdleTest {
         onNodeWithText("End all").performClick()
         assertEquals(listOf(listOf("r1", "r2")), ended)
 
-        // Machine grouping: End all idle (3) at top + per-machine End idle
-        onNodeWithText("Machine").performClick()
-        onNodeWithText("End all idle (3)").performClick()
+        tidy("Machine")
+        tidy("End idle (3)")
         onNodeWithText("End 3 idle sessions?", substring = true).assertIsDisplayed()
         onNodeWithText("End all").performClick()
         assertEquals(listOf("r1", "r2", "l1"), ended.last())
@@ -397,7 +401,7 @@ class BulkEndIdleTest {
                 clock = { now },
             )
         }
-        onNodeWithText("End idle").performClick()
+        tidy("End idle", substring = true)
         onNodeWithText("End 2 idle sessions?", substring = true).assertIsDisplayed()
         // Session "a" starts working before the user confirms
         rows = listOf(s("a", turn = TurnState.Working, active = now), s("b", active = now - 10))
@@ -447,7 +451,7 @@ class BulkEndIdleTest {
     }
 
     @Test
-    fun devicesScreenTracksReactiveWaitingSessionState() = runDesktopComposeUiTest(width = 420, height = 800) {
+    fun theListTracksReactiveWaitingState() = runDesktopComposeUiTest(width = 420, height = 800) {
         val ended = mutableListOf<List<String>>()
         val rows = listOf(
             s("wait", active = now),
@@ -456,136 +460,19 @@ class BulkEndIdleTest {
         // Drive waiting from a Compose state delegate without changing `rows`
         var waitingKey by mutableStateOf<String?>(null)
         setContent {
-            DevicesScreen(
-                ourPatp = "~zod",
-                devices = emptyList(),
-                localAgents = null,
-                onRefresh = {},
-                onBack = {},
-                onAddDevice = {},
-                onSelectDevice = {},
-                onNewSession = {},
-                onOpenTasks = {},
-                sessions = rows,
-                waitingSession = { it.sid.key == waitingKey },
-                onEndIdle = { targets -> ended.add(targets.map { it.sid.key }) },
-                showSessionsTab = true,
-            )
+            SessionsList(rows, {}, waiting = { it.key == waitingKey }, onEndIdle = { targets -> ended.add(targets.map { it.sid.key }) })
         }
         // Initially neither is waiting -> both are endable idle
-        onNodeWithText("End idle").performClick()
+        tidy("End idle", substring = true)
         onNodeWithText("End 2 idle sessions?", substring = true).assertIsDisplayed()
         onNodeWithText("Cancel").performClick()
 
         // Flip waiting state without changing `rows` -> "wait" must drop out of End idle right away
         waitingKey = "wait"
         waitForIdle()
-        onNodeWithText("End idle").performClick()
+        tidy("End idle", substring = true)
         onNodeWithText("End 1 idle session?", substring = true).assertIsDisplayed()
         onNodeWithText("End").performClick()
         assertEquals(listOf(listOf("idle")), ended)
-    }
-
-    @Test
-    fun fleetRowsAndFleetScreenEndIdlePerMachineAndGlobally() = runDesktopComposeUiTest(width = 700, height = 800) {
-        val summaries = listOf(
-            s("f1", host = "~fus", active = now),
-            s("f2", host = "~fus", turn = TurnState.Working, active = now - 5),
-            s("f3", host = "~fus", starred = true, active = now - 10),
-            s("d1", host = "~dux", active = now - 15),
-        )
-        val groups = fleetRows(
-            summaries = summaries,
-            unread = { it.sid.key == "f1" },
-        )
-        val fusRows = groups.first { it.host == "~fus" }.rows
-        assertTrue(fusRows.first { it.sid.key == "f1" }.endableIdle)
-        assertTrue(fusRows.first { it.sid.key == "f1" }.unread)
-        assertFalse(fusRows.first { it.sid.key == "f2" }.endableIdle)
-        assertFalse(fusRows.first { it.sid.key == "f3" }.endableIdle)
-
-        val ended = mutableListOf<List<String>>()
-        setContent {
-            FleetScreen(
-                groups = groups,
-                onOpen = { _, _ -> },
-                onStop = { _, _ -> },
-                onBack = {},
-                onEndIdle = { rows -> ended.add(rows.map { it.sid.key }) },
-            )
-        }
-        // Global top-bar End all idle (2)
-        onNodeWithText("End all idle (2)").performClick()
-        onNodeWithText("End 2 idle sessions? 1 has an unread reply.", substring = true).assertIsDisplayed()
-        onNodeWithText("End all").performClick()
-        assertEquals(listOf("f1", "d1"), ended.single())
-
-        // Per-machine End idle on ~dux
-        onNodeWithContentDescription("End idle on ~dux").performClick()
-        onNodeWithText("End 1 idle session on ~dux?", substring = true).assertIsDisplayed()
-        onNodeWithText("End").performClick()
-        assertEquals(listOf("d1"), ended.last())
-
-        // Per-machine End idle on ~fus notes unread reply
-        onNodeWithContentDescription("End idle on ~fus").performClick()
-        onNodeWithText("End 1 idle session on ~fus? 1 has an unread reply.", substring = true).assertIsDisplayed()
-        onNodeWithText("End").performClick()
-        assertEquals(listOf("f1"), ended.last())
-    }
-
-    @Test
-    fun fleetScreenRechecksIdleStateWhileConfirmDialogIsOpen() = runDesktopComposeUiTest(width = 700, height = 800) {
-        val ended = mutableListOf<String>()
-        var summaries by mutableStateOf(
-            listOf(
-                s("f1", host = "~fus", active = now),
-                s("d1", host = "~dux", active = now - 10),
-            )
-        )
-        setContent {
-            FleetScreen(
-                groups = fleetRows(summaries),
-                onOpen = { _, _ -> },
-                onStop = { _, _ -> },
-                onBack = {},
-                onEndIdle = { rows -> ended.addAll(rows.map { it.sid.key }) },
-            )
-        }
-        onNodeWithText("End all idle (2)").performClick()
-        onNodeWithText("End 2 idle sessions?", substring = true).assertIsDisplayed()
-        // f1 becomes working before the user confirms
-        summaries = listOf(
-            s("f1", host = "~fus", turn = TurnState.Working, active = now),
-            s("d1", host = "~dux", active = now - 10),
-        )
-        waitForIdle()
-        onNodeWithText("End 1 idle session?", substring = true).assertIsDisplayed()
-        onNodeWithText("End").performClick()
-        assertEquals(listOf("d1"), ended)
-    }
-
-    @Test
-    fun embeddedFleetScreenShowsEndAllIdleAcrossMultipleMachines() = runDesktopComposeUiTest(width = 700, height = 800) {
-        val groups = fleetRows(
-            listOf(
-                s("f1", host = "~fus", active = now),
-                s("d1", host = "~dux", active = now - 10),
-            )
-        )
-        val ended = mutableListOf<String>()
-        setContent {
-            FleetScreen(
-                groups = groups,
-                onOpen = { _, _ -> },
-                onStop = { _, _ -> },
-                onBack = {},
-                onEndIdle = { rows -> ended.addAll(rows.map { it.sid.key }) },
-                embedded = true,
-            )
-        }
-        onNodeWithText("End all idle (2)").performClick()
-        onNodeWithText("End 2 idle sessions?", substring = true).assertIsDisplayed()
-        onNodeWithText("End all").performClick()
-        assertEquals(listOf("f1", "d1"), ended)
     }
 }

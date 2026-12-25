@@ -84,27 +84,44 @@ class ToolBlocksTest {
                 OutputContent.ToolResult("t1", true, "file-a\nfile-b", false),
             ), {}, { _, _ -> }, {}, {})
         }
-        onNodeWithText("● Bash ls").assertIsDisplayed()
+        onNodeWithText("Ran a command: ls").assertIsDisplayed()
         assertEquals(0, onAllNodesWithText("file-a", substring = true).fetchSemanticsNodes().size)
-        onNodeWithText("● Bash ls").performClick()
+        onNodeWithText("Ran a command: ls").performClick()
         onNodeWithText("file-a", substring = true).assertIsDisplayed()
     }
 
     @Test
-    fun anEditExpandsToItsDiff() = runComposeUiTest {
+    fun aShortEditShowsItsDiffAndFolds() = runComposeUiTest {
         setContent {
             SessionScreen("t", stateOf(
                 OutputContent.Tool("t1", "Edit", """{"file_path":"/a.kt"}""", "@@ -1,1 +1,1 @@\n-old line\n+new line"),
             ), {}, { _, _ -> }, {}, {})
         }
-        onNodeWithText("● Edit /a.kt").performClick()
         onNodeWithText("-old line").assertIsDisplayed()
         onNodeWithText("+new line").assertIsDisplayed()
+        onNodeWithText("/a.kt").performClick()
+        assertEquals(0, onAllNodesWithText("+new line").fetchSemanticsNodes().size)
     }
 
     @Test
-    fun oldToolUseLinesRenderAsBefore() = runComposeUiTest {
+    fun oldToolUseLinesReadTheSame() = runComposeUiTest {
         setContent { SessionScreen("t", stateOf(OutputContent.ToolUse("Bash", "ls")), {}, { _, _ -> }, {}, {}) }
-        onNodeWithText("⏺ Bash(ls)").assertIsDisplayed()
+        onNodeWithText("Ran a command: ls").assertIsDisplayed()
+    }
+
+    @Test
+    fun aRunOfToolsIsOneLineOverItsCalls() = runComposeUiTest {
+        setContent {
+            SessionScreen("t", stateOf(
+                OutputContent.Tool("t1", "Read", """{"file_path":"/a.kt"}"""), OutputContent.ToolResult("t1", true, "aa", false),
+                OutputContent.Tool("t2", "Bash", """{"command":"ls"}"""), OutputContent.ToolResult("t2", false, "no such file", false),
+            ), {}, { _, _ -> }, {}, {})
+        }
+        onNodeWithText("Read 1 file, ran a command").assertIsDisplayed()
+        onNodeWithText("1 failed").assertIsDisplayed()
+        assertEquals(0, onAllNodesWithText("Ran a command: ls").fetchSemanticsNodes().size)
+        onNodeWithText("Read 1 file, ran a command").performClick()
+        onNodeWithText("Ran a command: ls").performClick()
+        onNodeWithText("no such file").assertIsDisplayed()
     }
 }

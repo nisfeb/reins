@@ -138,6 +138,7 @@ _resumed after a restart_
         onNodeWithText("Share").assertExists()
         onNodeWithText("Copy as Markdown").performClick() // close the menu
         onNodeWithContentDescription("Session details").performClick()
+        onNodeWithText("Export or share").performClick()
         onNodeWithText("Copy as markdown").assertExists()
         onNodeWithText("Save as file").assertExists()
         onNodeWithText("Share session").assertExists()

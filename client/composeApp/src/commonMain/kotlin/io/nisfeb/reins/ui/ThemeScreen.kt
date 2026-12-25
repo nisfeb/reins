@@ -6,7 +6,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,18 +16,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,7 +31,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.nisfeb.reins.ui.theme.AccentMode
 import io.nisfeb.reins.ui.theme.AccentSettings
@@ -72,182 +63,166 @@ fun ThemeScreen(
     multiShip: Boolean,
     /** The ship's %contacts color, the Profile accent's preview; null when unset. */
     profileAccentPreview: Color?,
-    onBack: () -> Unit,
     /** Whether talon's themes entry has been read from the ship; edits wait for it. */
     themesKnown: Boolean = true,
     /** Whether talon's accent entry has been read from the ship; edits wait for it. */
     accentKnown: Boolean = true,
-    /** Rendered inside the Settings nav: drop the Scaffold + top bar, show just the body. */
-    embedded: Boolean = false,
 ) {
-    val body: @Composable (PaddingValues) -> Unit = { padding ->
-        Column(
-            Modifier.fillMaxSize().padding(padding).imeAbove(padding)
-                .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            FieldHeader("Appearance")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ThemePreference.Mode.entries.forEach { m ->
-                    ChoiceChip(
-                        selected = mode == m,
-                        onClick = { onMode(m) },
-                        label = { Text(m.label()) },
-                    )
-                }
+    Column(
+        Modifier.fillMaxSize()
+            .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        FieldHeader("Theme")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ThemePreference.Mode.entries.forEach { m ->
+                ChoiceChip(
+                    selected = mode == m,
+                    onClick = { onMode(m) },
+                    label = { Text(m.label()) },
+                )
             }
-            Spacer(Modifier.height(4.dp))
-            FieldHeader("Motion")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        }
+        Panel(Modifier.padding(top = 8.dp), padding = false) {
+            PanelRow("Motion", trailing = {
                 io.nisfeb.reins.ui.theme.Motion.entries.forEach { m ->
                     ChoiceChip(selected = design.motion == m, onClick = { onDesign(design.copy(motion = m)) }, label = { Text(m.label) })
                 }
-            }
-            Spacer(Modifier.height(4.dp))
-            FieldHeader("Density")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            })
+            PanelDivider()
+            PanelRow("Spacing", trailing = {
                 io.nisfeb.reins.ui.theme.RowDensity.entries.forEach { d ->
                     ChoiceChip(selected = design.density == d, onClick = { onDesign(design.copy(density = d)) }, label = { Text(d.label) })
                 }
-            }
-            Spacer(Modifier.height(8.dp))
-
-            // ── Custom themes ───────────────────────────────────────
-            var themeDraft by remember { mutableStateOf<CustomTheme?>(null) }
-            val darkNow = MaterialTheme.colorScheme.background.luminance() < 0.5f
-            FieldHeader("Custom themes")
-            if (!themesKnown || !accentKnown) {
-                Text(
-                    "Loading your talon theme…",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
-            Text(
-                "Pick your own colors. Saved themes sync to your ship with " +
-                    "your other settings, so they follow you to every device.",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-            ) {
-                ChoiceChip(
-                    selected = themes.activeId == null,
-                    enabled = themesKnown,
-                    onClick = { onThemes(themes.copy(activeId = null)) },
-                    label = { Text("Built-in") },
-                )
-                themes.themes.forEach { t ->
-                    ChoiceChip(
-                        selected = themes.activeId == t.id,
-                        enabled = themesKnown,
-                        onClick = { onThemes(themes.copy(activeId = t.id)) },
-                        label = { Text(t.name) },
-                    )
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(enabled = themesKnown, onClick = {
-                    themeDraft = CustomTheme.blank(
-                        dark = darkNow,
-                        id = kotlin.random.Random.nextLong().toString(36).trimStart('-'),
-                    )
-                }) { Text("New theme") }
-                themes.active?.let { t ->
-                    OutlinedButton(enabled = themesKnown, onClick = { themeDraft = t }) { Text("Edit") }
-                    TextButton(enabled = themesKnown, onClick = {
-                        onThemes(themes.copy(themes = themes.themes.filter { it.id != t.id }, activeId = null))
-                    }) { Text("Delete") }
-                }
-            }
-            themeDraft?.takeIf { themesKnown }?.let { d ->
-                CustomThemeEditor(
-                    draft = d,
-                    onDraft = { themeDraft = it },
-                    onCancel = { themeDraft = null },
-                    onSave = {
-                        val others = themes.themes.filter { it.id != d.id }
-                        onThemes(themes.copy(themes = others + d, activeId = d.id))
-                        themeDraft = null
-                    },
-                )
-            }
-            Spacer(Modifier.height(8.dp))
-
-            // ── Accent color ────────────────────────────────────────
-            val accentEnabled = AccentSettings.isEnabled(accent, multiShip)
-            var customHexInput by remember(accent.customHex) { mutableStateOf(accent.customHex.orEmpty()) }
-            FeatureToggleRow(
-                label = "Custom accent color",
-                description = if (multiShip) {
-                    "Tints the send icon, focused text fields, and per-" +
-                        "ship pip. On for multi-ship users by default."
-                } else {
-                    "Tints the send icon, focused text fields, and " +
-                        "other primary-colored UI. Off keeps the brand " +
-                        "amber everywhere."
-                },
-                enabled = accentEnabled,
-                onChange = { on -> onAccent(accent.copy(enabled = on)) },
-                switchEnabled = accentKnown,
-            )
-            if (accentEnabled && accentKnown) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ChoiceChip(
-                        selected = accent.mode == AccentMode.Profile,
-                        onClick = { onAccent(accent.copy(mode = AccentMode.Profile)) },
-                        label = { Text("Profile color") },
-                    )
-                    ChoiceChip(
-                        selected = accent.mode == AccentMode.Custom,
-                        onClick = { onAccent(accent.copy(mode = AccentMode.Custom)) },
-                        label = { Text("Custom hex") },
-                    )
-                }
-                when (accent.mode) {
-                    AccentMode.Profile -> AccentSwatchRow(
-                        label = "Pulled from your %contacts profile",
-                        color = profileAccentPreview,
-                        fallbackHint = "Set a color on your profile to customize.",
-                    )
-                    AccentMode.Custom -> Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        OutlinedTextField(
-                            value = customHexInput,
-                            onValueChange = { customHexInput = it },
-                            placeholder = { Text("#RRGGBB") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f),
-                        )
-                        val previewColor = remember(customHexInput) { parseHexColor(customHexInput) }
-                        Box(
-                            Modifier.size(40.dp).clip(CornerSoft)
-                                .background(previewColor ?: MaterialTheme.colorScheme.surfaceVariant),
-                        )
-                        TextButton(
-                            enabled = previewColor != null && customHexInput != accent.customHex,
-                            onClick = { onAccent(accent.copy(customHex = customHexInput)) },
-                        ) { Text("Apply") }
-                    }
-                    AccentMode.Brand -> Unit
-                }
-            }
-            Spacer(Modifier.height(4.dp))
+            })
         }
-    }
-    if (embedded) { body(PaddingValues(0.dp)); return }
-    Scaffold(
-        topBar = {
-            ReinsTopBar(
-                title = { Text("Theme") },
-                navigationIcon = { BackIcon(onClick = onBack) },
+
+        // ── Custom themes ───────────────────────────────────────
+        var themeDraft by remember { mutableStateOf<CustomTheme?>(null) }
+        val darkNow = MaterialTheme.colorScheme.background.luminance() < 0.5f
+        FieldHeader("Custom themes")
+        if (!themesKnown || !accentKnown) {
+            Text(
+                "Loading your talon theme…",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
             )
-        },
-    ) { padding -> body(padding) }
+        }
+        Text(
+            "Pick your own colors. Saved themes sync to your ship with " +
+                "your other settings, so they follow you to every device.",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+        ) {
+            ChoiceChip(
+                selected = themes.activeId == null,
+                enabled = themesKnown,
+                onClick = { onThemes(themes.copy(activeId = null)) },
+                label = { Text("Built-in") },
+            )
+            themes.themes.forEach { t ->
+                ChoiceChip(
+                    selected = themes.activeId == t.id,
+                    enabled = themesKnown,
+                    onClick = { onThemes(themes.copy(activeId = t.id)) },
+                    label = { Text(t.name) },
+                )
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(enabled = themesKnown, onClick = {
+                themeDraft = CustomTheme.blank(
+                    dark = darkNow,
+                    id = kotlin.random.Random.nextLong().toString(36).trimStart('-'),
+                )
+            }) { Text("New theme") }
+            themes.active?.let { t ->
+                OutlinedButton(enabled = themesKnown, onClick = { themeDraft = t }) { Text("Edit") }
+                TextButton(enabled = themesKnown, onClick = {
+                    onThemes(themes.copy(themes = themes.themes.filter { it.id != t.id }, activeId = null))
+                }) { Text("Delete") }
+            }
+        }
+        themeDraft?.takeIf { themesKnown }?.let { d ->
+            CustomThemeEditor(
+                draft = d,
+                onDraft = { themeDraft = it },
+                onCancel = { themeDraft = null },
+                onSave = {
+                    val others = themes.themes.filter { it.id != d.id }
+                    onThemes(themes.copy(themes = others + d, activeId = d.id))
+                    themeDraft = null
+                },
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+
+        // ── Accent color ────────────────────────────────────────
+        val accentEnabled = AccentSettings.isEnabled(accent, multiShip)
+        var customHexInput by remember(accent.customHex) { mutableStateOf(accent.customHex.orEmpty()) }
+        FeatureToggleRow(
+            label = "Custom accent color",
+            description = if (multiShip) {
+                "Tints the send icon, focused text fields, and per-" +
+                    "ship pip. On for multi-ship users by default."
+            } else {
+                "Tints the send icon, focused text fields, and " +
+                    "other primary-colored UI. Off keeps the brand " +
+                    "amber everywhere."
+            },
+            enabled = accentEnabled,
+            onChange = { on -> onAccent(accent.copy(enabled = on)) },
+            switchEnabled = accentKnown,
+        )
+        if (accentEnabled && accentKnown) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ChoiceChip(
+                    selected = accent.mode == AccentMode.Profile,
+                    onClick = { onAccent(accent.copy(mode = AccentMode.Profile)) },
+                    label = { Text("Profile color") },
+                )
+                ChoiceChip(
+                    selected = accent.mode == AccentMode.Custom,
+                    onClick = { onAccent(accent.copy(mode = AccentMode.Custom)) },
+                    label = { Text("Custom hex") },
+                )
+            }
+            when (accent.mode) {
+                AccentMode.Profile -> AccentSwatchRow(
+                    label = "Pulled from your %contacts profile",
+                    color = profileAccentPreview,
+                    fallbackHint = "Set a color on your profile to customize.",
+                )
+                AccentMode.Custom -> Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = customHexInput,
+                        onValueChange = { customHexInput = it },
+                        placeholder = { Text("#RRGGBB") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    val previewColor = remember(customHexInput) { parseHexColor(customHexInput) }
+                    Box(
+                        Modifier.size(40.dp).clip(CornerSoft)
+                            .background(previewColor ?: MaterialTheme.colorScheme.surfaceVariant),
+                    )
+                    TextButton(
+                        enabled = previewColor != null && customHexInput != accent.customHex,
+                        onClick = { onAccent(accent.copy(customHex = customHexInput)) },
+                    ) { Text("Apply") }
+                }
+                AccentMode.Brand -> Unit
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+    }
 }
 
 private fun ThemePreference.Mode.label(): String = when (this) {

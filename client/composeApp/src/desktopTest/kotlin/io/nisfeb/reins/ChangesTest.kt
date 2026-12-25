@@ -141,7 +141,7 @@ class ChangesTest {
             val s = io.nisfeb.reins.ui.theme.talonColors(dark)
             val p = io.nisfeb.reins.ui.terminalPalette(s)
             for (c in listOf(p.add, p.remove)) {
-                val ratio = io.nisfeb.reins.ui.theme.contrast(c, p.bg)
+                val ratio = io.nisfeb.reins.ui.theme.contrast(c, androidx.compose.ui.graphics.lerp(p.bg, c, io.nisfeb.reins.ui.DIFF_WASH))
                 kotlin.test.assertTrue(ratio >= 4.5f, "dark=$dark: $ratio")
             }
         }
@@ -161,7 +161,10 @@ class ChangesTest {
         }
         val b = onNodeWithText("+x").fetchSemanticsNode().boundsInRoot
         val px = onRoot().captureToImage().toPixelMap()[(b.right - 4).toInt(), b.center.y.toInt()]
-        assertEquals(io.nisfeb.reins.ui.terminalPalette(scheme).bg, px)
+        // what lies under the line is the palette's background with the line's own wash, not the surface
+        val p = io.nisfeb.reins.ui.terminalPalette(scheme)
+        val under = androidx.compose.ui.graphics.lerp(p.bg, p.add, io.nisfeb.reins.ui.DIFF_WASH)
+        assertTrue(listOf(px.red - under.red, px.green - under.green, px.blue - under.blue).all { kotlin.math.abs(it) < 0.02f }, "$px, not $under")
         val ratio = io.nisfeb.reins.ui.theme.contrast(io.nisfeb.reins.ui.terminalPalette(scheme).add, px)
         assertTrue(ratio >= 4.5f, "add on the pane: $ratio")
     }

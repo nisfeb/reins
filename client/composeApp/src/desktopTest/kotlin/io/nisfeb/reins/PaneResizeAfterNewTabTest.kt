@@ -89,7 +89,7 @@ class PaneResizeAfterNewTabTest {
                 listSessions = emptyList(),
                 onOpenSession = {},
                 onClearSession = {}, onClearFinished = {}, onRestartSession = {},
-                titleOf = { "t" }, projectOf = { null },
+                titleOf = { "t" },
                 waiting = { false },
                 preview = { null },
                 problem = null, onClearProblem = {}, search = { emptyList() }, onOpenResult = {},

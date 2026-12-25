@@ -102,7 +102,7 @@ class WorkspaceTabsKeysTest {
                 sidePaneWidth = 320f, onSidePaneWidth = {},
                 listSessions = rows, onOpenSession = {},
                 onClearSession = {}, onClearFinished = {}, onRestartSession = {},
-                titleOf = { s -> rows.first { it.sid == s }.title }, projectOf = { null },
+                titleOf = { s -> rows.first { it.sid == s }.title },
                 waiting = { false }, preview = { null },
                 problem = null, onClearProblem = {}, search = { emptyList() }, onOpenResult = {},
                 onOpenOverlay = {}, onLogout = {},
@@ -111,7 +111,7 @@ class WorkspaceTabsKeysTest {
         }
         // the old "+tab" arm is gone
         onNodeWithText("＋tab").assertDoesNotExist()
-        onNodeWithText("p/one").performClick()
+        onNodeWithText("one on ~tyr").performClick()
         waitForIdle()
         assertEquals(1, ws.tabs.size)
 
@@ -124,17 +124,17 @@ class WorkspaceTabsKeysTest {
         onNodeWithText("Empty tab").assertIsDisplayed()
 
         // a plain click fills the empty tab
-        onNodeWithText("p/two").performClick()
+        onNodeWithText("two on ~tyr").performClick()
         waitForIdle()
         assertEquals(Leaf(sid("0v2")), ws.active!!.root)
 
         // Shift+click opens in a third tab, even though one is already showing
-        onNodeWithText("p/one").performClick()          // focus "one" back in tab 0
+        onNodeWithText("one on ~tyr").performClick()          // focus "one" back in tab 0
         waitForIdle()
         ws = ws.close(sid("0v1"))                       // free "one" so it opens fresh
         waitForIdle()
         onRoot().performKeyInput { keyDown(Key.ShiftLeft) }
-        onNodeWithText("p/one").performClick()
+        onNodeWithText("one on ~tyr").performClick()
         onRoot().performKeyInput { keyUp(Key.ShiftLeft) }
         waitForIdle()
         assertEquals(Leaf(sid("0v1")), ws.active!!.root)
@@ -180,7 +180,7 @@ class WorkspaceTabsKeysTest {
                 sidePaneWidth = 320f, onSidePaneWidth = {},
                 listSessions = rows, onOpenSession = {},
                 onClearSession = {}, onClearFinished = {}, onRestartSession = {},
-                titleOf = { s -> rows.first { it.sid == s }.title }, projectOf = { null },
+                titleOf = { s -> rows.first { it.sid == s }.title },
                 waiting = { false }, preview = { null },
                 problem = null, onClearProblem = {}, search = { emptyList() }, onOpenResult = {},
                 onOpenOverlay = {}, onLogout = {},
@@ -212,7 +212,7 @@ class WorkspaceTabsKeysTest {
                 sidePaneWidth = 320f, onSidePaneWidth = {},
                 listSessions = rows, onOpenSession = {},
                 onClearSession = {}, onClearFinished = {}, onRestartSession = {},
-                titleOf = { s -> rows.first { it.sid == s }.title }, projectOf = { null },
+                titleOf = { s -> rows.first { it.sid == s }.title },
                 waiting = { false }, preview = { null },
                 problem = null, onClearProblem = {}, search = { emptyList() }, onOpenResult = {},
                 onOpenOverlay = {}, onLogout = {},

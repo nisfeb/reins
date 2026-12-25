@@ -23,9 +23,10 @@ val NARROW_SCREEN = 600.dp
 @Composable
 expect fun PlatformBackHandler(enabled: Boolean, onBack: () -> Unit)
 
-/** A screen's back control as an arrow icon, for every overlay's top bar. */
+/** A screen's back control as an arrow icon, for every overlay's top bar; none on a root page. */
 @Composable
 fun BackIcon(onClick: () -> Unit) {
+    if (LocalRootPage.current) return
     IconTooltip("Back") {
         IconButton(onClick = onClick, modifier = Modifier.semantics { contentDescription = "Back" }) {
             Text("←", style = MaterialTheme.typography.titleLarge)

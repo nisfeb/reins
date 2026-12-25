@@ -170,21 +170,6 @@ fun restartLabel(agentId: String, status: String): String? = when {
     else -> "Start again"
 }
 
-/** A session's project for its title: the ship's record, then this device's start, else General when general, then the cwd's last two parts. */
-fun sessionProject(
-    summaryProject: String?, startProject: String?, cwd: String, fallback: String,
-    general: Boolean = false,
-): String =
-    summaryProject?.ifBlank { null } ?: startProject?.ifBlank { null }
-        ?: (if (general) "General" else null)
-        ?: cwd.split('/').filter { it.isNotEmpty() }.takeLast(2).joinToString("/").ifEmpty { null }
-        ?: fallback
-
-/** The line under a session's title: agent · ~short-ship · account · model, whatever is known. */
-fun sessionSubtitle(agentId: String?, host: String, account: String?, model: String?): String =
-    listOfNotNull(agentId?.ifBlank { null }, shortShip(host), account?.ifBlank { null }, model?.ifBlank { null })
-        .joinToString(" · ")
-
 /** A session this long (events the ship has logged) is nudged to carry on in a fresh one: its transcript makes every resume slow. */
 const val LONG_SESSION_EVENTS = 3000L
 fun isLongSession(events: Long?): Boolean = (events ?: 0L) >= LONG_SESSION_EVENTS

@@ -50,7 +50,7 @@ class DesktopShellTest {
                 listSessions = listOf(row),
                 onOpenSession = { opened = it.sid },
                 onClearSession = {}, onClearFinished = {}, onRestartSession = {},
-                titleOf = { "fix the build" }, projectOf = { "p/reins" },
+                titleOf = { "fix the build" },
                 waiting = { false },
                 preview = { "working on it" },
                 problem = null, onClearProblem = {}, search = { emptyList() }, onOpenResult = {},
@@ -72,7 +72,7 @@ class DesktopShellTest {
         onNodeWithText("PANE 0v1.aaaaa").assertIsDisplayed()
 
         // the rail's collapse button toggles the pane
-        onNodeWithContentDescription("Toggle sessions").performClick()
+        onNodeWithContentDescription("Toggle sidebar").performClick()
         assertEquals(true, toggled)
     }
 
@@ -87,7 +87,7 @@ class DesktopShellTest {
                 sidePaneWidth = 320f, onSidePaneWidth = {},
                 listSessions = emptyList(),
                 onOpenSession = {}, onClearSession = {}, onClearFinished = {}, onRestartSession = {},
-                titleOf = { "" }, projectOf = { null }, waiting = { false }, preview = { null },
+                titleOf = { "" }, waiting = { false }, preview = { null },
                 problem = "send refused: nope", onClearProblem = { cleared = true }, search = { emptyList() }, onOpenResult = {},
                 onOpenOverlay = {}, onLogout = {},
                 pane = {},

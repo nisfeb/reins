@@ -27,20 +27,20 @@ class ComposerLayoutTest {
     fun oneLineIsCompactAndTwoLinesGrow() = runComposeUiTest {
         setContent { SessionScreen("t", SessionUiState(), {}, { _, _ -> }, {}, {}) }
         val one = onNodeWithTag("composer").getUnclippedBoundsInRoot().height
-        assertTrue(one <= 44.dp, "one line is $one")
+        assertTrue(one <= 84.dp, "one line is $one")
         onNode(hasSetTextAction()).performTextInput("first\nsecond")
         val two = onNodeWithTag("composer").getUnclippedBoundsInRoot().height
         assertTrue(two > one, "two lines ($two) should be taller than one ($one)")
     }
 
     @Test
-    fun theClipIsFarLeftAndSendStaysRight() = runComposeUiTest {
-        setContent { SessionScreen("t", SessionUiState(), {}, { _, _ -> }, {}, {}) }
-        val clip = onNodeWithContentDescription("Attach").getUnclippedBoundsInRoot()
+    fun theButtonsSitInOneRowUnderTheText() = runComposeUiTest {
+        setContent { SessionScreen("t", SessionUiState(), {}, { _, _ -> }, {}, {}, onSetMode = {}) }
+        val row = listOf("Attach", "Permission mode", "Model", "Send").map { onNodeWithContentDescription(it).getUnclippedBoundsInRoot() }
         val field = onNode(hasSetTextAction()).getUnclippedBoundsInRoot()
-        val send = onNodeWithContentDescription("Send").getUnclippedBoundsInRoot()
-        assertTrue(clip.right <= field.left, "clip $clip before field $field")
-        assertTrue(send.left >= field.right, "send $send after field $field")
-        assertTrue(clip.left < 20.dp)
+        assertTrue(row.all { it.top >= field.bottom }, "$row under $field")
+        assertTrue(row.zipWithNext().all { (a, b) -> a.right <= b.left }, "in order: $row")
+        val middles = row.map { (it.top + it.bottom) / 2 }
+        assertTrue(middles.max() - middles.min() <= 1.dp, "level: $middles")
     }
 }

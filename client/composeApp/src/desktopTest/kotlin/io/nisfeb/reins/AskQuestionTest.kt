@@ -140,7 +140,7 @@ class AskQuestionTest {
         setContent { SessionScreen("t", SessionUiState(log = listOf(0L to req), pendingPermission = req), {}, { _, _ -> }, {}, {}) }
         onNodeWithText("Submit").assertDoesNotExist()
         assertEquals(0, onAllNodesWithText("\"questions\"", substring = true).fetchSemanticsNodes().size)
-        onNodeWithText("? Ask you: What's goofy about the legend?").assertIsDisplayed()
+        onNodeWithText("Ask you: What's goofy about the legend?").assertIsDisplayed()
     }
 
     @Test

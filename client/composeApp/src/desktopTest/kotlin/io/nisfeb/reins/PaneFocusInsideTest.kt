@@ -47,7 +47,7 @@ class PaneFocusInsideTest {
                 sidePaneWidth = 320f, onSidePaneWidth = {},
                 listSessions = emptyList(),
                 onOpenSession = {}, onClearSession = {}, onClearFinished = {}, onRestartSession = {},
-                titleOf = { it.key }, projectOf = { null },
+                titleOf = { it.key },
                 waiting = { false }, preview = { null },
                 problem = null, onClearProblem = {}, search = { emptyList() }, onOpenResult = {},
                 onOpenOverlay = {}, onLogout = {},

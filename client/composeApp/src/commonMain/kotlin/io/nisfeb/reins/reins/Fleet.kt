@@ -84,16 +84,10 @@ fun heldMachines(pc: ProjectChoice, stateOf: (String) -> MachineState = { Machin
 /** A held machine in a line: "~nec: paused". */
 fun heldMachineLine(h: HeldMachine): String = "${shortShip(h.machine.ship)}: ${h.state.label}"
 
-/** What a task's card says when its machine's state keeps it from starting: "held: machine paused"; null when it is not held. */
-fun heldText(held: MachineState?): String? = when (held) {
-    null, MachineState.Active -> null
-    else -> "held: machine ${held.label}"
-}
-
 // -- the confirms ------------------------------------------------------------
 
 fun pauseConfirmText(ship: String): String =
-    "Pause ${shortShip(ship)}? No new sessions or tasks start there. What runs there carries on, and Update all still includes it."
+    "Pause ${shortShip(ship)}? No new sessions or tasks start there. What runs there carries on, and updates still reach it."
 
 fun drainConfirmText(ship: String): String =
     "Start draining ${shortShip(ship)}? It is paused, and you get a checklist of what is left on it before you retire it."

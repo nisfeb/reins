@@ -4,7 +4,9 @@ import androidx.compose.material3.Text
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
 import io.nisfeb.reins.ui.SettingsScreen
@@ -30,32 +32,32 @@ class SettingsScreenTest {
     fun listsSectionsSelectsAndFiresActions() = runComposeUiTest {
         mainClock.autoAdvance = false
         var selected: SettingsSection? = null
-        var alerts = false
         var loggedOut = false
         setContent {
             SettingsScreen(
-                sections = listOf(SettingsSection.Machines, SettingsSection.About),
-                selected = SettingsSection.Machines,
+                sections = SettingsSection.entries,
+                selected = SettingsSection.Theme,
                 onSelect = { selected = it },
-                onAlerts = { alerts = true },
                 onLogout = { loggedOut = true },
                 onBack = {},
                 content = { section -> Text("body:${section.label}") },
             )
         }
 
-        // the nav shows each section label and the selected section's body
-        onNodeWithText("Machines").assertIsDisplayed()
-        onNodeWithText("About").assertIsDisplayed()
-        onNodeWithText("body:Machines").assertIsDisplayed()
+        // the list names every page, beside the selected one
+        SettingsSection.entries.filter { it != SettingsSection.Theme }.forEach { onNodeWithText(it.label).assertIsDisplayed() }
+        onNodeWithText("body:Look").assertIsDisplayed()
 
-        // clicking a section reports it selected
+        // clicking a page reports it selected
         onNodeWithText("About").performClick()
         assertEquals(SettingsSection.About, selected)
 
-        // the pinned actions fire
-        onNodeWithText("Alerts").performClick()
-        assertEquals(true, alerts)
+        // the search finds a page by what it holds
+        onNodeWithContentDescription("Search").performTextInput("diagnostics")
+        mainClock.advanceTimeBy(500)
+        onNodeWithText("Problem reports").assertIsDisplayed()
+        onNodeWithText("Backups").assertDoesNotExist()
+
         // Log out asks first: Cancel keeps the login, the dialog's Log out drops it
         onNodeWithText("Log out").performClick()
         mainClock.advanceTimeBy(500)

@@ -24,7 +24,7 @@ class ReportsScreenTest {
         val sent = mutableListOf<List<ErrorReport>>()
         var cleared = 0
         setContent {
-            ReportsScreen(listOf(newest, older), onSend = { sent += it }, onClear = { cleared++ }, onBack = {})
+            ReportsScreen(listOf(newest, older), onSend = { sent += it }, onClear = { cleared++ })
         }
         val titles = onAllNodesWithText("Boom: newest", substring = true).fetchSemanticsNodes()
         assertEquals(1, titles.size)
@@ -37,5 +37,13 @@ class ReportsScreenTest {
         assertEquals(listOf(newest, older), sent.last())
         onNodeWithText("Clear").performClick()
         assertEquals(1, cleared)
+    }
+
+    @Test
+    fun diagnosticsCanBeCopiedWithNoReports() = runComposeUiTest {
+        var copied = 0
+        setContent { ReportsScreen(emptyList(), {}, {}, onCopyDiagnostics = { copied++ }) }
+        onNodeWithText("Copy diagnostics").performClick()
+        assertEquals(1, copied)
     }
 }

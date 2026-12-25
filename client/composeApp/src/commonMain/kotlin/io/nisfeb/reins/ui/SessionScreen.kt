@@ -1,5 +1,9 @@
 package io.nisfeb.reins.ui
 
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import io.nisfeb.reins.reins.goalChip
 import io.nisfeb.reins.reins.goalOf
 
@@ -46,7 +50,6 @@ import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.text.selection.TextSelectionColors
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -93,7 +96,6 @@ import io.nisfeb.reins.ui.theme.tint
 import io.nisfeb.reins.ui.theme.toneColor
 import io.nisfeb.reins.ui.theme.Radii
 import androidx.compose.foundation.border
-import androidx.compose.material3.Button
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
@@ -117,6 +119,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.nisfeb.reins.reins.persists
 import io.nisfeb.reins.reins.OutputContent
 import io.nisfeb.reins.reins.isGeneral
@@ -129,7 +132,6 @@ import io.nisfeb.reins.reins.modeLabel
 import io.nisfeb.reins.reins.MODELS
 import io.nisfeb.reins.reins.modelLabel
 import io.nisfeb.reins.reins.sessionUsage
-import io.nisfeb.reins.reins.statusLine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -140,7 +142,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.ui.layout.ContentScale
 
 // ---------------------------------------------------------------------------
@@ -220,14 +221,7 @@ fun focusComposerOnOpen(fresh: Boolean, desktop: Boolean): Boolean = fresh || de
 
 private const val TOOL_INPUT_MAX = 80
 
-/** `⏺ Name(short input)`, the input flattened to one line and truncated. */
-fun toolLine(name: String, input: String): String {
-    val flat = input.replace('\n', ' ')
-    val short = if (flat.length > TOOL_INPUT_MAX) flat.take(TOOL_INPUT_MAX - 1) + "…" else flat
-    return "⏺ $name($short)"
-}
-
-private const val TOOL_ARG_MAX = 80
+private const val HEADER_ARG_MAX = 80
 
 /** The input fields that best name what a tool call touches, in order of preference. */
 private val TOOL_ARG_KEYS = listOf("file_path", "notebook_path", "path", "command", "pattern", "url", "query", "description")
@@ -238,7 +232,7 @@ fun toolHeader(name: String, input: String): String {
     val arg = TOOL_ARG_KEYS.firstNotNullOfOrNull { k ->
         ((o?.get(k) as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content)?.takeIf { it.isNotBlank() }
     }?.replace('\n', ' ') ?: return "● $name"
-    val short = if (arg.length > TOOL_ARG_MAX) arg.take(TOOL_ARG_MAX - 1) + "…" else arg
+    val short = if (arg.length > HEADER_ARG_MAX) arg.take(HEADER_ARG_MAX - 1) + "…" else arg
     return "● $name $short"
 }
 
@@ -276,9 +270,24 @@ private sealed interface Line {
     /** The list item's key: stable while the line stays, unique in the transcript. */
     val key: Any
     data class Event(val event: SessionEvent, val seq: Long, val thumbs: List<PendingImage> = emptyList(), override val key: Any) : Line
+    /** Tool calls that followed one another, shown as one line. */
+    data class Tools(val calls: List<Event>, override val key: Any) : Line
     data class Sending(val text: String, val images: List<PendingImage>, override val key: Any) : Line
     /** [seq] is null for a prompt not (yet) in the log. */
     data class Ask(val req: SessionEvent.PermissionRequest, val seq: Long?, override val key: Any) : Line
+}
+
+private val Line.Event.content get() = (event as? SessionEvent.Output)?.content
+
+/** [lines] with each run of tool calls as one [Line.Tools], keyed by its first so it stays put as the run grows. */
+private fun foldTools(lines: List<Line>): List<Line> = buildList {
+    val run = mutableListOf<Line.Event>()
+    fun flush() { if (run.isNotEmpty()) { add(Line.Tools(run.toList(), "tools:${run.first().key}")); run.clear() } }
+    lines.forEach { l ->
+        if (l is Line.Event && (l.content is OutputContent.Tool || l.content is OutputContent.ToolUse)) run += l
+        else { flush(); add(l) }
+    }
+    flush()
 }
 
 /**
@@ -299,9 +308,9 @@ fun SessionScreen(
     onEnd: () -> Unit,
     onBack: () -> Unit,
     /**
-     * The top bar's Back. Off in a desktop workspace pane, which closes with
-     * its frame's ✕: there Back closed the pane, and sat right against the
-     * divider to its left, so a slightly-off grab at a resize closed it.
+     * The header's Back. Off in a desktop workspace pane ([LocalPaneBar]),
+     * which closes with its ✕ at the other end: there Back sat right against
+     * the divider, so a slightly-off grab at a resize closed the pane.
      */
     showBack: Boolean = true,
     /** This session, for hands-free to know where the user is. */
@@ -339,8 +348,10 @@ fun SessionScreen(
     onClear: (() -> Unit)? = null,
     /** The session's working directory: paths inside it show relative. */
     cwd: String = "",
-    /** Under the title (the project): agent · ship · account · model. */
+    /** Under the title: where it runs, "inkwell on zod, main account, Claude Code". */
     subtitle: String = "",
+    /** The machine it runs on, for a request's words; blank leaves it out. */
+    machine: String = "",
     /** The transcript and composer's text size, 0.8–1.8. */
     textScale: Float = 1f,
     /** Step the text size: +1, -1, or 0 to reset (Ctrl+= / Ctrl+- / Ctrl+0, or the volume keys). */
@@ -426,7 +437,7 @@ fun SessionScreen(
     /** Whether this session is starred/bookmarked, and callback to toggle it; null hides the star button. */
     starred: Boolean = false,
     onToggleStar: (() -> Unit)? = null,
-) = TerminalTheme {
+) {
     val echoes = remember { mutableStateListOf<Echo>() }
     // a send our ship queued shows in the queue, not as "sending"
     // the transcript's derived data is rebuilt when its inputs change, not
@@ -454,7 +465,7 @@ fun SessionScreen(
     val called = remember(state.log) { toolIds(state.log) }
     val finishedAgents = remember(state.log) { finishedSubagents(state.log) }
     val shownReviews = remember(state.log) { shownReviewSeqs(state.log) }
-    val lines: List<Line> = remember(state.log, pending, ask, thumbs, called, finishedAgents, shownReviews) { buildList {
+    val flat: List<Line> = remember(state.log, pending, ask, thumbs, called, finishedAgents, shownReviews) { buildList {
         var asked = false
         // a seq logged twice still gets a key of its own
         val seen = HashMap<Long, Int>()
@@ -484,6 +495,9 @@ fun SessionScreen(
         pending.forEachIndexed { i, it -> add(Line.Sending(it.text, it.images, "sending:$i")) }
         if (ask != null && !asked) add(Line.Ask(ask, null, "ask"))
     } }
+    // runs of tool calls fold into one line; a search looks at each of them
+    var searching by remember { mutableStateOf(false) }
+    val lines = remember(flat, searching) { if (searching) flat else foldTools(flat) }
     // each user turn's checkpoint, and the rewind the user has open
     val checkpoints = remember(state.log) { io.nisfeb.reins.reins.checkpointsByTurn(state.log) }
     var rewindAsk by remember { mutableStateOf<io.nisfeb.reins.reins.RewindAsk?>(null) }
@@ -508,7 +522,7 @@ fun SessionScreen(
             val text = when (line) {
                 is Line.Sending -> line.text
                 is Line.Event -> ((line.event as? SessionEvent.Output)?.content as? OutputContent.User)?.text
-                is Line.Ask -> null
+                else -> null
             }
             text?.let { i to it }
         }
@@ -574,7 +588,7 @@ fun SessionScreen(
             listState.scrollToEnd(lineCount)
         }
     }
-    LaunchedEffect(lines.size) {
+    LaunchedEffect(flat.size) {
         if (lines.isEmpty()) return@LaunchedEffect
         when (onTranscriptGrow(following)) {
             GrowAction.Follow -> listState.scrollToEnd(lines.size)
@@ -585,7 +599,6 @@ fun SessionScreen(
     // Search inside the transcript: the hits of [query] over every line's
     // text (the whole backfilled log; a tool's result only once expanded),
     // the current one scrolled into view. Following pauses while it is open.
-    var searching by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var hitIndex by remember { mutableStateOf(-1) }
     val expandedTools = remember { mutableStateListOf<String>() }
@@ -594,8 +607,8 @@ fun SessionScreen(
         if (!searching || query.isBlank()) emptyList() else findHits(lines.map { line ->
             when (line) {
                 is Line.Event -> searchText(line.event, results, expandedSet)
-                is Line.Sending -> "› ${line.text}"
-                is Line.Ask -> ""
+                is Line.Sending -> line.text
+                else -> ""
             }
         }, query)
     }
@@ -606,7 +619,14 @@ fun SessionScreen(
         following = false
         listState.scrollToItem(h.line)
     }
-    fun openSearch() { searching = true; following = false; pill = false }
+    fun openSearch() {
+        // the lines unfold: stay at the one on top, by the key its fold took from it
+        val top = lines.getOrNull(listState.firstVisibleItemIndex)?.key?.toString()?.removePrefix("tools:")
+        val offset = listState.firstVisibleItemScrollOffset
+        searching = true; following = false; pill = false
+        val at = flat.indexOfFirst { it.key.toString() == top }
+        if (at >= 0) scope.launch { androidx.compose.runtime.withFrameNanos {}; if (query.isBlank()) listState.scrollToItem(at, offset) }
+    }
     fun closeSearch() {
         searching = false; query = ""; hitIndex = -1
         following = true
@@ -737,12 +757,92 @@ fun SessionScreen(
         scaleToast = null
     }
 
-    // a phone-width bar folds model, mode, Resume and End into one menu,
-    // so the title keeps the room
     var barWidth by remember { mutableStateOf(0) }
-    val narrow = barWidth > 0 && with(androidx.compose.ui.platform.LocalDensity.current) { barWidth.toDp() } < NARROW_SCREEN
+    val widthDp = with(androidx.compose.ui.platform.LocalDensity.current) { barWidth.toDp() }
+    val narrow = barWidth > 0 && widthDp < NARROW_SCREEN
+    val agents = remember(state.log, state.status) {
+        if (state.status !in setOf("done", "failed", "killed")) runningSubagents(state.log) else emptyList()
+    }
+    val inFlight = remember(state.log) { inFlightTurn(state.log) != null } || pending.isNotEmpty()
+    val working = showActivity(inFlight, state.status, prompt = ask != null)
+    // goal mode: where the session's goal stands, from the harness's notes
+    val goal = remember(state.log.size) { goalOf(state.log) }
+    // the details sit beside the talk where there is room, else over it
+    var showDetails by remember { mutableStateOf(false) }
+    val beside = widthDp >= DETAILS_BESIDE
+    fun openDetails() { focusManager.clearFocus(); showDetails = !showDetails }
+    PlatformBackHandler(enabled = showDetails) { showDetails = false }
+    var showShip by remember { mutableStateOf(false) }
+    if (showShip) ShipDialog(onShip = { send(it, emptyList()) }, onDismiss = { showShip = false })
+    var showGoal by remember { mutableStateOf(false) }
+    if (showGoal) GoalDialog(onSet = { send(it, emptyList()) }, onDismiss = { showGoal = false })
+    var renaming by remember { mutableStateOf(false) }
+    if (renaming && onRename != null) RenameSessionDialog(initial = title,
+        onConfirm = { renaming = false; onRename(it) }, onCancel = { renaming = false })
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val detailsPanel: @Composable (Modifier, Boolean) -> Unit = { modifier, page ->
+        fun markdown() = sessionMarkdown(title, details.orEmpty(), state.log, state.stamps)
+        fun report() = summary?.let { sessionReport(it, state.log) }
+        // a page covers the talk: what it starts is seen by going back to it
+        fun go(act: () -> Unit) { if (page) showDetails = false; act() }
+        val rows = details.orEmpty() + listOfNotNull(capsLine?.let { DetailRow("Spent today", it) })
+        SessionDetailsPanel(rows, buildList {
+            fun add(label: String, glyph: androidx.compose.ui.graphics.vector.ImageVector, act: () -> Unit) { add(DetailAction(label, glyph) { go(act) }) }
+            onOpenChanges?.let { add("Changes", ChecklistGlyph, it) }
+            // a peer review by the other agent family, run by the harness
+            val reviewer = summary?.takeIf { !it.isGeneral() && !shell }?.let { reviewerFor(it.agentId) }
+            if (reviewer != null) {
+                if (runningReview(state.log) != null) add("Stop review", EyeGlyph) { send("/review stop", emptyList()) }
+                else add("Review with $reviewer", EyeGlyph) { send("/review", emptyList()) }
+            }
+            // goal mode: Claude and agy sessions, which the harness can judge
+            if ((summary?.agentId == "claude-code" || summary?.agentId == "antigravity") && !shell) when {
+                goal == null -> {
+                    if (canShip && !summary.isGeneral()) add("Ship it…", SendGlyph) { showShip = true }
+                    add("Set a goal…", FlagGlyph) { showGoal = true }
+                }
+                goal.paused -> {
+                    add("Resume goal", FlagGlyph) { send("/goal resume", emptyList()) }
+                    add("Drop goal", CloseGlyph) { send("/goal stop", emptyList()) }
+                }
+                else -> add("Drop goal", CloseGlyph) { send("/goal stop", emptyList()) }
+            }
+            onToggleStar?.let { add(DetailAction(if (starred) "Unstar" else "Star", if (starred) StarGlyph else StarOutlineGlyph, onClick = it)) }
+            if (onRename != null) add("Rename…", PencilGlyph) { renaming = true }
+            // a long session carries on in a fresh one: this one writes a summary and closes
+            onRollover?.let { add("Continue in a fresh session", RefreshGlyph, it) }
+            // where both ends can, a move (its work goes too); else the transcript-only handoff
+            if (onMove != null) add("Move to another machine…", MachinesGlyph, onMove)
+            else onHandoff?.let { add("Hand off to another agent…", ForwardGlyph, it) }
+            if (onSwitchAccount != null && switchAccounts.isNotEmpty())
+                add(DetailAction("Switch account…", PersonGlyph, menu = switchAccounts.map { acc -> accountName(acc) to { go { onSwitchAccount(acc) } } }))
+            add(DetailAction("Export or share", ShareGlyph, menu = buildList<Pair<String, () -> Unit>> {
+                add("Copy as markdown" to { clipboard.setText(AnnotatedString(markdown())) })
+                add("Save as file" to { shareOut.save(exportFileName(title), markdown()) })
+                add("Share session" to { shareOut.share(title, markdown()) })
+                // P3: a one-page report, offered where the full export lives
+                if (summary != null) {
+                    add("Copy report" to { report()?.let { clipboard.setText(AnnotatedString(it)) }; Unit })
+                    add("Save report" to { report()?.let { shareOut.save(exportFileName("$title report"), it) }; Unit })
+                    add("Share report" to { report()?.let { shareOut.share(title, it) }; Unit })
+                }
+            }))
+            onResume?.let { add("Resume", RefreshGlyph, it) }
+            add(DetailAction("End session", StopGlyph, error = true, onClick = onEnd))
+        }, onClose = { showDetails = false }, modifier = modifier, page = page)
+    }
+    // the mode as last reported, else as the session started; always offered
+    // where the agent has modes, so a session whose report is out of view (or
+    // never came) can still be switched
+    val modeNow = state.mode ?: summary?.mode?.ifBlank { null }
+    val modeSwitch: ((String) -> Unit)? =
+        if (!shell && (summary?.agentId?.ifBlank { null } ?: "claude-code") in MODE_AGENTS) onSetMode else null
+    // read replies aloud, for this session and for now; the standing choice is in Settings
+    val onReading: ((Boolean) -> Unit)? = if (speech != null && !shell) { on -> readOverride = on } else null
+    val covered = showDetails && !beside && details != null
+    Box(Modifier.fillMaxSize().onSizeChanged { barWidth = it.width }) {
     Scaffold(
-        modifier = Modifier.onSizeChanged { barWidth = it.width }.onPreviewKeyEvent { ev ->
+        modifier = Modifier.then(if (covered) Modifier.clearAndSetSemantics {} else Modifier).onPreviewKeyEvent { ev ->
             val ctrl = (ev.isCtrlPressed || ev.isMetaPressed) && !ev.isAltPressed
             val dir = when (ev.key) {
                 Key.Equals, Key.Plus, Key.NumPadAdd -> 1
@@ -756,205 +856,43 @@ fun SessionScreen(
         },
         containerColor = TermBg,
         topBar = {
-            TopAppBar(
-                title = {
-                  Row(verticalAlignment = Alignment.CenterVertically) {
+            val (tone, status) = when {
+                ask != null -> StatusTone.Attention to "waiting on you"
+                working || agents.isNotEmpty() -> StatusTone.Working to "working"
+                accountBlocked != null || state.status == "failed" -> StatusTone.Error to state.status
+                else -> StatusTone.Quiet to state.status
+            }
+            SessionHeader(title, subtitle, tone, status, onBack = if (showBack) ::leave else null,
+                onDetails = if (details == null) null else ::openDetails,
+                marks = {
+                    if (shell) HeaderMark("SHELL", MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.onError)
+                    goal?.let {
+                        HeaderMark(goalChip(it), MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer,
+                            Modifier.testTag("goalChip"))
+                    }
                     statusPip()
-                    if (shell) Text("SHELL", Modifier.padding(horizontal = 6.dp)
-                        .background(MaterialTheme.colorScheme.error, CornerSoft)
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                        color = MaterialTheme.colorScheme.onError, style = MaterialTheme.typography.labelSmall)
-                    // goal mode: where the session's goal stands, from the harness's notes
-                    val goal = remember(state.log.size) { goalOf(state.log) }
-                    if (goal != null) Text(goalChip(goal), Modifier.padding(horizontal = 6.dp)
-                        .background(MaterialTheme.colorScheme.secondaryContainer, CornerSoft)
-                        .padding(horizontal = 6.dp, vertical = 2.dp).testTag("goalChip"),
-                        color = MaterialTheme.colorScheme.onSecondaryContainer, style = MaterialTheme.typography.labelSmall)
-                    var showShip by remember { mutableStateOf(false) }
-                    if (showShip) ShipDialog(onShip = { send(it, emptyList()) }, onDismiss = { showShip = false })
-                    var showGoal by remember { mutableStateOf(false) }
-                    if (showGoal) GoalDialog(onSet = { send(it, emptyList()) }, onDismiss = { showGoal = false })
-                    var showDetails by remember { mutableStateOf(false) }
-                    if (showDetails && details != null) {
-                        val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-                        fun markdown() = sessionMarkdown(title, details, state.log, state.stamps)
-                        fun report() = summary?.let { sessionReport(it, state.log) }
-                        val actions = buildList {
-                            onOpenChanges?.let { open -> add("Changes…" to { showDetails = false; open() }) }
-                            // a peer review by the other agent family, run by the harness
-                            val reviewer = summary?.takeIf { !it.isGeneral() && !shell }?.let { reviewerFor(it.agentId) }
-                            if (reviewer != null) {
-                                if (runningReview(state.log) != null) add("Stop review" to { showDetails = false; send("/review stop", emptyList()) })
-                                else add("Review with $reviewer" to { showDetails = false; send("/review", emptyList()) })
-                            }
-                            // goal mode: Claude and agy sessions, which the harness can judge
-                            if ((summary?.agentId == "claude-code" || summary?.agentId == "antigravity") && !shell) when {
-                                goal == null -> {
-                                    if (canShip && summary?.isGeneral() != true) add("Ship it…" to { showDetails = false; showShip = true })
-                                    add("Set goal…" to { showDetails = false; showGoal = true })
-                                }
-                                goal.paused -> {
-                                    add("Resume goal" to { showDetails = false; send("/goal resume", emptyList()) })
-                                    add("Drop goal" to { showDetails = false; send("/goal stop", emptyList()) })
-                                }
-                                else -> add("Drop goal" to { showDetails = false; send("/goal stop", emptyList()) })
-                            }
-                            add("Copy as markdown" to { clipboard.setText(androidx.compose.ui.text.AnnotatedString(markdown())) })
-                            add("Save as file" to { shareOut.save(exportFileName(title), markdown()) })
-                            add("Share session" to { shareOut.share(title, markdown()) })
-                            // P3: a one-page report, offered where the full export lives
-                            if (summary != null) {
-                                add("Copy report" to { report()?.let { clipboard.setText(androidx.compose.ui.text.AnnotatedString(it)) }; Unit })
-                                add("Save report" to { report()?.let { shareOut.save(exportFileName("$title report"), it) }; Unit })
-                                add("Share report" to { report()?.let { shareOut.share(title, it) }; Unit })
-                            }
-                        }
-                        SessionDetailsSheet(details, onDismiss = { showDetails = false }, actions = actions,
-                            onHandoff = onHandoff, onMove = onMove, onRollover = onRollover, onRename = onRename, currentTitle = title,
-                            switchAccounts = switchAccounts,
-                            onSwitchAccount = onSwitchAccount?.let { sw -> { acc -> showDetails = false; sw(acc) } },
-                            accountName = accountName)
-                    }
-                    Column(
-                        if (details == null) Modifier
-                        else Modifier.clickable { showDetails = true }.semantics { contentDescription = "Session details" },
-                    ) {
-                        // in a workspace pane the frame's header already names the
-                        // session: this bar shrinks to the status line
-                        if (showBack) OneLine(title, style = MaterialTheme.typography.titleMedium)
-                        val status = listOfNotNull(subtitle.ifBlank { null },
-                            statusLine(state.status, sessionUsage(state.log)).ifBlank { null }, capsLine).joinToString(" · ")
-                        if (status.isNotBlank()) {
-                            OneLine(status, style = if (showBack) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium,
-                                color = TermDim)
-                        } else if (!showBack) OneLine(title, style = MaterialTheme.typography.labelMedium, color = TermDim)
-                    }
-                  }
-                },
-                navigationIcon = { if (showBack) BackIcon(onClick = ::leave) },
-                actions = {
-                    onToggleStar?.let { toggle ->
-                        GlyphButton(
-                            if (starred) StarGlyph else StarOutlineGlyph,
-                            if (starred) "Unstar session" else "Star session",
-                            enabled = true,
-                            tint = if (starred) TermAccent else TermDim,
-                            onClick = toggle,
-                        )
-                    }
-                    GlyphButton(SearchGlyph, "Search", enabled = true, tint = if (searching) TermAccent else TermDim,
-                        onClick = { if (searching) closeSearch() else openSearch() })
-                    // always offer the model chip (except on a shell), so the model can
-                    // be picked even when the session started on the default, which emits
-                    // no model output; "default" is the standing choice until one is set
-                    // quietly where the ships can (protocol 13), else as a "/model" turn
-                    val modelPick: ((String) -> Unit)? = if (shell) null else ::pickModel
-                    // read replies aloud, for this session and for now; the standing choice is in Settings
-                    val onReading: ((Boolean) -> Unit)? = if (speech != null && !shell) { on -> readOverride = on } else null
-                    // the mode as last reported, else as the session started; the
-                    // chip is always offered where the agent has modes, so a session
-                    // whose report is out of view (or never came) can still be switched
-                    val modeNow = state.mode ?: summary?.mode?.ifBlank { null }
-                    val modeSwitch: ((String) -> Unit)? =
-                        if (!shell && (summary?.agentId?.ifBlank { null } ?: "claude-code") in MODE_AGENTS) onSetMode else null
-                    if (narrow) SessionMenu(state.model ?: "default", modelPick, modeNow, modeSwitch, onResume, onEnd,
-                        reading, onReading)
-                    else {
-                        onReading?.let { set ->
-                            GlyphButton(SpeakerGlyph, "Read replies aloud: ${if (reading) "on" else "off"}", enabled = true,
-                                tint = if (reading) TermAccent else TermDim, onClick = { set(!reading) })
-                        }
-                        modelPick?.let { ModelChip(state.model ?: "default", it) }
-                        modeSwitch?.let { ModeChip(modeNow, it) }
-                        onResume?.let { TextButton(onClick = it) { Text("Resume") } }
-                        TextButton(onClick = onEnd) { Text("End") }
-                    }
-                },
-                // a pane's bar is a slim strip under the frame's header
-                expandedHeight = if (showBack) TopAppBarDefaults.TopAppBarExpandedHeight else 40.dp,
-                windowInsets = if (showBack) TopAppBarDefaults.windowInsets else androidx.compose.foundation.layout.WindowInsets(0),
-            )
+                }) {
+                onOpenChanges?.let { open -> ChangesButton(remember(state.log.size) { sessionDiffCount(state.log) }, open) }
+                if (!narrow) SmallIcon(SearchGlyph, "Search", { if (searching) closeSearch() else openSearch() }, selected = searching)
+                SessionMenu(
+                    onSearch = if (narrow) ::openSearch else null,
+                    reading = reading, onReading = onReading,
+                    onDetails = if (details == null) null else ::openDetails,
+                    onResume = onResume, onEnd = onEnd,
+                )
+            }
         },
     ) { padding ->
       // the conversation's own size, apart from the interface's around it
-      MaterialTheme(typography = io.nisfeb.reins.ui.theme.TalonTypography.scaled(textScale)) {
-        Column(modifier = Modifier.fillMaxSize().padding(padding).imeAbove(padding).background(TermBg)) {
+      MaterialTheme(typography = TalkTypography.scaled(textScale)) {
+       Row(Modifier.fillMaxSize().padding(padding)) {
+        Column(modifier = Modifier.weight(1f).fillMaxHeight().imeAbove(padding).background(TermBg)) {
             if (searching) SearchBar(
                 query = query, onQuery = { query = it },
                 count = if (hits.isEmpty()) "0 of 0" else "${hitIndex + 1} of ${hits.size}",
                 onStep = { forward -> hitIndex = stepHit(hitIndex, hits.size, forward) },
                 onClose = ::closeSearch,
             )
-            state.error?.let { err ->
-                // dismissable per message: a new error text shows again
-                var dismissed by remember(err) { mutableStateOf(false) }
-                if (!dismissed) ErrorBanner(err, onClose = { dismissed = true; onDismissError() }) {
-                    onRetryStart?.let { retry -> TextButton(onClick = retry) { Text("Retry start") } }
-                }
-            }
-            // a queued message's edit or delete that could not be made: why,
-            // and for an edit of one sent meanwhile, its text as a new message
-            state.notice?.let { n ->
-                Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth().testTag("queue-notice")) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(n.text, modifier = Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 6.dp),
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
-                        n.resend?.let { t ->
-                            TextButton(onClick = { onDismissNotice(); send(t, emptyList()) }) { Text("Send edited text") }
-                        }
-                        TextButton(onClick = onDismissNotice, modifier = Modifier.semantics { contentDescription = "Dismiss notice" }) {
-                            androidx.compose.material3.Icon(CloseGlyph, contentDescription = null, modifier = Modifier.size(18.dp))
-                        }
-                    }
-                }
-            }
-            // Account blocked (logged out or rate-limited): offer logging it back
-            // in, or switching to another account on the same machine, right
-            // where it is stuck.
-            accountBlocked?.let { reason ->
-                val canSwitch = onSwitchAccount != null && switchAccounts.isNotEmpty()
-                if (canSwitch || onLogin != null) {
-                    var pick by remember { mutableStateOf(false) }
-                    var loggingIn by remember { mutableStateOf(false) }
-                    Surface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
-                        Row(verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
-                            Text(reason, modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onErrorContainer)
-                            if (onLogin != null) TextButton(onClick = { loggingIn = true }) { Text("Log in…") }
-                            if (canSwitch) Box {
-                                TextButton(onClick = { pick = true }) { Text("Switch account") }
-                                androidx.compose.material3.DropdownMenu(expanded = pick, onDismissRequest = { pick = false }) {
-                                    switchAccounts.forEach { acc ->
-                                        androidx.compose.material3.DropdownMenuItem(
-                                            text = { Text(accountName(acc)) },
-                                            onClick = { pick = false; onSwitchAccount!!(acc) })
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if (loggingIn && onLogin != null) LoginDialog(
-                        account = accountName(loginAccount),
-                        onDismiss = { loggingIn = false },
-                        onSubmit = { token -> onLogin(token); loggingIn = false },
-                    )
-                }
-            }
-            shareOut.failure.collectAsState().value?.let { msg ->
-                LaunchedEffect(msg) { kotlinx.coroutines.delay(6_000); shareOut.clearFailure() }
-                Surface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
-                    Text(msg, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                        style = MaterialTheme.typography.labelSmall)
-                }
-            }
-            if (state.reconnecting) {
-                Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
-                    Text("reconnecting…", modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                        style = MaterialTheme.typography.labelSmall)
-                }
-            }
-
             // One SelectionContainer over the whole transcript, so a drag or
             // long-press selects across lines and Ctrl+C copies on desktop.
             // The Box holds the weight: SelectionContainer does not pass it on.
@@ -966,15 +904,15 @@ fun SessionScreen(
                 // through a translucent code chip or tinted on top of one.
                 val selColors = TextSelectionColors(
                     handleColor = MaterialTheme.colorScheme.primary,
-                    backgroundColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
+                    backgroundColor = MaterialTheme.colorScheme.primaryFixed.copy(alpha = 0.4f),
                 )
                 CompositionLocalProvider(LocalTextSelectionColors provides selColors) {
                 SelectionContainer {
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize().nestedScroll(userScroll),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        contentPadding = PaddingValues(horizontal = if (narrow) 14.dp else 18.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         itemsIndexed(lines, key = { _, line -> line.key }) { i, line ->
                           val mark = if (searching && query.isNotBlank())
@@ -982,12 +920,16 @@ fun SessionScreen(
                           // when it happened: logged (or seen arriving), or, not logged yet, sent from here
                           val at = when (line) {
                               is Line.Event -> stamps[line.seq]
+                              is Line.Tools -> stamps[line.calls.first().seq]
                               is Line.Ask -> line.seq?.let { stamps[it] }
                               is Line.Sending -> sendFor(line.text, turnSends)?.startedAt?.takeIf { it > 0 }
                           }
                           val time = at?.let { rowTimeLabel(it, today, narrow) }
+                          val toggle = { id: String -> if (id in expandedTools) expandedTools.remove(id) else expandedTools.add(id); Unit }
                           CompositionLocalProvider(LocalSearchMark provides mark, LocalShareOut provides shareOut) {
+                           Box(Modifier.widthIn(max = TALK_WIDTH)) {
                             when (line) {
+                                is Line.Tools -> TimedRow(time) { ToolsLine(line, results, cwd, expandedSet, toggle) }
                                 is Line.Event -> if (isUserTurn(line.event)) EventLine(line.event, line.thumbs, time = time,
                                     // a turn with a checkpoint, in a live session: its files as they were before it
                                     actions = listOfNotNull(checkpoints[line.seq]?.takeIf { onRewind != null }?.let { cp ->
@@ -999,7 +941,7 @@ fun SessionScreen(
                                 else TimedRow(time) {
                                     EventLine(line.event, line.thumbs, results, cwd,
                                         expanded = expandedSet,
-                                        onToggleTool = { id -> if (id in expandedTools) expandedTools.remove(id) else expandedTools.add(id) })
+                                        onToggleTool = toggle)
                                 }
                                 is Line.Sending -> MessageRow(rawCopyItems(line.text)) {
                                     val send = sendFor(line.text, turnSends)
@@ -1008,7 +950,7 @@ fun SessionScreen(
                                     UserTurnBand(time) {
                                         val p = terminalPalette(MaterialTheme.colorScheme)
                                         Text(LocalSearchMark.current.mark(userTurnText(line.text, p, note = sendLabel(send, now), noteColor = if (stuck) TermWarn else p.userDim)),
-                                            style = MaterialTheme.typography.bodyMedium)
+                                            style = MaterialTheme.typography.bodyLarge)
                                         if (stuck && send != null) {
                                             TextButton(onClick = { onRetry(send) }) { Text("Retry", color = p.userAccent) }
                                         }
@@ -1016,9 +958,10 @@ fun SessionScreen(
                                     }
                                 }
                                 is Line.Ask -> TimedRow(time) {
-                                    AskLine(line.req, toolPrompt(line.req.tool, line.req.input, cwd), onAnswerPermission)
+                                    AskLine(line.req, toolPrompt(line.req.tool, line.req.input, cwd), onAnswerPermission, machine, cwd, narrow)
                                 }
                             }
+                           }
                           }
                         }
                     }
@@ -1059,11 +1002,12 @@ fun SessionScreen(
                 if (pill) {
                     Surface(
                         color = TermPanel,
-                        shape = CornerSoft,
+                        shape = Radii.pill,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .padding(8.dp)
-                            .clip(CornerSoft)
+                            .clip(Radii.pill)
                             .clickable {
                                 pill = false; following = true
                                 scope.launch { listState.scrollToEnd(lines.size) }
@@ -1085,7 +1029,7 @@ fun SessionScreen(
                 val speaking by speech.speaking.collectAsState()
                 if (speaking) {
                     TextButton(onClick = { stopReading() }, modifier = Modifier.padding(horizontal = 4.dp)) {
-                        Text("■ stop reading", color = TermAccent, style = MaterialTheme.typography.labelMedium)
+                        Text("Stop reading", color = TermAccent, style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }
@@ -1106,40 +1050,18 @@ fun SessionScreen(
                         modifier = Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 2.dp).testTag("handsFreeHeard"))
                     // ends the conversation: nothing is read or heard after
                     TextButton(onClick = { l.quiet() }, modifier = Modifier.padding(horizontal = 4.dp).testTag("handsFreeStop")) {
-                        Text(if (doing == VoiceDoing.Listening) "■ stop listening" else "■ stop",
+                        Text(if (doing == VoiceDoing.Listening) "Stop listening" else "Stop",
                             color = TermAccent, style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }
-            // signs of life: one ticker and one spinner clock, running only
-            // while a subagent or a turn is, read only by the strip and the row
-            var rolloverHintDismissed by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
-            val agents = remember(state.log, state.status) {
-                if (state.status !in setOf("done", "failed", "killed")) runningSubagents(state.log) else emptyList()
-            }
-            val inFlight = remember(state.log) { inFlightTurn(state.log) != null } || pending.isNotEmpty()
-            val working = showActivity(inFlight, state.status, prompt = ask != null)
+            val outbox = remember(turnSends) { turnSends.filter { it.state == io.nisfeb.reins.reins.SendState.Offline } }
             val alive = agents.isNotEmpty() || working
             val tick = rememberTicker(alive, clock)
-            val frame = rememberSpinnerFrame(alive)
             // the host's start time when it says; else first sight here, kept
             // across rebuilds of this screen (a tab switch) so it never restarts
             val agentSeen = androidx.compose.runtime.saveable.rememberSaveable { HashMap<String, Long>() }
             val agentStarts = agents.associate { a -> a.id to subagentStartOf(a, agentSeen, clock()) }
-            // while it works, a Stop control to interrupt the turn + its subagents
-            if (alive && onStop != null) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Box(Modifier.weight(1f)) { AgentsStrip(agents, agentStarts, tick, frame, onStopTask) }
-                TextButton(onClick = onStop, modifier = Modifier.semantics { contentDescription = "Stop" }) { Text("■ Stop") }
-            } else AgentsStrip(agents, agentStarts, tick, frame, onStopTask)
-            // a long session: every resume reads all of it. Offer the fresh start once, quietly
-            if (longSession && onRollover != null && !rolloverHintDismissed) {
-                Row(Modifier.fillMaxWidth().background(TermPanel).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Long session: a fresh one starts faster and carries a summary over.", Modifier.weight(1f),
-                        color = TermDim, style = MaterialTheme.typography.bodySmall)
-                    TextButton(onClick = onRollover) { Text("Continue fresh") }
-                    TextButton(onClick = { rolloverHintDismissed = true }) { Text("Not now") }
-                }
-            }
             // kept across a reopen: from when the turn and the newest output
             // were seen, or the session's last activity, not from now
             val opened = remember(inFlight) { clock() }
@@ -1154,16 +1076,72 @@ fun SessionScreen(
             }
             val sentAt = (turnText ?: pending.firstOrNull()?.text)?.let { text -> sendFor(text, turnSends)?.startedAt }
             val times = workingTimes(turnSeq?.let(knownAt), sentAt, outputSeq?.let(knownAt), activeAt, opened)
-            // the per-tool label is scanned when the log grows, not on every tick
             val label = remember(state.log.size) { activityLabel(state.log) }
-            if (working) ActivityRow(times.turnStartAt, times.lastOutputAt, tick, frame, label)
+
+            // one notice at a time, the most serious first
+            var errorSeen by remember { mutableStateOf<String?>(null) }
+            var blockedSeen by remember { mutableStateOf<String?>(null) }
+            var loggingIn by remember { mutableStateOf(false) }
+            if (loggingIn && onLogin != null) LoginDialog(
+                account = accountName(loginAccount),
+                onDismiss = { loggingIn = false },
+                onSubmit = { token -> onLogin(token); loggingIn = false },
+            )
+            var rolloverHintDismissed by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+            val shareFailure = shareOut.failure.collectAsState().value
+            LaunchedEffect(shareFailure) { if (shareFailure != null) { kotlinx.coroutines.delay(6_000); shareOut.clearFailure() } }
+            val canSwitch = onSwitchAccount != null && switchAccounts.isNotEmpty()
+            val error = state.error
+            val note = state.notice
+            when {
+                // dismissable per message: a new error text shows again
+                error != null && error != errorSeen -> NoticeLine(error, StatusTone.Error, copy = true,
+                    onDismiss = { errorSeen = error; onDismissError() }, dismissLabel = "Dismiss error") {
+                    onRetryStart?.let { retry -> TextButton(onClick = retry) { Text("Retry start") } }
+                }
+                // logged out or rate-limited: log it back in, or switch to
+                // another account on the same machine, right where it is stuck
+                accountBlocked != null && accountBlocked != blockedSeen && (canSwitch || onLogin != null) ->
+                    NoticeLine(accountBlocked, StatusTone.Error, onDismiss = { blockedSeen = accountBlocked }) {
+                        if (onLogin != null) TextButton(onClick = { loggingIn = true }) { Text("Log in…") }
+                        if (canSwitch) Box {
+                            var pick by remember { mutableStateOf(false) }
+                            TextButton(onClick = { pick = true }) { Text("Switch account") }
+                            DropdownMenu(expanded = pick, onDismissRequest = { pick = false }) {
+                                switchAccounts.forEach { acc -> MenuRow(accountName(acc)) { pick = false; onSwitchAccount!!(acc) } }
+                            }
+                        }
+                    }
+                // a queued message's edit or delete that could not be made: why,
+                // and for an edit of one sent meanwhile, its text as a new message
+                note != null -> NoticeLine(note.text, StatusTone.Attention, Modifier.testTag("queue-notice"), onDismiss = onDismissNotice) {
+                    note.resend?.let { t -> TextButton(onClick = { onDismissNotice(); send(t, emptyList()) }) { Text("Send edited text") } }
+                }
+                shareFailure != null -> NoticeLine(shareFailure, StatusTone.Error)
+                state.reconnecting -> NoticeLine("reconnecting…", StatusTone.Working)
+                // a long session: every resume reads all of it. Offer the fresh start once, quietly
+                longSession && onRollover != null && !rolloverHintDismissed ->
+                    NoticeLine("This session is long. A fresh one starts faster and keeps a summary.", onDismiss = { rolloverHintDismissed = true }) {
+                        TextButton(onClick = onRollover) { Text("Continue fresh") }
+                    }
+            }
+            if (alive || queued.isNotEmpty() || outbox.isNotEmpty()) {
+                // folded until asked, but what cannot go by itself is shown
+                var statusOpen by remember { mutableStateOf<Boolean?>(null) }
+                val open = statusOpen ?: (queued.any { it.held } || outbox.isNotEmpty())
+                StatusLine(
+                    doing = if (working) { { activityLine(label, tick.value - times.turnStartAt, tick.value - times.lastOutputAt) } } else null,
+                    agents = agents, starts = agentStarts, tick = tick, queued = queued.size + outbox.size,
+                    open = open, onToggle = { statusOpen = !open }, onStop = if (alive) onStop else null, onStopTask = onStopTask,
+                ) {
+                    if (queued.isNotEmpty() || outbox.isNotEmpty()) QueueRows(queued, onEditQueued, onDeleteQueued, onMoveQueued, onSendQueuedNow, today,
+                        outbox, onEditOffline, onDeleteOffline)
+                }
+            }
             val replies = remember(state.log, ask, pending) {
                 if (ask == null && pending.isEmpty()) sessionReplies(state.log) else emptyList()
             }
             if (replies.isNotEmpty()) QuickReplies(replies) { send(it, emptyList()) }
-            val outbox = remember(turnSends) { turnSends.filter { it.state == io.nisfeb.reins.reins.SendState.Offline } }
-            if (queued.isNotEmpty() || outbox.isNotEmpty()) QueueChips(queued, onEditQueued, onDeleteQueued, onMoveQueued, onSendQueuedNow, today,
-                outbox, onEditOffline, onDeleteOffline)
             Composer(
                 // hands-free: the microphone is the loop's, as the headset's button is
                 onMic = loop?.let { l -> { l.tap() } },
@@ -1191,11 +1169,37 @@ fun SessionScreen(
                 draftKey = draftKey,
                 initialDraft = initialDraft,
                 onDraftChange = onDraftChange,
-            )
+                placeholder = when {
+                    shell -> "Type a command"
+                    working -> "Add a message for when it is done"
+                    else -> "Message, or / for commands"
+                },
+            ) {
+                modeSwitch?.let { ModeChip(modeNow, it) }
+                // always offered (except on a shell), so the model can be picked even
+                // when the session started on the default, which emits no model output;
+                // switched quietly where the ships can (protocol 13), else as a "/model" turn
+                if (!shell) ModelChip(state.model ?: "default", ::pickModel)
+            }
         }
+        if (showDetails && beside && details != null) {
+            androidx.compose.material3.VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            // its words keep the interface's size
+            MaterialTheme(typography = io.nisfeb.reins.ui.theme.TalonTypography) { detailsPanel(Modifier.width(300.dp), false) }
+        }
+       }
       }
     }
+    if (covered) detailsPanel(Modifier.fillMaxSize(), true)
+    }
 }
+
+/** A session at least this wide shows its details beside the talk. */
+private val DETAILS_BESIDE = 760.dp
+/** The talk reads a step smaller than a page of prose does. */
+private val TalkTypography = io.nisfeb.reins.ui.theme.TalonTypography.run { copy(bodyLarge = bodyLarge.copy(fontSize = 15.sp, lineHeight = 22.sp)) }
+/** Lines longer than this are hard to read back along. */
+private val TALK_WIDTH = 760.dp
 
 /** Scroll to the very end, past the top of a tall last line. */
 private suspend fun LazyListState.scrollToEnd(count: Int) {
@@ -1246,6 +1250,9 @@ private fun Composer(
     voiceLoop: VoiceLoop? = null,
     /** Session id paired with [voiceLoop]. */
     voiceSid: Sid? = null,
+    placeholder: String = "",
+    /** Under the text, by the paperclip: the mode and the model. */
+    chips: @Composable () -> Unit = {},
 ) {
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -1566,16 +1573,17 @@ private fun Composer(
         }
     }
 
-    Surface(color = TermPanel, modifier = Modifier.fillMaxWidth()) {
+    var focused by remember { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp).testTag("composer").clip(Radii.lg).background(colors.surface)
+        .border(1.dp, if (focused) colors.outline else colors.outlineVariant, Radii.lg)) {
       Column {
         slashMenu(field.text, commands).forEach { cmd ->
-            Text(
-                if (cmd.help.isBlank()) cmd.command else "${cmd.command}  ${cmd.help}",
-                color = TermFg, style = MaterialTheme.typography.bodySmall, maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth().clickable { runSlash(cmd) }
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-            )
+            Row(Modifier.fillMaxWidth().clickable { runSlash(cmd) }.padding(horizontal = 14.dp, vertical = 7.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(cmd.command, color = colors.onSurface, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                if (cmd.help.isNotBlank()) OneLine(cmd.help, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            }
         }
         Box {
             val items = when (picker) {
@@ -1649,32 +1657,34 @@ private fun Composer(
                 }
             }
         }
-        // [clip] [› text, one line tall, growing to six] [send]: sized to its content
         val canSend = (field.text.isNotBlank() || images.isNotEmpty()) && loopPreviewBase == null
+        BasicTextField(
+            value = field,
+            onValueChange = ::typed,
+            readOnly = loopPreviewBase != null,
+            modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }.focusRequester(focus).onPreviewKeyEvent(::onKey),
+            textStyle = MaterialTheme.typography.bodyMedium.copy(color = TermBright),
+            cursorBrush = SolidColor(TermAccent),
+            maxLines = 6,
+            // the soft keyboard's Enter inserts a newline; Send sends
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
+            // inside the field, so a press anywhere above the buttons lands in it
+            decorationBox = { inner ->
+                Box(Modifier.padding(start = 14.dp, end = 14.dp, top = 11.dp, bottom = 5.dp)) {
+                    if (field.text.isEmpty()) OneLine(placeholder, Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                    inner()
+                }
+            },
+        )
         Row(
-            modifier = Modifier.fillMaxWidth().testTag("composer").padding(horizontal = 4.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.Bottom,
+            modifier = Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             GlyphButton(PaperclipGlyph, "Attach", enabled = true, tint = TermDim, onClick = pick)
             if (glasses != null)
                 GlyphButton(GlassesGlyph, "Picture from the glasses", enabled = !shooting, tint = TermDim, onClick = ::shoot)
-            // one line sits level with the buttons beside it, finger-sized or not
-            val lineMin = if (LocalTouchTargets.current) TOUCH_TARGET else 32.dp
-            Row(modifier = Modifier.weight(1f).heightIn(min = lineMin).padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Text("› ", color = TermAccent, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
-                BasicTextField(
-                    value = field,
-                    onValueChange = ::typed,
-                    readOnly = loopPreviewBase != null,
-                    modifier = Modifier.weight(1f).focusRequester(focus).onPreviewKeyEvent(::onKey),
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = TermBright),
-                    cursorBrush = SolidColor(TermAccent),
-                    maxLines = 6,
-                    // the soft keyboard's Enter inserts a newline; Send sends
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
-                )
-            }
+            // the chips give way before the buttons do
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) { chips() }
             if (onMic != null) {
                 val loopListening = dictState is DictationState.Listening
                 GlyphButton(if (loopListening) StopGlyph else MicGlyph, if (loopListening) "Stop listening" else "Talk",
@@ -1707,8 +1717,8 @@ private fun Composer(
                 )
             }
             // a long press sends now, into the running turn
-            GlyphButton(SendGlyph, "Send", enabled = canSend, tint = TermAccent, onClick = { submit() },
-                onLongClick = if (onSendNow != null) { { submit(now = true) } } else null)
+            GlyphButton(UpGlyph, "Send", enabled = canSend, tint = colors.onPrimaryFixed, onClick = { submit() },
+                onLongClick = if (onSendNow != null) { { submit(now = true) } } else null, fill = colors.primaryFixed)
         }
       }
     }
@@ -1872,8 +1882,8 @@ private fun MicHoldButton(
 /** A compact icon button: 32dp square for a pointer, 48dp for a finger, the glyph 20dp either way. */
 @Composable
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-private fun GlyphButton(glyph: androidx.compose.ui.graphics.vector.ImageVector, label: String, enabled: Boolean,
-                        tint: Color, onClick: () -> Unit, onLongClick: (() -> Unit)? = null) {
+internal fun GlyphButton(glyph: androidx.compose.ui.graphics.vector.ImageVector, label: String, enabled: Boolean,
+                         tint: Color, onClick: () -> Unit, onLongClick: (() -> Unit)? = null, fill: Color? = null) {
     IconTooltip(label) {
     Box(
         modifier = Modifier.size(if (LocalTouchTargets.current) TOUCH_TARGET else 32.dp).clip(CornerSoft)
@@ -1881,8 +1891,11 @@ private fun GlyphButton(glyph: androidx.compose.ui.graphics.vector.ImageVector, 
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
-        androidx.compose.material3.Icon(glyph, contentDescription = null,
-            tint = if (enabled) tint else TermDim.copy(alpha = 0.4f), modifier = Modifier.size(20.dp))
+        Box(if (fill == null) Modifier else Modifier.size(32.dp).background(if (enabled) fill else MaterialTheme.colorScheme.surfaceContainerHigh, Radii.md),
+            contentAlignment = Alignment.Center) {
+            androidx.compose.material3.Icon(glyph, contentDescription = null,
+                tint = if (enabled) tint else TermDim.copy(alpha = 0.4f), modifier = Modifier.size(20.dp))
+        }
     }
     }
 }
@@ -1931,14 +1944,13 @@ fun offlineLabel(s: io.nisfeb.reins.reins.TurnSend): String {
 private val QUEUE_MENU = androidx.compose.ui.window.PopupProperties(focusable = false)
 
 /**
- * The session's queued messages, oldest first, as dim chips above the
- * composer: tap one to edit it in place; its menu moves it, reads it
+ * The session's queued messages, oldest first, under the status line: tap one to edit it in place; its menu moves it, reads it
  * aloud, sends it now or deletes it. Each change goes to our ship, which every client follows.
  * After them, the sends waiting here for the connection ([outbox]), in
  * their order: edited or deleted here alone, as nothing has gone yet.
  */
 @Composable
-private fun QueueChips(
+private fun QueueRows(
     queued: List<io.nisfeb.reins.reins.QueuedMsg>,
     onEdit: (String, String) -> Unit,
     onDelete: (String) -> Unit,
@@ -1953,13 +1965,10 @@ private fun QueueChips(
     var draft by remember { mutableStateOf("") }
     // a message waiting its turn can be heard before it goes
     val speech = LocalSpeech.current?.takeIf { it.available }
-    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp).testTag("queue")) {
-        Text("${queued.size + outbox.size} queued", color = TermDim, style = MaterialTheme.typography.labelSmall,
-            modifier = Modifier.padding(start = 4.dp, bottom = 2.dp))
+    Column(modifier = Modifier.fillMaxWidth().testTag("queue")) {
         queued.forEachIndexed { i, m ->
             Row(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp).clip(CornerSoft)
-                    .background(TermPanel.copy(alpha = 0.6f)).padding(horizontal = 8.dp, vertical = 2.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (m.sending) {
@@ -1992,12 +2001,7 @@ private fun QueueChips(
                     }
                     var menu by remember(m.id) { mutableStateOf(false) }
                     Box {
-                        Text(
-                            "⋮", color = TermDim, style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.clip(CornerSoft)
-                                .semantics { contentDescription = "Queued message ${i + 1} menu" }
-                                .clickable { menu = true }.padding(horizontal = 8.dp, vertical = 2.dp),
-                        )
+                        SmallIcon(MoreVertGlyph, "Queued message ${i + 1} menu", { menu = true })
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, properties = QUEUE_MENU) {
                             if (i > 0) DropdownMenuItem(text = { Text("Move up") }, onClick = { menu = false; onMove(m.id, i - 1) })
                             if (i < queued.size - 1) DropdownMenuItem(text = { Text("Move down") }, onClick = { menu = false; onMove(m.id, i + 1) })
@@ -2012,8 +2016,7 @@ private fun QueueChips(
         outbox.forEachIndexed { i, s ->
             val key = "offline:${s.id}"
             Row(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp).clip(CornerSoft)
-                    .background(TermPanel.copy(alpha = 0.6f)).padding(horizontal = 8.dp, vertical = 2.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (editing == key) {
@@ -2036,12 +2039,7 @@ private fun QueueChips(
                     )
                     var menu by remember(key) { mutableStateOf(false) }
                     Box {
-                        Text(
-                            "⋮", color = TermDim, style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.clip(CornerSoft)
-                                .semantics { contentDescription = "Waiting message ${i + 1} menu" }
-                                .clickable { menu = true }.padding(horizontal = 8.dp, vertical = 2.dp),
-                        )
+                        SmallIcon(MoreVertGlyph, "Waiting message ${i + 1} menu", { menu = true })
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, properties = QUEUE_MENU) {
                             speech?.let { sp -> DropdownMenuItem(text = { Text("Read aloud") }, onClick = { menu = false; sp.speak(speechText(s.text)) }) }
                             DropdownMenuItem(text = { Text("Delete") }, onClick = { menu = false; onDeleteOffline(s.id) })
@@ -2062,7 +2060,7 @@ private fun Thumb(img: PendingImage, sizeDp: Int, label: String) {
     else Box(mod.background(TermLine))
 }
 
-/** Under a `›` line: the local thumbnails, or `[N images]` when this client has none (sent elsewhere). */
+/** Under a user turn: the local thumbnails, or `[N images]` when this client has none (sent elsewhere). */
 @Composable
 private fun SentThumbs(thumbs: List<PendingImage>, count: Int) {
     if (count == 0) return
@@ -2079,7 +2077,7 @@ private fun SentThumbs(thumbs: List<PendingImage>, count: Int) {
 @Composable
 private fun QuickReplies(options: List<String>, onPick: (String) -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         options.forEach { o ->
@@ -2095,57 +2093,62 @@ private fun isQuestion(req: SessionEvent.PermissionRequest): Boolean =
     req.tool == "AskUserQuestion" && canAnswer(req.reqId) && parseQuestions(req.input) != null
 
 /**
- * The open permission prompt, a tinted card: `? title`, then the
- * command, note, fields, diff or a collapsed preview, and the answers.
+ * The open permission prompt, a card: its question, then the command,
+ * note, fields, diff or a collapsed preview, where it runs, and the answers.
  * An AskUserQuestion the harness takes answers for is a question card.
  */
 @Composable
-private fun AskLine(req: SessionEvent.PermissionRequest, prompt: ToolPrompt, onAnswer: (String, Boolean) -> Unit) {
+private fun AskLine(
+    req: SessionEvent.PermissionRequest, prompt: ToolPrompt, onAnswer: (String, Boolean) -> Unit,
+    machine: String = "", cwd: String = "", narrow: Boolean = false,
+) {
     if (isQuestion(req)) return QuestionCard(req, parseQuestions(req.input)!!, onAnswer)
-    val accent = toneColor(StatusTone.Attention)
-    Surface(
-        color = tint(accent, 0.08f), shape = Radii.md,
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).border(1.dp, accent.copy(alpha = 0.35f), Radii.md),
-    ) {
-        Row(Modifier.height(IntrinsicSize.Min).clip(Radii.md)) {
-            // the attention edge down the left side, as on a waiting pane
-            Box(Modifier.width(3.dp).fillMaxHeight().background(accent))
-            Column(Modifier.padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 6.dp)) {
-                Text("? ${prompt.title}", color = accent, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                PromptBody(prompt)
-                DisableSelection {
-                    Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Button(onClick = { onAnswer(req.reqId, true) }, shape = Radii.sm) {
-                            Text(if (isAltKeyShortcutSupported) "allow (Alt+A)" else "allow")
-                        }
-                        OutlinedButton(onClick = { onAnswer(req.reqId, false) }, shape = Radii.sm, border = BorderStroke(1.dp, TermWarn.copy(alpha = 0.5f))) {
-                            Text(if (isAltKeyShortcutSupported) "deny (Alt+D)" else "deny", color = TermWarn)
-                        }
-                        if (canAllowAlways(req.reqId)) {
-                            TextButton(onClick = { onAnswer(alwaysAnswer(req.reqId), true) }, shape = Radii.sm) { Text("allow always") }
-                        }
-                    }
-                }
+    var always by remember(req.reqId) { mutableStateOf(false) }
+    if (always) AlertDialog(
+        onDismissRequest = { always = false },
+        title = { Text("Always allow this?") },
+        text = { Text("Requests like this one will run without asking you again.") },
+        confirmButton = { Button(onClick = { always = false; onAnswer(alwaysAnswer(req.reqId), true) }) { Text("Always allow") } },
+        dismissButton = { TextButton(onClick = { always = false }) { Text("Cancel") } },
+    )
+    Panel(Modifier.padding(vertical = 4.dp), tone = StatusTone.Attention) {
+        Text(askTitle(req.tool, prompt, machine), color = TermBright, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+        PromptBody(prompt)
+        if (cwd.isNotBlank()) Text("In ${homePath(cwd)}", Modifier.padding(top = 6.dp), color = TermDim, style = MaterialTheme.typography.bodySmall)
+        DisableSelection {
+            val alwaysButton: @Composable () -> Unit = {
+                if (canAllowAlways(req.reqId)) TextButton(onClick = { always = true }, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("Always allow…") }
             }
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (!narrow) alwaysButton()
+                Spacer(Modifier.weight(1f))
+                OutlinedButton(onClick = { onAnswer(req.reqId, false) }) { Text("Deny") }
+                Button(onClick = { onAnswer(req.reqId, true) }) { Text("Allow") }
+            }
+            if (narrow) alwaysButton()
+            if (isAltKeyShortcutSupported) Text("Alt+D denies, Alt+A allows", Modifier.align(Alignment.End).padding(top = 4.dp),
+                color = TermDim, style = MaterialTheme.typography.labelSmall)
         }
     }
 }
 
+/** A request as a question: "Run this command on zod?", "Edit App.kt?". */
+internal fun askTitle(tool: String, prompt: ToolPrompt, machine: String): String =
+    if (tool == "Bash") "Run this command" + (if (machine.isBlank()) "?" else " on $machine?") else prompt.title.removeSuffix("?") + "?"
+
+/** A path with the user's home as ~. */
+internal fun homePath(path: String): String = path.replace(Regex("^/(?:home|Users)/[^/]+"), "~")
+
 @Composable
 private fun PromptBody(prompt: ToolPrompt) {
-    Column(modifier = Modifier.padding(start = 16.dp, top = 2.dp)) {
-        prompt.code?.let {
-            Surface(color = TermPanel, shape = CornerSoft) {
-                Text(it, color = TermBright, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
-            }
-        }
+    Column(modifier = Modifier.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        prompt.code?.let { MonoBox(it) }
         prompt.note?.let { Text(it, color = TermDim, style = MaterialTheme.typography.bodySmall) }
-        prompt.lines.forEach { Text(it, color = TermFg, style = MaterialTheme.typography.bodySmall) }
+        prompt.lines.forEach { Text(it, color = TermFg, style = MaterialTheme.typography.bodySmall.mono()) }
         prompt.diff?.takeIf { it.isNotEmpty() }?.let { DiffView(it, false) }
         prompt.preview?.takeIf { it.isNotEmpty() }?.let { p ->
             var open by remember(p) { mutableStateOf(false) }
-            Text(if (open) "▾ hide" else "▸ show content", color = TermAccent, style = MaterialTheme.typography.bodySmall,
+            Text(if (open) "Hide content" else "Show content", color = TermAccent, style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.clickable { open = !open })
             if (open) Text(p, color = TermFg, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
         }
@@ -2184,7 +2187,7 @@ private fun QuestionCard(req: SessionEvent.PermissionRequest, questions: List<Qu
                             }.padding(vertical = 2.dp),
                         ) {
                             Text(if (q.multiSelect) (if (on) "[x] " else "[ ] ") else (if (on) "(•) " else "( ) "),
-                                color = TermAccent, style = MaterialTheme.typography.bodyMedium)
+                                color = TermAccent, style = MaterialTheme.typography.bodyMedium.mono())
                             Column {
                                 Text(op.label, color = TermFg, style = MaterialTheme.typography.bodyMedium)
                                 if (op.description.isNotBlank()) {
@@ -2233,6 +2236,8 @@ private fun EventLine(
     onToggleTool: (String) -> Unit = {},
     /** A user turn's time, shown in its band; other rows take theirs from [TimedRow]. */
     time: String? = null,
+    /** A tool call by itself, not in a run of them. */
+    alone: Boolean = false,
     /** What a user turn's menu offers besides copying. */
     actions: List<Pair<String, () -> Unit>> = emptyList(),
 ) {
@@ -2241,7 +2246,7 @@ private fun EventLine(
             is OutputContent.User -> MessageRow(rawCopyItems(c.text), actions = actions) {
                 UserTurnBand(time) {
                     Text(LocalSearchMark.current.mark(userTurnText(c.text, terminalPalette(MaterialTheme.colorScheme))),
-                        style = MaterialTheme.typography.bodyMedium)
+                        style = MaterialTheme.typography.bodyLarge)
                     SentThumbs(thumbs, c.images)
                 }
             }
@@ -2257,26 +2262,26 @@ private fun EventLine(
                 }
             }
             is OutputContent.ToolUse -> MessageRow(listOf("Copy" to "${c.name}: ${c.input}")) {
-                DimLine(toolLine(c.name, c.input))
+                DimLine(toolSentence(c.name, c.input))
             }
-            is OutputContent.Tool -> ToolLine(c, results[c.id], c.id in expanded) { onToggleTool(c.id) }
+            is OutputContent.Tool -> ToolLine(c, results[c.id], c.id in expanded, cwd, alone) { onToggleTool(c.id) }
             // a result whose call is not in the log
             is OutputContent.ToolResult -> MessageRow(listOf("Copy" to c.text)) {
-                DimLine("  ⎿ ${c.text.lineSequence().firstOrNull().orEmpty()}")
+                DimLine("${c.text.lineSequence().firstOrNull().orEmpty()}")
             }
             is OutputContent.Usage -> {}
             is OutputContent.Subagent -> SubagentLine(c)
             is OutputContent.Review -> ReviewCard(c)
-            is OutputContent.Mode -> DimLine("· mode: ${modeLabel(c.mode)}")
-            is OutputContent.Model -> DimLine("· model: ${modelLabel(c.model)}")
+            is OutputContent.Mode -> DimLine("Mode: ${modeLabel(c.mode)}")
+            is OutputContent.Model -> DimLine("Model: ${modelLabel(c.model)}")
             is OutputContent.Note -> if (c.action == "override-cap") {
                 val sendTurn = LocalSendTurn.current
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.weight(1f)) { DimLine("· ${c.text}") }
+                    Box(Modifier.weight(1f)) { DimLine("${c.text}") }
                     TextButton(onClick = { sendTurn?.invoke("/override-cap") }) { Text("Override cap", color = TermAccent) }
                 }
-            } else DimLine("· ${c.text}")
-            is OutputContent.Raw -> MessageRow(listOf("Copy" to c.json)) { DimLine("· ${c.json}") }
+            } else DimLine("${c.text}")
+            is OutputContent.Raw -> MessageRow(listOf("Copy" to c.json)) { DimLine("${c.json}") }
             is OutputContent.Shell -> MessageRow(listOf("Copy" to c.text)) {
                 Text(c.text.removeSuffix("\n"), style = MaterialTheme.typography.bodySmall.copy(
                     fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace))
@@ -2287,43 +2292,79 @@ private fun EventLine(
             is OutputContent.Label -> {}    // the session's label, shown as its title
             is OutputContent.Checkpoint, is OutputContent.RewindPreview, is OutputContent.Rewound -> {} // the rewind dialog's
         }
-        is SessionEvent.Status -> if (!io.nisfeb.reins.reins.isSignalStatus(event)) DimLine("· ${event.detail.ifBlank { event.status }}")
-        is SessionEvent.PermissionRequest -> DimLine("? ${toolPrompt(event.tool, event.input, cwd).title}")
-        is SessionEvent.Unknown -> DimLine("· unknown event")
+        is SessionEvent.Status -> if (!io.nisfeb.reins.reins.isSignalStatus(event)) DimLine("${event.detail.ifBlank { event.status }}")
+        is SessionEvent.PermissionRequest -> DimLine("Asked: ${toolPrompt(event.tool, event.input, cwd).title}")
+        is SessionEvent.Unknown -> DimLine("unknown event")
+    }
+}
+
+/** A run of tool calls as one line, "Read 2 files, searched twice", over the calls themselves; one call alone is just its own line. */
+@Composable
+private fun ToolsLine(line: Line.Tools, results: Map<String, OutputContent.ToolResult>, cwd: String, expanded: Set<String>, onToggle: (String) -> Unit) {
+    @Composable fun call(e: Line.Event, alone: Boolean = false) = EventLine(e.event, results = results, cwd = cwd, expanded = expanded, onToggleTool = onToggle, alone = alone)
+    if (line.calls.size == 1) return call(line.calls.first(), alone = true)
+    val key = line.key.toString()
+    val open = key in expanded
+    val summary = remember(line.calls) {
+        toolsSummary(line.calls.map { e -> when (val c = e.content) {
+            is OutputContent.Tool -> c.name to c.input
+            is OutputContent.ToolUse -> c.name to c.input
+            else -> "" to ""
+        } })
+    }
+    val failed = line.calls.count { e -> (e.content as? OutputContent.Tool)?.let { results[it.id]?.ok } == false }
+    Column(Modifier.fillMaxWidth()) {
+        FoldRow(open, summary, if (failed > 0) "$failed failed" else null) { onToggle(key) }
+        if (open) Column(Modifier.padding(start = 20.dp)) { line.calls.forEach { call(it) } }
+    }
+}
+
+/** A dim line behind a chevron; [warn] follows it in the warning colour. */
+@Composable
+private fun FoldRow(open: Boolean, text: String, warn: String? = null, color: Color = TermDim, onClick: () -> Unit) {
+    val search = LocalSearchMark.current
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = if (isDesktopWorkspace) 2.dp else 6.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        androidx.compose.material3.Icon(if (open) ChevronDownGlyph else ChevronRightGlyph, null, Modifier.size(16.dp), tint = TermDim)
+        Text(search.mark(AnnotatedString(text)), Modifier.weight(1f, fill = false), color = color, style = MaterialTheme.typography.bodySmall,
+            maxLines = if (open) 6 else 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        warn?.let { Text(it, color = TermWarn, style = MaterialTheme.typography.bodySmall) }
     }
 }
 
 /**
- * A tool call as one dim `● Name arg` line, collapsed. A tap or click
- * opens its diff (Edit/MultiEdit/Write) or its result; a failed result
- * shows in the warning color.
+ * A tool call as one dim sentence, folded. A press opens its diff
+ * (Edit/MultiEdit/Write) or its result; a failed one shows in the
+ * warning colour. A short change [alone] between words is shown as it
+ * is, and a press folds it.
  */
 @Composable
-private fun ToolLine(tool: OutputContent.Tool, result: OutputContent.ToolResult?, open: Boolean, onToggle: () -> Unit) {
+private fun ToolLine(tool: OutputContent.Tool, result: OutputContent.ToolResult?, toggled: Boolean, cwd: String, alone: Boolean, onToggle: () -> Unit) {
     val search = LocalSearchMark.current
     val diff = result?.diff ?: tool.diff
     val diffCut = if (result?.diff != null) result.diffTruncated else tool.diffTruncated
+    val shown = alone && result?.ok != false && diff != null && remember(diff) { diffLines(diff).size <= SHOWN_DIFF_LINES }
+    val open = toggled != shown
     val copy = listOf("Copy" to "${tool.name}: ${tool.input}") +
         (result?.let { listOf("Copy result" to it.text) } ?: emptyList())
     MessageRow(copy) {
+        if (shown && open) return@MessageRow DiffView(diff!!, diffCut, toolInputMap(tool.input)["file_path"]?.let { relPath(it, cwd) }, onToggle)
         Column(modifier = Modifier.fillMaxWidth()) {
-            Row(modifier = Modifier.fillMaxWidth().clickable(onClick = onToggle)) {
-                Text(if (open) "▾ " else "▸ ", color = TermDim, style = MaterialTheme.typography.bodySmall)
-                Text(search.mark(AnnotatedString(toolHeader(tool.name, tool.input))), color = if (result?.ok == false) TermWarn else TermDim,
-                    style = MaterialTheme.typography.bodySmall)
-            }
+            FoldRow(open, toolSentence(tool.name, tool.input), color = if (result?.ok == false) TermWarn else TermDim, onClick = onToggle)
             // a search's hits inside the collapsed result: counted, a tap away
             if (!open && search != null) {
                 val inside = hitCount(toolResultText(result, tool), search.query)
-                if (inside > 0) Text("  $inside hit${if (inside == 1) "" else "s"} inside: tap to open", color = TermAccent,
-                    style = MaterialTheme.typography.labelSmall, modifier = Modifier.clickable(onClick = onToggle))
+                if (inside > 0) Text("$inside hit${if (inside == 1) "" else "s"} inside: tap to open", color = TermAccent,
+                    style = MaterialTheme.typography.labelSmall, modifier = Modifier.clickable(onClick = onToggle).padding(start = 20.dp))
             }
             if (open) {
-                Column(modifier = Modifier.padding(start = 16.dp, top = 2.dp)) {
-                    if (diff != null) DiffView(diff, diffCut)
+                Column(modifier = Modifier.padding(start = 20.dp, top = 2.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    // the whole command, which the line above may have cut
+                    toolInputMap(tool.input)["command"]?.let { MonoBox(it) }
+                    if (diff != null) DiffView(diff, diffCut, toolInputMap(tool.input)["file_path"]?.let { relPath(it, cwd) })
                     if (result != null && (diff == null || !result.ok)) {
                         Text(search.mark(AnnotatedString(result.text)), color = if (result.ok) TermFg else TermWarn,
-                            style = MaterialTheme.typography.bodySmall)
+                            style = MaterialTheme.typography.bodySmall.mono())
                         if (result.truncated) DimLine("… truncated")
                     }
                     if (diff == null && result == null) DimLine("(no result yet)")
@@ -2333,81 +2374,20 @@ private fun ToolLine(tool: OutputContent.Tool, result: OutputContent.ToolResult?
     }
 }
 
-/** Running subagents, one dim line each: glyph, type, description, activity and elapsed time. */
-@Composable
-private fun AgentsStrip(
-    agents: List<OutputContent.Subagent>,
-    starts: Map<String, Long>,
-    tick: androidx.compose.runtime.State<Long>,
-    frame: androidx.compose.runtime.State<Int>,
-    /** Stop one of them by id; null shows no control. */
-    onStopTask: ((String) -> Unit)? = null,
-) {
-    if (agents.isEmpty()) return
-    Column(modifier = Modifier.fillMaxWidth().background(TermPanel).padding(horizontal = 12.dp, vertical = 4.dp)) {
-        agents.forEach { a ->
-            val elapsed = fmtElapsed(tick.value - (starts[a.id] ?: tick.value))
-            val parts = listOfNotNull(a.activity.ifBlank { null }, elapsed)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("${SPINNER[frame.value]} ${io.nisfeb.reins.reins.taskKind(a.type)}: ${a.description} · ${parts.joinToString(" · ")}",
-                    Modifier.weight(1f), color = TermDim, style = MaterialTheme.typography.bodySmall, maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                // this one alone: the turn and the others go on
-                if (onStopTask != null) Text("■ stop", color = TermAccent, style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.clickable { onStopTask(a.id) }.padding(horizontal = 8.dp, vertical = 2.dp)
-                        .semantics { contentDescription = "Stop ${a.description}" })
-            }
-        }
-    }
-}
-
 /**
- * The working row above the composer: a spinner, what the turn is doing right
- * now ([label], when known), the turn's time, and how long since output.
- */
-@Composable
-private fun ActivityRow(
-    turnStartAt: Long,
-    lastOutputAt: Long,
-    tick: androidx.compose.runtime.State<Long>,
-    frame: androidx.compose.runtime.State<Int>,
-    label: String? = null,
-) {
-    val now = tick.value
-    val what = label?.let { "$it · " } ?: ""
-    Text("${SPINNER[frame.value]} " + what + activityLine(now - turnStartAt, now - lastOutputAt),
-        color = TermDim, style = MaterialTheme.typography.bodySmall, maxLines = 1,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp))
-}
-
-/**
- * A user turn, set apart from the agent's output: a full-width band in
- * surfaceContainerHigh with a 3 dp accent bar on its left, 12 dp clear
- * above and 8 dp below. Every turn is one, from this device or another.
+ * A user turn, set apart from the agent's words: a filled block with a
+ * 3 dp accent edge on its left. Every turn is one, from this device or another.
  */
 @Composable
 private fun UserTurnBand(time: String? = null, content: @Composable ColumnScope.() -> Unit) {
     val p = terminalPalette(MaterialTheme.colorScheme)
     Row(
-        Modifier
-            .padding(top = 12.dp, bottom = 8.dp)
-            // past the transcript's side padding, edge to edge
-            .layout { m, c ->
-                val extra = 12.dp.roundToPx()
-                val wide = c.copy(minWidth = c.maxWidth + 2 * extra, maxWidth = c.maxWidth + 2 * extra)
-                val placeable = m.measure(if (c.hasBoundedWidth) wide else c)
-                layout(c.maxWidth.takeIf { c.hasBoundedWidth } ?: placeable.width, placeable.height) {
-                    placeable.place(if (c.hasBoundedWidth) -extra else 0, 0)
-                }
-            }
-            .testTag("userTurn")
-            .height(IntrinsicSize.Min)
-            .background(p.userBand),
+        Modifier.padding(vertical = 8.dp).testTag("userTurn").height(IntrinsicSize.Min).clip(Radii.md).background(p.userBand),
     ) {
         Box(Modifier.width(3.dp).fillMaxHeight().background(p.userAccent))
-        Column(Modifier.weight(1f).padding(start = 9.dp, end = if (time == null) 12.dp else 0.dp, top = 6.dp, bottom = 6.dp),
+        Column(Modifier.weight(1f).padding(start = 11.dp, end = if (time == null) 12.dp else 0.dp, top = 8.dp, bottom = 8.dp),
             content = content)
-        time?.let { RowTime(it, p.userDim, Modifier.padding(top = 6.dp, end = 12.dp)) }
+        time?.let { RowTime(it, p.userDim, Modifier.padding(top = 9.dp, end = 12.dp)) }
     }
 }
 
@@ -2449,11 +2429,10 @@ private fun RowTime(time: String, color: Color, modifier: Modifier = Modifier) {
     }
 }
 
-/** `› text`: the prompt in the accent, the text in onSurface, semi-bold; [note] after, dim. */
+/** The user's words; [note] after, dim. */
 private fun userTurnText(text: String, p: TerminalPalette, note: String? = null, noteColor: Color = p.userDim) =
     androidx.compose.ui.text.buildAnnotatedString {
-        withStyle(androidx.compose.ui.text.SpanStyle(color = p.userAccent, fontWeight = FontWeight.Bold)) { append("› ") }
-        withStyle(androidx.compose.ui.text.SpanStyle(color = p.userText, fontWeight = FontWeight.SemiBold)) { append(text) }
+        withStyle(androidx.compose.ui.text.SpanStyle(color = p.userText)) { append(text) }
         note?.let { withStyle(androidx.compose.ui.text.SpanStyle(color = noteColor)) { append("  $it") } }
     }
 
@@ -2490,14 +2469,28 @@ private fun SubagentLine(a: OutputContent.Subagent) {
     }
 }
 
-/** A unified diff, a line at a time, as the Changes panel shows one. */
+/** A change this short is shown where it was made; a longer one is a press away. */
+private const val SHOWN_DIFF_LINES = 24
+
+/** A unified diff as a card: its file and counts, then its lines as the Changes panel shows them. */
 @Composable
-private fun DiffView(diff: String, truncated: Boolean) {
+private fun DiffView(diff: String, truncated: Boolean, path: String? = null, onFold: (() -> Unit)? = null) {
     val lines = remember(diff) { diffLines(diff) }
     val scheme = MaterialTheme.colorScheme
     val p = remember(scheme) { terminalPalette(scheme) }
-    lines.forEach { DiffLineText(it, p) }
-    if (truncated) DimLine("… diff truncated")
+    val count = remember(diff) { diffCount(diff) }
+    Panel(Modifier.padding(vertical = 6.dp), padding = false) {
+        Row((if (onFold == null) Modifier else Modifier.clickable(onClickLabel = "Fold", onClick = onFold)).fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(path.orEmpty(), Modifier.weight(1f), color = p.fg, style = MaterialTheme.typography.bodySmall.mono(),
+                maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.StartEllipsis)
+            Text("+${count.added}", color = p.add, style = MaterialTheme.typography.labelMedium)
+            Text("-${count.removed}", color = p.remove, style = MaterialTheme.typography.labelMedium)
+        }
+        androidx.compose.material3.HorizontalDivider(color = scheme.outlineVariant)
+        lines.forEach { DiffLineText(it, p, Modifier.fillMaxWidth()) }
+        if (truncated) Box(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) { DimLine("… diff truncated") }
+    }
 }
 
 @Composable
@@ -2509,84 +2502,68 @@ private fun DimLine(text: String) {
 private val MODE_AGENTS = setOf("claude-code", "antigravity")
 
 /**
- * The session's permission mode as a top-bar chip, offered for every
- * session of an agent with modes. [mode] is the last reported one, null
- * when none is in view (it then reads "Mode"). Tapping it opens the four
- * modes; the chip follows what the agent reports back.
+ * The session's permission mode, offered for every session of an agent
+ * with modes. [mode] is the last reported one, null when none is in view
+ * (it then reads "Mode"); the chip follows what the agent reports back.
  */
 @Composable
-private fun ModeChip(mode: String?, onSetMode: (String) -> Unit) {
+private fun ModeChip(mode: String?, onSetMode: (String) -> Unit) =
+    PickChip(mode?.let(::modeLabel) ?: "Mode", "Permission mode", PERMISSION_MODES, mode, onSetMode)
+
+/** What the header's one menu holds: the pane, search on a phone, reading replies aloud, the details, and ending it. */
+@Composable
+private fun SessionMenu(
+    onSearch: (() -> Unit)?,
+    reading: Boolean, onReading: ((Boolean) -> Unit)?,
+    onDetails: (() -> Unit)?, onResume: (() -> Unit)?, onEnd: () -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    fun pick(act: () -> Unit): () -> Unit = { open = false; act() }
+    val pane = LocalPaneBar.current
+    Box {
+        SmallIcon(MoreHorizGlyph, "Session menu", { open = true })
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            pane?.let { p ->
+                MenuRow("Open another beside it", SplitRightGlyph, onClick = pick { p.onSplit(SplitDir.Vertical) })
+                MenuRow("Open another below it", SplitDownGlyph, onClick = pick { p.onSplit(SplitDir.Horizontal) })
+                if (p.split) MenuRow(if (p.filled) "Show the other panes" else "Fill the window", SidebarGlyph, onClick = pick(p.onFill))
+            }
+            onSearch?.let { MenuRow("Search in this session", SearchGlyph, onClick = pick(it)) }
+            onReading?.let { set -> MenuRow("Read replies aloud: ${if (reading) "on" else "off"}", SpeakerGlyph, onClick = pick { set(!reading) }) }
+            onDetails?.let { MenuRow("Details", InfoGlyph, onClick = pick(it)) }
+            onResume?.let { MenuRow("Resume", RefreshGlyph, onClick = pick(it)) }
+            PanelDivider()
+            MenuRow("End session", StopGlyph, error = true, onClick = pick(onEnd))
+        }
+    }
+}
+
+/** A quiet word with a chevron, opening [choices]; the one in use carries the accent. */
+@Composable
+private fun PickChip(text: String, name: String, choices: List<Pair<String, String>>, current: String?, onPick: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
-        TextButton(
-            onClick = { open = true },
-            modifier = Modifier.semantics { contentDescription = "Permission mode" },
-        ) { Text(mode?.let(::modeLabel) ?: "Mode") }
+        Row(
+            Modifier.clip(Radii.md).clickable { open = true }.semantics { contentDescription = name }
+                .heightIn(min = if (LocalTouchTargets.current) TOUCH_TARGET else 32.dp).padding(start = 8.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OneLine(text, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            androidx.compose.material3.Icon(ChevronDownGlyph, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            PERMISSION_MODES.forEach { (value, label) ->
+            choices.forEach { (value, label) ->
                 DropdownMenuItem(
-                    text = { Text(label) },
-                    onClick = { open = false; if (value != mode) onSetMode(value) },
-                )
+                    text = { Text(label, color = if (value == current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface) },
+                    onClick = { open = false; if (value != current) onPick(value) })
             }
         }
     }
 }
 
-/**
- * The top bar's controls on a narrow screen, behind one button: the model
- * and mode (each opening its own list), reading replies aloud, Resume
- * and End.
- */
+/** The session's model; picking another switches it, or sends "/model <alias>". */
 @Composable
-private fun SessionMenu(model: String, onPickModel: ((String) -> Unit)?, mode: String?, onSetMode: ((String) -> Unit)?,
-                        onResume: (() -> Unit)?, onEnd: () -> Unit,
-                        reading: Boolean = false, onReading: ((Boolean) -> Unit)? = null) {
-    var open by remember { mutableStateOf<String?>(null) }   // "menu", "model" or "mode"
-    Box {
-        TextButton(onClick = { open = "menu" }, modifier = Modifier.semantics { contentDescription = "Session menu" }) {
-            androidx.compose.material3.Icon(MoreVertGlyph, contentDescription = null, modifier = Modifier.size(22.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        DropdownMenu(expanded = open == "menu", onDismissRequest = { open = null }) {
-            if (onPickModel != null) DropdownMenuItem(text = { Text("Model: ${modelLabel(model)}") }, onClick = { open = "model" })
-            if (onSetMode != null) DropdownMenuItem(text = { Text("Mode: ${mode?.let(::modeLabel) ?: "unknown"}") }, onClick = { open = "mode" })
-            onReading?.let { set ->
-                DropdownMenuItem(text = { Text("Read replies aloud: ${if (reading) "on" else "off"}") },
-                    onClick = { open = null; set(!reading) })
-            }
-            onResume?.let { r -> DropdownMenuItem(text = { Text("Resume") }, onClick = { open = null; r() }) }
-            DropdownMenuItem(text = { Text("End") }, onClick = { open = null; onEnd() })
-        }
-        DropdownMenu(expanded = open == "model", onDismissRequest = { open = null }) {
-            sessionModels().forEach { (value, label) ->
-                DropdownMenuItem(text = { Text(label) }, onClick = { open = null; if (value != model) onPickModel?.invoke(value) })
-            }
-        }
-        DropdownMenu(expanded = open == "mode", onDismissRequest = { open = null }) {
-            PERMISSION_MODES.forEach { (value, label) ->
-                DropdownMenuItem(text = { Text(label) }, onClick = { open = null; if (value != mode) onSetMode?.invoke(value) })
-            }
-        }
-    }
-}
-
-/** The session's model as a top-bar chip; picking another sends "/model <alias>". */
-@Composable
-private fun ModelChip(model: String, onPick: (String) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        TextButton(
-            onClick = { open = true },
-            modifier = Modifier.semantics { contentDescription = "Model" },
-        ) { Text(modelLabel(model)) }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            sessionModels().forEach { (value, label) ->
-                DropdownMenuItem(text = { Text(label) }, onClick = { open = false; if (value != model) onPick(value) })
-            }
-        }
-    }
-}
+private fun ModelChip(model: String, onPick: (String) -> Unit) = PickChip(modelLabel(model), "Model", sessionModels(), model, onPick)
 
 /** The user's own words: both items copy exactly what was typed. */
 private fun rawCopyItems(text: String): List<Pair<String, String>> =
@@ -2620,7 +2597,7 @@ private fun MessageRow(
             .hoverable(interactionSource)
             .background(
                 when {
-                    menuOpen -> MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                    menuOpen -> MaterialTheme.colorScheme.primaryFixed.copy(alpha = 0.12f)
                     hovered -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f)
                     else -> Color.Transparent
                 },

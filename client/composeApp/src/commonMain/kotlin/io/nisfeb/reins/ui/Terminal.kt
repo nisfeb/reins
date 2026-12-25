@@ -26,6 +26,9 @@ internal data class TerminalPalette(
     val userBand: Color = bg, val userText: Color = fg, val userAccent: Color = accent, val userDim: Color = dim,
 )
 
+/** How much of its own colour lies under an added or removed line. */
+internal const val DIFF_WASH = 0.12f
+
 /**
  * The terminal palette for [s]. Every colour here but the surfaces is
  * text, so in light mode the accent and additions take the darker
@@ -46,6 +49,13 @@ internal fun terminalPalette(s: ColorScheme): TerminalPalette {
         while (contrast(out, on) < 4.5f && t < 1f) { t += 0.1f; out = lerp(c, s.onSurface, t) }
         return out
     }
+    // words on a wash of themselves, as a changed line shows them
+    fun washed(c: Color): Color {
+        var t = 0f
+        var out = c
+        while (contrast(out, lerp(bg, out, DIFF_WASH)) < 4.5f && t < 1f) { t += 0.1f; out = lerp(c, s.onSurface, t) }
+        return out
+    }
     // light: the accent (a profile or custom colour) darkened just enough to
     // read, so it keeps its own hue; dark: as it is, or text if unreadable
     fun darkened(c: Color, on: Color = bg): Color {
@@ -62,8 +72,8 @@ internal fun terminalPalette(s: ColorScheme): TerminalPalette {
         fg = readable(s.onSurface), bright = readable(s.onBackground), dim = readable(s.onSurfaceVariant),
         accent = accent,
         warn = readable(warnBase),
-        add = readable(if (dark) s.tertiary else s.onTertiaryContainer),
-        remove = readable(s.error),
+        add = washed(if (dark) s.tertiary else s.onTertiaryContainer),
+        remove = washed(s.error),
         userBand = s.surfaceContainerHigh,
         userText = readable(s.onSurface, s.surfaceContainerHigh),
         userAccent = if (dark) readable(accent, s.surfaceContainerHigh) else darkened(accent, s.surfaceContainerHigh),
@@ -83,20 +93,3 @@ internal val TermAdd: Color @Composable @ReadOnlyComposable get() = terminalPale
 internal val TermRemove: Color @Composable @ReadOnlyComposable get() = terminalPalette(MaterialTheme.colorScheme).remove
 
 internal fun TextStyle.mono() = copy(fontFamily = FontFamily.Monospace)
-
-/** The app theme's colours in monospace type. */
-@Composable
-internal fun TerminalTheme(content: @Composable () -> Unit) {
-    val t = MaterialTheme.typography
-    val typography = Typography(
-        displayLarge = t.displayLarge.mono(), displayMedium = t.displayMedium.mono(),
-        displaySmall = t.displaySmall.mono(), headlineLarge = t.headlineLarge.mono(),
-        headlineMedium = t.headlineMedium.mono(), headlineSmall = t.headlineSmall.mono(),
-        titleLarge = t.titleLarge.mono(), titleMedium = t.titleMedium.mono(),
-        titleSmall = t.titleSmall.mono(), bodyLarge = t.bodyLarge.mono(),
-        bodyMedium = t.bodyMedium.mono(), bodySmall = t.bodySmall.mono(),
-        labelLarge = t.labelLarge.mono(), labelMedium = t.labelMedium.mono(),
-        labelSmall = t.labelSmall.mono(),
-    )
-    MaterialTheme(colorScheme = MaterialTheme.colorScheme, typography = typography, shapes = ReinsShapes, content = content)
-}

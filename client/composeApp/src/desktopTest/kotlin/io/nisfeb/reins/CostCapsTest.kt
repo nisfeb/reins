@@ -2,6 +2,8 @@ package io.nisfeb.reins
 
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
@@ -57,9 +59,10 @@ class CostCapsTest {
         val st = SessionUiState(status = "running", log = listOf(
             0L to SessionEvent.Output(OutputContent.Note("over the daily cap ($5.12 of $5.00); send /override-cap to go on in this session", "override-cap")),
         ))
-        setContent { SessionScreen("t", st, { sent.add(it) }, { _, _ -> }, {}, {}, capsLine = "$5.12 of $5.00 today") }
-        onNodeWithText("running · $5.12 of $5.00 today").assertIsDisplayed()
+        setContent { SessionScreen("t", st, { sent.add(it) }, { _, _ -> }, {}, {}, capsLine = "$5.12 of $5.00 today", details = emptyList()) }
         onNodeWithText("Override cap").performClick()
+        onNodeWithContentDescription("Session details").performClick()
+        onNodeWithText("$5.12 of $5.00 today").assertIsDisplayed()
         assertEquals(listOf("/override-cap"), sent)
     }
 
@@ -67,10 +70,11 @@ class CostCapsTest {
     fun aDeviceCardShowsItsSpend() = runComposeUiTest {
         mainClock.autoAdvance = false   // DevicesScreen polls forever
         setContent {
-            DevicesScreen("~zod", listOf(Device("~nec", true, "up")), null, {}, onBack = {}, onAddDevice = {},
-                onSelectDevice = {}, onOpenTasks = {}, onNewSession = {}, onLogout = {},
+            DevicesScreen("~zod", listOf(Device("~nec", true, "up")), null, {}, onHarnessSettings = {},
                 capsOf = { if (it == "~nec") "$1.23 of $5.00 today" else null })
         }
+        onNodeWithTag("details:~nec").performClick()
+        mainClock.advanceTimeBy(500)
         onNodeWithText("$1.23 of $5.00 today").assertExists()   // desktop: machines panel is the whole screen
     }
 }

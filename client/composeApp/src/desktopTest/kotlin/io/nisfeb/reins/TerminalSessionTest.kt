@@ -25,7 +25,6 @@ import io.nisfeb.reins.ui.GrowAction
 import io.nisfeb.reins.ui.SessionScreen
 import io.nisfeb.reins.ui.onTranscriptGrow
 import io.nisfeb.reins.ui.pendingEchoes
-import io.nisfeb.reins.ui.toolLine
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.Rule
@@ -105,13 +104,6 @@ class TerminalSessionTest {
         assertEquals(GrowAction.ShowPill, onTranscriptGrow(following = false))
     }
 
-    @Test
-    fun toolLineTruncatesLongInput() {
-        assertEquals("⏺ Bash(ls -la)", toolLine("Bash", "ls -la"))
-        val long = toolLine("Bash", "x".repeat(500))
-        assertTrue(long.length <= 100 && long.endsWith("…)"), long)
-    }
-
     private fun ComposeUiTest.screen(
         state: () -> SessionUiState,
         onSend: (String) -> Unit = {},
@@ -121,9 +113,9 @@ class TerminalSessionTest {
     @Test
     fun userLinesRenderInLogOrderWithAgentOutput() = runComposeUiTest {
         screen({ SessionUiState(log = logOf(user("one"), text("reply one"), user("two"))) })
-        val a = onNodeWithText("› one").getUnclippedBoundsInRoot().top
+        val a = onNodeWithText("one").getUnclippedBoundsInRoot().top
         val b = onNodeWithText("reply one").getUnclippedBoundsInRoot().top
-        val c = onNodeWithText("› two").getUnclippedBoundsInRoot().top
+        val c = onNodeWithText("two").getUnclippedBoundsInRoot().top
         assertTrue(a < b && b < c, "order $a $b $c")
     }
 
@@ -141,7 +133,7 @@ class TerminalSessionTest {
         state = SessionUiState(log = logOf(user("hello")))
         waitForIdle()
         onNodeWithText("sending…", substring = true).assertDoesNotExist()
-        onNodeWithText("› hello").assertExists()
+        onNodeWithText("hello").assertExists()
     }
 
     @Test
@@ -179,10 +171,10 @@ class TerminalSessionTest {
     fun inlinePermissionAllowButtonAnswers() = runComposeUiTest {
         val answers = mutableListOf<Pair<String, Boolean>>()
         screen({ SessionUiState(log = logOf(pending), pendingPermission = pending) }, onAnswer = { r, a -> answers.add(r to a) })
-        onNodeWithText("? bash").assertExists()
+        onNodeWithText("bash?").assertExists()
         onNodeWithText("cmd: ls").assertExists()
-        onNodeWithText("deny (Alt+D)").assertExists()
-        onNodeWithText("allow (Alt+A)").performClick()
+        onNodeWithText("Deny").assertExists()
+        onNodeWithText("Allow").performClick()
         assertEquals(listOf("req-1" to true), answers)
     }
 

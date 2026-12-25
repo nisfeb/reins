@@ -9,13 +9,15 @@ The `composeApp` KMP module holds all shared code (`commonMain` for Urbit plumbi
 ## Features
 
 - **Multi-agent sessions:** run Claude Code, Google Antigravity (Gemini), Hermes (OpenRouter), optional line-mode shells, and `echo` on any machine in the cluster. Supports permission prompts (starting in `auto` mode by default unless manual is chosen, with a mode chip on every session), image attachments (`Ctrl+V` paste or attach), slash commands, prompt history, model switching, message queuing, inject-now sends, general (no-project) sessions, peer review, and goal mode.
-- **Desktop workspace:** open multiple sessions in panes and tabs, drag sessions between tabs, switch quickly with the session picker (`Ctrl+K`) and command palette (`Ctrl+Shift+P`), receive corner toasts when another session needs attention, copy highlighted text directly to Linux PRIMARY selection, and customize themes and text size.
+- **One layout everywhere:** a sidebar on the desktop and a bottom bar on the phone lead to Sessions, Board, Schedules, Machines and Settings (More on the phone). Sessions are grouped by what they need from you, or by machine or project. **Go to anything** finds sessions, pages and commands. Session details (cost, context, files, moves, export) open beside the talk, or as a page on the phone.
+- **Themes:** light, dark, follow the system, custom themes and accents (shared with Talon through the ship), and text size, all under **Settings**. Every screen takes its colours from the theme.
+- **Desktop workspace:** open multiple sessions in panes and tabs, drag sessions between tabs, switch quickly with **Go to anything** (`Ctrl+K`), receive corner toasts when another session needs attention, copy highlighted text directly to the Linux PRIMARY selection.
 - **Cross-device read sync and bookmarks:** unread turn indicators, read marks, and starred/bookmarked sessions sync through the ship across devices. Starred sessions stay pinned near the top of the list and are skipped by End idle, Clear finished, and the 30-day forget sweep.
 - **Voice mode and dictation:** built-in offline STT and TTS (sherpa-onnx), optional remote OpenAI-compatible STT/TTS server (`Settings -> Voice`) with automatic offline fallback, push-to-talk hold gesture on the composer microphone (quick tap toggles dictation; press-and-hold records until release across pauses), hands-free voice loop, and optional Meta smart glasses integration (including taking photos on Android).
 - **Unified Kanban board, workstream sheets, and schedules:** a global 6-column Kanban board (**Board**) consolidating manual tasks, migrated feature requests, and collaborative Lattice `fods` workstream sheets with multi-facet filtering (workstream, project, source, and archived toggle), explicit human readiness gating, configurable workstream concurrency (with automatic per-task git worktrees when concurrency exceeds 1), frozen execution specs with post-start edit diffs, plus timer and event-driven schedules (with quiet-run switches and outcome history).
-- **Fleet dispatch, changes, and mobility:** New Session suggests the best machine and Claude account for a project. Inspect commits and diffs in the read-only Changes panel, rewind files to prior checkpoints, roll over long sessions, hand off transcripts, or move a session's work and transcript to another machine.
+- **Fleet dispatch, changes, and mobility:** **New session** is one form: a project, what the session should do (sent as its first message), and a line saying which agent, machine, model, mode and account it starts with, which **Change** opens for editing. It suggests the best machine and Claude account for the project. Inspect commits and diffs in the read-only Changes panel, rewind files to prior checkpoints, roll over long sessions, hand off transcripts, or move a session's work and transcript to another machine.
 - **Connections:** manage IMAP/SMTP mail accounts, Gmail OAuth sign-in directly from the desktop app, and plain environment secrets, with per-project scopes, confirmation prompts, recipient allowlists, and an activity log.
-- **Machines, owners, and watchdog:** view machine health, harness versions, watchdog checks, watcher-only badges, and alert mute controls. Run **Update harness** on one machine or **Update all** across session hosts (watcher-only appliances are excluded). Pause, drain, or retire machines, manage owners and members, and copy configuration between ships.
+- **Machines, owners, and watchdog:** view machine health, harness versions, watchdog checks, watcher-only badges, and alert mute controls. Run **Update harness** on one machine, or **Update when quiet** on the update card for every session host that is behind (watcher-only appliances are excluded). Pause, drain, or retire machines, manage owners and members, and copy configuration between ships.
 - **Accounts and harness settings:** inspect Claude account logins and usage windows, paste setup tokens, configure cost caps, auto-allow timers, desk backups, and line-mode shell settings, free up disk space, and scaffold new projects.
 - **Protocol and release checks:** displays an update-needed banner when a ship's desk or harness speaks a protocol other than `CLIENT_PROTOCOL` (currently `23`), and checks [GitHub Releases](https://github.com/nisfeb/reins/releases) at most once a day for newer versions.
 - **Log bounds:** each session keeps its newest 5,000 log events in the app and on the ship (200 for a shell session). Finished sessions idle for 30 days are forgotten automatically.
@@ -37,8 +39,8 @@ Desktop only. `Ctrl` means `Ctrl` or `Cmd`. Global shortcuts can be rebound in *
 | `Ctrl+F` | Open search |
 | `Ctrl+.` | Stop the turn / interrupt |
 | `Ctrl+B` | Show or hide the session list |
-| `Ctrl+K` | Switch session (session picker) |
-| `Ctrl+Shift+P` | Command palette |
+| `Ctrl+K` | Go to anything |
+| `Ctrl+Shift+P` | Go to anything (the same list) |
 
 Fixed shortcuts:
 

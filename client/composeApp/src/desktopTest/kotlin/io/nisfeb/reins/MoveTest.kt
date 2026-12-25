@@ -6,7 +6,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
@@ -306,17 +308,19 @@ class MoveDialogTest {
         var movable by mutableStateOf(true)
         var moved = 0
         setContent {
-            io.nisfeb.reins.ui.SessionDetailsSheet(rows = emptyList(), onDismiss = {}, onHandoff = {},
-                onMove = if (movable) ({ moved++ }) else null)
+            io.nisfeb.reins.ui.SessionScreen("t", io.nisfeb.reins.reins.SessionUiState(), {}, { _, _ -> }, {}, {},
+                details = emptyList(), onHandoff = {}, onMove = if (movable) ({ moved++ }) else null)
         }
-        onNodeWithText("Hand off…").assertDoesNotExist()
-        onNodeWithText("Move to…").performClick()
+        onNodeWithContentDescription("Session details").performClick()
+        onNodeWithText("Hand off to another agent…").assertDoesNotExist()
+        onNodeWithText("Move to another machine…").performClick()
         assertEquals(1, moved)
         // an older harness at either end: the transcript-only handoff stays
         movable = false
         waitForIdle()
-        onNodeWithText("Move to…").assertDoesNotExist()
-        onNodeWithText("Hand off…").assertExists()
+        if (onAllNodesWithContentDescription("Close details").fetchSemanticsNodes().isEmpty()) onNodeWithContentDescription("Session details").performClick()
+        onNodeWithText("Move to another machine…").assertDoesNotExist()
+        onNodeWithText("Hand off to another agent…").assertExists()
     }
 
     @Test
@@ -325,11 +329,16 @@ class MoveDialogTest {
         mainClock.autoAdvance = false   // DevicesScreen polls forever
         setContent {
             io.nisfeb.reins.ui.DevicesScreen("~zod", listOf(io.nisfeb.reins.reins.Device("~nec", true, "up"), io.nisfeb.reins.reins.Device("~bud", true, "up")), null, {},
-                onBack = {}, onAddDevice = {}, onSelectDevice = {}, onOpenTasks = {}, onNewSession = {}, embedded = true,
+                onHarnessSettings = {},
                 moveAllOf = { ship -> if (ship == "~nec") ({ from = ship }) else null })
         }
+        onNodeWithContentDescription("More for ~bud").performClick()
+        mainClock.advanceTimeBy(500)
         onNodeWithTag("moveAll:~bud").assertDoesNotExist()
-        onNodeWithTag("moveAll:~zod").assertDoesNotExist()
+        onNodeWithTag("harnessSettings:~bud").performClick()
+        mainClock.advanceTimeBy(500)
+        onNodeWithContentDescription("More for ~nec").performClick()
+        mainClock.advanceTimeBy(500)
         onNodeWithTag("moveAll:~nec").performClick()
         mainClock.advanceTimeBy(200)
         assertEquals("~nec", from)

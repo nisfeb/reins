@@ -3,6 +3,7 @@ package io.nisfeb.reins.ui
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -10,12 +11,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,18 +36,22 @@ fun ReportsScreen(
     reports: List<ErrorReport>,
     onSend: (List<ErrorReport>) -> Unit,
     onClear: () -> Unit,
-    onBack: () -> Unit,
-    /** Rendered inside the Settings nav: drop the Scaffold + top bar, show just the body. */
-    embedded: Boolean = false,
     /** Copies the diagnostics text (these reports among it); no action when null. */
     onCopyDiagnostics: (() -> Unit)? = null,
 ) {
-    val body: @Composable (PaddingValues) -> Unit = { padding ->
+    Column(Modifier.fillMaxSize().readable()) {
+        FlowRow(Modifier.padding(horizontal = 4.dp)) {
+            onCopyDiagnostics?.let { TextButton(onClick = it) { Text("Copy diagnostics") } }
+            if (reports.isNotEmpty()) {
+                TextButton(onClick = { onSend(reports) }) { Text("Send all") }
+                TextButton(onClick = onClear) { Text("Clear") }
+            }
+        }
         if (reports.isEmpty()) {
             Text("Nothing has gone wrong here.", color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(padding).padding(16.dp))
+                modifier = Modifier.padding(16.dp))
         } else LazyColumn(
-            Modifier.fillMaxSize().readable().padding(padding),
+            Modifier.fillMaxSize(),
             contentPadding = PaddingValues(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -74,20 +76,4 @@ fun ReportsScreen(
             }
         }
     }
-    if (embedded) { body(PaddingValues(0.dp)); return }
-    Scaffold(
-        topBar = {
-            ReinsTopBar(
-                title = { Text("Reports") },
-                navigationIcon = { BackIcon(onClick = onBack) },
-                actions = {
-                    onCopyDiagnostics?.let { TextButton(onClick = it) { Text("Copy diagnostics") } }
-                    if (reports.isNotEmpty()) {
-                        TextButton(onClick = { onSend(reports) }) { Text("Send all") }
-                        TextButton(onClick = onClear) { Text("Clear") }
-                    }
-                },
-            )
-        },
-    ) { padding -> body(padding) }
 }

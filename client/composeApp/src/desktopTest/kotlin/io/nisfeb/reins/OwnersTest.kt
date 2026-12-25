@@ -3,6 +3,7 @@ package io.nisfeb.reins
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -105,10 +106,14 @@ class OwnersTest {
     ) {
         mainClock.autoAdvance = false   // DevicesScreen polls forever
         setContent {
-            DevicesScreen(ours, devices, null, {}, onBack = {}, onAddDevice = {}, onSelectDevice = {}, onOpenTasks = {},
-                onNewSession = {}, onLogout = {},
+            DevicesScreen(ours, devices, null, {}, onHarnessSettings = {},
                 owners = OwnersUi(selfOwners, { h, s, on -> set += Triple(h, s, on) }, { armed += it }, { sent += it }))
         }
+    }
+
+    private fun androidx.compose.ui.test.ComposeUiTest.details(ship: String) {
+        onNodeWithTag("details:$ship").performClick()
+        mainClock.advanceTimeBy(500)
     }
 
     @Test
@@ -116,6 +121,7 @@ class OwnersTest {
         val set = mutableListOf<Triple<String?, String, Boolean>>()
         machines("~zod", listOf(Device("~nec", true, "up", owners = Ownership(listOf("~nec", "~zod"), listOf("~bus")))),
             Ownership(listOf("~zod"), listOf("~nec")), set)
+        details("~nec")
         onNodeWithTag("ownersLine:~nec", useUnmergedTree = true).assertExists()
         onNodeWithText("Owners ~nec, ~zod", useUnmergedTree = true).assertExists()
         onNodeWithText("Members ~bus", useUnmergedTree = true).assertExists()
@@ -134,6 +140,8 @@ class OwnersTest {
         mainClock.advanceTimeBy(500)
         assertEquals(Triple<String?, String, Boolean>("~nec", "~bus", true), set.last())
         // this ship's own machine: the host is null
+        details("~nec")
+        details("~zod")
         onNodeWithTag("addOwner:~zod").performClick()
         mainClock.advanceTimeBy(500)
         onNodeWithTag("addOwnerDialog:field").performTextInput("~nec")
@@ -148,6 +156,7 @@ class OwnersTest {
         val set = mutableListOf<Triple<String?, String, Boolean>>()
         machines("~bus", listOf(Device("~nec", true, "up", owners = Ownership(listOf("~nec", "~zod"), listOf("~bus")))),
             Ownership(listOf("~bus"), emptyList()), set)
+        details("~nec")
         onNodeWithText("Owners ~nec, ~zod", useUnmergedTree = true).assertExists()
         onNodeWithText("Members ~bus", useUnmergedTree = true).assertExists()
         onNodeWithTag("addOwner:~nec").assertIsNotEnabled()
@@ -155,6 +164,8 @@ class OwnersTest {
         onNodeWithTag("ownerOnly:~nec", useUnmergedTree = true).assertExists()
         onNodeWithText(OWNER_ONLY_REASON, useUnmergedTree = true).assertExists()
         // its own machine is its own to change
+        details("~nec")
+        details("~bus")
         onNodeWithTag("addOwner:~bus").assertIsEnabled()
         assertTrue(set.isEmpty())
     }
@@ -164,6 +175,8 @@ class OwnersTest {
         val armed = mutableListOf<String>()
         val sent = mutableListOf<String>()
         machines("~zod", emptyList(), Ownership(listOf("~zod"), emptyList()), mutableListOf(), armed, sent)
+        onNodeWithContentDescription("More for ~zod").performClick()
+        mainClock.advanceTimeBy(500)
         onNodeWithTag("copyFrom").performClick()
         mainClock.advanceTimeBy(500)
         onNodeWithTag("copyFromDialog:confirm").assertIsNotEnabled()
@@ -173,6 +186,8 @@ class OwnersTest {
         mainClock.advanceTimeBy(500)
         assertEquals(listOf("~nec"), armed)
         assertTrue(sent.isEmpty())
+        onNodeWithContentDescription("More for ~zod").performClick()
+        mainClock.advanceTimeBy(500)
         onNodeWithTag("copyTo").performClick()
         mainClock.advanceTimeBy(500)
         onNodeWithTag("copyToDialog:field").performTextInput("~nec")
@@ -191,9 +206,8 @@ class OwnersTest {
                     AccountMachine("~nec", loggedOut = true, account = "work"),
                     AccountMachine("~bus", loggedOut = true, account = "work"),
                 ))),
-                nowSec = 0, embedded = true,
+                nowSec = 0,
                 onLogin = { h, a, t -> seen = Triple(h, a, t) },
-                onBack = {},
                 ownerReasonOf = { if (it == "~nec") OWNER_ONLY_REASON else null },
             )
         }
@@ -209,7 +223,7 @@ class OwnersTest {
             ConnectionsScreen(emptyList(), emptyList(), emptyList(), io.nisfeb.reins.ui.ConnectionActions(
                 put = {}, grant = { _, _, _ -> }, confirm = { _, _ -> }, allow = { _, _ -> }, rename = { _, _ -> },
                 check = {}, remove = {}, putSecret = {}, log = { emptyList() },
-            ), {}, embedded = true, lockedReason = OWNER_ONLY_REASON)
+            ), lockedReason = OWNER_ONLY_REASON)
         }
         onNodeWithTag("ownerOnly").assertExists()
         onNodeWithText("Add mail account").assertIsNotEnabled()

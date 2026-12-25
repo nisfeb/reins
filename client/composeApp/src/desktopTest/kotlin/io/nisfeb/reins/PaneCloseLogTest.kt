@@ -40,10 +40,10 @@ class PaneCloseLogTest {
                 sidePaneWidth = 320f, onSidePaneWidth = {},
                 listSessions = emptyList(), onOpenSession = {},
                 onClearSession = {}, onClearFinished = {}, onRestartSession = {},
-                titleOf = { "t" }, projectOf = { null }, waiting = { false }, preview = { null },
+                titleOf = { "t" }, waiting = { false }, preview = { null },
                 problem = null, onClearProblem = {}, search = { emptyList() }, onOpenResult = {},
                 onOpenOverlay = {}, onLogout = {},
-                pane = { Text("PANE ${it.key}") },
+                pane = { PaneGrip(); Text("PANE ${it.key}") },
             )
         }
         onAllNodesWithContentDescription("Close pane")[0].performClick()

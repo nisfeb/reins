@@ -4,12 +4,12 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
 import io.nisfeb.reins.reins.Device
 import io.nisfeb.reins.reins.shortShip
-import io.nisfeb.reins.ui.AgentsScreen
 import io.nisfeb.reins.ui.DevicesScreen
 import org.junit.Rule
 import org.junit.Test
@@ -37,18 +37,13 @@ class ShipNameTest {
     fun aCometDeviceRowShowsTheShortNameAndTheFullOne() = runComposeUiTest {
         mainClock.autoAdvance = false   // DevicesScreen polls forever
         setContent {
-            DevicesScreen("~zod", listOf(Device(comet, true, "up")), null, {}, onBack = {}, onAddDevice = {},
-                onSelectDevice = {}, onOpenTasks = {}, onNewSession = {}, onLogout = {})
+            DevicesScreen("~zod", listOf(Device(comet, true, "up")), null, {}, onHarnessSettings = {})
         }
         onNodeWithText("~lodnyd--daplyd", useUnmergedTree = true).assertExists()
+        onNodeWithTag("details:$comet").performClick()
+        mainClock.advanceTimeBy(500)
         // the full name stays reachable, as a single-line details line
         val full = onNodeWithText(comet, useUnmergedTree = true).fetchSemanticsNode()
         assertEquals(comet, full.config.getOrNull(SemanticsProperties.Text)?.joinToString())
-    }
-
-    @Test
-    fun theAgentsTitleIsShort() = runComposeUiTest {
-        setContent { AgentsScreen(comet, emptyList(), {}, { _, _ -> }, {}) }
-        onNodeWithText("~lodnyd--daplyd").assertExists()
     }
 }

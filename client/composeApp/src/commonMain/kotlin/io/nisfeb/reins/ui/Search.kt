@@ -48,21 +48,21 @@ fun toolResultText(result: OutputContent.ToolResult?, tool: OutputContent.Tool):
 
 /**
  * The text a transcript line reads as, for search: markdown as it renders,
- * a user turn with its prompt mark, notes and statuses as their dim lines.
- * A tool call is its header; its result counts only when [expanded] holds it.
+ * a user turn as typed, notes and statuses as their dim lines.
+ * A tool call is its sentence; its result counts only when [expanded] holds it.
  */
 fun searchText(e: SessionEvent, results: Map<String, OutputContent.ToolResult>, expanded: Set<String>): String = when (e) {
     is SessionEvent.Output -> when (val c = e.content) {
-        is OutputContent.User -> "› ${c.text}"
+        is OutputContent.User -> c.text
         is OutputContent.Text -> markdownToPlainText(c.text)
-        is OutputContent.Note -> "· ${c.text}"
-        is OutputContent.Tool -> toolHeader(c.name, c.input) +
+        is OutputContent.Note -> "${c.text}"
+        is OutputContent.Tool -> toolSentence(c.name, c.input) +
             if (c.id in expanded) toolResultText(results[c.id], c).let { if (it.isEmpty()) "" else "\n$it" } else ""
-        is OutputContent.ToolUse -> toolLine(c.name, c.input)
+        is OutputContent.ToolUse -> toolSentence(c.name, c.input)
         is OutputContent.ToolResult -> "  ⎿ ${c.text.lineSequence().firstOrNull().orEmpty()}"
-        is OutputContent.Mode -> "· mode: ${io.nisfeb.reins.reins.modeLabel(c.mode)}"
-        is OutputContent.Model -> "· model: ${io.nisfeb.reins.reins.modelLabel(c.model)}"
-        is OutputContent.Raw -> "· ${c.json}"
+        is OutputContent.Mode -> "Mode: ${io.nisfeb.reins.reins.modeLabel(c.mode)}"
+        is OutputContent.Model -> "Model: ${io.nisfeb.reins.reins.modelLabel(c.model)}"
+        is OutputContent.Raw -> "${c.json}"
         is OutputContent.Turn -> ""
         is OutputContent.Shell -> c.text
         is OutputContent.Subagent -> subagentLine(c)
@@ -73,7 +73,7 @@ fun searchText(e: SessionEvent, results: Map<String, OutputContent.ToolResult>, 
         is OutputContent.Label -> ""
         is OutputContent.Checkpoint, is OutputContent.RewindPreview, is OutputContent.Rewound -> "" // the rewind dialog's
     }
-    is SessionEvent.Status -> if (io.nisfeb.reins.reins.isSignalStatus(e)) "" else "· ${e.detail.ifBlank { e.status }}"
+    is SessionEvent.Status -> if (io.nisfeb.reins.reins.isSignalStatus(e)) "" else "${e.detail.ifBlank { e.status }}"
     is SessionEvent.PermissionRequest -> ""
     is SessionEvent.Unknown -> ""
 }

@@ -100,6 +100,7 @@ class SessionDetailsTest {
         setContent { SessionScreen("personal/reins", state, {}, { _, _ -> }, {}, {}, details = rows) }
         onNodeWithContentDescription("Session details").performClick()
         onNodeWithText("~lodnyd--nisfeb · ~lodnyd-daplyd--dozzod-nisfeb").assertExists()
+        onNodeWithText("Ids for bug reports").performClick()
         onNodeWithText("c0ffee-1234").assertExists()
     }
 }

@@ -14,8 +14,7 @@ class MachinesEmptyTest {
     private fun screen(devices: List<Device>) = @androidx.compose.runtime.Composable {
         DevicesScreen(
             ourPatp = "~zod", devices = devices, localAgents = null,
-            onRefresh = {}, onBack = {}, onAddDevice = {}, onSelectDevice = {},
-            onOpenTasks = {}, onNewSession = {}, embedded = true,
+            onRefresh = {}, onHarnessSettings = {},
         )
     }
 

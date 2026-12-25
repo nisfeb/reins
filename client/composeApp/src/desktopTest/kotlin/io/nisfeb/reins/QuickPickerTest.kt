@@ -33,7 +33,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** The quick picker: fuzzy ranking, the session picker (Ctrl+K) and the command palette (Ctrl+Shift+P). */
+/** The quick picker: fuzzy ranking, and "Go to anything" under both its chords (Ctrl+K, Ctrl+Shift+P). */
 @OptIn(ExperimentalTestApi::class)
 class QuickPickerTest {
 
@@ -70,7 +70,7 @@ class QuickPickerTest {
         tab.onPick(false)
         assertEquals(KeyCommand.NewTab, ran)
         picks.first { it.title == "Settings" }.onPick(false)
-        assertEquals(Screen.Settings, opened)
+        assertEquals(Screen.Settings(), opened)
         // "New project" is a command already; it is not listed twice
         assertEquals(1, picks.count { it.title == "New project" })
     }
@@ -91,7 +91,7 @@ class QuickPickerTest {
                 sidePaneWidth = 320f, onSidePaneWidth = {},
                 listSessions = rows, onOpenSession = {},
                 onClearSession = {}, onClearFinished = {}, onRestartSession = {},
-                titleOf = { s -> rows.first { it.sid == s }.title }, projectOf = { null },
+                titleOf = { s -> rows.first { it.sid == s }.title },
                 waiting = { false }, preview = { null },
                 problem = null, onClearProblem = {}, search = { emptyList() }, onOpenResult = {},
                 onOpenOverlay = {}, onLogout = {},
@@ -102,7 +102,7 @@ class QuickPickerTest {
         onNode(hasSetTextAction()).performClick()
         onNode(hasSetTextAction()).performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.K) } }
         waitForIdle()
-        val field = onNodeWithContentDescription("Switch to a session")
+        val field = onNodeWithContentDescription("Go to anything")
         field.assertIsDisplayed()
         field.performTextInput("docs")
         waitForIdle()
@@ -110,7 +110,7 @@ class QuickPickerTest {
         waitForIdle()
         assertEquals(Leaf(sid("0v2")), ws.active?.root)
         // picking closed it
-        onNodeWithContentDescription("Switch to a session").assertDoesNotExist()
+        onNodeWithContentDescription("Go to anything").assertDoesNotExist()
         onNodeWithText("PANE 0v2").assertIsDisplayed()
     }
 
@@ -123,7 +123,7 @@ class QuickPickerTest {
                 sidePaneWidth = 320f, onSidePaneWidth = {},
                 listSessions = rows, onOpenSession = {},
                 onClearSession = {}, onClearFinished = {}, onRestartSession = {},
-                titleOf = { it.key }, projectOf = { null },
+                titleOf = { it.key },
                 waiting = { false }, preview = { null },
                 problem = null, onClearProblem = {}, search = { emptyList() }, onOpenResult = {},
                 onOpenOverlay = {}, onLogout = {},
@@ -133,10 +133,10 @@ class QuickPickerTest {
         onNode(hasSetTextAction()).performClick()
         onNode(hasSetTextAction()).performKeyInput { withKeyDown(Key.CtrlLeft) { withKeyDown(Key.ShiftLeft) { pressKey(Key.P) } } }
         waitForIdle()
-        val field = onNodeWithContentDescription("Run a command")
+        val field = onNodeWithContentDescription("Go to anything")
         field.assertIsDisplayed()
         field.performKeyInput { pressKey(Key.Escape) }
         waitForIdle()
-        onNodeWithContentDescription("Run a command").assertDoesNotExist()
+        onNodeWithContentDescription("Go to anything").assertDoesNotExist()
     }
 }

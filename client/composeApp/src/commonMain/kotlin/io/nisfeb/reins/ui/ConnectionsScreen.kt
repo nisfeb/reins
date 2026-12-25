@@ -15,11 +15,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -27,7 +24,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -41,8 +37,6 @@ import androidx.compose.ui.unit.dp
 import io.nisfeb.reins.reins.ConnEvent
 import io.nisfeb.reins.reins.ConnKind
 import io.nisfeb.reins.reins.ConnOutcome
-import io.nisfeb.reins.reins.SecretDraft
-import io.nisfeb.reins.reins.scopesFor
 import io.nisfeb.reins.reins.ConnScope
 import io.nisfeb.reins.reins.ConnStatus
 import io.nisfeb.reins.reins.Connection
@@ -50,11 +44,14 @@ import io.nisfeb.reins.reins.GENERAL_GRANT
 import io.nisfeb.reins.reins.GmailDraft
 import io.nisfeb.reins.reins.GoogleSignIn
 import io.nisfeb.reins.reins.ImapDraft
+import io.nisfeb.reins.reins.SecretDraft
 import io.nisfeb.reins.reins.StatusTone
 import io.nisfeb.reins.reins.connStatusLabel
 import io.nisfeb.reins.reins.localTime
 import io.nisfeb.reins.reins.parseAllowlist
+import io.nisfeb.reins.reins.scopesFor
 import io.nisfeb.reins.reins.shortShip
+import kotlinx.coroutines.launch
 
 /** What the Connections screen asks of its caller; each is one `reins-connection` poke. */
 class ConnectionActions(
@@ -87,8 +84,6 @@ fun ConnectionsScreen(
     machines: List<String>,
     projects: List<String>,
     actions: ConnectionActions,
-    onBack: () -> Unit,
-    embedded: Boolean = false,
     /** Gmail's browser sign-in; null where this device has none (the phone). */
     signIn: GoogleSignIn? = null,
     /** Why adding is off (this ship is only a member of every machine), or null; [machines] are the ones it may add to. */
@@ -98,46 +93,42 @@ fun ConnectionsScreen(
     var gmail by remember { mutableStateOf<GmailDraft?>(null) }
     var secret by remember { mutableStateOf<SecretDraft?>(null) }
     var removing by remember { mutableStateOf<Connection?>(null) }
-    val body = @Composable { mod: Modifier ->
-        Column(mod.fillMaxSize()) {
-            if (connections == null) {
-                Text("This ship's desk has no connections yet. Update it (protocol 20) to use them.",
-                    Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            } else {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Mail accounts and secrets your sessions may use. Each stays on the machine that keeps it.",
-                        Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Button(onClick = { adding = ImapDraft(host = machines.firstOrNull().orEmpty()) }, enabled = machines.isNotEmpty()) {
-                        Text("Add mail account")
-                    }
-                    if (signIn != null) TextButton(onClick = { gmail = GmailDraft(host = machines.firstOrNull().orEmpty()) },
-                        enabled = machines.isNotEmpty()) { Text("Add Gmail") }
-                    TextButton(onClick = { secret = SecretDraft(host = machines.firstOrNull().orEmpty()) },
-                        enabled = machines.isNotEmpty()) { Text("Add secret") }
+    Column(Modifier.fillMaxSize()) {
+        if (connections == null) {
+            Text("This ship's desk has no connections yet. Update it (protocol 20) to use them.",
+                Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else {
+            Text("Mail accounts and secrets your sessions may use. Each stays on the machine that keeps it.",
+                Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            // wraps on a phone
+            FlowRow(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { adding = ImapDraft(host = machines.firstOrNull().orEmpty()) }, enabled = machines.isNotEmpty()) {
+                    Text("Add mail account")
                 }
-                if (lockedReason != null) Text(lockedReason, Modifier.padding(horizontal = 16.dp).testTag("ownerOnly"),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (connections.isEmpty()) Text("No connections yet.", Modifier.padding(16.dp))
-                LazyColumn(Modifier.fillMaxSize()) {
-                    items(connections, key = { it.id }) { c ->
-                        ConnectionCard(c, projects, actions,
-                            onReplace = {
-                                when (c.kind) {
-                                    ConnKind.Gmail -> gmail = GmailDraft(id = c.id, name = c.name, host = c.host)
-                                    ConnKind.Secret -> secret = SecretDraft(id = c.id, name = c.name, host = c.host, env = c.address)
-                                    ConnKind.Imap -> adding = replaceDraft(c)
-                                }
-                            },
-                            canReplace = c.kind != ConnKind.Gmail || signIn != null,
-                            onRemove = { removing = c })
-                    }
+                if (signIn != null) TextButton(onClick = { gmail = GmailDraft(host = machines.firstOrNull().orEmpty()) },
+                    enabled = machines.isNotEmpty()) { Text("Add Gmail") }
+                TextButton(onClick = { secret = SecretDraft(host = machines.firstOrNull().orEmpty()) },
+                    enabled = machines.isNotEmpty()) { Text("Add secret") }
+            }
+            if (lockedReason != null) Text(lockedReason, Modifier.padding(horizontal = 16.dp).testTag("ownerOnly"),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (connections.isEmpty()) Text("No connections yet.", Modifier.padding(16.dp))
+            LazyColumn(Modifier.fillMaxSize()) {
+                items(connections, key = { it.id }) { c ->
+                    ConnectionCard(c, projects, actions,
+                        onReplace = {
+                            when (c.kind) {
+                                ConnKind.Gmail -> gmail = GmailDraft(id = c.id, name = c.name, host = c.host)
+                                ConnKind.Secret -> secret = SecretDraft(id = c.id, name = c.name, host = c.host, env = c.address)
+                                ConnKind.Imap -> adding = replaceDraft(c)
+                            }
+                        },
+                        canReplace = c.kind != ConnKind.Gmail || signIn != null,
+                        onRemove = { removing = c })
                 }
             }
         }
     }
-    if (embedded) body(Modifier) else Scaffold(topBar = {
-        ReinsTopBar(title = { Text("Connections") }, navigationIcon = { BackIcon(onBack) })
-    }) { pad -> body(Modifier.padding(pad)) }
 
     adding?.let { d ->
         ImapForm(d, machines, onCancel = { adding = null }, onSave = { actions.put(it); adding = null })

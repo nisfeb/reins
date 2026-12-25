@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
@@ -64,9 +65,11 @@ class ClearSessionsTest {
             SessionsList(listOf(row("0v1", "running"), row("0v2", "done")), {}, clock = { now },
                 onClear = { cleared.add(it.sid.key) })
         }
+        onNodeWithText("Finished").performClick()   // folded until asked for
+        waitForIdle()
         mainClock.autoAdvance = false   // the undo window runs on the test clock
         onAllNodesWithContentDescription("Session actions")[0].performClick()
-        mainClock.advanceTimeByFrame()
+        mainClock.advanceTimeBy(100)
         onNodeWithText("Clear").performClick()
         mainClock.advanceTimeBy(100)
         onNodeWithText("t-0v2").assertDoesNotExist()
@@ -77,7 +80,7 @@ class ClearSessionsTest {
         assertEquals(emptyList(), cleared)
         // again, and let it go
         onAllNodesWithContentDescription("Session actions")[0].performClick()
-        mainClock.advanceTimeByFrame()
+        mainClock.advanceTimeBy(100)
         onNodeWithText("Clear").performClick()
         mainClock.advanceTimeBy(100)
         mainClock.advanceTimeBy(6_000)
@@ -97,7 +100,8 @@ class ClearSessionsTest {
             SessionsList(listOf(row("0v1", "running"), row("0v2", "failed")), {}, clock = { now },
                 onClearFinished = { asked++ })
         }
-        onNodeWithText("Clear finished").performClick()
+        onNodeWithContentDescription("Filter and tidy").performClick()
+        onNodeWithText("Clear finished (1)").performClick()
         assertEquals(0, asked)
         onNodeWithText("Clear 1 finished session?", substring = true).assertIsDisplayed()
         onNodeWithText("Clear all").performClick()
@@ -111,6 +115,7 @@ class ClearSessionsTest {
             SessionsList(listOf(row("0v2", "done"), row("0v3", "killed", agent = "shell")), {}, clock = { now },
                 onRestart = { restarted.add(it.sid.key) })
         }
+        onNodeWithText("Finished").performClick()   // folded until asked for
         onAllNodesWithContentDescription("Session actions")[0].performClick()
         onNodeWithText("Restart").performClick()
         onAllNodesWithContentDescription("Session actions")[1].performClick()
@@ -140,7 +145,8 @@ class ClearSessionsTest {
     @Test
     fun clearFinishedCountsOnlyWhatItClears() = runComposeUiTest {
         setContent { SessionsList(listOf(row("0v2", "done"), row("0v4", "orphaned")), {}, clock = { now }) }
-        onNodeWithText("Clear finished").performClick()
+        onNodeWithContentDescription("Filter and tidy").performClick()
+        onNodeWithText("Clear finished (1)").performClick()
         onNodeWithText("Clear 1 finished session?", substring = true).assertIsDisplayed()
         onNodeWithText("Clear all").performClick()
         onNodeWithText("t-0v4").assertIsDisplayed()   // may come back: left listed
@@ -154,9 +160,11 @@ class ClearSessionsTest {
         setContent {
             if (showing) SessionsList(listOf(row("0v2", "done")), {}, clock = { now }, onClear = { cleared.add(it.sid.key) })
         }
+        onNodeWithText("Finished").performClick()   // folded until asked for
+        waitForIdle()
         mainClock.autoAdvance = false
         onAllNodesWithContentDescription("Session actions")[0].performClick()
-        mainClock.advanceTimeByFrame()
+        mainClock.advanceTimeBy(100)
         onNodeWithText("Clear").performClick()
         mainClock.advanceTimeBy(100)
         showing = false

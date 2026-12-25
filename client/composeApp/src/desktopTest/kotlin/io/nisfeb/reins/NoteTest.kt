@@ -36,6 +36,6 @@ class NoteTest {
             2L to SessionEvent.Output(OutputContent.Note("resumed after harness restart")),
         ))
         setContent { SessionScreen("t", st, {}, { _, _ -> }, {}, {}) }
-        onNodeWithText("· resumed after harness restart").assertIsDisplayed()
+        onNodeWithText("resumed after harness restart").assertIsDisplayed()
     }
 }

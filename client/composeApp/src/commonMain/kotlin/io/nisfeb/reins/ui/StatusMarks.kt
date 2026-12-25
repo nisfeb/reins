@@ -37,6 +37,7 @@ import io.nisfeb.reins.ui.theme.Motion
 import io.nisfeb.reins.ui.theme.Radii
 import io.nisfeb.reins.ui.theme.tint
 import io.nisfeb.reins.ui.theme.toneColor
+import io.nisfeb.reins.ui.theme.toneFill
 
 /** A small rounded mark naming a session's agent: CC for Claude Code, He for Hermes, >_ for a shell. */
 @Composable
@@ -65,7 +66,7 @@ fun AgentCapsule(agentId: String, modifier: Modifier = Modifier, height: Dp = 20
  */
 @Composable
 fun StatusDot(tone: StatusTone, modifier: Modifier = Modifier, size: Dp = 8.dp) {
-    val color = toneColor(tone)
+    val color = toneFill(tone)
     when (tone) {
         StatusTone.Working -> CircularProgressIndicator(
             modifier = modifier.size(size + 4.dp), color = color, strokeWidth = 2.dp,
@@ -82,11 +83,12 @@ fun StatusDot(tone: StatusTone, modifier: Modifier = Modifier, size: Dp = 8.dp) 
     }
 }
 
-/** A sidebar section's heading: its name in small caps and how many it holds. */
+/** A section's heading: its name and how many it holds, with a chevron when it folds ([open]). */
 @Composable
-fun SectionHeader(title: String, count: Int, modifier: Modifier = Modifier, tone: StatusTone? = null, trailing: @Composable () -> Unit = {}) {
+fun SectionHeader(title: String, count: Int, modifier: Modifier = Modifier, tone: StatusTone? = null, open: Boolean? = null,
+                  trailing: @Composable () -> Unit = {}) {
     Row(
-        modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 14.dp, bottom = 4.dp),
+        modifier.fillMaxWidth().padding(start = if (open == null) 16.dp else 12.dp, end = 8.dp, top = 14.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -95,13 +97,15 @@ fun SectionHeader(title: String, count: Int, modifier: Modifier = Modifier, tone
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            if (open != null) androidx.compose.material3.Icon(if (open) ChevronDownGlyph else ChevronRightGlyph, null,
+                Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(
-                title.uppercase(), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold,
-                letterSpacing = 0.8.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
                 color = tone?.let { toneColor(it) } ?: MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f, fill = false),
             )
-            Text("$count", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+            Text("$count", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         trailing()
     }

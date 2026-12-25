@@ -51,7 +51,6 @@ import io.nisfeb.reins.reins.drainWarnings
 import io.nisfeb.reins.reins.heldMachineLine
 import io.nisfeb.reins.reins.heldMachineNotes
 import io.nisfeb.reins.reins.heldMachines
-import io.nisfeb.reins.reins.heldText
 import io.nisfeb.reins.reins.idempotentPoke
 import io.nisfeb.reins.reins.liveSessionsOn
 import io.nisfeb.reins.reins.machineActions
@@ -179,10 +178,6 @@ class FleetTest {
             """"cwd":"/p","status":"open","created":"~2026.1.1","creator":"~zod","lastPrompted":null,"session":null$extra}"""
         val ts = parseTasks(json("[${t(""","held":"paused"""")},${t(""","held":"draining"""")},${t(""","held":null""")},${t("")},${t(""","held":"active"""")}]"))
         assertEquals(listOf(MachineState.Paused, MachineState.Draining, null, null, null), ts.map { it.held })
-        assertEquals("held: machine paused", heldText(MachineState.Paused))
-        assertEquals("held: machine draining", heldText(MachineState.Draining))
-        assertNull(heldText(null))
-        assertNull(heldText(MachineState.Active))
     }
 
     @Test

@@ -110,7 +110,7 @@ If you run a private fleet mirror alongside GitHub, push releases to both remote
 
 | Remote | What it is |
 | --- | --- |
-| `origin` | The git remote your fleet harnesses fetch on `Update harness` / `Update all`. |
+| `origin` | The git remote your fleet harnesses fetch on `Update harness` and `Update when quiet`. |
 | `github` | `https://github.com/nisfeb/reins` (public). Hosts CI, GitHub Releases, and client downloads. |
 
 If your fleet harnesses pull directly from `https://github.com/nisfeb/reins`, a single `origin` remote pointing at GitHub is enough.
@@ -140,7 +140,7 @@ git push origin vX.Y.Z
 git push github vX.Y.Z   # if separate from origin
 ```
 
-Push `master` to the remote your harnesses pull from before running `Update all`.
+Push `master` to the remote your harnesses pull from before running `Update when quiet`.
 
 ## 3. Build and publish via GitHub Actions
 
@@ -171,7 +171,7 @@ scripts/build-appimage.sh
 
 `RELEASE_KEYSTORE_PROPS` must point to a properties file containing `storeFile`, `storePassword`, `keyAlias`, and `keyPassword`. If it is unset or missing, Gradle still succeeds but produces an unsigned APK that Android will refuse to install.
 
-Release notes should state the protocol number, whether the desk state changed (requiring a desk deploy across all ships), how harnesses update (`Update all`), and the user-facing changes.
+Release notes should state the protocol number, whether the desk state changed (requiring a desk deploy across all ships), how harnesses update (`Update when quiet`), and the user-facing changes.
 
 ## The in-app update check
 
@@ -191,7 +191,7 @@ Any release that modifies `desk/` must be deployed to every ship in the cluster.
 4. **Commit** in the dojo with `|commit %reins` (run `|install our %reins` only on a fresh install). Confirm `gall: bumped %reins` with no `reins-state-migration-failed`.
 5. **Verify** the agent is running at the expected state version and protocol: check `-:(cue .^(@ %gx /=reins=/export/noun))` and `.^(json %gx /=reins=/devices/json)`, verify the session count did not drop, and confirm no update-needed banner appears in the client.
 
-When a release bumps the protocol number, deploy the desk on all ships, update harnesses with **Update all**, and install the matching client release.
+When a release bumps the protocol number, deploy the desk on all ships, update harnesses with **Update when quiet**, and install the matching client release.
 
 ### Restoring the agent's state
 

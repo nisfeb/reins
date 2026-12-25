@@ -95,12 +95,12 @@ class TaskFormTest {
                 dispatch = dispatch,
             )
         }
-        onNodeWithText("+ New task").performClick()
-        onNodeWithText("working directory").assertDoesNotExist()
-        onNodeWithText("project").performTextInput("rei")
+        onNodeWithText("New task").performClick()
+        onNodeWithText("Working directory", substring = true).assertDoesNotExist()
+        onNodeWithText("Project").performTextInput("rei")
         onNodeWithText("personal/reins").performClick()
-        onNodeWithText("item").performTextInput("ship it")
-        onNodeWithText("Add task").performClick()
+        onNodeWithText("What should it do?").performTextInput("ship it")
+        onNodeWithText("Add to queue").performClick()
         // machine, agent and cwd from the suggestion; model left at the default
         assertEquals(Triple("personal/reins", Assignee("~tyr", "claude-code", ""), "/home/a/reins"), added)
     }

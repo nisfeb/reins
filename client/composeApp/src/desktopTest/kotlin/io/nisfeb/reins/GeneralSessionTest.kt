@@ -4,7 +4,6 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.runComposeUiTest
 import io.nisfeb.reins.reins.AccountRank
 import io.nisfeb.reins.reins.Dispatch
@@ -17,7 +16,6 @@ import io.nisfeb.reins.reins.SessionSummary
 import io.nisfeb.reins.reins.Sid
 import io.nisfeb.reins.reins.StartInfo
 import io.nisfeb.reins.reins.displayTitle
-import io.nisfeb.reins.reins.fleetRows
 import io.nisfeb.reins.reins.generalMachines
 import io.nisfeb.reins.reins.groupSessions
 import io.nisfeb.reins.reins.handoffRefusal
@@ -26,22 +24,21 @@ import io.nisfeb.reins.reins.isGeneral
 import io.nisfeb.reins.reins.isGeneralOpts
 import io.nisfeb.reins.reins.parseDispatch
 import io.nisfeb.reins.reins.sessionGroup
-import io.nisfeb.reins.reins.sessionProject
 import io.nisfeb.reins.reins.startOpts
 import io.nisfeb.reins.reins.toStartInfo
 import io.nisfeb.reins.ui.ANTIGRAVITY
 import io.nisfeb.reins.ui.NewSessionScreen
 import io.nisfeb.reins.ui.preselectGeneral
 import io.nisfeb.reins.ui.sessionDetails
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.Timeout
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertNull
-import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
 class GeneralSessionTest {
@@ -124,12 +121,12 @@ class GeneralSessionTest {
             NewSessionScreen(
                 dispatch = emptyProjects,
                 onRefresh = {},
-                onStart = { host, agent, cwd, opts -> started = listOf(host, agent, cwd, opts) },
+                onStart = { host, agent, cwd, opts, _ -> started = listOf(host, agent, cwd, opts) },
                 onBack = {},
                 onProjectUsed = { projectUsed = true },
             )
         }
-        onNodeWithText("General (no project)").assertIsDisplayed().performClick()
+        onNodeWithText("No project").assertIsDisplayed().performClick()
         onNodeWithText("Start").performClick()
         val (host, agent, cwd, opts) = started!!
         assertEquals("~fus", host)
@@ -141,7 +138,7 @@ class GeneralSessionTest {
     }
 
     @Test
-    fun generalOptionFiltersWithSearchAndRespectsDefaults() = runComposeUiTest {
+    fun noProjectStartsAsItsLastGeneralSessionDid() = runComposeUiTest {
         var started: List<String>? = null
         val withDefaults = dispatch.copy(
             defaults = mapOf("" to ProjectDefaults("~dux", "claude-code", "personal", "claude-opus-5", "plan")),
@@ -156,15 +153,18 @@ class GeneralSessionTest {
             NewSessionScreen(
                 dispatch = withDefaults,
                 onRefresh = {},
-                onStart = { host, agent, cwd, opts -> started = listOf(host, agent, cwd, opts) },
+                onStart = { host, agent, cwd, opts, _ -> started = listOf(host, agent, cwd, opts) },
                 onBack = {},
                 antigravityMachines = setOf("~dux"),
             )
         }
-        // typing a project name hides the general option
-        onNodeWithText("Search projects").performTextInput("reins")
-        onNodeWithText("General (no project)").assertDoesNotExist()
-        onNodeWithText("personal/reins").assertIsDisplayed()
+        onNodeWithText("No project").performClick()
+        onNodeWithText("Start").performClick()
+        val (host, _, _, opts) = started!!
+        assertEquals("~dux", host)
+        val o = Json.parseToJsonElement(opts) as JsonObject
+        assertEquals("\"claude-opus-5\"", o["model"].toString())
+        assertEquals("\"plan\"", o["permissionMode"].toString())
     }
 
     @Test
@@ -174,13 +174,14 @@ class GeneralSessionTest {
             NewSessionScreen(
                 dispatch = dispatch,
                 onRefresh = {},
-                onStart = { host, agent, cwd, opts -> started = listOf(host, agent, cwd, opts) },
+                onStart = { host, agent, cwd, opts, _ -> started = listOf(host, agent, cwd, opts) },
                 onBack = {},
                 antigravityMachines = setOf("~fus"),
             )
         }
-        onNodeWithText("General (no project)").performClick()
-        onNodeWithText("Antigravity (Gemini)").performClick()
+        onNodeWithText("No project").performClick()
+        onNodeWithText("Change").performClick()
+        pickIn("Agent", "Antigravity (Gemini)")
         onNodeWithText("Start").performClick()
         val (host, agent, cwd, opts) = started!!
         assertEquals("~fus", host)
@@ -203,12 +204,9 @@ class GeneralSessionTest {
         assertEquals("General · claude-code @ ~fus", untitled.displayTitle())
         assertEquals("quantum computing", titled.displayTitle())
         assertEquals("general", sessionGroup(untitled))
-        assertEquals("General", sessionProject("", null, "/tmp", "fallback", general = true))
         assertEquals("General · ~fus · work · Auto", sessionDetails(untitled))
         // search by "general" finds it
         assertEquals(listOf("0vg1"), groupSessions(listOf(untitled), "general").first.map { it.sid.key })
-        // fleet grid labels it as general
-        assertEquals("general", fleetRows(listOf(untitled)).single().rows.single().project)
         // details sheet shows Project: None (general)
         val rows = sessionDetails(untitled.sid, untitled, StartInfo("~fus", "/tmp", "work", null, general = true), null, emptyList(), "~zod", 200)
         assertEquals("None (general)", rows.firstOrNull { it.label == "Project" }?.value)

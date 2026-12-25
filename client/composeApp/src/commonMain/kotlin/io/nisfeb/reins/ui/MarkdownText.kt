@@ -167,15 +167,12 @@ internal fun parseMarkdownBlocks(src: String): List<MdBlock> {
     return out
 }
 
-/** Blue and underlined, the link style talon uses in chat. */
-private val LINK_SPAN = SpanStyle(
-    color = Color(0xFF2962FF),
-    textDecoration = TextDecoration.Underline,
-)
+/** Underlined, in the theme's link colour. */
+private fun linkSpan(link: Color) = SpanStyle(color = link, textDecoration = TextDecoration.Underline)
 
 /** Inline `code`, **bold**, *italic* and `[label](url)` within one block. */
-internal fun inlineAnnotated(text: String, codeBg: Color): AnnotatedString =
-    buildAnnotatedString { appendInline(text, codeBg) }
+internal fun inlineAnnotated(text: String, codeBg: Color, link: Color = Color.Unspecified): AnnotatedString =
+    buildAnnotatedString { appendInline(text, codeBg, link) }
 
 // Strings, // line comments, and numbers: the few tokens that mean the same
 // across languages. Keywords are deliberately left out, since they differ by
@@ -221,14 +218,14 @@ private fun boldClose(text: String, from: Int): Int {
  * Appends [text] with its inline markup applied. Emphasis and link
  * bodies recurse, so markup nests: **`code`**, **[a](u)**, ***x***.
  */
-private fun AnnotatedString.Builder.appendInline(text: String, codeBg: Color) {
+private fun AnnotatedString.Builder.appendInline(text: String, codeBg: Color, linkColor: Color) {
     var i = 0
     while (i < text.length) {
         when {
             text.startsWith("***", i) && text.indexOf("***", i + 3) > i + 3 -> {
                 val end = text.indexOf("***", i + 3)
                 withStyle(SpanStyle(fontWeight = FontWeight.Bold, fontStyle = FontStyle.Italic)) {
-                    appendInline(text.substring(i + 3, end), codeBg)
+                    appendInline(text.substring(i + 3, end), codeBg, linkColor)
                 }
                 i = end + 3
             }
@@ -238,7 +235,7 @@ private fun AnnotatedString.Builder.appendInline(text: String, codeBg: Color) {
                     append("**"); i += 2
                 } else {
                     withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
-                        appendInline(text.substring(i + 2, end), codeBg)
+                        appendInline(text.substring(i + 2, end), codeBg, linkColor)
                     }
                     i = end + 2
                 }
@@ -253,7 +250,7 @@ private fun AnnotatedString.Builder.appendInline(text: String, codeBg: Color) {
                     append(text[i]); i++
                 } else {
                     withStyle(SpanStyle(fontStyle = FontStyle.Italic)) {
-                        appendInline(text.substring(i + 1, end), codeBg)
+                        appendInline(text.substring(i + 1, end), codeBg, linkColor)
                     }
                     i = end + 1
                 }
@@ -269,7 +266,7 @@ private fun AnnotatedString.Builder.appendInline(text: String, codeBg: Color) {
                     val code = text.substring(i + run.length, end)
                     val link = codeSpanLink(code)
                     if (link != null) {
-                        withLink(LinkAnnotation.Url(url = link, styles = TextLinkStyles(style = LINK_SPAN))) {
+                        withLink(LinkAnnotation.Url(url = link, styles = TextLinkStyles(style = linkSpan(linkColor)))) {
                             withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = codeBg)) { append(code) }
                         }
                     } else {
@@ -283,7 +280,7 @@ private fun AnnotatedString.Builder.appendInline(text: String, codeBg: Color) {
                 // `[[page]]` or `[[page|label]]`: a lattice wiki page
                 val end = text.indexOf("]]", i + 2)
                 val (link, label) = wikiLink(text.substring(i + 2, end))!!
-                withLink(LinkAnnotation.Url(url = link, styles = TextLinkStyles(style = LINK_SPAN))) { append(label) }
+                withLink(LinkAnnotation.Url(url = link, styles = TextLinkStyles(style = linkSpan(linkColor)))) { append(label) }
                 i = end + 2
             }
             text[i] == '[' -> {
@@ -302,11 +299,11 @@ private fun AnnotatedString.Builder.appendInline(text: String, codeBg: Color) {
                     // a web or urb address, or a wiki page name as the target
                     val target = if (SAFE_LINK.containsMatchIn(url)) url else codeSpanLink(url)
                     if (target != null) {
-                        withLink(LinkAnnotation.Url(url = target, styles = TextLinkStyles(style = LINK_SPAN))) {
-                            appendInline(label, codeBg)
+                        withLink(LinkAnnotation.Url(url = target, styles = TextLinkStyles(style = linkSpan(linkColor)))) {
+                            appendInline(label, codeBg, linkColor)
                         }
                     } else {
-                        appendInline(label, codeBg)
+                        appendInline(label, codeBg, linkColor)
                     }
                     i = end + 1
                 }
@@ -316,7 +313,7 @@ private fun AnnotatedString.Builder.appendInline(text: String, codeBg: Color) {
                 val bare = if (text[i] in "hHurpsn") bareLinkAt(text, i) else null
                 if (bare != null) {
                     val (link, len) = bare
-                    withLink(LinkAnnotation.Url(url = link, styles = TextLinkStyles(style = LINK_SPAN))) {
+                    withLink(LinkAnnotation.Url(url = link, styles = TextLinkStyles(style = linkSpan(linkColor)))) {
                         append(text.substring(i, i + len))
                     }
                     i += len
@@ -384,7 +381,8 @@ fun MarkdownText(text: String, modifier: Modifier = Modifier) {
     // which hid it entirely on inline code and code blocks.
     val codeBg = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
     val search = LocalSearchMark.current
-    fun inlineAnnotated(t: String, bg: Color) = search.mark(io.nisfeb.reins.ui.inlineAnnotated(t, bg))
+    val link = MaterialTheme.colorScheme.secondary
+    fun inlineAnnotated(t: String, bg: Color) = search.mark(io.nisfeb.reins.ui.inlineAnnotated(t, bg, link))
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         blocks.forEach { block ->
             when (block) {
@@ -513,7 +511,7 @@ private fun TableRow(
         for (c in 0 until cols) {
             if (c > 0) VerticalDivider(color = outline)
             Text(
-                text = LocalSearchMark.current.mark(inlineAnnotated(cells.getOrElse(c) { "" }, codeBg)),
+                text = LocalSearchMark.current.mark(inlineAnnotated(cells.getOrElse(c) { "" }, codeBg, MaterialTheme.colorScheme.secondary)),
                 style = MaterialTheme.typography.bodyMedium.let {
                     if (header) it.copy(fontWeight = FontWeight.Bold) else it
                 },

@@ -82,12 +82,11 @@ class PaneDragToTabTest {
                 onOpenSession = {},
                 onClearSession = {}, onClearFinished = {}, onRestartSession = {},
                 titleOf = { it.key.substring(2, 3).let { k -> mapOf("1" to "a", "2" to "b", "3" to "c")[k] ?: k } },
-                projectOf = { null },
                 waiting = { false },
                 preview = { null },
                 problem = null, onClearProblem = {}, search = { emptyList() }, onOpenResult = {},
                 onOpenOverlay = {}, onLogout = {},
-                pane = { Text("PANE ${it.key}") },
+                pane = { PaneGrip(); Text("PANE ${it.key}") },
             )
         }
         waitForIdle()

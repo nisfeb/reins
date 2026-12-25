@@ -1,6 +1,5 @@
 package io.nisfeb.reins.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,15 +10,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
 import io.nisfeb.reins.reins.StatusTone
-import io.nisfeb.reins.ui.theme.tint
+import io.nisfeb.reins.ui.theme.toneColor
+import io.nisfeb.reins.ui.theme.toneFill
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -30,7 +28,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -53,6 +50,13 @@ fun usageWindowLabel(window: String): String = when (window.replace('_', '-')) {
     "seven-day-sonnet" -> "Weekly · Sonnet"
     "seven-day-overage-included" -> "Weekly · Extra usage"
     else -> window
+}
+
+/** [usageWindowLabel] where there is little room. */
+fun shortWindowLabel(window: String): String = when (window.replace('_', '-')) {
+    "five-hour" -> "5 hours"
+    "seven-day" -> "Week"
+    else -> usageWindowLabel(window)
 }
 
 /** "$1.23 of $5.00 today" from cents; just "$1.23 today" when uncapped. */
@@ -80,38 +84,26 @@ fun resetsIn(resets: Long, nowSec: Long): String {
  * advertise, and one for Antigravity where a machine runs it. A Claude account's rate limits are account-global, so the card
  * shows them once (a status chip plus each window), then a compact per-machine
  * line for login state (each box has its own credential store). [nowSec] is used
- * to phrase a rate-limit's reset time. [embedded] drops the top bar so the
- * screen can sit inside another (full-screen otherwise, with a back arrow).
+ * to phrase a rate-limit's reset time.
  *
  * [onLogin] pokes a login for (host, account, pasted token). Each logged-out
  * machine offers a "Log in" action that opens a dialog explaining how to get a
  * setup-token.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AccountsScreen(
-    accounts: List<AccountEntry>, nowSec: Long, embedded: Boolean = false,
+    accounts: List<AccountEntry>, nowSec: Long,
     onLogin: (host: String, account: String, token: String) -> Unit = { _, _, _ -> },
-    onBack: () -> Unit,
     /** Why logging in on a machine is off (this ship is only a member there), or null when it is allowed. */
     ownerReasonOf: (host: String) -> String? = { null },
 ) {
-    val body: @Composable (Modifier) -> Unit = { mod ->
-        LazyColumn(mod.fillMaxSize()) {
-            if (accounts.isEmpty()) item {
-                Text("No accounts reported yet. A machine lists its Claude accounts in its inventory.",
-                    Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium)
-            }
-            items(accounts, key = { it.id.ifBlank { "default" } }) { entry -> AccountStatusCard(entry, nowSec, onLogin, ownerReasonOf) }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(if (isDesktopWorkspace) 20.dp else 14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (accounts.isEmpty()) item {
+            Text("No accounts reported yet. A machine lists its Claude accounts in its inventory.", style = MaterialTheme.typography.bodyMedium)
         }
+        items(accounts, key = { it.id.ifBlank { "default" } }) { entry -> AccountStatusCard(entry, nowSec, onLogin, ownerReasonOf) }
     }
-    if (embedded) body(Modifier)
-    else Scaffold(topBar = {
-        ReinsTopBar(
-            title = { Text("Accounts") },
-            navigationIcon = { BackIcon(onBack) },
-        )
-    }) { pad -> body(Modifier.padding(pad)) }
 }
 
 @Composable
@@ -120,31 +112,30 @@ private fun AccountStatusCard(
     onLogin: (host: String, account: String, token: String) -> Unit,
     ownerReasonOf: (host: String) -> String? = { null },
 ) {
-    ReinsCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-        Column(Modifier.fillMaxWidth().padding(12.dp)) {
-            // header: the account id and its account-global status chip
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(entry.id.ifBlank { "default" }, fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f))
-                AccountStatusChip(entry.rateState, nowSec)
-            }
-            // the account-global rate-limit windows, shown once for the whole account
-            if (entry.windows.isEmpty()) Text("no limits reported yet", style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
-            entry.windows.forEach { WindowRow(it, nowSec) }
-            // a quiet account's figures are from its last turn, maybe days ago
-            if (entry.windows.isNotEmpty() && entry.at > 0 && nowSec - entry.at > STALE_USAGE_SECS)
-                Text("as of ${io.nisfeb.reins.reins.localTime(entry.at)}, its last report", style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
-            // the per-machine login line: each box keeps its own credentials
-            entry.machines.forEach { m ->
-                if (entry.signInHint != null) MachineSignInRow(m.host, m.loggedOut, entry.signInHint)
-                else MachineLoginRow(m.host, m.loggedOut, m.account, entry.id, onLogin, ownerReasonOf(m.host))
-            }
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val tone = when {
+        entry.rateState is AccountState.LoggedOut || entry.machines.any { it.loggedOut } -> StatusTone.Error
+        entry.rateState is AccountState.RateLimited -> StatusTone.Attention
+        else -> null
+    }
+    Panel(Modifier.widthIn(max = PAGE_WIDTH), tone = tone) {
+        // header: the account id and its account-global status chip, where it says something
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(entry.id.ifBlank { "default" }, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            AccountStatusChip(entry.rateState, nowSec)
+        }
+        // the account-global rate-limit windows, shown once for the whole account
+        if (entry.windows.isEmpty()) Text("no limits reported yet", style = MaterialTheme.typography.bodySmall, color = muted,
+            modifier = Modifier.padding(top = 4.dp))
+        entry.windows.forEach { WindowRow(it, nowSec) }
+        // a quiet account's figures are from its last turn, maybe days ago
+        if (entry.windows.isNotEmpty() && entry.at > 0 && nowSec - entry.at > STALE_USAGE_SECS)
+            Text("as of ${io.nisfeb.reins.reins.localTime(entry.at)}, its last report", style = MaterialTheme.typography.labelSmall,
+                color = muted, modifier = Modifier.padding(top = 4.dp))
+        // the per-machine login line: each box keeps its own credentials
+        entry.machines.forEach { m ->
+            if (entry.signInHint != null) MachineSignInRow(m.host, m.loggedOut, entry.signInHint)
+            else MachineLoginRow(m.host, m.loggedOut, m.account, entry.id, onLogin, ownerReasonOf(m.host))
         }
     }
 }
@@ -169,8 +160,7 @@ private fun MachineLoginRow(
             Text("Logged out", style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.error)
         } else {
-            Text("Logged in ✓", style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary)
+            Text("Logged in ✓", style = MaterialTheme.typography.labelSmall, color = toneColor(StatusTone.Working))
         }
         // always offered: "logged in" is the best guess (a stored login can
         // have expired), so a login must never wait on the app noticing
@@ -198,7 +188,7 @@ private fun MachineSignInRow(host: String, signedOut: Boolean, hint: String) {
             Text(shortShip(host), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
             if (signedOut) Text("Signed out", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
-            else Text("Signed in ✓", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+            else Text("Signed in ✓", style = MaterialTheme.typography.labelSmall, color = toneColor(StatusTone.Working))
         }
         if (signedOut) Text("To sign in, $hint", style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -208,21 +198,24 @@ private fun MachineSignInRow(host: String, signedOut: Boolean, hint: String) {
 /** One rate-limit window: its label, used %, a progress bar and when it resets. */
 @Composable
 private fun WindowRow(w: UsageWindow, nowSec: Long) {
-    val color = when (w.status) {
-        "rejected" -> MaterialTheme.colorScheme.error
-        "allowed-warning" -> MaterialTheme.colorScheme.tertiary
-        else -> MaterialTheme.colorScheme.primary
+    val current = w.asOf(nowSec)
+    val pct = current.util.toInt()
+    val tone = when {
+        current.status == "rejected" -> StatusTone.Error
+        current.status == "allowed-warning" && pct < 70 -> StatusTone.Attention
+        else -> limitTone(pct)
     }
-    Column(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(usageWindowLabel(w.window), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f),
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("${w.util}%", style = MaterialTheme.typography.bodyMedium, color = color, fontWeight = FontWeight.SemiBold)
+            Text("$pct%", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
+                color = if (tone == StatusTone.Working) MaterialTheme.colorScheme.onSurface else toneColor(tone))
         }
         LinearProgressIndicator(
-            progress = { (w.util.coerceIn(0, 100)) / 100f },
-            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp), color = color,
-            trackColor = tint(color, 0.18f), gapSize = 0.dp, drawStopIndicator = {},
+            progress = { pct.coerceIn(0, 100) / 100f },
+            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).height(5.dp), color = toneFill(tone),
+            trackColor = MaterialTheme.colorScheme.outlineVariant, gapSize = 0.dp, drawStopIndicator = {},
         )
         Text(when {
                 // a window with no reset has not started: nothing used in it yet
@@ -274,7 +267,7 @@ fun LoginDialog(account: String, onDismiss: () -> Unit, onSubmit: (token: String
 /** A small status pill in its tone: OK quiet, rate-limited waiting, logged out an error. */
 @Composable
 fun AccountStatusChip(state: AccountState, nowSec: Long) = when (state) {
-    is AccountState.OK -> TonePill("OK", StatusTone.Quiet)
+    is AccountState.OK -> Unit
     is AccountState.LoggedOut -> TonePill("Logged out", StatusTone.Error)
     is AccountState.RateLimited ->
         TonePill("Rate-limited" + (state.resetsAt?.let { " · ${resetsIn(it, nowSec)}" } ?: ""), StatusTone.Attention)

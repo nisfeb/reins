@@ -83,15 +83,12 @@ class UpdateCheckTest {
     fun theSettingsMenuSaysSoQuietly() = runComposeUiTest {
         mainClock.autoAdvance = false
         setContent {
-            DevicesScreen(ourPatp = "~zod", devices = emptyList(), localAgents = null, onRefresh = {}, onBack = {}, onAddDevice = {},
-                onSelectDevice = {}, onOpenTasks = {}, onNewSession = {}, onLogout = {},
+            DevicesScreen(ourPatp = "~zod", devices = emptyList(), localAgents = null, onRefresh = {}, onHarnessSettings = {},
                 appUpdate = AppRelease("v0.2.14", "https://github.com/nisfeb/reins/releases/tag/v0.2.14"))
         }
         mainClock.advanceTimeByFrame()
-        onNodeWithText("v0.2.14", substring = true).assertDoesNotExist() // nowhere but Settings
-        onNodeWithContentDescription("Settings").performClick()
-        repeat(30) { mainClock.advanceTimeByFrame() }
-        onNodeWithText("Update available: v0.2.14").assertExists()
+        onNodeWithText("reins 0.2.14 is ready").assertExists()
+        onNodeWithText("Get the app").assertExists()
     }
 
     @Test

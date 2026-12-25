@@ -1,27 +1,31 @@
 package io.nisfeb.reins
 
-import androidx.compose.foundation.layout.size
-import androidx.compose.material3.Surface
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.toAwtImage
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.runDesktopComposeUiTest
-import androidx.compose.ui.unit.dp
+import io.nisfeb.reins.reins.AccountEntry
+import io.nisfeb.reins.reins.AccountMachine
 import io.nisfeb.reins.reins.AccountRank
+import io.nisfeb.reins.reins.AccountState
 import io.nisfeb.reins.reins.AgentDesc
 import io.nisfeb.reins.reins.Assignee
 import io.nisfeb.reins.reins.Cadence
 import io.nisfeb.reins.reins.Device
 import io.nisfeb.reins.reins.Dispatch
-import io.nisfeb.reins.reins.FleetGroup
-import io.nisfeb.reins.reins.FleetRow
+import io.nisfeb.reins.reins.ErrorReport
+import io.nisfeb.reins.reins.FleetPlan
 import io.nisfeb.reins.reins.HarnessVersion
+import io.nisfeb.reins.reins.Health
+import io.nisfeb.reins.reins.MachinePlan
 import io.nisfeb.reins.reins.MachineRank
+import io.nisfeb.reins.reins.MachineState
 import io.nisfeb.reins.reins.ProjectChoice
+import io.nisfeb.reins.reins.Sample
+import io.nisfeb.reins.reins.ScaffoldHost
 import io.nisfeb.reins.reins.Schedule
 import io.nisfeb.reins.reins.ScheduleLast
 import io.nisfeb.reins.reins.ScheduleTarget
@@ -30,38 +34,34 @@ import io.nisfeb.reins.reins.Sid
 import io.nisfeb.reins.reins.Task
 import io.nisfeb.reins.reins.TaskHost
 import io.nisfeb.reins.reins.TurnState
+import io.nisfeb.reins.reins.UsageWindow
 import io.nisfeb.reins.ui.AboutScreen
 import io.nisfeb.reins.ui.AccountsScreen
-import io.nisfeb.reins.ui.AgentsScreen
-import io.nisfeb.reins.ui.NewProjectScreen
-import io.nisfeb.reins.ui.ReportsScreen
-import io.nisfeb.reins.ui.TextSizeSettings
-import io.nisfeb.reins.ui.TextSizes
-import io.nisfeb.reins.urbit.MemoryPrefs
-import io.nisfeb.reins.reins.AccountEntry
-import io.nisfeb.reins.reins.AccountMachine
-import io.nisfeb.reins.reins.AccountState
-import io.nisfeb.reins.reins.ErrorReport
-import io.nisfeb.reins.reins.ScaffoldHost
-import io.nisfeb.reins.reins.UsageWindow
-import io.nisfeb.reins.ui.FleetScreen
-import io.nisfeb.reins.ui.KeymapSettingsScreen
+import io.nisfeb.reins.ui.BackupsScreen
+import io.nisfeb.reins.ui.DevicesScreen
+import io.nisfeb.reins.ui.FleetUi
 import io.nisfeb.reins.ui.Keymap
+import io.nisfeb.reins.ui.KeymapSettingsScreen
+import io.nisfeb.reins.ui.LocalRootPage
+import io.nisfeb.reins.ui.MachinesPage
+import io.nisfeb.reins.ui.NewProjectScreen
 import io.nisfeb.reins.ui.NewSessionScreen
+import io.nisfeb.reins.ui.ReportsScreen
 import io.nisfeb.reins.ui.SchedulesScreen
 import io.nisfeb.reins.ui.SettingsScreen
 import io.nisfeb.reins.ui.SettingsSection
 import io.nisfeb.reins.ui.TasksScreen
+import io.nisfeb.reins.ui.TextSizeSettings
+import io.nisfeb.reins.ui.TextSizes
 import io.nisfeb.reins.ui.ThemeScreen
-import io.nisfeb.reins.ui.DevicesScreen
+import io.nisfeb.reins.ui.UpdateOffer
 import io.nisfeb.reins.ui.theme.AccentSettings
-import io.nisfeb.reins.ui.theme.ReinsTheme
 import io.nisfeb.reins.ui.theme.ThemePreference
 import io.nisfeb.reins.ui.theme.ThemeSettings
+import io.nisfeb.reins.urbit.MemoryPrefs
+import java.io.File
 import org.junit.Assume.assumeTrue
 import org.junit.Test
-import java.io.File
-import javax.imageio.ImageIO
 
 /**
  * Headless screenshots of the screens outside the session shell (Settings,
@@ -73,20 +73,7 @@ class ScreenShots {
     private val out: File? = System.getenv("REINS_SHOTS")?.takeIf { it.isNotBlank() }?.let(::File)
     private val now = 1_780_000_000L
 
-    private fun shot(name: String, w: Int = 1440, h: Int = 900, content: @Composable () -> Unit) {
-        val dir = out ?: return
-        dir.mkdirs()
-        for (dark in listOf(false, true)) runDesktopComposeUiTest(w, h) {
-            setContent {
-                ReinsTheme(darkTheme = dark) {
-                    Surface(Modifier.size(w.dp, h.dp).testTag("shot")) { content() }
-                }
-            }
-            waitForIdle()
-            val img = onNodeWithTag("shot").captureToImage().toAwtImage()
-            ImageIO.write(img, "png", File(dir, "$name-${if (dark) "dark" else "light"}.png"))
-        }
-    }
+    private fun shot(name: String, w: Int = 1440, h: Int = 900, content: @Composable () -> Unit) = takeShots(name, w, h, content)
 
     private fun sid(k: String) = Sid("~zod", k)
 
@@ -102,14 +89,17 @@ class ScreenShots {
         hermes = emptyList(),
     )
 
-    private val sections = listOf(
-        SettingsSection.Machines, SettingsSection.Accounts, SettingsSection.Fleet,
-        SettingsSection.Theme, SettingsSection.Text, SettingsSection.Keyboard, SettingsSection.Voice, SettingsSection.About,
-    )
-
     @Composable
     private fun settings(selected: SettingsSection, body: @Composable () -> Unit) =
-        SettingsScreen(sections, selected, {}, {}, {}, {}) { body() }
+        SettingsScreen(SettingsSection.entries, selected, {}, {}, {}) { body() }
+
+    @Test
+    fun settingsList() {
+        assumeTrue(out != null)
+        shot("settings-list-phone", 412, 880) {
+            SettingsScreen(SettingsSection.entries, null, {}, {}, {}, value = { if (it == SettingsSection.Theme) "Light" else null }) {}
+        }
+    }
 
     @Test
     fun settingsTheme() {
@@ -117,8 +107,7 @@ class ScreenShots {
         shot("settings-theme") {
             settings(SettingsSection.Theme) {
                 ThemeScreen(ThemePreference.Mode.System, {}, themes = ThemeSettings(), onThemes = {},
-                    accent = AccentSettings(), onAccent = {}, multiShip = true, profileAccentPreview = null,
-                    onBack = {}, embedded = true)
+                    accent = AccentSettings(), onAccent = {}, multiShip = true, profileAccentPreview = null)
             }
         }
     }
@@ -127,7 +116,7 @@ class ScreenShots {
     fun settingsKeyboard() {
         assumeTrue(out != null)
         shot("settings-keyboard") {
-            settings(SettingsSection.Keyboard) { KeymapSettingsScreen(Keymap.defaults(), {}, {}, embedded = true) }
+            settings(SettingsSection.Keyboard) { KeymapSettingsScreen(Keymap.defaults(), {}) }
         }
     }
 
@@ -136,7 +125,7 @@ class ScreenShots {
         assumeTrue(out != null)
         shot("settings-about") {
             settings(SettingsSection.About) {
-                AboutScreen("desktop", "~zod", 17, HarnessVersion("0.2.75", "3142e75", 17), {}, embedded = true)
+                AboutScreen("desktop", "~zod", 17, HarnessVersion("0.2.75", "3142e75", 17))
             }
         }
     }
@@ -147,13 +136,27 @@ class ScreenShots {
     )
 
     @Test
-    fun settingsMachines() {
+    fun machines() {
         assumeTrue(out != null)
-        shot("settings-machines") {
-            settings(SettingsSection.Machines) {
-                DevicesScreen("~zod", devices, listOf(AgentDesc("claude-code", "cli", "Claude Code", "{}")),
-                    {}, {}, {}, {}, {}, {}, embedded = true)
-            }
+        val at = System.currentTimeMillis() / 1000
+        fun health(disk: Long) = Health(disk, 120, 18_000, 32_000, 2_400, 500_000, "active", at)
+        val old = HarnessVersion("0.2.75", "3142e75", 17)
+        val list = listOf(
+            Device("~fus", true, "up", health = health(8_000), harnessVersion = old, protocol = 17),
+            Device("~dux", false, "down", state = MachineState.Paused),
+        )
+        fun plan(ship: String, behind: Boolean) = MachinePlan(ship, true, "3142e75", if (behind) "0.2.75" else "0.2.76", 17, 0, true, false,
+            if (behind) "Behind release: running 0.2.75, newest 0.2.76" else null)
+        val history = (0L until 48).map { Sample(at - (48 - it) * 1800, 20_000 - it * 250, 18_000, 20 + it) }
+        for ((name, w, h) in listOf(Triple("machines", 1440, 900), Triple("machines-phone", 360, 880))) shot(name, w, h) {
+            CompositionLocalProvider(LocalRootPage provides true) { MachinesPage(false, {}, {}) {
+                DevicesScreen("~zod", list, null, {}, {},
+                    fleet = FleetUi(FleetPlan(listOf(plan("~zod", false), plan("~fus", true)), ""), emptyList(), false) {},
+                    updateOf = { if (it == "~fus") UpdateOffer(0, null) {} else null },
+                    sessionsOn = { mapOf("~zod" to 5, "~fus" to 2)[it] ?: 0 }, history = mapOf("~fus" to history),
+                    harnessNotesOf = { if (it == "~fus") listOf("Behind release: running 0.2.75, newest 0.2.76") else emptyList() },
+                    selfHealth = health(212_000), selfHarness = old.copy(version = "0.2.76"))
+            } }
         }
     }
 
@@ -169,20 +172,6 @@ class ScreenShots {
                     Schedule("s2", "Nightly dependency check", false, t, Cadence.Daily(2, 30), -240, now + 7200, null),
                 ), dispatch, {}, { _, _ -> }, {}, {}, {}, now)
             }
-        }
-    }
-
-    @Test
-    fun fleet() {
-        assumeTrue(out != null)
-        fun row(k: String, host: String, title: String, working: Boolean, attn: String? = null) =
-            FleetRow(sid(k), host, title, "personal/reins", "work", "opus", 120, "running", working, 0, needsAttention = attn)
-        shot("fleet") {
-            FleetScreen(listOf(
-                FleetGroup("~fus", listOf(row("a", "~fus", "Pause media while reins listens", false, "permission: Bash"),
-                    row("b", "~fus", "Weekly orrery digest", true))),
-                FleetGroup("~dux", listOf(row("c", "~dux", "Split grub files", false))),
-            ), { _, _ -> }, { _, _ -> }, {})
         }
     }
 
@@ -221,21 +210,21 @@ class ScreenShots {
     @Test
     fun newSession() {
         assumeTrue(out != null)
-        shot("new-session") { NewSessionScreen(dispatch, {}, { _, _, _, _ -> }, {}) }
-        shot("new-session-phone", 412, 880) { NewSessionScreen(dispatch, {}, { _, _, _, _ -> }, {}) }
+        shot("new-session") { NewSessionScreen(dispatch, {}, { _, _, _, _, _ -> }, {}) }
+        shot("new-session-phone", 412, 880) { NewSessionScreen(dispatch, {}, { _, _, _, _, _ -> }, {}) }
     }
 
     @Test
-    fun settingsAccounts() {
+    fun accounts() {
         assumeTrue(out != null)
-        shot("settings-accounts") {
-            settings(SettingsSection.Accounts) {
+        for ((name, w, h) in listOf(Triple("accounts", 1440, 900), Triple("accounts-phone", 412, 880))) shot(name, w, h) {
+            MachinesPage(true, {}, {}) {
                 AccountsScreen(listOf(
                     AccountEntry("work@example.com", listOf(UsageWindow("five_hour", 42, now + 3600, "allowed"),
                         UsageWindow("seven_day", 81, now + 86400 * 3, "allowed")), AccountState.OK,
                         listOf(AccountMachine("~fus", false, "work"), AccountMachine("~dux", true, "work")), now - 300),
-                    AccountEntry("personal", emptyList(), AccountState.OK, listOf(AccountMachine("~fus", false, "personal"))),
-                ), now, embedded = true, onBack = {})
+                    AccountEntry("personal", listOf(UsageWindow("five_hour", 94, now + 1800, "allowed-warning")), AccountState.OK, listOf(AccountMachine("~fus", false, "personal"))),
+                ), now)
             }
         }
     }
@@ -246,21 +235,35 @@ class ScreenShots {
         shot("settings-text") { settings(SettingsSection.Text) { TextSizeSettings(TextSizes(MemoryPrefs())) } }
     }
 
+    @Composable
+    private fun reportsPage() = ReportsScreen(
+        listOf(ErrorReport(now * 1000, "0.2.75", "desktop", "send", "poke ~fus", "the ship did not answer", "java.lang.Exception\n  at x")), {}, {}, {})
+
+    @Composable
+    private fun backupsPage() = BackupsScreen(io.nisfeb.reins.ui.BackupsView(loading = false, backups = (1..7).map {
+        io.nisfeb.reins.ui.BackupEntry("reins-bak-2026010$it-1200-t$it", "2026-01-0$it 12:00", 70L)
+    }), {}, {})
+
+    @Composable
+    private fun connectionsPage() = io.nisfeb.reins.ui.ConnectionsScreen(emptyList(), listOf("~zod"), emptyList(),
+        io.nisfeb.reins.ui.ConnectionActions(put = {}, grant = { _, _, _ -> }, confirm = { _, _ -> }, allow = { _, _ -> }, rename = { _, _ -> },
+            check = {}, remove = {}, putSecret = {}, log = { emptyList() }))
+
+    /** The pages whose actions sit on the page itself, in a phone's width too. */
     @Test
-    fun agents() {
+    fun settingsPages() {
         assumeTrue(out != null)
-        shot("agents") {
-            AgentsScreen("~fus", listOf(AgentDesc("claude-code", "cli", "Claude Code", "{}"), AgentDesc("shell", "cli", "Shell", "{}")),
-                {}, { _, _ -> }, {}, onUpdateHarness = {}, onOpenSettings = {}, notes = listOf("A restart is pending."))
-        }
+        shot("settings-backups") { settings(SettingsSection.Backups) { backupsPage() } }
+        shot("settings-connections") { settings(SettingsSection.Connections) { connectionsPage() } }
+        listOf<Pair<String, @Composable () -> Unit>>("reports" to { reportsPage() }, "backups" to { backupsPage() }, "connections" to { connectionsPage() })
+            .forEach { (n, page) -> shot("phone-settings-$n", 412, 500) { Scaffold { pad -> Box(Modifier.padding(pad)) { page() } } } }
     }
 
     @Test
     fun reports() {
         assumeTrue(out != null)
         shot("reports") {
-            ReportsScreen(listOf(ErrorReport(now * 1000, "0.2.75", "desktop", "send", "poke ~fus", "the ship did not answer", "java.lang.Exception\n  at x")),
-                {}, {}, {})
+            settings(SettingsSection.Reports) { reportsPage() }
         }
     }
 

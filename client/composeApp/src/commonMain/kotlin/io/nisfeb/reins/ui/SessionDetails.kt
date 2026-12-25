@@ -1,19 +1,24 @@
 package io.nisfeb.reins.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -24,10 +29,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.nisfeb.reins.reins.Device
 import io.nisfeb.reins.reins.HealthLevel
@@ -42,6 +49,8 @@ import io.nisfeb.reins.reins.modeLabel
 import io.nisfeb.reins.reins.sessionUsage
 import io.nisfeb.reins.reins.shortShip
 import io.nisfeb.reins.reins.usageLabel
+import io.nisfeb.reins.ui.theme.LocalDesign
+import io.nisfeb.reins.ui.theme.RowDensity
 import io.nisfeb.reins.urbit.asStr
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -119,92 +128,99 @@ private fun fleetSet(opts: String?): String? {
     return f.asStr() ?: (f as? JsonArray)?.mapNotNull { it.asStr() }?.joinToString(", ")
 }
 
-/** The details, in a sheet: each row its label and value, ids and paths with a Copy. */
-@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+/** Something to do with the whole session. With a [menu], it opens those choices instead of acting. */
+class DetailAction(
+    val label: String,
+    val glyph: ImageVector,
+    val error: Boolean = false,
+    val menu: List<Pair<String, () -> Unit>> = emptyList(),
+    val onClick: () -> Unit = {},
+)
+
+/** What the panel calls a row, where that is plainer than the export's word. */
+private val PANEL_LABELS = mapOf("Directory" to "Folder", "Git" to "Branch", "Created" to "Started", "Usage" to "Used")
+/** The rows worth seeing at once; the others are for a bug report, and fold away. */
+private val MAIN_ROWS = setOf("Project", "Directory", "Git", "Machine", "Account", "Needs attention", "Created", "Usage", "Spent today")
+
+/**
+ * A session's details: what it is, then what can be done with it. Beside
+ * the talk on a wide window, a page of its own ([page]) otherwise.
+ */
 @Composable
-fun SessionDetailsSheet(
+fun SessionDetailsPanel(
     rows: List<DetailRow>,
-    onDismiss: () -> Unit,
-    /** Things to do with the whole session, e.g. export it, as buttons under the details. */
-    actions: List<Pair<String, () -> Unit>> = emptyList(),
-    onHandoff: (() -> Unit)? = null,
-    /** Move the session to another machine with its work; when set it takes the place of the handoff. */
-    onMove: (() -> Unit)? = null,
-    /** Carry the session on in a fresh one, with a handoff summary; null hides it. */
-    onRollover: (() -> Unit)? = null,
-    /** Rename the session: commit a new title (blank reverts to the generated one); null hides it. */
-    onRename: ((String) -> Unit)? = null,
-    /** The session's current title, seeding the rename field. */
-    currentTitle: String = "",
-    /** The other Claude accounts on this session's machine, to switch to; empty hides the control. */
-    switchAccounts: List<String> = emptyList(),
-    /** Restart the session under the chosen account; null hides the control. */
-    onSwitchAccount: ((String) -> Unit)? = null,
-    /** How an account on this session's machine is shown ([accountLabel]). */
-    accountName: (String) -> String = { it.ifBlank { "default" } },
+    actions: List<DetailAction>,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+    page: Boolean = false,
 ) {
-    val clipboard = LocalClipboardManager.current
-    var renaming by remember { mutableStateOf(false) }
-    if (renaming && onRename != null) {
-        RenameSessionDialog(
-            initial = currentTitle,
-            onConfirm = { renaming = false; onDismiss(); onRename(it) },
-            onCancel = { renaming = false },
-        )
+    val colors = MaterialTheme.colorScheme
+    val (main, more) = rows.partition { it.label in MAIN_ROWS || (it.label == "Harness" && it.level != null && it.level != HealthLevel.Green) }
+    var showMore by remember { mutableStateOf(false) }
+    Column(modifier.fillMaxHeight().background(colors.background)) {
+        if (page) ReinsTopBar(title = { OneLine("Details") }, navigationIcon = { BackIcon(onClose) })
+        else {
+            Row(Modifier.fillMaxWidth().height(if (LocalDesign.current.density == RowDensity.Compact) 46.dp else 54.dp).padding(start = 16.dp, end = 6.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("Details", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
+                SmallIcon(CloseGlyph, "Close details", onClose)
+            }
+            androidx.compose.material3.HorizontalDivider(color = colors.outlineVariant)
+        }
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 10.dp)) {
+            main.forEach { DetailLine(it) }
+            if (main.isNotEmpty() && actions.isNotEmpty()) PanelDivider(Modifier.padding(vertical = 8.dp))
+            actions.filter { !it.error }.forEach { ActionLine(it) }
+            if (more.isNotEmpty()) {
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = if (isDesktopWorkspace) 34.dp else 44.dp).clickable { showMore = !showMore }.padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(if (showMore) ChevronDownGlyph else ChevronRightGlyph, null, Modifier.size(18.dp), tint = colors.onSurfaceVariant)
+                    Text("Ids for bug reports", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                }
+                if (showMore) more.forEach { DetailLine(it) }
+            }
+            actions.filter { it.error }.takeIf { it.isNotEmpty() }?.let { last ->
+                PanelDivider(Modifier.padding(vertical = 8.dp))
+                last.forEach { ActionLine(it) }
+            }
+        }
     }
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(
-            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+}
+
+@Composable
+private fun DetailLine(r: DetailRow) {
+    val colors = MaterialTheme.colorScheme
+    val clipboard = LocalClipboardManager.current
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 3.dp, bottom = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(PANEL_LABELS[r.label] ?: r.label, Modifier.width(92.dp), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+        r.level?.let { l ->
+            Box(Modifier.padding(end = 6.dp).size(8.dp).clip(CircleShape).background(levelColor(l))
+                .semantics { contentDescription = "health ${l.name.lowercase()}" })
+        }
+        Text(r.value, Modifier.weight(1f), color = colors.onSurface,
+            style = MaterialTheme.typography.bodySmall.let { if (r.copyable) it.mono() else it })
+        if (r.copyable) TextButton(onClick = { clipboard.setText(AnnotatedString(r.value)) }, contentPadding = PaddingValues(horizontal = 8.dp),
+            modifier = Modifier.semantics { contentDescription = "Copy ${r.label.lowercase()}" }) { Text("Copy", style = MaterialTheme.typography.labelMedium) }
+    }
+}
+
+@Composable
+private fun ActionLine(a: DetailAction) {
+    var menu by remember { mutableStateOf(false) }
+    val color = if (a.error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+    Box {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = if (isDesktopWorkspace) 34.dp else 44.dp)
+                .clickable { if (a.menu.isEmpty()) a.onClick() else menu = true }.padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text("Session details", style = MaterialTheme.typography.titleMedium)
-            // rename it (all platforms): title lives in the session's meta
-            onRename?.let { TextButton(onClick = { renaming = true }) { Text("Rename…") } }
-            // move it to another machine or account (Claude Code only)
-            // where both ends can, a move (its work goes too); else the transcript-only handoff
-            if (onMove != null) TextButton(onClick = { onDismiss(); onMove() }) { Text("Move to…") }
-            else onHandoff?.let { TextButton(onClick = { onDismiss(); it() }) { Text("Hand off…") } }
-            // a long session carries on in a fresh one: this one writes a summary and closes
-            onRollover?.let { TextButton(onClick = { onDismiss(); it() }) { Text("Continue in a fresh session") } }
-            // switch this session to another account on the same machine (restarts it there)
-            if (onSwitchAccount != null && switchAccounts.isNotEmpty()) {
-                var pick by remember { mutableStateOf(false) }
-                Box {
-                    TextButton(onClick = { pick = true }) { Text("Switch account…") }
-                    androidx.compose.material3.DropdownMenu(expanded = pick, onDismissRequest = { pick = false }) {
-                        switchAccounts.forEach { acc ->
-                            androidx.compose.material3.DropdownMenuItem(
-                                text = { Text(accountName(acc)) },
-                                onClick = { pick = false; onSwitchAccount(acc) })
-                        }
-                    }
-                }
-            }
-            rows.forEach { r ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(r.label, style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            r.level?.let { l ->
-                                Box(Modifier.padding(end = 6.dp).size(10.dp).clip(CircleShape).background(levelColor(l))
-                                    .semantics { contentDescription = "health ${l.name.lowercase()}" })
-                            }
-                            Text(r.value, style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface)
-                        }
-                    }
-                    if (r.copyable) {
-                        TextButton(onClick = { clipboard.setText(AnnotatedString(r.value)) },
-                            modifier = Modifier.semantics { contentDescription = "Copy ${r.label.lowercase()}" }) { Text("Copy") }
-                    }
-                }
-            }
-            if (actions.isNotEmpty()) {
-                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    actions.forEach { (label, act) -> androidx.compose.material3.OutlinedButton(onClick = act) { Text(label) } }
-                }
-            }
+            Icon(a.glyph, null, Modifier.size(18.dp), tint = if (a.error) color else MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(a.label, style = MaterialTheme.typography.bodyMedium, color = color)
+        }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            a.menu.forEach { (label, act) -> MenuRow(label) { menu = false; act() } }
         }
     }
 }
@@ -215,9 +231,9 @@ fun SessionDetailsSheet(
  * nothing.
  */
 @Composable
-private fun RenameSessionDialog(initial: String, onConfirm: (String) -> Unit, onCancel: () -> Unit) {
+internal fun RenameSessionDialog(initial: String, onConfirm: (String) -> Unit, onCancel: () -> Unit) {
     var text by remember { mutableStateOf(initial) }
-    androidx.compose.material3.AlertDialog(
+    AlertDialog(
         onDismissRequest = onCancel,
         title = { Text("Rename session") },
         text = {

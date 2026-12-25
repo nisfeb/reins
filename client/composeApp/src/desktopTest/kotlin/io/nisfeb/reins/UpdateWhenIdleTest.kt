@@ -19,7 +19,6 @@ import io.nisfeb.reins.reins.UpdateMode
 import io.nisfeb.reins.reins.fleetSummary
 import io.nisfeb.reins.reins.sessionStatusLabel
 import io.nisfeb.reins.reins.workingOn
-import io.nisfeb.reins.ui.AgentsScreen
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -69,22 +68,6 @@ class UpdateWhenIdleTest {
         ), feed.calls.filter { sid.key in it })
         assertEquals(listOf("open ${forced.key}", "update ~nec ${forced.key} true"), feed.calls.filter { forced.key in it })
         store.dispose()
-    }
-
-    @Test
-    fun withSessionsWorkingWhenIdleIsTheDefaultAndForceTheSecond() = runComposeUiTest {
-        var asked: UpdateMode? = null
-        setContent {
-            AgentsScreen("~nec", emptyList(), {}, { _, _ -> }, {},
-                onUpdateHarness = { asked = it }, runningOnDevice = 2)
-        }
-        onNodeWithText("Update harness").performClick()
-        onNodeWithText("2 sessions are working", substring = true).assertExists()
-        onNodeWithText("When idle").performClick()
-        assertEquals(UpdateMode.WhenIdle, asked)
-        onNodeWithText("Update harness").performClick()
-        onNodeWithText("Force").performClick()
-        assertEquals(UpdateMode.Force, asked)
     }
 
     @Test

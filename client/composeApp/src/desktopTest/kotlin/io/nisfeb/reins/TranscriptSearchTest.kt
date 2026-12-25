@@ -50,17 +50,17 @@ class TranscriptSearchTest {
         val text = searchText(SessionEvent.Output(OutputContent.Text("**bold** and `bold` [bold](https://x.io)")), emptyMap(), emptySet())
         assertEquals("bold and bold bold", text)
         assertEquals(3, findHits(listOf(text), "BOLD").size)
-        assertEquals("› run it", searchText(SessionEvent.Output(OutputContent.User("run it")), emptyMap(), emptySet()))
-        assertEquals("· resumed", searchText(SessionEvent.Output(OutputContent.Note("resumed")), emptyMap(), emptySet()))
+        assertEquals("run it", searchText(SessionEvent.Output(OutputContent.User("run it")), emptyMap(), emptySet()))
+        assertEquals("resumed", searchText(SessionEvent.Output(OutputContent.Note("resumed")), emptyMap(), emptySet()))
     }
 
     @Test
     fun aCollapsedToolHidesItsResultButCountsIt() {
         val tool = SessionEvent.Output(OutputContent.Tool("t1", "Bash", """{"command":"ls"}"""))
         val results = mapOf("t1" to OutputContent.ToolResult("t1", true, "match one\nmatch two", false))
-        assertEquals("● Bash ls", searchText(tool, results, emptySet()))
+        assertEquals("Ran a command: ls", searchText(tool, results, emptySet()))
         assertEquals(2, hitCount("match one\nmatch two", "MATCH"))
-        assertEquals("● Bash ls\nmatch one\nmatch two", searchText(tool, results, setOf("t1")))
+        assertEquals("Ran a command: ls\nmatch one\nmatch two", searchText(tool, results, setOf("t1")))
     }
 
     @Test

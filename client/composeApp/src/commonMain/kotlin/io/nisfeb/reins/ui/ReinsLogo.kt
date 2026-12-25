@@ -32,7 +32,7 @@ fun logoColor(primary: Color, bar: Color, ink: Color): Color =
 fun ReinsLogo(
     size: Dp = 32.dp,
     modifier: Modifier = Modifier,
-    color: Color = MaterialTheme.colorScheme.let { logoColor(it.primary, it.surface, it.onSurface) },
+    color: Color = MaterialTheme.colorScheme.let { logoColor(it.primaryFixed, it.surface, it.onSurface) },
 ) {
     Canvas(modifier.size(size).semantics { contentDescription = "reins" }) {
         val k = this.size.minDimension / 332f // the mark spans x 106..406, y 90..422

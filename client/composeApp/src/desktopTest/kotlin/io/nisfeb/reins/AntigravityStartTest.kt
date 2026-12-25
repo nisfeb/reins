@@ -51,15 +51,16 @@ class AntigravityStartTest {
     fun itStartsWithTheModelAndModePicked() = runDesktopComposeUiTest(width = 500, height = 1200) {
         var started: Triple<String, String, String>? = null
         setContent {
-            NewSessionScreen(dispatch, {}, { host, agent, _, opts -> started = Triple(host, agent, opts) }, {},
+            NewSessionScreen(dispatch, {}, { host, agent, _, opts, _ -> started = Triple(host, agent, opts) }, {},
                 initialMode = "auto", antigravityMachines = setOf("~fus"))
         }
-        onNodeWithText("personal/reins").performClick()
-        onNodeWithText("Antigravity (Gemini)").performClick()
+        onNodeWithText("reins").performClick()
+        onNodeWithText("Change").performClick()
+        pickIn("Agent", "Antigravity (Gemini)")
         // Claude's account and effort are not asked
         assertTrue(onAllNodesWithText("Account").fetchSemanticsNodes().isEmpty())
         assertTrue(onAllNodesWithText("Effort").fetchSemanticsNodes().isEmpty())
-        onNodeWithText("Plan").performClick()
+        pickIn("Permissions", "Plan")
         // the latest Neon unless another is picked
         onNodeWithContentDescription("Model").assertTextEquals("Gemini 4 Neon (high)")
         onNodeWithText("Start").performClick()
@@ -74,9 +75,10 @@ class AntigravityStartTest {
     @Test
     fun anotherModelCanBePicked() = runDesktopComposeUiTest(width = 500, height = 1200) {
         var opts = ""
-        setContent { NewSessionScreen(dispatch, {}, { _, _, _, o -> opts = o }, {}, antigravityMachines = setOf("~fus")) }
-        onNodeWithText("personal/reins").performClick()
-        onNodeWithText("Antigravity (Gemini)").performClick()
+        setContent { NewSessionScreen(dispatch, {}, { _, _, _, o, _ -> opts = o }, {}, antigravityMachines = setOf("~fus")) }
+        onNodeWithText("reins").performClick()
+        onNodeWithText("Change").performClick()
+        pickIn("Agent", "Antigravity (Gemini)")
         onNodeWithContentDescription("Model").performClick()
         onNodeWithText("Gemini 4 Neon (extra high)").performClick()
         onNodeWithText("Start").performClick()
@@ -85,8 +87,10 @@ class AntigravityStartTest {
 
     @Test
     fun aMachineWithoutItDoesNotOfferIt() = runDesktopComposeUiTest(width = 500, height = 1200) {
-        setContent { NewSessionScreen(dispatch, {}, { _, _, _, _ -> }, {}, antigravityMachines = setOf("~dux")) }
-        onNodeWithText("personal/reins").performClick()
+        setContent { NewSessionScreen(dispatch, {}, { _, _, _, _, _ -> }, {}, antigravityMachines = setOf("~dux")) }
+        onNodeWithText("reins").performClick()
+        onNodeWithText("Change").performClick()
+        onNodeWithContentDescription("Agent").performClick()
         assertTrue(onAllNodesWithText("Antigravity (Gemini)").fetchSemanticsNodes().isEmpty())
     }
 }
