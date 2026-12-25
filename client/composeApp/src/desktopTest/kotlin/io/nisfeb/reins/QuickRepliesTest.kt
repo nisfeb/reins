@@ -90,7 +90,9 @@ class QuickRepliesTest {
             SessionScreen("t", SessionUiState(log = listOf(0L to req), pendingPermission = req), {},
                 { id, ok -> answers.add(id to ok) }, {}, {})
         }
-        onNodeWithText("allow always").performClick()
+        onNodeWithText("Always allow…").performClick()
+        assertEquals(0, answers.size)   // it asks first
+        onNodeWithText("Always allow").performClick()
         assertEquals(listOf("perm-1+always:always" to true), answers)
     }
 
@@ -98,6 +100,6 @@ class QuickRepliesTest {
     fun noAllowAlwaysWhenNotOffered() = runComposeUiTest {
         val req = SessionEvent.PermissionRequest("perm-1", "Bash", "{}")
         setContent { SessionScreen("t", SessionUiState(log = listOf(0L to req), pendingPermission = req), {}, { _, _ -> }, {}, {}) }
-        onNodeWithText("allow always").assertDoesNotExist()
+        onNodeWithText("Always allow…").assertDoesNotExist()
     }
 }

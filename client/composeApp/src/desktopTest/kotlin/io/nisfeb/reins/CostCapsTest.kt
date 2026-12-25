@@ -3,6 +3,7 @@ package io.nisfeb.reins
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
@@ -58,9 +59,10 @@ class CostCapsTest {
         val st = SessionUiState(status = "running", log = listOf(
             0L to SessionEvent.Output(OutputContent.Note("over the daily cap ($5.12 of $5.00); send /override-cap to go on in this session", "override-cap")),
         ))
-        setContent { SessionScreen("t", st, { sent.add(it) }, { _, _ -> }, {}, {}, capsLine = "$5.12 of $5.00 today") }
-        onNodeWithText("running · $5.12 of $5.00 today").assertIsDisplayed()
+        setContent { SessionScreen("t", st, { sent.add(it) }, { _, _ -> }, {}, {}, capsLine = "$5.12 of $5.00 today", details = emptyList()) }
         onNodeWithText("Override cap").performClick()
+        onNodeWithContentDescription("Session details").performClick()
+        onNodeWithText("$5.12 of $5.00 today").assertIsDisplayed()
         assertEquals(listOf("/override-cap"), sent)
     }
 

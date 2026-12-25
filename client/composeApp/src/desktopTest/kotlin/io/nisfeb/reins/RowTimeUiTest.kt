@@ -73,7 +73,7 @@ class RowTimeUiTest {
         assertEquals(listOf(rowTime(delivered, today), rowTime(answered, today)), timesShown(onAllNodesWithTag("rowTime")))
         assertTrue(' ' in rowTime(delivered, today), "another day has its date")
         // the time is its own node, not part of the message's text
-        onNodeWithText("› hello").assertExists()
+        onNodeWithText("hello").assertExists()
         onNodeWithText("hi there").assertExists()
         // the copy menu gives the words alone
         onAllNodesWithContentDescription("Message actions")[0].performClick()
@@ -95,13 +95,14 @@ class RowTimeUiTest {
         onNodeWithContentDescription("Send").performClick()
         sends = listOf(TurnSend(1, "hi", emptyList(), startedAt = answered, state = SendState.Pending))
         waitForIdle()
-        onNodeWithText("› hi  ", substring = true).assertExists()
+        onNodeWithText("hi  ", substring = true).assertExists()
         assertEquals(listOf(rowTime(answered, dayOf(now))), timesShown(onAllNodesWithTag("rowTime")))
 
         // our ship queued it: it leaves the transcript for the queue, saying when
         sends = listOf(TurnSend(1, "hi", emptyList(), startedAt = answered, state = SendState.Queued))
         queued = listOf(QueuedMsg("0v1", "hi", 0, answered / 1000))
         waitForIdle()
+        onNodeWithText("1 queued", substring = true).performClick()
         val q = timesShown(onAllNodesWithTag("rowTime"))
         assertEquals(1, q.size, "$q")
         assertTrue(q.single().startsWith("queued "), q.single())

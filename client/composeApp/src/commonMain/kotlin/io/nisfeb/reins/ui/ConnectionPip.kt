@@ -79,11 +79,13 @@ fun pipColor(level: PipLevel): androidx.compose.ui.graphics.Color = when (level)
 
 /**
  * A small dot in the theme's tertiary, warning amber or error; a tap shows
- * what it means. [pip] is read every 2 s.
+ * what it means. [pip] is read every 2 s. Nothing at all while the
+ * connection is good, when only [trouble] is wanted.
  */
 @Composable
-fun ConnectionPip(pip: () -> Pip, modifier: Modifier = Modifier) {
+fun ConnectionPip(pip: () -> Pip, modifier: Modifier = Modifier, trouble: Boolean = false) {
     val shown = rememberPip(pip)
+    if (trouble && shown.level == PipLevel.Green) return
     var open by remember { mutableStateOf(false) }
     Box(
         modifier.size(32.dp).clickable { open = true }.semantics { contentDescription = "connection: ${shown.text}" },

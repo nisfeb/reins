@@ -267,13 +267,13 @@ class UiSmokeTest {
             )
         }
         // The inline prompt surfaces the tool, its input and the answers.
-        onNodeWithText("? bash").assertIsDisplayed()
+        onNodeWithText("bash?").assertIsDisplayed()
         onNodeWithText("cmd: ls").assertIsDisplayed()
-        onNodeWithText("allow (Alt+A)").assertIsDisplayed()
+        onNodeWithText("Allow").assertIsDisplayed()
 
         // Clicking allow fires the answer callback with (reqId, allow=true).
         assertNull(answeredReqId)
-        onNodeWithText("allow (Alt+A)").performClick()
+        onNodeWithText("Allow").performClick()
         assertEquals("req-1", answeredReqId)
         assertEquals(true, answeredAllow)
     }
@@ -337,6 +337,7 @@ class UiSmokeTest {
         setContent {
             SessionScreen("t", SessionUiState(status = "orphaned"), {}, { _, _ -> }, {}, {}, onResume = { resumed = true })
         }
+        onNodeWithContentDescription("Session menu").performClick()
         onNodeWithText("Resume").performClick()
         assertEquals(true, resumed)
     }

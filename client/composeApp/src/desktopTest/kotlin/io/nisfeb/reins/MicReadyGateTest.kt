@@ -282,7 +282,7 @@ class MicReadyGateTest {
         // While Bluetooth/mic is still starting: NO "listening" text anywhere in the UI
         assertEquals(VoiceDoing.Starting, loopRef!!.doing.value)
         onNodeWithTag("handsFreeHeard").assertTextEquals("getting the microphone ready…")
-        onNodeWithTag("handsFreeStop").assertTextEquals("■ stop")
+        onNodeWithTag("handsFreeStop").assertTextEquals("Stop")
         assertTrue(
             onAllNodesWithText("listening", substring = true, ignoreCase = true).fetchSemanticsNodes().isEmpty(),
             "the word listening must not appear while the mic is still starting",
@@ -293,6 +293,6 @@ class MicReadyGateTest {
         waitForIdle()
         assertEquals(VoiceDoing.Listening, loopRef!!.doing.value)
         onNodeWithTag("handsFreeHeard").assertTextEquals("listening…")
-        onNodeWithTag("handsFreeStop").assertTextEquals("■ stop listening")
+        onNodeWithTag("handsFreeStop").assertTextEquals("Stop listening")
     }
 }

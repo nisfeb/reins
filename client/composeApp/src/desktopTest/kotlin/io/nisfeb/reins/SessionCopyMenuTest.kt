@@ -94,7 +94,7 @@ class SessionCopyMenuTest {
         show(SessionUiState(), clip)
         onNode(hasSetTextAction()).performTextInput("hi **there**")
         onNodeWithContentDescription("Send").performClick()
-        onNodeWithText("› hi **there**", substring = true).assertIsDisplayed()
+        onNodeWithText("hi **there**", substring = true).assertIsDisplayed()
         onAllNodesWithContentDescription("Message actions")[0].performClick()
         onNodeWithText("Copy as Markdown").performClick()
         assertEquals("hi **there**", clip.copied?.text)

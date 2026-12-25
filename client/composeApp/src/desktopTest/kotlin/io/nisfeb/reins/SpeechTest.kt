@@ -65,9 +65,9 @@ class SpeechTest {
         onAllNodesWithContentDescription("Message actions")[0].performClick()
         onNodeWithText("Read aloud").performClick()
         assertEquals(listOf("Hello there"), speech.said)
-        onNodeWithText("■ stop reading").performClick()
+        onNodeWithText("Stop reading").performClick()
         assertEquals(1, speech.stopped)
-        onNodeWithText("■ stop reading").assertDoesNotExist()
+        onNodeWithText("Stop reading").assertDoesNotExist()
     }
 
     @Test
@@ -79,6 +79,7 @@ class SpeechTest {
                     onEnd = {}, onBack = {}, queued = listOf(QueuedMsg("0v1", "Run **the** tests", 0, 1)))
             }
         }
+        onNodeWithText("1 queued").performClick()
         onNodeWithContentDescription("Queued message 1 menu").performClick()
         onNodeWithText("Read aloud").performClick()
         assertEquals(listOf("Run the tests"), speech.said)

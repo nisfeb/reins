@@ -54,7 +54,7 @@ fun Segments(options: List<String>, chosen: Int, onChoose: (Int) -> Unit, modifi
             Box(
                 Modifier.heightIn(min = if (isDesktopWorkspace) 32.dp else 40.dp).selectedLook(i == chosen).clip(Radii.sm)
                     .clickable { onChoose(i) }.semantics(mergeDescendants = true) { selected = i == chosen }
-                    .padding(horizontal = 12.dp),
+                    .padding(horizontal = if (isDesktopWorkspace) 12.dp else 8.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1,

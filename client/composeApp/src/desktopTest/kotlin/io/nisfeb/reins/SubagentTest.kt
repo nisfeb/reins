@@ -64,7 +64,9 @@ class SubagentTest {
         assertEquals(listOf("new"), runningSubagents(log).map { it.id })
         setContent { SessionScreen("t", SessionUiState(log = log, status = "running"), {}, { _, _ -> }, {}, {}) }
         mainClock.advanceTimeBy(500)
-        onNodeWithText("● agent Explore: Find the bug — stopped").assertIsDisplayed()
+        onNodeWithText("Agent Explore: Find the bug, stopped").assertIsDisplayed()
+        onNodeWithText("1 agent", substring = true).performClick()
+        mainClock.advanceTimeBy(500)
         onNodeWithText("Read it", substring = true).assertIsDisplayed()
         assertEquals(0, onAllNodesWithText("Grep TODO", substring = true).fetchSemanticsNodes().size)
     }
@@ -72,11 +74,11 @@ class SubagentTest {
     @Test
     fun durationsAndLines() {
         assertEquals("12s", fmtDuration(12_400))
-        assertEquals("1m12s", fmtDuration(72_000))
-        assertEquals("1h2m", fmtDuration(3_720_000))
-        assertEquals("● agent Explore: Find the bug — done in 1m12s", subagentLine(sa("a1", "done", ms = 72_000)))
-        assertEquals("● agent Explore: Find the bug — failed after 5s", subagentLine(sa("a1", "failed", ms = 5_000)))
-        assertEquals("● agent Explore: Find the bug — stopped", subagentLine(sa("a1", "stopped")))
+        assertEquals("1m 12s", fmtDuration(72_000))
+        assertEquals("1h 2m", fmtDuration(3_720_000))
+        assertEquals("Agent Explore: Find the bug, done in 1m 12s", subagentLine(sa("a1", "done", ms = 72_000)))
+        assertEquals("Agent Explore: Find the bug, failed after 5s", subagentLine(sa("a1", "failed", ms = 5_000)))
+        assertEquals("Agent Explore: Find the bug, stopped", subagentLine(sa("a1", "stopped")))
     }
 
     @Test
@@ -91,12 +93,14 @@ class SubagentTest {
         )
         setContent { SessionScreen("t", SessionUiState(log = log, status = "running"), {}, { _, _ -> }, {}, {}) }
         mainClock.advanceTimeBy(500)
+        onNodeWithText("1 agent", substring = true).performClick()
+        mainClock.advanceTimeBy(500)
         onNodeWithText("Explore", substring = true).assertIsDisplayed()
         onNodeWithText("Grep TODO", substring = true).assertIsDisplayed()
-        onNodeWithText("● agent Plan: Draft it — done in 1m12s").assertIsDisplayed()
+        onNodeWithText("Agent Plan: Draft it, done in 1m 12s").assertIsDisplayed()
         assertEquals(1, onAllNodesWithText("Draft it", substring = true).fetchSemanticsNodes().size)
         assertEquals(0, onAllNodesWithText("The plan is X").fetchSemanticsNodes().size)
-        onNodeWithText("● agent Plan: Draft it — done in 1m12s").performClick()
+        onNodeWithText("Agent Plan: Draft it, done in 1m 12s").performClick()
         mainClock.advanceTimeBy(500)
         onNodeWithText("The plan is X").assertIsDisplayed()
     }

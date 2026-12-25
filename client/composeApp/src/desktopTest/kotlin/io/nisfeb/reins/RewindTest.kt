@@ -173,7 +173,7 @@ class RewindTest {
     fun theControlTurnsAndTheirAnswersStayOutOfTheTranscript() = runComposeUiTest {
         setContent { SessionScreen("t", SessionUiState(status = "running", log = transcript), {}, { _, _ -> }, {}, {}) }
         onNodeWithText("made it").assertExists()
-        onNodeWithText("· 1 file rewound to before message 1; the conversation is as it was").assertExists()
+        onNodeWithText("1 file rewound to before message 1; the conversation is as it was").assertExists()
         assertEquals(0, onAllNodesWithText("/rewind", substring = true).fetchSemanticsNodes().size)
         assertEquals(0, onAllNodesWithText("checkpoint", substring = true).fetchSemanticsNodes().size)
         assertEquals(0, onAllNodesWithText("rewound\"", substring = true).fetchSemanticsNodes().size)

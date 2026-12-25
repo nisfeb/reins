@@ -31,7 +31,11 @@ private val forest = CustomTheme("t1", "Forest", dark = true, primary = "#7BC47F
  * theme and an accent of one's own. A phone-wide one gets the phone's layout.
  */
 @OptIn(ExperimentalTestApi::class)
-fun takeShots(name: String, w: Int, h: Int, content: @Composable () -> Unit) {
+fun takeShots(name: String, w: Int, h: Int, content: @Composable () -> Unit) = takeShots(name, w, h, null, content)
+
+/** As above, after [act] on the screen, whose clock then moves by hand (a running turn never goes idle). */
+@OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
+fun takeShots(name: String, w: Int, h: Int, act: (androidx.compose.ui.test.ComposeUiTest.() -> Unit)?, content: @Composable () -> Unit) {
     val dir = System.getenv("REINS_SHOTS")?.takeIf { it.isNotBlank() }?.let(::File) ?: return
     dir.mkdirs()
     val looks: List<Pair<String, @Composable (@Composable () -> Unit) -> Unit>> = listOf(
@@ -42,8 +46,9 @@ fun takeShots(name: String, w: Int, h: Int, content: @Composable () -> Unit) {
     )
     fun all() = looks.forEach { (look, theme) ->
         runDesktopComposeUiTest(w, h) {
+            if (act != null) mainClock.autoAdvance = false
             setContent { theme { Surface(Modifier.size(w.dp, h.dp).testTag("shot")) { content() } } }
-            waitForIdle()
+            if (act != null) { mainClock.advanceTimeBy(600); act(); mainClock.advanceTimeBy(600) } else waitForIdle()
             ImageIO.write(onNodeWithTag("shot").captureToImage().toAwtImage(), "png", File(dir, "$name-$look.png"))
         }
     }

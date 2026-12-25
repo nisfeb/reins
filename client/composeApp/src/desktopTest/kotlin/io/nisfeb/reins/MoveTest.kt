@@ -8,6 +8,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
@@ -307,17 +308,19 @@ class MoveDialogTest {
         var movable by mutableStateOf(true)
         var moved = 0
         setContent {
-            io.nisfeb.reins.ui.SessionDetailsSheet(rows = emptyList(), onDismiss = {}, onHandoff = {},
-                onMove = if (movable) ({ moved++ }) else null)
+            io.nisfeb.reins.ui.SessionScreen("t", io.nisfeb.reins.reins.SessionUiState(), {}, { _, _ -> }, {}, {},
+                details = emptyList(), onHandoff = {}, onMove = if (movable) ({ moved++ }) else null)
         }
-        onNodeWithText("Hand off…").assertDoesNotExist()
-        onNodeWithText("Move to…").performClick()
+        onNodeWithContentDescription("Session details").performClick()
+        onNodeWithText("Hand off to another agent…").assertDoesNotExist()
+        onNodeWithText("Move to another machine…").performClick()
         assertEquals(1, moved)
         // an older harness at either end: the transcript-only handoff stays
         movable = false
         waitForIdle()
-        onNodeWithText("Move to…").assertDoesNotExist()
-        onNodeWithText("Hand off…").assertExists()
+        if (onAllNodesWithContentDescription("Close details").fetchSemanticsNodes().isEmpty()) onNodeWithContentDescription("Session details").performClick()
+        onNodeWithText("Move to another machine…").assertDoesNotExist()
+        onNodeWithText("Hand off to another agent…").assertExists()
     }
 
     @Test

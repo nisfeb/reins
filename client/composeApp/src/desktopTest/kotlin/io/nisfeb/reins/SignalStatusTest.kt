@@ -56,15 +56,15 @@ class SignalStatusTest {
     fun signalsSearchAsNothing() {
         assertEquals("", searchText(SessionEvent.Status("running", "git"), emptyMap(), emptySet()))
         assertEquals("", searchText(SessionEvent.Output(OutputContent.Spend(1, 2)), emptyMap(), emptySet()))
-        assertEquals("· gitlab", searchText(SessionEvent.Status("running", "gitlab"), emptyMap(), emptySet()))
+        assertEquals("gitlab", searchText(SessionEvent.Status("running", "gitlab"), emptyMap(), emptySet()))
     }
 
     @Test
     fun signalsAndSpendShowNoLine() = runComposeUiTest {
         setContent { SessionScreen("t", SessionUiState(status = "running", log = log), {}, { _, _ -> }, {}, {}) }
-        onNodeWithText("· logged-out: Not logged in").assertIsDisplayed()
-        onAllNodesWithText("· git").assertCountEquals(0)
-        onAllNodesWithText("· needs-attention").assertCountEquals(0)
+        onNodeWithText("logged-out: Not logged in").assertIsDisplayed()
+        onAllNodesWithText("git").assertCountEquals(0)
+        onAllNodesWithText("needs-attention").assertCountEquals(0)
         onAllNodesWithText("sessionSpend", substring = true).assertCountEquals(0)
     }
 }

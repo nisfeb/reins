@@ -163,7 +163,7 @@ private fun DiffPane(diff: Look<DiffText>?, modifier: Modifier) {
                     }
                     if (lines.isEmpty()) item { Hint("No changes") }
                     items(lines) { line ->
-                        DiffLineText(line, p, Modifier.fillMaxWidth().padding(horizontal = 12.dp))
+                        DiffLineText(line, p, Modifier.fillMaxWidth())
                     }
                     if (d.truncated) item {
                         Text("… cut here: the diff is longer than the panel shows", style = MaterialTheme.typography.labelSmall,

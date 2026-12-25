@@ -5,12 +5,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
 import io.nisfeb.reins.reins.OutputContent
 import io.nisfeb.reins.reins.SessionEvent
 import io.nisfeb.reins.reins.SessionUiState
 import io.nisfeb.reins.ui.SessionScreen
 import io.nisfeb.reins.ui.activityLine
+import io.nisfeb.reins.ui.alsoLine
 import io.nisfeb.reins.ui.fmtElapsed
 import io.nisfeb.reins.ui.inFlightTurn
 import io.nisfeb.reins.ui.showActivity
@@ -66,10 +68,13 @@ class ActivityTest {
     }
 
     @Test
-    fun theLineAddsLastOutputOnlyAfterQuiet() {
-        assertEquals("working · 2:14", activityLine(134_000, 10_000))
-        assertEquals("working · 2:14 · last output 45s ago", activityLine(134_000, 45_000))
-        assertEquals("working · 5:00 · last output 1m30s ago", activityLine(300_000, 90_000))
+    fun theStatusLineSaysWhatItDoesForHowLongAndWhenItHasGoneQuiet() {
+        assertEquals("Working, 5s", activityLine(null, 5_000, 1_000))
+        assertEquals("Running gradlew, 2m 14s", activityLine("running gradlew", 134_000, 3_000))
+        assertEquals("Working, 2m 14s, no output for 45s", activityLine("", 134_000, 45_000))
+        assertEquals("2 agents, 1 queued", alsoLine(2, 1))
+        assertEquals("1 agent", alsoLine(1, 0))
+        assertEquals("", alsoLine(0, 0))
     }
 
     @Test
@@ -87,17 +92,19 @@ class ActivityTest {
             )
         }
         mainClock.advanceTimeByFrame()
-        onNodeWithText("working · 0:00", substring = true).assertExists()
-        onNodeWithText("dig · reading · 0:00", substring = true).assertExists()
+        onNodeWithText("Thinking, 0s", substring = true).performClick()   // unfolds the agents
+        mainClock.advanceTimeBy(100)
+        onNodeWithText("Thinking, 0s", substring = true).assertExists()
+        onNodeWithText("General: dig, reading, 0s", substring = true).assertExists()
         mainClock.advanceTimeBy(3_000)
-        onNodeWithText("working · 0:03", substring = true).assertExists()
-        onNodeWithText("dig · reading · 0:03", substring = true).assertExists()
+        onNodeWithText("Thinking, 3s", substring = true).assertExists()
+        onNodeWithText("General: dig, reading, 3s", substring = true).assertExists()
         mainClock.advanceTimeBy(20_000)
-        onNodeWithText("working · 0:23 · last output 23s ago", substring = true).assertExists()
+        onNodeWithText("Thinking, 23s, no output for 23s", substring = true).assertExists()
         // the turn ends: the row goes
         state = state.copy(log = state.log + (3L to turnDone))
         mainClock.advanceTimeBy(1_000)
-        onNodeWithText("working", substring = true).assertDoesNotExist()
+        onNodeWithText("Thinking", substring = true).assertDoesNotExist()
     }
 
     @Test
@@ -151,11 +158,15 @@ class ActivityTest {
                 onEnd = {}, onBack = {}, clock = { mainClock.currentTime })
         }
         mainClock.advanceTimeByFrame()
-        onNodeWithText("dig · reading · 1:30", substring = true).assertExists()
+        onNodeWithText("1 agent", substring = true).performClick()
+        mainClock.advanceTimeByFrame()
+        onNodeWithText("General: dig, reading, 1m 30s", substring = true).assertExists()
         // switched away for 20 s and back: a fresh screen, the count goes on
         shown = false; mainClock.advanceTimeBy(20_000)
         shown = true; mainClock.advanceTimeByFrame(); mainClock.advanceTimeByFrame()
-        onNodeWithText("dig · reading · 1:50", substring = true).assertExists()
+        onNodeWithText("1 agent", substring = true).performClick()
+        mainClock.advanceTimeByFrame()
+        onNodeWithText("General: dig, reading, 1m 50s", substring = true).assertExists()
     }
 }
 

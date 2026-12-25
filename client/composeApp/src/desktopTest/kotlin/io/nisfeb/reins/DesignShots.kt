@@ -15,10 +15,15 @@ import androidx.compose.ui.graphics.toAwtImage
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.unit.dp
+import io.nisfeb.reins.reins.QueuedMsg
 import io.nisfeb.reins.reins.SessionSummary
+import io.nisfeb.reins.ui.DetailRow
 import io.nisfeb.reins.reins.Sid
 import io.nisfeb.reins.reins.TurnState
 import io.nisfeb.reins.reins.SessionEvent
@@ -116,7 +121,6 @@ class DesignShots {
             listSessions = sessions,
             onOpenSession = {}, onClearSession = {}, onClearFinished = {}, onRestartSession = {},
             titleOf = { byKey[it]?.title ?: it.key },
-            projectOf = { byKey[it]?.project },
             waiting = waiting,
             working = { byKey[it]?.turn == TurnState.Working },
             preview = { "Reading harness/src/move-work.ts" },
@@ -190,8 +194,11 @@ class DesignShots {
     }
 
     private val log = listOf(
-        1L to SessionEvent.Output(OutputContent.Text("Pause other audio while reins listens, and resume it after.")),
+        0L to SessionEvent.Output(OutputContent.User("Pause other audio while reins listens. Keep the volume as it was.")),
+        1L to SessionEvent.Output(OutputContent.Text("I will read the audio code and its tests first.")),
         2L to SessionEvent.Output(OutputContent.Tool("t1", "Read", """{"file_path":"client/composeApp/src/androidMain/kotlin/io/nisfeb/reins/Audio.kt"}""")),
+        2L to SessionEvent.Output(OutputContent.Tool("t0", "Grep", """{"pattern":"AudioFocus"}""")),
+        3L to SessionEvent.Output(OutputContent.Text("It asks for the focus for good. A **transient** request gives it back.")),
         3L to SessionEvent.Output(OutputContent.Tool("t2", "Edit", """{"file_path":"Audio.kt"}""",
             diff = "@@ -10,3 +10,5 @@\n-val focus = AudioFocusRequest.Builder(GAIN)\n+val focus = AudioFocusRequest.Builder(GAIN_TRANSIENT)\n+    .setWillPauseWhenDucked(false)\n")),
         4L to SessionEvent.Output(OutputContent.Text("The focus request now asks for a transient gain, so music pauses and comes back. Tests pass. Ready to push?")),
@@ -208,7 +215,6 @@ class DesignShots {
                 listSessions = sessions,
                 onOpenSession = {}, onClearSession = {}, onClearFinished = {}, onRestartSession = {},
                 titleOf = { byKey[it]?.title ?: it.key },
-                projectOf = { byKey[it]?.project },
                 waiting = waiting,
                 working = { byKey[it]?.turn == TurnState.Working },
                 preview = { "Reading harness/src/move-work.ts" },
@@ -223,6 +229,30 @@ class DesignShots {
                 },
             )
         }
+    }
+
+    /** One session working away: the header, a notice, the status line open, and the details beside it. */
+    @Composable
+    private fun busy(back: Boolean) {
+        val busyLog = log + listOf(
+            5L to SessionEvent.Output(OutputContent.User("Yes, and look for other places like it.")),
+            6L to SessionEvent.Output(OutputContent.Subagent("s1", "Explore", "look for other focus requests", "running", "", durationMs = 62_000)),
+            7L to SessionEvent.Output(OutputContent.Tool("t9", "Bash", """{"command":"./gradlew test"}""")),
+        )
+        SessionScreen("Pause media while reins listens", SessionUiState(log = busyLog, status = "running", mode = "default", model = "claude-opus-5-5"),
+            {}, { _, _ -> }, {}, {}, showBack = back, subtitle = if (back) "reins on ~fus" else "reins on ~fus, main account", onSetMode = {}, onOpenChanges = {},
+            queued = listOf(QueuedMsg("q1", "Then update the changelog", 0, 1)), onStop = {}, onStopTask = {}, longSession = true, onRollover = {},
+            onRename = {}, onHandoff = {}, onToggleStar = {}, summary = byKey[sid("a2")], onRewind = {},
+            details = listOf(DetailRow("Project", "reins"), DetailRow("Machine", "~fus"), DetailRow("Working directory", "/home/user/reins"), DetailRow("Account", "main"),
+                DetailRow("Git branch", "feat/transient-focus"), DetailRow("Usage", "12.4k tok · $0.31")))
+    }
+
+    @Test
+    fun busySession() {
+        assumeTrue(out != null)
+        takeShots("session-busy", 1100, 800, { onNodeWithText("1 agent, 1 queued", substring = true).performClick(); onNodeWithContentDescription("Session details").performClick() }) { busy(false) }
+        takeShots("phone-session-busy", 412, 880, { onNodeWithText("1 agent, 1 queued", substring = true).performClick() }) { busy(true) }
+        takeShots("phone-session-details", 412, 880, { onNodeWithContentDescription("Session details").performClick() }) { busy(true) }
     }
 
     /** The phone list, answering from its rows. */

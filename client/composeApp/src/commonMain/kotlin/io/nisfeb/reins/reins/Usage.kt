@@ -34,7 +34,3 @@ fun usageLabel(u: UsageTotals): String {
     } ?: ""
     return "$tok tok$cost"
 }
-
-/** The session's top-bar status line: its status, then its usage when any. */
-fun statusLine(status: String, usage: UsageTotals?): String =
-    listOfNotNull(status.ifBlank { null }, usage?.let(::usageLabel)).joinToString(" · ")

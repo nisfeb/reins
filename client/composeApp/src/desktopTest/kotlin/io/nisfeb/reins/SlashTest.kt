@@ -166,7 +166,7 @@ class SlashTest {
     fun theModelShowsInTheTranscriptAndTopBar() = runComposeUiTest {
         val st = claudeState.copy(log = claudeState.log + (1L to SessionEvent.Output(OutputContent.Model("claude-opus-5-5"))), model = "claude-opus-5-5")
         setContent { SessionScreen("t", st, {}, { _, _ -> }, {}, {}) }
-        onNodeWithText("· model: Opus 5.5").assertIsDisplayed()
+        onNodeWithText("Model: Opus 5.5").assertIsDisplayed()
         onNodeWithContentDescription("Model").assertIsDisplayed()
     }
 

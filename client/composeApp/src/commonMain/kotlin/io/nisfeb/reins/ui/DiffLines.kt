@@ -1,11 +1,15 @@
 package io.nisfeb.reins.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import io.nisfeb.reins.reins.DiffLine
 import io.nisfeb.reins.reins.diffLineKind
 
@@ -32,6 +36,10 @@ internal fun DiffLineText(line: String, p: TerminalPalette, modifier: Modifier =
         },
         fontWeight = if (kind == DiffLine.File) FontWeight.SemiBold else FontWeight.Normal,
         style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-        modifier = modifier,
+        modifier = modifier.background(when (kind) {
+            DiffLine.Added -> p.add.copy(alpha = DIFF_WASH)
+            DiffLine.Removed -> p.remove.copy(alpha = DIFF_WASH)
+            else -> Color.Transparent
+        }).padding(horizontal = 12.dp),
     )
 }

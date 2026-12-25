@@ -17,9 +17,6 @@ import kotlinx.coroutines.delay
 // the strip and the row read them, so the transcript never recomposes on
 // a tick.
 
-/** The spinner's frames, a quarter turn each. */
-val SPINNER = listOf("◐", "◓", "◑", "◒")
-
 /** `0:42`, `3:15`, `1:02:07`. */
 fun fmtElapsed(ms: Long): String {
     val s = (ms / 1000).coerceAtLeast(0)
@@ -61,11 +58,6 @@ fun inFlightTurn(log: List<Pair<Long, SessionEvent>>): Long? {
 fun showActivity(inFlight: Boolean, status: String, prompt: Boolean): Boolean =
     inFlight && status == "running" && !prompt
 
-/** `working · 2:14`, then `· last output 45s ago` once quiet for over 15 s. */
-fun activityLine(elapsedMs: Long, sinceOutputMs: Long): String =
-    "working · ${fmtElapsed(elapsedMs)}" +
-        if (sinceOutputMs > QUIET_MS) " · last output ${fmtDuration(sinceOutputMs)} ago" else ""
-
 /** When the working row's turn began and its last output came, in ms. */
 data class WorkingTimes(val turnStartAt: Long, val lastOutputAt: Long)
 
@@ -95,7 +87,7 @@ const val QUIET_MS = 15_000L
 private fun basename(path: String): String = path.substringAfterLast('/').ifBlank { path }
 
 /** An MCP tool's name made readable: `mcp__lattice__memory_recall` -> "lattice memory recall". */
-private fun humanizeMcp(name: String): String =
+internal fun humanizeMcp(name: String): String =
     name.removePrefix("mcp").trim('_')
         .split(Regex("__|_")).filter { it.isNotBlank() }.joinToString(" ")
         .ifBlank { name }
@@ -117,7 +109,7 @@ fun toolActivityLabel(name: String, input: Map<String, String>): String = when (
 }
 
 /** A tool block's input JSON object as a flat map of its string fields. */
-private fun toolInputMap(input: String): Map<String, String> {
+internal fun toolInputMap(input: String): Map<String, String> {
     val o = runCatching { kotlinx.serialization.json.Json.parseToJsonElement(input) as? kotlinx.serialization.json.JsonObject }
         .getOrNull() ?: return emptyMap()
     return o.mapNotNull { (k, v) ->
@@ -156,17 +148,4 @@ fun rememberTicker(active: Boolean, clock: () -> Long): State<Long> {
         }
     }
     return now
-}
-
-/** The spinner's frame index, stepping at 8 fps while [active]. */
-@Composable
-fun rememberSpinnerFrame(active: Boolean): State<Int> {
-    val frame = remember { mutableIntStateOf(0) }
-    LaunchedEffect(active) {
-        while (active) {
-            delay(125)
-            frame.intValue = (frame.intValue + 1) % SPINNER.size
-        }
-    }
-    return frame
 }

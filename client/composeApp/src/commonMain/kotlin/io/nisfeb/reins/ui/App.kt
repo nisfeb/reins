@@ -47,8 +47,6 @@ import io.nisfeb.reins.reins.loggedSessionId
 import io.nisfeb.reins.reins.resumeKey
 import io.nisfeb.reins.reins.withResume
 import io.nisfeb.reins.reins.restartLabel
-import io.nisfeb.reins.reins.sessionProject
-import io.nisfeb.reins.reins.sessionSubtitle
 import io.nisfeb.reins.reins.sessionSummaryTitle
 import io.nisfeb.reins.reins.shortShip
 import io.nisfeb.reins.reins.resumeInfo
@@ -1559,11 +1557,6 @@ private fun LoggedIn(
             onEndIdle = { targets -> store.endSessions(targets.map { it.sid to it.host }) },
             // generated short titles for panes and tabs; project shown prominent separately
             titleOf = { sid -> summaries.firstOrNull { it.sid == sid }?.sessionSummaryTitle() ?: titleOf(sid) },
-            projectOf = { sid ->
-                summaries.firstOrNull { it.sid == sid }?.let {
-                    it.project.ifBlank { if (io.nisfeb.reins.reins.isGeneralOpts(it.opts)) "General" else null }
-                } ?: startInfo[sid]?.let { it.project ?: if (it.general) "General" else null }
-            },
             waiting = { sid -> sessions[sid]?.pendingPermission != null },
             unread = readMarks::unread,
             starred = starredSessions::isStarred,
@@ -1759,8 +1752,13 @@ private fun SessionPane(
     val isGeneral = summary?.let { io.nisfeb.reins.reins.isGeneralOpts(it.opts) } == true || info?.general == true
     SessionScreen(
         shell = (summary?.agentId ?: startInfo[s.sid]?.agent) == "shell",
-        title = sessionProject(summary?.project, startInfo[s.sid]?.project, summary?.cwd ?: info?.cwd ?: "", s.title, general = isGeneral),
-        subtitle = sessionSubtitle(summary?.agentId, s.host, info?.account, st?.model ?: info?.model),
+        title = summary?.displayTitle() ?: s.title,
+        // where it runs, and on a wide screen as whom
+        subtitle = listOfNotNull(
+            summary?.let { io.nisfeb.reins.reins.placeOf(it) } ?: shortShip(s.host),
+            info?.account?.takeIf { inPane && it.isNotBlank() }?.let { "${accountName(it)} account" },
+        ).joinToString(", "),
+        machine = shortShip(s.host),
         state = st ?: SessionUiState(),
         // a finished session restarts from its footer: Claude Code and the
         // ACP agents resume their conversation when its id is known, anything
@@ -1864,7 +1862,7 @@ private fun SessionPane(
         textScale = textScale,
         onTextScale = onStepText,
         onRetryStart = if (st?.startUnconfirmed == true) { { store.retryStart(s.sid) } } else null,
-        statusPip = { ConnectionPip({ pipFor(s.sid, s.host) }) },
+        statusPip = { ConnectionPip({ pipFor(s.sid, s.host) }, trouble = true) },
         knownAt = { seq -> store.eventSeenAt(s.sid, seq) },
         activeAt = summaries.firstOrNull { it.sid == s.sid }?.active?.takeIf { it > 0 }?.let { it * 1000 },
         details = sessionDetails(

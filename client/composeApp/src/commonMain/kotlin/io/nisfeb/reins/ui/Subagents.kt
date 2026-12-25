@@ -32,13 +32,13 @@ fun runningSubagents(log: List<Pair<Long, SessionEvent>>): List<OutputContent.Su
 fun finishedSubagents(log: List<Pair<Long, SessionEvent>>): Map<Long, OutputContent.Subagent> =
     latest(log).values.filter { it.second.status != "running" }.toMap()
 
-/** `12s`, `1m12s`, `1h2m`. */
+/** `12s`, `1m 12s`, `1h 2m`. */
 fun fmtDuration(ms: Long): String {
     val s = ms / 1000
     return when {
         s < 60 -> "${s}s"
-        s < 3600 -> "${s / 60}m${s % 60}s"
-        else -> "${s / 3600}h${(s % 3600) / 60}m"
+        s < 3600 -> "${s / 60}m ${s % 60}s"
+        else -> "${s / 3600}h ${(s % 3600) / 60}m"
     }
 }
 
@@ -49,5 +49,5 @@ fun subagentLine(a: OutputContent.Subagent): String {
         "failed" -> "failed" + (a.durationMs?.let { " after ${fmtDuration(it)}" } ?: "")
         else -> a.status
     }
-    return "● agent ${a.type}: ${a.description} — $end"
+    return "Agent ${a.type}: ${a.description}, $end"
 }

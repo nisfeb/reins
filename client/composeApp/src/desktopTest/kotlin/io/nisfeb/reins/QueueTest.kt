@@ -191,7 +191,7 @@ class QueueTest {
                 onSendQueuedNow = { did.add("now $it") },
             )
         }
-        onNodeWithText("2 queued").assertExists()
+        onNodeWithText("2 queued").performClick()   // folded until asked
         onNodeWithText("first").assertExists()
         onNodeWithText("second · 1 image").assertExists()
         // tap to edit in place
@@ -240,10 +240,10 @@ class QueueTest {
         }
         onNode(hasSetTextAction()).performTextInput("later")
         onNodeWithContentDescription("Send").performClick()
-        onNodeWithText("› later  sending…").assertExists()
+        onNodeWithText("later  sending…").assertExists()
         sends = listOf(TurnSend(1, "later", emptyList(), 0, SendState.Queued))
         waitForIdle()
-        onNodeWithText("› later  sending…").assertDoesNotExist()
+        onNodeWithText("later  sending…").assertDoesNotExist()
         assertTrue(true)
     }
 
@@ -283,6 +283,7 @@ class QueueTest {
                 queued = listOf(QueuedMsg("0v1", "first", 0, 1, sending = true), QueuedMsg("0v2", "second", 0, 2)),
             )
         }
+        onNodeWithText("2 queued").performClick()
         onNodeWithText("first · sending…").assertExists()
         onNodeWithContentDescription("Queued message 1 menu").assertDoesNotExist()
         onNodeWithContentDescription("Queued message 2 menu").assertExists()

@@ -205,8 +205,6 @@ fun DesktopShell(
     onEndSession: ((SessionSummary) -> Unit)? = null,
     onEndIdle: ((List<SessionSummary>) -> Unit)? = null,
     titleOf: (Sid) -> String,
-    /** A session's project, shown prominent in the pane header; null when unknown. */
-    projectOf: (Sid) -> String?,
     waiting: (Sid) -> Boolean,
     /** Whether an idle session has a result you have not seen (the sidebar marks it). */
     unread: (SessionSummary) -> Boolean = { false },
@@ -421,7 +419,7 @@ fun DesktopShell(
             Column(Modifier.weight(1f).fillMaxHeight()) {
                 TabStrip(
                     workspace = workspace, shown = main == null, titleOf = titleOf, waiting = waiting, working = working,
-                    splitDir = splitDir, onToggleSplitDir = { splitDir = if (splitDir == SplitDir.Vertical) SplitDir.Horizontal else SplitDir.Vertical },
+                    onNewTab = { update { w -> w.newTabBy("strip") }; onShowPanes() },
                     onFocusTab = { update { w -> w.focusTab(it) }; onShowPanes() },
                     onCloseTab = { update { w -> w.closeTabBy(it, "tab-close") } },
                     onRenameTab = { i, name -> update { w -> w.renameTabBy(i, name) } },
@@ -457,11 +455,15 @@ fun DesktopShell(
                         // resolve as targets (they would feed a cross-tab swap and could
                         // land two same-key sids here, crashing on a duplicate render key)
                         val activeSids = workspace.activeSids().toSet()
+                        // the focused pane shown alone, until another opens or the tab changes
+                        var filled by remember(workspace.activeTab, activeSids.size) { mutableStateOf(false) }
                         // the pane the drag would drop onto, for its highlight
                         val target = drag?.let { paneAt(paneBounds, it.at, exclude = it.sid, among = activeSids) }
                         WorkspacePanes(
                             working = working,
-                            node = root,
+                            node = if (filled && tab.focus in activeSids) Leaf(tab.focus!!) else root,
+                            filled = filled,
+                            onFill = { filled = !filled },
                             path = emptyList(),
                             focused = tab.focus,
                             paneOf = ::paneOf,
@@ -481,13 +483,12 @@ fun DesktopShell(
                                 t != null
                             },
                             titleOf = titleOf,
-                            projectOf = projectOf,
                             waiting = waiting,
                             onFocus = { update { w -> w.focus(it) } },
                             // typing into a dimmed pane focuses it, leaving the cursor where it is
                             onFocusInside = { onPaneFocusInside(it); update { w -> w.focus(it) } },
-                            // a pane's split control focuses it and aims the next open
-                            onSplit = { sid, dir -> update { w -> w.focus(sid) }; splitDir = dir },
+                            // focuses it, aims the next open, and asks which session that is
+                            onSplit = { sid, dir -> update { w -> w.focus(sid) }; splitDir = dir; goingTo = true },
                             onClose = { update { w -> w.closeBy(it, "close-button") } },
                             onResize = { p, r -> update { w -> w.resize(w.activeTab, p, r) } },
                         )
@@ -589,8 +590,7 @@ private fun TabStrip(
     titleOf: (Sid) -> String,
     waiting: (Sid) -> Boolean,
     working: (Sid) -> Boolean,
-    splitDir: SplitDir,
-    onToggleSplitDir: () -> Unit,
+    onNewTab: () -> Unit,
     onFocusTab: (Int) -> Unit,
     onCloseTab: (Int) -> Unit,
     /** Commit tab [i]'s new name; a blank reverts it to the generated label. */
@@ -712,16 +712,7 @@ private fun TabStrip(
                         color = if (newHere) colors.primary else colors.onSurfaceVariant)
                 }
             }
-            Spacer(Modifier.weight(1f))
-            // the next open's tiling direction
-            val vertical = splitDir == SplitDir.Vertical
-            TextButton(onClick = onToggleSplitDir, contentPadding = PaddingValues(horizontal = 10.dp)) {
-                androidx.compose.material3.Icon(if (vertical) SplitRightGlyph else SplitDownGlyph, contentDescription = null,
-                    modifier = Modifier.size(18.dp), tint = colors.onSurfaceVariant)
-                Spacer(Modifier.width(6.dp))
-                Text(if (vertical) "split right" else "split down", style = MaterialTheme.typography.labelMedium,
-                    color = colors.onSurfaceVariant)
-            }
+            if (workspace.tabs.isNotEmpty()) PaneControl(PlusGlyph, "New tab", onNewTab)
         }
     }
 }
@@ -792,7 +783,6 @@ private fun WorkspacePanes(
     /** The drag ended or cancelled; clear the shared drag state. */
     onPaneDragEnd: () -> Unit,
     titleOf: (Sid) -> String,
-    projectOf: (Sid) -> String?,
     waiting: (Sid) -> Boolean,
     onFocus: (Sid) -> Unit,
     onFocusInside: (Sid) -> Unit,
@@ -802,6 +792,9 @@ private fun WorkspacePanes(
     onResize: (List<Int>, Float) -> Unit,
     /** A pane dropped at a window point: true when the tab strip took it. */
     onTabDrop: (Sid, Offset) -> Boolean = { _, _ -> false },
+    /** One pane is shown alone, over the others of its tab. */
+    filled: Boolean = false,
+    onFill: () -> Unit = {},
 ) {
     when (node) {
         // key by sid so a pane's composition identity follows its session, not
@@ -815,9 +808,10 @@ private fun WorkspacePanes(
             // rect, so paneBounds never offers a stale/other-tab target to a drop
             DisposableEffect(node.sid) { onDispose { paneBounds.remove(node.sid) } }
             PaneFrame(
-                project = projectOf(node.sid),
-                title = title,
                 focused = focused == node.sid,
+                split = activeSids.size > 1,
+                filled = filled,
+                onFill = onFill,
                 dimmed = focused != null && focused != node.sid && focused in activeSids,
                 waiting = waiting(node.sid),
                 working = working(node.sid),
@@ -862,10 +856,10 @@ private fun WorkspacePanes(
                     )
                 }
                 val first = @Composable {
-                    WorkspacePanes(node.first, path + 0, focused, paneOf, paneBounds, activeSids, onSwap, draggingSid, dropTarget, onPaneDrag, onPaneDragMove, onPaneDragEnd, titleOf, projectOf, waiting, onFocus, onFocusInside, onSplit, onClose, onResize = onResize, working = working, onTabDrop = onTabDrop)
+                    WorkspacePanes(node.first, path + 0, focused, paneOf, paneBounds, activeSids, onSwap, draggingSid, dropTarget, onPaneDrag, onPaneDragMove, onPaneDragEnd, titleOf, waiting, onFocus, onFocusInside, onSplit, onClose, onResize = onResize, working = working, onTabDrop = onTabDrop, filled = filled, onFill = onFill)
                 }
                 val second = @Composable {
-                    WorkspacePanes(node.second, path + 1, focused, paneOf, paneBounds, activeSids, onSwap, draggingSid, dropTarget, onPaneDrag, onPaneDragMove, onPaneDragEnd, titleOf, projectOf, waiting, onFocus, onFocusInside, onSplit, onClose, onResize = onResize, working = working, onTabDrop = onTabDrop)
+                    WorkspacePanes(node.second, path + 1, focused, paneOf, paneBounds, activeSids, onSwap, draggingSid, dropTarget, onPaneDrag, onPaneDragMove, onPaneDragEnd, titleOf, waiting, onFocus, onFocusInside, onSplit, onClose, onResize = onResize, working = working, onTabDrop = onTabDrop, filled = filled, onFill = onFill)
                 }
                 if (sideBySide) Row(Modifier.fillMaxSize()) {
                     Box(Modifier.fillMaxHeight().weight(node.ratio)) { first() }
@@ -954,19 +948,16 @@ fun paneSignalLabel(s: PaneSignal): String = when (s) {
 }
 
 /**
- * A single session pane: a rounded card with a slim header over its content.
- * The header leads with a status mark, then the [project] and the generated
- * [title], and its split and close controls show on hover or focus. The
- * focused pane carries an accent edge along its top; the others are [dimmed].
- * A pane waiting on you is outlined in the accent whether focused or not.
+ * A single session pane: a rounded card around the session, which draws its
+ * one header itself with what the pane lends it ([PaneBar]). The focused
+ * pane is outlined in a tint of the accent and the others are [dimmed]; one
+ * waiting on you is outlined in the full accent whether focused or not.
  */
 @Composable
 private fun PaneFrame(
-    project: String?,
-    title: String,
     focused: Boolean,
     waiting: Boolean,
-    /** Its session has a turn in flight: a spinner in the header, as on its row in the session list. */
+    /** Its session has a turn in flight. */
     working: Boolean = false,
     /** Another pane in this tab has focus: lay a faint scrim over this one. */
     dimmed: Boolean = false,
@@ -979,6 +970,10 @@ private fun PaneFrame(
     onFocusInside: () -> Unit = {},
     onSplit: (SplitDir) -> Unit,
     onClose: () -> Unit,
+    /** Its tab holds other panes too; it may be shown alone over them. */
+    split: Boolean = false,
+    filled: Boolean = false,
+    onFill: () -> Unit = {},
     onBounds: (Rect) -> Unit,
     /** Drag of the grip began at window point [Offset]. */
     onDragStart: (Offset) -> Unit = {},
@@ -992,53 +987,23 @@ private fun PaneFrame(
     val colors = MaterialTheme.colorScheme
     val motion = LocalDesign.current.motion
     val state = paneSignal(dropTarget, waiting, working)
-    val tone = when (state) {
-        PaneSignal.Drop, PaneSignal.Waiting -> StatusTone.Attention
-        PaneSignal.Working -> StatusTone.Working
-        PaneSignal.Quiet -> StatusTone.Quiet
-    }
     val border by animateColorAsState(when (state) {
-        PaneSignal.Drop, PaneSignal.Waiting -> colors.primary
-        else -> if (focused) colors.outline else colors.outlineVariant
+        PaneSignal.Drop, PaneSignal.Waiting -> colors.primaryFixed
+        else -> if (focused && split) tint(colors.primaryFixed, 0.6f) else colors.outlineVariant
     }, motion.spec(), label = "paneBorder")
     val scrim by animateFloatAsState(if (dimmed && !dropTarget && state != PaneSignal.Waiting) 0.4f else 0f, motion.spec(), label = "paneDim")
-    val hover = remember { MutableInteractionSource() }
-    val hovered by hover.collectIsHoveredAsState()
-    val controls by animateFloatAsState(if (hovered || focused) 1f else 0f, motion.spec(), label = "paneControls")
     val scrimColor = colors.background
     val accent = colors.primary
-    Column(Modifier.fillMaxSize().padding(3.dp)
-        .alpha(if (dragging) 0.4f else 1f)
-        .clip(Radii.lg)
-        .background(colors.background)
-        .border(if (state == PaneSignal.Quiet) 1.dp else 1.5.dp, border, Radii.lg)
-        .hoverable(hover)
-        .semantics { stateDescription = paneSignalLabel(state) }
-        .onGloballyPositioned { onBounds(it.boundsInWindow()) }) {
-        Row(
-            Modifier.fillMaxWidth().height(if (LocalDesign.current.density == io.nisfeb.reins.ui.theme.RowDensity.Compact) 32.dp else 38.dp)
-                .background(when {
-                    state == PaneSignal.Waiting -> tint(colors.primaryFixed, 0.08f)
-                    focused -> colors.surfaceContainer
-                    else -> colors.surfaceContainerLow
-                })
-                .drawBehind {
-                    // the focused pane's accent edge, under the card's rounded top
-                    if (focused) drawRect(accent, topLeft = Offset(0f, 0f),
-                        size = androidx.compose.ui.geometry.Size(size.width, 3.dp.toPx()))
-                }
-                .clickable(onClick = onFocus).padding(start = 6.dp, end = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
+    // the drag lives across recompositions: call the handlers as they are now
+    val start by rememberUpdatedState(onDragStart)
+    val move by rememberUpdatedState(onDragMove)
+    val drop by rememberUpdatedState(onDrop)
+    val cancel by rememberUpdatedState(onDragCancel)
+    val grip = remember {
+        @Composable {
             // drag this grip onto another pane to swap their sessions
             var gripOrigin by remember { mutableStateOf(Offset.Zero) }
-            // the drag lives across recompositions: call the handlers as they are now
-            val start by rememberUpdatedState(onDragStart)
-            val move by rememberUpdatedState(onDragMove)
-            val drop by rememberUpdatedState(onDrop)
-            val cancel by rememberUpdatedState(onDragCancel)
-            Text("⠿", color = colors.outline.copy(alpha = 0.4f + 0.6f * controls), style = MaterialTheme.typography.labelLarge,
+            Text("⠿", color = MaterialTheme.colorScheme.outline, style = MaterialTheme.typography.labelLarge,
                 modifier = Modifier
                     .onGloballyPositioned { gripOrigin = it.positionInWindow() }
                     .pointerInput(Unit) {
@@ -1052,38 +1017,25 @@ private fun PaneFrame(
                             onDragCancel = { cancel() },
                         )
                     })
-            StatusDot(tone)
-            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                // project leads; the generated title follows, muted
-                Text(project ?: title, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (focused) colors.onSurface else colors.onSurfaceVariant,
-                    style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f, fill = false))
-                if (project != null) Text("  $title", maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.weight(1f, fill = false))
-            }
-            // the status in a word, for when colour alone is not enough
-            paneSignalLabel(state).takeIf { it.isNotEmpty() }?.let { word ->
-                Text(word, maxLines = 1, color = toneColor(tone), style = MaterialTheme.typography.labelSmall,
-                    modifier = Modifier.background(tint(toneColor(tone), 0.12f), Radii.pill).padding(horizontal = 8.dp, vertical = 2.dp))
-            }
-            Row(Modifier.alpha(controls)) {
-                PaneControl(SplitRightGlyph, "Split right") { onSplit(SplitDir.Vertical) }
-                PaneControl(SplitDownGlyph, "Split down") { onSplit(SplitDir.Horizontal) }
-                PaneControl(CloseGlyph, "Close pane", onClose)
-            }
         }
-        val focusedNow by rememberUpdatedState(focused)
-        val focusInside by rememberUpdatedState(onFocusInside)
-        Box(Modifier.fillMaxSize().onFocusChanged { if (it.hasFocus && !focusedNow) focusInside() }.drawWithContent {
+    }
+    val focusedNow by rememberUpdatedState(focused)
+    val focusInside by rememberUpdatedState(onFocusInside)
+    Box(Modifier.fillMaxSize().padding(3.dp)
+        .alpha(if (dragging) 0.4f else 1f)
+        .clip(Radii.lg)
+        .background(colors.background)
+        .border(if (state == PaneSignal.Quiet && !(focused && split)) 1.dp else 1.5.dp, border, Radii.lg)
+        .semantics { stateDescription = paneSignalLabel(state) }
+        .onGloballyPositioned { onBounds(it.boundsInWindow()) }
+        .onFocusChanged { if (it.hasFocus && !focusedNow) focusInside() }.drawWithContent {
             drawContent()
             // unfocused panes recede; the drop target lights up
             if (scrim > 0f) drawRect(scrimColor.copy(alpha = scrim))
             if (dropTarget) drawRect(accent.copy(alpha = 0.12f))
-        }) {
-            content()
-        }
+        }.padding(1.5.dp)) {
+        androidx.compose.runtime.CompositionLocalProvider(
+            LocalPaneBar provides PaneBar(grip, onFocus, onSplit, onClose, split, filled, onFill), content = content)
     }
 }
 

@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -225,8 +226,8 @@ fun PanelRow(
 
 /** The hairline between rows inside a panel, inset from its edges. */
 @Composable
-fun PanelDivider() = HorizontalDivider(
-    Modifier.padding(horizontal = 14.dp),
+fun PanelDivider(modifier: Modifier = Modifier) = HorizontalDivider(
+    modifier.padding(horizontal = 14.dp),
     color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
 )
 
@@ -336,7 +337,11 @@ fun AlertDialog(
     title: (@Composable () -> Unit)? = null,
     text: (@Composable () -> Unit)? = null,
     properties: androidx.compose.ui.window.DialogProperties = androidx.compose.ui.window.DialogProperties(),
-) = androidx.compose.material3.AlertDialog(
-    onDismissRequest, confirmButton, modifier, dismissButton, title = title, text = text, shape = Radii.lg,
-    containerColor = MaterialTheme.colorScheme.surface, properties = properties,
-)
+) = DisableSelection {
+    // opened from selectable text (the talk), its words must not join that
+    // selection: Compose throws, as they are in another window
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest, confirmButton, modifier, dismissButton, title = title, text = text, shape = Radii.lg,
+        containerColor = MaterialTheme.colorScheme.surface, properties = properties,
+    )
+}

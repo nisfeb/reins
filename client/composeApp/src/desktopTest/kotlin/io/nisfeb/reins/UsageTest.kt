@@ -3,7 +3,9 @@ package io.nisfeb.reins
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
 import io.nisfeb.reins.reins.OutputContent
 import io.nisfeb.reins.reins.SessionEvent
@@ -11,7 +13,6 @@ import io.nisfeb.reins.reins.SessionUiState
 import io.nisfeb.reins.reins.UsageTotals
 import io.nisfeb.reins.reins.parseEvent
 import io.nisfeb.reins.reins.sessionUsage
-import io.nisfeb.reins.reins.statusLine
 import io.nisfeb.reins.reins.usageLabel
 import io.nisfeb.reins.ui.SessionScreen
 import kotlinx.serialization.json.buildJsonObject
@@ -64,19 +65,13 @@ class UsageTest {
     }
 
     @Test
-    fun statusLineAddsUsage() {
-        assertEquals("running · 30 tok", statusLine("running", UsageTotals(30, null)))
-        assertEquals("running", statusLine("running", null))
-        assertEquals("30 tok", statusLine("", UsageTotals(30, null)))
-    }
-
-    @Test
-    fun theScreenShowsUsageInTheStatusLineNotTheTranscript() = runComposeUiTest {
+    fun theScreenShowsUsageInTheDetailsNotTheTranscript() = runComposeUiTest {
         val state = SessionUiState(status = "running", log = listOf(
             0L to SessionEvent.Output(OutputContent.Usage(12_000, 400, 0, 0.31)),
         ))
-        setContent { SessionScreen("t", state, {}, { _, _ -> }, {}, {}) }
-        onNodeWithText("running · 12.4k tok · $0.31").assertIsDisplayed()
+        setContent { SessionScreen("t", state, {}, { _, _ -> }, {}, {}, details = listOf(io.nisfeb.reins.ui.DetailRow("Usage", "12.4k tok · $0.31"))) }
+        onNodeWithContentDescription("Session details").performClick()
+        onNodeWithText("12.4k tok · $0.31").assertIsDisplayed()
         assertEquals(0, onAllNodesWithText("usage", substring = true).fetchSemanticsNodes().size)
     }
 }

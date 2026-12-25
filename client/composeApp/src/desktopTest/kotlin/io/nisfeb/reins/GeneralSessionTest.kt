@@ -25,7 +25,6 @@ import io.nisfeb.reins.reins.isGeneral
 import io.nisfeb.reins.reins.isGeneralOpts
 import io.nisfeb.reins.reins.parseDispatch
 import io.nisfeb.reins.reins.sessionGroup
-import io.nisfeb.reins.reins.sessionProject
 import io.nisfeb.reins.reins.startOpts
 import io.nisfeb.reins.reins.toStartInfo
 import io.nisfeb.reins.ui.ANTIGRAVITY
@@ -202,7 +201,6 @@ class GeneralSessionTest {
         assertEquals("General · claude-code @ ~fus", untitled.displayTitle())
         assertEquals("quantum computing", titled.displayTitle())
         assertEquals("general", sessionGroup(untitled))
-        assertEquals("General", sessionProject("", null, "/tmp", "fallback", general = true))
         assertEquals("General · ~fus · work · Auto", sessionDetails(untitled))
         // search by "general" finds it
         assertEquals(listOf("0vg1"), groupSessions(listOf(untitled), "general").first.map { it.sid.key })

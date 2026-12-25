@@ -55,16 +55,16 @@ class SendStatusTest {
         }
         onNode(hasSetTextAction()).performTextInput("hi")
         onNodeWithContentDescription("Send").performClick()
-        onNodeWithText("› hi  sending…").assertExists()
+        onNodeWithText("hi  sending…").assertExists()
         sends = listOf(TurnSend(1, "hi", emptyList(), startedAt = 0, state = SendState.Pending))
         waitForIdle()
-        onNodeWithText("› hi  reconnecting…").assertExists()
+        onNodeWithText("hi  reconnecting…").assertExists()
         sends = listOf(TurnSend(1, "hi", emptyList(), startedAt = 0, state = SendState.Failed))
         waitForIdle()
-        onNodeWithText("› hi  not sent").assertExists()
+        onNodeWithText("hi  not sent").assertExists()
         onNodeWithText("Retry").performClick()
         assertEquals(1L, retried?.id)
         // the text stays where it was
-        onNodeWithText("› hi  not sent").assertExists()
+        onNodeWithText("hi  not sent").assertExists()
     }
 }

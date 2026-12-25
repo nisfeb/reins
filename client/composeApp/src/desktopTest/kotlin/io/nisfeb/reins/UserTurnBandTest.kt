@@ -71,7 +71,7 @@ class UserTurnBandTest {
         setContent { ReinsTheme(darkTheme = true) { SessionScreen("t", SessionUiState(), {}, { _, _ -> }, {}, {}) } }
         onNode(androidx.compose.ui.test.hasSetTextAction()).performTextInput("hello")
         onNode(androidx.compose.ui.test.hasContentDescription("Send")).performClick()
-        onNodeWithText("› hello", substring = true, useUnmergedTree = true).assertExists()
+        onNodeWithText("hello", substring = true, useUnmergedTree = true).assertExists()
         assertEquals(1, onAllNodesWithTag("userTurn", useUnmergedTree = true).fetchSemanticsNodes().size)
     }
 }

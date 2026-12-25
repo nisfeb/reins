@@ -126,7 +126,7 @@ class ToolPromptTest {
     fun thePromptRendersReadably() = runComposeUiTest {
         val req = SessionEvent.PermissionRequest("perm-1", "Bash", """{"command":"rm -rf build","description":"Clean"}""")
         setContent { SessionScreen("t", SessionUiState(log = listOf(0L to req), pendingPermission = req), {}, { _, _ -> }, {}, {}) }
-        onNodeWithText("? Run a command").assertIsDisplayed()
+        onNodeWithText("Run this command?").assertIsDisplayed()
         onNodeWithText("rm -rf build").assertIsDisplayed()
         onNodeWithText("Clean").assertIsDisplayed()
         assertEquals(0, onAllNodesWithText("\"command\"", substring = true).fetchSemanticsNodes().size)
