@@ -119,9 +119,9 @@ test('an answer from the ship stops the timer; turned off from settings, nothing
     // off, live
     r.ship.sendReq('d', { action: 'start', sid: { controller: '~zod', key: '0vc' }, agentId: HARNESS_CONFIG_AGENT, cwd: '',
       opts: JSON.stringify({ action: 'set', autoAllowSeconds: null }), owner: true });
-    await sleep(100);
-    const applied = r.outs('0vc').map(c => JSON.parse(c)).find((c: any) => c.harnessConfig);
-    assert.deepEqual(applied.applied, ['autoAllowSeconds']);
+    const applied = () => r.outs('0vc').map(c => JSON.parse(c)).find((c: any) => c.harnessConfig);
+    for (let i = 0; i < 100 && !applied(); i++) await sleep(50);   // a loaded CI machine is slow
+    assert.deepEqual(applied()?.applied, ['autoAllowSeconds']);
     r.ship.sendReq('e', { action: 'send', sid, text: 'permit again' });
     await sleep(250);
     assert.ok(!r.outs('0v1').some(c => c.includes('auto-allowed')));

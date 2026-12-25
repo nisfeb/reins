@@ -144,7 +144,7 @@ Push `master` to the remote your harnesses pull from before running `Update all`
 
 ## 3. Build and publish via GitHub Actions
 
-`.github/workflows/release.yml` runs via `workflow_dispatch` on a `vX.Y.Z` tag (in the GitHub UI: Actions -> `release` -> Run workflow -> select tag `vX.Y.Z`, or `gh workflow run release.yml --ref vX.Y.Z -R nisfeb/reins`).
+`.github/workflows/release.yml` runs via `workflow_dispatch` on a `vX.Y.Z` tag (in the GitHub UI: Actions -> `release` -> Run workflow -> select tag `vX.Y.Z`, or `gh workflow run release.yml --ref vX.Y.Z -R nisfeb/reins`). It runs every job of `test.yml` on the tag first, and drafts, builds and publishes nothing if one fails.
 
 The workflow performs four jobs:
 

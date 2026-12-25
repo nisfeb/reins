@@ -13,12 +13,17 @@ permissions:
   contents: read
 
 jobs:
+  # nothing is drafted, built or published unless the tag's tests pass
+  tests:
+    uses: ./.github/workflows/test.yml
+
   # Single source of truth for the tag-vs-versionName check, so the
   # downstream jobs don't each re-parse build.gradle.kts. Outputs the
   # parsed version_name / version_code and ensures a draft GitHub Release
   # exists so build jobs can upload assets directly (avoiding Actions
   # artifact storage quota limits).
   tagcheck:
+    needs: tests
     defaults:
       run:
         working-directory: client

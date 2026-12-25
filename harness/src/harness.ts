@@ -91,6 +91,7 @@ interface Live {
   sent?: boolean;   // a message has been sent to it
   general?: boolean;   // not tied to a project: no git/fleet/worktrees
   agent?: string;   // its driver's type
+  fleet?: { set: string; who: string };   // the ship set its project has, and the name it claims it by
   moving?: boolean; // a move to another machine has it: it takes no turn
 }
 const MOVING_NOTE = JSON.stringify({ text: 'this session is being moved to another machine; the message was not sent' });
@@ -464,6 +465,11 @@ export class Harness {
         let held: { set: string; who: string } | null = null;
         if (k.fleet && this.fleet && await this.fleet.reclaim(k.fleet.set, k.fleet.who)) held = k.fleet;
         else if (k.fleet) this.kept.update(key, kk => { delete kk.fleet; });
+        // not held, it may still claim its project's set later
+        const set = this.fleet && opts.general !== true && typeof opts.project === 'string' ? this.fleet.setFor(opts.project) : null;
+        const mine = held ?? (set ? { set, who: this.fleet!.who(k.sid.key) } : null);
+        const live = this.sessions.get(key);
+        if (mine && live) live.fleet = mine;
         const abandon = () => { if (held && !this.stopping) void this.fleet?.release(held.set, held.who); };
         return Object.assign(() => {
           // counted before the start, so a crash inside it still counts
@@ -472,10 +478,10 @@ export class Harness {
           try {
             s = driver.start(k.sid, k.agentId, k.cwd,
               JSON.stringify({ ...opts, ...(conversation(k) ? { resume: conversation(k) } : {}),
-                ...(carried ? { preamble: carried } : {}), ...(held ? { env: { FLEET_WHO: held.who } } : {}) }));
+                ...(carried ? { preamble: carried } : {}), ...(mine ? { env: { FLEET_WHO: mine.who } } : {}) }));
           } catch (e) { abandon(); throw e; }
           queueMicrotask(() => s.events.emit('output', { content: JSON.stringify({ note }) }));
-          if (held) this.releaseOnEnd(s, held.set, held.who);
+          if (mine) this.releaseOnEnd(s, mine.set, mine.who);
           return s;
         }, { abandon });
       }), driver.reportsTurns === true);
@@ -495,9 +501,37 @@ export class Harness {
     s.events.on('status', ({ status }: { status: string }) => {
       if ((status === 'done' || status === 'failed' || status === 'killed') && !released && !this.stopping) {
         released = true;
-        void this.fleet?.release(set, who);
+        void this.giveBack(set, who);
       }
     });
+  }
+
+  // claims under way, by holder: a second ask joins the first, and a
+  // release waits for it, so no reset runs on a set already given back
+  private claiming = new Map<string, Promise<{ note: string; ok: boolean }>>();
+
+  private async giveBack(set: string, who: string): Promise<void> {
+    await this.claiming.get(who)?.catch(() => {});
+    await this.fleet?.release(set, who);
+  }
+
+  // `reins ships`: claim and reset the session's set, or say who has it.
+  // One it already holds is left as it is: a reset would undo its work
+  private async claimShips(key: string, live: Live): Promise<string> {
+    const fleet = this.fleet;
+    if (!live.fleet || !fleet) throw new Error("this session's project has no test ships on this machine");
+    const { set, who } = live.fleet;
+    let p = this.claiming.get(who);
+    if (!p) {
+      if (fleet.holds(set, who)) return fleet.ready(set);
+      p = fleet.prepare(set, who).finally(() => this.claiming.delete(who));
+      this.claiming.set(who, p);
+    }
+    const r = await p;
+    if (!r.ok) throw new Error(r.note);
+    if (this.sessions.get(key) !== live) throw new Error('the session ended meanwhile; its ships were given back');
+    this.kept.update(key, k => { k.fleet = { set, who }; });
+    return r.note;
   }
 
   private sendHello(): void {
@@ -637,6 +671,10 @@ export class Harness {
           // (generalDir) with no fleet set, no task worktree and no git tracking
           const general = opts.general === true;
           const set = !general && this.fleet && typeof opts.project === 'string' ? this.fleet.setFor(opts.project) : null;
+          // the set is only offered: the session claims it with `reins ships`
+          // when its work needs ships, so one that does not never holds it
+          const ships = set && this.fleet ? { set, who: this.fleet.who(req.sid.key) } : null;
+          const shipsNote = ships && !(typeof opts.resume === 'string' && opts.resume) ? this.fleet!.offer(ships.set) : '';
           let session: DriverSession;
           // a fresh session that carries on from another (rollover.ts): that
           // one writes a summary and ends, and this one starts with it. Said
@@ -698,32 +736,12 @@ export class Harness {
           // When worktree placement is pending, defer kept.put until placement
           // resolves so a restart never resumes in the main checkout.
           if (codingDriver && !placed) this.kept.put({ sid: req.sid, agentId: req.agentId, cwd, opts, inFlight: false, ...resumeField });
-          if (set && this.fleet) {
-            const fleet = this.fleet;
-            const who = fleet.who(req.sid.key);
-            session = new DeferredSession(Promise.all([carried, here]).then(([summary, place]) => fleet.prepare(set, who).then(r => ({ ...r, summary, place }))).then(({ note, ok, summary, place }) => {
-              let released = false;
-              const release = () => { if (ok && !released && !this.stopping) { released = true; void fleet.release(set, who); } };
-              return Object.assign(() => {
-                const env = ok ? { FLEET_WHO: who } : {};
-                if (ok) this.kept.update(key, k => { k.fleet = { set, who }; });
-                let s: DriverSession;
-                try {
-                  s = driver.start(req.sid, req.agentId, place.cwd,
-                    JSON.stringify({ ...opts, preamble: [note, told(place), summary].filter(Boolean).join('\n\n'), env }));
-                } catch (e) { release(); throw e; }
-                queueMicrotask(() => s.events.emit('output', { content: JSON.stringify({ text: note }) }));
-                noted(s, place);
-                s.events.on('status', ({ status }: { status: string }) => {
-                  if (status === 'done' || status === 'failed' || status === 'killed') release();
-                });
-                return s;
-              }, { abandon: release });
-            }), driver.reportsTurns === true);
-          } else if (from || placed || back) {
+          if (from || placed || back || ships) {
             session = new DeferredSession(Promise.all([carried, here]).then(([summary, place]) => () => {
               const preamble = [told(place), summary].filter(Boolean).join('\n\n');
-              const s = driver.start(req.sid, req.agentId, place.cwd, JSON.stringify({ ...opts, ...(preamble ? { preamble } : {}) }));
+              const s = driver.start(req.sid, req.agentId, place.cwd, JSON.stringify({ ...opts, ...(preamble ? { preamble } : {}),
+                ...(ships ? { env: { FLEET_WHO: ships.who } } : {}), ...(shipsNote ? { postamble: shipsNote } : {}) }));
+              if (ships) this.releaseOnEnd(s, ships.set, ships.who);
               if (from) queueMicrotask(() => s.events.emit('output', { content: JSON.stringify({ note: ROLLED_NOTE }) }));
               noted(s, place);
               return s;
@@ -736,7 +754,7 @@ export class Harness {
           // register before attach so a synchronously-emitting driver can't leave a ghost entry
           if (PSEUDO_DRIVERS.has(driver.type)) this.sessions.set(key, { sid: req.sid, session });
           else {
-            this.sessions.set(key, { sid: req.sid, session, turns: this.newTurns(session), cwd: placed ? undefined : (cwd || undefined), general, agent: driver.type });
+            this.sessions.set(key, { sid: req.sid, session, turns: this.newTurns(session), cwd: placed ? undefined : (cwd || undefined), general, agent: driver.type, ...(ships ? { fleet: ships } : {}) });
             // F2: snapshot HEAD so session commits count from now (a task's
             // session once it is placed)
             if (!placed && !general) this.recordGitStart(key);
@@ -1499,6 +1517,18 @@ export class Harness {
       },
       interrupt: async k => this.cliDo({ op: 'interrupt', sid: this.cliLive(k).sid }),
       stop: async k => this.cliDo({ op: 'end', sid: this.cliLive(k).sid }),
+      ships: async (k, release) => {
+        const live = this.cliLive(k);
+        const key = this.cliKey(k);
+        if (!release) return this.claimShips(key, live);
+        if (!live.fleet) throw new Error("this session's project has no test ships on this machine");
+        const { set, who } = live.fleet;
+        if (!this.fleet?.holds(set, who)) return `fleet set ${set} is not claimed by this session`;
+        await this.giveBack(set, who);
+        if (this.fleet.holds(set, who)) throw new Error(`fleet set ${set} could not be released; see the harness log`);
+        this.kept.update(key, kk => { delete kk.fleet; });
+        return `fleet set ${set} released`;
+      },
       start: async o => {
         // a real agent only: never a shell or a pseudo-agent (an update, a
         // cleanup), whatever a session that runs this asks for

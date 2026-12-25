@@ -12,7 +12,7 @@
 import { execFile } from 'node:child_process';
 import { homedir, tmpdir } from 'node:os';
 import { basename, resolve } from 'node:path';
-import type { Driver, DriverSession } from '../driver.js';
+import { withReinsSid, type Driver, type DriverSession } from '../driver.js';
 import type { AgentDescriptor, Sid } from '../envelope.js';
 import { RichAcpSession } from './acp.js';
 
@@ -558,7 +558,7 @@ export class AntigravityDriver implements Driver {
     this.soon.unref?.();
   }
 
-  start(_sid: Sid, _agentId: string, cwd: string, opts: string): DriverSession {
+  start(sid: Sid, _agentId: string, cwd: string, opts: string): DriverSession {
     const s = new RichAcpSession({
       name: 'agy', bin: this.bin, args: this.args, rich: true,
       signIn: 'Antigravity is not signed in on this machine: run `agy acp --login` there once',
@@ -567,7 +567,7 @@ export class AntigravityDriver implements Driver {
       waitNote: agyWaitNote,
       // agy ends a running prompt when a new one comes (captured, 1.5.25)
       overlaps: true,
-    }, cwd, opts);
+    }, cwd, withReinsSid(opts, sid.key));
     s.events.on('status', (e: { detail?: string }) => { if (/^turn /.test(e?.detail ?? '')) this.refreshSoon(); });
     return s;
   }

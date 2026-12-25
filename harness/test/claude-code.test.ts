@@ -39,6 +39,14 @@ test('account picks CLAUDE_CONFIG_DIR; usage and session id are emitted', async 
   assert.ok(ev.some(([k, e]) => k === 'output' && e.content.includes('got PRE\\n\\nhi')));
 });
 
+test('the postamble follows the first message, once', async () => {
+  const s = new ClaudeCodeDriver(accounts, fakeQuery([]) as any).start(sid, 'claude-code', '/tmp', JSON.stringify({ postamble: 'SHIPS' }));
+  const ev = collect(s);
+  s.send('hi');
+  await sleep(50);
+  assert.ok(ev.some(([k, e]) => k === 'output' && e.content.includes('got hi\\n\\nSHIPS')), JSON.stringify(ev));
+});
+
 test('a start that asks is told when the CLI has come up, and only then', async () => {
   // a query whose init answers (the CLI found its conversation), and one whose init never does
   const q = (init: Promise<unknown>) => () => Object.assign((async function* () { await new Promise(() => {}); })(), { initializationResult: () => init });

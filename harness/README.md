@@ -295,12 +295,15 @@ reins send SESSION TEXT                    TEXT "-" reads stdin
 reins wait SESSION [--until ended] [--timeout SECONDS]
 reins capture SESSION [-n N]               its last output blocks
 reins interrupt SESSION | reins stop SESSION
+reins ships [--release] [SESSION]          claim this project's test ships
 reins api                                  every op, as JSON
 ```
 
 SESSION is a session's key, a unique prefix of it, or `self` inside a reins session. `--json` prints the answer as JSON. The exit codes are 0 ok, 1 refused, 2 usage, 3 no such session, 4 harness unreachable and 5 a wait that timed out.
 
 A `new`, `send`, `interrupt` or `stop` goes through the controller as a `do` event (protocol 19), so the session is the controller's and shows in the app as ever. The machine's owner mints a new session's id, and takes the rest only for sessions this machine hosts. `wait` counts a session as working while a turn runs, while a goal is set and not paused, and for a minute after a `send` that has not begun. `capture` holds the last 500 blocks of what the session said, and keeps an ended session's for 30 minutes. The socket speaks one JSON request per line, `{"id","op","args"}`, and answers `{"id","ok","result"|"error"}`.
+
+A session on a project mapped to a fleet set starts without claiming it. Its first message carries a note naming the set. `reins ships` (inside the session, or with its key) claims the set for the session and resets it to a clean state, or exits 1 naming who holds it. A set the session already holds is left as it is. `reins ships --release` gives it back, and so does the end of the session.
 
 ## Task worktrees
 

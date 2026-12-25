@@ -1,6 +1,7 @@
 import test from 'node:test';
 import { EventEmitter } from 'node:events';
-import { writeFileSync, existsSync } from 'node:fs';
+import { createConnection } from 'node:net';
+import { writeFileSync, existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -249,27 +250,14 @@ test('a login for an unknown account reports logged out and stores nothing', asy
   await harness.stop(); await ship.close();
 });
 
-test('a project with a fleet set gets a claim, a note, and a release', async () => {
-  const s = stub();
-  const cfg = { ...loadConfig('/nonexistent'), fleet: { bin: s.bin, sets: { 'personal/reins': 'reins' } } };
-  process.env.FLEET_HOME = s.home;
-  const ship = new FakeShip();
-  await ship.listen();
-  const harness = new Harness(ship.sockPath, [new EchoDriver()], { reconnectMs: 50, cfg });
-  await harness.start();
-  await hello(ship);
-  ship.sendReq('r1', { action: 'start', sid, agentId: 'echo', cwd: '/tmp', opts: '{"project":"personal/reins"}' });
-  ship.sendReq('r2', { action: 'send', sid, text: 'yo' });
-  await has(ship, e => e.type === 'output' && e.content.includes('echo: yo'), 'the echo');
-  const outs = events(ship).filter(e => e.type === 'output').map(e => e.content);
-  const note = outs.findIndex(c => c.includes('fleet set reins:'));
-  const echo = outs.findIndex(c => c.includes('echo: yo'));
-  assert.ok(note >= 0 && echo > note);
-  ship.sendReq('r3', { action: 'kill', sid });
-  await waitFor(() => s.log().at(-1) === 'release reins', 5_000, 'the release');
-  delete process.env.FLEET_HOME;
-  await harness.stop(); await ship.close();
+const ctl = (path: string, args: object) => new Promise<any>((res, rej) => {
+  const c = createConnection(path);
+  let buf = '';
+  c.on('error', rej);
+  c.on('connect', () => c.write(`${JSON.stringify({ id: 1, op: 'ships', args: { session: sid.key, ...args } })}\n`));
+  c.on('data', d => { buf += d; if (buf.includes('\n')) { c.end(); res(JSON.parse(buf)); } });
 });
+const claim = (s: { home: string }) => { try { return readFileSync(join(s.home, 'claims', 'reins'), 'utf8').trim(); } catch { return null; } };
 
 async function fleetSetup(drivers: Driver[], o: Parameters<typeof stub>[0] = {}) {
   const s = stub(o);
@@ -277,10 +265,10 @@ async function fleetSetup(drivers: Driver[], o: Parameters<typeof stub>[0] = {})
   process.env.FLEET_HOME = s.home;
   const ship = new FakeShip();
   await ship.listen();
-  const harness = new Harness(ship.sockPath, drivers, { reconnectMs: 50, cfg, pier: '/piers/zod' });
+  const harness = new Harness(ship.sockPath, drivers, { reconnectMs: 50, cfg, pier: '/piers/zod', control: join(s.home, 'ctl.sock') });
   await harness.start();
   await hello(ship);
-  return { s, ship, harness, done: async () => { delete process.env.FLEET_HOME; await harness.stop(); await ship.close(); } };
+  return { s, ship, harness, ships: (args: object = {}) => ctl(join(s.home, 'ctl.sock'), args), done: async () => { delete process.env.FLEET_HOME; await harness.stop(); await ship.close(); } };
 }
 const fleetStart = { action: 'start', sid, agentId: 'echo', cwd: '/tmp', opts: '{"project":"personal/reins"}' };
 
@@ -299,35 +287,58 @@ function recorder(behave: (events: EventEmitter) => void = () => {}) {
   return { d, seen };
 }
 
-test('driver gets FLEET_WHO and the fleet note as preamble', async () => {
+test('a start on a project with a fleet set claims nothing and only tells the agent of it', async () => {
   const r = recorder();
   const f = await fleetSetup([r.d]);
   f.ship.sendReq('r1', fleetStart);
   await waitFor(() => r.seen.length > 0, 5_000, 'the start');
   assert.equal(r.seen[0].env.FLEET_WHO, 'reins-zod-9');
-  assert.match(r.seen[0].preamble, /fleet set reins:/);
+  assert.equal(r.seen[0].preamble, undefined);
+  assert.match(r.seen[0].postamble, /fleet set reins \(~fus, ~dux\), not claimed.*`reins ships`/);
+  assert.deepEqual(f.s.log(), []);
   await f.done();
 });
 
-test('a busy set still starts the session with the busy note and no release', async () => {
+test('reins ships claims once, keeps what it holds, gives it back, and the end releases it', async () => {
+  const f = await fleetSetup([new EchoDriver()], { claimDelay: 0.2 });
+  f.ship.sendReq('r1', fleetStart);
+  await has(f.ship, e => e.type === 'status' && e.status === 'running');
+  const both = await Promise.all([f.ships(), f.ships()]);   // the second joins the first
+  for (const b of both) assert.match(b.result, /fleet set reins: ~fus http:\/\/localhost:8131/);
+  assert.match((await f.ships()).result, /fleet set reins:/);
+  assert.equal(f.s.log().filter(l => / reset /.test(l)).length, 1);   // never reset under its work
+  assert.equal(claim(f.s), 'reins-zod-9');
+  assert.match((await f.ships({ release: true })).result, /released/);
+  assert.equal(claim(f.s), null);
+  await f.ships();
+  f.ship.sendReq('r3', { action: 'kill', sid });
+  await waitFor(() => claim(f.s) === null, 5_000, 'the release');
+  await f.done();
+});
+
+test('a busy set says who has it only when asked for, and is left alone', async () => {
   const r = recorder();
   const f = await fleetSetup([r.d], { busy: true });
   f.ship.sendReq('r1', fleetStart);
-  await waitFor(() => r.seen.length > 0 && events(f.ship).some(e => e.type === 'output'), 5_000, 'the start');
-  const outs = events(f.ship).filter(e => e.type === 'output').map(e => e.content);
-  assert.match(outs[0], /busy/);
-  assert.deepEqual(r.seen[0].env, {});
-  assert.ok(!f.s.log().some(l => l.startsWith('release')));
+  await waitFor(() => r.seen.length > 0, 5_000, 'the start');
+  assert.ok(!JSON.stringify([r.seen, events(f.ship)]).includes('busy'));
+  assert.match((await f.ships()).error, /busy: claimed by orrery-3/);
+  f.ship.sendReq('r2', { action: 'kill', sid });
+  await sleep(100);
+  assert.equal(claim(f.s), 'orrery-3');
   await f.done();
 });
 
-test('kill while prepare runs releases the claim afterwards, never starting the agent', async () => {
-  const r = recorder();
-  const f = await fleetSetup([r.d], { claimDelay: 0.3 });
+test('an end while the claim runs releases it afterwards', async () => {
+  const f = await fleetSetup([new EchoDriver()], { claimDelay: 0.3 });
   f.ship.sendReq('r1', fleetStart);
-  f.ship.sendReq('r2', { action: 'kill', sid });   // after the start, while its claim is prepared
+  await has(f.ship, e => e.type === 'status' && e.status === 'running');
+  const asked = f.ships();
+  await waitFor(() => f.s.log().some(l => / claim /.test(l)), 5_000, 'the claim');
+  f.ship.sendReq('r2', { action: 'kill', sid });
+  assert.match((await asked).error, /ended meanwhile/);
   await waitFor(() => f.s.log().at(-1) === 'release reins', 5_000, 'the release');
-  assert.equal(r.seen.length, 0);
+  assert.equal(claim(f.s), null);
   await f.done();
 });
 
@@ -345,26 +356,6 @@ test('start releases our own stale claims, not another harness\'s', async () => 
   assert.ok(existsSync(join(s.home, 'claims', 'mud')));
   delete process.env.FLEET_HOME;
   await harness.stop(); await ship.close();
-});
-
-test('a driver whose start throws fails the session and releases the claim', async () => {
-  const d: Driver = { type: 'echo', discover: async () => [{ id: 'echo', type: 'echo', name: 'X', meta: '{}' }],
-    start: () => { throw new Error('kaboom'); } };
-  const f = await fleetSetup([d]);
-  f.ship.sendReq('r1', fleetStart);
-  await has(f.ship, e => e.type === 'status' && e.status === 'failed');
-  await waitFor(() => f.s.log().at(-1) === 'release reins', 5_000, 'the release');
-  await f.done();
-});
-
-test('two terminal statuses release once', async () => {
-  const r = recorder(ev => { ev.emit('status', { status: 'done', detail: '' }); ev.emit('status', { status: 'killed', detail: '' }); });
-  const f = await fleetSetup([r.d]);
-  f.ship.sendReq('r1', fleetStart);
-  await waitFor(() => f.s.log().some(l => l.startsWith('release')), 5_000, 'the release');
-  await sleep(200);   // no second one follows
-  assert.equal(f.s.log().filter(l => l.startsWith('release')).length, 1);
-  await f.done();
 });
 
 test('non-object opts JSON is treated as empty', async () => {
