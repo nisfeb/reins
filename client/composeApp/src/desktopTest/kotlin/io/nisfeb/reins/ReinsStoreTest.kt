@@ -209,6 +209,23 @@ class ReinsStoreTest {
     }
 
     @Test
+    fun aFirstMessageWhoseStartWasRefusedSaysItWasNotSent() = runTest {
+        val feed = object : FakeFeed() {
+            override suspend fun do_(host: String, command: JsonObject) {
+                super.do_(host, command)
+                throw io.nisfeb.reins.reins.PokeRefused("no such agent")
+            }
+        }
+        val store = newStore(feed)
+        val sid = store.startSession("~bus", "a1", "/tmp", first = "Fix the flaky test")
+        advanceUntilIdle()
+        assertEquals(listOf("start-session"), feed.pokes.map { it["action"]!!.jsonPrimitive.content })
+        assertEquals(listOf("Fix the flaky test" to SendState.Failed), store.turnSends.value[sid]?.map { it.text to it.state })
+        assertTrue(store.sessions.value[sid]!!.error != null)
+        store.dispose()
+    }
+
+    @Test
     fun refreshSessionsLoadsTheShipList() = runTest {
         val feed = object : FakeFeed() {
             override suspend fun sessions(): List<SessionSummary> =

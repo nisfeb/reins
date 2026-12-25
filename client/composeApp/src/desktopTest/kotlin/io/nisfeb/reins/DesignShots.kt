@@ -347,8 +347,8 @@ class DesignShots {
         assumeTrue(out != null)
         fun rank(ship: String, vararg why: String) = MachineRank(ship, "/w/reins", "master", false, 0, 0, why.toList())
         val d = Dispatch(
-            listOf("personal/reins" to 30L, "personal/lattice" to 20L, "work/atlas" to 10L, "work/inkwell" to 5L)
-                .map { (n, at) -> ProjectChoice(n, listOf(rank("~zod", "clean"), rank("~nec", "busy")), at) },
+            listOf("personal/reins" to 600L, "personal/lattice" to 7_200L, "work/atlas" to 90_000L, "work/inkwell" to 0L)
+                .map { (n, ago) -> ProjectChoice(n, listOf(rank("~zod", "clean"), rank("~nec", "busy")), if (ago == 0L) 0L else System.currentTimeMillis() / 1000 - ago) },
             listOf(AccountRank("main", 40, false, listOf("40% used")), AccountRank("work", 70, false, listOf("70% used"))), emptyList(),
         )
         val form: @Composable () -> Unit = { NewSessionScreen(d, {}, { _, _, _, _, _ -> }, {}, onNewProject = {}, shellMachines = setOf("~zod")) }
