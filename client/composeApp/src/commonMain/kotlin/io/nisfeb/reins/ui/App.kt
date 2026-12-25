@@ -1773,6 +1773,7 @@ private fun SessionPane(
             { rollover(s.sid, info.host, info.cwd, info.account, info.project, st?.model ?: info.model, st?.mode ?: info.mode, isGeneral) }
         } else null,
         longSession = io.nisfeb.reins.reins.isLongSession(summary?.events),
+        canShip = "ship" in hostFeatures,
         // one background task stopped: a turn the harness takes itself, sent at once
         onStopTask = if ("stop-task" in hostFeatures) {
             { id -> store.sendTurn(s.sid, s.host, io.nisfeb.reins.reins.stopTaskText(id), now = true) }

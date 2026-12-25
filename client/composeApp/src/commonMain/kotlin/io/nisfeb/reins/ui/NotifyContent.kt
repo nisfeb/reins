@@ -98,7 +98,9 @@ private fun oneLine(s: String) = s.trim().lines().joinToString(" ⏎ ") { it.tri
 fun noticeContent(n: Notice, title: String, lastLine: String?, host: String?, ship: String): NoticeContent {
     val (t, text) = noticeText(n, title)
     val perm = n as? Notice.Permission
-    val body = perm?.let { permissionSummary(it.tool, it.input) } ?: text
+    val body = perm?.let { permissionSummary(it.tool, it.input) }
+        // a turn that ends on a question is waiting, not finished
+        ?: if (n is Notice.TurnDone && n.detail == "turn done" && lastLine?.endsWith("?") == true) "Waiting for your answer" else text
     val ask = perm
         ?.takeIf { it.tool != "AskUserQuestion" && it.reqId.isNotBlank() && host != null }
         ?.takeIf { permissionShownWhole(it.tool, it.input) }

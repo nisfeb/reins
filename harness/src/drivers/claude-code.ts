@@ -28,12 +28,16 @@ import { isMailTool, MAIL_SERVER, mailTools, type AuditEntry } from '../mail/too
 type QueryFn = typeof query;
 
 // start opts and control turns this harness understands (see the meta)
-export const CLAUDE_FEATURES = ['rollover', 'stop-task', 'rewind', 'host-jobs', 'task-worktrees', 'labels', 'general', 'inference', 'move'];
+export const CLAUDE_FEATURES = ['rollover', 'stop-task', 'rewind', 'host-jobs', 'task-worktrees', 'labels', 'general', 'inference', 'move', 'ship'];
 // what a general (no-project) session is told on top of the user's full
 // Claude Code prompt: it keeps CLAUDE.md, plugins, skills and MCP servers
 // (memory among them), and only learns it has no codebase to work in
 export const GENERAL_PROMPT_NOTE =
   'This session is not tied to any project or codebase. Its working directory is a scratch directory. Help with whatever is asked, using your memory, tools and general knowledge.';
+// how a session raises its hand (stripNeedsAttention): its owner is
+// notified, whichever session they have open
+export const ATTENTION_NOTE =
+  'When you end a turn and cannot go on without the user (a question, an approval, a blocker), make the last line `[needs-attention: what you need, in under 12 words]`. It is sent to them as a notification and not shown in the text. Leave it out when nothing is needed.';
 // tools a reviewer never gets: anything that writes, or starts an agent
 export const REVIEW_DENIED_TOOLS = ['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Task', 'Agent', 'Bash', 'BashOutput', 'KillShell', 'WebFetch', 'WebSearch'];
 // pure text inference: no tools, no filesystem, no MCP, no user settings
@@ -293,12 +297,12 @@ class ClaudeCodeSession implements DriverSession {
             // the user's Claude Code prompt, CLAUDE.md, plugins and MCP, as a
             // project session has, told it has no project. No checkpoints:
             // there are no project files to rewind.
-            systemPrompt: { type: 'preset', preset: 'claude_code', append: GENERAL_PROMPT_NOTE },
+            systemPrompt: { type: 'preset', preset: 'claude_code', append: `${GENERAL_PROMPT_NOTE}\n\n${ATTENTION_NOTE}` },
             settingSources: ['user', 'project', 'local'],
             ...(mail ? { mcpServers: mailServers } : {}),
           } : {
             // the user's Claude Code prompt, CLAUDE.md, plugins and MCP, like the CLI
-            systemPrompt: { type: 'preset', preset: 'claude_code', ...(host ? { append: hostNote(host, dir) } : {}) },
+            systemPrompt: { type: 'preset', preset: 'claude_code', append: host ? `${hostNote(host, dir)}\n\n${ATTENTION_NOTE}` : ATTENTION_NOTE },
             // its commands run there through these tools, and the toolchain
             // is kept from running here on its files
             ...(host ? {

@@ -53,6 +53,8 @@ class NotifyActionsTest {
         assertNull(noticeContent(Notice.Permission(sid, "Bash", "perm-3", """{"command":"ls"}"""), "t", null, null, "~zod").ask)
         // other notices carry the last line too, and no actions
         val done = noticeContent(Notice.TurnDone(sid, "turn done"), "t", "all green", "~bus", "~zod")
+        assertEquals("Waiting for your answer",
+            noticeContent(Notice.TurnDone(sid, "turn done"), "t", "Merge it?", "~bus", "~zod").body)
         assertEquals("Turn done", done.body)
         assertEquals("all green", done.detail)
         assertNull(done.ask)

@@ -54,3 +54,32 @@ fun GoalDialog(onSet: (String) -> Unit, onDismiss: () -> Unit) {
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
+
+/**
+ * One approval for the rest of the way: pull request, review, CI, merge,
+ * release and rollout, as a goal the harness words. [onShip] gets the
+ * "/ship" turn to send.
+ */
+@Composable
+fun ShipDialog(onShip: (String) -> Unit, onDismiss: () -> Unit) {
+    var notes by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("shipDialog"),
+        title = { Text("Ship this work?") },
+        text = {
+            Column(Modifier.fillMaxWidth()) {
+                Text("Approves all of it at once: the pull request, a last review, CI, the merge, and the release and " +
+                    "rollout if this project has them. It stops and asks if a check fails, or before a force-push or " +
+                    "a write to a production server or its data.")
+                OutlinedTextField(notes, { notes = it }, Modifier.fillMaxWidth().padding(top = 12.dp).testTag("shipNotes"),
+                    label = { Text("Notes, such as \"no release yet\"") })
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onShip("/ship ${notes.trim()}".trim()); onDismiss() },
+                modifier = Modifier.testTag("shipGo")) { Text("Ship it") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}

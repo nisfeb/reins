@@ -90,6 +90,7 @@ interface Live {
   sid: Sid; session: DriverSession; turns?: Turns; cwd?: string; gitStart?: string;
   worktreesAtStart?: Set<string>; ending?: boolean; up?: boolean;
   sent?: boolean;   // a message has been sent to it
+  raised?: boolean;   // the harness raised its hand (raise)
   general?: boolean;   // not tied to a project: no git/fleet/worktrees
   agent?: string;   // its driver's type
   fleet?: { set: string; who: string };   // the ship set its project has, and the name it claims it by
@@ -242,6 +243,7 @@ export class Harness {
         this.checkWaits(key);
       },
       keep: (key, g) => this.kept.update(key, k => { if (g) k.opts.goal = g; else delete k.opts.goal; }),
+      raise: (key, why) => this.raise(key, why),
     });
     this.quietMs = opts.turnQuietMs ?? TURN_QUIET_MS;
     this.rolloverMs = opts.rolloverMs ?? ROLLOVER_MS;
@@ -802,6 +804,7 @@ export class Harness {
           if (review) return this.reviewCommand(key, live, review);
           // "/goal ...": keep working until a judge says it is done
           const goal = req.images.length ? null : goalCommand(req.text);
+          if (goal && live.raised) this.raise(key, '');
           if (goal) {
             if (!live.session.ask && !this.judge) return this.client.sendEvent({ type: 'output', sid: req.sid, content: JSON.stringify({ note: '/goal: no judge model: this session has none and the harness has no Claude account' }) });
             return this.goals.command(key, goal);
@@ -1230,6 +1233,14 @@ export class Harness {
     this.client.sendEvent({ type: 'status', sid: live.sid, status: 'running', detail: 'git', git: gs });
   }
 
+  // The session's needs-attention reason, which notifies its owner ('' clears it)
+  private raise(key: string, why: string): void {
+    const live = this.sessions.get(key);
+    if (!live) return;
+    live.raised = !!why;
+    this.client.sendEvent({ type: 'status', sid: live.sid, status: 'running', detail: 'needs-attention', attention: why.slice(0, 200) });
+  }
+
   // A turn to a session, as from the ship: counted, kept in flight, and
   // opened as a turn for a driver that does not report its own. False when
   // the session cannot take it.
@@ -1243,6 +1254,7 @@ export class Harness {
       return true;
     }
     live.sent = true;
+    if (live.raised) this.raise(key, '');
     this.kept.update(key, k => { k.inFlight = true; });
     this.settleCarried(key);
     const opened = inject ? live.session.send(text, images, { inject: true }) : live.session.send(text, images);

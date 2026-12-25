@@ -43,6 +43,7 @@ test('the judge answer is its last verdict line', () => {
 });
 
 function rig(answers: Array<string | Error>) {
+  const raised: string[] = [];
   const notes: string[] = [], sent: string[] = [], asked: string[] = [];
   let kept: GoalState | null = null;
   let canSend = true;
@@ -56,10 +57,11 @@ function rig(answers: Array<string | Error>) {
     send: (_k, text) => { if (canSend) sent.push(text); return canSend; },
     note: (_k, text) => notes.push(text),
     keep: (_k, g) => { kept = g; },
+    raise: (_k, why) => raised.push(why),
   };
   const goals = new Goals(deps);
   const out = (text: string) => goals.output('k', JSON.stringify({ text }));
-  return { goals, notes, sent, asked, out, kept: () => kept, block: () => { canSend = false; } };
+  return { goals, notes, sent, asked, raised, out, kept: () => kept, block: () => { canSend = false; } };
 }
 
 test('a goal runs until the judge says done, telling the log each step', async () => {
@@ -162,4 +164,26 @@ test('the harness runs /goal on a session with a judge', async () => {
     await until(() => outs('0v1').some(c => c.includes('goal done after 1 turn: echoed')), 3000);
     assert.ok(outs('0v1').some(c => c.includes('[reins goal] say hi')), outs('0v1').join('\n'));
   } finally { await harness.stop(); await ship.close(); }
+});
+
+test('/ship is a goal that takes the work to its release, with notes', () => {
+  const c = goalCommand('/ship') as any;
+  assert.match(c.start.goal, /pull request[\s\S]*CI[\s\S]*Merge[\s\S]*release/);
+  assert.match(c.start.goal, /does not cover a force-push/);
+  assert.match((goalCommand('/ship no release yet') as any).start.goal, /My notes: no release yet$/);
+  assert.ok('error' in goalCommand('/ship ' + 'x'.repeat(GOAL_MAX))!);
+  assert.equal(goalCommand('/shipping'), null);
+});
+
+test('a goal raises its hand when it needs the owner, not when it is done', async () => {
+  const r = rig(['BLOCKED: which account?']);
+  r.goals.command('k', goalCommand('/goal x')!);
+  r.out('hm'); r.goals.turnEnded('k');
+  await until(() => r.raised.length === 1);
+  assert.deepEqual(r.raised, ['which account?']);
+  const d = rig(['DONE: yes']);
+  d.goals.command('k', goalCommand('/goal x')!);
+  d.out('ok'); d.goals.turnEnded('k');
+  await until(() => d.notes.some(n => n.startsWith('goal done')));
+  assert.deepEqual(d.raised, []);
 });
