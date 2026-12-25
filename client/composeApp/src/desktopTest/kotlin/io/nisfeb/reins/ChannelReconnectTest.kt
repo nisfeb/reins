@@ -96,7 +96,9 @@ class ChannelReconnectTest {
                     return MockResponse().setResponseCode(204)
                 }
                 if (id !in created) { early404s.incrementAndGet(); return MockResponse().setResponseCode(404) }
-                stream(i)?.let { return MockResponse().setHeader("Content-Type", "text/event-stream").setBody(it) }
+                // throttled too: a kick's stream stays open after it, and does not race its own end
+                stream(i)?.let { return MockResponse().setHeader("Content-Type", "text/event-stream").setBody(it)
+                    .throttleBody(64, 100, TimeUnit.MILLISECONDS) }
                 val body = (if (acks(i)) (1..10).joinToString("") { n ->
                     "data: {\"id\":$n,\"response\":\"poke\",\"ok\":\"ok\"}\n\n"
                 } else "") + heartbeats
