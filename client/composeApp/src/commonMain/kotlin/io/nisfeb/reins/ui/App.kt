@@ -1522,7 +1522,7 @@ private fun LoggedIn(
     androidx.compose.runtime.CompositionLocalProvider(LocalRootPage provides root) {
     androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
     // under a form the page is out of reach, for a screen reader too
-    androidx.compose.foundation.layout.Box(if (screen.isSheet()) Modifier.clearAndSetSemantics {} else Modifier) {
+    androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().then(if (screen.isSheet()) Modifier.clearAndSetSemantics {} else Modifier)) {
     if (isDesktopWorkspace) {
         // the page the sidebar opened, or with nothing open the sessions page
         val shown = if (behind == Screen.Workspace && workspace.tabs.isEmpty()) Screen.Overview else behind
