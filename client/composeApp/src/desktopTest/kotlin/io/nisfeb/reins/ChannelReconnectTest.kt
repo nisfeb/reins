@@ -279,7 +279,7 @@ class ChannelReconnectTest {
         api.openTasks()
         assertEquals(2, channels.size, "a fresh channel; channels=$channels")
         assertTrue(puts.any { (i, b) -> i == 1 && "\"action\":\"subscribe\"" in b })
-        assertTrue(deleted(0))
+        withTimeout(5_000) { while (!deleted(0)) delay(20) } // the delete goes in the background
     }
 
     @Test
