@@ -2383,6 +2383,12 @@
   ::  background updates and host reboots do not mark read sessions unread
   =/  lab  ?.(helper (label-of e) ~)
   =?  title.m  ?&(?=(^ lab) !(~(has in titled) s))  u.lab
+  ::  a scheduled run that went on with another account is that account's
+  =/  acc=(unit @t)
+    ?.  ?=(%output -.e)  ~
+    ?.  (starts-with:lib '{"account":' content.e)  ~
+    (turn-account:lib content.e)
+  =?  account.m  ?=(^ acc)  u.acc
   ?:  (quiet-event:lib e)  (~(put by meta) s m)
   (~(put by meta) s m(active now.bowl))
 ::  +spend-into: an %output carrying {sessionSpend} sets the session's

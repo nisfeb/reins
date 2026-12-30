@@ -16,6 +16,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.Timeout
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
@@ -55,6 +56,26 @@ class ToolPromptTest {
         val p = toolPrompt("Write", """{"file_path":"/home/u/proj/n.txt","content":"one\ntwo\nthree\n"}""", cwd)
         assertEquals("Write n.txt (3 lines)", p.title)
         assertEquals("one\ntwo\nthree\n", p.preview)
+        assertNull(p.diff); assertNull(p.note)
+    }
+
+    @Test
+    fun writeOverAFileShowsTheChangeOrSaysItCannot() {
+        fun write(extra: String) = toolPrompt("Write", """{"file_path":"/home/u/proj/n.txt","content":"one\n"$extra}""", cwd)
+        val p = write(""","__reins_diff":"@@ -1,1 +1,1 @@\n-old\n+one","__reins_replaces":"diff"""")
+        assertEquals("@@ -1,1 +1,1 @@\n-old\n+one", p.diff)
+        assertEquals("Replaces the file already there.", p.note)
+        assertEquals("one\n", p.preview)
+        assertEquals(false, p.diffTruncated)
+        assertEquals(true, write(""","__reins_diff":"+one","__reins_diffTruncated":true,"__reins_replaces":"diff"""").diffTruncated)
+        assertEquals("Replaces the file already there. No line changes.", write(""","__reins_diff":"","__reins_replaces":"diff"""").note)
+        // its text could not be read: the all-added diff would read as a new file
+        val u = write(""","__reins_diff":"+one","__reins_replaces":"unread"""")
+        assertNull(u.diff)
+        assertEquals("Replaces the file already there. Its current content could not be shown.", u.note)
+        // a new file, whose diff an older or newer harness sends alike
+        val n = write(""","__reins_diff":"+one"""")
+        assertNull(n.diff); assertNull(n.note)
     }
 
     @Test

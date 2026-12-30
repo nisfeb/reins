@@ -328,6 +328,8 @@ fun SessionScreen(
     onRewind: ((String) -> Unit)? = null,
     /** Carry this session on in a fresh one (its summary goes along); null hides it. */
     onRollover: (() -> Unit)? = null,
+    /** Opens the schedule form filled in from this session; null hides the action. */
+    onSchedule: (() -> Unit)? = null,
     /** The session is long enough that a fresh one is worth suggesting. */
     longSession: Boolean = false,
     onResume: (() -> Unit)? = null,
@@ -476,6 +478,8 @@ fun SessionScreen(
             // results fold into their call; usage sums into the status line
             if ((c as? OutputContent.ToolResult)?.id in called || c is OutputContent.Usage || c is OutputContent.Commands ||
                 c is OutputContent.Spend || c is OutputContent.Label || io.nisfeb.reins.reins.isSignalStatus(e)) return@forEach
+            // the account a run went on with: the note before it says so
+            if (c is OutputContent.Raw && c.json.startsWith("{\"account\":")) return@forEach
             // a subagent shows once, as its finished line; running ones sit in the strip
             if (c is OutputContent.Subagent && seq !in finishedAgents) return@forEach
             // a review shows each round once, at its latest block
@@ -811,6 +815,7 @@ fun SessionScreen(
             if (onRename != null) add("Rename…", PencilGlyph) { renaming = true }
             // a long session carries on in a fresh one: this one writes a summary and closes
             onRollover?.let { add("Continue in a fresh session", RefreshGlyph, it) }
+            onSchedule?.let { add("Repeat on a schedule…", ScheduleGlyph, it) }
             // where both ends can, a move (its work goes too); else the transcript-only handoff
             if (onMove != null) add("Move to another machine…", MachinesGlyph, onMove)
             else onHandoff?.let { add("Hand off to another agent…", ForwardGlyph, it) }
@@ -1075,7 +1080,8 @@ fun SessionScreen(
                 Triple(seq, text, out)
             }
             val sentAt = (turnText ?: pending.firstOrNull()?.text)?.let { text -> sendFor(text, turnSends)?.startedAt }
-            val times = workingTimes(turnSeq?.let(knownAt), sentAt, outputSeq?.let(knownAt), activeAt, opened)
+            fun loggedAt(seq: Long) = state.stamps[seq] ?: knownAt(seq)
+            val times = workingTimes(turnSeq?.let(::loggedAt), sentAt, outputSeq?.let(::loggedAt), activeAt, opened)
             val label = remember(state.log.size) { activityLabel(state.log) }
 
             // one notice at a time, the most serious first
@@ -2145,7 +2151,7 @@ private fun PromptBody(prompt: ToolPrompt) {
         prompt.code?.let { MonoBox(it) }
         prompt.note?.let { Text(it, color = TermDim, style = MaterialTheme.typography.bodySmall) }
         prompt.lines.forEach { Text(it, color = TermFg, style = MaterialTheme.typography.bodySmall.mono()) }
-        prompt.diff?.takeIf { it.isNotEmpty() }?.let { DiffView(it, false) }
+        prompt.diff?.takeIf { it.isNotEmpty() }?.let { DiffView(it, prompt.diffTruncated) }
         prompt.preview?.takeIf { it.isNotEmpty() }?.let { p ->
             var open by remember(p) { mutableStateOf(false) }
             Text(if (open) "Hide content" else "Show content", color = TermAccent, style = MaterialTheme.typography.bodySmall,

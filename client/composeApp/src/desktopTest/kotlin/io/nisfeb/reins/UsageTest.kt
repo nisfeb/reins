@@ -44,9 +44,9 @@ class UsageTest {
         val log = listOf(
             0L to SessionEvent.Output(OutputContent.Usage(1000, 200, 5000, 0.25)),
             1L to SessionEvent.Output(OutputContent.Text("hi")),
-            2L to SessionEvent.Output(OutputContent.Usage(10, 20, 0, 0.06)),
+            2L to SessionEvent.Output(OutputContent.Usage(10, 20, 0, 0.06, cacheWrite = 700)),
         )
-        assertEquals(UsageTotals(6230, 0.31), sessionUsage(log))
+        assertEquals(UsageTotals(6930, 0.31), sessionUsage(log))
         assertNull(sessionUsage(listOf(0L to SessionEvent.Output(OutputContent.Text("x")))))
     }
 

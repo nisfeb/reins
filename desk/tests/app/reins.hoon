@@ -2049,6 +2049,28 @@
     (ex-equal !>('the build') !>(title:(~(got by meta:(saved sav)) s-sid)))
   ::  and nothing was spat to the harness for it
   (ex-equal !>(`(unit @ud)`~) !>((spit-idx caz)))
+::  a run that goes on with another account is that account's from then on
+++  test-an-account-switch-is-the-sessions-account
+  =/  out
+    |=  t=@t
+    (do-arvo /lick [%lick %soak /'reins.sock' %reins (output-env s-sid t)])
+  =/  account-of
+    |=  sav=vase
+    account:(~(got by meta:(saved sav)) s-sid)
+  %-  eval-mare
+  =/  m  (mare ,~)
+  ;<  *         bind:m  (do-init %reins reins-agent)
+  ;<  *         bind:m  (do-load reins-agent `!>((state-with %up)))
+  ;<  *         bind:m
+    (do-poke %reins-do !>(`do:sur`[~zod %start-session s-sid ~.echo '/tmp' opts-a]))
+  ;<  *         bind:m  (out '{"account":"second"}')
+  ;<  sav=vase  bind:m  get-save
+  ;<  ~         bind:m  (ex-equal !>('second') !>((account-of sav)))
+  ::  one that names none changes nothing
+  ;<  *         bind:m  (out '{"account":""}')
+  ;<  *         bind:m  (out '{"text":"on account of {\\"account\\":1}"}')
+  ;<  sav=vase  bind:m  get-save
+  (ex-equal !>('second') !>((account-of sav)))
 ::  the harness's label replaces the first-turn title and follows the
 ::  session as it changes, but never a name given by hand; renaming to
 ::  nothing lets the labels back

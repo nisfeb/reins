@@ -14,12 +14,15 @@ import io.nisfeb.reins.reins.AccountRank
 import io.nisfeb.reins.reins.Cadence
 import io.nisfeb.reins.reins.Dispatch
 import io.nisfeb.reins.reins.MachineRank
+import io.nisfeb.reins.reins.OutputContent
 import io.nisfeb.reins.reins.ProjectChoice
 import io.nisfeb.reins.reins.RunOutcome
 import io.nisfeb.reins.reins.ScheduleDraft
 import io.nisfeb.reins.reins.ScheduleLast
 import io.nisfeb.reins.reins.ScheduleRun
+import io.nisfeb.reins.reins.SessionEvent
 import io.nisfeb.reins.reins.Sid
+import io.nisfeb.reins.reins.StartInfo
 import io.nisfeb.reins.reins.cadenceJson
 import io.nisfeb.reins.reins.cadenceLabel
 import io.nisfeb.reins.reins.cadenceOk
@@ -123,6 +126,42 @@ class SchedulesTest {
         val d = draftOf(parseSchedules(Json.parseToJsonElement(wire)).single())
         assertEquals(ScheduleDraft("0v7", "feeds", "p", "~nec", "/w/p", "claude2", "opus", "plan",
             Cadence.Weekly(1, 9, 30), "check the feeds", -240), d)
+    }
+
+    @Test
+    fun theOtherAccountsGoWithTheRunInOrderAndComeBack() {
+        val d = ScheduleDraft(project = "p", host = "~nec", cwd = "/w/p", account = "claude1", prompt = "go", fallbacks = listOf("claude3", "claude2"))
+        assertEquals("""["claude3","claude2"]""", (Json.parseToJsonElement(d.opts()) as JsonObject)["fallbackAccounts"].toString())
+        val s = parseSchedules(Json.parseToJsonElement(wire)).single()
+        assertEquals(d.fallbacks, draftOf(s.copy(target = s.target.copy(opts = d.opts()))).fallbacks)
+    }
+
+    @Test
+    fun aSessionFillsInTheForm() {
+        val info = StartInfo("~nec", "/w/p", "claude1", "p", mode = "plan", model = "opus")
+        fun user(t: String) = SessionEvent.Output(OutputContent.User(t))
+        val log = listOf(0L to SessionEvent.Status("running", ""), 1L to user("check the feeds"), 2L to user("and more"))
+        val d = draftOf(info, "Feeds", null, "auto", log)
+        assertEquals(ScheduleDraft(name = "Feeds", project = "p", host = "~nec", cwd = "/w/p", account = "claude1",
+            model = "opus", mode = "auto", prompt = "check the feeds", offsetMinutes = d.offsetMinutes), d)
+        assertNull(d.problem)
+        // a trimmed log starts later, or has a hole after what was kept: its first turn is not the session's
+        assertEquals("", draftOf(info, "Feeds", null, null, log.drop(1)).prompt)
+        assertEquals("", draftOf(info, "Feeds", null, null, listOf(log[0], 900L to user("later"))).prompt)
+    }
+
+    @Test
+    fun theFormOpensFilledInAndPicksOtherAccounts() = runDesktopComposeUiTest(width = 900, height = 1400) {
+        val saved = mutableListOf<ScheduleDraft>()
+        val three = dispatch.copy(accounts = listOf("claude1", "claude2", "claude3").map { AccountRank(it, 0, false, emptyList()) })
+        val start = ScheduleDraft(name = "Feeds", project = "personal/feeds", host = "~nec", cwd = "/n/feeds", account = "claude1", prompt = "go")
+        setContent { SchedulesScreen(emptyList(), three, { saved += it }, { _, _ -> }, {}, {}, {}, now = 0, initial = start) }
+        onNodeWithText("claude3").performClick()
+        onNodeWithText("claude2").performClick()
+        onNodeWithText("2. claude2").assertExists()
+        onNodeWithText("Save").performClick()
+        assertEquals(listOf(start.copy(fallbacks = listOf("claude3", "claude2"))), saved.toList())
+        onNodeWithText("Save").assertDoesNotExist()
     }
 
     private val dispatch = Dispatch(

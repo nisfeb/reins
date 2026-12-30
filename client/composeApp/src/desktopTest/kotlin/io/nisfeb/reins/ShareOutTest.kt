@@ -143,4 +143,13 @@ _resumed after a restart_
         onNodeWithText("Save as file").assertExists()
         onNodeWithText("Share session").assertExists()
     }
+
+    @Test
+    fun theSheetOffersToRepeatTheSessionWhereItCan() = runComposeUiTest {
+        var asked = 0
+        setContent { SessionScreen("demo", SessionUiState(status = "running"), {}, { _, _ -> }, {}, {}, details = details, onSchedule = { asked++ }) }
+        onNodeWithContentDescription("Session details").performClick()
+        onNodeWithText("Repeat on a schedule…").performClick()
+        assertEquals(1, asked)
+    }
 }

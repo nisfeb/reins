@@ -97,8 +97,10 @@ fun SchedulesScreen(
     hookBase: String? = null,
     /** A new webhook token for a schedule (protocol 20). */
     onRotateHook: (Schedule) -> Unit = {},
+    /** A new schedule the form opens with (a session's, to repeat it). */
+    initial: ScheduleDraft? = null,
 ) {
-    var editing by remember { mutableStateOf<ScheduleDraft?>(null) }
+    var editing by remember { mutableStateOf(initial) }
     var removing by remember { mutableStateOf<Schedule?>(null) }
     // the one row showing its prompt and its runs
     var opened by rememberSaveable { mutableStateOf<String?>(null) }
@@ -133,7 +135,7 @@ fun SchedulesScreen(
         }
     }
 
-    editing?.let { d ->
+    editing?.takeIf { schedules != null }?.let { d ->
         ScheduleForm(d, dispatch, connections, onCancel = { editing = null }, onSave = { onSave(it); editing = null })
     }
     removing?.let { s ->
@@ -199,7 +201,8 @@ private fun ScheduleRow(
         Heading("What it asks")
         Text(s.target.prompt, maxLines = 12, overflow = TextOverflow.Ellipsis)
         val opts = draftOf(s)
-        Text(listOfNotNull(opts.project.ifBlank { null }, opts.account?.let { LocalAccountLabel.current(s.target.host, it) }, modelLabel(opts.model)).joinToString(", "),
+        Text(listOfNotNull(opts.project.ifBlank { null }, opts.account?.let { LocalAccountLabel.current(s.target.host, it) }, modelLabel(opts.model)).joinToString(", ") +
+            if (opts.fallbacks.isEmpty()) "" else ". At its limit: " + opts.fallbacks.map { LocalAccountLabel.current(s.target.host, it) }.joinToString(", then "),
             style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
         if (hook) {
             Heading("Web address")
@@ -341,8 +344,21 @@ private fun ScheduleForm(start: ScheduleDraft, dispatch: Dispatch?, connections:
                 }
                 if (d.project.isNotBlank()) ConnectionsNote(connections, d.project, d.host)
                 val accounts = dispatch?.accounts.orEmpty().map { it.account }
-                if (accounts.isNotEmpty()) Choice("Account", d.account?.let { a -> d.host.ifBlank { null }?.let { labelOf(it, a) } ?: a } ?: "Default",
-                    accounts, show = { a -> d.host.ifBlank { null }?.let { labelOf(it, a) } ?: a }) { d = d.copy(account = it) }
+                val nameOf = { a: String -> d.host.ifBlank { null }?.let { labelOf(it, a) } ?: a }
+                if (accounts.isNotEmpty()) Choice("Account", d.account?.let(nameOf) ?: "Default",
+                    accounts, show = nameOf) { d = d.copy(account = it, fallbacks = d.fallbacks - it) }
+                // one saved before and gone from the ranking since can still be taken off
+                val others = (accounts + d.fallbacks).distinct() - setOfNotNull(d.account)
+                if (others.isNotEmpty()) {
+                    FieldHeader("When that account is at its limit, use")
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        others.forEach { a ->
+                            val at = d.fallbacks.indexOf(a)
+                            ChoiceChip(selected = at >= 0, onClick = { d = d.copy(fallbacks = if (at >= 0) d.fallbacks - a else d.fallbacks + a) },
+                                label = { Text(if (at >= 0 && d.fallbacks.size > 1) "${at + 1}. ${nameOf(a)}" else nameOf(a)) })
+                        }
+                    }
+                }
                 Choice("Model", modelLabel(d.model), MODELS.map { it.first }, show = ::modelLabel) { d = d.copy(model = it) }
                 Choice("Permission mode", modeLabel(d.mode), PERMISSION_MODES.map { it.first }, show = ::modeLabel) { d = d.copy(mode = it) }
                 Spacer(Modifier.height(8.dp))

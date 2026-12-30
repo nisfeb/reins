@@ -62,13 +62,14 @@ fun showActivity(inFlight: Boolean, status: String, prompt: Boolean): Boolean =
 data class WorkingTimes(val turnStartAt: Long, val lastOutputAt: Long)
 
 /**
- * The working row's times, kept across a reopen. The log carries no
- * times, so they come from what this client saw: when it first saw the
- * turn logged ([turnSeenAt]) or sent it ([sentAt]), when the newest output
- * came ([outputSeenAt]), and the session's last activity on the ship
+ * The working row's times, kept across a reopen: when the turn was logged
+ * ([turnSeenAt]) or sent from here ([sentAt]), when the newest output came
+ * ([outputSeenAt]), and the session's last activity on the ship
  * ([activeAt]), which no turn start can be later than. Each candidate is
  * no earlier than the truth, so the earliest wins for the start; the last
- * output is the latest known. Only with nothing known is it [opened].
+ * output is the latest known. The log's two are the ship's stamps, the same
+ * on every device; before one is here, or from an older desk that sends none,
+ * they are when this client saw the event arrive. Only with nothing known is it [opened].
  */
 fun workingTimes(turnSeenAt: Long?, sentAt: Long?, outputSeenAt: Long?, activeAt: Long?, opened: Long): WorkingTimes {
     val start = listOfNotNull(turnSeenAt, sentAt, activeAt).minOrNull() ?: opened

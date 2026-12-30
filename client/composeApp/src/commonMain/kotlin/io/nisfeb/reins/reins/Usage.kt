@@ -2,7 +2,7 @@ package io.nisfeb.reins.reins
 
 import kotlin.math.roundToLong
 
-/** A session's spend so far: tokens (input + output + cache reads) and dollars, null when no cost was reported. */
+/** A session's spend so far: tokens (input + output + cache reads and writes) and dollars, null when no cost was reported. */
 data class UsageTotals(val tokens: Long, val costUsd: Double?)
 
 /** Sum every turn's usage block in [log]; null when there are none. */
@@ -11,7 +11,7 @@ fun sessionUsage(log: List<Pair<Long, SessionEvent>>): UsageTotals? {
     if (turns.isEmpty()) return null
     val costs = turns.mapNotNull { it.costUsd }
     return UsageTotals(
-        turns.sumOf { it.inputTokens + it.outputTokens + it.cacheRead },
+        turns.sumOf { it.inputTokens + it.outputTokens + it.cacheRead + it.cacheWrite },
         if (costs.isEmpty()) null else (costs.sum() * 1e6).roundToLong() / 1e6,
     )
 }

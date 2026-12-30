@@ -108,8 +108,26 @@ class ActivityTest {
     }
 
     @Test
+    fun theCounterRunsFromTheShipsTimesNotWhenThisDeviceSawThem() = runComposeUiTest {
+        mainClock.autoAdvance = false
+        setContent {
+            SessionScreen(
+                title = "t", state = SessionUiState(status = "running",
+                    log = listOf(0L to user("go"), 1L to text("thinking"), 2L to SessionEvent.Output(OutputContent.Raw("""{"account":"b"}"""))),
+                    stamps = mapOf(0L to 1_000_000L, 1L to 1_055_000L, 2L to 1_055_000L)),
+                onSend = {}, onAnswerPermission = { _, _ -> }, onEnd = {}, onBack = {},
+                knownAt = { 1_059_000L }, activeAt = 1_055_000L, clock = { 1_060_000L },
+            )
+        }
+        mainClock.advanceTimeByFrame()
+        onNodeWithText("1m", substring = true).assertExists()
+        // the account a run went on with is told by its note, not as JSON
+        onNodeWithText("account\"", substring = true).assertDoesNotExist()
+    }
+
+    @Test
     fun reopeningKeepsTheTurnsStartAndLastOutput() {
-        // seen live: the turn when this client first saw it, the output when it came
+        // known from the log: the turn when this client first saw it, the output when it came
         assertEquals(1_000L to 5_000L, workingTimes(turnSeenAt = 1_000, sentAt = null, outputSeenAt = 5_000, activeAt = null, opened = 9_000).let { it.turnStartAt to it.lastOutputAt })
         // sent from here before it was logged: the send is earlier
         assertEquals(800L, workingTimes(turnSeenAt = 1_000, sentAt = 800, outputSeenAt = null, activeAt = null, opened = 9_000).turnStartAt)
