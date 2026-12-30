@@ -1335,6 +1335,10 @@ export class Harness {
     session.events.on('rewind-note', ({ note }: { note: string }) => this.kept.update(key, k => {
       if (note) k.opts.rewindNote = note; else delete k.opts.rewindNote;
     }));
+    // a conversation the session may yet leave for another account
+    session.events.on('conversation', ({ id }: { id: string }) => this.kept.update(key, k => {
+      if (id) k.claudeSession = id; else delete k.claudeSession;
+    }));
     for (const e of ['output', 'permission-request', 'usage'] as const) session.events.on(e, () => this.stir(key));
     session.events.on('output', ({ content }: { content: string }) => {
       this.client.sendEvent({ type: 'output', sid, content });

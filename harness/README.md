@@ -79,7 +79,7 @@ A setup token cannot read the profile, so it cannot report whose account it is. 
 
 **Other accounts at a usage limit.** A Claude Code start may carry `"fallbackAccounts": ["id", ...]` in its opts. A schedule sends it when its form lists other accounts. When the CLI refuses the first turn over the account's usage limit, before any work was done, the harness starts again with the next listed account and gives it the same message. It logs a note, then `{"account":"id"}`, and the ship records that account as the session's. When every listed account is refused, the session ends as `failed`. A resumed conversation never switches, and neither does a session that has already done work, since its conversation belongs to the account it ran on.
 
-A permission request for a `Write` over an existing file carries the change against the file's current text, in `__reins_diff`, with `__reins_replaces` set to `diff`. It is `unread` when the text cannot be shown: a file over 256 KB, a binary one, or one the harness cannot read. A new file has no `__reins_replaces`. The old lines in the diff go to the session log like the rest of the request.
+A permission request for a `Write` over an existing file carries the change against the file's current text, in `__reins_diff`, with `__reins_replaces` set to `diff`. It is `unread` when the text cannot be shown: a file over 256 KB, a binary one, one the harness cannot read, or one outside the session's directory (links followed), so the request never puts a key or token kept elsewhere in the log. A new file has no `__reins_replaces`. The old lines in the diff go to the session log like the rest of the request.
 
 ## Connections
 

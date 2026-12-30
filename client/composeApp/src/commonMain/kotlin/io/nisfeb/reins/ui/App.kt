@@ -1834,7 +1834,7 @@ private fun SessionPane(
             { rollover(s.sid, info.host, info.cwd, info.account, info.project, st?.model ?: info.model, st?.mode ?: info.mode, isGeneral) }
         } else null,
         // schedules start Claude Code in a project
-        onSchedule = if ((summary?.agentId ?: "claude-code") == "claude-code" && info != null && !isGeneral &&
+        onSchedule = if ((summary?.agentId ?: info?.agent ?: "claude-code") == "claude-code" && info != null && !isGeneral &&
             !info.project.isNullOrBlank() && info.cwd.isNotBlank()) {
             { onSchedule(io.nisfeb.reins.reins.draftOf(info, summary?.displayTitle() ?: s.title, st?.model, st?.mode, st?.log.orEmpty())) }
         } else null,

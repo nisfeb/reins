@@ -3,9 +3,9 @@
 // is handled here.
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
-import { readFile, stat } from 'node:fs/promises';
+import { readFile, realpath, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, resolve } from 'node:path';
+import { dirname, resolve, sep } from 'node:path';
 import { REVIEW_SYSTEM_PROMPT } from '../review.js';
 import { query, type McpServerConfig, type SDKUserMessage, type PermissionResult, type RewindFilesResult } from '@anthropic-ai/claude-agent-sdk';
 import { ALWAYS_OFFER, ANSWERS_OFFER, CONFIRM_OFFER, allowedEnv, decodeAnswers, isModel, splitAlways, splitAnswers, turnHash, type Driver, type DriverSession, withReinsSid } from '../driver.js';
@@ -252,6 +252,7 @@ class ClaudeCodeSession implements DriverSession {
     if (next !== undefined) {
       this.next = next;
       this.heldSession = null;
+      this.events.emit('conversation', { id: '' });
       this.events.emit('output', { content: JSON.stringify({ note: `${account} is at its usage limit; running on ${next} instead` }) });
       this.events.emit('output', { content: JSON.stringify({ account: next }) });
       return true;
@@ -456,7 +457,11 @@ class ClaudeCodeSession implements DriverSession {
         if (message.type === 'assistant') this.noteEdits((message as any).message?.content);
         if (this.subagents.handle(message)) continue;
         if (message.type === 'system' && (message as any).subtype === 'init') {
-          if (this.handed) this.heldSession = String((message as any).session_id);
+          if (this.handed) {
+            this.heldSession = String((message as any).session_id);
+            // the harness keeps it, unlogged: a restart now can resume it
+            this.events.emit('conversation', { id: this.heldSession });
+          }
           else this.events.emit('output', { content: JSON.stringify({ claudeSession: (message as any).session_id }) });
           // every command the session has (built-ins, skills, plugins), for
           // the client's slash menu; a resume inits again and sends them anew
@@ -732,21 +737,27 @@ class ClaudeCodeSession implements DriverSession {
   }
 
   // What a Write is about to replace: the file's text, null for no file
-  // there, undefined for one that could not be read in time or as text.
+  // there, undefined for one that could not be read in time or as text, or
+  // is outside the session's directory: the diff is logged before anyone
+  // answers, and must not be a way to read a key or token elsewhere.
+  private slowFiles = false;
   private async oldText(path: unknown): Promise<string | null | undefined> {
-    if (typeof path !== 'string' || !path) return undefined;
-    const file = resolve(this.cwd, path);
+    if (typeof path !== 'string' || !path || this.slowFiles) return undefined;
+    const asked = resolve(this.cwd, path);
     const read = (async () => {
       try {
+        const [file, root] = await Promise.all([realpath(asked), realpath(this.cwd)]);   // links followed
+        if (!file.startsWith(root + sep)) return undefined;
         const st = await stat(file);
         if (!st.isFile() || st.size > OLD_FILE_MAX_BYTES) return undefined;
         const text = await readFile(file, 'utf8');
         return text.includes('\0') ? undefined : text;
       } catch (e: any) { return e?.code === 'ENOENT' ? null : undefined; }
     })();
-    // a project host's mount can hang: the request goes out without it
+    // a project host's mount can hang: the request goes out without it, and
+    // no later one tries, since each stuck read holds one of node's few threads
     let timer: NodeJS.Timeout | undefined;
-    const late = new Promise<undefined>(r => { timer = setTimeout(() => r(undefined), OLD_FILE_MS); });
+    const late = new Promise<undefined>(r => { timer = setTimeout(() => { this.slowFiles = true; r(undefined); }, OLD_FILE_MS); });
     try { return await Promise.race([read, late]); } finally { clearTimeout(timer); }
   }
 

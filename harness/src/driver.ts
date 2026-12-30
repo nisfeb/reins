@@ -15,6 +15,7 @@ import type { Running } from './subagents.js';
 //   'checkpoint-dirs'    ({ dirs })                   where its checkpointed files are
 //   'rewind-note'        ({ note })                   what its next message must tell
 //                                                     the model of a rewind ('' once told)
+//   'conversation'       ({ id })                     its id before it is logged; '' for none
 //   exit semantics: after a terminal status (done/failed/killed) the session
 //   emits nothing further and the harness drops it from the live map.
 //   Drivers must not emit events before start() returns — defer initial

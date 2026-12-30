@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -987,10 +987,12 @@ test('a run whose account is at its limit goes on with the next listed one, whol
   const s = new ClaudeCodeDriver(three, limitedQuery(['/c/p', '/c/w'], seen) as any).start(sid, 'claude-code', '/tmp',
     JSON.stringify({ account: 'personal', preamble: 'PRE', fallbackAccounts: ['personal', 'gone', 'work', 'work', 'spare'] }));
   const ev = collect(s);
-  const turns: boolean[] = [];
+  const turns: boolean[] = [], ids: string[] = [];
   s.events.on('turn', (e: any) => turns.push(e.working));
+  s.events.on('conversation', (e: any) => ids.push(e.id));
   s.send('hi');
   await sleep(50);
+  assert.deepEqual(ids, ['sess-/c/p', '', 'sess-/c/w', '', 'sess-/c/s']);   // for a restart, unlogged
   assert.deepEqual(seen.map(x => x.dir), ['/c/p', '/c/w', '/c/s']);
   assert.deepEqual(seen.map(x => x.ended), [true, true, false]);
   assert.equal(seen[2].said[0].message.content[0].text, 'PRE\n\nhi');   // the same message, once
@@ -1082,5 +1084,14 @@ test('a Write request shows what it changes in the file there, and says when it 
   assert.deepEqual([same.__reins_replaces, same.__reins_diff], ['diff', '']);
   assert.equal('__reins_replaces' in await write(join(dir, 'new.txt')), false);
   for (const f of ['bin', 'big', '.']) assert.equal((await write(join(dir, f))).__reins_replaces, 'unread', f);
+  // a file outside the session's directory is never shown, nor through a link
+  const secret = join(mkdtempSync(join(tmpdir(), 'reins-away-')), 'key');
+  writeFileSync(secret, 'hush');
+  symlinkSync(secret, join(dir, 'link'));
+  for (const f of [secret, join(dir, 'link')]) {
+    const w = await write(f);
+    assert.equal(w.__reins_replaces, 'unread');
+    assert.doesNotMatch(JSON.stringify(w), /hush/);
+  }
   s.kill();
 });
