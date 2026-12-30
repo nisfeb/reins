@@ -2508,6 +2508,13 @@
     (expect-eq !>(`(unit json)``s+'user') !>((~(get by p.i.p.ts) 'role')))
     (expect-eq !>(`(unit json)``s+'assistant') !>((~(get by p.i.t.p.ts) 'role')))
   ==
+++  test-turn-account
+  ;:  weld
+    (expect-eq !>(`(unit @t)`[~ 'work']) !>((turn-account:reins '{"account":"work"}')))
+    (expect-eq !>(`(unit @t)`~) !>((turn-account:reins '{"account":""}')))
+    (expect-eq !>(`(unit @t)`~) !>((turn-account:reins '{"account":7}')))
+    (expect-eq !>(`(unit @t)`~) !>((turn-account:reins '{"account":')))
+  ==
 ++  test-quiet-event
   ;:  weld
     ::  +starts-with edge cases
@@ -2529,6 +2536,7 @@
     (expect-eq !>(&) !>((quiet-event:reins [%output '{"turn":"idle"}'])))
     (expect-eq !>(&) !>((quiet-event:reins [%output '{"turn":"working"}'])))
     (expect-eq !>(&) !>((quiet-event:reins [%output '{"mode":"auto"}'])))
+    (expect-eq !>(&) !>((quiet-event:reins [%output '{"account":"work"}'])))
     (expect-eq !>(&) !>((quiet-event:reins [%output '{"model":"claude-opus-5-5"}'])))
     (expect-eq !>(&) !>((quiet-event:reins [%output '{"effort":"high"}'])))
     (expect-eq !>(&) !>((quiet-event:reins [%output '{"commands":[{"name":"plan"}]}'])))

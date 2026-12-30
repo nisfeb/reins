@@ -1335,6 +1335,10 @@ export class Harness {
     session.events.on('rewind-note', ({ note }: { note: string }) => this.kept.update(key, k => {
       if (note) k.opts.rewindNote = note; else delete k.opts.rewindNote;
     }));
+    // a conversation the session may yet leave for another account
+    session.events.on('conversation', ({ id }: { id: string }) => this.kept.update(key, k => {
+      if (id) k.claudeSession = id; else delete k.claudeSession;
+    }));
     for (const e of ['output', 'permission-request', 'usage'] as const) session.events.on(e, () => this.stir(key));
     session.events.on('output', ({ content }: { content: string }) => {
       this.client.sendEvent({ type: 'output', sid, content });
@@ -1436,6 +1440,8 @@ export class Harness {
     // on every resume, even one that then crashes the harness
     else if ((typeof o.text === 'string' || o.tool) && this.kept.get(key)?.attempts) this.kept.update(key, k => { delete k.attempts; });
     else if (typeof o.mode === 'string') this.kept.update(key, k => { k.opts.permissionMode = o.mode; });
+    // a run gone on with another account resumes on that one
+    else if (typeof o.account === 'string') this.kept.update(key, k => { k.opts.account = o.account; });
     else if (typeof o.model === 'string') this.kept.update(key, k => { k.opts.model = o.model; });
     else if (typeof o.effort === 'string') this.kept.update(key, k => { k.opts.effort = o.effort; });
     // a resumed session counts its checkpoints on from here

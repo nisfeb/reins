@@ -356,6 +356,14 @@ test('the harness takes a rewind turn itself: the session is asked, the model is
     assert.deepEqual([kept().opts.checkpoints, kept().opts.checkpointDirs, kept().opts.rewindNote], [4, ['/w/p/src'], '[reins] rewound']);
     started[0].events.emit('rewind-note', { note: '' });
     assert.equal('rewindNote' in kept().opts, false);
+    // a run gone on with another account resumes on that one
+    started[0].events.emit('output', { content: JSON.stringify({ account: 'spare' }) });
+    assert.equal(kept().opts.account, 'spare');
+    // and a conversation not logged yet can still be resumed
+    started[0].events.emit('conversation', { id: 'c9' });
+    assert.equal(kept().claudeSession, 'c9');
+    started[0].events.emit('conversation', { id: '' });
+    assert.equal(kept().claudeSession, undefined);
     // the checkpoint reaches the ship as the session said it
     await sleep(30);
     assert.ok(h.evs().some((e: any) => e.type === 'output' && e.content === JSON.stringify({ checkpoint: { id: ID, n: 4, h: 'x' } })));

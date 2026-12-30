@@ -136,9 +136,9 @@ test('a turn reports its tokens and OpenRouter cost as a usage block', async () 
     await waitFor(() => turnDone(ev, 3), 10_000, 'turn three');
     const us = usage();
     assert.equal(us.length, 3);
-    assert.deepEqual(us[0], { inputTokens: 100, outputTokens: 50, cacheRead: 25, costUsd: 0.12 });
+    assert.deepEqual(us[0], { inputTokens: 100, outputTokens: 50, cacheRead: 25, cacheWrite: 0, costUsd: 0.12 });
     assert.equal(us[1].costUsd.toFixed(2), '0.12');   // the cost is cumulative; each turn reports its share
-    assert.deepEqual(us[2], { inputTokens: 20, outputTokens: 10, cacheRead: 0 });
+    assert.deepEqual(us[2], { inputTokens: 20, outputTokens: 10, cacheRead: 0, cacheWrite: 0 });
   } finally { s.kill(); }
 });
 

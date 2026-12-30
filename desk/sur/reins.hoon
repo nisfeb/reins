@@ -227,7 +227,7 @@
 ::  money in cents
 +$  spend  [today=@ud cap=@ud remaining=(unit @ud)]
 ::  a session's cumulative spend (F1): usd in micro-dollars (no floats on
-::  the ship), tokens the input+output+cacheRead its turns have shown.
+::  the ship), tokens the input+output+cache its turns have shown.
 ::  omitted or zero when a harness is too old to report it.
 +$  sess-spend  [usd=@ud tokens=@ud]
 ::  a login verification result (v0.2.34): whether the stored setup-token

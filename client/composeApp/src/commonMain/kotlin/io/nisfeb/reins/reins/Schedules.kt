@@ -3,9 +3,11 @@ package io.nisfeb.reins.reins
 import io.nisfeb.reins.urbit.asBool
 import io.nisfeb.reins.urbit.asLong
 import io.nisfeb.reins.urbit.asStr
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
@@ -242,6 +244,8 @@ data class ScheduleDraft(
     val cadence: Cadence = Cadence.Daily(9, 0),
     val prompt: String = "",
     val offsetMinutes: Int = localOffsetMinutes(),
+    /** Accounts a run goes on with, in order, when [account] is at its usage limit. */
+    val fallbacks: List<String> = emptyList(),
 ) {
     val problem: String?
         get() = when {
@@ -255,7 +259,11 @@ data class ScheduleDraft(
         }
 
     /** The start opts each fire uses: a fresh session, never a resume. */
-    fun opts(): String = startOpts(account, project.ifBlank { null }, model.takeIf { it != "default" }, null, mode)
+    fun opts(): String {
+        val opts = startOpts(account, project.ifBlank { null }, model.takeIf { it != "default" }, null, mode)
+        if (fallbacks.isEmpty()) return opts
+        return JsonObject((Json.parseToJsonElement(opts) as JsonObject) + ("fallbackAccounts" to JsonArray(fallbacks.map(::JsonPrimitive)))).toString()
+    }
 
     private fun savedName() = name.trim().ifBlank { project }
 
@@ -266,14 +274,28 @@ data class ScheduleDraft(
 
 /** A schedule back into the form, its opts read for account, model, mode and project. */
 fun draftOf(s: Schedule): ScheduleDraft {
-    val o = runCatching { kotlinx.serialization.json.Json.parseToJsonElement(s.target.opts) as? JsonObject }.getOrNull()
+    val o = runCatching { Json.parseToJsonElement(s.target.opts) as? JsonObject }.getOrNull()
     return ScheduleDraft(
         id = s.id, name = s.name, project = o?.get("project").asStr().orEmpty(),
         host = s.target.host, cwd = s.target.cwd, account = o?.get("account").asStr(),
         model = o?.get("model").asStr() ?: "default", mode = o?.get("permissionMode").asStr() ?: DEFAULT_PERMISSION_MODE,
         cadence = s.cadence, prompt = s.target.prompt, offsetMinutes = s.offsetMinutes,
+        fallbacks = (o?.get("fallbackAccounts") as? JsonArray).orEmpty().mapNotNull { it.asStr() },
     )
 }
+
+/**
+ * The form filled in from a session, to repeat it: its project, machine,
+ * account, model and mode, and its first prompt when [log] still starts at
+ * the session's start (a trimmed one's first turn is some later one).
+ */
+fun draftOf(info: StartInfo, title: String, model: String?, mode: String?, log: List<Pair<Long, SessionEvent>>): ScheduleDraft =
+    ScheduleDraft(
+        name = title, project = info.project.orEmpty(), host = info.host, cwd = info.cwd, account = info.account,
+        model = model ?: info.model ?: "default", mode = mode ?: info.mode ?: DEFAULT_PERMISSION_MODE,
+        prompt = log.asSequence().withIndex().takeWhile { (i, e) -> e.first == i.toLong() }
+            .firstNotNullOfOrNull { (_, e) -> ((e.second as? SessionEvent.Output)?.content as? OutputContent.User)?.text }.orEmpty(),
+    )
 
 /** A unix time as this device shows it, e.g. "Sat 17 Oct 09:00". */
 fun localTime(unix: Long): String =

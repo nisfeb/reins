@@ -20,6 +20,8 @@ data class ToolPrompt(
     val lines: List<String> = emptyList(),
     val diff: String? = null,
     val preview: String? = null,
+    /** [diff] is only the start of the change. */
+    val diffTruncated: Boolean = false,
 )
 
 private const val VALUE_MAX = 200
@@ -63,7 +65,8 @@ fun toolPrompt(tool: String, input: String, cwd: String = ""): ToolPrompt {
     val o = runCatching { Json.parseToJsonElement(input) as? JsonObject }.getOrNull()
         ?: return ToolPrompt(tool, lines = listOf(clipValue(input.replace('\n', ' '))))
     val diff = o.str("${RESERVED}diff")
-    return clipped(describe(tool, o, input, cwd, diff))
+    val cut = (o["${RESERVED}diffTruncated"] as? JsonPrimitive)?.content == "true"
+    return clipped(describe(tool, o, input, cwd, diff)).copy(diffTruncated = cut)
 }
 
 private fun clipped(p: ToolPrompt) = p.copy(title = clipText(p.title), code = p.code?.let(::clipText), note = p.note?.let(::clipText))
@@ -83,7 +86,16 @@ private fun describe(tool: String, o: JsonObject, input: String, cwd: String, di
         "Write" -> {
             val content = o.str("content") ?: ""
             val n = content.lines().let { if (content.endsWith("\n")) it.size - 1 else it.size }
-            ToolPrompt("Write ${path() ?: "a file"} ($n line${if (n == 1) "" else "s"})", preview = content)
+            // over a file already there, the harness says so and sends the change
+            // against it, or says it could not read it
+            val replaces = o.str("${RESERVED}replaces")
+            ToolPrompt("Write ${path() ?: "a file"} ($n line${if (n == 1) "" else "s"})", preview = content,
+                diff = diff.takeIf { replaces == "diff" },
+                note = when (replaces) {
+                    "diff" -> if (diff.isNullOrEmpty()) "Replaces the file already there. No line changes." else "Replaces the file already there."
+                    "unread" -> "Replaces the file already there. Its current content could not be shown."
+                    else -> null
+                })
         }
         "Read" -> ToolPrompt("Read ${path() ?: "a file"}")
         "LS" -> ToolPrompt("List ${path("path") ?: "."}")

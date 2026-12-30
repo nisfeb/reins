@@ -2931,7 +2931,7 @@ private fun pinnedOf(
         val costs = us.mapNotNull { it.costUsd }
         pins += usage.last().first to SessionEvent.Output(OutputContent.Usage(
             us.sumOf { it.inputTokens }, us.sumOf { it.outputTokens }, us.sumOf { it.cacheRead },
-            if (costs.isEmpty()) null else costs.sum(),
+            if (costs.isEmpty()) null else costs.sum(), us.sumOf { it.cacheWrite },
         ))
     }
     return pins.distinctBy { it.first }.sortedBy { it.first }

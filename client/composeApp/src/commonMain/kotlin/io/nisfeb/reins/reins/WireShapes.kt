@@ -382,6 +382,7 @@ private fun parseOutputContent(content: String): OutputContent {
         if (input != null && out != null) return OutputContent.Usage(
             input, out, u["cacheRead"].asLong() ?: 0,
             (u["costUsd"] as? JsonPrimitive)?.takeIf { !it.isString }?.content?.toDoubleOrNull(),
+            u["cacheWrite"].asLong() ?: 0,
         )
     }
     if (o.size == 1) (o["commands"] as? JsonArray)?.let { arr ->

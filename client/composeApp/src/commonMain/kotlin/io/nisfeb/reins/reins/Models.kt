@@ -214,7 +214,7 @@ data class GitState(
 
 /**
  * A session's cumulative spend (F1): [usdMicros] is micro-dollars (the ship
- * carries no floats), [tokens] the input+output+cacheRead its turns showed.
+ * carries no floats), [tokens] the input+output+cache its turns showed.
  */
 data class SessionSpend(val usdMicros: Long = 0, val tokens: Long = 0) {
     /** Compact money label, e.g. "$0.42"; "" when nothing has been spent. */
@@ -276,8 +276,10 @@ sealed interface OutputContent {
     data class Note(val text: String, val action: String? = null) : OutputContent
     /** The model the agent switched to (or started on), `{"model":"..."}`. */
     data class Model(val model: String) : OutputContent
-    /** One turn's spend, `{"usage":{inputTokens,outputTokens,cacheRead,costUsd?}}`; summed into the status line. */
-    data class Usage(val inputTokens: Long, val outputTokens: Long, val cacheRead: Long, val costUsd: Double?) : OutputContent
+    /** One turn's spend, `{"usage":{inputTokens,outputTokens,cacheRead,cacheWrite,costUsd?}}`; summed into the status line. */
+    data class Usage(val inputTokens: Long, val outputTokens: Long, val cacheRead: Long, val costUsd: Double?,
+        /** 0 from an older harness, which sends none. */
+        val cacheWrite: Long = 0) : OutputContent
     /** A tool's result, `{"toolResult":{"id","ok","text","truncated"}}`, folded into its [Tool] line. */
     data class ToolResult(
         val id: String, val ok: Boolean, val text: String, val truncated: Boolean,

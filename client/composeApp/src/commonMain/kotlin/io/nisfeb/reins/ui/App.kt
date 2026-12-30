@@ -453,6 +453,9 @@ private fun LoggedIn(
         else f?.let { focusComposer = it to ((focusComposer?.second ?: 0) + 1) }
     }
 
+    // a session to repeat on a schedule, until the Schedules screen takes it
+    var scheduleDraft by remember { mutableStateOf<io.nisfeb.reins.reins.ScheduleDraft?>(null) }
+
     fun push(s: Screen) {
         io.nisfeb.reins.reins.Actions.record("screen.open", "screen" to s::class.simpleName, "sid" to (s as? Screen.Session)?.sid)
         backStack.add(s)
@@ -461,6 +464,13 @@ private fun LoggedIn(
         if (backStack.size <= 1) return
         val s = backStack.removeAt(backStack.size - 1)
         io.nisfeb.reins.reins.Actions.record("screen.close", "screen" to s::class.simpleName, "sid" to (s as? Screen.Session)?.sid, "by" to by)
+    }
+    fun repeatOnSchedule(d: io.nisfeb.reins.reins.ScheduleDraft) {
+        // the project's own directory there, as the form's pickers set: a
+        // moved session's may be a worktree that goes away
+        val path = dispatch?.projects?.firstOrNull { it.name == d.project }?.machines?.firstOrNull { it.ship == d.host }?.path
+        scheduleDraft = d.copy(cwd = path ?: d.cwd)
+        push(Screen.Schedules)
     }
     fun popToHome() { while (backStack.size > 1) backStack.removeAt(backStack.size - 1) }
     // a press on a place: from home straight to it, whatever was open
@@ -1183,6 +1193,8 @@ private fun LoggedIn(
     }
     @Composable
     fun SchedulesContent() {
+        val initial = remember { scheduleDraft }
+        androidx.compose.runtime.LaunchedEffect(Unit) { scheduleDraft = null }
         val schedules by store.schedules.collectAsState()
         val connections by store.connections.collectAsState()
         // the form's pickers: projects, their machines, accounts (as New session's)
@@ -1204,6 +1216,7 @@ private fun LoggedIn(
             connections = connections.orEmpty(),
             hookBase = session.baseUrl?.toString(),
             onRotateHook = { s -> store.scheduleDo(io.nisfeb.reins.reins.scheduleRotateHook(s.id), "making a new web address") },
+            initial = initial,
         )
     }
     @Composable
@@ -1497,7 +1510,7 @@ private fun LoggedIn(
             starred = starredSessions.isStarred(s.sid, summaries.firstOrNull { it.sid == s.sid }),
             onToggleStar = { starredSessions.toggle(s.sid, summaries.firstOrNull { it.sid == s.sid }) },
             restart = ::restart, rollover = ::rollover,
-            onHandoff = { handoffFor = it },
+            onHandoff = { handoffFor = it }, onSchedule = ::repeatOnSchedule,
             onMove = { store.clearMove(); moveStays = false; moveFor = it }, moveMachines = moveInto,
             onSpawn = { sid, h, t -> navigateToSession(sid, h, t, fresh = true) },
             onNavigate = { push(it) },
@@ -1608,7 +1621,7 @@ private fun LoggedIn(
                     starred = starredSessions.isStarred(sid, summaries.firstOrNull { it.sid == sid }),
                     onToggleStar = { starredSessions.toggle(sid, summaries.firstOrNull { it.sid == sid }) },
                     restart = ::restart, rollover = ::rollover,
-                    onHandoff = { handoffFor = it },
+                    onHandoff = { handoffFor = it }, onSchedule = ::repeatOnSchedule,
             onMove = { store.clearMove(); moveStays = false; moveFor = it }, moveMachines = moveInto,
                     // the focused pane's composer takes the cursor when the signal
                     // names it (focus moved here, or Ctrl+L); a pane merely appearing
@@ -1678,6 +1691,8 @@ private fun SessionPane(
     /** Carry the session on in a fresh one: (old, host, cwd, account, project, model, mode, general). */
     rollover: (Sid, String, String, String?, String?, String?, String?, Boolean) -> Unit = { _, _, _, _, _, _, _, _ -> },
     onHandoff: (Screen.Session) -> Unit,
+    /** Open the schedule form filled in from the session. */
+    onSchedule: (io.nisfeb.reins.reins.ScheduleDraft) -> Unit,
     /** Move the session to another machine with its work (offered where both ends can). */
     onMove: (Screen.Session) -> Unit = {},
     /** Every machine of the fleet, this one included: where a move could go. */
@@ -1817,6 +1832,11 @@ private fun SessionPane(
         onRollover = if ((summary?.agentId ?: "claude-code") == "claude-code" && info != null &&
             "rollover" in hostFeatures && st?.status !in setOf("done", "failed", "killed")) {
             { rollover(s.sid, info.host, info.cwd, info.account, info.project, st?.model ?: info.model, st?.mode ?: info.mode, isGeneral) }
+        } else null,
+        // schedules start Claude Code in a project
+        onSchedule = if ((summary?.agentId ?: info?.agent ?: "claude-code") == "claude-code" && info != null && !isGeneral &&
+            !info.project.isNullOrBlank() && info.cwd.isNotBlank()) {
+            { onSchedule(io.nisfeb.reins.reins.draftOf(info, summary?.displayTitle() ?: s.title, st?.model, st?.mode, st?.log.orEmpty())) }
         } else null,
         longSession = io.nisfeb.reins.reins.isLongSession(summary?.events),
         canShip = "ship" in hostFeatures,

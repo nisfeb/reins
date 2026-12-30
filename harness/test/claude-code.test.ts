@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { ClaudeCodeDriver, loggedOutReason, modelUnsupported, rateLimitWindows } from '../src/drivers/claude-code.js';
 
@@ -331,11 +334,12 @@ test('each turn reports its tokens and cost as a usage block', async () => {
     { type: 'result', subtype: 'success', total_cost_usd: 0.25,
       usage: { input_tokens: 1000, output_tokens: 200, cache_read_input_tokens: 5000 } },
     { type: 'result', subtype: 'success', total_cost_usd: 0.40,
-      usage: { input_tokens: 10, output_tokens: 20, cache_read_input_tokens: 0 } },
+      usage: { input_tokens: 10, output_tokens: 20, cache_read_input_tokens: 0, cache_creation_input_tokens: 700 } },
   ]);
+  assert.equal(out.filter(o => o.sessionSpend).at(-1).sessionSpend.tokens, 6930);
   assert.deepEqual(out.filter(o => o.usage).map(o => o.usage), [
-    { inputTokens: 1000, outputTokens: 200, cacheRead: 5000, costUsd: 0.25 },
-    { inputTokens: 10, outputTokens: 20, cacheRead: 0, costUsd: 0.15 },
+    { inputTokens: 1000, outputTokens: 200, cacheRead: 5000, cacheWrite: 0, costUsd: 0.25 },
+    { inputTokens: 10, outputTokens: 20, cacheRead: 0, cacheWrite: 700, costUsd: 0.15 },
   ]);
 });
 
@@ -947,5 +951,147 @@ test('an inference session strips all tools, settings, MCP, and mail grants and 
   assert.deepEqual(seen[0].disallowedTools, INFERENCE_DENIED_TOOLS);
   const res = await seen[0].canUseTool('mcp__reins-mail__mail_search', { query: 'inbox' });
   assert.equal(res.behavior, 'deny');
+  s.kill();
+});
+
+// an account at its limit answers the turn with an error, as a logged-out
+// one does; the others work. [seen] gets each start's options and prompts
+function limitedQuery(limited: string[], seen: any[]) {
+  return ({ prompt, options }: any) => {
+    const me = { dir: options.env.CLAUDE_CONFIG_DIR, options, said: [] as any[], ended: false };
+    seen.push(me);
+    return (async function* () {
+      try {
+        yield { type: 'system', subtype: 'init', session_id: `sess-${me.dir}` };
+        for await (const m of prompt) {
+          me.said.push(m);
+          yield { ...m, isReplay: true };   // the CLI says each message back
+          if (limited.includes(me.dir)) {
+            yield { type: 'rate_limit_event', rate_limit_info: { status: 'rejected', rateLimitType: 'five_hour' } };
+            yield { type: 'assistant', error: 'rate_limit', message: { content: [{ type: 'text', text: 'You have hit your limit' }] } };
+            yield { type: 'result', subtype: 'success', is_error: true };
+          } else {
+            yield { type: 'assistant', message: { content: [{ type: 'text', text: 'worked' }] } };
+            yield { type: 'result', subtype: 'success' };
+          }
+        }
+      } finally { me.ended = true; }
+    })();
+  };
+}
+const three = [...accounts, { id: 'spare', configDir: '/c/s' }];
+const outs = (ev: any[]) => ev.filter(([k]) => k === 'output').map(([, e]) => JSON.parse(e.content));
+
+test('a run whose account is at its limit goes on with the next listed one, whole', async () => {
+  const seen: any[] = [];
+  const s = new ClaudeCodeDriver(three, limitedQuery(['/c/p', '/c/w'], seen) as any).start(sid, 'claude-code', '/tmp',
+    JSON.stringify({ account: 'personal', preamble: 'PRE', fallbackAccounts: ['personal', 'gone', 'work', 'work', 'spare'] }));
+  const ev = collect(s);
+  const turns: boolean[] = [], ids: string[] = [];
+  s.events.on('turn', (e: any) => turns.push(e.working));
+  s.events.on('conversation', (e: any) => ids.push(e.id));
+  s.send('hi');
+  await sleep(50);
+  assert.deepEqual(ids, ['sess-/c/p', '', 'sess-/c/w', '', 'sess-/c/s']);   // for a restart, unlogged
+  assert.deepEqual(seen.map(x => x.dir), ['/c/p', '/c/w', '/c/s']);
+  assert.deepEqual(seen.map(x => x.ended), [true, true, false]);
+  assert.equal(seen[2].said[0].message.content[0].text, 'PRE\n\nhi');   // the same message, once
+  assert.equal(seen[2].said.length, 1);
+  const o = outs(ev);
+  assert.deepEqual(o.filter(x => x.account).map(x => x.account), ['work', 'spare']);
+  // only the conversation that worked is on record, and no refusal reads as the answer
+  assert.deepEqual(o.filter(x => x.claudeSession).map(x => x.claudeSession), ['sess-/c/s']);
+  assert.deepEqual(o.filter(x => x.text).map(x => x.text), ['worked']);
+  // the whole log: one checkpoint for the one message, nothing left of a
+  // refusal (each start says its mode)
+  assert.deepEqual(o.map(x => Object.keys(x)[0]).filter(k => k !== 'usage' && k !== 'sessionSpend'),
+    ['mode', 'checkpoint', 'note', 'account', 'mode', 'note', 'account', 'mode', 'claudeSession', 'text']);
+  // never idle in between: that would end the scheduled run on the ship
+  assert.deepEqual(turns, [true, false]);
+  assert.ok(!ev.some(([k, e]) => k === 'status' && e.status !== 'running'));
+  s.kill();
+});
+
+test('with every listed account at its limit the run fails', async () => {
+  const seen: any[] = [];
+  const s = new ClaudeCodeDriver(accounts, limitedQuery(['/c/p', '/c/w'], seen) as any).start(sid, 'claude-code', '/tmp',
+    JSON.stringify({ account: 'personal', fallbackAccounts: ['work'] }));
+  const ev = collect(s);
+  s.send('hi');
+  await sleep(50);
+  assert.equal(seen.length, 2);
+  const last = ev.filter(([k]) => k === 'status').at(-1)?.[1];
+  assert.equal(last.status, 'failed');
+  assert.match(last.detail, /^usage limit:/);
+  assert.ok(outs(ev).some(x => x.text === 'You have hit your limit'));
+});
+
+test('no list, a resumed conversation, or work already done: the account stays', async () => {
+  for (const opts of [{}, { fallbackAccounts: ['work'], resume: 'r1' }]) {
+    const seen: any[] = [];
+    const s = new ClaudeCodeDriver(accounts, limitedQuery(['/c/p'], seen) as any).start(sid, 'claude-code', '/tmp', JSON.stringify({ account: 'personal', ...opts }));
+    const ev = collect(s);
+    s.send('hi');
+    await sleep(30);
+    assert.equal(seen.length, 1);
+    assert.ok(outs(ev).some(x => x.text === 'You have hit your limit'));
+    s.kill();
+  }
+  const seen: any[] = [], limited: string[] = [];
+  const s = new ClaudeCodeDriver(accounts, limitedQuery(limited, seen) as any).start(sid, 'claude-code', '/tmp', JSON.stringify({ account: 'personal', fallbackAccounts: ['work'] }));
+  s.send('one');
+  await sleep(30);
+  limited.push('/c/p');
+  s.send('two');
+  await sleep(30);
+  assert.equal(seen.length, 1);
+  s.kill();
+});
+
+test('a kill as the account switches ends the session', async () => {
+  const seen: any[] = [];
+  const s = new ClaudeCodeDriver(accounts, limitedQuery(['/c/p'], seen) as any).start(sid, 'claude-code', '/tmp', JSON.stringify({ account: 'personal', fallbackAccounts: ['work'] }));
+  const ev = collect(s);
+  s.events.on('output', (e: any) => { if (e.content.startsWith('{"account"')) s.kill(); });
+  s.send('hi');
+  await sleep(50);
+  assert.equal(seen.length, 1);
+  assert.deepEqual(ev.filter(([k, e]) => k === 'status' && e.status !== 'running').map(([, e]) => e.status), ['killed']);
+});
+
+test('a Write request shows what it changes in the file there, and says when it cannot', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'reins-write-'));
+  writeFileSync(join(dir, 'a.txt'), 'x\ny\n');
+  writeFileSync(join(dir, 'bin'), 'x\0y');
+  writeFileSync(join(dir, 'big'), 'x'.repeat(300 * 1024));
+  const seen: any[] = [];
+  const s = new ClaudeCodeDriver(accounts, fakeQuery(seen) as any).start(sid, 'claude-code', dir, '{}');
+  const asked: any[] = [];
+  s.events.on('permission-request', (e: any) => { asked.push(JSON.parse(e.input)); s.answerPermission(e.reqId, 'allow'); });
+  await sleep(20);
+  const write = async (file_path: string) => {
+    const input = { file_path, content: 'x\nz\n', __reins_replaces: 'forged' };
+    const r = await seen[0].canUseTool('Write', input, { signal: new AbortController().signal });
+    assert.equal(r.updatedInput, input);   // what the tool gets is untouched
+    return asked.at(-1);
+  };
+  const over = await write(join(dir, 'a.txt'));
+  assert.equal(over.__reins_replaces, 'diff');
+  assert.equal(over.__reins_diff, '@@ -1,2 +1,2 @@\n x\n-y\n+z');
+  assert.equal((await write('a.txt')).__reins_replaces, 'diff');   // from its directory
+  writeFileSync(join(dir, 'same'), 'x\nz\n');
+  const same = await write(join(dir, 'same'));
+  assert.deepEqual([same.__reins_replaces, same.__reins_diff], ['diff', '']);
+  assert.equal('__reins_replaces' in await write(join(dir, 'new.txt')), false);
+  for (const f of ['bin', 'big', '.']) assert.equal((await write(join(dir, f))).__reins_replaces, 'unread', f);
+  // a file outside the session's directory is never shown, nor through a link
+  const secret = join(mkdtempSync(join(tmpdir(), 'reins-away-')), 'key');
+  writeFileSync(secret, 'hush');
+  symlinkSync(secret, join(dir, 'link'));
+  for (const f of [secret, join(dir, 'link')]) {
+    const w = await write(f);
+    assert.equal(w.__reins_replaces, 'unread');
+    assert.doesNotMatch(JSON.stringify(w), /hush/);
+  }
   s.kill();
 });

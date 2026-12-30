@@ -464,6 +464,7 @@ export class AcpSession implements DriverSession {
     const n = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : 0);
     const usage: Record<string, number> = {
       inputTokens: n(u.inputTokens), outputTokens: n(u.outputTokens), cacheRead: n(u.cachedReadTokens),
+      cacheWrite: n(u.cachedWriteTokens),
     };
     if (this.cost !== null && this.cost !== this.costReported) {
       usage.costUsd = Math.round((this.cost - this.costReported) * 1e6) / 1e6;

@@ -3,8 +3,9 @@
 // is handled here.
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
+import { readFile, realpath, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, resolve } from 'node:path';
+import { dirname, resolve, sep } from 'node:path';
 import { REVIEW_SYSTEM_PROMPT } from '../review.js';
 import { query, type McpServerConfig, type SDKUserMessage, type PermissionResult, type RewindFilesResult } from '@anthropic-ai/claude-agent-sdk';
 import { ALWAYS_OFFER, ANSWERS_OFFER, CONFIRM_OFFER, allowedEnv, decodeAnswers, isModel, splitAlways, splitAnswers, turnHash, type Driver, type DriverSession, withReinsSid } from '../driver.js';
@@ -48,6 +49,11 @@ export const INFERENCE_DENIED_TOOLS = [
 ];
 // the status detail a session started with sayReady gives once the CLI is up
 export const READY_DETAIL = 'ready';
+// a run whose every listed account refused it
+const OUT_OF_ACCOUNTS = 'usage limit: every account this run may use is at its limit';
+// an existing file bigger than this, or slower to read, is not diffed
+const OLD_FILE_MAX_BYTES = 256 * 1024;
+const OLD_FILE_MS = 2_000;
 const PERMISSION_TIMEOUT_MS = 10 * 60 * 1000;
 // a resumed session under a project host waits this long for its mount
 const HOST_WAIT_MS = 10 * 60 * 1000;
@@ -194,7 +200,72 @@ class ClaudeCodeSession implements DriverSession {
     void this.run(cwd, parsed);
   }
 
+  // A scheduled run may list accounts to go on with (fallbackAccounts) when
+  // its own is at its usage limit. Only while nothing has been done: the
+  // refused prompt is given whole to a fresh conversation on the next
+  // account, since another account cannot resume this one. `handed` is what
+  // was given so far, null once the model has worked (or with no list).
+  private handed: SDKUserMessage[] | null = null;
+  private fallbacks: string[] = [];
+  private next: string | null = null;       // the account to go on with
+  private outOfAccounts = false;            // the last of them refused too
+  private rejected = false;                 // the newest rate_limit_event said so
+  private heldSession: string | null = null; // the conversation id, said once it is the one kept
+  private asked: { permissionMode?: string; model?: string } = {};   // changed since the start
+
   private async run(cwd: string, opts: Record<string, unknown>): Promise<void> {
+    if (typeof opts.resume !== 'string' && Array.isArray(opts.fallbackAccounts) && opts.fallbackAccounts.length) {
+      const first = typeof opts.account === 'string' ? opts.account : this.accounts[0]?.id;
+      this.handed = [];
+      this.fallbacks = [...new Set(opts.fallbackAccounts)].filter((id): id is string => id !== first && this.accounts.some(a => a.id === id));
+    }
+    for (;;) {
+      await this.attempt(cwd, opts);
+      if (this.next === null) return;
+      this.input.close();
+      this.abort.abort();
+      if (this.killed) { this.events.emit('status', { status: 'killed', detail: '' }); return; }
+      opts = { ...opts, ...this.asked, account: this.next, note: undefined };
+      this.next = null;
+      this.query = null;
+      this.rejected = false;
+      this.stateEvents = false;
+      this.abort = new AbortController();
+      this.input = new AsyncQueue();
+      for (const m of this.handed ?? []) this.input.push(m);
+    }
+  }
+  private give(msg: SDKUserMessage): void {
+    this.handed?.push(msg);
+    this.input.push(msg);
+  }
+  // whether [m] ends this attempt: a refusal over the account's limit before
+  // any work, with another account to go on with
+  private switches(m: any, account: string): boolean {
+    if (!this.handed) return false;
+    const err = m.type === 'assistant' && typeof m.error === 'string' ? m.error : '';
+    // the CLI can also wait for the reset, hours away, and only say so
+    const limited = err === 'rate_limit' || err === 'billing_error' || (err !== '' && this.rejected)
+      || (m.type === 'system' && m.subtype === 'api_retry' && !!m.usage_limit);
+    if (!limited && m.type !== 'assistant' && m.type !== 'result') return false;
+    const next = limited ? this.fallbacks.shift() : undefined;
+    if (next !== undefined) {
+      this.next = next;
+      this.heldSession = null;
+      this.events.emit('conversation', { id: '' });
+      this.events.emit('output', { content: JSON.stringify({ note: `${account} is at its usage limit; running on ${next} instead` }) });
+      this.events.emit('output', { content: JSON.stringify({ account: next }) });
+      return true;
+    }
+    this.handed = null;
+    if (this.heldSession !== null) this.events.emit('output', { content: JSON.stringify({ claudeSession: this.heldSession }) });
+    this.heldSession = null;
+    // its words still reach the log; then the run ends, as failed
+    if (limited) { this.outOfAccounts = true; this.input.close(); }
+    return false;
+  }
+
+  private async attempt(cwd: string, opts: Record<string, unknown>): Promise<void> {
     // Contract: no emissions before start() returns — defer past the
     // synchronous constructor call chain.
     await Promise.resolve();
@@ -274,6 +345,7 @@ class ClaudeCodeSession implements DriverSession {
                     // the reins CLI's "self" (control.ts)
                     ...(typeof opts.reinsSid === 'string' && opts.reinsSid ? { REINS_SID: opts.reinsSid } : {}) };
       this.envKnown(env);
+      this.agentEnv = Promise.resolve(env);   // a switched account's, after the first
       const response = this.queryFn({
         prompt: this.input,
         options: {
@@ -355,6 +427,9 @@ class ClaudeCodeSession implements DriverSession {
         }, () => { /* the session's own failure says why */ });
       }
       for await (const message of response) {
+        if (this.switches(message, account.id)) break;
+        // waiting out a limit, hours away, with nowhere else to go
+        if (this.outOfAccounts && message.type === 'system' && (message as any).subtype === 'api_retry') break;
         if (message.type === 'system' && (message as any).subtype === 'session_state_changed') {
           // the CLI's own word on its turns: with it, idle (and only idle)
           // ends a turn, so a count of results can never drift
@@ -382,7 +457,12 @@ class ClaudeCodeSession implements DriverSession {
         if (message.type === 'assistant') this.noteEdits((message as any).message?.content);
         if (this.subagents.handle(message)) continue;
         if (message.type === 'system' && (message as any).subtype === 'init') {
-          this.events.emit('output', { content: JSON.stringify({ claudeSession: (message as any).session_id }) });
+          if (this.handed) {
+            this.heldSession = String((message as any).session_id);
+            // the harness keeps it, unlogged: a restart now can resume it
+            this.events.emit('conversation', { id: this.heldSession });
+          }
+          else this.events.emit('output', { content: JSON.stringify({ claudeSession: (message as any).session_id }) });
           // every command the session has (built-ins, skills, plugins), for
           // the client's slash menu; a resume inits again and sends them anew
           const names = commandNames((message as any).slash_commands);
@@ -395,6 +475,7 @@ class ClaudeCodeSession implements DriverSession {
           continue;
         }
         if ((message as any).type === 'rate_limit_event') {
+          this.rejected = (message as any).rate_limit_info?.status === 'rejected';
           this.events.emit('usage', { account: account.id, infos: rateLimitWindows((message as any).rate_limit_info) });
           continue;
         }
@@ -464,13 +545,17 @@ class ClaudeCodeSession implements DriverSession {
           void this.reportPlanUsage(response, account.id);
         }
       }
+      if (this.next !== null) return;   // on to the next account (run)
       // input closed or generator finished
       this.events.emit('status',
         this.killed ? { status: 'killed', detail: '' }
+          : this.outOfAccounts ? { status: 'failed', detail: OUT_OF_ACCOUNTS }
           : this.authFailed !== null ? { status: 'failed', detail: `logged-out: ${this.authFailed}` }
           : { status: 'done', detail: '' });
     } catch (err) {
       if (this.killed) this.events.emit('status', { status: 'killed', detail: '' });
+      else if (this.next !== null) { /* the refused attempt's own end: run goes on */ }
+      else if (this.outOfAccounts) this.events.emit('status', { status: 'failed', detail: OUT_OF_ACCOUNTS });
       else {
         // An auth/login failure (account logged out, token expired, bad key)
         // gets a detail that starts with the token `logged-out:` so the client
@@ -531,7 +616,7 @@ class ClaudeCodeSession implements DriverSession {
   // rise since the last result (or all of it, if the total ever drops)
   private lastCost = 0;
   // the session's cumulative spend: usd in micro-dollars (floats are not
-  // on the Hoon side), tokens the input+output+cacheRead this turn showed.
+  // on the Hoon side), tokens the input+output+cache reads and writes this turn showed.
   // reported as a {sessionSpend} output block, additive to the wire so an
   // older desk simply ignores it.
   private spentUsdMicros = 0;
@@ -542,7 +627,9 @@ class ClaudeCodeSession implements DriverSession {
     const n = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : 0);
     const usage: Record<string, number> = {
       inputTokens: n(u.input_tokens), outputTokens: n(u.output_tokens), cacheRead: n(u.cache_read_input_tokens),
+      cacheWrite: n(u.cache_creation_input_tokens),
     };
+    const tokens = usage.inputTokens + usage.outputTokens + usage.cacheRead + usage.cacheWrite;
     if (typeof m.total_cost_usd === 'number') {
       const total = m.total_cost_usd;
       usage.costUsd = Math.round((total >= this.lastCost ? total - this.lastCost : total) * 1e6) / 1e6;
@@ -550,13 +637,12 @@ class ClaudeCodeSession implements DriverSession {
     }
     this.events.emit('output', { content: JSON.stringify({ usage }) });
     this.spentUsdMicros += Math.round((usage.costUsd ?? 0) * 1e6);
-    this.spentTokens += usage.inputTokens + usage.outputTokens + usage.cacheRead;
+    this.spentTokens += tokens;
     this.events.emit('output', { content: JSON.stringify({
       sessionSpend: { usd: this.spentUsdMicros, tokens: this.spentTokens } }) });
     // the caps: this turn's spend counts toward the session's and the day's
     if (this.caps && this.spend) {
-      for (const note of this.caps.afterTurn(this.spend, usage.costUsd ?? 0,
-        usage.inputTokens + usage.outputTokens + usage.cacheRead + n(u.cache_creation_input_tokens))) {
+      for (const note of this.caps.afterTurn(this.spend, usage.costUsd ?? 0, tokens)) {
         this.events.emit('output', { content: JSON.stringify({ note }) });
       }
     }
@@ -650,7 +736,37 @@ class ClaudeCodeSession implements DriverSession {
     return r.behavior === 'allow';
   }
 
-  private requestPermission(toolName: string, input: Record<string, unknown>, suggestions?: unknown[], confirm = false): Promise<PermissionResult> {
+  // What a Write is about to replace: the file's text, null for no file
+  // there, undefined for one that could not be read in time or as text, or
+  // is outside the session's directory: the diff is logged before anyone
+  // answers, and must not be a way to read a key or token elsewhere.
+  private slowFiles = false;
+  private async oldText(path: unknown): Promise<string | null | undefined> {
+    if (typeof path !== 'string' || !path || this.slowFiles) return undefined;
+    const asked = resolve(this.cwd, path);
+    const read = (async () => {
+      try {
+        const [file, root] = await Promise.all([realpath(asked), realpath(this.cwd)]);   // links followed
+        if (!file.startsWith(root + sep)) return undefined;
+        const st = await stat(file);
+        if (!st.isFile() || st.size > OLD_FILE_MAX_BYTES) return undefined;
+        const text = await readFile(file, 'utf8');
+        return text.includes('\0') ? undefined : text;
+      } catch (e: any) { return e?.code === 'ENOENT' ? null : undefined; }
+    })();
+    // a project host's mount can hang: the request goes out without it, and
+    // no later one tries, since each stuck read holds one of node's few threads
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<undefined>(r => { timer = setTimeout(() => { this.slowFiles = true; r(undefined); }, OLD_FILE_MS); });
+    try { return await Promise.race([read, late]); } finally { clearTimeout(timer); }
+  }
+
+  private async requestPermission(toolName: string, input: Record<string, unknown>, suggestions?: unknown[], confirm = false): Promise<PermissionResult> {
+    // a Write over a file is shown as what it changes there. The app is told
+    // which it got: __reins_replaces "diff", or "unread" for a file it will
+    // replace that could not be shown; nothing for a new file
+    const old = toolName === 'Write' ? await this.oldText(input.file_path) : null;
+    if (this.killed) return { behavior: 'deny', message: 'session ended' };
     // the SDK's suggestions are what "always allow" applies
     const always = !confirm && Array.isArray(suggestions) && suggestions.length > 0;
     const reqId = `perm-${++this.permSeq}${always ? ALWAYS_OFFER : ''}${toolName === 'AskUserQuestion' ? ANSWERS_OFFER : ''}${confirm ? CONFIRM_OFFER : ''}`;
@@ -666,10 +782,11 @@ class ClaudeCodeSession implements DriverSession {
       // the ship relays tool and input as they are, so an edit's diff rides
       // in the shown input under a reserved key; updatedInput never has it
       // (any __reins_ key the model put in the input is dropped first)
-      const d = toolDiff(toolName, input);
+      const d = typeof old === 'string' ? diffFields(old, typeof input.content === 'string' ? input.content : '') : toolDiff(toolName, input);
       const own = Object.fromEntries(Object.entries(input).filter(([k]) => !k.startsWith('__reins_')));
       const shown = d.diff !== undefined
-        ? { ...own, __reins_diff: d.diff, ...(d.diffTruncated ? { __reins_diffTruncated: true } : {}) } : own;
+        ? { ...own, __reins_diff: d.diff, ...(d.diffTruncated ? { __reins_diffTruncated: true } : {}),
+            ...(old === null ? {} : { __reins_replaces: old === undefined ? 'unread' : 'diff' }) } : own;
       this.events.emit('permission-request',
         { reqId, tool: toolName, input: JSON.stringify(shown) });
     });
@@ -741,7 +858,7 @@ class ClaudeCodeSession implements DriverSession {
       if (this.refuse()) continue;
       this.turning = true;
       this.ownTurn = 0;
-      this.input.push(this.told(next));
+      this.give(this.told(next));
       this.pushed++;
       this.lowerHand();
       this.setTurn(true);
@@ -772,7 +889,7 @@ class ClaudeCodeSession implements DriverSession {
     forget(this.sent);
     const msg = { type: 'user', message: { role: 'user', content }, parent_tool_use_id: null, uuid } as SDKUserMessage;
     if (o.inject && this.turning && this.stateEvents) {
-      this.input.push(this.told(msg));
+      this.give(this.told(msg));
       this.injectedTurn++;
       this.lowerHand();
       return;
@@ -809,6 +926,7 @@ class ClaudeCodeSession implements DriverSession {
 
   setMode(mode: string): void {
     if (!isMode(mode)) return;
+    this.asked.permissionMode = mode;
     if (!this.query) { this.pendingMode = mode; return; }
     if (!this.query.setPermissionMode) return;
     this.query.setPermissionMode(mode).then(
@@ -828,6 +946,7 @@ class ClaudeCodeSession implements DriverSession {
   }
 
   setModel(model: string): void {
+    this.asked.model = model;
     if (!this.query) { this.pendingModel = model; return; }
     if (!this.query.setModel) {
       this.events.emit('output', { content: JSON.stringify({ text: 'this SDK cannot switch models mid-session' }) });

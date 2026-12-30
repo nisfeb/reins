@@ -199,6 +199,7 @@
         (starts-with '{"sessionSpend":' c)
         (starts-with '{"turn":' c)
         (starts-with '{"mode":' c)
+        (starts-with '{"account":' c)
         (starts-with '{"model":' c)
         (starts-with '{"effort":' c)
         (starts-with '{"commands":' c)
@@ -2484,6 +2485,18 @@
   ?~  t  ~
   ?:  =('' u.t)  ~
   `(cut-chars u.t 60)
+::  +turn-account: the account a session goes on with, from an %output
+::  content cord {"account":"..."}: its own was at its usage limit; ~ for
+::  anything else, or an empty one
+::
+++  turn-account
+  |=  content=@t
+  ^-  (unit @t)
+  =/  j  (de:json:html content)
+  ?.  ?=([~ %o *] j)  ~
+  =/  a  (so-at p.u.j 'account')
+  ?:  =(`'' a)  ~
+  a
 ::  +turn-spend: a session's cumulative spend from an %output content
 ::  cord, when it carries a {"sessionSpend":{"usd","tokens"}} block (usd
 ::  in micro-dollars); ~ for any other output (an older harness sends
