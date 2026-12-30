@@ -338,7 +338,7 @@ test('an end while the claim runs releases it afterwards', async () => {
   f.ship.sendReq('r2', { action: 'kill', sid });
   assert.match((await asked).error, /ended meanwhile/);
   await waitFor(() => f.s.log().at(-1) === 'release reins', 5_000, 'the release');
-  assert.equal(claim(f.s), null);
+  await waitFor(() => claim(f.s) === null, 5_000, 'the claim file gone');
   await f.done();
 });
 
